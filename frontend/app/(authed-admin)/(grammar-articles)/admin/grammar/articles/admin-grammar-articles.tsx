@@ -109,7 +109,7 @@ export function AdminGrammarArticles() {
 
   const metricsUnavailable = payload && (payload.analyticsStatus.views === 'unavailable' || payload.analyticsStatus.saves === 'unavailable');
   return <main className="gaa-shell">
-    <header className="gaa-header"><div><p className="gaa-eyebrow">Grammar · Kho nội dung</p><h1>Articles browser</h1><p className="gaa-subtitle">Tra cứu bản Markdown đã phát hành, kiểm đường dẫn nguồn và xem tín hiệu sử dụng. Màn hình này không chỉnh sửa nội dung.</p></div><div className="gaa-header-actions"><a className="btn-secondary" href="/admin/grammar">← Grammar workspace</a><button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div></header>
+    <header className="gaa-header"><div><p className="gaa-eyebrow">Grammar · Kho nội dung</p><h1>Trình duyệt bài viết</h1><p className="gaa-subtitle">Tra cứu bản Markdown đã phát hành, kiểm đường dẫn nguồn và xem tín hiệu sử dụng. Màn hình này không chỉnh sửa nội dung.</p></div><div className="gaa-header-actions"><a className="btn-secondary" href="/admin/grammar">← Grammar workspace</a><button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div></header>
 
     <section className="gaa-source" aria-labelledby="gaa-source-title"><span className="adm-status-pill is-readonly">CHỈ ĐỌC</span><div><h2 id="gaa-source-title">Bài được xuất bản từ kho nội dung</h2><p>Chỉnh sửa tại <code>backend/content/&lt;category&gt;/&lt;slug&gt;.md</code>, sau đó review và commit. Không có thao tác ghi nội dung trên trang này.</p></div></section>
 

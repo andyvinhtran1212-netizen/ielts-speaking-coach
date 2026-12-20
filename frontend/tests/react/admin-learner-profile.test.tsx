@@ -184,5 +184,37 @@ describe('AdminLearnerProfile', () => {
       expect(screen.queryByText(/Đã ghi mục tiêu/)).toBeNull();
     });
   });
-});
 
+  // LEARNER-BOUGHT-NOT-STARTED-1 (D-333)
+  it('shows the "Mua khoá, chưa học" alert with a "Xem khoá và quyền" link to the Khoá và quyền tab', async () => {
+    api.getWith.mockImplementation((path: string) => Promise.resolve(path.endsWith('/overview')
+      ? overview({ alerts: {
+        open: [{ code: 'bought_not_started', text: 'Mua khoá, chưa học: IELTS 6.5 online · 4 ngày', action: 'Xem khoá và quyền' }],
+        checked_off: ['inactive'], undecided: [],
+      } })
+      : detail()));
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const alert = await screen.findByText('Mua khoá, chưa học: IELTS 6.5 online · 4 ngày');
+    const link = within(alert.closest('li') as HTMLElement).getByRole('link', { name: 'Xem khoá và quyền' });
+    expect(link.getAttribute('href')).toBe(`/admin/learners/${U}?tab=khoa-va-quyen`);
+    fireEvent.click(link);
+    expect(nav.push).toHaveBeenCalledWith(`/admin/learners/${U}?tab=khoa-va-quyen`);
+    // Other alerts keep their action as text.
+    expect(screen.queryByRole('link', { name: 'Gửi nhắc' })).toBeNull();
+  });
+
+  it('names "mua khoá, chưa học" when the purchase reason is off or undecided', async () => {
+    api.getWith.mockImplementation((path: string) => Promise.resolve(path.endsWith('/overview')
+      ? overview({ alerts: { open: [], checked_off: ['bought_not_started'], undecided: [] } })
+      : detail()));
+    render(<AdminLearnerProfile learnerRef={U} />);
+    expect(await screen.findByText(/Không bật: mua khoá, chưa học\./)).toBeTruthy();
+    cleanup();
+    api.getWith.mockImplementation((path: string) => Promise.resolve(path.endsWith('/overview')
+      ? overview({ alerts: { open: [], checked_off: [], undecided: ['bought_not_started'] }, sources_failed: ['course_access'] })
+      : detail()));
+    render(<AdminLearnerProfile learnerRef={U} />);
+    expect(await screen.findByText(/Chưa xác định được: mua khoá, chưa học\./)).toBeTruthy();
+    expect(screen.getByText(/Khoá và quyền \(mua khoá online\)/)).toBeTruthy();
+  });
+});

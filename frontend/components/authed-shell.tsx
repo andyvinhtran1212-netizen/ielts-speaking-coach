@@ -21,6 +21,7 @@
 // HỢP ĐỒNG: component này phải phát ra markup Y HỆT bản chép tay trước đó —
 // `tests/authed-shell.test.mjs` ghim điều đó, và bản refactor đã được kiểm bằng
 // cách so BYTE HTML của `/profile` và `/home` trước/sau.
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import { MaintenanceGate } from '@/components/maintenance-gate';
 import { SessionExpiredGate } from '@/components/session-expired-gate';
 import type { ReactNode } from 'react';
@@ -36,6 +37,7 @@ import { AuthProvider } from '@/lib/auth/auth-provider';
 // ADMINIA-0074 G09-T08: a tiny client loader; AdminFrame and its CSS load
 // only in the browser and only when the flag is on.
 import { AdminFrameLoader } from '@/components/admin/admin-frame-loader';
+import { LV2_PREHYDRATE_SCRIPT } from '@/lib/auth/learner-v2-prehydrate-script.mjs';
 
 type PageStylesheet =
   | string
@@ -119,6 +121,7 @@ export async function AuthedShell({
   authGated = true,
   lucideRuntime = false,
   bodyClass = design === 'v2' ? 'av2-body' : 'av-page font-sans min-h-screen',
+  learnerV2Prehydrate = false,
   children,
 }: ShellProps & (LegacyProps | V2Props) & {
   /**
@@ -172,6 +175,12 @@ export async function AuthedShell({
    * một chuỗi là ép mọi trang giống nhau bất kể bản gốc.
    */
   bodyClass?: string;
+  /**
+   * HOME-V2-PREHYDRATE-HINT-1: append the learner_v2 pre-hydration check to
+   * the anti-flash script (same tag, same nonce; still two inline scripts).
+   * Only the `/home` route group sets it; every other route's HTML is unchanged.
+   */
+  learnerV2Prehydrate?: boolean;
   children: ReactNode;
 }) {
   const nonce = await requestNonce();
@@ -180,7 +189,7 @@ export async function AuthedShell({
   // <aver-admin-chrome> to render only its slot; off → nothing changes.
   // The class and the wrapper are applied to the props themselves so the
   // markup below (pinned by tests) is the same element tree either way.
-  if (design === 'v1' && chrome === 'admin' && process.env.ADMIN_FRAME_V2 === '1') {
+  if (design === 'v1' && chrome === 'admin' && isAdminFrameV2()) {
     bodyClass = `${bodyClass} av-admin-frame-v2`;
     children = <AdminFrameLoader>{children}</AdminFrameLoader>;
   }
@@ -193,7 +202,11 @@ export async function AuthedShell({
           Vocabulary target waits on a second Supabase poll and can briefly
           disagree with an authenticated native page. */}
       {authGated && <meta name="aver-auth-gated" content="1" />}
-      <script nonce={nonce} dangerouslySetInnerHTML={{ __html: ANTI_FLASH }} suppressHydrationWarning />
+      <script
+        nonce={nonce}
+        dangerouslySetInnerHTML={{ __html: learnerV2Prehydrate ? `${ANTI_FLASH}\n${LV2_PREHYDRATE_SCRIPT}` : ANTI_FLASH }}
+        suppressHydrationWarning
+      />
 
       {/* Cascade của Aver Design System (tokens trước components trước CSS
           trang; Tailwind tĩnh CUỐI CÙNG để utilities/.hidden thắng — P0-3 C-3.4) */}

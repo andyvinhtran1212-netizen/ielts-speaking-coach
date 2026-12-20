@@ -548,6 +548,22 @@ def test_speaking_full_test_with_a_part_still_grading_is_pending(wire):
     assert history[0]["result"]["band"] is None
 
 
+def test_speaking_history_shows_vietnamese_label_for_custom_topic(wire):
+    """D-340 (item 317): /speaking history reads the learner label, the stored topic is untouched."""
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": "c1", "user_id": UID, "status": "completed", "part": 1, "mode": "practice",
+         "topic": "Custom questions", "overall_band": 6.0, "completed_at": _ts()},
+        {"id": "c2", "user_id": UID, "status": "completed", "part": 2, "mode": "practice",
+         "topic": "Hometown", "overall_band": 6.5, "completed_at": _ts(days=1)},
+        {"id": "c3", "user_id": UID, "status": "completed", "part": 3, "mode": "practice",
+         "topic": None, "overall_band": 7.0, "completed_at": _ts(days=2)},
+    ]
+    history = _run(_DB(t), "speaking")["history"]
+    assert [h["title"] for h in history] == ["Câu hỏi tự soạn", "Hometown", "Speaking Part 3"]
+    assert t["sessions"][0]["topic"] == "Custom questions"
+
+
 def test_writing_history_reads_without_review_mode_column(wire):
     t = _base_tables()
     t["writing_essays"] = [{"id": "e1", "student_id": "s1", "task_type": "task2", "status": "submitted",
@@ -560,11 +576,25 @@ def test_writing_history_reads_without_review_mode_column(wire):
 def test_speaking_catalog_has_three_parts_and_full_test(wire):
     out = _run(_DB(_base_tables()), "speaking")
     assert [(g["group"], g["label"], g["count"], g["href"]) for g in out["catalog"]] == [
-        ("part1", "Part 1", 3, "/speaking?view=all"),
-        ("part2", "Part 2", 3, "/speaking?view=all"),
-        ("part3", "Part 3", 3, "/speaking?view=all"),
+        ("part1", "Part 1", 3, "/speaking?view=all&tab=partbpart&part=1"),
+        ("part2", "Part 2", 3, "/speaking?view=all&tab=partbpart&part=2"),
+        ("part3", "Part 3", 3, "/speaking?view=all&tab=partbpart&part=3"),
         ("full_test", "Thi thử Speaking 3 Part (AI chấm)", None, "/full-test"),
     ]
+
+
+def test_speaking_least_practised_reuses_part_link_href(wire):
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": "sp1", "user_id": UID, "status": "completed", "part": 1, "mode": "practice", "completed_at": _ts()},
+        {"id": "sp2", "user_id": UID, "status": "completed", "part": 1, "mode": "practice", "completed_at": _ts()},
+        {"id": "sp3", "user_id": UID, "status": "completed", "part": 2, "mode": "practice", "completed_at": _ts()},
+    ]
+    out = _run(_DB(t), "speaking")
+    least = [s for s in out["suggestions"] if s["kind"] == "least_practised"]
+    assert len(least) == 1
+    assert least[0]["title"] == "Part 3"
+    assert least[0]["href"] == "/speaking?view=all&tab=partbpart&part=3"
 
 
 # ── history (FR-115, FR-077) ──────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 // no legacy cascade, no aver-chrome; LearnerShell comes from LearnerFrame,
 // which also reads the `/auth/me` profile the page gate uses.
 import type { Viewport } from 'next';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
@@ -18,7 +18,9 @@ export default function CourseLayout({ children }: { children: ReactNode }) {
   return (
     <AuthedShell design="v2" chrome="none" bodyClass={`av2-root av2-body ${av2FontClass}`}>
       <div className={`av2-root ${av2FontClass}`}>
-        <LearnerFrame>{children}</LearnerFrame>
+        <Suspense fallback={null}>
+          <LearnerFrame>{children}</LearnerFrame>
+        </Suspense>
       </div>
     </AuthedShell>
   );

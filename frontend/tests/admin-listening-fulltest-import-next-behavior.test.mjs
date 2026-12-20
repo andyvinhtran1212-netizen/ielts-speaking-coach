@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  FULLTEST_FILE_SLOTS,
   buildFulltestImportReceipt,
   formatFulltestBytes,
   fulltestDescriptorFingerprint,
@@ -51,8 +52,18 @@ describe('Admin Listening full-test import canonical model', () => {
     assert.equal(routeFulltestFile('full.MP3'), 'audio');
     assert.equal(routeFulltestFile('notes.txt'), null);
     assert.equal(validateFulltestFiles(files()).ok, true);
-    assert.match(validateFulltestFiles(files({ audio: null })).errors.audio, /Chưa chọn/);
-    assert.match(validateFulltestFiles(files({ solution: file('solution.txt') })).errors.solution, /\.md/);
+    assert.deepEqual(
+      FULLTEST_FILE_SLOTS.map((slot) => slot.label),
+      [
+        'Đề thi (Question Paper)',
+        'Đáp án & giải thích (Solution & answer key)',
+        'Bảng mốc thời gian (Timing map)',
+        'Audio đầy đủ (Full audio)',
+      ],
+    );
+    assert.match(validateFulltestFiles(files({ audio: null })).errors.audio, /Chưa chọn Audio đầy đủ \(Full audio\)/);
+    assert.match(validateFulltestFiles(files({ solution: file('solution.txt') })).errors.solution, /Đáp án & giải thích \(Solution & answer key\) phải là \.md/);
+    assert.match(validateFulltestFiles(files({ timings: null })).errors.timings, /Chưa chọn Bảng mốc thời gian \(Timing map\)/);
     assert.match(validateFulltestFiles(files({ audio: file('full.mp3', 61 * 1024 * 1024) })).errors.audio, /60 MB/);
   });
 

@@ -6,8 +6,9 @@ import asyncio
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
@@ -113,6 +114,42 @@ class ControlledRewriteCompleteResponse(BaseModel):
     solutions: list[dict[str, Any]] = Field(default_factory=list)
     submission: ControlledRewriteSubmissionResponse | None = None
     progress: AdvancedVocabProgressResponse
+
+
+class VocabHintItemResponse(BaseModel):
+    headword: str
+    meaning_vi: str
+    part_of_speech: str | None = None
+    pronunciation: str | None = None
+    audio_headword: str | None = None
+
+
+class VocabHintsResponse(BaseModel):
+    code: str
+    lesson_id: str
+    title: str
+    items: list[VocabHintItemResponse] = Field(default_factory=list)
+
+
+@router.get("/hints/{code}", response_model=VocabHintsResponse)
+async def topic_hints(
+    code: str,
+    n: int = Query(default=6, ge=1),
+    headwords: str | None = Query(default=None, max_length=300),
+    authorization: str | None = Header(None),
+) -> VocabHintsResponse:
+    await get_supabase_user(authorization)
+    preferred = (
+        [part.strip() for part in headwords.split(",") if part.strip()]
+        if headwords else None
+    )
+    result = await run_in_threadpool(
+        advanced_vocab_service.topic_hints,
+        code,
+        n=n,
+        headwords=preferred,
+    )
+    return VocabHintsResponse.model_validate(result)
 
 
 @router.get("/lessons/{bank_id}")

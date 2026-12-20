@@ -12,6 +12,9 @@ export const COURSE_ROW_LABELS = Object.freeze({
   expired: 'Hết hạn',
 });
 
+export const ORDERS_PAUSED_LABEL = 'Tạm dừng nhận đơn';
+export const ORDERS_PAUSED_MESSAGE = 'Đăng ký khoá đang tạm dừng. Bạn quay lại sau hoặc nhắn cho chúng tôi.';
+
 /**
  * Row state on /courses and the course page (FR-005, FR-008).
  * @param {{ status?: unknown, viewer?: { state?: unknown, days_left?: unknown } | null }} item
@@ -29,10 +32,12 @@ export function courseRowState(item) {
 /**
  * The one status label shared by /courses and /courses/[slug].
  * @param {Parameters<typeof courseRowState>[0]} item
+ * @param {{ ordersOpen?: boolean | null }} [options]
  */
-export function courseRowLabel(item) {
+export function courseRowLabel(item, options = undefined) {
   const state = courseRowState(item);
   if (state === 'upcoming' && item?.status === 'closed') return COURSE_ROW_LABELS.closed;
+  if (state === 'open' && options?.ordersOpen === false) return ORDERS_PAUSED_LABEL;
   if (state !== 'learning') return COURSE_ROW_LABELS[state];
   const days = item?.viewer?.days_left;
   return typeof days === 'number' ? `Bạn đang học · còn ${days} ngày` : 'Bạn đang học';
@@ -147,21 +152,29 @@ export function catalogCounts(items) {
  * FR-024 — the one sentence about unused AI credits when a course ends.
  * Both numbers come from G04 (`credit_carry_percent`, `credit_carry_valid_days`);
  * this file holds the wording, never a number. Null or 0 percent: no carry
- * clause, only the expiry sentence. Reused by the order screens (0060 T12).
- * @param {{ credit_carry_percent?: number | null, credit_carry_valid_days?: number | null } | null | undefined} course
+ * clause, only the expiry sentence. `credit_valid_days` / `access_days` decide
+ * the expiry phrase (CARRY-SENTENCE-CREDIT-WINDOW-1): credits with their own
+ * shorter window expire "sau N ngày kể từ ngày mở khoá", otherwise "khi khoá
+ * hết hạn".
+ * @param {{ credit_carry_percent?: number | null, credit_carry_valid_days?: number | null, credit_valid_days?: number | null, access_days?: number | null } | null | undefined} course
  * @returns {string}
  */
 export function carryOverSentence(course) {
   const percent = course?.credit_carry_percent;
   const days = course?.credit_carry_valid_days;
+  const isDays = (value) => typeof value === 'number' && Number.isFinite(value);
+  const validDays = course?.credit_valid_days;
+  const accessDays = course?.access_days;
+  const ownWindow = isDays(validDays) && validDays > 0 && (!isDays(accessDays) || validDays < accessDays);
+  const limit = ownWindow ? `sau ${Math.round(validDays)} ngày kể từ ngày mở khoá` : 'khi khoá hết hạn';
   if (typeof percent !== 'number' || !Number.isFinite(percent) || percent <= 0) {
-    return 'Lượt chấm AI chưa dùng hết hiệu lực khi khoá hết hạn.';
+    return `Lượt chấm AI chưa dùng hết hiệu lực ${limit}.`;
   }
   const what = percent >= 100 ? 'toàn bộ lượt chưa dùng' : `${Math.round(percent)}% số lượt chưa dùng`;
   const when = typeof days === 'number' && Number.isFinite(days) && days > 0
     ? `, dùng được trong ${Math.round(days)} ngày kể từ ngày kỳ mới bắt đầu`
     : '';
-  return `Bạn đăng ký lại khoá này thì ${what} được chuyển sang kỳ mới${when}; không đăng ký lại thì lượt còn lại hết hiệu lực khi khoá hết hạn.`;
+  return `Bạn đăng ký lại khoá này thì ${what} được chuyển sang kỳ mới${when}; không đăng ký lại thì lượt còn lại hết hiệu lực ${limit}.`;
 }
 
 /**
@@ -222,13 +235,19 @@ const ENROLL_ERRORS = Object.freeze({
   request_key_conflict: 'Yêu cầu này đã dùng cho một khoá khác. Bạn bấm tạo đơn lại nhé.',
 });
 const ENROLL_RETRY = 'Chưa tạo được đơn đăng ký. Thông tin bạn đã điền vẫn còn, bạn thử lại sau ít phút nhé.';
+// 401 (no error_code): the session ended before the order was created, so
+// nothing exists yet (ENROLL-SESSION-EXPIRED-LOGIN-1). `sign_in_again` is a
+// different case (403, an unconfirmed e-mail) and keeps its own wording.
+const ENROLL_SESSION_EXPIRED = 'Phiên đăng nhập đã hết. Bạn đăng nhập lại rồi bấm Tạo đơn lần nữa.';
 
 /**
  * What the enrol step says when creating the order fails (FR-035: the form keeps
  * what was filled in). `final`: retrying the same request cannot help.
- * `newKey`: the next try must carry a fresh request_key.
+ * `newKey`: the next try must carry a fresh request_key. `action`: `'login'`
+ * asks the page for a "Đăng nhập lại" button (sign out first, then the login
+ * link); null otherwise.
  * @param {unknown} error thrown by window.api (`.status`, `.detail.error_code`)
- * @returns {{ code: string, message: string, final: boolean, newKey: boolean }}
+ * @returns {{ code: string, message: string, final: boolean, newKey: boolean, action: 'login' | null }}
  */
 export function enrollErrorView(error) {
   const e = /** @type {{ status?: unknown, detail?: { error_code?: unknown } | null } | null} */ (error);
@@ -239,9 +258,13 @@ export function enrollErrorView(error) {
       message: ENROLL_ERRORS[/** @type {keyof typeof ENROLL_ERRORS} */ (code)],
       final: code === 'course_not_found' || code === 'course_not_open' || code === 'already_enrolled' || code === 'account_suspended',
       newKey: code === 'request_key_conflict',
+      action: null,
     };
   }
-  return { code: code || 'unavailable', message: ENROLL_RETRY, final: false, newKey: false };
+  if (!code && e?.status === 401) {
+    return { code: 'session_expired', message: ENROLL_SESSION_EXPIRED, final: true, newKey: false, action: 'login' };
+  }
+  return { code: code || 'unavailable', message: ENROLL_RETRY, final: false, newKey: false, action: null };
 }
 
 /**

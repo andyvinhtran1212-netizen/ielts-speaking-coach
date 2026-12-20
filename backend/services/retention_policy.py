@@ -62,9 +62,10 @@ def window_from_access(items: Iterable[ent.AccessItem], now: datetime,
                        days_after: Optional[int] = None, *,
                        member_course_ids: Iterable = ()) -> ContentWindow:
     """``member_course_ids``: the learner's active class courses, read
-    separately because ``build_access`` drops a membership for a course that
-    also has an ``entitlements`` row (plan 5.18, display only). A live class
-    keeps content open even when that row has expired."""
+    separately because ``build_access`` drops a membership when a currently live,
+    started ``entitlements`` row exists for that course (plan 5.18 / D-235,
+    display only). A live class keeps content open even when an entitlement
+    has expired."""
     items = list(items)
     days_after = after_expiry_days() if days_after is None else days_after
     if any(True for _ in member_course_ids):
@@ -90,7 +91,12 @@ def window_from_access(items: Iterable[ent.AccessItem], now: datetime,
 # ── One learner (read time) ───────────────────────────────────────────────
 
 
-def content_window(user_id, now: Optional[datetime] = None) -> ContentWindow:
+def content_window(
+    user_id,
+    now: Optional[datetime] = None,
+    *,
+    strict: bool = False,
+) -> ContentWindow:
     now = now or datetime.now(timezone.utc)
     try:
         if not enabled():
@@ -99,8 +105,10 @@ def content_window(user_id, now: Optional[datetime] = None) -> ContentWindow:
         if window.mode != "open" and ent.fetch_membership_course_ids(str(user_id)):
             return OPEN_WINDOW
         return window
-    except Exception as exc:  # noqa: BLE001 — read time degrades to today's rule
+    except Exception as exc:  # noqa: BLE001 — read time degrades to today's rule unless strict
         logger.warning("[retention] window lookup failed user=%s: %s", user_id, type(exc).__name__)
+        if strict:
+            raise
         return DEFAULT_WINDOW
 
 

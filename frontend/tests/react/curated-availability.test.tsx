@@ -31,7 +31,7 @@ for (const ready of [false, true]) {
     });
     expect(menu.getAttribute('href')).toBe('/admin/vocab/curated');
     for (const href of ['/admin/vocab/curated', '/admin/vocab/pilot-metrics']) {
-      expect(container.querySelector(`a[href="${href}"]`)?.textContent?.includes(ready ? 'PILOT' : 'Chưa khả dụng')).toBe(true);
+      expect(container.querySelector(`a[href="${href}"]`)?.textContent?.includes(ready ? 'THÍ ĐIỂM' : 'Chưa khả dụng')).toBe(true);
     }
     // Reactive sidebar redraw keeps the capability label.
     chrome.setAttribute('subsection', 'curated');

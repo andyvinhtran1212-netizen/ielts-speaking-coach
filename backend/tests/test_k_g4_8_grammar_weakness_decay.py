@@ -511,10 +511,15 @@ def test_learner_dashboard_and_admin_profile_share_quiz_clearance(monkeypatch):
         def in_(self, *_a): return self
         def order(self, *_a, **_k): return self
         def limit(self, *_a): return self
+        def range(self, start, end):
+            self._range = (start, end)
+            return self
         def execute(self):
-            return SimpleNamespace(
-                data=admin_db.rows["grammar_recommendations"] if self.name == "grammar_recommendations" else []
-            )
+            rows = admin_db.rows["grammar_recommendations"] if self.name == "grammar_recommendations" else []
+            if getattr(self, "_range", None) is not None:
+                s, e = self._range
+                rows = rows[s : e + 1]
+            return SimpleNamespace(data=rows)
 
     async def _learner_user(_auth):
         return {"id": U_LAN}

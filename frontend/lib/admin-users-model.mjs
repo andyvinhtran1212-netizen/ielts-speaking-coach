@@ -1,5 +1,49 @@
 const ROLES = new Set(['admin', 'instructor', 'student']);
 const CODE_TYPES = new Set(['mass', 'direct', 'staff']);
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Convert an HTML date-input value (`YYYY-MM-DD`) to the end of that calendar
+ * day in Vietnam time (`YYYY-MM-DDT23:59:59+07:00` = `16:59:59Z`).
+ *
+ * Empty or whitespace-only values return `null` (no expiration). Any non-empty
+ * value not matching `^\d{4}-\d{2}-\d{2}$` or representing an impossible
+ * calendar date (e.g. `2026-02-30`) throws a `RangeError`.
+ *
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function vnEndOfDayIso(raw) {
+  if (raw == null) return null;
+  if (typeof raw !== 'string') {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  if (!raw.trim()) return null;
+  if (!ISO_DATE_ONLY_RE.test(raw)) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  const [yearText, monthText, dayText] = raw.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  if (year < 1) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, day);
+  if (Number.isNaN(utc.getTime())) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  const roundTrip = [
+    String(utc.getUTCFullYear()).padStart(4, '0'),
+    String(utc.getUTCMonth() + 1).padStart(2, '0'),
+    String(utc.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+  if (roundTrip !== raw) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  return `${raw}T23:59:59+07:00`;
+}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};

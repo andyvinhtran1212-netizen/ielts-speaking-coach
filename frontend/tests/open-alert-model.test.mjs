@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { OPEN_ALERT_COPY, isUnsubscribeHash, normalizeEmail, openAlertErrorMessage, openAlertPath, parseUnsubscribeHash } from '../lib/open-alert-model.mjs';
+import { OPEN_ALERT_COPY, isOpenAlertsUnavailable, isUnsubscribeHash, normalizeEmail, openAlertErrorMessage, openAlertPath, openAlertViewerKey, parseUnsubscribeHash } from '../lib/open-alert-model.mjs';
 
 test('normalizeEmail trims a valid address and rejects malformed ones', () => {
   assert.equal(normalizeEmail('  hoc.vien@example.test '), 'hoc.vien@example.test');
@@ -46,4 +46,31 @@ test('isUnsubscribeHash spots a mail link even when its token is broken', () => 
   assert.equal(isUnsubscribeHash('#bo-nhan=a%2Fb'), true);
   assert.equal(isUnsubscribeHash('#gioi-thieu'), false);
   assert.equal(isUnsubscribeHash(undefined), false);
+});
+
+test('isOpenAlertsUnavailable is true only for 503 with detail.error_code open_alerts_unavailable', () => {
+  assert.equal(
+    isOpenAlertsUnavailable({ status: 503, detail: { error_code: 'open_alerts_unavailable', message: 'not ready' } }),
+    true,
+  );
+  for (const other of [
+    { status: 503, code: 'open_alerts_unavailable', detail: { message: 'missing error_code' } },
+    { status: 503, detail: { error_code: 'db_down' } },
+    { status: 503, detail: null },
+    { status: 500, detail: { error_code: 'open_alerts_unavailable' } },
+    { status: 409, detail: { error_code: 'open_alerts_unavailable' } },
+    new TypeError('Failed to fetch'),
+    null,
+    undefined,
+  ]) {
+    assert.equal(isOpenAlertsUnavailable(other), false, String(other));
+  }
+});
+
+test('openAlertViewerKey: one key per signed-in account, the status otherwise', () => {
+  assert.equal(openAlertViewerKey('signed-in', 'a'), 'user:a');
+  assert.notEqual(openAlertViewerKey('signed-in', 'a'), openAlertViewerKey('signed-in', 'b'));
+  assert.equal(openAlertViewerKey('signed-in', null), 'user:');
+  assert.equal(openAlertViewerKey('signed-out', 'a'), 'signed-out');
+  assert.equal(openAlertViewerKey('initial-loading', undefined), 'initial-loading');
 });

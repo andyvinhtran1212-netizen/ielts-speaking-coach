@@ -10,6 +10,7 @@ import {
   defaultVietnamDueDate,
   dueParts,
   homeworkDraft,
+  isOverdueAssignment,
   normalizeActionLog,
   normalizeAssignmentsPayload,
   normalizeCatalog,
@@ -85,7 +86,7 @@ describe('admin class homework model — canonical truth', () => {
     assert.equal(payload.reconcile_failed, true);
     assert.equal(payload.assignments.length, 3);
     assert.equal(payload.assignments[0].progress, null);
-    assert.deepEqual(payload.assignments[1].progress, { assigned: 3, submitted: 1, late: 0, missing: 0, no_account: 0 });
+    assert.deepEqual(payload.assignments[1].progress, { assigned: 3, submitted: 1, late: 0, missing: 0, no_account: 0, left: 0 });
     assert.equal(payload.assignments[1].timed_started_at, '2026-09-15T01:00:00Z');
     assert.equal(payload.assignments[2].progress, null);
     assert.equal(normalizeAssignmentsPayload({ assignments: null }), null);
@@ -102,9 +103,16 @@ describe('admin class homework model — canonical truth', () => {
       { id: '2', title: 'Đề nghe', status: 'published', due_at: '2026-08-10T00:00:00Z', skill: 'listening', content_config: {} },
       { id: '3', title: 'Đã đóng', status: 'archived', due_at: null, skill: 'speaking', content_config: {} },
     ];
-    assert.deepEqual(assignmentSummary(rows, now), { open: 1, dueSoon: 1, closed: 1 });
+    assert.deepEqual(assignmentSummary(rows, now), { open: 1, dueSoon: 1, overdue: 1, closed: 1 });
     assert.deepEqual(selectAssignments(rows, { search: 'ngu phap' }, now).map((row) => row.id), ['1']);
     assert.deepEqual(selectAssignments(rows, { status: 'due-soon' }, now).map((row) => row.id), ['1']);
+    assert.deepEqual(selectAssignments(rows, { status: 'overdue' }, now).map((row) => row.id), ['2']);
+    assert.equal(isOverdueAssignment({ status: 'archived', due_at: '2026-08-10T00:00:00Z' }, now), false);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: null }, now), false);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: 'not-a-date' }, now), false);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: '2026-08-11T23:59:59Z' }, now), true);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: '2026-08-12T00:00:00Z' }, now), false);
+    assert.equal(assignmentSummary([{ status: 'published', due_at: '2026-08-12T00:00:00Z' }], now).dueSoon, 1);
   });
 
   test('uses the 19:00 Vietnam cutoff and round-trips a Vietnam due time', () => {

@@ -8,6 +8,8 @@
 export const REASON_MIN = 10;
 export const REASON_MAX = 500;
 export const DAYS_MAX = 3650;
+export const EXTEND_DAYS_DEFAULT = 30;
+export const EXTEND_REASON_MIN = 3;
 export const REVIEW_MODES = [
   { value: 'ai_instant', label: 'AI trả ngay' },
   { value: 'teacher_review', label: 'Qua giáo viên duyệt' },
@@ -138,4 +140,87 @@ export function validateRevoke(draft, learnerName) {
   if (reason.length < REASON_MIN) return { ok: false, error: `Lý do cần ít nhất ${REASON_MIN} ký tự.` };
   if (reason.length > REASON_MAX) return { ok: false, error: `Lý do tối đa ${REASON_MAX} ký tự.` };
   return { ok: true, body: { reason } };
+}
+
+const VN_DATE_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+
+/** dd/mm/yyyy in Asia/Ho_Chi_Minh, or '' for a missing/invalid timestamp. */
+export function formatDateVi(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = VN_DATE_FMT.formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('day')}/${get('month')}/${get('year')}`;
+}
+
+/** G09-T14 / D-278: days 1..3650 and reason 3..500 before POST /admin/entitlements/{id}/extend. */
+export function validateExtend(draft) {
+  const daysText = String(draft?.days ?? '').trim();
+  if (!/^\d+$/.test(daysText)) {
+    return { ok: false, error: `Số ngày gia hạn phải là số nguyên từ 1 đến ${DAYS_MAX.toLocaleString('vi-VN')}.` };
+  }
+  const days = Number(daysText);
+  if (days < 1) {
+    return { ok: false, error: `Số ngày gia hạn phải từ 1 đến ${DAYS_MAX.toLocaleString('vi-VN')} ngày.` };
+  }
+  if (days > DAYS_MAX) {
+    return { ok: false, error: `Thời hạn tối đa ${DAYS_MAX.toLocaleString('vi-VN')} ngày.` };
+  }
+  const reason = String(draft?.reason ?? '').trim();
+  if (reason.length < EXTEND_REASON_MIN) {
+    return { ok: false, error: `Lý do cần ít nhất ${EXTEND_REASON_MIN} ký tự.` };
+  }
+  if (reason.length > REASON_MAX) {
+    return { ok: false, error: `Lý do tối đa ${REASON_MAX} ký tự.` };
+  }
+  return { ok: true, body: { days, reason } };
+}
+
+/**
+ * Formats BOTH entitlement.expires_at and entitlement.credits_expire_at in VN timezone.
+ * In migration 384 (fn_entitlement_admin_extend), expires_at = greatest(expires_at, now) + N days,
+ * while credits_expire_at = old credits_expire_at + N days (carry_expires_at unchanged).
+ * When credits_expire_at is still in the past (<= now, or before today in VN time), appends the warning.
+ */
+export function extendResultText(courseTitle, days, entitlement, now = new Date()) {
+  const nText = Number(days).toLocaleString('vi-VN');
+  const expiresVi = formatDateVi(entitlement?.expires_at) || '—';
+  const creditsRaw = entitlement?.credits_expire_at ?? null;
+  const creditsVi = formatDateVi(creditsRaw);
+  const base = `Đã gia hạn ${courseTitle} thêm ${nText} ngày, hết hạn ${expiresVi} (giờ VN).`;
+  if (!creditsVi) {
+    return `${base} Không có hạn dùng lượt riêng; lượt bảo lưu giữ hạn cũ.`;
+  }
+  const creditsDate = new Date(creditsRaw);
+  const creditsInPast = !Number.isNaN(creditsDate.getTime()) && creditsDate.getTime() <= now.getTime();
+  if (creditsInPast) {
+    return `${base} Lượt của quyền này vẫn hết hạn ngày ${creditsVi}; gia hạn thêm hoặc cấp lượt mới (giờ VN, lượt bảo lưu giữ hạn cũ).`;
+  }
+  return `${base} Hạn dùng lượt tới ${creditsVi} (giờ VN); lượt bảo lưu giữ hạn cũ.`;
+}
+
+/** Preserves the exact server message on 409 / 422 structured detail or Error instances. */
+export function extendErrorText(caught) {
+  if (caught && typeof caught === 'object') {
+    const detail = caught.detail;
+    if (detail && typeof detail === 'object' && !Array.isArray(detail) && typeof detail.message === 'string' && detail.message.trim()) {
+      return detail.message;
+    }
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail;
+    }
+    if (typeof caught.message === 'string' && caught.message.trim() && !/^HTTP \d+$/.test(caught.message)) {
+      return caught.message;
+    }
+    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string' && detail[0].msg.trim()) {
+      return detail[0].msg;
+    }
+  }
+  return caught instanceof Error ? caught.message : String(caught || 'lỗi không xác định');
 }
