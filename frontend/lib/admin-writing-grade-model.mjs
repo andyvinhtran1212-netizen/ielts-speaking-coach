@@ -651,6 +651,21 @@ export const ANALYSIS_FORM_SECTIONS = Object.freeze({
       Object.freeze({ key: 'complexity_indicator', label: 'Độ phức tạp (chỉ xem)' }),
     ]),
   }),
+  // WR-GRADE-RECURRING-FORM-1: {summary, improvements: [str], stillRecurring: [str]}
+  // (backend/services/writing_history.py). The line lists open only when BOTH
+  // lists are arrays of strings; stillRecurring as a string, dict or single
+  // value (writing_feedback_consistency.py) keeps the JSON editor.
+  recurring: Object.freeze({
+    matches: (value) => isPlainRecord(value)
+      && isStringList(value.improvements)
+      && isStringList(value.stillRecurring),
+    fields: Object.freeze([
+      Object.freeze({ key: 'summary', label: 'Tóm tắt', kind: 'text' }),
+      Object.freeze({ key: 'improvements', label: 'Đã tiến bộ', kind: 'list' }),
+      Object.freeze({ key: 'stillRecurring', label: 'Vẫn lặp lại', kind: 'list' }),
+    ]),
+    readOnly: Object.freeze([]),
+  }),
 });
 
 function formFieldHolder(value, field) {
@@ -669,7 +684,8 @@ export function canEditAnalysisForm(sectionKey, value) {
   return config.fields.every((field) => {
     const holder = formFieldHolder(value, field);
     if (holder === undefined) return true;
-    return holder !== null && isOptionalString(holder[field.key]);
+    if (holder === null) return false;
+    return field.kind === 'list' ? isStringList(holder[field.key]) : isOptionalString(holder[field.key]);
   });
 }
 
@@ -688,7 +704,8 @@ export function analysisFormValues(sectionKey, value) {
   const out = {};
   for (const field of analysisFormFields(sectionKey, value)) {
     const raw = formFieldHolder(value, field)[field.key];
-    out[field.key] = typeof raw === 'string' ? raw : '';
+    if (field.kind === 'list') out[field.key] = isStringList(raw) ? [...raw] : [];
+    else out[field.key] = typeof raw === 'string' ? raw : '';
   }
   return out;
 }
@@ -710,6 +727,17 @@ export function applyAnalysisFormEdit(sectionKey, value, patch) {
     const holder = formFieldHolder(value, field);
     const before = holder[field.key];
     const next = patch?.[field.key];
+    if (field.kind === 'list') {
+      // An unchanged list keeps the original array as is (even padded or
+      // empty lines); an edited list is trimmed and empty lines dropped.
+      if (!Array.isArray(next) || JSON.stringify(next) === JSON.stringify(before)) continue;
+      const cleaned = next.filter((line) => typeof line === 'string').map((line) => line.trim()).filter(Boolean);
+      if (JSON.stringify(cleaned) !== JSON.stringify(before)) {
+        const bucket = field.parent || '';
+        changes[bucket] = { ...(changes[bucket] || {}), [field.key]: cleaned };
+      }
+      continue;
+    }
     let after = before;
     if (typeof next === 'string' && next !== (typeof before === 'string' ? before : '')) {
       const trimmed = next.trim();
