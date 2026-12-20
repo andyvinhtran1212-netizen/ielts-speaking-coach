@@ -70,6 +70,13 @@ export const HELP_GROUPS = Object.freeze([
         q: 'Cho người khác dùng khoá của tôi được không?',
         a: 'Khoá và tài khoản dành cho một người, không chuyển nhượng cho người khác.',
       },
+      {
+        id: 'mua-cho-nguoi-khac',
+        q: 'Đăng ký khoá cho người khác được không, ví dụ mua cho con hay mua hộ bạn?',
+        a: 'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn.',
+        link: 'Xem các khoá',
+        href: '/courses',
+      },
     ],
   },
   {
