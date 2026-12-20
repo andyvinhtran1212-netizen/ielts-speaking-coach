@@ -15431,6 +15431,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/progress-4w": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Progress 4W */
+        get: operations["get_progress_4w_api_speaking_progress_4w_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -24897,6 +24914,22 @@ export interface components {
             /** Notification Email */
             notification_email?: boolean | null;
         };
+        /** Progress4wResponse */
+        Progress4wResponse: {
+            /** Weeks */
+            weeks?: components["schemas"]["ProgressWeek"][];
+            /**
+             * Min Sessions
+             * @default 2
+             */
+            min_sessions: number;
+            /**
+             * Min Answers
+             * @default 5
+             */
+            min_answers: number;
+            summary?: components["schemas"]["ProgressSummary"];
+        };
         /** ProgressBody */
         ProgressBody: {
             /**
@@ -24913,6 +24946,19 @@ export interface components {
             word_stats: {
                 [key: string]: unknown;
             }[];
+        };
+        /** ProgressMetricSummary */
+        ProgressMetricSummary: {
+            /** First Week */
+            first_week: number;
+            /** Last Week */
+            last_week: number;
+            /** First */
+            first: number;
+            /** Last */
+            last: number;
+            /** Delta */
+            delta: number;
         };
         /** ProgressOut */
         ProgressOut: {
@@ -24953,6 +24999,37 @@ export interface components {
             completed?: boolean | null;
             /** Opened */
             opened?: boolean | null;
+        };
+        /** ProgressSummary */
+        ProgressSummary: {
+            band_p?: components["schemas"]["ProgressMetricSummary"] | null;
+            band_fc?: components["schemas"]["ProgressMetricSummary"] | null;
+            wpm?: components["schemas"]["ProgressMetricSummary"] | null;
+        };
+        /** ProgressWeek */
+        ProgressWeek: {
+            /** Label */
+            label: string;
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /** Band P */
+            band_p?: number | null;
+            /** Band Fc */
+            band_fc?: number | null;
+            /** Wpm */
+            wpm?: number | null;
+            /**
+             * N Sessions
+             * @default 0
+             */
+            n_sessions: number;
+            /**
+             * N Answers
+             * @default 0
+             */
+            n_answers: number;
         };
         /**
          * PromptAnalysisReview
@@ -56920,6 +56997,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShortAnswersResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_progress_4w_api_speaking_progress_4w_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress4wResponse"];
                 };
             };
             /** @description Validation Error */
