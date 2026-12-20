@@ -18,6 +18,7 @@ import {
   RECEIVED_TOTAL_HINT,
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
+  adminOrderSweepAlerts,
   adminOrdersQuery,
   belowTuitionWarning,
   canCancelOrder,
@@ -28,6 +29,8 @@ import {
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   openAlertLines,
+  orderEmailStatusView,
+  orderEmailTemplateLabel,
   orderEventLabel,
   orderStatusLabel,
   receivedAgainstTuition,
@@ -85,6 +88,13 @@ function statusBadgeClass(status: string): string {
   if (status === 'cancelled' || status === 'expired') return 'eo-badge eo-badge--err';
   if (status === 'transfer_reported' || status === 'needs_info') return 'eo-badge eo-badge--warn';
   return 'eo-badge';
+}
+
+function emailToneBadgeClass(tone: 'ok' | 'neutral' | 'warning' | 'danger'): string {
+  if (tone === 'ok') return 'eo-badge eo-email-badge eo-badge--ok';
+  if (tone === 'warning') return 'eo-badge eo-email-badge eo-badge--warn';
+  if (tone === 'danger') return 'eo-badge eo-email-badge eo-badge--err';
+  return 'eo-badge eo-email-badge';
 }
 
 function productLabel(order: AdminOrderView): string {
@@ -1052,6 +1062,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
+  const sweepAlerts = adminOrderSweepAlerts(counts);
   // ADMIN-SALES-MOBILE-390-1 (D-301): at < 640 px the three actions become a bar
   // fixed to the bottom, so the detail panel reserves room for it.
   const detailActionable = Boolean(
@@ -1106,6 +1117,16 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
           ) : undefined
         }
       />
+
+      {sweepAlerts.length > 0 && (
+        <div className="eo-alerts" aria-label="Cảnh báo vận hành đơn đăng ký">
+          {sweepAlerts.map((alertItem) => (
+            <div key={alertItem.key} className="eo-warning" role="status">
+              {alertItem.text}
+            </div>
+          ))}
+        </div>
+      )}
 
       <OpenAlertsLine counts={counts} />
 
@@ -1403,6 +1424,47 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                 )}
                 {!canConfirmOrder(detail) && !canRequestInfoOrder(detail) && !canCancelOrder(detail) && (
                   <p className="eo-muted">Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.</p>
+                )}
+              </div>
+
+              <div>
+                <h3>Thư đã gửi</h3>
+                {detail.emails_lookup_failed ? (
+                  <p className="eo-warning" role="alert">
+                    ⚠ không đọc được thư
+                  </p>
+                ) : !Array.isArray(detail.emails) || detail.emails.length === 0 ? (
+                  <p className="eo-muted">Chưa có thư nào được tạo cho đơn này.</p>
+                ) : (
+                  <ul className="eo-events eo-emails">
+                    {detail.emails.map((em, idx) => {
+                      const statusView = orderEmailStatusView(em);
+                      const timeText = em.sent_at
+                        ? `Đã gửi lúc ${formatAdminDateTime(em.sent_at)}`
+                        : em.created_at
+                          ? `Tạo lúc ${formatAdminDateTime(em.created_at)}`
+                          : null;
+                      const attemptsText =
+                        em.status !== 'sent' && typeof em.attempts === 'number' && em.attempts > 0
+                          ? `Thử ${em.attempts} lần`
+                          : null;
+                      const subLine = [timeText, attemptsText].filter(Boolean).join(' · ');
+                      return (
+                        <li key={`${em.template}-${em.created_at || 'na'}-${idx}`}>
+                          <div className="eo-events__meta">
+                            <strong>{orderEmailTemplateLabel(em.template)}</strong>
+                            <span
+                              className={emailToneBadgeClass(statusView.tone)}
+                              data-tone={statusView.tone}
+                            >
+                              {statusView.label}
+                            </span>
+                          </div>
+                          {subLine ? <div className="eo-sub">{subLine}</div> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </div>
 

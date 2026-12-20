@@ -61,9 +61,18 @@ export function planInitialLeaseRetry(error, attempt, online = true) {
   return { action: 'wait', delayMs: INITIAL_LEASE_RETRY_DELAYS_MS[attempt - 1] };
 }
 
-/** The PATCH body of a guarded save: the token and the value this save replaces. */
+/**
+ * The PATCH body of a guarded save: the token and the exact stored value this
+ * save replaces (`null` when no answer row exists yet, `""` when a previously
+ * saved answer was cleared in `fn_upsert_listening_answer_cas`, or the stored text).
+ */
 export function guardedSaveBody({ qNum, value, base, token }) {
-  return { q_num: qNum, user_answer: value, base_value: blank(base) ? null : base, lease_token: token };
+  return {
+    q_num: qNum,
+    user_answer: value,
+    base_value: typeof base === 'string' ? base : null,
+    lease_token: token,
+  };
 }
 
 /**
@@ -83,7 +92,7 @@ export function planLeaseReplay(pending, canonical) {
     const q = Number(key);
     if (!Number.isInteger(q)) continue;
     const value = typeof entry?.value === 'string' ? entry.value : '';
-    const stored = canonical.get(q) ?? null;
+    const stored = canonical.has(q) ? (canonical.get(q) ?? null) : null;
     if (sameValue(stored, value)) { drop.push({ q, value }); continue; }
     const known = entry && 'baseValue' in entry && entry.baseValue !== undefined;
     if (known && sameValue(entry.baseValue, stored)) { send.push({ q, value, base: stored }); continue; }
