@@ -8,6 +8,7 @@ import {
   buildPatch,
   confirmNotes,
   errorCode,
+  featureRemovalBlocked,
   formFromProduct,
   isDefinitiveRefusal,
   isStale,
@@ -90,7 +91,7 @@ describe('buildPatch', () => {
     assert.equal(out.ok, false);
     assert.deepEqual(Object.keys(out.errors).sort(), ['ai_credits', 'display_order', 'title']);
     // And a valid edit never carries null under a NOT NULL key.
-    const ok = edit(product(), { short_title: '', features: [], ai_credits: '0' });
+    const ok = edit(product({ open_orders: 0, active_learners: 0 }), { short_title: '', features: [], ai_credits: '0' });
     for (const key of NOT_NULL) if (key in ok.body) assert.notEqual(ok.body[key], null, key);
     assert.deepEqual(ok.body.features, []);
   });
@@ -110,8 +111,35 @@ describe('buildPatch', () => {
   });
 
   it('features are sent in a fixed order', () => {
-    const out = edit(product(), { features: ['writing', 'grammar', 'speaking'] });
+    const out = edit(product({ open_orders: 0, active_learners: 0 }), { features: ['writing', 'grammar', 'speaking'] });
     assert.deepEqual(out.body.features, ['speaking', 'writing', 'grammar']);
+  });
+});
+
+describe('feature removal (learners read the course features live)', () => {
+  it('blocks removing a sold skill while the course has learners or open orders', () => {
+    const out = edit(product(), { features: ['speaking', 'writing'] });
+    assert.equal(out.ok, false);
+    assert.match(out.errors.features, /Không bỏ được kỹ năng Listening: khoá đang có 5 học viên đang học và 2 đơn đang mở/);
+    // Only open orders, no learner yet: still blocked, nothing to send.
+    const ordersOnly = edit(product({ active_learners: 0 }), { features: ['speaking', 'writing'] });
+    assert.equal(ordersOnly.ok, false);
+    assert.equal(ordersOnly.body, undefined);
+    assert.match(ordersOnly.errors.features, /0 học viên đang học và 2 đơn đang mở/);
+    assert.match(featureRemovalBlocked(product({ active_learners: 0 }), []), /2 đơn đang mở/);
+    assert.match(featureRemovalBlocked(product({ open_orders: 0 }), ['speaking']), /5 học viên/);
+  });
+
+  it('allows adding a skill, and removing one when nobody holds or is buying the course', () => {
+    assert.deepEqual(edit(product(), { features: ['listening', 'speaking', 'writing', 'grammar'] }).body,
+      { features: ['speaking', 'writing', 'listening', 'grammar'] });
+    assert.equal(featureRemovalBlocked(product({ open_orders: 0, active_learners: 0 }), []), null);
+  });
+
+  it('the confirm dialog says a skill change reaches current learners, and no longer claims rights are unchanged', () => {
+    const notes = confirmNotes(product(), { features: ['speaking', 'writing', 'listening', 'grammar'] }).map((n) => n.text).join('\n');
+    assert.match(notes, /áp ngay cho mọi người đang có quyền học khoá này \(5 học viên đang học\)/);
+    assert.doesNotMatch(notes, /quyền học đã cấp không đổi/);
   });
 });
 

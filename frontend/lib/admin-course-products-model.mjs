@@ -197,6 +197,7 @@ export function buildPatch(product, form) {
   const features = [...new Set(form.features ?? [])];
   if (features.some((f) => !FEATURE_VALUES.has(f))) errors.features = 'Có kỹ năng không hợp lệ.';
   else if (features.length > FEATURES_MAX) errors.features = `Chọn tối đa ${FEATURES_MAX} kỹ năng.`;
+  else if (featureRemovalBlocked(product, features)) errors.features = featureRemovalBlocked(product, features);
   else if (!sameSet(features, product.features)) {
     const order = FEATURES.map((f) => f.value);
     body.features = order.filter((f) => features.includes(f));
@@ -232,6 +233,25 @@ export function buildPatch(product, form) {
 }
 
 /**
+ * Quyền học của người đã mua đọc `features` của khoá lúc dùng
+ * (services/entitlements.py `build_access` :180, `has_feature_entitlement`
+ * :310, writing credit pick :351); bản quyền không chụp riêng kỹ năng. Bỏ một
+ * kỹ năng khi khoá có học viên đang học hoặc đơn đang mở sẽ lấy mất quyền đã
+ * bán, nên màn này chặn. Thêm kỹ năng vẫn được (áp cho mọi người, có cảnh báo).
+ * → câu lỗi, hoặc null khi được phép.
+ */
+export function featureRemovalBlocked(product, features) {
+  const kept = new Set(features ?? []);
+  const removed = (product?.features ?? []).filter((f) => !kept.has(f));
+  if (!removed.length) return null;
+  const orders = Number(product?.open_orders ?? 0);
+  const learners = Number(product?.active_learners ?? 0);
+  if (orders <= 0 && learners <= 0) return null;
+  const names = FEATURES.filter((f) => removed.includes(f.value)).map((f) => f.label).join(', ');
+  return `Không bỏ được kỹ năng ${names}: khoá đang có ${learners} học viên đang học và ${orders} đơn đang mở, bỏ kỹ năng sẽ lấy mất quyền họ đã mua.`;
+}
+
+/**
  * Warnings for the confirm dialog (Phản biện ĐK3). The dialog is shown for
  * every save; these lines name what goes live and what stays as it was.
  */
@@ -259,7 +279,10 @@ export function confirmNotes(product, body) {
       notes.push({ kind: 'info', text: `${orders} đơn đang mở giữ giá, thời hạn và lượt cũ.` });
     }
   }
-  notes.push({ kind: 'info', text: `Hiện có ${orders} đơn đang mở và ${learners} học viên đang học khoá này; quyền học đã cấp không đổi.` });
+  if ('features' in body) {
+    notes.push({ kind: 'warning', text: `Kỹ năng của khoá áp ngay cho mọi người đang có quyền học khoá này (${learners} học viên đang học), không chỉ đơn mới.` });
+  }
+  notes.push({ kind: 'info', text: `Hiện có ${orders} đơn đang mở và ${learners} học viên đang học khoá này.` });
   return notes;
 }
 

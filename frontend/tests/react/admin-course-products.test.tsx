@@ -245,6 +245,26 @@ describe('AdminCourseEdit', () => {
     expect(screen.getByRole('heading', { name: 'IELTS 6.5 Online' })).toBeTruthy();
   });
 
+  it('a sold skill cannot be unticked while the course has learners or open orders', async () => {
+    await openEdit();
+    const speaking = screen.getByRole('checkbox', { name: 'Speaking' }) as HTMLInputElement;
+    expect(speaking.disabled).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'Ngữ pháp' }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByText(/không bỏ được kỹ năng đã bán/)).toBeTruthy();
+  });
+
+  it('feature removal is refused at save time when the fresh row has gained a learner', async () => {
+    server[0] = { ...server[0], open_orders: 0, active_learners: 0 };
+    await openEdit();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    const dialog = await screen.findByRole('dialog');
+    server[0] = { ...server[0], active_learners: 1 };
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    expect(await within(dialog).findByText(/Không bỏ được kỹ năng Writing: khoá đang có 1 học viên/)).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
   it('an untouched form does not call the server', async () => {
     await openEdit();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));

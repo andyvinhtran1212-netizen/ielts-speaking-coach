@@ -29,6 +29,7 @@ import {
   buildPatch,
   confirmNotes,
   errorCode,
+  featureRemovalBlocked,
   formFromProduct,
   isDefinitiveRefusal,
   isStale,
@@ -151,6 +152,13 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
         setBanner({ kind: 'error', text: STALE_TEXT });
         return;
       }
+      // The counts may have moved since the form loaded (an order confirmed):
+      // the feature-removal guard is checked again on the fresh row.
+      const blocked = confirm.body.features ? featureRemovalBlocked(current, confirm.body.features) : null;
+      if (blocked) {
+        setConfirmError(blocked);
+        return;
+      }
       const stamp = () => {
         const at = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
         setSavedAt(at);
@@ -214,6 +222,11 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
   const err = (key: string) => (errors[key] ? <span className="acd-inline-error" role="alert">{errors[key]}</span> : null);
   const readOnly = archived || busy || unconfirmed;
   const featureSet = useMemo(() => new Set(form?.features ?? []), [form]);
+  // Skills already sold cannot be taken off while someone holds or is buying the course.
+  const lockedFeatures = useMemo(() => {
+    const busyCourse = Number(product?.open_orders ?? 0) > 0 || Number(product?.active_learners ?? 0) > 0;
+    return new Set(busyCourse ? (product?.features ?? []) : []);
+  }, [product]);
 
   if (loadError && !product) {
     return (
@@ -328,10 +341,15 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
           <div className="ck-features ck-wide">
             {FEATURES.map((f) => (
               <label key={f.value} className="ck-check">
-                <input type="checkbox" name="features" checked={featureSet.has(f.value)} onChange={(e) => toggleFeature(f.value, e.target.checked)} /> {f.label}
+                <input type="checkbox" name="features" checked={featureSet.has(f.value)}
+                  disabled={lockedFeatures.has(f.value)}
+                  onChange={(e) => toggleFeature(f.value, e.target.checked)} /> {f.label}
               </label>
             ))}
           </div>
+          {lockedFeatures.size ? (
+            <p className="ck-note ck-wide">Khoá đang có học viên hoặc đơn mở: không bỏ được kỹ năng đã bán (quyền học của họ đọc kỹ năng của khoá). Thêm kỹ năng thì áp cho mọi người ngay.</p>
+          ) : null}
           {err('features')}
         </fieldset>
 

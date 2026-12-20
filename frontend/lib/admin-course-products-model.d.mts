@@ -59,3 +59,4 @@ export declare function isStale(loaded: AdminCourseProduct | null, current: Admi
 export declare function errorCode(caught: unknown): string | null;
 export declare function patchApplied(body: ProductPatchBody, current: AdminCourseProduct | null): boolean;
 export declare function isDefinitiveRefusal(caught: unknown): boolean;
+export declare function featureRemovalBlocked(product: AdminCourseProduct | null, features: string[]): string | null;
