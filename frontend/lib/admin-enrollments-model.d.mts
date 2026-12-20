@@ -57,9 +57,33 @@ export type AdminOrderView = {
   user: AdminOrderUser;
 };
 
+export type AdminOrderEmail = {
+  template: string;
+  status: string;
+  attempts?: number | null;
+  last_error_code?: string | null;
+  created_at?: string | null;
+  sent_at?: string | null;
+  next_attempt_at?: string | null;
+};
+
+export type OrderEmailStatusTone = 'ok' | 'neutral' | 'warning' | 'danger';
+
+export type OrderEmailStatusView = {
+  label: string;
+  tone: OrderEmailStatusTone;
+};
+
+export type AdminOrderSweepAlert = {
+  key: string;
+  text: string;
+};
+
 export type AdminOrderDetail = AdminOrderView & {
   events: AdminOrderEvent[];
   other_open_order_code: string | null;
+  emails?: AdminOrderEmail[] | null;
+  emails_lookup_failed?: boolean;
 };
 
 export type AdminOrderCountKey =
@@ -98,6 +122,7 @@ export type OpenAlertLines = { waiting: string | null; unsent: string | null; fa
 export const ORDER_STATUS_LABELS: Readonly<Record<string, string>>;
 export const ORDER_INFO_KIND_LABELS: Readonly<Record<string, string>>;
 export const ORDER_EVENT_ACTION_LABELS: Readonly<Record<string, string>>;
+export const ORDER_EMAIL_TEMPLATE_LABELS: Readonly<Record<string, string>>;
 export const ORDER_FILTER_TABS: readonly {
   key: string;
   label: string;
@@ -109,6 +134,10 @@ export const ORDERS_PAGE_SIZE: number;
 
 export function orderStatusLabel(status: unknown): string;
 export function orderEventLabel(action: unknown, event?: Pick<AdminOrderEvent, 'from_status'> | null): string;
+export function orderEmailTemplateLabel(template: unknown): string;
+export function orderEmailErrorReasonLabel(code: unknown): string;
+export function orderEmailStatusView(email: Pick<AdminOrderEmail, 'status' | 'last_error_code'> | null | undefined): OrderEmailStatusView;
+export function adminOrderSweepAlerts(counts: AdminOrderCounts | null | undefined): AdminOrderSweepAlert[];
 export function formatAdminVnd(value: unknown): string;
 export function formatAdminDateTime(iso: unknown): string;
 export function trimOrderSearch(raw: unknown): string;

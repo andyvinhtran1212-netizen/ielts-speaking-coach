@@ -238,6 +238,43 @@ def test_guarded_save_null_base_means_no_answer_yet(wire):
     assert _reason(_error(lambda: _save(q_num=3, lease_token=TOKEN, base_value="x"))) == "answer_conflict"
 
 
+def test_guarded_save_aligns_blank_empty_string_and_null_cas_bases_without_overwriting_non_blank(wire, monkeypatch):
+    # 1. Question 1 was cleared to "" in fn_upsert_listening_answer_cas; saving with base_value="" or None succeeds.
+    db = wire(_guarded(answers=[{"q_num": 1, "user_answer": "", "answered_at": "2026-11-03T00:00:00+00:00"}]))
+    out = _save(q_num=1, lease_token=TOKEN, base_value=None, user_answer="restored")
+    assert out["answer_count"] == 1 and db.row["answers"][0]["user_answer"] == "restored"
+
+    # Clear back to "" and overwrite with explicit base_value="".
+    _save(q_num=1, lease_token=TOKEN, base_value="restored", user_answer="")
+    assert db.row["answers"][0]["user_answer"] == ""
+    _save(q_num=1, lease_token=TOKEN, base_value="", user_answer="again")
+    assert db.row["answers"][0]["user_answer"] == "again"
+
+    # 2. Untouched question 2 (stored_value is None) accepts base_value="" as blank equivalence.
+    assert _save(q_num=2, lease_token=TOKEN, base_value="", user_answer="from-empty-base")["answer_count"] == 2
+    assert next(a["user_answer"] for a in db.row["answers"] if a["q_num"] == 2) == "from-empty-base"
+
+    # 3. Atomic race guard: if another writer saves a non-blank answer before the second CAS check,
+    #    the second CAS call still rejects with 409 answer_conflict and preserves the concurrent answer.
+    db_race = wire(_guarded(answers=[{"q_num": 1, "user_answer": "", "answered_at": "2026-11-03T00:00:00+00:00"}]))
+    orig_rpc = db_race.rpc
+    calls = 0
+
+    def race_on_second_cas(name, params):
+        nonlocal calls
+        res = orig_rpc(name, params)
+        if name == "fn_upsert_listening_answer_cas":
+            calls += 1
+            if calls == 1:
+                db_race.row["answers"][0]["user_answer"] = "concurrent-tab"
+        return res
+
+    monkeypatch.setattr(db_race, "rpc", race_on_second_cas)
+    exc = _error(lambda: _save(q_num=1, lease_token=TOKEN, base_value=None, user_answer="mine"))
+    assert _reason(exc) == "answer_conflict" and exc.detail["stored_value"] == "concurrent-tab"
+    assert db_race.row["answers"][0]["user_answer"] == "concurrent-tab"
+
+
 # FR-002: 422 format validation applies in guarded mode only.
 def test_guarded_save_validates_token_format_and_base_presence(wire):
     wire(_guarded())

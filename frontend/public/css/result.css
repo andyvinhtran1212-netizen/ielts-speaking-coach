@@ -470,6 +470,42 @@
 .result-grammar-practice-link:hover {
   opacity: 0.85;
 }
+.result-sample-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av-space-2);
+  margin-bottom: var(--av-space-2);
+}
+.result-sample-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-1);
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-3);
+  border-radius: var(--av-radius-md);
+  border: 1px solid var(--av-border-subtle);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+.result-sample-btn.is-active {
+  background: var(--av-primary-soft);
+  border-color: var(--av-primary-border);
+  color: var(--av-primary);
+}
+.result-sample-progress {
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-secondary);
+}
+.result-sample-sentence--active {
+  background: var(--av-primary-soft);
+  border-radius: var(--av-radius-md);
+  padding: 1px var(--av-space-1);
+}
 
 
 /* ── Pronunciation block (Azure AI scores card) ──────────────────── */
