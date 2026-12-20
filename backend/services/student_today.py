@@ -543,22 +543,21 @@ def _g04_for(
             for r in orders_open
             if r.get("product_id") and r.get("order_code")
         }
-    built = me_access.build_my_courses(items, balance, courses, orders_map, now, window)
-    features_from_items = {
-        str(i.product_id): list(i.features)
-        for i in items
-        if i.is_entitlement and i.product_id
-    }
-    bal_items = balance.get("items") if isinstance(balance, dict) else None
-    needed_pids = {
-        str(b.get("product_id"))
-        for b in (bal_items if isinstance(bal_items, list) else [])
-        if isinstance(b, dict) and b.get("product_id")
-    }
-    resolved_features = (
-        features_from_items if needed_pids <= features_from_items.keys() else None
+    resolved_features: Optional[Dict[str, List[str]]] = None
+    try:
+        resolved_features = me_access.resolve_product_features(balance, items)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] course_products features read failed: %s", exc)
+    built = me_access.build_my_courses(
+        items, balance, courses, orders_map, now, window,
+        features_by_product=resolved_features,
     )
-    return built["items"], _build_credits(balance, now, features_by_product=resolved_features), orders_open
+    credits_out = (
+        _build_credits(balance, now, features_by_product=resolved_features)
+        if resolved_features is not None
+        else None
+    )
+    return built["items"], credits_out, orders_open
 
 
 def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080

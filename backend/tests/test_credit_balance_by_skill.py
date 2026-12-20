@@ -179,7 +179,11 @@ def test_today_credits_single_skill_multi_skill_and_features_error(monkeypatch):
     assert student_tests._credits_for("u-1") is None
 
 
-def test_me_access_build_my_courses_includes_by_skill():
+def test_me_access_build_my_courses_includes_by_skill(monkeypatch):
+    from fastapi.testclient import TestClient
+    from unittest.mock import AsyncMock
+    import main
+
     items = [
         ent.AccessItem(
             course_id="c-1", product_id="p-spk", kind="online", source="enrollment_order",
@@ -213,3 +217,49 @@ def test_me_access_build_my_courses_includes_by_skill():
         "by_kind": {"online": 120, "class": 0},
         "by_skill": {"writing": 30, "speaking": 90},
     }
+
+    # M1: balance item referencing a product_id absent from `items` must fetch
+    # its features from course_products (never silently count as 0).
+    missing_balance = {
+        "total": 150,
+        "items": [
+            *balance["items"],
+            {"entitlement_id": "e-class", "product_id": "p-class-missing", "product_kind": "class",
+             "balance": 30, "usable_from": PAST},
+        ],
+    }
+    # Direct pure call without features_by_product omits by_skill rather than lying with 0.
+    pure_missing = me_access.build_my_courses(items, missing_balance, {}, {}, NOW)
+    assert "by_skill" not in pure_missing["credits"]
+
+    # Endpoint /api/me/courses resolves missing product_id via fetch_product_features.
+    fetched_ids: list[list[str]] = []
+
+    def fake_fetch(pids):
+        ids = list(pids)
+        fetched_ids.append(ids)
+        return {"p-class-missing": ["writing", "speaking"]}
+
+    monkeypatch.setattr(credits_svc, "fetch_product_features", fake_fetch)
+    monkeypatch.setattr(me_access, "get_supabase_user", AsyncMock(return_value={"id": "u-1"}))
+    monkeypatch.setattr(
+        me_access, "_my_courses_reads",
+        lambda _uid: (items, missing_balance, {}, {}, (None, None)),
+    )
+    res = TestClient(main.app).get("/api/me/courses", headers={"Authorization": "Bearer tok"})
+    assert res.status_code == 200
+    assert fetched_ids == [["p-class-missing"]]
+    assert res.json()["credits"] == {
+        "total": 150,
+        "by_kind": {"online": 120, "class": 30},
+        "by_skill": {"writing": 60, "speaking": 120},
+    }
+
+    # Lookup error on missing product_id returns 503 rather than wrong zeros.
+    monkeypatch.setattr(
+        credits_svc, "fetch_product_features",
+        lambda _pids: (_ for _ in ()).throw(RuntimeError("course_products down")),
+    )
+    res_err = TestClient(main.app).get("/api/me/courses", headers={"Authorization": "Bearer tok"})
+    assert res_err.status_code == 503
+    assert res_err.json()["detail"]["error_code"] == "access_unavailable"
