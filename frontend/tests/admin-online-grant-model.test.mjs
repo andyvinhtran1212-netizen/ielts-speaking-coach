@@ -96,6 +96,12 @@ describe('validateOnlineGrant', () => {
     });
   }
 
+  test('a phone number at the start, after a letter, or after punctuation is caught; one glued to more digits is not', () => {
+    assert.equal(containsContact('0912345678 gọi lại'), true);
+    assert.equal(containsContact('SĐT:0912.345.678'), true);
+    assert.equal(containsContact('mã 10912345678'), false);
+  });
+
   test('an order code or a short number is not taken for a phone number', () => {
     assert.equal(containsContact('Đơn AVER-20261220-0042, chuyển khoản 2.990.000 đ'), false);
     assert.equal(validateOnlineGrant(draft({ reason: 'Đơn AVER-20261220-0042' }), products, opts()).ok, true);

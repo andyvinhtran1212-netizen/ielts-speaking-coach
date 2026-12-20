@@ -20,9 +20,11 @@ export const ONLINE_GRANT_UNCERTAIN_COPY =
 const KIND_LABELS = { online: 'online', class: 'lớp', repractice: 'luyện lại' };
 const STATUS_LABELS = { draft: 'nháp', coming_soon: 'sắp mở', closed: 'đóng bán' };
 
-// Same rule as backend admin_commerce._refuse_contact (C2-SA-2335).
+// Same rule as backend admin_commerce._refuse_contact (C2-SA-2335). The
+// backend's `(?<!\d)` is written as `(?:^|\D)`: a regexp lookbehind needs
+// Safari 16.4, under the browser floor (tooling/legacy-browser-scan.mjs).
 const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
-const PHONE_RE = /(?<!\d)(?:\+?84|0)(?:[\s.\-]?\d){8,10}(?!\d)/;
+const PHONE_RE = /(?:^|\D)(?:\+?84|0)(?:[\s.\-]?\d){8,10}(?!\d)/;
 
 export function containsContact(text) {
   const value = String(text ?? '');
