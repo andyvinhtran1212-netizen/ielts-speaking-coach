@@ -17,7 +17,17 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface ReviewItem { qNum: number; state: string; correct: boolean | null; userAnswer: string; firstAnswer: string | null; expected: string | string[]; prompt: string; responseType: string; fields: ListeningSourceResponseFieldWire[]; audioWindow?: { start?: number; end?: number }; solution: Record<string, unknown>; selfReview: Record<string, unknown>; sourceLabel?: string; explanation?: ListeningSourceExplanationWire; reviewStatus?: string; provenance?: string; audioGranularity?: string }
 interface Result { title: string; programmeId: string; formId: string; lessonId: string; audioUrl: string; audioGranularity: string; replayPolicy: string; assisted: boolean; summary: Record<string, number>; review: ReviewItem[]; transcripts: Record<string, Array<Record<string, unknown>>> }
-type State = { status: 'loading' } | { status: 'error' } | { status: 'ready'; result: Result };
+type ErrorKind = 'retry' | 'missing' | 'blocked' | 'not-programme';
+type State = { status: 'loading' } | { status: 'error'; kind: ErrorKind } | { status: 'ready'; result: Result };
+class ResultError extends Error { constructor(readonly kind: ErrorKind) { super(kind); } }
+/** D-440: 404/422 = no such attempt; 403/409 = not viewable yet; anything else (network, 5xx, no status) can be retried. */
+function resultErrorKind(error: unknown): ErrorKind {
+  if (error instanceof ResultError) return error.kind;
+  const code = Number((error as { status?: unknown } | null)?.status);
+  if (code === 404 || code === 422) return 'missing';
+  if (code === 403 || code === 409) return 'blocked';
+  return 'retry';
+}
 function row(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
 function list(value: unknown): string[] { return Array.isArray(value) ? value.map(String).filter(Boolean) : []; }
 
@@ -28,7 +38,7 @@ export function ProgrammeResult({ attemptId }: { attemptId: string }) {
 
 function ProgrammeResultView({ attemptId, status, userId }: { attemptId: string; status: AuthStatus; userId: string | null }) {
   const params = useSearchParams();
-  const [state, setState] = useState<State>({ status: 'loading' }); const [audioError, setAudioError] = useState(''); const audio = useRef<HTMLAudioElement | null>(null);
+  const [state, setState] = useState<State>({ status: 'loading' }); const [retryToken, setRetryToken] = useState(0); const [audioError, setAudioError] = useState(''); const audio = useRef<HTMLAudioElement | null>(null);
   const audioSource = useRef(''); const mediaGeneration = useRef(0); const mounted = useRef(true);
   audioSource.current = state.status === 'ready' ? state.result.audioUrl : '';
   const replayController = useRef<ReturnType<typeof createProgrammeReplayController> | null>(null);
@@ -53,15 +63,17 @@ function ProgrammeResultView({ attemptId, status, userId }: { attemptId: string;
     if (status !== 'signed-in' || !userId) return;
     const controller = new AbortController(); let active = true;
     (async () => {
-      const ready = await whenGlobalReady(() => !!window.api?.getWith, 'window.api (programme result)'); if (!ready || !active) throw new Error();
+      const ready = await whenGlobalReady(() => !!window.api?.getWith, 'window.api (programme result)'); if (!ready || !active) throw new ResultError('retry');
       const payload = row(await window.api.getWith<ListeningProgrammeReviewWire>(`/api/listening/tests/attempts/${encodeURIComponent(attemptId)}/review`, undefined, { signal: controller.signal }));
-      if (payload.scoring_policy !== 'report_only') throw new Error();
+      const policy = payload.scoring_policy;
+      if (typeof policy === 'string' && policy && policy !== 'report_only') throw new ResultError('not-programme');
+      if (policy !== 'report_only') throw new ResultError('blocked');
       const review = (Array.isArray(payload.review) ? payload.review : []).map((value) => { const item = row(value); return { qNum: Number(item.q_num), state: String(item.state || (item.correct == null ? 'unscored' : 'checked')), correct: typeof item.correct === 'boolean' ? item.correct : null, userAnswer: String(item.user_answer || ''), firstAnswer: item.first_answer == null ? null : String(item.first_answer), expected: item.expected as string | string[], prompt: String(item.prompt || ''), responseType: String(item.question_type || ''), fields: Array.isArray(item.fields) ? item.fields as ListeningSourceResponseFieldWire[] : [], audioWindow: row(item.audio_window) as ReviewItem['audioWindow'], solution: row(item.solution), selfReview: row(item.self_review), sourceLabel: item.source_display_number ? String(item.source_display_number) : undefined, explanation: item.explanation ? item.explanation as ListeningSourceExplanationWire : undefined, reviewStatus: item.review_status ? String(item.review_status) : undefined, provenance: item.answer_provenance ? String(item.answer_provenance) : undefined, audioGranularity: item.audio_granularity ? String(item.audio_granularity) : undefined }; });
       const summaryRaw = row(payload.result_summary); const summary: Record<string, number> = {}; for (const [key, value] of Object.entries(summaryRaw)) summary[key] = Number(value || 0);
       if (active) setState({ status: 'ready', result: { title: String(payload.title || 'Kết quả luyện nghe'), programmeId: String(payload.programme_id || ''), formId: String(payload.form_id || ''), lessonId: String(payload.listening_lesson_id || ''), audioUrl: String(payload.audio_url || ''), audioGranularity: String(payload.audio_granularity || ''), replayPolicy: String(payload.replay_policy || ''), assisted: payload.assisted === true, summary, review, transcripts: row(payload.controlled_transcripts) as Result['transcripts'] } });
-    })().catch(() => { if (active) setState({ status: 'error' }); });
+    })().catch((error: unknown) => { if (active && !(error instanceof DOMException && error.name === 'AbortError')) setState({ status: 'error', kind: resultErrorKind(error) }); });
     return () => { active = false; controller.abort(); };
-  }, [attemptId, status, userId]);
+  }, [attemptId, retryToken, status, userId]);
   function replay(item: ReviewItem) {
     setAudioError('');
     const generation = mediaGeneration.current;
@@ -73,7 +85,13 @@ function ProgrammeResultView({ attemptId, status, userId }: { attemptId: string;
     });
   }
   if (state.status === 'loading') return <main className="programme-result programme-result-state" role="status">Đang tải phần tự đối chiếu…</main>;
-  if (state.status === 'error') return <main className="programme-result programme-result-state is-error" role="alert"><p>Không tải được kết quả.</p><a href="/listening">Về trang Luyện nghe</a></main>;
+  if (state.status === 'error') {
+    const home = <a href="/listening">Về trang Luyện nghe</a>;
+    if (state.kind === 'missing') return <main className="programme-result programme-result-state is-error" role="alert"><p>Không tìm thấy kết quả này.</p>{home}</main>;
+    if (state.kind === 'blocked') return <main className="programme-result programme-result-state is-error" role="alert"><p>Kết quả chưa xem được lúc này.</p>{home}</main>;
+    if (state.kind === 'not-programme') return <main className="programme-result programme-result-state is-error" role="alert"><p>Kết quả này thuộc bài nghe thường.</p><a href={`/listening/review?attempt_id=${encodeURIComponent(attemptId)}`}>Xem chữa bài</a></main>;
+    return <main className="programme-result programme-result-state is-error" role="alert"><p>Không tải được kết quả.</p><button type="button" onClick={() => { setState({ status: 'loading' }); setRetryToken((value) => value + 1); }}>Thử lại</button>{home}</main>;
+  }
   const { result } = state; const summary = result.summary;
   // A count is shown only when something was counted: never "0/0" (FR-02-005).
   const itemTotal = summary.item_count || result.review.length; const checkedCount = summary.checked_count || 0;

@@ -545,6 +545,33 @@ class _CheckRequest(BaseModel):
     source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
+# Item 419 (READING-EXPLANATION-DISPLAY-CLEAN-1, D-453): some stored
+# explanations (content batch expansion-20261015) carry internal English tags
+# and SQL-style doubled quotes. This is a display mask only: learner responses
+# get the cleaned text, while reading_questions.explanation and the
+# grading_details snapshot keep the original, and provenance is computed on
+# the original. Only these three exact tags are translated (case-sensitive);
+# any other "(word-word)" stays, so real prose is never cut.
+_LEARNER_EXPLANATION_TAGS = (
+    ("(out-of-scope)", "(ngoài phạm vi bài)"),
+    ("(lexical-overlap)", "(bẫy trùng từ)"),
+    ("(half-correct)", "(chỉ đúng một nửa)"),
+)
+# A quote written as two single quotes at BOTH ends: ''…''. A lone apostrophe
+# (John's, don't) never matches.
+_DOUBLED_QUOTE_RE = re.compile(r"''([^\n]+?)''")
+
+
+def _learner_explanation(text: str | None) -> str | None:
+    """The explanation as a learner reads it. ``None`` and ``""`` come back as
+    they are; text without a known tag or doubled quote is returned unchanged."""
+    if not isinstance(text, str) or not text:
+        return text
+    for tag, label in _LEARNER_EXPLANATION_TAGS:
+        text = text.replace(tag, label)
+    return _DOUBLED_QUOTE_RE.sub(lambda m: "\u201c" + m.group(1) + "\u201d", text)
+
+
 def _grade_one(question_row: dict, user_answer: str | None) -> dict:
     """Grade a single answer against a reading_questions row's answer key."""
     key = question_row.get("answer") or {}
@@ -571,7 +598,7 @@ def _grade_one(question_row: dict, user_answer: str | None) -> dict:
         "q_num":       question_row["q_num"],
         "correct":     correct,
         "expected":    expected_display,
-        "explanation": question_row.get("explanation"),
+        "explanation": _learner_explanation(question_row.get("explanation")),
         "skill_tag":   question_row.get("skill_tag"),
     }
 
@@ -1871,7 +1898,10 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         "score":              result["score"],
         "max_score":          result["max_score"],
         "band_estimate":      result["band_estimate"],
-        "per_question":       result["per_question"],
+        # Item 419: grading_details above stores the grader's original
+        # explanation; only this response carries the learner text.
+        "per_question":       [{**row, "explanation": _learner_explanation(row.get("explanation"))}
+                               if "explanation" in row else row for row in result["per_question"]],
         "skill_breakdown":    result["skill_breakdown"],
         "by_part":            result["by_part"],
         "time_spent_seconds": max(0, elapsed_seconds),
@@ -2001,7 +2031,10 @@ def _assemble_reading_review(
         # falls back to the current question context (an intentionally empty
         # persisted explanation stays empty).
         explanation = g["explanation"] if "explanation" in g else ctx.get("explanation")
-        item["explanation"] = explanation
+        # Item 419: the learner reads the cleaned text; provenance below is
+        # computed on the stored original.
+        learner_explanation = _learner_explanation(explanation)
+        item["explanation"] = learner_explanation
         rationale_qn = g.get("rationale_q_num")
         solution_qn = rationale_qn if isinstance(rationale_qn, int) else (
             qn if attempt.get("_admin_preview") else (
@@ -2022,7 +2055,7 @@ def _assemble_reading_review(
         # solutions AND plain `explanation` into one stepper shape + surfaces
         # kp_refs). Backward-compatible: `solution` above is kept untouched.
         item["stepper"] = reading_solution.build_stepper(
-            sol_by_qnum.get(solution_qn), explanation)
+            sol_by_qnum.get(solution_qn), learner_explanation)
         # Phase 2 FE: attach {title, category} to each kp_ref so the stepper can
         # show article titles and deep-link grammar refs.
         if item["stepper"]:

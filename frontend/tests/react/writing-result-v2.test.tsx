@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { WritingResultBehavior } from '@/app/(authed-writing-result)/writing/result/writing-result-behavior';
@@ -351,6 +351,47 @@ it('D-325: online source, one course that can renew: "Đăng ký lại khoá" go
   // A course that sends its credit count names it on the button.
   mountEmpty('online', { items: [onlineCourse({ ai_credits: 20 })] });
   expect(await screen.findByRole('link', { name: 'Đăng ký lại khoá · kèm 20 lượt' })).toBeTruthy();
+});
+
+// COURSE-RENEW-PENDING-ORDER-1 (D-436): an open renewal order wins over
+// can_renew; the notice links the order, never a second purchase.
+it('D-436: online source with an open renewal order: "Xem đơn" to /enroll/{code}, no "Đăng ký lại khoá"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const view = mountEmpty('online', { items: [onlineCourse({ can_renew: false, renew_order_code: 'AVER-ABC234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-ABC234');
+  expect(screen.getByText(/Đơn gia hạn của bạn đang được xử lý\./)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+  view.unmount();
+
+  // Even when the row still says can_renew, the order is the only action.
+  mountEmpty('online', { items: [onlineCourse({ can_renew: true, renew_order_code: 'AVER-XYZ789' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-XYZ789');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+});
+
+it('D-436 HOLD: the one Writing course has just expired with an open order: "Xem đơn", no "Đăng ký lại"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const expired = { state: 'expired', expires_at: '2020-01-01T00:00:00Z', can_renew: false };
+  const view = mountEmpty('online', { items: [onlineCourse({ ...expired, renew_order_code: 'AVER-EXP234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-EXP234');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
+  view.unmount();
+
+  // Same, but the active row's expires_at has passed (state not yet flipped).
+  const passed = mountEmpty('online', { items: [onlineCourse({ expires_at: '2020-01-01T00:00:00Z', can_renew: false, renew_order_code: 'AVER-PAS234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-PAS234');
+  passed.unmount();
+
+  // Two Writing courses with different orders: ambiguous, no order named, no purchase.
+  mountEmpty('online', { items: [
+    onlineCourse({ ...expired, renew_order_code: 'AVER-ONE234' }),
+    onlineCourse({ ...expired, renew_order_code: 'AVER-TWO234' }),
+  ] });
+  expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(screen.queryByRole('link', { name: 'Xem đơn' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
 });
 
 it('D-325: a renewable course while /courses is not live: no dead button, the generic line plus /account', async () => {

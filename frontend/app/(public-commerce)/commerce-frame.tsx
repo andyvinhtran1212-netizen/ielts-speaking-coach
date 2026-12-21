@@ -12,6 +12,7 @@ import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { getCurrentUser } from '@/lib/auth-api';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import type { SiteOperator } from '@/lib/site-info-model.mjs';
 
 type Profile = { accountId: string; displayName: string | null; isAdmin: boolean; isInstructor: boolean; expired?: boolean };
 
@@ -21,7 +22,15 @@ function initials(name: string | null, email: string): string {
   return letters.toLocaleUpperCase('vi');
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   const { status, user } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
@@ -57,7 +66,9 @@ function Frame({ children }: { children: ReactNode }) {
   }, [accountId]);
 
   const own = accountId && profile?.accountId === accountId ? profile : null;
-  if (!accountId || !user || own?.expired) return <PublicShell active="courses">{children}</PublicShell>;
+  if (!accountId || !user || own?.expired) {
+    return <PublicShell active="courses" operator={operator} operatorSlot={operatorSlot}>{children}</PublicShell>;
+  }
 
   const email = user.email ?? '';
   const learner: LearnerUser = { name: own?.displayName?.trim() || email, email, initials: initials(own?.displayName ?? null, email) };
@@ -72,10 +83,18 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
-export function CommerceFrame({ children }: { children: ReactNode }) {
+export function CommerceFrame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <AuthProvider>
-      <Frame>{children}</Frame>
+      <Frame operator={operator} operatorSlot={operatorSlot}>{children}</Frame>
     </AuthProvider>
   );
 }

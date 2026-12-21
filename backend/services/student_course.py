@@ -202,6 +202,10 @@ def _progress_map(
     return {code: _normalize_progress(raw) for code, raw in raw_by_code.items()}
 
 
+def _order_code_or_none(value: Any) -> Optional[str]:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Online rows (active first by days_left, then expired, newest expiry
     first), the class re-practice grants, and the default selected course."""
@@ -241,6 +245,8 @@ def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, An
             "days_left": _int_or_none(item.get("days_left")) if state == "active" else None,
             "expires_at": item.get("expires_at"),
             "can_renew": bool(item.get("can_renew")),
+            # COURSE-RENEW-PENDING-ORDER-1: an open renewal order for this course.
+            "renew_order_code": _order_code_or_none(item.get("renew_order_code")),
             "progress": progress,
             # This grant's own balance (0055 5.9), never the account total.
             "credits_left": _int_or_none(credits.get("balance")),

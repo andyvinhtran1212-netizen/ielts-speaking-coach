@@ -230,7 +230,8 @@ export function normalizeBackend5xx24h(statsPayload) {
   const block = raw && raw.backend_5xx_24h && typeof raw.backend_5xx_24h === 'object'
     ? raw.backend_5xx_24h
     : null;
-  if (!block || block.lookup_failed === true) {
+  // A missing or non-numeric count is not "no route": it is an unread block.
+  if (!block || block.lookup_failed === true || finiteNumber(block.routes_affected) == null) {
     return {
       routesAffected: null,
       severity: 'none',
@@ -261,7 +262,7 @@ export function normalizeBackend5xx24h(statsPayload) {
         }))
     : [];
   return {
-    routesAffected: finiteNumber(block.routes_affected) ?? 0,
+    routesAffected: finiteNumber(block.routes_affected),
     severity,
     topRoutes,
     truncated: block.truncated === true,
@@ -291,8 +292,30 @@ export function formatBackend5xxCard(backend5xx, locale = 'vi-VN') {
       lookupFailed: true,
     };
   }
-  const count = finiteNumber(backend5xx.routesAffected) ?? 0;
-  if (count === 0 || !Array.isArray(backend5xx.topRoutes) || backend5xx.topRoutes.length === 0) {
+  const count = finiteNumber(backend5xx.routesAffected);
+  if (count == null) {
+    return {
+      countText: 'Không đọc được',
+      subText: 'Chưa kiểm tra được error_logs',
+      tone: 'warning',
+      lookupFailed: true,
+    };
+  }
+  const noRoute = count === 0 || !Array.isArray(backend5xx.topRoutes) || backend5xx.topRoutes.length === 0;
+  // Item 396 HOLD: the backend caps its read before it drops non-5xx rows, so a
+  // truncated read that found nothing has not checked the whole 24 hours.
+  if (noRoute && backend5xx.truncated) {
+    return {
+      countText: count === 0 ? 'Chưa đủ' : formatInteger(count, locale),
+      subText: count === 0
+        ? 'Chưa đọc hết error_logs 24 giờ: phần đã đọc chưa thấy route lỗi 5xx'
+        : 'Chưa đọc hết error_logs 24 giờ: số route có thể còn thiếu',
+      tone: 'warning',
+      lookupFailed: false,
+      incomplete: true,
+    };
+  }
+  if (noRoute) {
     return {
       countText: formatInteger(count, locale),
       subText: 'Không có route lỗi 5xx',

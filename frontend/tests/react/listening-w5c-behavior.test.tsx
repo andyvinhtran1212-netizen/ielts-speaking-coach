@@ -124,6 +124,8 @@ describe('LEGACYJS-0075 W5c behavioral parity', () => {
       sections: [{ section_num: 1, transcript: 'Sample.' }],
       review: [{ q_num: 1, correct: false, user_answer: '', expected: 'desk', solution: {} }],
     });
+    // Item 421: same effect-set class as Reading review; prove it starts absent.
+    expect(document.body.classList.contains('is-exam-preview')).toBe(false);
     const previewView = render(<ListeningReviewWorkspace />);
     const previewBanner = await screen.findByText(/XEM TRƯỚC/);
     expect(previewBanner.getAttribute('role')).toBe('status');

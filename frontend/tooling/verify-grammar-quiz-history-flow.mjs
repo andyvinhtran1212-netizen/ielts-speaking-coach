@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { formatVnDate } from '../lib/account-model.mjs';
 
 const BASE = new URL(process.argv[2] || 'http://localhost:3011').origin;
 const API = 'https://grammar-history-fixture.invalid';
@@ -102,7 +103,7 @@ try {
     const bankNames = await run.page.locator('.pg-bank__name').allTextContents();
     const recentNames = await run.page.locator('td[data-label="Bộ"]').allTextContents();
     const rows = await run.page.locator('.pg-sess tbody tr').allTextContents();
-    check(`${name}: frozen titles and unchanged saved session results`, bankNames.every((text, index) => text.trim() === progress.response.banks[index].title) && recentNames.every((text) => text === 'Quick Check — Present Simple') && rows.every((text, index) => text.includes(`${Math.round(progress.response.recent_sessions[index].accuracy * 100)}%`) && text.includes(progress.response.recent_sessions[index].ended_at.slice(0, 10))));
+    check(`${name}: frozen titles and unchanged saved session results`, bankNames.every((text, index) => text.trim() === progress.response.banks[index].title) && recentNames.every((text) => text === 'Quick Check — Present Simple') && rows.every((text, index) => text.includes(`${Math.round(progress.response.recent_sessions[index].accuracy * 100)}%`) && text.includes(formatVnDate(progress.response.recent_sessions[index].ended_at))));
     const jump = run.page.getByRole('link', { name: 'Lịch sử', exact: true });
     await jump.focus(); await run.page.keyboard.press('Enter'); await run.page.waitForURL('**#lich-su');
     await run.page.goBack(); await run.page.waitForURL((url) => !url.hash);

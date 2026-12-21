@@ -7,6 +7,7 @@ before it draws a form:
 
     {"contact": {"email", "phone", "zalo", "reply_hours"},
      "enroll": {"office_hours", "confirm_sla", "escalate_after"},
+     "operator": {"name", "address", "reg_label", "reg_no", "phone", "email"},
      "login_code_enabled": bool, "enroll_prelearn_chapter1": bool,
      "orders_open": bool | null}
 
@@ -40,6 +41,13 @@ _cache: dict[str, tuple[dict, float]] = {}
 LOGIN_CODE_FLAG = "email_code_login"
 PRELEARN_FLAG = "enroll_prelearn_chapter1"
 
+# SITE-OPERATOR-INFO-1 (D-321): exact allowlist for operator registration label.
+ALLOWED_OPERATOR_REG_LABELS = frozenset({
+    "MST",
+    "Số ĐKKD",
+    "Số GCN ĐKKD hộ kinh doanh",
+})
+
 
 class SiteContact(BaseModel):
     email: Optional[str] = None
@@ -54,9 +62,19 @@ class SiteEnroll(BaseModel):
     escalate_after: Optional[str] = None
 
 
+class SiteOperator(BaseModel):
+    name: Optional[str] = None
+    address: Optional[str] = None
+    reg_label: Optional[str] = None
+    reg_no: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+
+
 class SiteInfo(BaseModel):
     contact: SiteContact
     enroll: SiteEnroll
+    operator: SiteOperator
     login_code_enabled: bool
     enroll_prelearn_chapter1: bool
     orders_open: Optional[bool] = None
@@ -67,6 +85,11 @@ def _text(value: object) -> Optional[str]:
         return None
     value = value.strip()
     return value or None
+
+
+def _reg_label(value: object) -> Optional[str]:
+    label = _text(value)
+    return label if label in ALLOWED_OPERATOR_REG_LABELS else None
 
 
 def _flag(key: str) -> bool:
@@ -103,6 +126,14 @@ def build_site_info() -> dict:
             "office_hours": _text(settings.ENROLL_OFFICE_HOURS_TEXT),
             "confirm_sla": _text(settings.ENROLL_CONFIRM_SLA_TEXT),
             "escalate_after": _text(settings.ENROLL_ESCALATE_AFTER_TEXT),
+        },
+        "operator": {
+            "name": _text(settings.SITE_OPERATOR_NAME),
+            "address": _text(settings.SITE_OPERATOR_ADDRESS),
+            "reg_label": _reg_label(settings.SITE_OPERATOR_REG_LABEL),
+            "reg_no": _text(settings.SITE_OPERATOR_REG_NO),
+            "phone": _text(settings.SITE_CONTACT_PHONE),
+            "email": _text(settings.SITE_CONTACT_EMAIL),
         },
         "login_code_enabled": _flag(LOGIN_CODE_FLAG),
         "enroll_prelearn_chapter1": _flag(PRELEARN_FLAG),
