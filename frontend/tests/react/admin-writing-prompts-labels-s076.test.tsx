@@ -53,19 +53,34 @@ afterEach(() => {
   delete (window as { api?: unknown }).api;
 });
 
-describe('K-D52-S076-WRITING-PROMPTS-LABELS — localized AdminWritingPrompts copy', () => {
-  it('renders localized overview, capped warning, lifecycle group, search placeholder, and upload help while preserving pinned strings', async () => {
-    const prompts500 = Array.from({ length: 500 }, (_, index) => makePrompt(index));
-    const get = vi.fn(async (url: string) => {
-      if (url.includes('is_active=false')) return { prompts: [] };
-      return { prompts: prompts500 };
-    });
-    Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+function mountWith(prompts: ReturnType<typeof makePrompt>[]) {
+  const get = vi.fn(async (url: string) => {
+    if (url.includes('is_active=false')) return { prompts: [] };
+    return { prompts };
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+  return render(<AdminWritingPrompts />);
+}
 
-    const { container } = render(<AdminWritingPrompts />);
+describe('K-D52-S076-WRITING-PROMPTS-LABELS — localized AdminWritingPrompts copy', () => {
+  // The cap warning needs exactly 500 active rows (``capped`` is
+  // ``rows.length === 500``). Only cheap text queries run on that DOM: a
+  // document-wide label/role query over 500 cards took ~5.7 s of a 15 s
+  // budget on one core and timed out on loaded CI runners (item 369).
+  it('renders the capped warning when the active list holds 500 prompts', async () => {
+    mountWith(Array.from({ length: 500 }, (_, index) => makePrompt(index)));
 
     expect(await screen.findByText('Cần duyệt đáp án')).toBeTruthy();
     expect(screen.getByText('Tìm kiếm trên trình duyệt chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.')).toBeTruthy();
+    expect(screen.queryByText(/Tìm kiếm phía client/)).toBeNull();
+  }, 15_000);
+
+  it('renders localized overview, lifecycle group, search placeholder, and upload help while preserving pinned strings', async () => {
+    const { container } = mountWith([0, 1, 2].map(makePrompt));
+
+    expect(await screen.findByText('Cần duyệt đáp án')).toBeTruthy();
+    // Below the cap: no capped warning.
+    expect(screen.queryByText('Tìm kiếm trên trình duyệt chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.')).toBeNull();
 
     const controls = container.querySelector('.awp-controls') as HTMLElement;
     expect(controls).toBeTruthy();
