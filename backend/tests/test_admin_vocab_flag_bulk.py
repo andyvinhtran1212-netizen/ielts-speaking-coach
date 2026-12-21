@@ -12,6 +12,11 @@ import pytest
 
 from routers.admin import vocab as vocab_router
 
+C1 = "11111111-1111-4111-8111-111111111111"
+C2 = "22222222-2222-4222-8222-222222222222"
+C_ARCH = "33333333-3333-4333-8333-333333333333"
+C_LEGACY = "44444444-4444-4444-8444-444444444444"
+
 
 class _Result:
     def __init__(self, data):
@@ -96,22 +101,22 @@ class _FakeDB:
 def env(monkeypatch):
     tables = {
         "cohorts": [
-            {"id": "c-1", "name": "IELTS A", "is_active": True, "archived_at": None},
-            {"id": "c-2", "name": "IELTS B", "is_active": True, "archived_at": None},
-            {"id": "c-arch", "name": "Archived", "is_active": False, "archived_at": "2026-01-01T00:00:00Z"},
-            {"id": "c-legacy", "name": "Legacy Inactive", "is_active": False, "archived_at": None},
+            {"id": C1, "name": "IELTS A", "is_active": True, "archived_at": None},
+            {"id": C2, "name": "IELTS B", "is_active": True, "archived_at": None},
+            {"id": C_ARCH, "name": "Archived", "is_active": False, "archived_at": "2026-01-01T00:00:00Z"},
+            {"id": C_LEGACY, "name": "Legacy Inactive", "is_active": False, "archived_at": None},
         ],
         "student_cohort_memberships": [
-            {"id": "m1", "cohort_id": "c-1", "student_id": "s-dup", "is_active": True},
-            {"id": "m2", "cohort_id": "c-2", "student_id": "s-dup", "is_active": True},
-            {"id": "m3", "cohort_id": "c-1", "student_id": "s-already", "is_active": True},
-            {"id": "m4", "cohort_id": "c-1", "student_id": "s-noacc", "is_active": True},
-            {"id": "m5", "cohort_id": "c-1", "student_id": "s-e2e", "is_active": True},
-            {"id": "m6", "cohort_id": "c-1", "student_id": "s-admin", "is_active": True},
-            {"id": "m7", "cohort_id": "c-2", "student_id": "s-teacher", "is_active": True},
-            {"id": "m8", "cohort_id": "c-arch", "student_id": "s-arch", "is_active": True},
-            {"id": "m9", "cohort_id": "c-legacy", "student_id": "s-legacy", "is_active": True},
-            {"id": "m10", "cohort_id": "c-2", "student_id": "s-student-role", "is_active": True},
+            {"id": "m1", "cohort_id": C1, "student_id": "s-dup", "is_active": True},
+            {"id": "m2", "cohort_id": C2, "student_id": "s-dup", "is_active": True},
+            {"id": "m3", "cohort_id": C1, "student_id": "s-already", "is_active": True},
+            {"id": "m4", "cohort_id": C1, "student_id": "s-noacc", "is_active": True},
+            {"id": "m5", "cohort_id": C1, "student_id": "s-e2e", "is_active": True},
+            {"id": "m6", "cohort_id": C1, "student_id": "s-admin", "is_active": True},
+            {"id": "m7", "cohort_id": C2, "student_id": "s-teacher", "is_active": True},
+            {"id": "m8", "cohort_id": C_ARCH, "student_id": "s-arch", "is_active": True},
+            {"id": "m9", "cohort_id": C_LEGACY, "student_id": "s-legacy", "is_active": True},
+            {"id": "m10", "cohort_id": C2, "student_id": "s-student-role", "is_active": True},
         ],
         "students": [
             {"id": "s-dup", "user_id": "u-dup"},
@@ -151,7 +156,7 @@ def env(monkeypatch):
     return {"db": db, "client": TestClient(app)}
 
 
-def test_dry_run_dedupes_filters_roles_test_emails_and_archived(env, caplog):
+def test_dry_run_dedupes_filters_roles_test_emails_archived_and_inactive(env, caplog):
     with caplog.at_level(logging.INFO):
         res = env["client"].post(
             "/admin/vocab/flag-bulk",
@@ -160,9 +165,9 @@ def test_dry_run_dedupes_filters_roles_test_emails_and_archived(env, caplog):
         )
     assert res.status_code == 200
     assert res.json() == {
-        "targets": 4,        # u-dup (once!), u-already, u-legacy, u-student-role
+        "targets": 3,        # u-dup (once!), u-already, u-student-role (archived + legacy inactive excluded)
         "already": 1,        # u-already
-        "will_change": 3,    # u-dup, u-legacy, u-student-role
+        "will_change": 2,    # u-dup, u-student-role
         "no_account": 1,     # s-noacc
         "global_enabled": False,
     }
@@ -172,10 +177,10 @@ def test_dry_run_dedupes_filters_roles_test_emails_and_archived(env, caplog):
     assert "u-dup" not in caplog.text
 
 
-def test_explicit_cohort_ids_excludes_archived_and_dedupes(env):
+def test_explicit_cohort_ids_excludes_archived_inactive_and_dedupes(env):
     res = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": ["c-1", "c-2", "c-arch", "c-1"], "enabled": True, "dry_run": True},
+        json={"cohort_ids": [C1, C2, C_ARCH, C_LEGACY, C1], "enabled": True, "dry_run": True},
         headers={"Authorization": "Bearer admin"},
     )
     assert res.status_code == 200
@@ -191,7 +196,7 @@ def test_explicit_cohort_ids_excludes_archived_and_dedupes(env):
 def test_apply_conflict_returns_409_without_writing_or_auditing(env):
     res = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": ["c-1", "c-2"], "enabled": True, "dry_run": False, "expected_count": 99},
+        json={"cohort_ids": [C1, C2], "enabled": True, "dry_run": False, "expected_count": 99},
         headers={"Authorization": "Bearer admin"},
     )
     assert res.status_code == 409
@@ -203,19 +208,17 @@ def test_apply_merges_flags_isolates_row_failure_and_writes_one_audit(env):
     env["db"].fail_user_ids.add("u-student-role")
     res = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": ["c-1", "c-2"], "enabled": True, "dry_run": False, "expected_count": 2},
+        json={"cohort_ids": [C1, C2], "enabled": True, "dry_run": False, "expected_count": 2},
         headers={"Authorization": "Bearer admin"},
     )
     assert res.status_code == 200
     assert res.json() == {"changed": 1, "failed": 1}
 
     by_id = {u["id"]: u for u in env["db"].tables["users"]}
-    # Other flag keys preserved on u-dup.
     assert by_id["u-dup"]["feature_flags"] == {"flashcard_enabled": True, "vocab_enabled": True}
-    # Failed row untouched.
     assert by_id["u-student-role"]["feature_flags"] is None
-    # Archived/test/staff untouched.
     assert by_id["u-arch"]["feature_flags"] == {}
+    assert by_id["u-legacy"]["feature_flags"] == {}
     assert by_id["u-e2e"]["feature_flags"] == {}
     assert by_id["u-admin"]["feature_flags"] == {}
     assert by_id["u-teacher"]["feature_flags"] == {}
@@ -225,7 +228,7 @@ def test_apply_merges_flags_isolates_row_failure_and_writes_one_audit(env):
     assert audits[0]["action"] == "vocab_flag_bulk"
     assert audits[0]["admin_id"] == "admin-actor-1"
     detail = json.loads(audits[0]["detail"])
-    assert detail == {"enabled": True, "cohort_ids": ["c-1", "c-2"], "changed": 1, "failed": 1}
+    assert detail == {"enabled": True, "cohort_ids": [C1, C2], "changed": 1, "failed": 1}
     assert "u-dup" not in audits[0]["detail"]
     assert "dup@example.com" not in audits[0]["detail"]
 
@@ -235,7 +238,7 @@ def test_apply_disable_and_audit_failure_does_not_fail_main_op(env, monkeypatch)
     env["db"].fail_audit = True
     preview = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": ["c-1"], "enabled": False, "dry_run": True},
+        json={"cohort_ids": [C1], "enabled": False, "dry_run": True},
         headers={"Authorization": "Bearer admin"},
     )
     assert preview.status_code == 200
@@ -248,7 +251,7 @@ def test_apply_disable_and_audit_failure_does_not_fail_main_op(env, monkeypatch)
     }
     applied = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": ["c-1"], "enabled": False, "dry_run": False, "expected_count": 1},
+        json={"cohort_ids": [C1], "enabled": False, "dry_run": False, "expected_count": 1},
         headers={"Authorization": "Bearer admin"},
     )
     assert applied.status_code == 200
@@ -272,9 +275,16 @@ def test_non_admin_forbidden_and_invalid_payloads_rejected(env):
     )
     assert empty.status_code == 422
 
+    bad_uuid = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={"cohort_ids": ["not-a-uuid"], "enabled": True, "dry_run": True},
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert bad_uuid.status_code == 422
+
     missing_expected = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": ["c-1"], "enabled": True, "dry_run": False},
+        json={"cohort_ids": [C1], "enabled": True, "dry_run": False},
         headers={"Authorization": "Bearer admin"},
     )
     assert missing_expected.status_code == 422

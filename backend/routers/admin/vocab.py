@@ -121,7 +121,7 @@ _BULK_ALLOWED_ROLES = frozenset({"user", "student"})
 
 
 class VocabFlagBulkPayload(BaseModel):
-    cohort_ids: list[str] | Literal["all_cohorts"]
+    cohort_ids: list[_uuid.UUID] | Literal["all_cohorts"]
     enabled: bool
     dry_run: bool = True
     expected_count: int | None = Field(default=None, ge=0)
@@ -129,7 +129,7 @@ class VocabFlagBulkPayload(BaseModel):
     @model_validator(mode="after")
     def _validate_request(self) -> "VocabFlagBulkPayload":
         if isinstance(self.cohort_ids, list):
-            cleaned = list(dict.fromkeys(str(cid).strip() for cid in self.cohort_ids if str(cid).strip()))
+            cleaned = list(dict.fromkeys(self.cohort_ids))
             if not cleaned:
                 raise ValueError("cohort_ids must not be empty")
             if len(cleaned) > 200:
@@ -174,7 +174,12 @@ def _fetch_bulk_cohorts(db, cohort_ids: list[str] | Literal["all_cohorts"]) -> l
     return [
         str(row["id"])
         for row in rows
-        if isinstance(row, dict) and row.get("id") and not class_archive_service.is_cohort_archived(row)
+        if (
+            isinstance(row, dict)
+            and row.get("id")
+            and row.get("is_active") is not False
+            and not class_archive_service.is_cohort_archived(row)
+        )
     ]
 
 
@@ -327,15 +332,20 @@ async def admin_set_vocab_flag_bulk(
 ):
     """Preview or bulk-toggle vocab_enabled for active learners across cohorts."""
     admin = await require_admin(authorization)
+    cohort_arg: list[str] | Literal["all_cohorts"] = (
+        payload.cohort_ids
+        if payload.cohort_ids == "all_cohorts"
+        else [str(cid) for cid in payload.cohort_ids]
+    )
     if payload.dry_run:
         return await asyncio.to_thread(
-            _bulk_vocab_flag_dry_run_sync, payload.cohort_ids, payload.enabled,
+            _bulk_vocab_flag_dry_run_sync, cohort_arg, payload.enabled,
         )
     try:
         return await asyncio.to_thread(
             _bulk_vocab_flag_apply_sync,
             _actor_id(admin),
-            payload.cohort_ids,
+            cohort_arg,
             payload.enabled,
             int(payload.expected_count),
         )
