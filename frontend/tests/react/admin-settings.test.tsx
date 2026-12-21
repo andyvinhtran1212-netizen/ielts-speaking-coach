@@ -402,4 +402,41 @@ describe('AdminSettings — Đề khởi đầu tab (#428 / FR-126)', () => {
     expect(screen.queryByRole('heading', { name: 'Nhật ký thay đổi cài đặt' })).toBeNull();
     expect(calls('/admin/settings/learner-starters/candidates')).toBe(0);
   });
+
+  it('preserves selected paper title in select and confirm dialog when search q hides it (F1)', async () => {
+    setupStartersApi({
+      candidates: (path: string) => {
+        const url = new URL(path, 'https://example.test');
+        const skill = url.searchParams.get('skill');
+        const q = url.searchParams.get('q') ?? '';
+        if (skill === 'listening') {
+          if (q === 'zzz') {
+            return Promise.resolve({ items: [{ id: 'l-9', title: 'Other Paper' }], truncated: false });
+          }
+          return Promise.resolve({ items: [{ id: 'l-2', title: 'Listening New' }], truncated: false });
+        }
+        return Promise.resolve({ items: [], truncated: false });
+      },
+    });
+    render(<AdminSettings />);
+
+    const select = (await screen.findByLabelText('Chọn đề Listening')) as HTMLSelectElement;
+    await waitFor(() => expect(select.disabled).toBe(false));
+    fireEvent.change(select, { target: { value: 'l-2' } });
+    expect(select.selectedOptions[0]?.textContent).toBe('Listening New');
+
+    // Type a search query that omits l-2 from returned candidates.
+    fireEvent.change(screen.getByLabelText('Tìm đề Listening'), { target: { value: 'zzz' } });
+    await waitFor(() => expect(
+      api.getWith.mock.calls.some(([p]) => String(p).includes('skill=listening') && String(p).includes('q=zzz')),
+    ).toBe(true));
+    await waitFor(() => expect(select.disabled).toBe(false));
+    expect(select.value).toBe('l-2');
+    expect(select.selectedOptions[0]?.textContent).toBe('Listening New');
+
+    // Confirm dialog shows the human title, not raw id 'l-2'.
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu…' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Listening: Listening Old → Listening New')).toBeTruthy();
+  });
 });

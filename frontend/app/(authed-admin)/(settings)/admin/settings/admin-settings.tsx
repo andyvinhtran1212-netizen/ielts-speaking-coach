@@ -307,6 +307,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
   const [items, setItems] = useState<StarterItemWire[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string | null>>({});
+  const [selectedChoices, setSelectedChoices] = useState<Record<string, StarterCandidateItemWire | null>>({});
   const [queries, setQueries] = useState<Record<string, string>>({});
   const [candidates, setCandidates] = useState<Record<string, CandidateState>>({});
   const [serverReadOnly, setServerReadOnly] = useState(false);
@@ -331,6 +332,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
       const rows = body.items;
       setItems(rows);
       setDrafts(starterDraftsOf(rows));
+      setSelectedChoices({});
     } catch (caught) {
       if (mine !== seq.current) return;
       setLoadError(messageOf(caught));
@@ -385,10 +387,15 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
   const candidateItemsBySkill = useMemo(() => {
     const map: Record<string, StarterCandidateItemWire[]> = {};
     for (const skill of EDITABLE_STARTER_SKILLS) {
-      map[skill] = candidates[skill]?.items ?? [];
+      const list = [...(candidates[skill]?.items ?? [])];
+      const chosen = selectedChoices[skill];
+      if (chosen && !list.some((opt) => opt.id === chosen.id)) {
+        list.unshift(chosen);
+      }
+      map[skill] = list;
     }
     return map;
-  }, [candidates]);
+  }, [candidates, selectedChoices]);
 
   const changes = useMemo(
     () => starterChanges(items ?? [], drafts, candidateItemsBySkill),
@@ -473,6 +480,10 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
               const selectId = `st-starter-${skill}`;
               const searchId = `st-starter-q-${skill}`;
               const options = [...cand.items];
+              const chosen = selectedChoices[skill];
+              if (chosen && draftId === chosen.id && !options.some((opt) => opt.id === chosen.id)) {
+                options.unshift(chosen);
+              }
               if (currentId && !options.some((opt) => opt.id === currentId)) {
                 options.unshift({ id: currentId, title: row.title || currentId });
               }
@@ -504,6 +515,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
                           <input
                             id={searchId}
                             type="search"
+                            maxLength={120}
                             aria-label={`Tìm đề ${label}`}
                             placeholder={`Tìm tiêu đề ${label}…`}
                             value={queries[skill] ?? ''}
@@ -522,7 +534,9 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
                               disabled={busy || cand.loading}
                               onChange={(e) => {
                                 const nextId = e.target.value || null;
+                                const nextOption = nextId ? options.find((opt) => opt.id === nextId) ?? null : null;
                                 setDrafts((prev) => ({ ...prev, [skill]: nextId }));
+                                setSelectedChoices((prev) => ({ ...prev, [skill]: nextOption }));
                                 if (serverError?.skill === skill) setServerError(null);
                               }}
                             >
@@ -537,6 +551,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
                               disabled={busy || draftId === null}
                               onClick={() => {
                                 setDrafts((prev) => ({ ...prev, [skill]: null }));
+                                setSelectedChoices((prev) => ({ ...prev, [skill]: null }));
                                 if (serverError?.skill === skill) setServerError(null);
                               }}
                             >
@@ -575,7 +590,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
             type="button"
             className="adm-btn-secondary"
             disabled={busy || !changes.length}
-            onClick={() => { setDrafts(starterDraftsOf(items)); setServerError(null); }}
+            onClick={() => { setDrafts(starterDraftsOf(items)); setSelectedChoices({}); setServerError(null); }}
           >
             Huỷ thay đổi
           </button>
