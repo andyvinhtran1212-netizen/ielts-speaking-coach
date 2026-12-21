@@ -84,8 +84,39 @@ it('lists published mock results from GET /api/student/tests even when open exam
   const moreBtn = within(section).getByRole('button', { name: 'Xem thêm kết quả' });
   fireEvent.click(moreBtn);
   expect(await within(section).findByText('Kỳ thi thử 02')).toBeTruthy();
-  expect(within(section).getByText('Còn thiếu band: speaking')).toBeTruthy();
+  // D-431: the learner sees the skill name, not its code.
+  expect(within(section).getByText('Chưa có band: Speaking')).toBeTruthy();
   expect(within(section).queryByRole('button', { name: 'Xem thêm kết quả' })).toBeNull();
+});
+
+it('names every missing skill in learner words and keeps an unknown code as it came (D-431)', async () => {
+  const getWith = vi.fn(async (path: string) => {
+    if (path === '/api/mock-exams') return { exams: [] };
+    if (path === '/api/student/tests') {
+      return {
+        results: [
+          {
+            kind: 'mock',
+            id: 'sit-rel-3',
+            title: 'Kỳ thi thử 03',
+            submitted_at: '2026-12-10T10:00:00Z',
+            state: 'released',
+            overall: null,
+            pending_skills: ['listening', 'reading', 'grammar_x'],
+          },
+        ],
+        results_next_cursor: null,
+        degraded: [],
+      };
+    }
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+  render(<FullTestBehavior />);
+  const section = await screen.findByRole('region', { name: 'Kết quả thi thử đã công bố' });
+  expect(await within(section).findByText('Chưa có band: Listening, Reading, grammar_x')).toBeTruthy();
+  expect(within(section).queryByText(/Còn thiếu band/)).toBeNull();
 });
 
 it('shows empty state without error/retry when no published mock results exist', async () => {
