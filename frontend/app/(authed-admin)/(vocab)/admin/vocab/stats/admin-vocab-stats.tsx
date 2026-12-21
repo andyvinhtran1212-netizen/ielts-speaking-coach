@@ -106,6 +106,7 @@ export function AdminVocabStats() {
   const sequence = useRef(0);
   const previewSeq = useRef(0);
   const previewScopeRef = useRef<'selected' | 'all_cohorts' | null>(null);
+  const applyInFlightRef = useRef(false);
 
   const load = useCallback(async (period: string) => {
     const requestId = ++sequence.current;
@@ -142,7 +143,7 @@ export function AdminVocabStats() {
         if (previewScopeRef.current === 'selected') {
           previewSeq.current += 1;
           previewScopeRef.current = null;
-          setBulkBusy(false);
+          if (!applyInFlightRef.current) setBulkBusy(false);
         }
         setBulkPreview((prev) => (prev && prev.cohortIds !== 'all_cohorts' ? null : prev));
         setCohortsLoadFailed(true);
@@ -154,7 +155,7 @@ export function AdminVocabStats() {
       if (previewScopeRef.current === 'selected') {
         previewSeq.current += 1;
         previewScopeRef.current = null;
-        setBulkBusy(false);
+        if (!applyInFlightRef.current) setBulkBusy(false);
       }
       setBulkPreview((prev) => (prev && prev.cohortIds !== 'all_cohorts' ? null : prev));
       setCohortsLoadFailed(true);
@@ -167,7 +168,7 @@ export function AdminVocabStats() {
     setVocab(null); setFlashcards(null); setNotice(null); setConfirmFlag(null);
     previewSeq.current += 1;
     previewScopeRef.current = null;
-    setBulkBusy(false);
+    if (!applyInFlightRef.current) setBulkBusy(false);
     setBulkPreview(null); setConfirmBulk(false);
     void load(days);
     return () => { sequence.current += 1; previewSeq.current += 1; };
@@ -232,7 +233,7 @@ export function AdminVocabStats() {
   const invalidateBulkPreview = () => {
     previewSeq.current += 1;
     previewScopeRef.current = null;
-    setBulkBusy(false);
+    if (!applyInFlightRef.current) setBulkBusy(false);
     setBulkPreview(null);
     setConfirmBulk(false);
   };
@@ -248,7 +249,7 @@ export function AdminVocabStats() {
   };
 
   const previewBulk = async () => {
-    if (bulkBusy) return;
+    if (bulkBusy || applyInFlightRef.current) return;
     const cohortIds: string[] | 'all_cohorts' = allCohorts ? 'all_cohorts' : selectedCohortIds;
     if (Array.isArray(cohortIds) && cohortIds.length === 0) {
       setNotice({ kind: 'error', message: 'Hãy chọn ít nhất một lớp hoặc chọn tất cả lớp đang hoạt động.' });
@@ -279,10 +280,11 @@ export function AdminVocabStats() {
   };
 
   const applyBulk = async () => {
-    if (!bulkPreview || bulkBusy) return;
+    if (!bulkPreview || bulkBusy || applyInFlightRef.current) return;
     const pending = bulkPreview;
     previewSeq.current += 1;
     previewScopeRef.current = null;
+    applyInFlightRef.current = true;
     setConfirmBulk(false);
     setBulkBusy(true);
     setNotice(null);
@@ -309,6 +311,7 @@ export function AdminVocabStats() {
       setBulkPreview(null);
       setNotice({ kind: 'error', message: `Không thể áp dụng thay đổi hàng loạt: ${messageOf(caught)}` });
     } finally {
+      applyInFlightRef.current = false;
       setBulkBusy(false);
     }
   };

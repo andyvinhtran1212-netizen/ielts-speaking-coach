@@ -293,3 +293,52 @@ it('drops a stale in-flight preview response after cohort selection changes', as
   await new Promise((r) => setTimeout(r, 10));
   expect(screen.queryByRole('region', { name: 'Kết quả xem trước bật sổ từ theo lớp' })).toBeNull();
 });
+
+it('keeps bulk controls locked if days changes while applyBulk is still in flight', async () => {
+  let resolveApply!: (value: unknown) => void;
+  const get = vi.fn(async (url: string) => {
+    if (url === '/admin/vocab/stats') {
+      return { vocab_bank_total: 10, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 0 };
+    }
+    if (url === '/admin/cohorts?is_active=true') {
+      return { cohorts: [{ id: 'c-1', name: 'Class 1' }] };
+    }
+    return FLASHCARDS;
+  });
+  const post = vi.fn((_url: string, body: Record<string, unknown>) => {
+    if (body.dry_run) {
+      return Promise.resolve({
+        targets: 2,
+        already: 0,
+        will_change: 2,
+        no_account: 0,
+        global_enabled: true,
+        preview_receipt: 'v1.apply-lock.sig',
+      });
+    }
+    return new Promise((resolve) => { resolveApply = resolve; });
+  });
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
+
+  render(<AdminVocabStats />);
+  fireEvent.click(await screen.findByLabelText('Class 1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem trước' }));
+  const preview = await screen.findByRole('region', { name: 'Kết quả xem trước bật sổ từ theo lớp' });
+  fireEvent.click(within(preview).getByRole('button', { name: 'Xác nhận áp dụng' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Xác nhận bật' }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect((screen.getByRole('button', { name: 'Xem trước' }) as HTMLButtonElement).disabled).toBe(true);
+
+  // Wait for initial load to finish so the days select is enabled, then change days during apply.
+  const daysSelect = await screen.findByLabelText('Khoảng thời gian');
+  await waitFor(() => expect((daysSelect as HTMLSelectElement).disabled).toBe(false));
+  fireEvent.change(daysSelect, { target: { value: '7' } });
+
+  // Double-submit lock must remain held until applyBulk settles (button is disabled and busy).
+  expect((screen.getByRole('button', { name: /Xem trước|Đang xem trước/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByLabelText('Hành động') as HTMLSelectElement).disabled).toBe(true);
+
+  resolveApply({ changed: 2, failed: 0 });
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Xem trước' }) as HTMLButtonElement).disabled).toBe(false));
+});

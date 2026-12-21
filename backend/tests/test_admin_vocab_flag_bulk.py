@@ -740,6 +740,7 @@ def test_set_vocab_enabled_sql_on_real_postgres():
     u_missing = str(uuid.uuid4())
 
     sql = text(str(vocab_router._SET_VOCAB_ENABLED_SQL).replace("public.users", f"{schema}.users"))
+    assert f"{schema}.users" in str(sql)
 
     async def _run():
         engine = create_asyncpg_engine(url)
