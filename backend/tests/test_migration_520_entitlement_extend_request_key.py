@@ -86,9 +86,9 @@ class Harness:
         ent_id = await self.con.fetchval(
             f"""INSERT INTO {self.schema}.entitlements
                 (user_id, product_id, course_id, source, source_ref, starts_at,
-                 expires_at, credits_expire_at, carry_expires_at)
+                 expires_at, credits_expire_at, carry_settled_at, carry_expires_at)
                 VALUES ($1::uuid, $2::uuid, $3::uuid, 'admin_grant', gen_random_uuid(), $4,
-                        $5, $6, $7)
+                        $5, $6, $7, $8)
                 RETURNING id""",
             user_id,
             product,
@@ -96,6 +96,7 @@ class Harness:
             now - timedelta(days=5),
             now + timedelta(days=days),
             now + timedelta(days=credits_days),
+            now - timedelta(days=1),
             now + timedelta(days=carry_days),
         )
         return str(ent_id)
