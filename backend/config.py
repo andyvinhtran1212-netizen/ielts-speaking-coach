@@ -170,6 +170,14 @@ class Settings(BaseSettings):
     SITE_CONTACT_PHONE: str = ""
     SITE_CONTACT_ZALO: str = ""
     SITE_CONTACT_REPLY_HOURS: str = ""
+    # SITE-OPERATOR-INFO-1 (D-321): public operator/seller block served by
+    # GET /api/public/site-info. Empty -> null (hidden in footer /contact /enroll).
+    # Phone and email reuse SITE_CONTACT_PHONE / SITE_CONTACT_EMAIL.
+    # SITE_OPERATOR_REG_LABEL accepts only: "MST", "Số ĐKKD", "Số GCN ĐKKD hộ kinh doanh".
+    SITE_OPERATOR_NAME: str = ""
+    SITE_OPERATOR_ADDRESS: str = ""
+    SITE_OPERATOR_REG_NO: str = ""
+    SITE_OPERATOR_REG_LABEL: str = ""
     ENROLL_OFFICE_HOURS_TEXT: str = ""
     ENROLL_CONFIRM_SLA_TEXT: str = ""
     ENROLL_ESCALATE_AFTER_TEXT: str = ""
