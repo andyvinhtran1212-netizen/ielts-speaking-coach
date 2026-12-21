@@ -153,6 +153,35 @@ describe('#429 ADMIN-CLASS-ARCHIVE-PREVIEW-1 — archive/restore dialog behavior
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('aborts in-flight preview request on unmount without warnings (C4)', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolvePreview!: (value: unknown) => void;
+    installApi({
+      getPreview: (_path, opts) => {
+        capturedSignal = opts?.signal;
+        return new Promise((resolve) => { resolvePreview = resolve; });
+      },
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const view = render(<AdminClassesDirectory />);
+    const row = (await screen.findByText('IELTS Nền Tảng')).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Lưu trữ' }));
+    expect(capturedSignal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    await act(async () => {
+      resolvePreview({
+        cohort_id: 'co-active',
+        counts: { active_members: 1, open_writing_gives: 0, open_class_items: 0, unused_class_codes: 0 },
+      });
+      await Promise.resolve();
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
   it('allows deliberate "Vẫn lưu trữ" with warning above buttons on 5xx, and retry recovers counts', async () => {
     let attempt = 0;
     installApi({
