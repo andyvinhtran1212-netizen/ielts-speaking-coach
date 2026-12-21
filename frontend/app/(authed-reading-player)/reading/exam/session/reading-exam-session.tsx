@@ -64,6 +64,7 @@ import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/component
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
+import { readingResultBandCell } from '@/lib/reading-result-band';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
@@ -800,7 +801,9 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
   const score = Number.isFinite(Number(result?.score)) ? Number(result.score) : rows.filter((row: any) => row.correct).length;
   const outcomes = examResultOutcomes(rows);
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
-  const isGeneralTrainingRaw = (result?.module || module) === 'general_training' && result?.band_estimate == null;
+  const bandCell = readingResultBandCell({
+    band: result?.band_estimate, score, maxScore, isGeneralTraining: (result?.module || module) === 'general_training',
+  });
   return (
     <main className="exam-result-shell reading-next-state">
       <section className="exam-result-page" aria-labelledby="reading-result-title">
@@ -815,9 +818,9 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
-            <span>{isGeneralTrainingRaw ? 'Điểm thô' : 'Band ước lượng'}</span>
-            <strong>{isGeneralTrainingRaw ? `${score}/${maxScore}` : (result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1))}</strong>
-            <small>{isGeneralTrainingRaw ? 'General Training · chưa quy đổi band' : 'Kết quả luyện tập'}</small>
+            <span>{bandCell.label}</span>
+            <strong>{bandCell.value}</strong>
+            <small>{bandCell.note}</small>
           </div>
           <div className="exam-result-metrics">
             <div><span>Đúng</span><strong>{score}<small>/{maxScore}</small></strong></div>
