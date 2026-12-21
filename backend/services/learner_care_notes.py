@@ -188,6 +188,20 @@ def due(person: Person) -> list[dict[str, Any]]:
              "body": r.get("body") or ""} for r in rows]
 
 
+def open_due_by(day: date, *, hide_user_ids: frozenset[str] = frozenset(),
+                hide_student_ids: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """Every open note due on or before ``day`` (Việc cần làm ``care_due_today``,
+    item 417): not done, not removed, ``due_on <= day``. Reads the columns the
+    count needs only (no text), paged, along ``ix_learner_care_notes_due_open``.
+    Notes of hidden test accounts are dropped. A missing table raises: the
+    caller shows the row as failed, never as 0."""
+    rows = _paged(lambda: supabase_admin.table(TABLE).select("id, student_id, user_id, due_on")
+                  .is_("done_at", "null").is_("deleted_at", "null").lte("due_on", day.isoformat()))
+    return [r for r in rows if r.get("due_on")
+            and str(r.get("user_id") or "") not in hide_user_ids
+            and str(r.get("student_id") or "") not in hide_student_ids]
+
+
 def _clean(value: Optional[str]) -> Optional[str]:
     text = (value or "").strip()
     return text or None
