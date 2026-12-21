@@ -10,6 +10,8 @@ vi.mock('@/lib/site-info', async () => {
     getFallbackContactEmail: vi.fn(async () => AVER_FALLBACK_CONTACT_EMAIL),
   };
 });
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
+vi.mock('@/app/(public-v2)/contact/contact-operator-section', () => ({ ContactOperatorSection: () => null }));
 
 import AboutPage, { metadata as aboutMeta } from '@/app/(public-v2)/about/page';
 import ContactPage, { metadata as contactMeta } from '@/app/(public-v2)/contact/page';

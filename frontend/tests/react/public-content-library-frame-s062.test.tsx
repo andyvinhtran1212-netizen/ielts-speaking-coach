@@ -48,6 +48,7 @@ vi.mock('@/lib/vocabulary-api', () => ({
 }));
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('next/server', () => ({ connection: async () => undefined }));
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
 
 import PublicContentLayout from '@/app/(public-content)/layout';
 import GrammarHomePage from '@/app/(public-content)/grammar/page';

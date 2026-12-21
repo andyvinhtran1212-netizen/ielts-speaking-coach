@@ -18,6 +18,8 @@ vi.mock('@/lib/site-info', async () => {
   };
 });
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
+vi.mock('@/app/(public-v2)/contact/contact-operator-section', () => ({ ContactOperatorSection: () => null }));
 
 import ContactPage from '@/app/(public-v2)/contact/page';
 import HelpRoutePage from '@/app/(authed-v2-help)/help/page';

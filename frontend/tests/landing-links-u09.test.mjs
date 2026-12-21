@@ -21,7 +21,7 @@ const hrefs = (markup) => [...markup.matchAll(/href="([^"]*)"/g)].map((m) => m[1
 test('header logo links to the landing root', () => {
   assert.match(read('components', 'ui', 'shell', 'public-links.ts'), /home: '\/',/);
   assert.match(read('components', 'ui', 'shell', 'public-top-nav.tsx'), /<a href=\{PUBLIC_HREF\.home\} className=\{styles\.brand\}>/);
-  assert.match(PAGE, /<HomeFrame>/, 'the page renders inside the shell frame that owns the logo');
+  assert.match(PAGE, /<HomeFrame\b/, 'the page renders inside the shell frame that owns the logo');
 });
 
 test('landing has no dead `#` links', () => {
@@ -38,5 +38,5 @@ test('footer links only to public destinations', () => {
   const allowed = ['about', 'courses', 'library', 'terms', 'privacy', 'contact'];
   for (const [key, label] of entries) assert.ok(allowed.includes(key), `footer link ${key} (${label}) is not a public destination`);
   assert.ok(!entries.some((e) => e[1] === 'Trang chủ'), 'footer "Trang chủ" only linked back to the landing itself');
-  assert.match(read('components', 'ui', 'shell', 'public-shell.tsx'), /<PublicFooter \/>/);
+  assert.match(read('components', 'ui', 'shell', 'public-shell.tsx'), /<PublicFooter\b/);
 });
