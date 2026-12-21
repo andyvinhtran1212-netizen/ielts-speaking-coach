@@ -1766,7 +1766,7 @@ def _resolve_active_assignment(student_id: str, assignment_id: str) -> dict:
         .execute()
     )
     if not r.data:
-        raise HTTPException(404, "Assignment không tìm thấy")
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
     return _effective_writing_renderer(r.data[0])
 
 
@@ -2518,7 +2518,7 @@ async def get_timer_state(
         .execute()
     )
     if not r.data:
-        raise HTTPException(404, "Assignment không tìm thấy")
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
 
     row = r.data[0]
     timer = _compute_timer_state(row)
@@ -2803,7 +2803,7 @@ async def start_assignment(
         .execute()
     )
     if not r.data:
-        raise HTTPException(404, "Assignment không tìm thấy")
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
     row = r.data[0]
 
     bind_owned_attempt({**row, "id": str(assignment_id), "student_id": student_id})
@@ -2868,7 +2868,7 @@ async def start_assignment(
                 .execute()
             )
             if not fresh.data:
-                raise HTTPException(404, "Assignment không tìm thấy")
+                raise HTTPException(404, "Không tìm thấy bài được giao.")
             if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
                 _require_writing_renderer_lease(fresh.data[0])
             if fresh.data[0].get("status") != "in_progress" or not fresh.data[0].get("started_at"):
@@ -2926,7 +2926,7 @@ async def log_paste(
         .execute()
     )
     if not a_resp.data:
-        raise HTTPException(404, "Assignment không tìm thấy")
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
     if a_resp.data[0]["status"] not in _ACTIVE_ASSIGNMENT_STATES:
         # No point logging pastes against a submitted/delivered row.
         raise HTTPException(
