@@ -19320,6 +19320,8 @@ export interface components {
              * @default false
              */
             can_renew: boolean;
+            /** Renew Order Code */
+            renew_order_code?: string | null;
             progress?: components["schemas"]["CourseProgress"] | null;
             /** Credits Left */
             credits_left?: number | null;

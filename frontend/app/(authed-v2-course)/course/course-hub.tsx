@@ -18,6 +18,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
 import { stageHeading } from '@/lib/course-label.mjs';
+import { COURSE_RENEW_COPY, courseRenewAction } from '@/lib/online-skill-course.mjs';
 import { courseEnrollHref, coursesHref } from '@/lib/public-commerce.mjs';
 import { replaceAcrossTrees } from '@/lib/tree-replace';
 import {
@@ -143,29 +144,43 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
   } else {
     body = (
       <ul className={styles.list}>
-        {course.online.map((row) => (
+        {course.online.map((row) => {
+          const renew = courseRenewAction(row, (href) => liveHref({ href, today: null }), () => {
+            if (!catalog) return null;
+            const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
+            return (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
+          });
+          // COURSE-RENEW-PENDING-ORDER-1: an open order is said first, active
+          // or expired; a renew button only for an expired course without one.
+          let note: string | null = null;
+          if (row.renewOrderCode) note = COURSE_RENEW_COPY.orderNote;
+          else if (row.expired) note = row.canRenew ? 'Đăng ký lại để học tiếp từ bài đang dở.' : COURSE_RENEW_COPY.closedNote;
+          return (
           <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{row.title}</span>
               <span className={styles.meta}>{onlineMeta(row)}</span>
-              {row.expired ? <span className={styles.meta}>Đăng ký lại để học tiếp từ bài đang dở.</span> : null}
+              {note ? <span className={styles.meta}>{note}</span> : null}
+              {!row.renewOrderCode && row.expired && !row.canRenew && HELP_HREF ? (
+                <a className={styles.meta} href={HELP_HREF}>Trợ giúp</a>
+              ) : null}
             </div>
-            {row.expired && row.canRenew && catalog ? (() => {
-              const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
-              const renewHref = (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
-              return (
-                <Button href={renewHref} variant="secondary" size="sm">
-                  {COURSE_ACCESS_ACTIONS.renew}
-                </Button>
-              );
-            })() : null}
+            {renew?.kind === 'order' ? (
+              <Button href={renew.href} variant="secondary" size="sm">{COURSE_RENEW_COPY.orderAction}</Button>
+            ) : null}
+            {renew?.kind === 'renew' && row.expired ? (
+              <Button href={renew.href} variant="secondary" size="sm">
+                {COURSE_ACCESS_ACTIONS.renew}
+              </Button>
+            ) : null}
             {!row.expired && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
               <Button variant="secondary" size="sm" onClick={() => onSelect(row.code)}>Xem bài học</Button>
             ))}
           </li>
-        ))}
+          );
+        })}
       </ul>
     );
   }
@@ -261,7 +276,7 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
   } else if (phase.kind === 'soon') {
     body = <p className={styles.empty}>Bài học của khoá sẽ mở dần.</p>;
   } else if (phase.kind === 'expired') {
-    body = <p className={styles.empty}>Khoá đã hết hạn. Đăng ký lại để học tiếp từ bài đang dở.</p>;
+    body = <p className={styles.empty}>Khoá đã hết hạn.</p>;
   } else if (phase.kind === 'error') {
     body = (
       <Notice kind="error" title="Chưa tải được bài học" live="status"
