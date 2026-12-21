@@ -75,6 +75,9 @@ class _Query:
             raise AssertionError(f"report must not call {name}()")
         return lambda *a, **k: self
 
+    def eq(self, column, value):
+        return _Query([r for r in self._rows if r.get(column, value) == value])
+
     def execute(self):
         return type("R", (), {"data": self._rows})()
 
@@ -92,11 +95,15 @@ class _ReadOnlyClient:
         raise AssertionError("report must not call rpc()")
 
 
-def test_main_writes_only_paper_keys_to_csv_and_never_writes_db(monkeypatch, tmp_path):
+def test_main_reads_only_published_rows_writes_only_paper_keys_and_never_writes_db(monkeypatch, tmp_path):
     fake = _ReadOnlyClient({
         "listening_tests": [{"id": "t-1", "test_id": "CAM18-T1"}],
-        "listening_content": [{"id": "c-1"}],
-        "listening_exercises": [{"payload": {
+        "listening_content": [{"id": "c-1", "test_id": "t-1", "status": "published"},
+                              {"id": "c-old", "test_id": "t-1", "status": "archived"}],
+        "listening_exercises": [{"status": "archived", "payload": {
+            "template_kind": "gap_fill",
+            "answers": [{"q_num": 1, "answer": "8:15", "alternatives": []}],
+        }}, {"status": "published", "payload": {
             "template_kind": "gap_fill",
             "questions": [{"q_num": 2, "word_limit": 1}],
             "answers": [

@@ -100,16 +100,19 @@ def gaps_for_key(code: str, key: list[dict]) -> Iterator[list]:
 
 
 def _published_keys() -> Iterator[tuple[str, list[dict]]]:
+    # Same filter as the published_only submit path
+    # (routers/listening/attempts.py::_practice_exercise_payloads): archived or
+    # draft sections/exercises are not the key learners meet.
     tests = (supabase_admin.table("listening_tests").select("id,test_id")
              .eq("status", "published").order("test_id").execute()).data or []
     for test in tests:
         sections = (supabase_admin.table("listening_content").select("id")
-                    .eq("test_id", test["id"]).execute()).data or []
+                    .eq("test_id", test["id"]).eq("status", "published").execute()).data or []
         ids = [r["id"] for r in sections]
         if not ids:
             continue
         rows = (supabase_admin.table("listening_exercises").select("payload")
-                .in_("content_id", ids).execute()).data or []
+                .in_("content_id", ids).eq("status", "published").execute()).data or []
         yield test.get("test_id") or test["id"], grader.collect_answer_key(rows)
 
 
