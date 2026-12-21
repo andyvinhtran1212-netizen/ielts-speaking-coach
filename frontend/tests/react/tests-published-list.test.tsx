@@ -119,6 +119,42 @@ it('names every missing skill in learner words and keeps an unknown code as it c
   expect(within(section).queryByText(/Còn thiếu band/)).toBeNull();
 });
 
+it('names missing skills where Object.hasOwn does not exist (Safari 15.0–15.3)', async () => {
+  const original = Object.hasOwn;
+  // @ts-expect-error simulate an engine without Object.hasOwn
+  delete Object.hasOwn;
+  try {
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/api/mock-exams') return { exams: [] };
+      if (path === '/api/student/tests') {
+        return {
+          results: [
+            {
+              kind: 'mock',
+              id: 'sit-rel-4',
+              title: 'Kỳ thi thử 04',
+              submitted_at: '2026-12-11T10:00:00Z',
+              state: 'released',
+              overall: null,
+              pending_skills: ['writing', 'toString'],
+            },
+          ],
+          results_next_cursor: null,
+          degraded: [],
+        };
+      }
+      return {};
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<FullTestBehavior />);
+    const section = await screen.findByRole('region', { name: 'Kết quả thi thử đã công bố' });
+    expect(await within(section).findByText('Chưa có band: Writing, toString')).toBeTruthy();
+  } finally {
+    Object.hasOwn = original;
+  }
+});
+
 it('shows empty state without error/retry when no published mock results exist', async () => {
   const getWith = vi.fn(async (path: string) => {
     if (path === '/api/mock-exams') return { exams: [] };

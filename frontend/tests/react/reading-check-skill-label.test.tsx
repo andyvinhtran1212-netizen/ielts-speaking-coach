@@ -89,6 +89,31 @@ describe('Reading practice check: skill label and error copy (READING-CHECK-SKIL
     expect((await feedback()).textContent).toBe('✗ Chưa đúng — kỹ năng cần luyện: paraphrase_new. Đáp án: the author');
   });
 
+  it('works where Object.hasOwn does not exist (Safari 15.0–15.3)', async () => {
+    // jsdom's own CSS code calls Object.hasOwn, so it cannot be deleted for
+    // the whole render here. Instead it throws exactly as a missing function
+    // would whenever it is asked about the skill-label map, the call this
+    // change must not make.
+    const original = Object.hasOwn;
+    Object.hasOwn = ((target: object, key: PropertyKey) => {
+      if (target && Object.prototype.hasOwnProperty.call(target, 'writer_view_TFNG')) {
+        throw new TypeError('Object.hasOwn is not a function');
+      }
+      return original(target, key);
+    }) as typeof Object.hasOwn;
+    try {
+      installApi(wrong('writer_view_TFNG'));
+      await answerAndCheck();
+      expect((await feedback()).textContent).toBe("✗ Chưa đúng — kỹ năng cần luyện: Writer's view (T/F/NG). Đáp án: the author");
+      cleanup();
+      installApi(wrong('constructor'));
+      await answerAndCheck();
+      expect((await feedback()).textContent).toBe('✗ Chưa đúng — kỹ năng cần luyện: constructor. Đáp án: the author');
+    } finally {
+      Object.hasOwn = original;
+    }
+  });
+
   it('a failed check shows plain words, never "contract"', async () => {
     installApi(async () => { throw Object.assign(new Error('boom'), { status: 500 }); });
     await answerAndCheck();

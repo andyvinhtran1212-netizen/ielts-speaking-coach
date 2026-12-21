@@ -76,7 +76,8 @@ const SKILL_LABEL: Record<string, string> = {
 // D-432: a wrong answer names the skill in learner words; an unknown tag is
 // shown as it came.
 function skillLabel(tag: string): string {
-  return Object.hasOwn(SKILL_LABEL, tag) ? SKILL_LABEL[tag] : tag;
+  // Own-key check without Object.hasOwn, which Safari 15.0–15.3 lacks.
+  return Object.prototype.hasOwnProperty.call(SKILL_LABEL, tag) ? SKILL_LABEL[tag] : tag;
 }
 
 function messageFor(library: Library, kind: 'empty' | 'error') {

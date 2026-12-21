@@ -23,8 +23,11 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 // D-431: learner copy shows the skill name ("Listening"), never the code; an
 // unknown code is shown as it came.
+// Own-key check without Object.hasOwn, which Safari 15.0–15.3 lacks.
 const skillLabel = (code: string): string =>
-  Object.hasOwn(SKILL_LABELS, code) ? (SKILL_LABELS as Record<string, string>)[code] : code;
+  Object.prototype.hasOwnProperty.call(SKILL_LABELS, code)
+    ? (SKILL_LABELS as Record<string, string>)[code]
+    : code;
 
 interface MockExamSummary {
   id: string;
