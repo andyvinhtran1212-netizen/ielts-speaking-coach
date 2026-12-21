@@ -8,13 +8,12 @@ import { useEffect, useState } from 'react';
 
 import { Button, Dialog, Notice, TextField } from '@/components/ui';
 import { messageOf } from '@/components/admin-directory-ui';
-import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
+import { getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   buildDuplicateBody,
   duplicateDateFields,
   duplicateTitle,
   missingSettings,
-  missingSettingsPatch,
   settingLabel,
 } from '@/lib/mock-exam-duplicate-model.mjs';
 import { newExamCode } from '@/lib/mock-exam-org-model.mjs';
@@ -25,11 +24,21 @@ type ApiError = Error & { status?: number; code?: string | null };
 type Flag = 'loading' | 'on' | 'off' | { error: string };
 type Row = Record<string, unknown>;
 type Body = Record<string, unknown> & { code: string };
-// After a failed create: the draft that exists under the issued code but lacks
-// some copied settings, or an outcome we could not read back yet.
+// After a create whose outcome the server did not confirm: a new exam showed
+// up under the issued code (maybe ours, maybe a concurrent create that won the
+// code), or the list could not be read back yet. Either way the dialog makes
+// no further write; the admin checks the exam on its own page.
 type Pending =
-  | { kind: 'partial'; id: string; body: Body; missing: string[] }
+  | { kind: 'appeared'; id: string; body: Body; missing: string[]; failure: string }
   | { kind: 'unknown'; body: Body; before: Set<string>; failure: string };
+
+// Failures the server returns before it writes anything. Anything else (5xx,
+// a lost response, a 400 from the follow-up write) may come after the draft
+// was committed.
+function definitelyNotCreated(failure: unknown): boolean {
+  const status = (failure as ApiError).status;
+  return status === 401 || status === 403 || status === 409 || status === 422;
+}
 
 async function readExams(): Promise<Row[]> {
   const response = await getBrowserJsonAt(EXAMS_PATH, EXAMS_PATH) as unknown;
@@ -84,35 +93,25 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
   const ready = flag === 'on' || flag === 'off';
   const fields = ready ? duplicateDateFields(source, flag === 'on') : null;
 
-  // Read the list again and decide what the failed create left behind. A
-  // draft under the issued code that was not there before is ours: the API
-  // may have committed it and then failed the follow-up write (skills, dates)
-  // or lost the response. Never invite a new code while that is possible.
-  const reconcile = async (body: Body, before: Set<string>, failure: unknown) => {
+  // Read the list again after an unconfirmed create. Nothing here writes: a
+  // new exam under the code is only reported, never claimed as ours or
+  // patched, because nothing the server returned ties it to this request.
+  const readBack = async (body: Body, before: Set<string>, failure: string) => {
     let exams: Row[];
     try {
       exams = await readExams();
     } catch (caught) {
-      setPending({ kind: 'unknown', body, before, failure: messageOf(failure) });
-      setError(`Không đọc lại được danh sách để biết bản sao đã được tạo chưa. (${messageOf(caught)})`);
+      setPending({ kind: 'unknown', body, before, failure });
+      setError(`Không đọc lại được danh sách để biết đã có kỳ thi mã "${body.code}" chưa. (${messageOf(caught)})`);
       return;
     }
-    const mine = exams.find((row) => row.code === body.code && !before.has(row.id as string));
-    if (!mine) {
+    const appeared = exams.find((row) => row.code === body.code && !before.has(row.id as string));
+    if (!appeared) {
       setPending(null);
-      const taken = (failure as ApiError).status === 409 && (failure as ApiError).code !== 'audiences_disabled';
-      setError(taken
-        ? `Mã "${body.code}" đã có kỳ thi khác dùng. Nhập mã khác. (${messageOf(failure)})`
-        : `Chưa tạo được bản sao. ${messageOf(failure)}`);
+      setError(`Chưa tạo được bản sao. ${failure}`);
       return;
     }
-    const missing = missingSettings(body, mine);
-    if (missing.length === 0) {
-      setPending(null);
-      await onCreated(mine.id as string);
-      return;
-    }
-    setPending({ kind: 'partial', id: mine.id as string, body, missing });
+    setPending({ kind: 'appeared', id: appeared.id as string, body, missing: missingSettings(body, appeared), failure });
     setError(null);
   };
 
@@ -140,11 +139,19 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
       try {
         created = await postBrowserJsonAt(EXAMS_PATH, EXAMS_PATH, body) as { id?: string } | null;
       } catch (caught) {
-        await reconcile(body, before, caught);
+        const failure = caught as ApiError;
+        if (definitelyNotCreated(caught)) {
+          // A 409 is this request losing the code: never recover onto that exam.
+          setError(failure.status === 409 && failure.code !== 'audiences_disabled'
+            ? `Mã "${body.code}" đã có kỳ thi khác dùng. Nhập mã khác. (${messageOf(caught)})`
+            : messageOf(caught));
+          return;
+        }
+        await readBack(body, before, messageOf(caught));
         return;
       }
       if (!created?.id) {
-        await reconcile(body, before, new Error('Máy chủ không trả mã kỳ thi vừa tạo.'));
+        await readBack(body, before, 'Máy chủ không trả mã kỳ thi vừa tạo.');
         return;
       }
       await onCreated(created.id);
@@ -153,26 +160,12 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
     }
   };
 
-  // Store the settings the committed draft is missing, then read it back.
-  const finish = async () => {
-    if (!pending || busy) return;
+  const checkAgain = async () => {
+    if (pending?.kind !== 'unknown' || busy) return;
     setBusy(true);
     setError(null);
     try {
-      if (pending.kind === 'partial') {
-        const patch = missingSettingsPatch(pending.body, pending.missing);
-        try {
-          if (Object.keys(patch).length) {
-            await patchBrowserJsonAt('/admin/mock-exams/{exam_id}', `/admin/mock-exams/${encodeURIComponent(pending.id)}`, patch);
-          }
-        } catch (caught) {
-          setError(`Chưa lưu được cài đặt còn thiếu. ${messageOf(caught)}`);
-          return;
-        }
-        await reconcile(pending.body, new Set(), new Error('Bản sao chưa đủ cài đặt.'));
-      } else {
-        await reconcile(pending.body, pending.before, new Error(pending.failure));
-      }
+      await readBack(pending.body, pending.before, pending.failure);
     } finally {
       setBusy(false);
     }
@@ -185,18 +178,18 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
       busy={busy}
       title="Nhân bản kỳ thi"
       actions={<>
-        {pending
-          ? <Button disabled={busy} onClick={() => void finish()}>{pending.kind === 'partial' ? 'Lưu cài đặt còn thiếu' : 'Kiểm tra lại'}</Button>
-          : <Button disabled={!ready || busy} onClick={() => void submit()}>{busy ? 'Đang tạo…' : 'Tạo bản sao'}</Button>}
-        <Button variant="secondary" disabled={busy} onClick={onClose}>Huỷ</Button>
+        {pending?.kind === 'unknown' && <Button disabled={busy} onClick={() => void checkAgain()}>Kiểm tra lại</Button>}
+        {!pending && <Button disabled={!ready || busy} onClick={() => void submit()}>{busy ? 'Đang tạo…' : 'Tạo bản sao'}</Button>}
+        <Button variant="secondary" disabled={busy} onClick={onClose}>{pending ? 'Xong' : 'Huỷ'}</Button>
       </>}
     >
       <p>Bản sao là một kỳ thi mới ở Nháp, chép cách thi, thời lượng và lớp của kỳ thi gốc. Không chép ngày giờ, đề, người thi, bài làm hay điểm: chọn lại ở bước Tổ chức.</p>
       {flag === 'loading' && <p role="status">Đang đọc cấu hình kỳ thi…</p>}
       {typeof flag === 'object' && <Notice kind="error" title="Chưa đọc được cấu hình kỳ thi">Thử lại sau ít phút. ({flag.error})</Notice>}
-      {pending?.kind === 'partial' && (
-        <Notice kind="warning" title={`Bản sao mã "${pending.body.code}" đã được tạo ở Nháp nhưng chưa đủ cài đặt`}>
-          Chưa lưu: {pending.missing.map(settingLabel).join(', ')}. Bấm &quot;Lưu cài đặt còn thiếu&quot; hoặc <a href={`/admin/mock-tests/${encodeURIComponent(pending.id)}/setup`}>mở bản nháp</a> để sửa. Không tạo bản sao thứ hai.
+      {pending?.kind === 'appeared' && (
+        <Notice kind="warning" title={`Máy chủ chưa xác nhận đã tạo bản sao, nhưng có kỳ thi mã "${pending.body.code}" vừa xuất hiện`}>
+          Có thể đó là bản sao này, cũng có thể là kỳ thi người khác vừa tạo cùng mã. Không tạo thêm bản sao. <a href={`/admin/mock-tests/${encodeURIComponent(pending.id)}/setup`}>Mở kỳ thi mã &quot;{pending.body.code}&quot;</a> để kiểm tra.
+          {pending.missing.length > 0 && <> Kỳ thi đó khác bản sao ở: {pending.missing.map(settingLabel).join(', ')}.</>} ({pending.failure})
         </Notice>
       )}
       {pending?.kind === 'unknown' && (

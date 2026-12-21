@@ -93,10 +93,9 @@ export function settingLabel(key) {
 }
 
 /**
- * The copied settings that `row` (a persisted exam row) does not hold yet.
- * Used when a create failed but a draft with the issued code exists: the
- * API may have committed the draft and lost the follow-up write or the
- * response. `code` is how the row was found, so it is not compared.
+ * The copied settings that `row` (a persisted exam row) does not match.
+ * Shown, read-only, when a create was not confirmed but an exam with the
+ * issued code appeared. `code` is how the row was found, so it is not compared.
  */
 export function missingSettings(body, row) {
   if (!body || !row) return [];
@@ -117,9 +116,3 @@ export function missingSettings(body, row) {
   return missing;
 }
 
-/** The PATCH /admin/mock-exams/{id} body that stores the missing settings again. */
-export function missingSettingsPatch(body, missing) {
-  const patch = {};
-  for (const key of missing) if (key !== 'private_content_copy' && key in body) patch[key] = body[key];
-  return patch;
-}

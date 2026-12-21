@@ -156,7 +156,8 @@ export function MockExamList() {
               </tbody>
             </table>
           )}
-          <DuplicateExamDialog source={duplicating} onClose={() => setDuplicating(null)} onCreated={onCreated} />
+          {/* Closing re-reads the list: an unconfirmed create may have added a row. */}
+          <DuplicateExamDialog source={duplicating} onClose={() => { setDuplicating(null); void load(); }} onCreated={onCreated} />
           <p className={styles.legend}>Kỹ năng: L Listening · R Reading · W Writing · S Speaking. Thi bù của một người nằm trong kỳ thi gốc, không thành kỳ thi riêng.</p>
         </>
       )}

@@ -137,57 +137,61 @@ describe('Nhân bản kỳ thi (item 376)', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('a 409 with no new draft under the code: nothing created, the dialog stays open and asks for another code', async () => {
-    // The server says KT9 is taken but no new draft under KT9 shows up: not ours.
-    const list = mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [SOURCE]] });
+  it('concurrent create wins the code first: the 409 is a conflict, no read-back, the winning draft is never written', async () => {
+    // Another admin created KT9 after our pre-POST read; it is in every later read.
+    const WINNER = { ...COPY, id: 'w1', title: 'Kỳ của người khác', skills: ['reading'], allow_early_advance: false, starts_at: null };
+    const list = mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [WINNER, SOURCE]] });
     post.mockRejectedValue(Object.assign(new Error('Mã kỳ thi đã tồn tại.'), { status: 409 }));
     const dialog = await openDuplicate();
     fireEvent.change(within(dialog).getByLabelText('Mã kỳ thi mới'), { target: { value: 'KT9' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo bản sao' }));
 
     expect(await within(dialog).findByText(/Mã "KT9" đã có kỳ thi khác dùng\. Nhập mã khác\./)).toBeTruthy();
+    expect(list.reads()).toBe(2);
+    expect(patch).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(dialog).queryByRole('link', { name: /Mở kỳ thi/ })).toBeNull();
     expect(screen.queryByText('Đã tạo bản sao ở Nháp')).toBeNull();
-    expect(list.reads()).toBe(3);
+    // The admin may try again with another code.
+    expect(within(dialog).getByRole('button', { name: 'Tạo bản sao' })).toBeTruthy();
   });
 
-  it('draft committed but the follow-up write failed: shows what is missing, stores it with PATCH, never creates twice', async () => {
-    // The draft exists under KT9 without the migration-445 settings.
+  it('concurrent create with our response lost: the new exam is only reported, never claimed or patched', async () => {
+    const WINNER = { ...COPY, id: 'w1', title: 'Kỳ của người khác', skills: ['reading'], allow_early_advance: false, starts_at: null };
+    mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [WINNER, SOURCE]] });
+    post.mockRejectedValue(new Error('Mất kết nối'));
+    const dialog = await openDuplicate();
+    fireEvent.change(within(dialog).getByLabelText('Mã kỳ thi mới'), { target: { value: 'KT9' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo bản sao' }));
+
+    expect(await within(dialog).findByText('Máy chủ chưa xác nhận đã tạo bản sao, nhưng có kỳ thi mã "KT9" vừa xuất hiện')).toBeTruthy();
+    expect(within(dialog).getByText(/khác bản sao ở: Tên kỳ thi, Kỹ năng, Cho làm phần sau sớm\./)).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Mở kỳ thi mã "KT9"' }).getAttribute('href')).toBe('/admin/mock-tests/w1/setup');
+    // No write of any kind, no second create, no success.
+    expect(within(dialog).queryByRole('button', { name: 'Tạo bản sao' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: /Lưu/ })).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Đã tạo bản sao ở Nháp')).toBeNull();
+  });
+
+  it('follow-up write failed (500): the committed draft is reported with its missing settings, read-only', async () => {
     const PARTIAL = { ...COPY, skills: null, allow_early_advance: false, starts_at: null };
-    const FULL = { ...COPY, starts_at: '2026-12-24T12:30:00+00:00' };
-    mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [PARTIAL, SOURCE], [FULL, SOURCE]] });
+    const list = mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [PARTIAL, SOURCE]] });
     post.mockRejectedValue(Object.assign(new Error('Lỗi máy chủ'), { status: 500 }));
-    patch.mockResolvedValue({ id: 'e9' });
     const dialog = await openDuplicate();
     fireEvent.change(within(dialog).getByLabelText('Mã kỳ thi mới'), { target: { value: 'KT9' } });
     fireEvent.change(within(dialog).getByLabelText(/Giờ bắt đầu/), { target: { value: '2026-12-24T19:30' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo bản sao' }));
 
-    expect(await within(dialog).findByText('Bản sao mã "KT9" đã được tạo ở Nháp nhưng chưa đủ cài đặt')).toBeTruthy();
-    expect(within(dialog).getByText(/Chưa lưu: Kỹ năng, Cho làm phần sau sớm, Giờ bắt đầu\./)).toBeTruthy();
-    expect(within(dialog).getByRole('link', { name: 'mở bản nháp' }).getAttribute('href')).toBe('/admin/mock-tests/e9/setup');
-    // No second create and no "enter another code".
-    expect(within(dialog).queryByRole('button', { name: 'Tạo bản sao' })).toBeNull();
-    expect(within(dialog).queryByText(/Nhập mã khác/)).toBeNull();
-
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu cài đặt còn thiếu' }));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith('/admin/mock-exams/e9', {
-      skills: ['listening', 'reading', 'writing', 'speaking'], allow_early_advance: true, starts_at: '2026-12-24T19:30:00+07:00',
-    }));
-    expect(await screen.findByRole('link', { name: 'Tổ chức bản sao' })).toBeTruthy();
-    expect(post).toHaveBeenCalledTimes(1);
-  });
-
-  it('response lost after commit: the read-back finds the complete draft and reports success without a second POST', async () => {
-    mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [COPY, SOURCE]] });
-    post.mockRejectedValue(new Error('Mất kết nối'));
-    const dialog = await openDuplicate();
-    fireEvent.change(within(dialog).getByLabelText('Mã kỳ thi mới'), { target: { value: 'KT9' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo bản sao' }));
-    expect(await screen.findByRole('link', { name: 'Tổ chức bản sao' })).toBeTruthy();
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(await within(dialog).findByText(/khác bản sao ở: Kỹ năng, Cho làm phần sau sớm, Giờ bắt đầu\./)).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Mở kỳ thi mã "KT9"' }).getAttribute('href')).toBe('/admin/mock-tests/e9/setup');
     expect(patch).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    // Closing reads the list again so the row shows up.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xong' }));
+    await waitFor(() => expect(list.reads()).toBe(4));
+    expect(await screen.findByRole('link', { name: 'Thi thử cuối khoá (bản sao)' })).toBeTruthy();
   });
 
   it('outcome unknown when the read-back fails: no new create until "Kiểm tra lại" reads the list', async () => {
@@ -204,6 +208,7 @@ describe('Nhân bản kỳ thi (item 376)', () => {
     expect(await within(dialog).findByText(/Chưa tạo được bản sao\. Hết thời gian chờ/)).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Tạo bản sao' })).toBeTruthy();
     expect(post).toHaveBeenCalledTimes(1);
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it('an audience read error other than the flag keeps "Tạo bản sao" disabled', async () => {
