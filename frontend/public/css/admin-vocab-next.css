@@ -58,6 +58,16 @@
 .avv-flag p { margin: 0; color: var(--av-text-secondary); line-height: 1.6; }
 .avv-flag__controls { display: grid; gap: 9px; }
 .avv-flag__controls > div { display: flex; gap: 8px; justify-content: flex-end; }
+.avv-flag__controls select { min-height: 42px; padding: 8px 11px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; }
+.avv-flag__controls > .avv-bulk-cohorts { display: grid; gap: 6px; justify-content: stretch; max-height: 220px; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); }
+.avv-flag__controls label.avv-bulk-check { display: flex; align-items: center; gap: 8px; color: var(--av-text-primary); font-size: .88rem; font-weight: 500; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.avv-bulk-check input { min-height: auto; width: 16px; height: 16px; margin: 0; padding: 0; }
+.avv-bulk-empty { color: var(--av-text-muted); font-size: .84rem; }
+.avv-flag__controls > .avv-bulk-preview { display: grid; gap: 10px; justify-content: stretch; padding: 14px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); }
+.avv-bulk-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.avv-bulk-counts div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); }
+.avv-bulk-counts dt { color: var(--av-text-secondary); font-size: .82rem; }
+.avv-bulk-counts dd { margin: 0; font-family: var(--av-font-mono); font-weight: 700; }
 .avv-ratings { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
 .avv-ratings > div { position: relative; overflow: hidden; display: flex; justify-content: space-between; padding: 11px 12px 14px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-card); }
 .avv-ratings span { text-transform: capitalize; color: var(--av-text-secondary); font-size: .8rem; }

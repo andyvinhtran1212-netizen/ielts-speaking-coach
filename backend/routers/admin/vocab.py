@@ -5,16 +5,21 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+import json
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 import uuid as _uuid
-from typing import Any, Literal
+from typing import Any, Literal, Union
 from pydantic import BaseModel, Field, model_validator
+from config import settings
 from database import supabase_admin
+from services import class_archive_service, class_membership_service, test_data_visibility
 from services.errors import clip_user_value, clip_user_values, new_ref, safe_error
 
 from routers.admin import (  # noqa: E402 — defined above this block in the package
+    _actor_id,
     logger,
     router,
     require_admin,
@@ -107,6 +112,242 @@ async def admin_set_vocab_flag(
     action = "enabled" if payload.enabled else "disabled"
     logger.info("[admin] vocab flag %s for user %s", action, user_id)
     return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+
+
+# ── VOCAB FLAG BULK (VOCAB-FLAG-BULK-COHORT-1 / #234 / D-257) ────────────────
+
+_BULK_USER_CHUNK = 100
+_BULK_ALLOWED_ROLES = frozenset({"user", "student"})
+
+
+class VocabFlagBulkPayload(BaseModel):
+    cohort_ids: list[str] | Literal["all_cohorts"]
+    enabled: bool
+    dry_run: bool = True
+    expected_count: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_request(self) -> "VocabFlagBulkPayload":
+        if isinstance(self.cohort_ids, list):
+            cleaned = list(dict.fromkeys(str(cid).strip() for cid in self.cohort_ids if str(cid).strip()))
+            if not cleaned:
+                raise ValueError("cohort_ids must not be empty")
+            if len(cleaned) > 200:
+                raise ValueError("cohort_ids exceeds maximum of 200")
+            self.cohort_ids = cleaned
+        if not self.dry_run and self.expected_count is None:
+            raise ValueError("expected_count is required when dry_run is false")
+        return self
+
+
+class VocabFlagBulkDryRunOut(BaseModel):
+    targets: int
+    already: int
+    will_change: int
+    no_account: int
+    global_enabled: bool
+
+
+class VocabFlagBulkWriteOut(BaseModel):
+    changed: int
+    failed: int
+
+
+class _BulkCountConflict(Exception):
+    def __init__(self, actual: int, expected: int):
+        super().__init__(f"expected {expected}, got {actual}")
+        self.actual = actual
+        self.expected = expected
+
+
+def _fetch_bulk_cohorts(db, cohort_ids: list[str] | Literal["all_cohorts"]) -> list[str]:
+    if cohort_ids == "all_cohorts":
+        rows = (db.table("cohorts").select("id, is_active, archived_at").execute().data) or []
+    else:
+        rows = (
+            db.table("cohorts")
+            .select("id, is_active, archived_at")
+            .in_("id", cohort_ids)
+            .execute()
+            .data
+        ) or []
+    return [
+        str(row["id"])
+        for row in rows
+        if isinstance(row, dict) and row.get("id") and not class_archive_service.is_cohort_archived(row)
+    ]
+
+
+def _resolve_bulk_vocab_targets(
+    db, cohort_ids: list[str] | Literal["all_cohorts"], enabled: bool,
+) -> tuple[dict[str, int], list[str]]:
+    resolved_cohorts = _fetch_bulk_cohorts(db, cohort_ids)
+    no_account_students: set[str] = set()
+    candidate_user_ids: dict[str, None] = {}
+    for cid in resolved_cohorts:
+        students = class_membership_service.active_students_for_cohort(db, cid, columns="id, user_id")
+        for student in students:
+            if not isinstance(student, dict):
+                continue
+            uid = str(student.get("user_id") or "").strip()
+            if not uid:
+                sid = str(student.get("id") or "")
+                if sid:
+                    no_account_students.add(sid)
+                continue
+            candidate_user_ids.setdefault(uid, None)
+
+    user_ids = list(candidate_user_ids.keys())
+    found_users: dict[str, dict] = {}
+    for offset in range(0, len(user_ids), _BULK_USER_CHUNK):
+        chunk = user_ids[offset:offset + _BULK_USER_CHUNK]
+        rows = (
+            db.table("users")
+            .select("id, role, email, feature_flags")
+            .in_("id", chunk)
+            .execute()
+            .data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id"):
+                found_users[str(row["id"])] = row
+
+    missing_account = 0
+    already = 0
+    to_change: list[str] = []
+    for uid in user_ids:
+        user_row = found_users.get(uid)
+        if user_row is None:
+            missing_account += 1
+            continue
+        role = str(user_row.get("role") or "").strip().lower()
+        if role not in _BULK_ALLOWED_ROLES:
+            continue
+        if test_data_visibility.is_test_email(user_row.get("email")):
+            continue
+        flags = user_row.get("feature_flags")
+        current = isinstance(flags, dict) and flags.get("vocab_enabled") is True
+        if current == enabled:
+            already += 1
+        else:
+            to_change.append(uid)
+
+    counts = {
+        "targets": already + len(to_change),
+        "already": already,
+        "will_change": len(to_change),
+        "no_account": len(no_account_students) + missing_account,
+    }
+    return counts, to_change
+
+
+def _bulk_vocab_flag_dry_run_sync(
+    cohort_ids: list[str] | Literal["all_cohorts"], enabled: bool,
+) -> dict[str, Any]:
+    counts, _ = _resolve_bulk_vocab_targets(supabase_admin, cohort_ids, enabled)
+    logger.info(
+        "[admin] vocab flag bulk dry_run enabled=%s targets=%d already=%d will_change=%d no_account=%d",
+        enabled, counts["targets"], counts["already"], counts["will_change"], counts["no_account"],
+    )
+    return {
+        **counts,
+        "global_enabled": bool(settings.VOCAB_BANK_FEATURE_FLAG_ENABLED),
+    }
+
+
+def _bulk_vocab_flag_apply_sync(
+    admin_id: str | None,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+    expected_count: int,
+) -> dict[str, int]:
+    counts, to_change = _resolve_bulk_vocab_targets(supabase_admin, cohort_ids, enabled)
+    actual = counts["will_change"]
+    if actual != expected_count:
+        raise _BulkCountConflict(actual=actual, expected=expected_count)
+
+    changed = 0
+    failed = 0
+    for uid in to_change:
+        try:
+            fresh_res = (
+                supabase_admin.table("users")
+                .select("id, feature_flags")
+                .eq("id", uid)
+                .limit(1)
+                .execute()
+            )
+            fresh_rows = fresh_res.data or []
+            if not fresh_rows:
+                failed += 1
+                continue
+            raw_flags = fresh_rows[0].get("feature_flags")
+            merged = dict(raw_flags) if isinstance(raw_flags, dict) else {}
+            if (merged.get("vocab_enabled") is True) == enabled:
+                continue
+            merged["vocab_enabled"] = enabled
+            supabase_admin.table("users").update({"feature_flags": merged}).eq("id", uid).execute()
+            changed += 1
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            logger.warning("[admin] vocab flag bulk row update failed: %s", exc.__class__.__name__)
+
+    try:
+        supabase_admin.table("governance_audit").insert({
+            "action": "vocab_flag_bulk",
+            "admin_id": admin_id,
+            "detail": json.dumps(
+                {
+                    "enabled": enabled,
+                    "cohort_ids": cohort_ids,
+                    "changed": changed,
+                    "failed": failed,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }).execute()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin] vocab flag bulk audit write failed: %s", exc.__class__.__name__)
+
+    logger.info(
+        "[admin] vocab flag bulk applied enabled=%s changed=%d failed=%d",
+        enabled, changed, failed,
+    )
+    return {"changed": changed, "failed": failed}
+
+
+@router.post(
+    "/vocab/flag-bulk",
+    response_model=Union[VocabFlagBulkDryRunOut, VocabFlagBulkWriteOut],
+)
+async def admin_set_vocab_flag_bulk(
+    payload: VocabFlagBulkPayload,
+    authorization: str | None = Header(default=None),
+):
+    """Preview or bulk-toggle vocab_enabled for active learners across cohorts."""
+    admin = await require_admin(authorization)
+    if payload.dry_run:
+        return await asyncio.to_thread(
+            _bulk_vocab_flag_dry_run_sync, payload.cohort_ids, payload.enabled,
+        )
+    try:
+        return await asyncio.to_thread(
+            _bulk_vocab_flag_apply_sync,
+            _actor_id(admin),
+            payload.cohort_ids,
+            payload.enabled,
+            int(payload.expected_count),
+        )
+    except _BulkCountConflict as conflict:
+        logger.info(
+            "[admin] vocab flag bulk conflict expected=%d actual=%d",
+            conflict.expected, conflict.actual,
+        )
+        raise HTTPException(
+            409,
+            f"Số học viên sẽ thay đổi đã đổi ({conflict.actual} khác {conflict.expected}). Vui lòng xem trước lại.",
+        ) from None
 
 
 # ── POST /admin/vocab/backfill-enrichment ─────────────────────────────────────
