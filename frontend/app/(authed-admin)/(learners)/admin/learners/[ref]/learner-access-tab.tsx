@@ -359,11 +359,19 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           onClose={() => setExtending(null)}
           onHold={(entitlementId, days, token, requestKey, reason) => {
             // Keep `token` per HTTP send so a late answer never clears a newer
-            // send's hold, while `requestKey` + `reason` persist across retries.
+            // send's hold, while `requestKey` + original payload persist across retries.
             const uid = extending.userId;
             const byId = { ...readUnconfirmedExtends(storage(), uid) };
-            byId[entitlementId] = byId[entitlementId]
-              ? { ...byId[entitlementId], days, token, requestKey: requestKey ?? null, reason: reason ?? null }
+            const existing = byId[entitlementId];
+            const keepPayload = Boolean(existing?.requestKey && requestKey && existing.requestKey === requestKey);
+            byId[entitlementId] = existing
+              ? {
+                ...existing,
+                days: keepPayload ? existing.days : days,
+                token,
+                requestKey: requestKey ?? null,
+                reason: keepPayload ? existing.reason : (reason ?? null),
+              }
               : unconfirmedExtend({ entitlementId, days, token, requestKey: requestKey ?? null, reason: reason ?? null,
                 history: extendHistory(events, entitlementId), expiresAt: extending.expiresAt });
             putUnconfirmed(uid, byId);

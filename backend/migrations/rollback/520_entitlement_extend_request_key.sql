@@ -14,7 +14,7 @@ BEGIN
              to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text)'),
              to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')
          )
-           AND prosrc LIKE '%fn_entitlement_end_of_day_vn%'
+           AND pg_catalog.strpos(prosrc, 'fn_entitlement_end_of_day_vn') > 0
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '55000',
             MESSAGE = '518_applied_compose_first: refusing rollback that would drop fn_entitlement_end_of_day_vn';

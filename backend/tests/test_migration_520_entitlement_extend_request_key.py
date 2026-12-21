@@ -121,7 +121,11 @@ async def pg():
         yield harness
     finally:
         for other in harness.extra:
+            if other.is_in_transaction():
+                await other.execute("ROLLBACK")
             await other.close()
+        if con.is_in_transaction():
+            await con.execute("ROLLBACK")
         await con.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await con.close()
 
@@ -263,6 +267,8 @@ async def test_520_signature_privileges_idempotency_conflict_and_rollback(pg: Ha
     )
     with pytest.raises(asyncpg.exceptions.ObjectNotInPrerequisiteStateError, match="518_applied_compose_first"):
         await pg.con.execute(pg.sql(M520))
+    if pg.con.is_in_transaction():
+        await pg.con.execute("ROLLBACK")
 
 
 @pytest.mark.asyncio

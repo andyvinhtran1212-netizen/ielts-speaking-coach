@@ -475,8 +475,12 @@ describe('ADMIN-EXTEND-GRANT-EXTRA-1 part 1: nút "Gia hạn {khoá}" (D-278)', 
     await waitFor(() =>
       expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/users/${UID}/access`).length).toBeGreaterThan(readsBefore),
     );
-    // Hold is still active after reopening, keeping firstKey.
+    // Hold is still active after reopening, keeping firstKey and the original payload.
     expect(await within(zone).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
     expect(window.sessionStorage.length).toBeGreaterThan(0);
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn Course 1' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect((within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }) as HTMLInputElement).value).toBe('21');
+    expect((within(dialog).getByRole('textbox', { name: /Lý do/ }) as HTMLTextAreaElement).value).toBe('Lý do ban đầu');
   });
 });

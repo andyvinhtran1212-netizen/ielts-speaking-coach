@@ -52,7 +52,7 @@ BEGIN
              to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text)'),
              to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')
          )
-           AND prosrc LIKE '%fn_entitlement_end_of_day_vn%'
+           AND pg_catalog.strpos(prosrc, 'fn_entitlement_end_of_day_vn') > 0
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '55000',
             MESSAGE = '518_applied_compose_first: compose fn_entitlement_end_of_day_vn into 520 before applying';
@@ -165,16 +165,11 @@ BEGIN
            AND ix.indnkeyatts = 1
            AND a.attname = 'request_key'
            AND ix.indpred IS NOT NULL
-           AND pg_catalog.lower(
-               pg_catalog.regexp_replace(
-                   pg_catalog.pg_get_expr(ix.indpred, ix.indrelid),
-                   '[()\s]+', '', 'g'
-               )
-           ) IN (
-               'action=''extend''::textandrequest_keyisnotnull',
-               'action=''extend''andrequest_keyisnotnull',
-               'request_keyisnotnullandaction=''extend''::text',
-               'request_keyisnotnullandaction=''extend'''
+           AND pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) IN (
+               '((action = ''extend''::text) AND (request_key IS NOT NULL))',
+               '((request_key IS NOT NULL) AND (action = ''extend''::text))',
+               '((action = ''extend'') AND (request_key IS NOT NULL))',
+               '((request_key IS NOT NULL) AND (action = ''extend''))'
            )
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: unique index missing, invalid, or wrong definition';
