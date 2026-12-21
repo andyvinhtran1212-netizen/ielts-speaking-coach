@@ -79,21 +79,28 @@ describe('check bắt buộc của staging luôn báo về', () => {
   test('backend-tests.yml — job nặng skip theo `changes`, matrix thì không skip ở mức job', () => {
     const j = jobs(read('backend-tests.yml'));
     assert.ok(j.changes, 'thiếu job `changes`');
-    const gate = "(github.event_name == 'push' || needs.changes.outputs.run_tests != 'false')";
-    for (const key of ['backend-collect', 'frontend']) {
+    const testsGate = "(github.event_name == 'push' || needs.changes.outputs.run_tests != 'false')";
+    const backendGate = "(github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false'))";
+    const pg17Gate = "(github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false'))";
+    for (const [key, expectedGate] of [
+      ['backend-collect', backendGate],
+      ['backend-pg17', pg17Gate],
+      ['backend-pg17-verify', pg17Gate],
+      ['frontend', testsGate],
+    ]) {
       assert.match(jobLevel(j[key], 'needs') ?? '', /changes/, `${key} phải needs: changes`);
       const cond = jobLevel(j[key], 'if') ?? '';
       // `!cancelled()`: `changes` hỏng ⇒ output rỗng ⇒ job nặng VẪN chạy (fail closed).
-      assert.ok(cond.includes('!cancelled()') && cond.includes(gate), `${key}: if sai — ${cond}`);
+      assert.ok(cond.includes('!cancelled()') && cond.includes(expectedGate), `${key}: if sai — ${cond}`);
     }
 
     const shard = j['backend-shard'];
     assert.match(jobLevel(shard, 'name'), /\$\{\{ matrix\.shard \}\}/);
     assert.equal(jobLevel(shard, 'if')?.trim(), 'if: ${{ !cancelled() }}',
       'job matrix không được skip ở mức job: tên check sẽ không nở');
-    assert.ok(shard.some((l) => l.includes(`RUN_TESTS: \${{ ${gate} }}`)), 'thiếu RUN_TESTS');
+    assert.ok(shard.some((l) => l.includes(`RUN_TESTS: \${{ ${backendGate} }}`)), 'thiếu RUN_TESTS');
     // Cùng cổng cho service Postgres: lệch thì shard chạy test mà không có PG.
-    assert.ok(shard.some((l) => l.includes(`image: \${{ ${gate} && 'postgres:16' || '' }}`)),
+    assert.ok(shard.some((l) => l.includes(`image: \${{ ${backendGate} && 'postgres:16' || '' }}`)),
       'image Postgres phải theo đúng cổng RUN_TESTS');
     // Mọi step trừ dòng báo «bỏ qua» đều phải gác bằng RUN_TESTS.
     const steps = shard.join('\n').split(/\n {6}- /).slice(1);
@@ -109,7 +116,12 @@ describe('check bắt buộc của staging luôn báo về', () => {
     const src = read('next-native-browser.yml');
     const j = jobs(src);
     assert.ok(j.changes, 'thiếu job `changes`');
-    const gate = "(github.event_name != 'pull_request' || needs.changes.outputs.run_tests != 'false')";
+    const gate = "(github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false')";
+    assert.ok(j.changes.some((l) => l.includes("id: filter_browser")), 'thiếu filter_browser');
+    assert.ok(j.changes.some((l) => l.includes("id: filter_browser_data")), 'thiếu filter_browser_data');
+    assert.ok(j.changes.some((l) => l.includes('predicate-quantifier: every')), 'filter_browser phải dùng every');
+    assert.ok(j.changes.some((l) => l.includes("'backend/content/**'")), 'phải giữ backend/content/**');
+    assert.ok(j.changes.some((l) => l.includes("'backend/services/grammar_quiz_reviewed_sources.json'")), 'phải giữ grammar_quiz_reviewed_sources.json');
     const br = j['browser-regression'];
     assert.match(jobLevel(br, 'needs') ?? '', /changes/);
     assert.equal(jobLevel(br, 'if')?.trim(), 'if: ${{ !cancelled() }}',

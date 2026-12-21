@@ -53,13 +53,14 @@ jobs:
   # failure here run every heavy step (fail closed).
   changes:
     name: Changed paths (Next-native gate)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
       run_tests: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.run_tests }}
+      run_browser: ${{ github.event_name != 'pull_request' && 'true' || (steps.filter.outputs.run_tests == 'false' && 'false') || (steps.filter_browser.outputs.non_backend == 'false' && steps.filter_browser_data.outputs.backend_data == 'false' && 'false') || 'true' }}
     steps:
       # On pull_request the action lists the PR files through the API (renames
       # count both old and new path), so no checkout is needed.
@@ -743,16 +744,42 @@ jobs:
               - 'frontend/tests/**'
               - 'backend/**'
 
+      # D-407: skip the mock-fixture browser regression on PRs whose only
+      # changes are under backend/ (plus generated frontend/types/api.d.ts),
+      # unless they touch backend data files actually read by browser verifiers.
+      - name: Check for non-backend browser changes
+        id: filter_browser
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: every
+          filters: |
+            non_backend:
+              - '!backend/**'
+              - '!frontend/types/api.d.ts'
+
+      - name: Check for backend data read by browser verifiers
+        id: filter_browser_data
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some
+          filters: |
+            backend_data:
+              - 'backend/content/**'
+              - 'backend/services/grammar_quiz_reviewed_sources.json'
+
       - name: Report
         env:
           EVENT: ${{ github.event_name }}
           RUN: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.run_tests }}
+          RUN_BROWSER: ${{ github.event_name != 'pull_request' && 'true' || (steps.filter.outputs.run_tests == 'false' && 'false') || (steps.filter_browser.outputs.non_backend == 'false' && steps.filter_browser_data.outputs.backend_data == 'false' && 'false') || 'true' }}
         run: |
-          echo "event=$EVENT run_tests=${RUN:-<empty, heavy steps run>}"
+          echo "event=$EVENT run_tests=${RUN:-<empty, heavy steps run>} run_browser=${RUN_BROWSER:-<empty, heavy steps run>}"
 
   browser-regression:
     name: Next-native browser regression
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     # 45: the ADMINGROUP-0077 route-group flow visits every ordered pair of
     # (authed-admin) pages; after T007 it alone takes ~12 min and the job ran
     # past 30 (570be010).
@@ -765,7 +792,7 @@ jobs:
     if: ${{ !cancelled() }}
     env:
       # 'true' unless this is a PR that touches none of the `changes` globs.
-      RUN_BROWSER: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.run_tests != 'false') }}
+      RUN_BROWSER: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
     defaults:
       run:
         working-directory: frontend
@@ -1712,11 +1739,11 @@ jobs:
   # on 3211 and stubs every API call, so no fixture API is needed.
   reading-native-layout:
     name: Reading-native layout (FR-018)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     # Không bắt buộc: skip ở mức job khi PR không chạm danh sách (`changes`).
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_tests != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
     defaults:
       run:
         working-directory: frontend
