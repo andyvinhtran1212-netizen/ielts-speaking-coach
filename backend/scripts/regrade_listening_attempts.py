@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import supabase_admin            # noqa: E402
 from services import listening_test_grader as grader  # noqa: E402
+from services import mock_correction_service   # noqa: E402
 from services.mock_review_workflow import _merge_review_ai_draft  # noqa: E402
 
 _ATTEMPT_COLS = ("id,user_id,test_id,status,score,band_estimate,answers,sitting_id,"
@@ -143,6 +144,16 @@ def _test_codes(test_ids: list[str]) -> dict[str, str]:
     return codes
 
 
+def _effective_answer_key(test_id: str) -> list[dict]:
+    """The key a practice submit grades with: the exercise key plus reviewed
+    scoring overrides (attempts.py::_listening_answer_key_for_attempt). The
+    override rows are read fail-closed: a measure must not silently drop them."""
+    overrides = mock_correction_service._current_explanation_rows(
+        "listening", test_id, db=supabase_admin, tolerate_unavailable=False)
+    return mock_correction_service.apply_scoring_overrides(
+        "listening", test_id, _answer_key(test_id), frozen_rows=overrides)
+
+
 def impact_number_forms(days: int) -> int:
     """D-412 (LIS-NUMBER-FORMS-IMPACT-1): how many answers the flag would turn.
 
@@ -158,15 +169,15 @@ def impact_number_forms(days: int) -> int:
     mocks = [a for a in attempts if a.get("sitting_id")]
     practice = [a for a in attempts if not a.get("sitting_id")]
     keys: dict[str, list[dict]] = {}
-    to_right = to_wrong = policy_changed = 0
+    to_right = to_wrong = policy_to_right = policy_to_wrong = 0
     changed_attempts: set[str] = set()
     changed_users: set[str] = set()
     per_test: Counter = Counter()
-    samples: list[tuple[str, str]] = []
+    per_item: Counter = Counter()  # (test, q_num, paper answer): paper data only
     for a in practice:
         tid = a["test_id"]
         if tid not in keys:
-            keys[tid] = _answer_key(tid)
+            keys[tid] = _effective_answer_key(tid)
         answers = a.get("answers") or []
         old = grader.grade_attempt(answers, keys[tid])["per_question"]
         new = grader.grade_attempt(answers, keys[tid], number_forms=True,
@@ -176,32 +187,37 @@ def impact_number_forms(days: int) -> int:
             prior = before.get(row["q_num"])
             if prior is None or bool(prior["correct"]) == bool(row["correct"]):
                 continue
+            # Count the direction first: a pinned-policy regression is still a
+            # regression and must fail the run.
             if row.get("response_policy_ref") is not None:
-                policy_changed += 1
+                if row["correct"]:
+                    policy_to_right += 1
+                else:
+                    policy_to_wrong += 1
                 continue
             if row["correct"]:
                 to_right += 1
-                if len(samples) < 10:
-                    samples.append((row.get("expected") or "", row.get("user_answer") or ""))
+                per_item[(tid, row["q_num"], row.get("expected") or "")] += 1
             else:
                 to_wrong += 1
             changed_attempts.add(a["id"])
             changed_users.add(a.get("user_id") or "")
             per_test[tid] += 1
 
-    codes = _test_codes(list(per_test))
+    codes = _test_codes(list(per_test) + [t for t, _q, _e in per_item])
     print(f"đo tác động cờ dạng số (D-368 + D-376), {days} ngày, CHỈ ĐỌC")
     print(f"lượt đã nộp: {len(attempts)} · luyện tập: {len(practice)} · thi thử bỏ qua: {len(mocks)}")
     print(f"lượt có ≥1 câu đổi: {len(changed_attempts)} · người: {len(changed_users)}")
     print(f"câu sai→đúng: {to_right} · đúng→sai: {to_wrong}")
-    print(f"câu có response_policy đổi kết quả (đếm riêng): {policy_changed}")
+    print(f"câu có response_policy (đếm riêng): sai→đúng {policy_to_right} · đúng→sai {policy_to_wrong}")
     print("top 10 đề:")
     for tid, n in per_test.most_common(10):
         print(f"  {codes.get(tid, tid)}: {n}")
-    print("10 mẫu (đáp án | câu trả lời):")
-    for expected, typed in samples:
-        print(f"  {expected!r} | {typed!r}")
-    if to_wrong:
+    # Paper keys only: a learner's typed text is never printed.
+    print("top 10 câu sai→đúng (đề · câu · đáp án trên đề: số lượt):")
+    for (tid, q_num, expected), n in per_item.most_common(10):
+        print(f"  {codes.get(tid, tid)} · {q_num} · {expected!r}: {n}")
+    if to_wrong or policy_to_wrong:
         print("✗ có câu đúng→sai — luật mới phải chỉ nhận thêm; dừng và báo")
         return 2
     return 0

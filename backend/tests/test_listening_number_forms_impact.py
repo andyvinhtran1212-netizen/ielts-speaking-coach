@@ -38,9 +38,10 @@ class _Query:
 
 
 class _DB:
-    def __init__(self, attempts):
+    def __init__(self, attempts, overrides=()):
         self.rows = {"listening_test_attempts": attempts,
-                     "listening_tests": [{"id": "t-uuid", "test_id": "ILR-LIS-T1"}]}
+                     "listening_tests": [{"id": "t-uuid", "test_id": "ILR-LIS-T1"}],
+                     "web_explanation_objects": list(overrides)}
         self.ranges, self.since = [], None
 
     def table(self, name):
@@ -53,8 +54,8 @@ def _attempt(id_, answers, **extra):
             "answers": [{"q_num": q, "user_answer": a} for q, a in answers], **extra}
 
 
-def _run(monkeypatch, capsys, attempts, *argv):
-    db = _DB(attempts)
+def _run(monkeypatch, capsys, attempts, *argv, overrides=()):
+    db = _DB(attempts, overrides)
     monkeypatch.setattr(script, "supabase_admin", db)
     monkeypatch.setattr(script, "_answer_key", lambda _tid: deepcopy(KEY))
     monkeypatch.setattr("sys.argv", ["regrade", "--impact-number-forms", *argv])
@@ -78,7 +79,8 @@ def test_counts_answers_the_flag_turns_right_and_skips_mocks(monkeypatch, capsys
     assert "lượt có ≥1 câu đổi: 2 · người: 2" in text
     assert "câu sai→đúng: 3 · đúng→sai: 0" in text
     assert "ILR-LIS-T1: 3" in text
-    assert "'15' | 'fifteen'" in text and "'car-park' | 'car park'" in text
+    assert "ILR-LIS-T1 · 1 · '15': 2" in text and "ILR-LIS-T1 · 2 · 'car-park': 1" in text
+    assert "fifteen" not in text and "car park" not in text  # no typed learner text
     assert db.since and db.ranges == [(0, 999)]
     assert "user-" not in text  # no learner identifiers in the report
 
@@ -113,3 +115,57 @@ def test_the_mode_is_exclusive_with_the_regrade_targets(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_:
         script.main()
     assert exit_.value.code == 2
+
+
+def _policy_flip(monkeypatch, *, to_correct):
+    real = grader.grade_attempt
+
+    def flipped(answers, key, **flags):
+        result = real(answers, key, **flags)
+        for row in result["per_question"]:
+            if row["q_num"] == 3:
+                row["correct"] = to_correct if flags.get("number_forms") else not to_correct
+                if flags.get("number_forms"):
+                    row["response_policy_ref"] = "policy-1"
+        return result
+
+    monkeypatch.setattr(script.grader, "grade_attempt", flipped)
+
+
+def test_a_pinned_policy_right_to_wrong_change_fails_the_run(monkeypatch, capsys):
+    _policy_flip(monkeypatch, to_correct=False)
+    code, out, _db = _run(monkeypatch, capsys, [_attempt("a", [(3, "Brighton")])])
+    assert code == 2
+    assert "câu sai→đúng: 0 · đúng→sai: 0" in out.out
+    assert "response_policy (đếm riêng): sai→đúng 0 · đúng→sai 1" in out.out
+
+
+def test_a_pinned_policy_wrong_to_right_change_is_counted_apart(monkeypatch, capsys):
+    _policy_flip(monkeypatch, to_correct=True)
+    code, out, _db = _run(monkeypatch, capsys, [_attempt("a", [(3, "Brighton")])])
+    assert code == 0
+    assert "response_policy (đếm riêng): sai→đúng 1 · đúng→sai 0" in out.out
+
+
+def test_an_already_accepted_override_form_is_not_a_change(monkeypatch, capsys):
+    override = {"listening_test_id": "t-uuid", "is_current": True, "question_number": 1, "payload": {
+        "audit": {"release_adjudication": {"override_version": "cambridge-release-overrides/1.0"}},
+        "item": {"answer": {"canonical": "15", "accepted_forms": ["15", "fifteen"]}}}}
+    code, out, _db = _run(monkeypatch, capsys, [_attempt("a", [(1, "fifteen")])],
+                          overrides=[override])
+    assert code == 0
+    assert "câu sai→đúng: 0 · đúng→sai: 0" in out.out
+
+
+def test_unreadable_overrides_stop_the_measure(monkeypatch, capsys):
+    class _Broken(_DB):
+        def table(self, name):
+            if name == "web_explanation_objects":
+                raise RuntimeError("table missing")
+            return super().table(name)
+
+    monkeypatch.setattr(script, "supabase_admin", _Broken([_attempt("a", [(1, "fifteen")])]))
+    monkeypatch.setattr(script, "_answer_key", lambda _tid: deepcopy(KEY))
+    monkeypatch.setattr("sys.argv", ["regrade", "--impact-number-forms"])
+    with pytest.raises(Exception, match="serving gates"):
+        script.main()
