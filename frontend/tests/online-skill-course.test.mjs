@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { courseRenewAction, courseRenewHref, onlineCoursesWithSkill, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
+import { courseRenewAction, courseRenewHref, onlineCoursesWithSkill, onlineSkillRenewOrder, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
 
 // CREDITS-EMPTY-WIRE-ONLINE-1 (D-325): the online course behind a metered skill.
 
@@ -86,4 +86,18 @@ test('renew action: an open order wins over can_renew; never falls back to a pur
   // (c) neither.
   assert.equal(courseRenewAction({ renewOrderCode: null, canRenew: false }, live), null);
   assert.equal(courseRenewAction(null, live), null);
+});
+
+test('renew order for a skill: read apart from the purchase rule, one code only', () => {
+  const row = (over) => ({ kind: 'online', state: 'expired', expires_at: '2020-01-01T00:00:00Z',
+    features: ['writing'], can_renew: false, renew_order_code: null, ...over });
+  assert.equal(onlineSkillRenewOrder({ items: [row({ renew_order_code: 'AVER-A' })] }, 'writing'), 'AVER-A');
+  assert.equal(onlineSkillRenewOrder({ items: [row({ state: 'active', renew_order_code: 'AVER-A' })] }, 'writing'), 'AVER-A');
+  // Several codes → ambiguous; a code on another skill or a class row is not ours.
+  assert.equal(onlineSkillRenewOrder({ items: [row({ renew_order_code: 'AVER-A' }), row({ renew_order_code: 'AVER-B' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({ features: ['speaking'], renew_order_code: 'AVER-A' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({ kind: 'class', renew_order_code: 'AVER-A' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({ state: 'revoked', renew_order_code: 'AVER-A' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({})] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder(null, 'writing'), null);
 });

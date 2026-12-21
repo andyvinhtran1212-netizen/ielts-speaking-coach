@@ -17,3 +17,4 @@ export function courseRenewAction(
   resolve: (href: string) => string | null,
   renewHref?: () => string | null,
 ): CourseRenewAction | null;
+export function onlineSkillRenewOrder(raw: unknown, skill: string): string | null;

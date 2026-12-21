@@ -42,6 +42,26 @@ export function selectOnlineSkillCourse(raw, skill, now = Date.now()) {
   };
 }
 
+/**
+ * The open renewal order behind `skill` when no active course pays for it
+ * (e.g. the one Writing course has just expired). Read apart from the
+ * purchase rule above: every online course with the skill, active or
+ * expired, that carries an order code. One code → that code; none or several
+ * → `null`, so an ambiguous answer never names an order.
+ */
+export function onlineSkillRenewOrder(raw, skill) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
+  const codes = new Set(raw.items.flatMap((row) => (
+    row && typeof row === 'object'
+    && row.kind === 'online'
+    && (row.state === 'active' || row.state === 'expired')
+    && Array.isArray(row.features) && row.features.includes(skill)
+    && typeof row.renew_order_code === 'string' && row.renew_order_code
+      ? [row.renew_order_code] : []
+  )));
+  return codes.size === 1 ? [...codes][0] : null;
+}
+
 /** Copy for the three renewal branches (COURSE-RENEW-PENDING-ORDER-1). */
 export const COURSE_RENEW_COPY = Object.freeze({
   orderNote: 'Đơn gia hạn của bạn đang được xử lý.',

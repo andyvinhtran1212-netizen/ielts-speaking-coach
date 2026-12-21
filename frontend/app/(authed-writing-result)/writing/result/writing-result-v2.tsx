@@ -38,7 +38,7 @@ import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
-import { courseRenewAction, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
+import { courseRenewAction, onlineSkillRenewOrder, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
 import { normalizeSiteInfo, type SiteContact } from '@/lib/site-info-model.mjs';
 import {
   creditsEmpty,
@@ -82,8 +82,14 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
   ]);
   const course = selectOnlineSkillCourse(courses, 'writing');
   // COURSE-RENEW-PENDING-ORDER-1: an open renewal order wins over can_renew.
-  const action = courseRenewAction(course, (path) => liveHref({ href: path, today: null }));
-  if (course?.renewOrderCode) {
+  // With no active Writing course (it has just expired), the order is read on
+  // its own, only when exactly one Writing course carries one.
+  const orderCode = course ? course.renewOrderCode : onlineSkillRenewOrder(courses, 'writing');
+  const resolve = (path: string) => liveHref({ href: path, today: null });
+  const action = orderCode
+    ? courseRenewAction({ renewOrderCode: orderCode, canRenew: false }, resolve)
+    : courseRenewAction(course, resolve);
+  if (orderCode) {
     return {
       // Order page not live: no single action to name, the generic line.
       canRenew: action ? false : null,
