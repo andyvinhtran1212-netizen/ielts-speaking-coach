@@ -28438,6 +28438,7 @@ export interface components {
             new_results?: components["schemas"]["TodayNewResult"][];
             new_results_cursor?: components["schemas"]["TodaySeenCursor"] | null;
             repeat_error?: components["schemas"]["TodayRepeatError"] | null;
+            returning?: components["schemas"]["TodayReturning"] | null;
             /** Trial Today Left */
             trial_today_left?: number | null;
             /** Open Surveys */
@@ -28449,7 +28450,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
@@ -28798,6 +28799,26 @@ export interface components {
             href: string;
             /** Expires At */
             expires_at?: string | null;
+        };
+        /** TodayReturning */
+        TodayReturning: {
+            /** Days Away */
+            days_away: number;
+            /** Last Day */
+            last_day: string;
+            last?: components["schemas"]["TodayReturningLast"] | null;
+        };
+        /** TodayReturningLast */
+        TodayReturningLast: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "speaking" | "reading" | "listening" | "writing";
+            /** Title */
+            title: string;
+            /** Review Href */
+            review_href?: string | null;
         };
         /** TodaySeenCursor */
         TodaySeenCursor: {
