@@ -3,23 +3,36 @@
 Reading explanations (READING-EXPLANATION-LANGUAGE-1 part B, preparation only).
 
 It reads explanations from an EXPORTED FILE and writes translations to an
-OUTPUT FILE. It never reads from or writes to the database: applying a
-reviewed file is a separate, separately approved SQL package. That package
-must exclude mock-exam questions (migrations 306/338 guard them) and key each
-update on the question id and the old explanation.
+OUTPUT FILE. It never reads Reading content from the database and never
+writes it: applying a reviewed file is a separate, separately approved SQL
+package. That package must exclude mock-exam questions (migrations 306/338
+guard them) and key each update on the question id and the old explanation.
 
-Every model call goes through ``services.ai_router.call_anthropic``, so each
-attempt is written to the AI usage ledger (``ai_usage_logger``) with its real
-token counts. The model is Claude Sonnet 5.5; the script refuses any Haiku
-model.
+Every model call goes through ``services.ai_router.call_anthropic``, which
+produces AI usage ledger rows (``ai_usage_logs``, and ``ai_provider_failures``
+for a failed attempt). Where those rows go is explicit:
+
+* ``--ledger local`` (default): the rows are written to a local JSON Lines
+  file (``--ledger-file``, default ``<out>.ledger.jsonl``); the script makes
+  NO database write at all.
+* ``--ledger db --allow-ledger-host <host>``: the rows go to the database of
+  the loaded environment, and only when the host of ``SUPABASE_URL`` equals
+  the approved ``<host>``. Any other host stops the script before a model
+  call.
+
+The model is Claude Sonnet 5.5; the script refuses any Haiku model.
 
 Input (``--input``): a JSON array or JSON Lines file, one object per question:
     {"id": "<question uuid>", "explanation": "<current text>",
      "question_type": "true_false_not_given", "q_num": 3,
      "answer": {"answer": "TRUE"} | "TRUE" | ["B", "D"],
      "mock_protected": false}
-Rows marked ``mock_protected`` (or ``library == "l3_test"``), rows with no
-explanation, and rows that already contain Vietnamese diacritics are skipped.
+Only rows the export has VERIFIED as outside mock exams are translated:
+``mock_protected`` must be exactly ``false``. Rows marked ``true`` (or
+``library == "l3_test"``) are skipped as ``mock_protected``; rows without that
+field, or with any other value, are skipped as ``mock_unverified``. Rows with
+no explanation and rows that already contain Vietnamese diacritics are skipped
+too.
 
     python -m scripts.translate_reading_explanations --input export.jsonl \
         --out drafts/reading-explanations-vi.jsonl --dry-run
@@ -42,9 +55,11 @@ import asyncio
 import json
 import re
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -102,6 +117,9 @@ def skip_reason(row: dict[str, Any]) -> str | None:
         return "missing_id"
     if row.get("mock_protected") is True or row.get("library") == "l3_test":
         return "mock_protected"
+    if row.get("mock_protected") is not False:
+        # Missing metadata is not proof the row is outside a mock exam.
+        return "mock_unverified"
     explanation = row.get("explanation")
     if not isinstance(explanation, str) or not explanation.strip():
         return "no_explanation"
@@ -238,6 +256,7 @@ class _ModelSettings:
 @dataclass
 class Totals:
     calls: int = 0
+    stopped: str | None = None
     ok: int = 0
     failed: int = 0
     usage: dict[str, int] = field(default_factory=lambda: {
@@ -251,6 +270,7 @@ class Totals:
 
 async def translate_rows(
     rows: list[dict[str, Any]], *, settings_obj: Any, client: Any | None = None,
+    max_usd: float | None = None,
 ) -> tuple[list[dict[str, Any]], Totals]:
     from services import ai_router, ai_usage_logger
 
@@ -260,6 +280,13 @@ async def translate_rows(
     totals = Totals()
     results: list[dict[str, Any]] = []
     for row in rows:
+        if max_usd is not None and totals.calls:
+            spent = estimated_usd(model, totals.usage)
+            if spent is None or spent >= max_usd:
+                totals.stopped = (
+                    "cost_unknown" if spent is None else f"max_usd {max_usd:.4f} reached at {spent:.4f}"
+                )
+                break
         totals.calls += 1
         out: dict[str, Any] = {
             "id": row["id"], "q_num": row.get("q_num"), "question_type": row.get("question_type"),
@@ -291,6 +318,67 @@ async def translate_rows(
     return results, totals
 
 
+# ── where the ledger rows go ──────────────────────────────────────────────────
+
+def ledger_db_host(settings_obj: Any, allowed_host: str | None) -> str:
+    """The database host the ledger may write to; stops on anything unapproved."""
+    if not allowed_host:
+        raise SystemExit("--ledger db needs --allow-ledger-host <approved Supabase host>")
+    host = (urlparse(str(getattr(settings_obj, "SUPABASE_URL", "") or "")).hostname or "").lower()
+    if not host or host != allowed_host.strip().lower():
+        raise SystemExit(
+            f"refusing --ledger db: SUPABASE_URL host {host or '(empty)'!r} "
+            f"is not the approved host {allowed_host!r}; no model call was made"
+        )
+    return host
+
+
+@contextmanager
+def local_ledger(path: Path) -> Iterator[list[dict[str, Any]]]:
+    """Send every ledger row to ``path`` instead of the database.
+
+    Replaces the three writers the router reaches (usage insert/upsert, sync
+    and async, and the provider-failure insert) and the session-cost refresh,
+    so no database client is touched. Restored on exit.
+    """
+    from services import ai_failure_log, ai_usage_logger
+
+    rows: list[dict[str, Any]] = []
+
+    def usage_write(row: dict[str, Any]) -> bool:
+        rows.append({"table": "ai_usage_logs", **row})
+        return True
+
+    async def usage_write_async(row: dict[str, Any]) -> bool:
+        return usage_write(row)
+
+    async def failure_insert(row: dict[str, Any]) -> None:
+        rows.append({"table": "ai_provider_failures", **row})
+
+    async def no_refresh_async(_session_id: Any) -> None:
+        return None
+
+    patched = {
+        (ai_usage_logger, "_write"): usage_write,
+        (ai_usage_logger, "_write_async"): usage_write_async,
+        (ai_usage_logger, "_refresh_session_cost"): lambda _session_id: None,
+        (ai_usage_logger, "_refresh_session_cost_async"): no_refresh_async,
+        (ai_failure_log, "_insert"): failure_insert,
+    }
+    saved = {key: getattr(*key) for key in patched}
+    for (module, name), value in patched.items():
+        setattr(module, name, value)
+    try:
+        yield rows
+    finally:
+        for (module, name), value in saved.items():
+            setattr(module, name, value)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+
+
 def estimated_usd(model: str, usage: dict[str, int]) -> float | None:
     from services.ai_pricing import estimate_token_cost
 
@@ -317,11 +405,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--limit", type=int, default=None, help="translate at most N rows")
     parser.add_argument("--per-type", type=int, default=None, help="at most N rows per question_type")
     parser.add_argument("--dry-run", action="store_true", help="list the rows; no model call, no file write")
+    parser.add_argument("--max-usd", type=float, default=None,
+                        help="stop before the next call once the estimated spend reaches this many USD")
+    parser.add_argument("--ledger", choices=("local", "db"), default="local",
+                        help="local (default): ledger rows go to --ledger-file, no DB write; "
+                             "db: ledger rows go to the loaded environment's DB, only with --allow-ledger-host")
+    parser.add_argument("--ledger-file", type=Path, default=None,
+                        help="local ledger file (default: <out>.ledger.jsonl)")
+    parser.add_argument("--allow-ledger-host", default=None,
+                        help="with --ledger db: the only Supabase host the ledger may write to")
     args = parser.parse_args(argv)
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     if args.per_type is not None and args.per_type < 1:
         parser.error("--per-type must be at least 1")
+    if args.max_usd is not None and args.max_usd <= 0:
+        parser.error("--max-usd must be above 0")
+    if not args.dry_run and args.limit is None and args.max_usd is None:
+        parser.error("a paid run needs a spending bound: --limit N or --max-usd X (or use --dry-run)")
+    if args.allow_ledger_host and args.ledger != "db":
+        parser.error("--allow-ledger-host only applies with --ledger db")
+    if args.ledger_file is None:
+        args.ledger_file = args.out.with_name(args.out.name + ".ledger.jsonl")
     return args
 
 
@@ -342,7 +447,16 @@ def main(argv: list[str] | None = None, *, client: Any | None = None, settings_o
         from config import settings as base_settings
 
         settings_obj = _ModelSettings(base_settings)
-    results, totals = asyncio.run(translate_rows(rows, settings_obj=settings_obj, client=client))
+    if args.ledger == "db":
+        host = ledger_db_host(settings_obj, args.allow_ledger_host)
+        print(f"ledger: database at {host}")
+        results, totals = asyncio.run(translate_rows(
+            rows, settings_obj=settings_obj, client=client, max_usd=args.max_usd))
+    else:
+        print(f"ledger: local file {args.ledger_file} (no database write)")
+        with local_ledger(args.ledger_file):
+            results, totals = asyncio.run(translate_rows(
+            rows, settings_obj=settings_obj, client=client, max_usd=args.max_usd))
     write_jsonl(args.out, results)
     cost = estimated_usd(MODEL, totals.usage)
     print(
@@ -350,6 +464,8 @@ def main(argv: list[str] | None = None, *, client: Any | None = None, settings_o
         f"tokens {json.dumps(totals.usage, sort_keys=True)}; "
         f"estimated USD {'unknown' if cost is None else f'{cost:.4f}'}"
     )
+    if totals.stopped:
+        print(f"stopped early ({totals.stopped}): {len(rows) - totals.calls} selected rows not sent")
     return 0
 
 

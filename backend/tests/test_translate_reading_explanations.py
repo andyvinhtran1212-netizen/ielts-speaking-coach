@@ -1,7 +1,9 @@
 """READING-EXPLANATION-LANGUAGE-1 part B (preparation): the draft translation
 script reads an exported file, calls Claude Sonnet through ai_router (so every
-attempt reaches the usage ledger), checks each draft and writes a file. No
-database read or write; the model client is faked here."""
+attempt reaches the usage ledger), checks each draft and writes a file. By
+default the ledger rows go to a local file and nothing is written to any
+database; ``--ledger db`` writes only to the approved host. The model client
+and the database clients are faked here."""
 
 from __future__ import annotations
 
@@ -31,25 +33,77 @@ class _FakeClaude:
         )
 
 
+class _RecordingDb:
+    """Stands in for every database client the ledger writers use."""
+
+    def __init__(self):
+        self.writes: list[tuple[str, str]] = []
+
+    def table(self, name):
+        db = self
+
+        class _Query:
+            def _record(self, op):
+                db.writes.append((name, op))
+                return self
+
+            def insert(self, _row, **_kw):
+                return self._record("insert")
+
+            def upsert(self, _row, **_kw):
+                return self._record("upsert")
+
+            def execute(self):
+                return SimpleNamespace(data=[])
+
+        return _Query()
+
+
+class _AsyncRecordingDb(_RecordingDb):
+    def table(self, name):
+        query = super().table(name)
+
+        class _AsyncQuery:
+            def insert(self, row, **kw):
+                query.insert(row, **kw)
+                return self
+
+            def upsert(self, row, **kw):
+                query.upsert(row, **kw)
+                return self
+
+            async def execute(self):
+                return SimpleNamespace(data=[])
+
+        return _AsyncQuery()
+
+
 @pytest.fixture
-def ledger(monkeypatch):
-    """Usage-ledger rows the script's calls produce (captured, not inserted)."""
-    rows: list[dict] = []
+def db(monkeypatch):
+    """Every DB write the ledger could make, recorded (sync, async and failure log)."""
+    sync_db, async_db = _RecordingDb(), _AsyncRecordingDb()
+    async_db.writes = sync_db.writes
 
-    def capture(coro):
-        rows.append(coro.cr_frame.f_locals.get("kwargs", {}))
-        coro.close()
+    async def get_async():
+        return async_db
 
-    monkeypatch.setattr(ai_usage_logger, "schedule_usage_log", capture)
-    monkeypatch.setattr(ai_failure_log, "schedule_usage_log", lambda coro: coro.close())
+    monkeypatch.setattr(ai_usage_logger, "supabase_admin", sync_db)
+    monkeypatch.setattr(ai_usage_logger, "get_supabase_async", get_async)
+    monkeypatch.setattr(ai_failure_log, "supabase_admin", sync_db)
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://staging-ref.supabase.co")
     ai_model_overrides.reset()
-    yield rows
+    yield sync_db.writes
     ai_model_overrides.reset()
+
+
+def _ledger_rows(out):
+    path = out.with_name(out.name + ".ledger.jsonl")
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def _rows():
-    return [
+    rows = [
         {"id": "q-1", "q_num": 1, "question_type": "true_false_not_given", "answer": {"answer": "TRUE"},
          "explanation": 'Paragraph 2 says "the bread rises overnight", so the answer is TRUE.'},
         {"id": "q-2", "q_num": 2, "question_type": "mcq_single", "answer": {"answer": "B"},
@@ -61,6 +115,9 @@ def _rows():
         {"id": "q-5", "q_num": 5, "question_type": "mcq_single", "answer": {"answer": "D"},
          "explanation": "Option D matches the 1850s date in paragraph 1."},
     ]
+    for row in rows:
+        row.setdefault("mock_protected", False)
+    return rows
 
 
 def _write_input(tmp_path, rows):
@@ -73,13 +130,26 @@ def test_selection_skips_mock_protected_empty_and_already_vietnamese_rows():
     chosen, skipped = script.select_rows(_rows())
     assert [row["id"] for row in chosen] == ["q-1", "q-5"]
     assert skipped == {"already_vietnamese": 1, "mock_protected": 1, "no_explanation": 1}
-    chosen, _ = script.select_rows(_rows() + [{"id": "q-9", "library": "l3_test", "explanation": "Plain."}])
+    chosen, _ = script.select_rows(_rows() + [
+        {"id": "q-9", "library": "l3_test", "mock_protected": False, "explanation": "Plain."}])
     assert "q-9" not in [row["id"] for row in chosen]
 
 
+def test_rows_not_verified_as_outside_mock_exams_are_skipped():
+    rows = [
+        {"id": "m-1", "explanation": "No metadata at all."},
+        {"id": "m-2", "explanation": "Null flag.", "mock_protected": None},
+        {"id": "m-3", "explanation": "String flag.", "mock_protected": "false"},
+        {"id": "m-4", "explanation": "Verified.", "mock_protected": False},
+    ]
+    chosen, skipped = script.select_rows(rows)
+    assert [row["id"] for row in chosen] == ["m-4"]
+    assert skipped == {"mock_unverified": 3}
+
+
 def test_limit_and_per_type_sampling():
-    rows = [{"id": f"t{i}", "question_type": "mcq_single" if i % 2 else "short_answer", "explanation": f"Text {i}."}
-            for i in range(6)]
+    rows = [{"id": f"t{i}", "question_type": "mcq_single" if i % 2 else "short_answer", "explanation": f"Text {i}.",
+             "mock_protected": False} for i in range(6)]
     assert [r["id"] for r in script.select_rows(rows, limit=2)[0]] == ["t0", "t1"]
     assert [r["id"] for r in script.select_rows(rows, per_type=1)[0]] == ["t0", "t1"]
 
@@ -107,18 +177,18 @@ def test_one_letter_answer_is_required_only_when_named_as_an_option():
     ) == ["answer_missing:D"]
 
 
-def test_dry_run_makes_no_call_and_writes_nothing(tmp_path, ledger, capsys):
+def test_dry_run_makes_no_call_and_writes_nothing(tmp_path, db, capsys):
     out = tmp_path / "out.jsonl"
     client = _FakeClaude([])
     code = script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--dry-run"],
                        client=client, settings_obj=script._ModelSettings(settings))
     assert code == 0
-    assert client.requests == [] and ledger == []
-    assert not out.exists()
+    assert client.requests == [] and db == []
+    assert not out.exists() and not out.with_name(out.name + ".ledger.jsonl").exists()
     assert "selected 2 rows" in capsys.readouterr().out
 
 
-def test_run_writes_drafts_with_checks_and_logs_every_call_on_sonnet(tmp_path, ledger, capsys):
+def test_run_writes_drafts_with_checks_and_logs_every_call_on_sonnet(tmp_path, db, capsys):
     out = tmp_path / "out.jsonl"
     client = _FakeClaude([
         json.dumps({"explanation_vi": 'Đoạn 2 viết "the bread rises overnight", nên đáp án là TRUE.'}, ensure_ascii=False),
@@ -133,33 +203,40 @@ def test_run_writes_drafts_with_checks_and_logs_every_call_on_sonnet(tmp_path, l
     assert lines[0]["explanation_en"].startswith("Paragraph 2")
     assert set(lines[1]["failures"]) == {"answer_missing:D", "number_missing:1850"}
     assert lines[0]["usage"]["input_tokens"] == 120
-    assert [(row["feature"], row["operation"], row["model"]) for row in ledger] == [
-        (script.FEATURE, script.OPERATION, "claude-sonnet-5-5")] * 2
+    # Default: every ledger row lands in the local file, none in a database.
+    ledger = _ledger_rows(out)
+    assert [(row["table"], row["feature"], row["model"]) for row in ledger] == [
+        ("ai_usage_logs", script.FEATURE, "claude-sonnet-5-5")] * 2
     assert ledger[0]["input_tokens"] == 120 and ledger[0]["output_tokens"] == 60
+    assert db == []
     summary = capsys.readouterr().out
     assert "1 ok, 1 need review" in summary
+    assert "no database write" in summary
 
 
-def test_an_unparseable_answer_is_recorded_not_dropped(tmp_path, ledger):
+def test_an_unparseable_answer_is_recorded_not_dropped(tmp_path, db):
     out = tmp_path / "out.jsonl"
     client = _FakeClaude(["not json"])
-    script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(out)],
+    script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(out), "--limit", "1"],
                 client=client, settings_obj=script._ModelSettings(settings))
     [row] = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     assert row["ok"] is False and row["failures"] == ["model_error:invalid_json"]
     assert row["explanation_vi"] is None
+    # The failed attempt's rows go to the local file too, not the database.
+    assert {entry["table"] for entry in _ledger_rows(out)} == {"ai_usage_logs", "ai_provider_failures"}
+    assert db == []
 
 
-def test_refuses_a_haiku_model(tmp_path, ledger, monkeypatch):
+def test_refuses_a_haiku_model(tmp_path, db, monkeypatch):
     monkeypatch.setattr(ai_router, "anthropic_model", lambda *_a, **_k: "claude-haiku-5-5")
     client = _FakeClaude(["{}"])
     with pytest.raises(SystemExit, match="refusing model"):
-        script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(tmp_path / "o.jsonl")],
+        script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(tmp_path / "o.jsonl"), "--limit", "1"],
                     client=client, settings_obj=script._ModelSettings(settings))
     assert client.requests == []
 
 
-def test_the_script_never_touches_the_database(monkeypatch, tmp_path, ledger):
+def test_default_run_never_touches_the_database(monkeypatch, tmp_path, db):
     import database
 
     class _NoDb:
@@ -168,5 +245,53 @@ def test_the_script_never_touches_the_database(monkeypatch, tmp_path, ledger):
 
     monkeypatch.setattr(database, "supabase_admin", _NoDb())
     client = _FakeClaude([json.dumps({"explanation_vi": 'Đoạn 2 viết "the bread rises overnight", nên đáp án là TRUE.'}, ensure_ascii=False)])
-    assert script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(tmp_path / "o.jsonl")],
+    out = tmp_path / "o.jsonl"
+    assert script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(out), "--limit", "1"],
                        client=client, settings_obj=script._ModelSettings(settings)) == 0
+    assert db == []
+    assert len(_ledger_rows(out)) == 1
+    # The real writers are back after the run.
+    assert ai_usage_logger._write.__module__ == "services.ai_usage_logger"
+    assert ai_failure_log._insert.__module__ == "services.ai_failure_log"
+
+
+def test_db_ledger_writes_only_to_the_approved_host(tmp_path, db):
+    out = tmp_path / "o.jsonl"
+    client = _FakeClaude([json.dumps({"explanation_vi": 'Đoạn 2 viết "the bread rises overnight", nên đáp án là TRUE.'}, ensure_ascii=False)])
+    assert script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(out), "--limit", "1",
+                        "--ledger", "db", "--allow-ledger-host", "staging-ref.supabase.co"],
+                       client=client, settings_obj=script._ModelSettings(settings)) == 0
+    assert db == [("ai_usage_logs", "upsert")]
+    assert not out.with_name(out.name + ".ledger.jsonl").exists()
+
+
+@pytest.mark.parametrize("extra", [
+    ["--ledger", "db"],
+    ["--ledger", "db", "--allow-ledger-host", "prod-ref.supabase.co"],
+])
+def test_db_ledger_on_an_unapproved_host_stops_before_any_call(tmp_path, db, extra):
+    client = _FakeClaude(["{}"])
+    with pytest.raises(SystemExit):
+        script.main(["--input", str(_write_input(tmp_path, _rows()[:1])), "--out", str(tmp_path / "o.jsonl"), "--limit", "1", *extra],
+                    client=client, settings_obj=script._ModelSettings(settings))
+    assert client.requests == [] and db == []
+
+
+def test_a_paid_run_needs_a_spending_bound(tmp_path, db):
+    client = _FakeClaude(["{}"])
+    with pytest.raises(SystemExit):
+        script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(tmp_path / "o.jsonl")],
+                    client=client, settings_obj=script._ModelSettings(settings))
+    assert client.requests == []
+
+
+def test_max_usd_stops_before_the_next_call(tmp_path, db, capsys):
+    # Each fake call costs 120 in + 60 out tokens on Sonnet: more than 0.0001 USD.
+    draft = json.dumps({"explanation_vi": 'Đoạn 2 viết "the bread rises overnight", nên đáp án là TRUE.'}, ensure_ascii=False)
+    client = _FakeClaude([draft, draft])
+    out = tmp_path / "o.jsonl"
+    assert script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--max-usd", "0.0001"],
+                       client=client, settings_obj=script._ModelSettings(settings)) == 0
+    assert len(client.requests) == 1
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 1
+    assert "stopped early (max_usd 0.0001 reached at" in capsys.readouterr().out
