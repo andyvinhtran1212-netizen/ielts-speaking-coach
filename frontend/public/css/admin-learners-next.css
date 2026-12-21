@@ -93,6 +93,7 @@ aver-admin-chrome[data-collapsed="1"] > .la-shell { width: min(1240px, calc(100v
 .lp-danger__actions { display: flex; flex-direction: column; gap: var(--av-space-2); }
 .lp-log__head { display: flex; justify-content: space-between; align-items: center; gap: var(--av-space-3); flex-wrap: wrap; margin-bottom: var(--av-space-3); }
 .lp-log__head h2 { margin: 0; }
+.lp-log__filters { display: flex; align-items: center; gap: var(--av-space-3); flex-wrap: wrap; }
 .lp-log__filter { display: flex; align-items: center; gap: var(--av-space-2); font-size: var(--av-fs-sm); color: var(--av-text-muted); }
 .lp-log__filter select { min-height: 36px; padding: var(--av-space-1) var(--av-space-2); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-card); color: var(--av-text-primary); }
 .lp-log__more { margin-top: var(--av-space-3); display: flex; justify-content: center; }

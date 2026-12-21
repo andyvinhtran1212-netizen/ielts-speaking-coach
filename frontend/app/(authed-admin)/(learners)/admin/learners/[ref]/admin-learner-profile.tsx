@@ -42,6 +42,7 @@ import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mj
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 import { LearnerAccessTab } from './learner-access-tab';
+import { LearnerAttemptsTab } from './learner-attempts-tab';
 import { LearnerLogTab } from './learner-log-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
 
@@ -249,6 +250,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
       {tab === 'khoa-va-quyen' ? (
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
+      ) : tab === 'hoc-tap' ? (
+        <LearnerAttemptsTab learnerRef={learnerRef} />
       ) : tab === 'nhat-ky' ? (
         <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (

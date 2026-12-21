@@ -4,6 +4,7 @@
 // A block the API could not read is null; a field with no source yet is null
 // too and reads "chưa có", never 0 or "Đang ổn".
 import { NOT_YET, formatDay, profileHref } from './admin-learners-model.mjs';
+import { internalHref } from './internal-href.mjs';
 
 /** FR-023: five tabs, each with its own URL. */
 export const PROFILE_TABS = [
@@ -20,7 +21,6 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
  * @type {Record<string, string>}
  */
 export const TAB_PENDING = {
-  'hoc-tap': 'Bảng bài làm mọi kỹ năng, lỗi lặp lại ở Writing và nhóm ngữ pháp yếu sẽ hiện ở đây khi có API bài làm của học viên.',
   'ghi-chu': 'Ghi chú chăm sóc và việc đã hẹn sẽ hiện ở đây khi có bảng ghi chú chăm sóc.',
   // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
   'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
@@ -421,4 +421,125 @@ export function logFailedText(sourcesFailed) {
 export function logUnavailableText(sourcesUnavailable) {
   const names = (sourcesUnavailable || []).map((s) => logSourceLabel(s));
   return names.length ? `Chưa có dữ liệu cho: ${names.join(', ')}.` : '';
+}
+
+// ── Học tập tab (ADMINIA-0074 FR-025; mục 119 PR 2) ─────────────────────────
+
+export const ATTEMPT_SKILLS = ['speaking', 'writing', 'reading', 'listening', 'mock'];
+
+/** @type {Record<string, string>} */
+export const ATTEMPT_SKILL_LABEL = {
+  speaking: 'Speaking',
+  writing: 'Writing',
+  reading: 'Reading',
+  listening: 'Listening',
+  mock: 'Thi thử',
+};
+
+export const ATTEMPT_STATES = ['in_progress', 'submitted', 'done', 'failed', 'abandoned', 'other'];
+
+/** @type {Record<string, string>} */
+export const ATTEMPT_STATE_LABEL = {
+  in_progress: 'Đang làm',
+  submitted: 'Đã nộp, chờ kết quả',
+  done: 'Đã có kết quả',
+  failed: 'Lỗi chấm',
+  abandoned: 'Đã bỏ',
+  other: 'Khác',
+};
+
+/** @param {string | null | undefined} skill */
+export function attemptSkillLabel(skill) {
+  if (!skill) return 'Không rõ';
+  return ATTEMPT_SKILL_LABEL[skill] || String(skill);
+}
+
+/** @param {string | null | undefined} state */
+export function attemptStateLabel(state) {
+  if (!state) return 'Khác';
+  return ATTEMPT_STATE_LABEL[state] || String(state);
+}
+
+/** @param {string | null | undefined} skill */
+export function attemptActionLabel(skill) {
+  return skill === 'mock' ? 'Mở danh sách chấm' : 'Mở';
+}
+
+/** @type {Record<string, string>} */
+const ATTEMPT_SOURCE_LABEL = {
+  ...ATTEMPT_SKILL_LABEL,
+  writing_repeated_errors: 'Lỗi lặp lại ở Writing',
+  weak_grammar_groups: 'Nhóm ngữ pháp yếu 30 ngày',
+};
+
+/** Warning line for `sources_failed` in the Học tập tab. */
+export function attemptsFailedText(sourcesFailed) {
+  const names = (sourcesFailed || []).map((s) => ATTEMPT_SOURCE_LABEL[s] || String(s));
+  return names.length ? `Chưa đọc được: ${names.join(', ')}.` : '';
+}
+
+/**
+ * Normalize GET /admin/learners/{ref}/attempts payload.
+ * Validates `open_href` via `internalHref` so unsafe targets never render a link.
+ * @param {any} raw
+ */
+export function normalizeLearnerAttempts(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, idx) => {
+      const skill = typeof entry.skill === 'string' ? entry.skill : '';
+      const id = entry.id !== undefined && entry.id !== null ? String(entry.id) : `${idx}`;
+      const state = typeof entry.state === 'string' ? entry.state : 'other';
+      const submittedAt = typeof entry.submitted_at === 'string' ? entry.submitted_at : '';
+      const resultText = typeof entry.result_text === 'string' && entry.result_text.trim()
+        ? entry.result_text.trim()
+        : '—';
+      const openHref = typeof entry.open_href === 'string' ? internalHref(entry.open_href) : null;
+      return {
+        key: `${skill}:${id}`,
+        id,
+        skill,
+        skillLabel: attemptSkillLabel(skill),
+        kind: typeof entry.kind === 'string' ? entry.kind : '',
+        title: typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : attemptSkillLabel(skill),
+        state,
+        stateLabel: attemptStateLabel(state),
+        resultText,
+        submittedAt,
+        submittedLabel: submittedAt ? formatLogTime(submittedAt) : '—',
+        openHref,
+        actionLabel: attemptActionLabel(skill),
+      };
+    });
+  const writingRepeatedErrors = Array.isArray(data.writing_repeated_errors)
+    ? data.writing_repeated_errors
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry) => ({
+        mistakeType: typeof entry.mistake_type === 'string' ? entry.mistake_type : '',
+        count: typeof entry.count === 'number' ? entry.count : 0,
+        criterion: typeof entry.criterion === 'string' && entry.criterion ? entry.criterion : null,
+      }))
+    : null;
+  const weakGrammarGroups = Array.isArray(data.weak_grammar_groups)
+    ? data.weak_grammar_groups
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry) => ({
+        tag: typeof entry.tag === 'string' ? entry.tag : '',
+        labelVi: typeof entry.label_vi === 'string' ? entry.label_vi : '',
+        category: typeof entry.category === 'string' ? entry.category : '',
+        occurrenceCount: typeof entry.occurrence_count === 'number' ? entry.occurrence_count : 0,
+        lastSeenAt: typeof entry.last_seen_at === 'string' ? entry.last_seen_at : null,
+      }))
+    : null;
+  return {
+    items,
+    nextCursor: typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null,
+    writingRepeatedErrors,
+    weakGrammarGroups,
+    sourcesFailed: Array.isArray(data.sources_failed)
+      ? data.sources_failed.filter((s) => typeof s === 'string' && s)
+      : [],
+  };
 }

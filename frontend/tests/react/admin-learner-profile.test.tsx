@@ -77,9 +77,9 @@ describe('AdminLearnerProfile', () => {
   });
 
   it('opens another tab by its URL and says what it waits on, without loading the overview', async () => {
-    nav.search = 'tab=hoc-tap';
+    nav.search = 'tab=ghi-chu';
     render(<AdminLearnerProfile learnerRef={U} />);
-    await screen.findByText(/Chưa mở\. Bảng bài làm mọi kỹ năng/);
+    await screen.findByText(/Chưa mở\. Ghi chú chăm sóc và việc đã hẹn/);
     expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
     fireEvent.click(screen.getByRole('link', { name: 'Nhật ký hệ thống' }));
     expect(nav.push).toHaveBeenCalledWith(`/admin/learners/${U}?tab=nhat-ky`);
@@ -318,6 +318,140 @@ describe('AdminLearnerProfile', () => {
       fireEvent.click(await within(region).findByRole('button', { name: 'Tải thêm' }));
       expect(await within(region).findByText('Trang nhật ký không còn hợp lệ, đã tải lại từ đầu.')).toBeTruthy();
       expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/log`).length).toBe(2);
+    });
+  });
+
+  describe('Học tập tab (#119 PR 2)', () => {
+    const attemptsPage1 = (extra: Record<string, unknown> = {}) => ({
+      items: [
+        {
+          skill: 'speaking', kind: 'practice', id: 'x1', title: 'Speaking Part 2 · A trip', state: 'done',
+          result_text: 'Band 6.5', submitted_at: '2026-11-23T18:30:00.000000Z',
+          open_href: '/admin/speaking/sessions?session=x1',
+        },
+        {
+          skill: 'mock', kind: 'sitting', id: 'm1', title: 'Thi thử tháng 11', state: 'submitted',
+          result_text: null, submitted_at: null,
+          open_href: '/admin/mock-reviews?mock_exam_id=ex1',
+        },
+        {
+          skill: 'writing', kind: 'essay', id: 'w1', title: 'Writing Task 2', state: 'done',
+          result_text: 'Band 6.0', submitted_at: '2026-11-22T02:00:00.000000Z',
+          open_href: '//evil.com/bad',
+        },
+      ],
+      next_cursor: 'att-p2',
+      writing_repeated_errors: null,
+      weak_grammar_groups: [{ tag: 'tenses', label_vi: 'Các thì', category: 'verb', occurrence_count: 3, last_seen_at: null }],
+      sources_failed: ['reading'],
+      ...extra,
+    });
+
+    it('loads attempts, renders "Mở" vs "Mở danh sách chấm", drops unsafe href, filters, paginates, and keeps failed warning', async () => {
+      nav.search = 'tab=hoc-tap';
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U}/attempts`) return Promise.resolve(attemptsPage1());
+        if (path === `/admin/learners/${U}/attempts?cursor=att-p2`) {
+          return Promise.resolve({
+            items: [
+              {
+                skill: 'listening', kind: 'test', id: 'l1', title: 'Full Listening 3', state: 'done',
+                result_text: 'Band 7.0 · 30/40', submitted_at: '2026-11-20T05:00:00.000000Z',
+                open_href: '/listening/review?attempt_id=l1&from=admin',
+              },
+            ],
+            next_cursor: null,
+            writing_repeated_errors: [],
+            weak_grammar_groups: [],
+            sources_failed: [],
+          });
+        }
+        if (path === `/admin/learners/${U}/attempts?skill=speaking`) {
+          return Promise.resolve({
+            items: [
+              {
+                skill: 'speaking', kind: 'practice', id: 'x1', title: 'Speaking Part 2 · A trip', state: 'done',
+                result_text: 'Band 6.5', submitted_at: '2026-11-23T18:30:00.000000Z',
+                open_href: '/admin/speaking/sessions?session=x1',
+              },
+            ],
+            next_cursor: null,
+            writing_repeated_errors: [{ mistake_type: 'Article', count: 2, criterion: 'GRA' }],
+            weak_grammar_groups: null,
+            sources_failed: [],
+          });
+        }
+        return Promise.resolve(detail());
+      });
+
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Học tập');
+      expect(await within(tab).findByText('Speaking Part 2 · A trip')).toBeTruthy();
+      expect(within(tab).getByRole('link', { name: 'Mở' }).getAttribute('href')).toBe('/admin/speaking/sessions?session=x1');
+      expect(within(tab).getByRole('link', { name: 'Mở danh sách chấm' }).getAttribute('href')).toBe('/admin/mock-reviews?mock_exam_id=ex1');
+      // Unsafe //evil.com href renders no link button.
+      expect(within(tab).queryAllByRole('link').map((a) => a.getAttribute('href'))).not.toContain('//evil.com/bad');
+      expect(within(tab).getByText('Chưa đọc được: Reading.')).toBeTruthy();
+      expect(within(tab).getByText('Chưa đủ 5 bài đã chấm.')).toBeTruthy();
+      expect(within(tab).getByText('Các thì · 3 lần')).toBeTruthy();
+      expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
+
+      // Pagination via Tải thêm keeps page 1 warnings & insights
+      fireEvent.click(within(tab).getByRole('button', { name: 'Tải thêm' }));
+      expect(await within(tab).findByText('Full Listening 3')).toBeTruthy();
+      expect(within(tab).getByText('Chưa đọc được: Reading.')).toBeTruthy();
+      expect(within(tab).getByText('Chưa đủ 5 bài đã chấm.')).toBeTruthy();
+      expect(within(tab).queryByRole('button', { name: 'Tải thêm' })).toBeNull();
+
+      // Filter by skill updates table and side insights
+      fireEvent.change(within(tab).getByLabelText('Lọc theo kỹ năng'), { target: { value: 'speaking' } });
+      await waitFor(() => expect(within(tab).queryByText('Full Listening 3')).toBeNull());
+      expect(within(tab).getByText('Article · 2 lần (GRA)')).toBeTruthy();
+      expect(within(tab).getByText('Chưa có.')).toBeTruthy();
+    });
+
+    it('shows alert with Tải lại on 503 instead of an empty table, and recovers when clicked', async () => {
+      nav.search = 'tab=hoc-tap';
+      let calls = 0;
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U}/attempts`) {
+          calls += 1;
+          if (calls === 1) return Promise.reject(Object.assign(new Error('Dịch vụ tạm ngưng'), { status: 503 }));
+          return Promise.resolve(attemptsPage1({ sources_failed: [], next_cursor: null }));
+        }
+        return Promise.resolve(detail());
+      });
+
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Học tập');
+      const alert = await within(tab).findByRole('alert');
+      expect(alert.textContent).toMatch(/Chưa tải được bài làm/);
+      expect(within(tab).queryByRole('table')).toBeNull();
+      fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại' }));
+      expect(await within(tab).findByText('Speaking Part 2 · A trip')).toBeTruthy();
+    });
+
+    it('resets to the first page when Tải thêm receives 422 bad_cursor', async () => {
+      nav.search = 'tab=hoc-tap';
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U}/attempts?cursor=att-p2`) {
+          const detailBody = { code: 'bad_cursor', message: 'Trang bài làm không hợp lệ. Tải lại từ đầu.' };
+          return Promise.reject(Object.assign(new Error(detailBody.message), {
+            status: 422,
+            detail: detailBody,
+            code: 'bad_cursor',
+            reason: null,
+          }));
+        }
+        if (path === `/admin/learners/${U}/attempts`) return Promise.resolve(attemptsPage1());
+        return Promise.resolve(detail());
+      });
+
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Học tập');
+      fireEvent.click(await within(tab).findByRole('button', { name: 'Tải thêm' }));
+      expect(await within(tab).findByText('Trang bài làm không còn hợp lệ, đã tải lại từ đầu.')).toBeTruthy();
+      expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/attempts`).length).toBe(2);
     });
   });
 });

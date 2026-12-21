@@ -119,6 +119,28 @@ export function getLearnerLog(
   );
 }
 
+export type LearnerAttemptsWire = ApiGetJson<'/admin/learners/{ref}/attempts'>;
+export type LearnerAttemptItemWire = LearnerAttemptsWire['items'][number];
+export type LearnerAttemptSkillWire = LearnerAttemptItemWire['skill'];
+export type LearnerAttemptStateWire = LearnerAttemptItemWire['state'];
+
+export function getLearnerAttempts(
+  ref: string,
+  params: { skill?: string; state?: string; cursor?: string } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams();
+  if (params.skill) query.set('skill', params.skill);
+  if (params.state) query.set('state', params.state);
+  if (params.cursor) query.set('cursor', params.cursor);
+  const qs = query.toString();
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/attempts',
+    `${refPath(ref)}/attempts${qs ? `?${qs}` : ''}`,
+    signal,
+  );
+}
+
 export function resolveLearnerGoal(ref: string, use: 'admin' | 'learner', seen: GoalSeenWire) {
   return postBrowserJsonAt('/admin/learners/{ref}/goal/resolve', `${refPath(ref)}/goal/resolve`, { use, seen });
 }
