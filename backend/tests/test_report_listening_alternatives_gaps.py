@@ -45,6 +45,17 @@ def test_variant_already_covered_is_not_reported(answer, alternatives, group):
     assert [g for g in _gaps(_key(answer, alternatives=alternatives)) if g[1] == group] == []
 
 
+@pytest.mark.parametrize("answer", ["light pollution", "a third", "three quarters", "city centre"])
+def test_ordinary_phrases_get_no_invented_joined_spelling(answer):
+    assert [g for g in _gaps(_key(answer)) if g[1] == "compound"] == []
+
+
+def test_hyphenated_key_tries_only_the_spaced_form():
+    # answer_forms already accepts "part time" for "part-time", so no gap row.
+    assert list(report.variants("part-time", None)) == [("compound", "part time")]
+    assert _gaps(_key("part-time")) == []
+
+
 def test_one_word_question_never_suggests_the_spaced_form():
     rows = _gaps(_key("car-park", word_limit=1))
     assert ("car-park", "compound", "car park") not in rows
@@ -95,8 +106,17 @@ class _ReadOnlyClient:
         raise AssertionError("report must not call rpc()")
 
 
+def _run_main(monkeypatch, tmp_path, fake):
+    monkeypatch.setattr(report, "supabase_admin", fake)
+    out = tmp_path / "gaps.csv"
+    monkeypatch.setattr(sys, "argv", ["report", "--out", str(out)])
+    assert report.main() == 0
+    return list(csv.reader(out.open(encoding="utf-8")))
+
+
 def test_main_reads_only_published_rows_writes_only_paper_keys_and_never_writes_db(monkeypatch, tmp_path):
     fake = _ReadOnlyClient({
+        "web_explanation_objects": [],
         "listening_tests": [{"id": "t-1", "test_id": "CAM18-T1"}],
         "listening_content": [{"id": "c-1", "test_id": "t-1", "status": "published"},
                               {"id": "c-old", "test_id": "t-1", "status": "archived"}],
@@ -113,13 +133,46 @@ def test_main_reads_only_published_rows_writes_only_paper_keys_and_never_writes_
             ],
         }}],
     })
-    monkeypatch.setattr(report, "supabase_admin", fake)
-    out = tmp_path / "gaps.csv"
-    monkeypatch.setattr(sys, "argv", ["report", "--out", str(out)])
-
-    assert report.main() == 0
-
-    rows = list(csv.reader(out.open(encoding="utf-8")))
+    rows = _run_main(monkeypatch, tmp_path, fake)
     assert rows[0] == ["test_code", "q_num", "answer", "group", "suggested_variant"]
     assert rows[1:] == [["CAM18-T1", "1", "7:30", "time_words", "half past seven"]]
-    assert set(fake.seen) == {"listening_tests", "listening_content", "listening_exercises"}
+    assert set(fake.seen) == {"listening_tests", "listening_content", "listening_exercises",
+                              "web_explanation_objects"}
+
+
+def _override(q_num, canonical, accepted):
+    return {"question_number": q_num, "payload": {
+        "audit": {"release_adjudication": {"override_version": "cambridge-release-overrides/1.0"}},
+        "item": {"answer": {"canonical": canonical, "accepted_forms": accepted}}}}
+
+
+def test_main_uses_the_effective_key_with_reviewed_overrides(monkeypatch, tmp_path):
+    fake = _ReadOnlyClient({
+        "listening_tests": [{"id": "t-1", "test_id": "CAM18-T1"}],
+        "listening_content": [{"id": "c-1", "status": "published"}],
+        "listening_exercises": [{"status": "published", "payload": {
+            "template_kind": "gap_fill",
+            "answers": [{"q_num": 1, "answer": "7:30", "alternatives": []},
+                        {"q_num": 2, "answer": "12", "alternatives": []}],
+        }}],
+        "web_explanation_objects": [_override(1, "7:30", ["7:30", "half past seven"])],
+    })
+    rows = _run_main(monkeypatch, tmp_path, fake)
+    assert rows[1:] == [["CAM18-T1", "2", "12", "dozen", "a dozen"]]
+
+
+def test_main_fails_closed_when_overrides_cannot_be_read(monkeypatch, tmp_path):
+    class _Broken(_ReadOnlyClient):
+        def table(self, name):
+            if name == "web_explanation_objects":
+                raise RuntimeError("table missing")
+            return super().table(name)
+
+    fake = _Broken({
+        "listening_tests": [{"id": "t-1", "test_id": "CAM18-T1"}],
+        "listening_content": [{"id": "c-1", "status": "published"}],
+        "listening_exercises": [{"status": "published", "payload": {
+            "answers": [{"q_num": 1, "answer": "7:30"}]}}],
+    })
+    with pytest.raises(Exception, match="serving gates"):
+        _run_main(monkeypatch, tmp_path, fake)

@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import supabase_admin            # noqa: E402
 from services import listening_test_grader as grader  # noqa: E402
+from services import mock_correction_service   # noqa: E402
 
 _HOURS = ["twelve", "one", "two", "three", "four", "five", "six", "seven", "eight",
           "nine", "ten", "eleven", "twelve"]
@@ -40,6 +41,15 @@ _TIME = re.compile(r"^(\d{1,2})[:.](\d{2})$")
 _PHONE = re.compile(r"^[\d ]{6,}$")
 _CHOICE = re.compile(r"^(?:[A-Z]|[ivx]+|TRUE|FALSE|NOT GIVEN|YES|NO)$", re.I)
 _SKIP_KINDS = {"mcq_multi", "keep_change"}
+# Compounds whose one-word spelling is standard (British/IELTS usage). Joining
+# any other two words ("light pollution" -> "lightpollution") invents a
+# spelling, so the joined form is only suggested for these.
+_JOINED_OK = frozenset({
+    "carpark", "postcode", "website", "email", "online", "timetable", "weekend",
+    "campsite", "bookshop", "healthcare", "workplace", "guidebook", "bedroom",
+    "classroom", "database", "deadline", "headphones", "homework", "keyboard",
+    "lifestyle", "playground", "seafood", "sunscreen", "teamwork", "wildlife",
+})
 
 
 def _time_words(answer: str) -> Iterator[str]:
@@ -78,7 +88,12 @@ def variants(answer: str, word_limit: int | None) -> Iterator[tuple[str, str]]:
     parts = re.split(r"[- ]", low)
     if len(parts) == 2 and all(p.isalpha() for p in parts):
         joined, spaced, hyphen = "".join(parts), " ".join(parts), "-".join(parts)
-        for form in (joined, spaced, hyphen):
+        forms = []
+        if "-" in low:
+            forms.append(spaced)  # "part-time" -> "part time"
+        if joined in _JOINED_OK:
+            forms += [joined, spaced, hyphen]  # only real one-word spellings
+        for form in dict.fromkeys(forms):
             if form == low:
                 continue
             if form == spaced and word_limit == 1:
@@ -113,7 +128,14 @@ def _published_keys() -> Iterator[tuple[str, list[dict]]]:
             continue
         rows = (supabase_admin.table("listening_exercises").select("payload")
                 .in_("content_id", ids).eq("status", "published").execute()).data or []
-        yield test.get("test_id") or test["id"], grader.collect_answer_key(rows)
+        # Effective key = what submit grades with: reviewed scoring overrides
+        # (routers/listening/attempts.py::_listening_answer_key_for_attempt).
+        # Fail closed: a report must not silently drop the overrides.
+        overrides = mock_correction_service._current_explanation_rows(
+            "listening", test["id"], db=supabase_admin, tolerate_unavailable=False)
+        key = mock_correction_service.apply_scoring_overrides(
+            "listening", test["id"], grader.collect_answer_key(rows), frozen_rows=overrides)
+        yield test.get("test_id") or test["id"], key
 
 
 def main() -> int:
