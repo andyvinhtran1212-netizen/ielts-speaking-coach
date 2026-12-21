@@ -15448,6 +15448,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/repeated-phrases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Repeated Phrases */
+        get: operations["get_repeated_phrases_api_speaking_repeated_phrases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -25985,6 +26002,32 @@ export interface components {
             count: number;
             /** Of */
             of: number;
+        };
+        /** RepeatedPhraseItem */
+        RepeatedPhraseItem: {
+            /** Phrase */
+            phrase: string;
+            /** Answer Count */
+            answer_count: number;
+            /** Topic Count */
+            topic_count: number;
+            /** Example */
+            example: string;
+        };
+        /** RepeatedPhrasesResponse */
+        RepeatedPhrasesResponse: {
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Items */
+            items?: components["schemas"]["RepeatedPhraseItem"][];
         };
         /** RepeatedWritingError */
         RepeatedWritingError: {
@@ -57184,6 +57227,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Progress4wResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_repeated_phrases_api_speaking_repeated_phrases_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepeatedPhrasesResponse"];
                 };
             };
             /** @description Validation Error */
