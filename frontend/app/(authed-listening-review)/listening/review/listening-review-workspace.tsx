@@ -71,6 +71,9 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
+
+const NOT_FOUND_MESSAGE = 'Không tìm thấy bài làm để chữa.';
+const NO_QUESTION_MESSAGE = 'Bài làm này chưa có câu nào để chữa.';
 type Filter = 'wrong' | 'blank' | 'all' | 'correct';
 type AudioPlayerElement = HTMLElement & { seekTo?(seconds: number): void; getCurrentTime?(): number };
 
@@ -454,6 +457,8 @@ export function ListeningReviewWorkspace() {
   const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  // LIS-REVIEW-EMPTY-COPY-1: a real attempt with no question is not "not found".
+  const [emptyMessage, setEmptyMessage] = useState(NOT_FOUND_MESSAGE);
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
   const [activeSection, setActiveSection] = useState(1);
   const [activeAnchor, setActiveAnchor] = useState<number | null>(null);
@@ -533,6 +538,7 @@ export function ListeningReviewWorkspace() {
           throw new Error('Mã bài làm trong phản hồi không khớp yêu cầu.');
         }
         if (!normalized.review.length || !normalized.sections.length) {
+          setEmptyMessage(NO_QUESTION_MESSAGE);
           setPhase('empty');
           return;
         }
@@ -549,7 +555,7 @@ export function ListeningReviewWorkspace() {
         if (requestRef.current !== requestId || controller.signal.aborted) return;
         const code = statusOf(caught);
         if (code === 401) { window.location.replace('/login'); return; }
-        if (code === 404) { setPhase('empty'); return; }
+        if (code === 404) { setEmptyMessage(NOT_FOUND_MESSAGE); setPhase('empty'); return; }
         if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 403) setError('Bài làm này không thuộc tài khoản của bạn hoặc kết quả vẫn đang chờ duyệt.');
         else setError(listeningReviewDataMismatchMessage(caught, {
@@ -742,7 +748,7 @@ export function ListeningReviewWorkspace() {
     </header>
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
-    {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
+    {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">{emptyMessage}</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
     {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p><a href={back.href}>{back.label}</a></div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
