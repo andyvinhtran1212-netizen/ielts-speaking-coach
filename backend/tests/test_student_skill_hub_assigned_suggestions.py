@@ -92,3 +92,8 @@ def test_old_overdue_row_does_not_take_a_place_from_current_work():
         error_review=None, least_practised=None)
     assert _titles(picked) == ["due0", "due1", "due2"]
 
+
+def test_writing_row_from_the_class_ledger_links_to_the_class_page():
+    ledger = _row("item-7", "writing", due=_iso(days=2), state="assigned", assignment_id="ca-7")
+    out = hub._assigned_suggestions([ledger], "writing", NOW)
+    assert [s["href"] for s in out] == ["/my-class"]

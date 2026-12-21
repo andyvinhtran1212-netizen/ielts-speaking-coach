@@ -465,8 +465,11 @@ def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime)
             why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%d/%m')}"
         else:
             why = "Bài lớp giao, chưa nộp"
+        # Only a Writing give (`_writing_give_row`: assignment.id == item_id)
+        # opens in the Writing room; a writing row from the class ledger has no
+        # writing_assignments id to open, so it goes to the class page.
         item_id = r.get("item_id")
-        if skill == "writing":
+        if skill == "writing" and item_id and str(assignment.get("id") or "") == str(item_id):
             href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': str(item_id)})}"
         else:
             href = "/my-class"
