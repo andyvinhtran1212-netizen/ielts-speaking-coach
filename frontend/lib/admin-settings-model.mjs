@@ -3,14 +3,19 @@
 // and the frame's ThresholdsProvider read it. No threshold number lives here:
 // every value, range and unit comes from GET /admin/settings/thresholds.
 
-/** The seven tabs of FR-080, in the sheet's order. `pending` = why it is not open yet. */
+/**
+ * The seven tabs of FR-080, in the sheet's order. `pending` = why it is not open
+ * yet, in admin-facing words with no team codes (D-411). What each waits on:
+ * payment Q20 + G04 order config; email G09-T23b + G04 sender; legal Q21;
+ * features G09-T23b; trial GOI-11; notices G09-T23b.
+ */
 export const SETTINGS_TABS = Object.freeze([
-  { id: 'payment', label: 'Thanh toán', pending: 'Chưa mở: tài khoản nhận học phí chờ quyết định Q20 và cấu hình đơn đăng ký của G04.' },
-  { id: 'email', label: 'Thư gửi học viên', pending: 'Chưa mở: cần API đọc và ghi loại thư (G09-T23b) và địa chỉ gửi của G04.' },
-  { id: 'legal', label: 'Nội dung pháp lý', pending: 'Chưa mở: nội dung pháp lý chính thức còn chờ (Q21).' },
-  { id: 'features', label: 'Tính năng', pending: 'Chưa mở: bật/tắt công tắc phải ghi vào nhật ký cài đặt kèm lý do, việc này cần thêm ở máy chủ (G09-T23b).' },
-  { id: 'trial', label: 'Chấm thử miễn phí', pending: 'Chưa mở: thẻ này do phần Chấm thử miễn phí (GOI-11) dựng.' },
-  { id: 'notices', label: 'Thông báo hệ thống', pending: 'Chưa mở: cần API lịch bảo trì và dải thông báo có kiểm trùng kỳ thi (G09-T23b).' },
+  { id: 'payment', label: 'Thanh toán', pending: 'Chưa mở: tài khoản nhận học phí và cấu hình đơn đăng ký đang đặt ở máy chủ, chưa sửa được tại đây.' },
+  { id: 'email', label: 'Thư gửi học viên', pending: 'Chưa mở: hệ thống chưa có chỗ đọc và sửa các loại thư gửi học viên và địa chỉ gửi.' },
+  { id: 'legal', label: 'Nội dung pháp lý', pending: 'Chưa mở: nội dung pháp lý chính thức chưa chốt.' },
+  { id: 'features', label: 'Tính năng', pending: 'Chưa mở: máy chủ chưa có chỗ bật/tắt tính năng kèm ghi nhật ký và lý do.' },
+  { id: 'trial', label: 'Chấm thử miễn phí', pending: 'Chưa mở: phần Chấm thử miễn phí chưa làm.' },
+  { id: 'notices', label: 'Thông báo hệ thống', pending: 'Chưa mở: hệ thống chưa có lịch bảo trì và dải thông báo.' },
   { id: 'thresholds', label: 'Ngưỡng vận hành', pending: null },
 ]);
 export const DEFAULT_SETTINGS_TAB = 'thresholds';

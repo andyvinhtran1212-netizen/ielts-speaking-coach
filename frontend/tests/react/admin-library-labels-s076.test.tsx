@@ -117,3 +117,14 @@ it('keeps Speaking Part labels intact on the Speaking tab', async () => {
   expect(await screen.findByText('Part 2')).toBeTruthy();
   expect(screen.getByText('Describe a favorite book')).toBeTruthy();
 });
+
+// ADMIN-INTERNAL-CODES-COPY-1 (D-411): the Nhập tab says what is missing in
+// admin-facing words, without the team's task code.
+it('the Nhập tab explains the missing batch log without internal codes', () => {
+  nav.params = new URLSearchParams('tab=import');
+  mockLibraryGet(async () => ({ items: [] }));
+  render(<AdminLibrary />);
+  const box = screen.getByText('Chưa có dữ liệu lô nhập.').closest('[role="status"]')!;
+  expect(box.textContent).toBe('Chưa có dữ liệu lô nhập.Hệ thống chưa lưu bản ghi các lô nhập; khi có, thẻ này hiện lô gần nhất.');
+  expect(box.textContent).not.toMatch(/\b(Q\d{2}|G\d{2}(-T\d+[a-z]?)?|GOI-\d+|(D|FR)-\d+)\b/);
+});
