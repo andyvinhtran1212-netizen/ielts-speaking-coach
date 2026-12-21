@@ -29,6 +29,7 @@ from models.dictation_grading import (
     DictationPolicyErrorResponse, DictationResumeResponse, DictationSentenceGrade,
     DictationSessionResponse, DictationStoredSessionResponse,
 )
+from services.dictation_lexical_policy import tokenize_lexical
 from services.dictation_grading_version import (
     DictationPolicyError, LEGACY_POLICY_VERSION, LEXICAL_POLICY_VERSION,
     frozen_contract, grade_frozen_sentence, persisted_policy_identity, reference_sha256,
@@ -92,15 +93,15 @@ def _has_keep_change(value) -> bool:
     return isinstance(value, list) and any(_has_keep_change(child) for child in value)
 
 
-def _dictation_units_for_content(section: dict) -> list[dict]:
+def _dictation_units_for_content(section: dict, *, words_only: bool = False) -> list[dict]:
     # Section transcripts have no reliable question-to-sentence mapping. Omit
     # a mixed KEEP/CHANGE section rather than transcribe its printed values.
     exercises = (supabase_admin.table("listening_exercises").select("exercise_type,payload")
                  .eq("content_id", section["id"]).execute().data or [])
-    return _dictation_units({**section, "exercises": exercises})
+    return _dictation_units({**section, "exercises": exercises}, words_only=words_only)
 
 
-def _dictation_units(section: dict) -> list[dict]:
+def _dictation_units(section: dict, *, words_only: bool = False) -> list[dict]:
     """Resolve a section's dictation units → ``[{text, start, end}]``.
 
     Prefers per-turn TIMED segments (``metadata.dictation_segments``, written
@@ -110,7 +111,14 @@ def _dictation_units(section: dict) -> list[dict]:
     Falls back to sentence-splitting the raw transcript (start/end = None →
     free scrub) when no timing exists. Boot + grade both call this so their
     indices always agree.
+
+    ``words_only`` (D-398) drops units with no lexical word ("." left by a
+    stripped "(Q12).", "…", "—"). Only a new attempt's units_snapshot uses
+    it: the stateless index-only routes (boot, grade, completion without an
+    attempt) keep the unfiltered mapping so a page booted before the change
+    still grades and submits against the same indices.
     """
+    keep = _has_words if words_only else bool
     if _has_keep_change(section):
         return []
     segs = (section.get("metadata") or {}).get("dictation_segments")
@@ -118,12 +126,20 @@ def _dictation_units(section: dict) -> list[dict]:
         units = [
             {"text": (s.get("text") or "").strip(),
              "start": s.get("start"), "end": s.get("end")}
-            for s in segs if (s.get("text") or "").strip()
+            for s in segs if keep((s.get("text") or "").strip())
         ]
         if units:
             return units
     return [{"text": t, "start": None, "end": None}
-            for t in split_sentences(section.get("transcript") or "")]
+            for t in split_sentences(section.get("transcript") or "")
+            if not words_only or _has_words(t)]
+
+
+def _has_words(text: str) -> bool:
+    """A unit with no lexical word ("." left by a stripped "(Q12).", "…",
+    "—", a code fence) has nothing to transcribe and would be refused by the
+    lexical grader. In-progress attempts keep their own units_snapshot."""
+    return bool(text) and bool(tokenize_lexical(text).lexical)
 
 
 def _section_cue_start(cue_points: list, section_num) -> float | None:
@@ -570,7 +586,7 @@ def _dictation_section_units_snapshot(test_id: str, section_num: int) -> list[di
     )
     if not sec_res.data:
         raise HTTPException(404, "Section không có nội dung chép chính tả.")
-    units = _dictation_units_for_content(sec_res.data[0])
+    units = _dictation_units_for_content(sec_res.data[0], words_only=True)
     if not units:
         raise HTTPException(404, "Section không có nội dung chép chính tả.")
     return [
