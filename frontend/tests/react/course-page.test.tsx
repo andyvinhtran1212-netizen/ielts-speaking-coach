@@ -123,8 +123,10 @@ it('D-101: renders accurate credit-scope copy across single-skill, 0-credit, and
 
 it('guest: chapters 1 and 2 open, buttons toggle with aria-expanded, only "Học thử" lessons are links', () => {
   render(<CoursePage course={OPEN} />);
-  const one = screen.getByRole('button', { name: /Chương 1 · Chương 1 \(giả\)/ });
-  const two = screen.getByRole('button', { name: /Chương 2 · Chương 2 \(giả\)/ });
+  // COURSE-PAGE-CHAPTER-DEDUP-1: the fixture has no stage number (an older
+  // backend), so the heading is the title as given, no "Chương N ·" from the index.
+  const one = screen.getByRole('button', { name: /^Chương 1 \(giả\)/ });
+  const two = screen.getByRole('button', { name: /^Chương 2 \(giả\)/ });
   expect(one.getAttribute('aria-expanded')).toBe('true');
   expect(two.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('link', { name: 'Bài 1.1' }).getAttribute('href')).toBe('/course/lesson/gia-1-1');
@@ -135,6 +137,24 @@ it('guest: chapters 1 and 2 open, buttons toggle with aria-expanded, only "Học
   expect(document.getElementById(one.getAttribute('aria-controls') as string)?.hidden).toBe(true);
   // A native <button>: Enter and Space toggle it from the keyboard.
   expect(one.tagName).toBe('BUTTON');
+});
+
+it('chapter headings use the stage number once and never the list index', () => {
+  const lessons = OPEN.chapters?.[0]?.lessons ?? [];
+  const chapters = [
+    { no: 1, title: 'Chặng 1 · Nền tảng', lessons },
+    { no: 3, title: 'Nền tảng', lessons },
+    { title: 'Luyện đề', lessons },
+  ];
+  render(<CoursePage course={{ ...OPEN, chapters }} />);
+  const heads = screen.getAllByRole('heading', { level: 3 })
+    .map((h) => h.querySelector('button span')?.textContent);
+  expect(heads.slice(0, 3)).toEqual(['Chặng 1 · Nền tảng', 'Chặng 3 · Nền tảng', 'Luyện đề']);
+  expect(screen.queryByText(/Chương \d/)).toBeNull();
+  expect(screen.queryByText(/Chặng 1 · Chặng 1/)).toBeNull();
+  // The panel ids stay index-based, so existing anchors keep working.
+  const third = screen.getByRole('button', { name: /^Luyện đề/ });
+  expect(third.getAttribute('aria-controls')).toBe('chuong-3');
 });
 
 it('signed in with an open order: "Tiếp tục thanh toán" to the order', async () => {
