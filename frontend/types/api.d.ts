@@ -16118,7 +16118,7 @@ export interface components {
             channels?: null;
             /**
              * Channels Note
-             * @default chưa có sự kiện, chờ H10/mục 280
+             * @default thẻ này chưa tính nguồn khách.
              */
             channels_note: string;
         };

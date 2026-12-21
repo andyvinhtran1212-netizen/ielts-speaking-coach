@@ -217,7 +217,9 @@ class AdminEnrollmentOrdersWindowSummary(BaseModel):
     learning_start: Optional[AdminWindowLearningStart] = None
     learning_start_error: bool = False
     channels: None = None
-    channels_note: str = "chưa có sự kiện, chờ H10/mục 280"
+    # Channel counts are not computed yet (channels stays None): say so plainly,
+    # never "no data in the window" (that would read as a counted zero).
+    channels_note: str = "thẻ này chưa tính nguồn khách."
 
 
 class AdminOpenAlertWaiting(BaseModel):
@@ -808,7 +810,7 @@ def _window_summary(now: datetime, *, days: int = 7, hide_test: bool = False) ->
         "learning_start": None,
         "learning_start_error": False,
         "channels": None,
-        "channels_note": "chưa có sự kiện, chờ H10/mục 280",
+        "channels_note": "thẻ này chưa tính nguồn khách.",
     }
 
     cohort: Optional[list[dict]] = None
