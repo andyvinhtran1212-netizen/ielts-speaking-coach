@@ -78,16 +78,28 @@ const SUPABASE_POLL_INTERVAL_MS = 50;
 // a beforeunload guard was cancelled) falls back to the fail-closed state.
 const CHROME_SIGN_OUT_NAVIGATION_GRACE_MS = 10_000;
 
-function waitForSupabase(): Promise<any | null> {
+// `signal` aborts the wait when the provider unmounts: the pending poll is
+// cleared and no further tick runs, so nothing reads `window` after teardown
+// (item 369; before, the 50 ms poll kept going for up to 10 s after unmount).
+function waitForSupabase(signal: AbortSignal): Promise<any | null> {
   return new Promise((resolve) => {
     const startedAt = performance.now();
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => {
+      if (pending !== null) clearTimeout(pending);
+      pending = null;
+      resolve(null);
+    };
     const tick = () => {
+      pending = null;
+      if (signal.aborted) return stop();
       const getSb = (window as any).getSupabase;
       const sb = typeof getSb === 'function' ? getSb() : null;
-      if (sb) return resolve(sb);
-      if (performance.now() - startedAt > SUPABASE_READY_TIMEOUT_MS) return resolve(null);
-      setTimeout(tick, SUPABASE_POLL_INTERVAL_MS);
+      if (sb) { signal.removeEventListener('abort', stop); return resolve(sb); }
+      if (performance.now() - startedAt > SUPABASE_READY_TIMEOUT_MS) { signal.removeEventListener('abort', stop); return resolve(null); }
+      pending = setTimeout(tick, SUPABASE_POLL_INTERVAL_MS);
     };
+    signal.addEventListener('abort', stop, { once: true });
     tick();
   });
 }
@@ -231,9 +243,10 @@ export function AuthProvider({
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
+    const supabaseWait = new AbortController();
 
     (async () => {
-      const sb = await waitForSupabase();
+      const sb = await waitForSupabase(supabaseWait.signal);
       if (disposed) return;
       if (!sb) {
         applySession(null); // fail-closed: auth stack unavailable
@@ -338,6 +351,7 @@ export function AuthProvider({
 
     return () => {
       disposed = true;
+      supabaseWait.abort();
       unsubscribe?.();
       clearChromeSignOut();
       document.removeEventListener('av-chrome-signing-out', onChromeSigningOut);
