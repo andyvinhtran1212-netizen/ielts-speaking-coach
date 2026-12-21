@@ -60,7 +60,8 @@ describe('AdminFrame', () => {
     renderFrame();
     const group = within(sidebar()).getByRole('group', { name: 'Chấm bài' });
     await waitFor(() => expect(within(group).getByRole('link', { name: /Writing/ }).textContent).toContain('3'));
-    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, undefined);
+    // Item 161: the read is bound to the signed-in session (owner check), not to a signal.
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { assertSessionOwner: expect.any(Function) });
     expect(within(group).getByRole('link', { name: /Yêu cầu chấm lại/ }).textContent).not.toMatch(/\d/);
     // "Speaking" grading has no page yet: dimmed, not a link, no number.
     const speaking = within(group).getByText('Speaking').closest('[aria-disabled="true"]');

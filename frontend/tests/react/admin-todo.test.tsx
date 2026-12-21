@@ -58,8 +58,9 @@ describe('AdminTodo', () => {
     await screen.findByRole('heading', { name: 'Việc cần làm' });
     await screen.findByText(/1 loại việc đang chờ/);
     // Item 161: the first load is the read shared with the frame's sidebar, so it
-    // carries no caller's signal (leaving the page must not cancel the sidebar's numbers).
-    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, undefined);
+    // carries no caller's signal (leaving the page must not cancel the sidebar's numbers);
+    // it is bound to the signed-in session by the owner check instead.
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { assertSessionOwner: expect.any(Function) });
     const writing = row(/^Bài chờ duyệt$/);
     expect(writing.textContent).toContain('Writing 3 · AI lỗi cần chấm tay 1');
     expect(writing.textContent).toContain('3 giờ · quá hạn');
@@ -176,7 +177,7 @@ describe('AdminTodo', () => {
     await screen.findByRole('rowheader', { name: 'Yêu cầu chấm lại' });
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Chưa tải được việc cần làm');
-    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal), assertSessionOwner: expect.any(Function) });
     expect(screen.queryByRole('table')).toBeNull();
   });
 

@@ -35,8 +35,9 @@ type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready';
 
 // Item 161: the frame's sidebar reads the same body; the first load shares that
 // request (and a 30 s answer), while Làm mới and a row reload always read anew
-// with their own signal.
-const loadAttention = (signal?: AbortSignal) => getBrowserJson('/admin/attention', undefined, signal);
+// with their own signal. Each read is bound to the session it is sent with.
+const loadAttention = (signal?: AbortSignal, assertSessionOwner?: (owner: string | null) => void) =>
+  getBrowserJson('/admin/attention', undefined, signal, { assertSessionOwner });
 
 function readAttention(userId: string | null, fresh: boolean, signal: AbortSignal) {
   return readSharedAttention({ load: loadAttention, userId, fresh, signal });

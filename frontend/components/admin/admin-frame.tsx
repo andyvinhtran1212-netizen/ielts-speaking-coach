@@ -31,7 +31,7 @@ import {
   initialsOf,
   isEmbedSearch,
 } from '@/lib/admin-frame-model.mjs';
-import { readAttention } from '@/lib/admin-attention-cache.mjs';
+import { noteAttentionAccount, readAttention } from '@/lib/admin-attention-cache.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -53,7 +53,10 @@ function useAttentionCounts(enabled: boolean, userId: string | null): Counts {
     (async () => {
       try {
         if (!await whenGlobalReady(() => !!window.api?.getWith, 'Admin API')) return;
-        const body = await readAttention({ load: () => getBrowserJson('/admin/attention'), userId });
+        const body = await readAttention({
+          load: (_signal, assertSessionOwner) => getBrowserJson('/admin/attention', undefined, undefined, { assertSessionOwner }),
+          userId,
+        });
         if (live) setCounts(attentionCounts(body));
       } catch (caught) {
         console.warn('[admin-frame] attention counts unavailable', caught);
@@ -108,7 +111,10 @@ export function AdminFrame({ children }: { children: ReactNode }) {
   const search = useSearchParams()?.toString() ?? '';
   const { status, user } = useAuth();
   const embed = isEmbedSearch(search);
-  const counts = useAttentionCounts(!embed && status === 'signed-in', user?.id ?? null);
+  const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  // Item 161: a session change drops the shared /admin/attention answer and any read still waiting.
+  useEffect(() => { noteAttentionAccount(accountId); }, [accountId]);
+  const counts = useAttentionCounts(!embed && status === 'signed-in', accountId);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
