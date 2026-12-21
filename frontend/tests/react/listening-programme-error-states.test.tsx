@@ -89,3 +89,26 @@ describe('programme result', () => {
     expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
   });
 });
+
+describe('programme lesson', () => {
+  it('a failed load offers Thử lại, which reads again in place (no page reload) and shows the lesson', async () => {
+    const getWith = vi.fn().mockRejectedValueOnce(httpError(502)).mockResolvedValueOnce(lessonPayload());
+    mountApi(getWith);
+    render(<ListeningLessonDetail lessonId={LESSON} />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Không tải được bài học.');
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByRole('heading', { name: 'Bài học 1' })).toBeTruthy();
+    expect(getWith).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  for (const status of [404, 422]) {
+    it(`${status}: says the lesson is gone, links back to the library, no Thử lại`, async () => {
+      mountApi(vi.fn().mockRejectedValue(httpError(status)));
+      render(<ListeningLessonDetail lessonId={status === 422 ? 'not-a-uuid' : LESSON} />);
+      expect((await screen.findByRole('alert')).textContent).toContain('Bài học này không còn.');
+      expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+      expect(screen.getAllByRole('link', { name: '← Thư viện chương trình' }).length).toBeGreaterThan(0);
+    });
+  }
+});
