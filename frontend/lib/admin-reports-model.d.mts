@@ -54,7 +54,14 @@ export function activityReport(raw: unknown, range: number): {
   cohortsReason: string;
   /** Bảng 3 · 7-day averages; the page puts it after Bảng 1 and 2. */
   averages: ReportTable;
-  activity: { rows: ReportActivityRow[]; unavailable: boolean };
+  activity: {
+    rows: ReportActivityRow[];
+    unavailable: boolean;
+    /** A source block feeding the feed failed: rows may be missing. */
+    rowsFailed: boolean;
+    /** Only the email lookup failed: rows are whole, emails blank. */
+    emailsFailed: boolean;
+  };
 } | null;
 export function trafficReport(raw: unknown, range: number, now?: Date):
   { status: 'complete' | 'partial' | 'unavailable'; partial: boolean; tiles: ReportTile[]; tables: ReportTable[] } | null;

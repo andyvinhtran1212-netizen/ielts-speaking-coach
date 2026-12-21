@@ -298,9 +298,9 @@ describe('Hoạt động học viên · điểm trung bình và hoạt động g
     assert.deepEqual(shown(table), ['chưa có điểm', '—', 'chưa có điểm']);
     assert.deepEqual(csvRows(table).map((line) => line.split(',')[1]), ['chưa có điểm', '—', 'chưa có điểm']);
     assert.match(table.caption, /"chưa có điểm" = có lượt nhưng chưa lượt nào có điểm đủ điều kiện/);
-    // An unreadable count never claims "no attempt".
+    // An unreadable count claims neither "no attempt" nor "attempts": 'chưa có'.
     const unknown = avgs(withSkills({ listening: { ...overview().skills.listening, attempts_7d: undefined, avg_score_7d: null } }));
-    assert.equal(unknown.rows[2][1], NO_SCORE);
+    assert.equal(unknown.rows[2][1], null);
     // A failed source still wins over both.
     const failed = avgs(withSkills({ listening: { ...overview().skills.listening, attempts_7d: 1, avg_score_7d: null } }, { partial_failures: ['listening_recent'] }));
     assert.equal(failed.rows[2][1], null);
@@ -330,6 +330,12 @@ describe('Hoạt động học viên · điểm trung bình và hoạt động g
       assert.equal(out.rows.length, 1, block);
     }
     assert.equal(activityReport(overview({ partial_failures: ['cohorts', 'errors_24h'] }), 30).activity.unavailable, false);
+    const partial = activityReport(overview({ recent_activity: rows, partial_failures: ['essays_recent'] }), 30).activity;
+    assert.deepEqual([partial.rowsFailed, partial.emailsFailed], [true, false]);
+    const emails = activityReport(overview({ recent_activity: rows, partial_failures: ['activity_emails'] }), 30).activity;
+    assert.deepEqual([emails.rowsFailed, emails.emailsFailed], [false, true]);
+    const clean = activityReport(overview({ recent_activity: rows }), 30).activity;
+    assert.deepEqual([clean.rowsFailed, clean.emailsFailed], [false, false]);
   });
 
   it('the tab CSV has no learner email: Bảng 4 is not a table', () => {

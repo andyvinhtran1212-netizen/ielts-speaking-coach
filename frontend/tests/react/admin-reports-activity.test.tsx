@@ -136,6 +136,29 @@ describe('AdminReports · tab Hoạt động: Bảng 3 and Bảng 4', () => {
     expect(rows[0].textContent).toContain('Hoàn thành buổi Speaking · aaaaaaaa…');
   });
 
+  it('Bảng 4: surviving rows of a partial read come with a warning; email-only failure says so', async () => {
+    serve(overview({ recent_activity: [ROWS[1]], partial_failures: ['essays_recent'] }));
+    const first = render(<AdminReports />);
+    await settle();
+    expect(feed().querySelectorAll('.activity-row')).toHaveLength(1);
+    expect(within(feed()).getByRole('note').textContent).toMatch(/Thiếu một phần: một nguồn bài làm không đọc được/);
+    first.unmount();
+
+    serve(overview({ recent_activity: ROWS.map((r) => ({ ...r, user_email: '' })), partial_failures: ['activity_emails'] }));
+    const second = render(<AdminReports />);
+    await settle();
+    expect(feed().querySelectorAll('.activity-row')).toHaveLength(3);
+    const notes = within(feed()).getAllByRole('note').map((n) => n.textContent);
+    expect(notes).toEqual(['Không đọc được email học viên: dòng hiện mã tài khoản thay cho email.']);
+    second.unmount();
+
+    serve(overview());
+    render(<AdminReports />);
+    await settle();
+    expect(feed().querySelectorAll('.activity-row')).toHaveLength(3);
+    expect(within(feed()).queryByRole('note')).toBeNull();
+  });
+
   it('Xuất CSV carries Bảng 3 but not Bảng 4: no email, no "@"', async () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     render(<AdminReports />);

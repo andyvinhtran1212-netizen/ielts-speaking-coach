@@ -224,11 +224,12 @@ export function activityReport(raw, range) {
   // Bảng 3: 7-day averages. A failed recent block breaks only its own row
   // (null → 'chưa có'). The backend sends a null average when no attempt has
   // a usable score, not only when there is no attempt: a 0 count of the same
-  // block is NO_ATTEMPTS ('—'), anything else is NO_SCORE.
+  // block is NO_ATTEMPTS ('—'), a positive count is NO_SCORE.
   const average = (label, value, count, block, valid) => {
     let cell = null;
     if (ok(block)) {
-      if (value == null) cell = num(count) === 0 ? NO_ATTEMPTS : NO_SCORE;
+      // An unreadable count claims neither "no attempt" nor "attempts".
+      if (value == null) cell = num(count) == null ? null : count === 0 ? NO_ATTEMPTS : NO_SCORE;
       else if (valid(value)) cell = value;
     }
     return [label, cell];
@@ -258,6 +259,10 @@ export function activityReport(raw, range) {
   // (rows carry learner emails). Same rules as V1: the `activity` stat fails
   // when any feeding block failed; rows still show when only emails failed.
   const activityFailed = partialFailureStats([...failed]).has('activity');
+  // Surviving rows from a partial read are shown with a note, never as the
+  // whole feed: a failed source may hide rows; failed emails only blank them.
+  const rowsFailed = activityFailed && [...failed].some((b) => b !== 'activity_emails' && partialFailureStats([b]).has('activity'));
+  const emailsFailed = failed.has('activity_emails');
   const recent = normalizeOverviewPayload(raw).recentActivity;
 
   return {
@@ -265,7 +270,7 @@ export function activityReport(raw, range) {
     tables: cohorts ? [skills, cohorts] : [skills],
     cohortsReason,
     averages,
-    activity: { rows: recent, unavailable: activityFailed },
+    activity: { rows: recent, unavailable: activityFailed, rowsFailed, emailsFailed },
   };
 }
 

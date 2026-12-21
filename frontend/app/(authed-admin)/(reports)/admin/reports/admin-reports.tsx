@@ -34,7 +34,7 @@ import {
 type Table = ReportTable;
 type Tile = ReportTile;
 type Missing = { id: string; title: string; reason: string };
-type Feed = { rows: ReportActivityRow[]; unavailable: boolean };
+type Feed = { rows: ReportActivityRow[]; unavailable: boolean; rowsFailed: boolean; emailsFailed: boolean };
 type Report = {
   tiles: Tile[];
   tables: Table[];
@@ -321,6 +321,12 @@ function FeedView({ feed }: { feed: Feed }) {
     <section className="rep-figure rep-feed" aria-labelledby="rep-recent-activity">
       <h2 id="rep-recent-activity">Bảng 4 · Hoạt động gần đây</h2>
       <p className="rep-feed-caption">Tối đa 20 hoạt động mới nhất trong 30 ngày qua, giờ Việt Nam. Bảng này không có trong file CSV.</p>
+      {feed.rows.length && feed.rowsFailed ? (
+        <p className="rep-warning" role="note">Thiếu một phần: một nguồn bài làm không đọc được, bảng có thể thiếu hoạt động.</p>
+      ) : null}
+      {feed.rows.length && feed.emailsFailed ? (
+        <p className="rep-warning" role="note">Không đọc được email học viên: dòng hiện mã tài khoản thay cho email.</p>
+      ) : null}
       <div className="activity-feed">
         <ActivityFeed
           data={feed.rows}
