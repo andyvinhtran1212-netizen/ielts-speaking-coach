@@ -56,7 +56,7 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     vi.stubEnv('ADMIN_FRAME_V2', '1');
 
     expect(() => AdminWritingCohortsPage()).toThrow('REDIRECT:/admin/classes');
-    await expect(AdminWritingAssignmentsPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('REDIRECT:/admin/classes');
+    await expect(unwrapServerElement(AdminWritingAssignmentsPage({ searchParams: Promise.resolve({}) }))).rejects.toThrow('REDIRECT:/admin/classes');
     await expect(
       unwrapServerElement(AdminWritingInstructorQueuePage({ searchParams: Promise.resolve({}) })),
     ).rejects.toThrow('REDIRECT:/admin/writing/queue');
@@ -75,7 +75,7 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     expect(cohorts.container.querySelector('aver-admin-chrome')?.getAttribute('subsection')).toBe('cohorts');
     expect(cohorts.getByText('CohortsView')).toBeTruthy();
 
-    const assignments = render(await AdminWritingAssignmentsPage({ searchParams: Promise.resolve({}) }));
+    const assignments = render(await unwrapServerElement(AdminWritingAssignmentsPage({ searchParams: Promise.resolve({}) })));
     expect(assignments.container.querySelector('aver-admin-chrome')?.getAttribute('subsection')).toBe('assignments');
     expect(assignments.getByText('AssignmentsView')).toBeTruthy();
 
@@ -100,7 +100,7 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     [{ status: 'pending', prompt_id: 'p-1' }],
   ])('ADMIN_FRAME_V2=1 with deep link %j: no redirect, the assignment page opens', async (query) => {
     vi.stubEnv('ADMIN_FRAME_V2', '1');
-    const page = render(await AdminWritingAssignmentsPage({ searchParams: Promise.resolve(query) }));
+    const page = render(await unwrapServerElement(AdminWritingAssignmentsPage({ searchParams: Promise.resolve(query) })));
     expect(nav.redirect).not.toHaveBeenCalled();
     expect(page.container.querySelector('aver-admin-chrome')?.getAttribute('subsection')).toBe('assignments');
     expect(within(page.container).getByText('AssignmentsView')).toBeTruthy();
@@ -112,6 +112,6 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     [{ prompt_id: '   ', assign_student: '' }],
   ])('ADMIN_FRAME_V2=1 without a deep-link target %j: still redirects to /admin/classes', async (query) => {
     vi.stubEnv('ADMIN_FRAME_V2', '1');
-    await expect(AdminWritingAssignmentsPage({ searchParams: Promise.resolve(query) })).rejects.toThrow('REDIRECT:/admin/classes');
+    await expect(unwrapServerElement(AdminWritingAssignmentsPage({ searchParams: Promise.resolve(query) }))).rejects.toThrow('REDIRECT:/admin/classes');
   });
 });
