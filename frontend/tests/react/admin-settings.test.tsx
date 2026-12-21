@@ -70,7 +70,7 @@ describe('AdminSettings', () => {
   it('a pending tab opened by URL says what it waits on, offers a return link, and reads no thresholds', async () => {
     nav.search = 'tab=email';
     render(<AdminSettings />);
-    expect(screen.getByText(/^Chưa mở: cần API đọc và ghi loại thư/).getAttribute('role')).toBe('status');
+    expect(screen.getByText('Chưa mở: hệ thống chưa có chỗ đọc và sửa các loại thư gửi học viên và địa chỉ gửi.').getAttribute('role')).toBe('status');
     expect(screen.getByRole('link', { name: 'Quay về Ngưỡng vận hành' }).getAttribute('href')).toBe('/admin/settings?tab=thresholds');
     const tabs = within(screen.getByRole('navigation', { name: 'Các thẻ cài đặt' })).getAllByRole('link');
     expect(tabs.map((t) => t.getAttribute('href'))).toEqual(['/admin/settings?tab=thresholds']);
