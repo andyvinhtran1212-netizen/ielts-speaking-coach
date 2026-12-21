@@ -21,7 +21,8 @@ from urllib.parse import urlencode
 from models.admin_attention import AdminAttentionOut, InstructorAttentionOut
 from routers import admin_attention as mod
 from services import admin_learner_directory as directory
-from services import learner_attention, ops_thresholds, staff_attention, staff_scope, test_data_visibility
+from services import incident_inbox, learner_attention, ops_thresholds, staff_attention, staff_scope, test_data_visibility
+from tests.test_admin_incidents import FakeDB as _IncidentDB
 from tests.test_admin_learners import (C_A, C_B, DEFAULTS, NOW, S_LAN, S_MINH, S_OFFLINE, U_ADMIN, U_LAN,
                                        U_MINH, U_TEACH, U_TEACH_B, _as, _ago, _DB)
 
@@ -90,6 +91,8 @@ def db(monkeypatch):
     fake.rows["students"][1]["instructor_id"] = U_TEACH_B
     for module in (directory, learner_attention, staff_scope, staff_attention):
         monkeypatch.setattr(module, "supabase_admin", fake)
+    # Item 397: the "Sự cố" row reads the incident inbox (its own fake; no groups here).
+    monkeypatch.setattr(incident_inbox, "supabase_admin", _IncidentDB())
     monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
     monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
     monkeypatch.setattr(mod, "require_admin", AsyncMock(return_value={"id": U_ADMIN, "email": "admin@example.test"}))
@@ -131,6 +134,9 @@ def test_admin_queue_rows_count_real_sources(db):
     assert q["exams_today"]["count"] == 1
     # a2 and a3 are past due and Lan has not handed them in; a1 is all handed in.
     assert q["assignments_overdue"]["count"] == 2 and q["assignments_overdue"]["overdue"] is True
+    # Item 397: the "Sự cố" row is live; no incident group here, so a real 0.
+    assert q["incident_groups_open"] == {"count": 0, "oldest_at": None, "overdue": False,
+                                         "error": False, "unavailable": False}
     assert out["sources_failed"] == []
 
 
