@@ -35,6 +35,7 @@ from database import supabase_admin
 from services.question_visibility import redact_questions, should_reveal
 from services.band_rounding import ielts_round
 from services.speaking_topic_label import topic_label
+from services.pronunciation_sampling import PRON_NOT_SAMPLED_FEEDBACK
 from services.phoneme_ref import (
     PHONEME_REF,
     extract_weak_words_from_payload,
@@ -558,6 +559,19 @@ def _build_pronunciation_pills(r: dict | None) -> list:
 
 # ── Phoneme drill-down (parity with result.html _buildPhonemeDrilldown) ────────
 
+def _build_not_sampled_note(r: dict | None, fb: dict | None, is_practice_fb: bool) -> list:
+    """SPK-PDF-NOT-SAMPLED-NOTE-1: an answer the session did not send to
+    pronunciation assessment says so, like /practice and /result do.
+    Test-mode feedback that already stores this exact text as its "P —
+    Pronunciation" row is not repeated; older test answers stored other text,
+    so they still get the note. NULL/segment/full scopes are unchanged."""
+    if not r or r.get("pronunciation_sample_scope") != "not_sampled":
+        return []
+    if fb and not is_practice_fb and fb.get("p_feedback") == PRON_NOT_SAMPLED_FEEDBACK:
+        return []
+    return [Paragraph(_esc(PRON_NOT_SAMPLED_FEEDBACK), _T["note_vn"]), Spacer(1, 6)]
+
+
 def _build_phoneme_section(r: dict | None) -> list:
     """Weak-word phoneme breakdown from the raw pronunciation_payload. Mirrors the
     result.html accordion (rendered statically/expanded for print). Legacy pre-15.1
@@ -796,7 +810,10 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
         # Pronunciation pills + phoneme drill-down — mode-independent, at the end
         # of the question block (parity with result.html _buildPronBlock).
-        block.extend(_build_pronunciation_pills(response))
+        pills = _build_pronunciation_pills(response)
+        block.extend(pills)
+        if not pills:
+            block.extend(_build_not_sampled_note(response, fb, is_practice_fb))
         block.extend(_build_phoneme_section(response))
 
         blocks.extend(block)

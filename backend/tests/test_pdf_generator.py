@@ -250,3 +250,72 @@ def test_no_unicode_font_logs_warning_and_keeps_helvetica(monkeypatch, caplog):
         _pg._init_unicode_font()   # must not raise
     assert _pg._VI_FONT == "Helvetica" and _pg._VI_FONT_B == "Helvetica-Bold"
     assert "no unicode font found" in caplog.text
+
+
+# ── SPK-PDF-NOT-SAMPLED-NOTE-1: not-sampled answers explain themselves ─────────
+
+from reportlab.platypus import Paragraph, Table  # noqa: E402
+
+from services.pdf_generator import _build_question_blocks  # noqa: E402
+from services.pronunciation_sampling import PRON_NOT_SAMPLED_FEEDBACK  # noqa: E402
+
+_PRACTICE_FB = {"grammar_issues": [], "strengths": ["Clear ideas"]}
+_COMPLETED_PRON = {
+    "pronunciation_status": "completed", "pronunciation_score": 67.2,
+    "pronunciation_fluency": 54.0, "pronunciation_accuracy": 84.0,
+    "pronunciation_completeness": 91.0,
+}
+
+
+def _texts(flowables) -> list[str]:
+    """Plain text of every Paragraph, including those inside Tables (pills)."""
+    out: list[str] = []
+    for f in flowables:
+        if isinstance(f, Paragraph):
+            out.append(f.getPlainText())
+        elif isinstance(f, Table):
+            for row in f._cellvalues:
+                for cell in row:
+                    out.extend(_texts(cell if isinstance(cell, list) else [cell]))
+    return out
+
+
+def _blocks_for(response: dict) -> list[str]:
+    q = {"id": "q1", "question_text": "Describe your hometown."}
+    return _texts(_build_question_blocks([q], {"q1": {"transcript": "I live in Hue.", **response}}))
+
+
+def test_not_sampled_practice_answer_gets_the_note():
+    texts = _blocks_for({"pronunciation_sample_scope": "not_sampled", "feedback": json.dumps(_PRACTICE_FB)})
+    assert texts.count(PRON_NOT_SAMPLED_FEEDBACK) == 1
+
+
+def test_not_sampled_test_answer_with_stored_note_is_not_repeated():
+    fb = {"p_feedback": PRON_NOT_SAMPLED_FEEDBACK, "fc_feedback": "Fluent enough."}
+    texts = _blocks_for({"pronunciation_sample_scope": "not_sampled", "feedback": json.dumps(fb)})
+    # Printed once, as the stored "P — Pronunciation" row.
+    assert texts.count(PRON_NOT_SAMPLED_FEEDBACK) == 1
+    assert texts[texts.index(PRON_NOT_SAMPLED_FEEDBACK) - 1].startswith("P")
+
+
+def test_not_sampled_older_test_answer_with_other_p_text_gets_the_note():
+    fb = {"p_feedback": "Không đánh giá được phát âm cho câu này.", "fc_feedback": "Fluent enough."}
+    texts = _blocks_for({"pronunciation_sample_scope": "not_sampled", "feedback": json.dumps(fb)})
+    assert "Không đánh giá được phát âm cho câu này." in texts
+    assert texts.count(PRON_NOT_SAMPLED_FEEDBACK) == 1
+
+
+@pytest.mark.parametrize("fb", [_PRACTICE_FB, {"p_feedback": "Good stress.", "fc_feedback": "Ok."}])
+def test_null_scope_has_no_note(fb):
+    texts = _blocks_for({"pronunciation_sample_scope": None, "feedback": json.dumps(fb)})
+    assert PRON_NOT_SAMPLED_FEEDBACK not in texts
+
+
+@pytest.mark.parametrize("scope", ["segment", "full", None])
+def test_assessed_answer_keeps_pills_and_no_note(scope):
+    texts = _blocks_for({**_COMPLETED_PRON, "pronunciation_sample_scope": scope,
+                         "feedback": json.dumps(_PRACTICE_FB)})
+    assert PRON_NOT_SAMPLED_FEEDBACK not in texts
+    pills = _texts(_build_pronunciation_pills(_COMPLETED_PRON))
+    assert pills and all(p in texts for p in pills)
+    assert any(p.startswith("Overall") for p in pills)
