@@ -136,3 +136,37 @@ describe('Reading practice check: skill label and error copy (READING-CHECK-SKIL
     expect(screen.getByRole('button', { name: 'Tải lại bài' })).toBeTruthy();
   });
 });
+
+describe('Reading practice check: English explanation label (READING-EXPLANATION-EN-LABEL-1, D-466)', () => {
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    delete (window as { api?: unknown }).api;
+  });
+
+  function withExplanation(explanation: string) {
+    return async () => ({
+      results: [{ q_num: 1, correct: false, expected: 'the author', skill_tag: 'detail', explanation }],
+    });
+  }
+
+  it('labels an English explanation', async () => {
+    installApi(withExplanation('Line 3 names the author.'));
+    await answerAndCheck();
+    expect((await feedback()).textContent).toBe(
+      '✗ Chưa đúng — kỹ năng cần luyện: Detail. Đáp án: the author — Giải thích (tiếng Anh): Line 3 names the author.',
+    );
+  });
+
+  it('keeps a Vietnamese explanation as it is', async () => {
+    installApi(withExplanation('Dòng 3 nêu tên tác giả.'));
+    await answerAndCheck();
+    expect((await feedback()).textContent).toBe(
+      '✗ Chưa đúng — kỹ năng cần luyện: Detail. Đáp án: the author — Dòng 3 nêu tên tác giả.',
+    );
+  });
+});

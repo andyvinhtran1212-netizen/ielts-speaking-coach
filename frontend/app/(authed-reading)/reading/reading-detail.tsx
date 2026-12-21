@@ -13,6 +13,7 @@ import { clearLearnerTabDraftAccount, createLearnerTabDrafts, type TabDraft } fr
 import { fetchNextReadingPractice, type NextReadingPracticeLink } from '@/lib/next-library-item.mjs';
 import {
   answerForQuestion,
+  isEnglishOnlyExplanation,
   normalizeReadingCheck,
   normalizeReadingDetail,
   readingDetailPath,
@@ -1066,7 +1067,7 @@ function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnsw
     <QuestionInput answer={answer} disabled={disabled} onAnswer={onAnswer} question={question} />
     <button className="rq-check" disabled={disabled || checking || !answer.trim()} onClick={() => void submit()} type="button">{checking ? 'Đang kiểm tra…' : lockedResult ? 'Đã kiểm tra' : 'Kiểm tra'}</button>
     {lockedResult && <div className={`rq-feedback ${lockedResult.correct ? 'is-correct' : 'is-incorrect'}`} role="status">
-      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — kỹ năng cần luyện: ${skillLabel(lockedResult.skillTag)}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${lockedResult.explanation}` : ''}
+      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — kỹ năng cần luyện: ${skillLabel(lockedResult.skillTag)}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${isEnglishOnlyExplanation(lockedResult.explanation) ? 'Giải thích (tiếng Anh): ' : ''}${lockedResult.explanation}` : ''}
       {lockedResult.evidence && <button className="rq-evidence" type="button" onClick={() => onLocate(question.qNum, lockedResult.evidence!)}>Xem căn cứ trong bài</button>}
     </div>}
     {error && <div className="rq-feedback is-incorrect" role="alert">{error === 'stale'
