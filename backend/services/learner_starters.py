@@ -47,6 +47,14 @@ _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 
 _CATALOG = {"listening": "listening_public_practice_catalog",
             "reading": "reading_public_practice_catalog"}
+CANDIDATE_LIMIT = 200
+_CANDIDATE_SCAN_LIMIT = 1000
+_CANDIDATE_COLUMNS = {
+    "listening": ("id, title, test_id, status, exam_only, is_public, public_practice_enabled, "
+                  "full_audio_storage_path, assembled_audio_storage_path, metadata, created_at"),
+    "reading": "id, title, test_id, status, exam_only, is_public, public_practice_enabled, metadata, created_at",
+    "speaking": "id, title, part, is_active, created_at",
+}
 
 UNAVAILABLE = ("starter_paper_unavailable", "Đề này hiện không mở cho tự luyện công khai, nên không đặt làm đề khởi đầu được.")
 UNSUPPORTED = ("starter_unsupported", "Writing chưa có ngân hàng đề tự luyện, nên chưa đặt đề khởi đầu được.")
@@ -136,20 +144,92 @@ async def get() -> Dict[str, Optional[Dict[str, str]]]:
 
 def open_paper(db, skill: str, entry: Optional[Dict[str, str]]) -> Optional[Dict[str, Any]]:
     """The paper row when `entry` names a paper open to public self-practice
-    now, by the T30b rules; None otherwise. Writing is never open (no G08)."""
+    now, by the T30b rules and excluding Cambridge-gated papers; None otherwise.
+    Writing is never open (no G08)."""
+    from services.cambridge_access_gate import is_cambridge_paper
     from services.class_self_practice import open_papers
 
     if not entry or skill not in ("speaking", "listening", "reading"):
         return None
     ident = entry[ID_FIELD[skill]]
     paper = open_papers(db, {skill: {ident}})[skill].get(ident)
-    if paper is None or skill == "speaking" or "title" in paper:
+    if paper is None or skill == "speaking":
         return paper
-    # open_papers selects only the columns its rules need; the starter also
-    # shows the paper's title (same catalog view, one more small read).
-    rows = (db.table(_CATALOG[skill]).select("id, title").eq("id", ident)
+    # Read title + Cambridge provenance fields from the same catalog view in
+    # one small lookup so Cambridge-gated papers cannot be set or shown as
+    # starters for learners outside active cohorts.
+    rows = (db.table(_CATALOG[skill]).select("id, title, test_id, metadata").eq("id", ident)
             .limit(1).execute().data) or []
-    return {**paper, "title": (rows[0].get("title") if rows else None)}
+    meta_row = rows[0] if rows else {}
+    if is_cambridge_paper({**paper, **meta_row}):
+        return None
+    if "title" in paper:
+        return paper
+    return {**paper, "title": meta_row.get("title")}
+
+
+def list_candidates(db, skill: str, q: Optional[str] = None) -> Dict[str, Any]:
+    """List up to ``CANDIDATE_LIMIT`` papers eligible as learner starters.
+
+    Reads one page of the public-practice catalog view (or active Speaking
+    topics) newest first, filters using the exact ``_listening_open`` /
+    ``_reading_open`` rules, excludes Cambridge-gated papers and test-labeled
+    titles, and reports ``truncated`` when more matches may exist.
+    """
+    from services.cambridge_access_gate import is_cambridge_paper
+    from services.class_self_practice import _listening_open, _reading_open
+    from services.test_data_visibility import is_test_label
+
+    if skill not in SKILLS:
+        raise StarterChangeError("unknown_skill", "Kỹ năng này không có đề khởi đầu.", skill)
+    if skill == "writing":
+        raise StarterChangeError(*UNSUPPORTED, skill)
+
+    table = "topics" if skill == "speaking" else _CATALOG[skill]
+    query = db.table(table).select(_CANDIDATE_COLUMNS[skill])
+    if skill == "speaking":
+        query = query.eq("is_active", True)
+    else:
+        query = query.eq("status", "published")
+    raw_rows = (
+        query.order("created_at", desc=True)
+        .order("id")
+        .range(0, _CANDIDATE_SCAN_LIMIT - 1)
+        .execute()
+        .data
+    ) or []
+
+    needle = (q or "").strip().casefold()
+    seen: set[str] = set()
+    items: list[Dict[str, str]] = []
+    truncated = len(raw_rows) >= _CANDIDATE_SCAN_LIMIT
+
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        ident = str(row.get("id") or "").strip()
+        title = str(row.get("title") or "").strip()
+        if not ident or not title or ident in seen:
+            continue
+        if skill == "listening":
+            if not _listening_open(row) or is_cambridge_paper(row):
+                continue
+        elif skill == "reading":
+            if not _reading_open(row) or is_cambridge_paper(row):
+                continue
+        elif not row.get("is_active"):
+            continue
+        if is_test_label(title):
+            continue
+        if needle and needle not in title.casefold():
+            continue
+        seen.add(ident)
+        if len(items) >= CANDIDATE_LIMIT:
+            truncated = True
+            break
+        items.append({"id": ident, "title": title})
+
+    return {"items": items, "truncated": truncated}
 
 
 def validate_changes(changes: Iterable[Tuple[str, Any]], db=None) -> Dict[str, Optional[Dict[str, str]]]:

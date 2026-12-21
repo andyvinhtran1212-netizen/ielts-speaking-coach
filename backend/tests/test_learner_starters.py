@@ -36,19 +36,42 @@ def _reading(**over):
 
 
 class _ColumnQuery(_Query):
-    """Honours the selected columns, as PostgREST does, so a field the code
-    reads but never selects shows up as missing."""
+    """Honours selected columns, multi-key order, and range, as PostgREST does."""
 
     def select(self, columns="*", *_a, **_k):
         self.columns = None if columns.strip() == "*" else [c.strip() for c in columns.split(",")]
         return self
 
+    def order(self, col, desc=False):
+        if not hasattr(self, "_orders"):
+            self._orders = []
+        self._orders.append((col, desc))
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
+
     def execute(self):
-        res = super().execute()
+        if self.table in self.db.fail:
+            raise RuntimeError("db down")
+        rows = [r for r in self.db.tables[self.table] if all(f(r) for f in self.filters)]
+        if hasattr(self, "_orders"):
+            for col, desc in reversed(self._orders):
+                rows = sorted(rows, key=lambda r: str(r.get(col) or ""), reverse=desc)
+        elif self.desc:
+            rows = sorted(rows, key=lambda r: r["id"], reverse=True)
+        if hasattr(self, "_range"):
+            start, end = self._range
+            rows = rows[start:end + 1]
+        elif self.limit_n:
+            rows = rows[: self.limit_n]
         cols = getattr(self, "columns", None)
-        if cols and isinstance(res.data, list):
-            res.data = [{c: r.get(c) for c in cols if c in r} for r in res.data]
-        return res
+        if cols:
+            rows = [{c: r.get(c) for c in cols if c in r} for r in rows]
+        from tests.test_admin_settings import _Res
+        import copy
+        return _Res(copy.deepcopy(rows))
 
 
 class _ColumnDB(_DB):
@@ -291,3 +314,102 @@ def test_titles_come_from_the_catalog_even_though_open_papers_omits_them(db, cli
     values = asyncio.run(learner_starters.get())
     assert learner_starters.starter_for(db, "listening", values)["title"] == "Listening A"
     assert learner_starters.starter_for(db, "reading", values)["title"] == "Reading A"
+
+
+# ── candidates & Cambridge gate (ADMIN-LEARNER-STARTERS-UI-1 / #428) ─────────
+
+CANDIDATES_URL = "/admin/settings/learner-starters/candidates"
+
+
+def test_candidates_admin_only_and_rejects_writing_or_unknown_skill(client):
+    for role in ("teacher", "student"):
+        client.who["role"] = role
+        assert client.get(CANDIDATES_URL, params={"skill": "reading"}).status_code == 403
+
+    client.who["role"] = "admin"
+    writing = client.get(CANDIDATES_URL, params={"skill": "writing"})
+    assert writing.status_code == 422
+    assert writing.json()["detail"]["code"] == "starter_unsupported"
+
+    unknown = client.get(CANDIDATES_URL, params={"skill": "vocab"})
+    assert unknown.status_code == 422
+    assert unknown.json()["detail"]["code"] == "unknown_skill"
+
+
+def test_candidates_filters_open_non_cambridge_non_test_papers_per_skill(db, client):
+    db.tables["listening_public_practice_catalog"] = [
+        _listening(id="l-ok", title="Practice Listening 1", created_at="2026-12-10T00:00:00Z"),
+        _listening(id="l-draft", title="Draft Listening", status="draft", created_at="2026-12-11T00:00:00Z"),
+        _listening(id="l-priv", title="Private Listening", is_public=False, created_at="2026-12-11T00:00:00Z"),
+        _listening(id="l-noaudio", title="No Audio Listening", full_audio_storage_path=None, assembled_audio_storage_path=None, created_at="2026-12-11T00:00:00Z"),
+        _listening(id="l-cam-code", title="Cam Listening", test_id="cam-15-t1", created_at="2026-12-11T00:00:00Z"),
+        _listening(id="l-cam-meta", title="Meta Cam Listening", metadata={"is_cambridge": True}, created_at="2026-12-11T00:00:00Z"),
+        _listening(id="l-test", title="QA Listening synthetic", created_at="2026-12-11T00:00:00Z"),
+    ]
+    res_l = client.get(CANDIDATES_URL, params={"skill": "listening"})
+    assert res_l.status_code == 200
+    assert res_l.json() == {"items": [{"id": "l-ok", "title": "Practice Listening 1"}], "truncated": False}
+
+    db.tables["reading_public_practice_catalog"] = [
+        _reading(id="r-ok", title="Practice Reading 1", created_at="2026-12-10T00:00:00Z"),
+        _reading(id="r-nocode", title="No Code Reading", test_id="", created_at="2026-12-11T00:00:00Z"),
+        _reading(id="r-cam", title="Cambridge 18 Test 2", test_id="cambridge-18-t2", created_at="2026-12-11T00:00:00Z"),
+        _reading(id="r-meta", title="Source Cam Reading", metadata={"source": "cambridge"}, created_at="2026-12-11T00:00:00Z"),
+        _reading(id="r-test", title="[STAGING] Reading", created_at="2026-12-11T00:00:00Z"),
+    ]
+    res_r = client.get(CANDIDATES_URL, params={"skill": "reading"})
+    assert res_r.status_code == 200
+    assert res_r.json() == {"items": [{"id": "r-ok", "title": "Practice Reading 1"}], "truncated": False}
+
+    db.tables["topics"] = [
+        {"id": "t-ok", "title": "Hometown", "part": 1, "is_active": True, "created_at": "2026-12-10T00:00:00Z"},
+        {"id": "t-off", "title": "Retired Topic", "part": 2, "is_active": False, "created_at": "2026-12-11T00:00:00Z"},
+        {"id": "t-test", "title": "E2E Speaking Topic", "part": 1, "is_active": True, "created_at": "2026-12-11T00:00:00Z"},
+    ]
+    res_s = client.get(CANDIDATES_URL, params={"skill": "speaking"})
+    assert res_s.status_code == 200
+    assert res_s.json() == {"items": [{"id": "t-ok", "title": "Hometown"}], "truncated": False}
+
+
+def test_candidates_truncates_at_200_and_filters_by_q(db, client):
+    db.tables["topics"] = [
+        {"id": f"t-{i:03d}", "title": f"Topic {i:03d}" if i != 5 else "Unique Hobby Topic",
+         "part": 1, "is_active": True, "created_at": f"2026-12-01T00:{i // 60:02d}:{i % 60:02d}Z"}
+        for i in range(215)
+    ]
+    full = client.get(CANDIDATES_URL, params={"skill": "speaking"})
+    assert full.status_code == 200
+    body = full.json()
+    assert len(body["items"]) == 200
+    assert body["truncated"] is True
+
+    filtered = client.get(CANDIDATES_URL, params={"skill": "speaking", "q": "unique hobby"})
+    assert filtered.status_code == 200
+    assert filtered.json() == {
+        "items": [{"id": "t-005", "title": "Unique Hobby Topic"}],
+        "truncated": False,
+    }
+
+
+@pytest.mark.parametrize("skill,table,row", [
+    ("reading", "reading_public_practice_catalog", _reading(test_id="cam-15-t1")),
+    ("listening", "listening_public_practice_catalog", _listening(metadata={"source": "cambridge"})),
+])
+def test_patch_refuses_cambridge_gated_paper_with_422(db, client, skill, table, row):
+    db.tables[table] = [row]
+    ident = RT if skill == "reading" else LT
+    res = _patch(client, [{"skill": skill, "value": {"test_uuid": ident}}])
+    assert res.status_code == 422
+    assert res.json()["detail"] == {
+        "code": "starter_paper_unavailable",
+        "message": learner_starters.UNAVAILABLE[1],
+        "skill": skill,
+    }
+    assert db.calls == [] and db.tables["admin_settings_log"] == []
+
+
+def test_candidates_read_failure_returns_503(db, client):
+    db.fail.add("reading_public_practice_catalog")
+    res = client.get(CANDIDATES_URL, params={"skill": "reading"})
+    assert res.status_code == 503
+    assert res.json()["detail"]["code"] == "starter_candidates_unavailable"
