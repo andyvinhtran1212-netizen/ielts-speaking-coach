@@ -231,5 +231,7 @@ const VIETNAMESE_LETTER = /[àáảãạăằắẳẵặâầấẩẫậđèé
  * least one such letter and keeps the plain form. */
 export function isEnglishOnlyExplanation(text) {
   if (typeof text !== 'string' || !text.trim()) return false;
-  return !VIETNAMESE_LETTER.test(text);
+  // NFC first: text pasted from Word/macOS can carry the marks as separate
+  // combining characters (NFD), which the class above would miss.
+  return !VIETNAMESE_LETTER.test(text.normalize('NFC'));
 }
