@@ -43,6 +43,7 @@ import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 import { LearnerAccessTab } from './learner-access-tab';
 import { LearnerAttemptsTab } from './learner-attempts-tab';
+import { LearnerCareNotesTab } from './learner-care-notes-tab';
 import { LearnerLogTab } from './learner-log-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
 
@@ -103,6 +104,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const [grantFor, setGrantFor] = useState<{ pair: string; name: string } | null>(null);
   // Bumped after a grant so the "Khoá và quyền" tab reads access again (Codex).
   const [accessReload, setAccessReload] = useState(0);
+  // Bumped by the top "Thêm ghi chú" button so the Care Notes tab focuses the body input.
+  const [careNoteFocus, setCareNoteFocus] = useState(0);
   const overviewSeq = useRef(0);
   // Read through refs: the router object and the query are not stable across renders.
   const routerRef = useRef(router);
@@ -212,7 +215,17 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       <p className="lp-crumb"><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
       <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} />
       <div className="lp-actions">
-        <a className="adm-btn-secondary" href={tabHref(learnerRef, 'ghi-chu')} onClick={go('ghi-chu')}>Thêm ghi chú</a>
+        <a
+          className="adm-btn-secondary"
+          href={tabHref(learnerRef, 'ghi-chu')}
+          onClick={(e) => {
+            e.preventDefault();
+            setCareNoteFocus((n) => n + 1);
+            router.push(tabHref(learnerRef, 'ghi-chu'));
+          }}
+        >
+          Thêm ghi chú
+        </a>
         {/* Hidden until the notifications page is live (GOI-11), so it never links to a 404. */}
         {liveHref({ href: '/admin/notifications', today: null })
           ? <a className="adm-btn-secondary" href={notifyOneHref(learnerRef)} onClick={remind}>Gửi nhắc</a>
@@ -252,6 +265,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
       ) : tab === 'hoc-tap' ? (
         <LearnerAttemptsTab learnerRef={learnerRef} />
+      ) : tab === 'ghi-chu' ? (
+        <LearnerCareNotesTab learnerRef={learnerRef} focusSignal={careNoteFocus} />
       ) : tab === 'nhat-ky' ? (
         <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (

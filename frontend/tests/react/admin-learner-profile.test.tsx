@@ -34,7 +34,7 @@ const overview = (extra: Record<string, unknown> = {}) => ({
   side: { due_notes: null, courses: null, credits_left: null, credits_carried: null },
   sources_failed: [], ...extra,
 });
-const api = { getWith: vi.fn(), post: vi.fn() };
+const api = { getWith: vi.fn(), post: vi.fn(), postWith: vi.fn(), patch: vi.fn(), deleteWith: vi.fn() };
 
 beforeEach(() => {
   nav.search = '';
@@ -43,6 +43,9 @@ beforeEach(() => {
   api.getWith.mockReset().mockImplementation((path: string) =>
     Promise.resolve(path.endsWith('/overview') ? overview() : detail()));
   api.post.mockReset().mockResolvedValue({ goal: goal(false) });
+  api.postWith.mockReset().mockResolvedValue({ note: null });
+  api.patch.mockReset().mockResolvedValue({ note: null });
+  api.deleteWith.mockReset().mockResolvedValue(null);
   window.sessionStorage.clear();
   Object.assign(window, { api });
 });
@@ -76,10 +79,12 @@ describe('AdminLearnerProfile', () => {
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(`/admin/learners/${U}?tab=hoc-tap`));
   });
 
-  it('opens another tab by its URL and says what it waits on, without loading the overview', async () => {
+  it('opens Ghi chú chăm sóc by URL without loading overview, and navigates between tabs', async () => {
     nav.search = 'tab=ghi-chu';
+    api.getWith.mockImplementation((path: string) =>
+      Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
     render(<AdminLearnerProfile learnerRef={U} />);
-    await screen.findByText(/Chưa mở\. Ghi chú chăm sóc và việc đã hẹn/);
+    await screen.findByText('Chưa có ghi chú chăm sóc nào.');
     expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
     fireEvent.click(screen.getByRole('link', { name: 'Nhật ký hệ thống' }));
     expect(nav.push).toHaveBeenCalledWith(`/admin/learners/${U}?tab=nhat-ky`);
@@ -452,6 +457,204 @@ describe('AdminLearnerProfile', () => {
       fireEvent.click(await within(tab).findByRole('button', { name: 'Tải thêm' }));
       expect(await within(tab).findByText('Trang bài làm không còn hợp lệ, đã tải lại từ đầu.')).toBeTruthy();
       expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/attempts`).length).toBe(2);
+    });
+  });
+
+  describe('Ghi chú chăm sóc tab (#425)', () => {
+    const careNotesSample = () => ({
+      items: [
+        {
+          id: 'n-edit', author_name: 'Cô Lan', created_at: '2026-11-23T18:00:00Z',
+          body: 'Học viên cần nhắc lịch nộp', next_action: 'Gọi điện', due_on: '2020-01-01',
+          done_at: null, is_initial: false, editable: true,
+        },
+        {
+          id: 'n-locked', author_name: 'Admin B', created_at: '2026-11-20T01:00:00Z',
+          body: 'Ghi chú cũ hơn 24 giờ', next_action: 'Hỏi tiến độ', due_on: '2099-11-25',
+          done_at: null, is_initial: false, editable: false,
+        },
+        {
+          id: 'n-done', author_name: 'Cô Lan', created_at: '2026-11-19T01:00:00Z',
+          body: 'Đã trao đổi xong', next_action: 'Kiểm tra lại', due_on: null,
+          done_at: '2026-11-19T03:00:00Z', is_initial: false, editable: false,
+        },
+        {
+          id: null, author_name: null, created_at: '2026-10-01T00:00:00Z',
+          body: 'Hồ sơ ban đầu của học viên', next_action: null, due_on: null,
+          done_at: null, is_initial: true, editable: true,
+        },
+      ],
+    });
+
+    it('renders empty state honestly', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      expect(await within(tab).findByText('Chưa có ghi chú chăm sóc nào.')).toBeTruthy();
+    });
+
+    it('shows initial note without buttons, hides Sửa/Xoá when editable=false, shows Đến hạn, and creates/completes/reopens/deletes with GET reload', async () => {
+      nav.search = 'tab=ghi-chu';
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        api.getWith.mockImplementation((path: string) =>
+          Promise.resolve(path.endsWith('/care-notes') ? careNotesSample() : detail()));
+
+        render(<AdminLearnerProfile learnerRef={U} />);
+        const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+        expect(await within(tab).findByText('Học viên cần nhắc lịch nộp')).toBeTruthy();
+        expect(within(tab).getByText('Đến hạn')).toBeTruthy();
+        expect(within(tab).getByText('Ghi chú ban đầu')).toBeTruthy();
+
+        // Initial note has no buttons.
+        const initialLi = within(tab).getByText('Hồ sơ ban đầu của học viên').closest('li')!;
+        expect(within(initialLi).queryAllByRole('button').length).toBe(0);
+
+        // Locked note hides Sửa/Xoá but keeps Đánh dấu xong.
+        const lockedLi = within(tab).getByText('Ghi chú cũ hơn 24 giờ').closest('li')!;
+        expect(within(lockedLi).queryByRole('button', { name: 'Sửa' })).toBeNull();
+        expect(within(lockedLi).queryByRole('button', { name: 'Xoá' })).toBeNull();
+        expect(within(lockedLi).getByRole('button', { name: 'Đánh dấu xong' })).toBeTruthy();
+
+        // Done note shows "Đã xong lúc …" + "Mở lại".
+        const doneLi = within(tab).getByText('Đã trao đổi xong').closest('li')!;
+        expect(within(doneLi).getByText(/Đã xong lúc/)).toBeTruthy();
+        fireEvent.click(within(doneLi).getByRole('button', { name: 'Mở lại' }));
+        await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/admin/care-notes/n-done', { done: false }));
+        await waitFor(() => expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(false));
+
+        // Mark done on editable note.
+        const editLi = within(tab).getByText('Học viên cần nhắc lịch nộp').closest('li')!;
+        fireEvent.click(within(editLi).getByRole('button', { name: 'Đánh dấu xong' }));
+        await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/admin/care-notes/n-edit', { done: true }));
+        await waitFor(() => expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(false));
+
+        // Inline delete confirm (no window.confirm).
+        fireEvent.click(within(editLi).getByRole('button', { name: 'Xoá' }));
+        const dialog = within(editLi).getByRole('alertdialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xoá' }));
+        await waitFor(() => expect(api.deleteWith).toHaveBeenCalledWith(
+          '/admin/care-notes/n-edit',
+          undefined,
+          undefined,
+          { signal: undefined, noRedirect: false, rejectUnauthorized: true },
+        ));
+        await waitFor(() => expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(false));
+
+        // Create note + PII not logged.
+        const secretBody = 'Nội dung riêng tư tuyệt mật 999';
+        fireEvent.change(within(tab).getByLabelText('Nội dung ghi chú'), { target: { value: secretBody } });
+        fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+        await waitFor(() => expect(api.postWith).toHaveBeenCalledWith(
+          `/admin/learners/${U}/care-notes`,
+          { body: secretBody, next_action: null, due_on: null },
+          undefined,
+          undefined,
+        ));
+        expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBeGreaterThanOrEqual(4);
+        const logged = JSON.stringify([warnSpy.mock.calls, logSpy.mock.calls, errSpy.mock.calls]);
+        expect(logged).not.toContain(secretBody);
+      } finally {
+        warnSpy.mockRestore();
+        logSpy.mockRestore();
+        errSpy.mockRestore();
+      }
+    });
+
+    it('focuses the body textarea when clicking top "Thêm ghi chú"', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      await screen.findByText('Chưa có ghi chú chăm sóc nào.');
+      fireEvent.click(screen.getByRole('link', { name: 'Thêm ghi chú' }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Nội dung ghi chú')));
+    });
+
+    it('shows "Chưa mở được" on GET 503 instead of empty state', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) => {
+        if (path.endsWith('/care-notes')) {
+          return Promise.reject(Object.assign(new Error('unavailable'), { status: 503, code: 'care_notes_unavailable' }));
+        }
+        return Promise.resolve(detail());
+      });
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      expect(await within(tab).findByText(/Chưa mở được ghi chú chăm sóc trên môi trường này\./)).toBeTruthy();
+      expect(within(tab).queryByText('Chưa có ghi chú chăm sóc nào.')).toBeNull();
+    });
+
+    it('locks resend and triggers GET reload on PATCH 503 care_note_saved_unreadable', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? careNotesSample() : detail()));
+      const serverMsg = 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.';
+      api.patch.mockRejectedValue(Object.assign(new Error(serverMsg), {
+        status: 503,
+        code: 'care_note_saved_unreadable',
+        detail: { code: 'care_note_saved_unreadable', message: serverMsg },
+      }));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      const editLi = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Đánh dấu xong' }));
+      expect(await within(tab).findByText(serverMsg)).toBeTruthy();
+      await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(2));
+      expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('shows exact server message and reloads on 409 note_locked and 404 note_not_found', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? careNotesSample() : detail()));
+      const lockedMsg = 'Ghi chú chỉ sửa được trong 12 giờ đầu.';
+      api.patch.mockRejectedValueOnce(Object.assign(new Error(lockedMsg), {
+        status: 409,
+        code: 'note_locked',
+        detail: { code: 'note_locked', message: lockedMsg },
+      }));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      const editLi = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Sửa' }));
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Lưu thay đổi' }));
+      const alert = await within(tab).findByRole('alert');
+      expect(alert.textContent).toBe(lockedMsg);
+      expect(alert.textContent).not.toMatch(/24 giờ/);
+      await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(2));
+
+      const missingMsg = 'Không tìm thấy ghi chú này.';
+      api.deleteWith.mockRejectedValueOnce(Object.assign(new Error(missingMsg), {
+        status: 404,
+        code: 'note_not_found',
+        detail: { code: 'note_not_found', message: missingMsg },
+      }));
+      const editLi2 = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
+      fireEvent.click(within(editLi2).getByRole('button', { name: 'Xoá' }));
+      fireEvent.click(within(editLi2).getByRole('button', { name: 'Xác nhận xoá' }));
+      expect(await within(tab).findByText(missingMsg)).toBeTruthy();
+      await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(3));
+    });
+
+    it('shows inline validation error on 422', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
+      api.postWith.mockRejectedValueOnce(Object.assign(new Error('HTTP 422'), {
+        status: 422,
+        detail: [{ loc: ['body', 'body'], type: 'string_too_long' }],
+      }));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tab).findByText('Chưa có ghi chú chăm sóc nào.');
+      fireEvent.change(within(tab).getByLabelText('Nội dung ghi chú'), { target: { value: 'abc' } });
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+      expect(await within(tab).findByText('Nội dung ghi chú không hợp lệ (1–4.000 ký tự).')).toBeTruthy();
     });
   });
 });

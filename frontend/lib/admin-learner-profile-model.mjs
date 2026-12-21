@@ -21,7 +21,6 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
  * @type {Record<string, string>}
  */
 export const TAB_PENDING = {
-  'ghi-chu': 'Ghi chú chăm sóc và việc đã hẹn sẽ hiện ở đây khi có bảng ghi chú chăm sóc.',
   // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
   'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
 };
@@ -541,5 +540,145 @@ export function normalizeLearnerAttempts(raw) {
     sourcesFailed: Array.isArray(data.sources_failed)
       ? data.sources_failed.filter((s) => typeof s === 'string' && s)
       : [],
+  };
+}
+
+// ── Ghi chú chăm sóc tab (ADMINIA-0074 FR-032; mục 425; mig 442) ────────────
+
+export const CARE_NOTE_BODY_MAX = 4000;
+export const CARE_NOTE_ACTION_MAX = 500;
+export const CARE_NOTES_UNAVAILABLE_TEXT = 'Chưa mở được ghi chú chăm sóc trên môi trường này.';
+export const CARE_NOTE_SAVED_UNREADABLE_TEXT = 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.';
+
+/** Current Vietnam calendar day (`YYYY-MM-DD`, UTC+7). */
+export function vnTodayIso(now = new Date()) {
+  return new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** Format `YYYY-MM-DD` as `DD/MM` (or `''` if empty/invalid). */
+export function formatDayMonth(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}` : '';
+}
+
+/** True when an open non-initial care note is due on or before today in Vietnam time. */
+export function isCareNoteDue(note, now = new Date()) {
+  if (!note || note.isInitial || note.doneAt || !note.dueOn) return false;
+  return String(note.dueOn).slice(0, 10) <= vnTodayIso(now);
+}
+
+/**
+ * Normalize GET /admin/learners/{ref}/care-notes payload.
+ * Never logs or mutates note contents.
+ * @param {any} raw
+ * @param {Date} [now]
+ */
+export function normalizeCareNotes(raw, now = new Date()) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, idx) => {
+      const id = typeof entry.id === 'string' && entry.id ? entry.id : null;
+      const isInitial = Boolean(entry.is_initial);
+      const dueOn = typeof entry.due_on === 'string' && entry.due_on ? entry.due_on.slice(0, 10) : null;
+      const doneAt = typeof entry.done_at === 'string' && entry.done_at ? entry.done_at : null;
+      const rawAuthor = typeof entry.author_name === 'string' ? entry.author_name.trim() : '';
+      const rawAction = typeof entry.next_action === 'string' ? entry.next_action.trim() : '';
+      const note = {
+        key: id ?? (isInitial ? `initial:${idx}` : `row:${idx}`),
+        id,
+        authorName: rawAuthor || 'Không rõ',
+        createdAt: typeof entry.created_at === 'string' ? entry.created_at : null,
+        createdLabel: entry.created_at ? formatLogTime(entry.created_at) : '—',
+        body: typeof entry.body === 'string' ? entry.body : '',
+        nextAction: rawAction || null,
+        dueOn,
+        dueLabel: dueOn ? formatDayMonth(dueOn) : '',
+        doneAt,
+        doneLabel: doneAt ? formatLogTime(doneAt) : '',
+        isInitial,
+        editable: !isInitial && Boolean(id) && Boolean(entry.editable),
+        isDue: false,
+      };
+      note.isDue = isCareNoteDue(note, now);
+      return note;
+    });
+  return { items };
+}
+
+/**
+ * Classify errors from care-notes routes without echoing note body content.
+ * @param {unknown} caught
+ * @param {'read' | 'create' | 'patch' | 'delete'} action
+ */
+export function classifyCareNoteError(caught, action) {
+  const err = /** @type {any} */ (caught && typeof caught === 'object' ? caught : {});
+  const status = Number(err.status);
+  const detail = err.detail;
+  const detailObj = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : null;
+  const code = typeof err.code === 'string'
+    ? err.code
+    : (typeof detailObj?.code === 'string' ? detailObj.code : null);
+  const serverMessage = typeof detailObj?.message === 'string' && detailObj.message.trim()
+    ? detailObj.message.trim()
+    : (typeof err.message === 'string' && err.message.trim() ? err.message.trim() : '');
+
+  if (status === 503) {
+    if (code === 'care_note_saved_unreadable' || (action === 'patch' && detailObj?.error_code === 'internal_error')) {
+      return {
+        kind: 'saved_unreadable',
+        text: code === 'care_note_saved_unreadable' && serverMessage
+          ? serverMessage
+          : CARE_NOTE_SAVED_UNREADABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    if (action === 'read') {
+      return {
+        kind: 'unavailable',
+        text: CARE_NOTES_UNAVAILABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    return {
+      kind: 'unavailable',
+      text: code === 'care_notes_unavailable' && serverMessage
+        ? serverMessage
+        : CARE_NOTES_UNAVAILABLE_TEXT,
+      fieldErrors: /** @type {Record<string, string>} */ ({}),
+    };
+  }
+
+  if ((status === 409 && code === 'note_locked') || (status === 404 && code === 'note_not_found')) {
+    return {
+      kind: 'reload',
+      text: serverMessage || (status === 404 ? 'Không tìm thấy ghi chú này.' : 'Ghi chú hiện không thể sửa hoặc xoá.'),
+      fieldErrors: /** @type {Record<string, string>} */ ({}),
+    };
+  }
+
+  if (status === 422) {
+    /** @type {Record<string, string>} */
+    const fieldErrors = {};
+    if (Array.isArray(detail)) {
+      for (const item of detail) {
+        const loc = Array.isArray(item?.loc) ? String(item.loc[item.loc.length - 1] || '') : '';
+        if (loc === 'body') fieldErrors.body = 'Nội dung ghi chú không hợp lệ (1–4.000 ký tự).';
+        else if (loc === 'next_action') fieldErrors.next_action = 'Việc tiếp theo tối đa 500 ký tự.';
+        else if (loc === 'due_on') fieldErrors.due_on = 'Ngày hẹn không hợp lệ (YYYY-MM-DD).';
+      }
+    }
+    return {
+      kind: 'validation',
+      text: Object.keys(fieldErrors).length ? '' : (serverMessage || 'Dữ liệu ghi chú chưa hợp lệ.'),
+      fieldErrors,
+    };
+  }
+
+  return {
+    kind: 'error',
+    text: serverMessage || 'Không thực hiện được thao tác. Thử lại sau.',
+    fieldErrors: /** @type {Record<string, string>} */ ({}),
   };
 }

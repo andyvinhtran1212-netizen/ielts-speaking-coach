@@ -158,3 +158,42 @@ export function removeFromCohort(cohortId: string, studentId: string) {
     { rejectUnauthorized: true },
   );
 }
+
+// Ghi chú chăm sóc tab (ADMINIA-0074 FR-032; mục 425; mig 442).
+export type CareNotesWire = ApiGetJson<'/admin/learners/{ref}/care-notes'>;
+export type CareNoteWire = CareNotesWire['items'][number];
+export type CareNoteInWire = components['schemas']['CareNoteIn'];
+export type CareNotePatchWire = components['schemas']['CareNotePatch'];
+
+export function getCareNotes(ref: string, signal?: AbortSignal) {
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/care-notes',
+    `${refPath(ref)}/care-notes`,
+    signal,
+  );
+}
+
+export function addCareNote(ref: string, body: CareNoteInWire) {
+  return postBrowserJsonAtWith(
+    '/admin/learners/{ref}/care-notes',
+    `${refPath(ref)}/care-notes`,
+    body,
+  );
+}
+
+export function patchCareNote(noteId: string, body: CareNotePatchWire) {
+  return patchBrowserJsonAt(
+    '/admin/care-notes/{note_id}',
+    `/admin/care-notes/${encodeURIComponent(noteId)}`,
+    body,
+  );
+}
+
+export function deleteCareNote(noteId: string) {
+  return deleteBrowserJsonAt(
+    '/admin/care-notes/{note_id}',
+    `/admin/care-notes/${encodeURIComponent(noteId)}`,
+    undefined,
+    { rejectUnauthorized: true },
+  );
+}

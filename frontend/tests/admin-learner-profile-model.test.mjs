@@ -4,12 +4,14 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
-  ATTEMPT_SKILLS, ATTEMPT_STATES, LOG_SOURCES, PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView,
-  attemptActionLabel, attemptSkillLabel, attemptStateLabel, attemptsFailedText, formatLogTime, logFailedText,
-  logSourceLabel, logUnavailableText, normalizeLearnerAttempts, normalizeLearnerLog, removeConfirmText,
-  roleChangeBlocked, roleConfirmText, roleErrorText, roleLabel, roleResultText, assignedView, canonicalHref,
-  continuityView, failedText, goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView, sideView,
-  tabHref,
+  ATTEMPT_SKILLS, ATTEMPT_STATES, CARE_NOTES_UNAVAILABLE_TEXT, CARE_NOTE_SAVED_UNREADABLE_TEXT,
+  LOG_SOURCES, PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView,
+  attemptActionLabel, attemptSkillLabel, attemptStateLabel, attemptsFailedText, classifyCareNoteError,
+  formatDayMonth, formatLogTime, isCareNoteDue, logFailedText, logSourceLabel, logUnavailableText,
+  normalizeCareNotes, normalizeLearnerAttempts, normalizeLearnerLog, removeConfirmText, roleChangeBlocked,
+  roleConfirmText, roleErrorText, roleLabel, roleResultText, vnTodayIso, assignedView, canonicalHref,
+  continuityView, failedText, goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView,
+  sideView, tabHref,
 } from '../lib/admin-learner-profile-model.mjs';
 import { adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -26,8 +28,9 @@ describe('tabs in the URL (FR-023)', () => {
     assert.equal(parseTab('?tab=khoa-va-quyen'), 'khoa-va-quyen');
     assert.equal(parseTab('?tab=xoa'), 'tong-quan');
     assert.equal(parseTab(''), 'tong-quan');
-    for (const id of ['ghi-chu', 'khoa-va-quyen']) assert.ok(TAB_PENDING[id], id);
+    assert.ok(TAB_PENDING['khoa-va-quyen']);
     assert.equal(TAB_PENDING['hoc-tap'], undefined);
+    assert.equal(TAB_PENDING['ghi-chu'], undefined);
     assert.equal(TAB_PENDING['nhat-ky'], undefined);
   });
 
@@ -302,5 +305,81 @@ describe('Học tập model (#119 PR 2)', () => {
     assert.equal(out.writingRepeatedErrors, null);
     assert.deepEqual(out.weakGrammarGroups, []);
     assert.equal(attemptsFailedText([]), '');
+  });
+});
+
+describe('Ghi chú chăm sóc model (#425)', () => {
+  it('computes "Đến hạn" around Vietnam midnight (16:59Z vs 17:00Z)', () => {
+    const beforeMidnightVn = new Date('2026-11-23T16:59:59Z'); // 23:59:59 23/11 VN
+    const atMidnightVn = new Date('2026-11-23T17:00:00Z');     // 00:00:00 24/11 VN
+    assert.equal(vnTodayIso(beforeMidnightVn), '2026-11-23');
+    assert.equal(vnTodayIso(atMidnightVn), '2026-11-24');
+
+    const dueTomorrow = { isInitial: false, doneAt: null, dueOn: '2026-11-24' };
+    assert.equal(isCareNoteDue(dueTomorrow, beforeMidnightVn), false);
+    assert.equal(isCareNoteDue(dueTomorrow, atMidnightVn), true);
+    assert.equal(isCareNoteDue({ ...dueTomorrow, doneAt: '2026-11-24T01:00:00Z' }, atMidnightVn), false);
+    assert.equal(isCareNoteDue({ ...dueTomorrow, isInitial: true }, atMidnightVn), false);
+    assert.equal(formatDayMonth('2026-11-24'), '24/11');
+  });
+
+  it('normalizes care notes and keeps initial note non-editable', () => {
+    const now = new Date('2026-11-24T02:00:00Z');
+    const out = normalizeCareNotes({
+      items: [
+        {
+          id: 'n1', author_name: 'Cô Lan', created_at: '2026-11-23T18:00:00Z',
+          body: 'Hẹn gọi lại', next_action: 'Gọi phụ huynh', due_on: '2026-11-24',
+          done_at: null, is_initial: false, editable: true,
+        },
+        {
+          id: null, author_name: null, created_at: '2026-11-01T00:00:00Z',
+          body: 'Ghi chú ban đầu từ hồ sơ', next_action: null, due_on: null,
+          done_at: null, is_initial: true, editable: true,
+        },
+      ],
+    }, now);
+    assert.equal(out.items[0].isDue, true);
+    assert.equal(out.items[0].dueLabel, '24/11');
+    assert.equal(out.items[0].editable, true);
+    assert.match(out.items[0].createdLabel, /24\/11\/2026/);
+    assert.equal(out.items[1].id, null);
+    assert.equal(out.items[1].authorName, 'Không rõ');
+    assert.equal(out.items[1].isInitial, true);
+    assert.equal(out.items[1].editable, false);
+    assert.equal(out.items[1].isDue, false);
+  });
+
+  it('classifies 503 unavailable, 503 saved_unreadable, 409, 404, and 422 errors accurately', () => {
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_notes_unavailable' }, 'read').text,
+      CARE_NOTES_UNAVAILABLE_TEXT,
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'internal_error', detail: { error_code: 'internal_error' } }, 'read').kind,
+      'unavailable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_note_saved_unreadable', message: 'Đã lưu rồi.' }, 'patch').kind,
+      'saved_unreadable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_note_saved_unreadable' }, 'patch').text,
+      CARE_NOTE_SAVED_UNREADABLE_TEXT,
+    );
+    assert.deepEqual(
+      classifyCareNoteError({ status: 409, code: 'note_locked', message: 'Khoá sau 12 giờ.' }, 'patch'),
+      { kind: 'reload', text: 'Khoá sau 12 giờ.', fieldErrors: {} },
+    );
+    assert.deepEqual(
+      classifyCareNoteError({ status: 404, code: 'note_not_found', message: 'Không thấy.' }, 'delete'),
+      { kind: 'reload', text: 'Không thấy.', fieldErrors: {} },
+    );
+    const val = classifyCareNoteError({
+      status: 422,
+      detail: [{ loc: ['body', 'body'], type: 'string_too_long' }],
+    }, 'create');
+    assert.equal(val.kind, 'validation');
+    assert.ok(val.fieldErrors.body);
   });
 });
