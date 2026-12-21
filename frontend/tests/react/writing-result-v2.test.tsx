@@ -353,6 +353,23 @@ it('D-325: online source, one course that can renew: "Đăng ký lại khoá" go
   expect(await screen.findByRole('link', { name: 'Đăng ký lại khoá · kèm 20 lượt' })).toBeTruthy();
 });
 
+// COURSE-RENEW-PENDING-ORDER-1 (D-436): an open renewal order wins over
+// can_renew; the notice links the order, never a second purchase.
+it('D-436: online source with an open renewal order: "Xem đơn" to /enroll/{code}, no "Đăng ký lại khoá"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const view = mountEmpty('online', { items: [onlineCourse({ can_renew: false, renew_order_code: 'AVER-ABC234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-ABC234');
+  expect(screen.getByText(/Đơn gia hạn của bạn đang được xử lý\./)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+  view.unmount();
+
+  // Even when the row still says can_renew, the order is the only action.
+  mountEmpty('online', { items: [onlineCourse({ can_renew: true, renew_order_code: 'AVER-XYZ789' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-XYZ789');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+});
+
 it('D-325: a renewable course while /courses is not live: no dead button, the generic line plus /account', async () => {
   mountEmpty('online', { items: [onlineCourse()] });
   expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');

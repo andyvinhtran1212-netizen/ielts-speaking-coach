@@ -42,14 +42,46 @@ export function selectOnlineSkillCourse(raw, skill, now = Date.now()) {
   };
 }
 
+/** Copy for the three renewal branches (COURSE-RENEW-PENDING-ORDER-1). */
+export const COURSE_RENEW_COPY = Object.freeze({
+  orderNote: 'Đơn gia hạn của bạn đang được xử lý.',
+  orderAction: 'Xem đơn',
+  closedNote: 'Khoá này hiện chưa mở đăng ký lại.',
+});
+
+function orderHref(course, resolve) {
+  return resolve(`/enroll/${encodeURIComponent(course.renewOrderCode)}`);
+}
+
 /**
- * Where "Đăng ký lại" goes: the open order when there is one, else the course
- * list. `resolve` maps a planned path to a live href or `null` (`liveHref`).
+ * The one renewal action of a course row, shared by /course, /account and the
+ * Writing result (COURSE-RENEW-PENDING-ORDER-1, D-436):
+ * - an open renewal order wins, active or expired: `{ kind: 'order', href }`
+ *   to `/enroll/{code}`. When that page is not live the answer is `null`, never
+ *   a purchase link: a second order for the same course must not be offered;
+ * - else `can_renew`: `{ kind: 'renew', href }` with `renewHref()` (the
+ *   caller's renew page; default the live course list), `null` when it is not live;
+ * - else `null`.
+ * `resolve` maps a planned path to a live href or `null` (`liveHref`).
+ */
+export function courseRenewAction(course, resolve, renewHref = () => resolve('/courses')) {
+  if (!course) return null;
+  if (course.renewOrderCode) {
+    const href = orderHref(course, resolve);
+    return href ? { kind: 'order', href } : null;
+  }
+  if (course.canRenew === true) {
+    const href = renewHref();
+    return href ? { kind: 'renew', href } : null;
+  }
+  return null;
+}
+
+/**
+ * Where a renewal goes: the open order when there is one (`null` when its
+ * page is not live, never the course list), else the course list.
  */
 export function courseRenewHref(course, resolve) {
-  if (course?.renewOrderCode) {
-    const order = resolve(`/enroll/${encodeURIComponent(course.renewOrderCode)}`);
-    if (order) return order;
-  }
+  if (course?.renewOrderCode) return orderHref(course, resolve);
   return resolve('/courses');
 }

@@ -268,6 +268,34 @@ describe('/account', () => {
     expect(screen.getByText('Còn 8 ngày')).toBeTruthy();
   });
 
+  // COURSE-RENEW-PENDING-ORDER-1 (D-436): an open order wins over can_renew
+  // (active or expired) and never sits next to "Đăng ký lại".
+  it('renewal branches: (a) open order → "Xem đơn", (b) can renew → "Đăng ký lại", (c) expired and closed → a line, no button', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      state.courses = coursesPayload({ items: [
+        course({ course_code: 'A1', title: 'Khoá còn hạn có đơn', can_renew: false, renew_order_code: 'AVER-ACT234' }),
+        course({ course_code: 'E1', title: 'Khoá hết hạn có đơn', state: 'expired', days_left: 0, can_renew: true, renew_order_code: 'AVER-ABC234' }),
+        course({ course_code: 'R1', title: 'Khoá gia hạn được', state: 'expired', days_left: 0, can_renew: true }),
+        course({ course_code: 'X1', title: 'Khoá đã đóng', state: 'expired', days_left: 0, can_renew: false }),
+      ] });
+      state.credits = [{ balance: 17, items: [], next_cursor: null }];
+      await mount();
+      const row = (title: string) => screen.getByText(title).closest('li') as HTMLElement;
+      for (const [title, code] of [['Khoá còn hạn có đơn', 'AVER-ACT234'], ['Khoá hết hạn có đơn', 'AVER-ABC234']]) {
+        expect(within(row(title)).getByText('Đơn gia hạn của bạn đang được xử lý.')).toBeTruthy();
+        expect(within(row(title)).getByRole('link', { name: 'Xem đơn' }).getAttribute('href')).toBe(`/enroll/${code}`);
+        expect(within(row(title)).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+      }
+      expect(within(row('Khoá gia hạn được')).getByRole('link', { name: 'Đăng ký lại' }).getAttribute('href')).toBe('/courses');
+      expect(within(row('Khoá gia hạn được')).queryByText('Đơn gia hạn của bạn đang được xử lý.')).toBeNull();
+      expect(within(row('Khoá đã đóng')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
+      expect(within(row('Khoá đã đóng')).queryByRole('link')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('G04 not there and the class read fails or is degraded: a warning, never "Bạn chưa ở lớp nào"', async () => {
     state.clsFails = true;
     await mount();

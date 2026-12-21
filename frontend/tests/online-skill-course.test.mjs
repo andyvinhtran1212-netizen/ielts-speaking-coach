@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { courseRenewHref, onlineCoursesWithSkill, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
+import { courseRenewAction, courseRenewHref, onlineCoursesWithSkill, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
 
 // CREDITS-EMPTY-WIRE-ONLINE-1 (D-325): the online course behind a metered skill.
 
@@ -61,6 +61,29 @@ test('renew href: the open order when it resolves, else the course list', () => 
   const live = (href) => href;
   assert.equal(courseRenewHref({ renewOrderCode: 'AV 1/2' }, live), '/enroll/AV%201%2F2');
   assert.equal(courseRenewHref({ renewOrderCode: null }, live), '/courses');
-  assert.equal(courseRenewHref({ renewOrderCode: 'AV-1' }, (href) => (href === '/courses' ? href : null)), '/courses');
+  // COURSE-RENEW-PENDING-ORDER-1 (D-436) intentional change: an open order
+  // whose page is not live gives no link, never /courses (no second purchase).
+  assert.equal(courseRenewHref({ renewOrderCode: 'AV-1' }, (href) => (href === '/courses' ? href : null)), null);
   assert.equal(courseRenewHref({ renewOrderCode: null }, () => null), null);
+});
+
+test('renew action: an open order wins over can_renew; never falls back to a purchase link', () => {
+  const live = (href) => href;
+  const onlyCourses = (href) => (href === '/courses' ? href : null);
+  // (a) order, active or expired, even with can_renew true.
+  assert.deepEqual(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: false }, live),
+    { kind: 'order', href: '/enroll/AVER-ABC234' });
+  assert.deepEqual(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: true }, live, () => '/courses/x/enroll'),
+    { kind: 'order', href: '/enroll/AVER-ABC234' });
+  // /enroll not live → null, not the course list nor the renew page.
+  assert.equal(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: true }, onlyCourses), null);
+  assert.equal(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: true }, () => null, () => '/courses/x/enroll'), null);
+  // (b) can_renew: the caller's renew page, default the live course list.
+  assert.deepEqual(courseRenewAction({ renewOrderCode: null, canRenew: true }, live), { kind: 'renew', href: '/courses' });
+  assert.deepEqual(courseRenewAction({ renewOrderCode: null, canRenew: true }, live, () => '/courses/x/enroll'),
+    { kind: 'renew', href: '/courses/x/enroll' });
+  assert.equal(courseRenewAction({ renewOrderCode: null, canRenew: true }, () => null), null);
+  // (c) neither.
+  assert.equal(courseRenewAction({ renewOrderCode: null, canRenew: false }, live), null);
+  assert.equal(courseRenewAction(null, live), null);
 });

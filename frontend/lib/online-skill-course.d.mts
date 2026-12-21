@@ -9,3 +9,11 @@ export function courseRenewHref(
   course: { renewOrderCode: string | null } | null | undefined,
   resolve: (href: string) => string | null,
 ): string | null;
+
+export type CourseRenewAction = { kind: 'order' | 'renew'; href: string };
+export const COURSE_RENEW_COPY: Readonly<{ orderNote: string; orderAction: string; closedNote: string }>;
+export function courseRenewAction(
+  course: { renewOrderCode: string | null; canRenew: boolean } | null | undefined,
+  resolve: (href: string) => string | null,
+  renewHref?: () => string | null,
+): CourseRenewAction | null;
