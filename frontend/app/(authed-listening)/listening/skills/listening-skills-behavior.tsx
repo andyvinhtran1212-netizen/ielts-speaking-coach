@@ -201,6 +201,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
   const [unmatchedOpenedSkill, setUnmatchedOpenedSkill] = useState('');
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!accountKey) {
@@ -255,7 +256,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, retryToken]);
 
   const drills = state.status === 'ready' ? state.drills : [];
   const doneCount = drills.filter((drill) => drill.submittedAttemptCount > 0).length;
@@ -290,13 +291,14 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
       ) : null}
       {state.status === 'error' ? (
         <div className="error-banner" id="state-error" role="alert">
-          Không tải được danh sách bài luyện. Vui lòng thử lại.
+          Không tải được danh sách bài luyện. Vui lòng thử lại.{' '}
+          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
         </div>
       ) : null}
       {ready && !drills.length ? (
         <div className="empty-state" id="state-empty" role="status">
           <p><strong>Chưa có bài luyện nào sẵn sàng.</strong></p>
-          <p>Hãy quay lại sau khi admin xuất bản skill drill mới.</p>
+          <p>Bài luyện mới sẽ hiện ở đây khi có.</p>
         </div>
       ) : null}
       {ready && drills.length ? (

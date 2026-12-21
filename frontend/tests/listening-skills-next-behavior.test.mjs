@@ -32,7 +32,8 @@ describe('/listening/skills — native React behavior', () => {
     assert.match(BEHAVIOR, /status === 'signed-in' && user\?\.id \? user\.id : null/);
     assert.match(BEHAVIOR, /accountKey=\{accountKey\} key=\{accountKey \|\| status\}/);
     assert.match(BEHAVIOR, /if \(!accountKey\)/);
-    assert.match(BEHAVIOR, /\[accountKey\]/);
+    // `[accountKey]` deps regex retired (D-421): refetch-on-account-change is
+    // executed in tests/react/listening-skills-retry.test.tsx.
   });
 
   test('pages only drills, aborts stale work and rejects silent truncation', () => {
