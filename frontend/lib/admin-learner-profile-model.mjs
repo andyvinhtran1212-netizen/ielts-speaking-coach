@@ -365,7 +365,7 @@ const VN_LOG_TIME = new Intl.DateTimeFormat('vi-VN', {
   hour12: false,
 });
 
-/** Format a UTC ISO timestamp in Asia/Ho_Chi_Minh (DD/MM/YYYY HH:mm). */
+/** Format a UTC ISO timestamp in Asia/Ho_Chi_Minh (HH:mm DD/MM/YYYY in vi-VN). */
 export function formatLogTime(iso) {
   if (!iso) return 'Không rõ';
   const parsed = Date.parse(String(iso));

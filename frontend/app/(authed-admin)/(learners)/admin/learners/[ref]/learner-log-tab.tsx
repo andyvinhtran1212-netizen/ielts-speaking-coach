@@ -18,13 +18,12 @@ type LogEntry = ReturnType<typeof normalizeLearnerLog>['items'][number];
 
 function isBadCursor(caught: unknown): boolean {
   if (!caught || typeof caught !== 'object') return false;
-  const err = caught as { status?: unknown; code?: unknown; message?: unknown; detail?: { code?: unknown } };
+  const err = caught as { status?: unknown; code?: unknown; detail?: unknown };
   if (Number(err.status) !== 422) return false;
-  return (
-    err.code === 'bad_cursor'
-    || err.detail?.code === 'bad_cursor'
-    || (typeof err.message === 'string' && err.message.includes('Trang nhật ký không hợp lệ'))
-  );
+  const detailCode = err.detail && typeof err.detail === 'object'
+    ? (err.detail as { code?: unknown }).code
+    : undefined;
+  return err.code === 'bad_cursor' || detailCode === 'bad_cursor';
 }
 
 export function LearnerLogTab({ learnerRef }: { learnerRef: string }) {
@@ -77,8 +76,12 @@ export function LearnerLogTab({ learnerRef }: { learnerRef: string }) {
         return [...prev, ...page.items.filter((row: LogEntry) => !seen.has(row.key))];
       });
       setNextCursor(page.nextCursor);
-      setSourcesFailed(page.sourcesFailed);
-      setSourcesUnavailable(page.sourcesUnavailable);
+      setSourcesFailed((prev) => (
+        append ? Array.from(new Set([...prev, ...page.sourcesFailed])) : page.sourcesFailed
+      ));
+      setSourcesUnavailable((prev) => (
+        append ? Array.from(new Set([...prev, ...page.sourcesUnavailable])) : page.sourcesUnavailable
+      ));
       setError(null);
     } catch (caught) {
       if (controller?.signal.aborted || seq !== seqRef.current || learnerRef !== refNow.current) return;

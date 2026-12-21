@@ -262,9 +262,10 @@ describe('AdminLearnerProfile', () => {
       expect(within(region).getByText('Chưa có dữ liệu cho: Quyền học, Lượt chấm AI, Đơn đăng ký.')).toBeTruthy();
       expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
 
-      // Pagination via Tải thêm
+      // Pagination via Tải thêm: keeps page 1's sources_failed warning even if page 2 returns []
       fireEvent.click(within(region).getByRole('button', { name: 'Tải thêm' }));
       expect(await within(region).findByText('Cập nhật mục tiêu')).toBeTruthy();
+      expect(within(region).getByText('Chưa đọc được: Bảo mật.')).toBeTruthy();
       expect(within(region).queryByRole('button', { name: 'Tải thêm' })).toBeNull();
 
       // Filter by source
@@ -298,7 +299,15 @@ describe('AdminLearnerProfile', () => {
       nav.search = 'tab=nhat-ky';
       api.getWith.mockImplementation((path: string) => {
         if (path === `/admin/learners/${U}/log?cursor=cursor-p2`) {
-          return Promise.reject(Object.assign(new Error('Trang nhật ký không hợp lệ. Tải lại từ đầu.'), { status: 422, code: 'bad_cursor' }));
+          // Matches the Error thrown by frontend/public/js/api.js for FastAPI
+          // HTTPException(422, {"code": "bad_cursor", "message": "..."}).
+          const detail = { code: 'bad_cursor', message: 'Trang nhật ký không hợp lệ. Tải lại từ đầu.' };
+          return Promise.reject(Object.assign(new Error(detail.message), {
+            status: 422,
+            detail,
+            code: 'bad_cursor',
+            reason: null,
+          }));
         }
         if (path === `/admin/learners/${U}/log`) return Promise.resolve(logPage1());
         return Promise.resolve(detail());
