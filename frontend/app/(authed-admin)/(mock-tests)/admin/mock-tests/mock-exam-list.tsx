@@ -21,6 +21,7 @@ import {
   whenCopy,
 } from '@/lib/mock-exam-org-model.mjs';
 
+import { DuplicateExamDialog } from './mock-exam-duplicate';
 import styles from './mock-exam-org.module.css';
 
 type OrgExam = import('@/lib/mock-exam-org-model.mjs').OrgExam;
@@ -30,21 +31,36 @@ export function MockExamList() {
   const [malformed, setMalformed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('all');
+  // The rows as the API sent them: "Nhân bản" copies settings the list does not show.
+  const [rawById, setRawById] = useState<Map<string, Record<string, unknown>>>(() => new Map());
+  const [duplicating, setDuplicating] = useState<Record<string, unknown> | null>(null);
+  const [created, setCreated] = useState<{ id: string; title: string } | null>(null);
   const request = useRef(0);
 
   const load = useCallback(async () => {
     const mine = ++request.current;
     setError(null);
     try {
-      const list = normalizeOrgExamList(await window.api.get<unknown>('/admin/mock-exams'));
+      const response = await window.api.get<unknown>('/admin/mock-exams');
+      const list = normalizeOrgExamList(response);
       if (mine !== request.current) return;
       if (!list) throw new Error('Danh sách kỳ thi sai định dạng.');
       setRows(list.rows);
       setMalformed(list.malformed);
+      const exams = (response as { exams: unknown[] }).exams;
+      setRawById(new Map(exams.filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object' && typeof (e as { id?: unknown }).id === 'string')
+        .map((e) => [e.id as string, e])));
     } catch (caught) {
       if (mine === request.current) setError(messageOf(caught));
     }
   }, []);
+
+  const onCreated = useCallback(async (id: string) => {
+    const title = typeof duplicating?.title === 'string' ? duplicating.title : '';
+    setDuplicating(null);
+    setCreated({ id, title });
+    await load();
+  }, [duplicating, load]);
 
   useEffect(() => {
     void load();
@@ -74,6 +90,14 @@ export function MockExamList() {
         />
       )}
       {error && rows !== null && <Notice kind="error" title="Không làm mới được danh sách">Đang giữ danh sách cũ. {error}</Notice>}
+      {created && (() => {
+        const copy = rows?.find((row) => row.id === created.id);
+        return (
+          <Notice kind="success" title="Đã tạo bản sao ở Nháp">
+            Bản sao của &quot;{created.title}&quot; chưa có đề và người thi. {copy ? <a href={examHref(copy)}>Tổ chức bản sao</a> : 'Bản sao sẽ hiện trong danh sách khi tải lại.'}
+          </Notice>
+        );
+      })()}
       {rows === null && !error && <PageState kind="loading" title="Đang tải kỳ thi…" />}
 
       {rows !== null && rows.length === 0 && (
@@ -109,6 +133,7 @@ export function MockExamList() {
                   <th scope="col">Trạng thái</th>
                   <th scope="col" className={styles.hideNarrow}>Kỹ năng</th>
                   <th scope="col">Việc tiếp theo</th>
+                  <th scope="col">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -121,11 +146,17 @@ export function MockExamList() {
                     <td className={styles.state}>{stateLabel(exam.state)}</td>
                     <td className={styles.hideNarrow}><span aria-label={exam.skills.join(', ')}>{skillLetters(exam.skills)}</span></td>
                     <td>{nextStepCopy(exam)}</td>
+                    <td>
+                      {rawById.has(exam.id) && (
+                        <Button size="sm" variant="secondary" aria-label={`Nhân bản ${exam.title}`} onClick={() => { setCreated(null); setDuplicating(rawById.get(exam.id) || null); }}>Nhân bản</Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
+          <DuplicateExamDialog source={duplicating} onClose={() => setDuplicating(null)} onCreated={onCreated} />
           <p className={styles.legend}>Kỹ năng: L Listening · R Reading · W Writing · S Speaking. Thi bù của một người nằm trong kỳ thi gốc, không thành kỳ thi riêng.</p>
         </>
       )}
