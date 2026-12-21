@@ -32,6 +32,7 @@ from models.listening_blackeye import (
     BlackEyeUnitPublic, BlackEyeSaveAck, BlackEyeInProgress,
 )
 from services import listening_blackeye as blackeye
+from services.analytics import fire_event
 from starlette.concurrency import run_in_threadpool
 from config import settings
 from database import supabase_admin
@@ -293,6 +294,7 @@ async def get_in_progress_listening_attempt(
     """
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
+    test_type = None  # known only where the drill check reads it
     if standalone and (class_item or sitting_id):
         raise HTTPException(422, "standalone cannot be combined with class_item or sitting_id")
     target = await run_in_threadpool(blackeye.test_identity, supabase_admin, test_id, missing_status=None)
@@ -339,7 +341,8 @@ async def get_in_progress_listening_attempt(
     elif not sitting_id:
         test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
         kind = (await run_in_threadpool(test_query.execute)).data or []
-        if kind and kind[0].get("test_type") == "drill":
+        test_type = kind[0].get("test_type") if kind else None
+        if test_type == "drill":
             query = query.is_("class_assignment_item_id", "null")
 
 
@@ -361,6 +364,15 @@ async def get_in_progress_listening_attempt(
     from services.mock_paper_policy import guard_owned_attempt, attempt_receipt
     guard_owned_attempt(supabase_admin, "listening", row, purpose="resume")
     from services.mock_attempt_flags import review_flag_state
+    answers = [
+        a for a in (row.get("answers") or [])
+        if str(a.get("user_answer") or "").strip()
+    ]
+    if row.get("sitting_id") is None:
+        # D-417: a resume offer, measured before building a resume card (kho 75).
+        # Black Eye returned above; programme report_only attempts resume via
+        # POST /attempts and never reach here.
+        await _record_resume_offered(user["id"], row, test_type, len(answers))
     return {
         "attempt": {
             **attempt_receipt(row),
@@ -369,10 +381,7 @@ async def get_in_progress_listening_attempt(
             "started_at": row.get("started_at") or row.get("created_at"),
             # Only answers with real content — a blank row is not progress and
             # would make the resume screen overstate what was recovered.
-            "answers": [
-                a for a in (row.get("answers") or [])
-                if str(a.get("user_answer") or "").strip()
-            ],
+            "answers": answers,
             "renderer_affinity": row.get("renderer_affinity"),
             "resume_expires_at": row.get("resume_expires_at"),
             "playback_started_at": row.get("playback_started_at"),
@@ -382,6 +391,32 @@ async def get_in_progress_listening_attempt(
             "server_now": datetime.now(timezone.utc).isoformat(),
         }
     }
+
+
+async def _record_resume_offered(user_id: str, row: dict, test_type: str | None, answered: int) -> None:
+    """D-417 LIS-RESUME-EVENT-1: one analytics row per resume offer (no PII).
+
+    Never changes the response: any failure, including fire_event itself, is
+    swallowed. Each GET is one event, so a measure must count distinct
+    (user, attempt).
+    """
+    try:
+        started = row.get("started_at") or row.get("created_at")
+        since_start = None
+        if started:
+            begun = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+            since_start = max(0, int((datetime.now(timezone.utc) - begun).total_seconds()))
+        await run_in_threadpool(fire_event, "listening_resume_offered", {
+            "attempt_id": str(row["id"]),
+            "test_id": str(row.get("test_id") or ""),
+            **({"test_type": test_type} if test_type else {}),
+            "class_item": bool(row.get("class_assignment_item_id")),
+            "answered": answered,
+            "since_start_s": since_start,
+            "has_playback_anchor": bool(row.get("playback_started_at")),
+        }, user_id)
+    except Exception as exc:  # noqa: BLE001 — analytics must never break a resume
+        logger.debug("[listening] resume event skipped: %s", exc)
 
 
 def _has_resumable_programme_attempt(user_id: str, test_id: str) -> bool:
