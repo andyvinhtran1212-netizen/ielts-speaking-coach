@@ -432,27 +432,42 @@ def _error_review_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  # 
 
 
 def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime) -> List[Dict[str, Any]]:
-    open_rows = [r for r in rows if not r.get("submitted_at")
-                 and (r.get("assignment") or {}).get("skill") == skill]
-    far = datetime.max.replace(tzinfo=timezone.utc)
+    """Class work of this skill the learner can still hand in (D-456).
 
-    def key(r):
-        due = today._parse_ts((r.get("assignment") or {}).get("due_at"))
-        overdue = bool(r.get("is_missing")) or (due is not None and due < now)
-        return (0 if overdue else 1, due or far, str(r.get("item_id") or ""))
+    Uses the rule Today reads (``student_assigned.classify_overdue``): an
+    overdue row the server no longer takes (``closed``) is not suggested, so
+    "Mở" never leads to a task that refuses the hand-in. Order: overdue but
+    recent (``open``), then not yet due, then overdue more than
+    OVERDUE_OLD_DAYS (``old``), so an old row never takes one of the
+    SUGGESTION_LIMIT places from current work.
+    """
+    from services.student_assigned import classify_overdue  # local: it imports student_today
+
+    far = datetime.max.replace(tzinfo=timezone.utc)
+    rank = {"open": 0, None: 1, "old": 2}
+    ranked = []
+    for r in rows:
+        assignment = r.get("assignment") or {}
+        if r.get("submitted_at") or assignment.get("skill") != skill:
+            continue
+        overdue = classify_overdue(r, now)
+        if overdue == "closed":
+            continue
+        due = today._parse_ts(assignment.get("due_at"))
+        ranked.append(((rank[overdue], due or far, str(r.get("item_id") or "")), r, overdue, due))
 
     out = []
-    for r in sorted(open_rows, key=key):
+    for _key, r, overdue, due in sorted(ranked, key=lambda x: x[0]):
         assignment = r.get("assignment") or {}
-        due = today._parse_ts(assignment.get("due_at"))
-        if r.get("is_missing") or (due is not None and due < now):
+        if overdue is not None:
             why = "Bài lớp giao, đã quá hạn"
         elif due is not None:
             why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%d/%m')}"
         else:
             why = "Bài lớp giao, chưa nộp"
+        item_id = r.get("item_id")
         if skill == "writing":
-            href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': str(r.get('item_id'))})}"
+            href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': str(item_id)})}"
         else:
             href = "/my-class"
         out.append({"kind": "assigned", "title": assignment.get("title") or "Bài được giao",
