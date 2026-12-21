@@ -42,6 +42,7 @@ import { createEngine } from '../../../public/js/quiz-engine.js';
 import { buildReviewList } from '../../../public/js/quiz-review.js';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 
@@ -815,8 +816,9 @@ export function QuizPlayer() {
                 </div>
               ) : null}
               {question.input === 'text' ? (
-                <div className="qz-text-answer"><input ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" autoComplete="off" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
+                <div className="qz-text-answer"><input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
               ) : null}
+              {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
 
               {feedback ? (
                 <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`} role="status">
