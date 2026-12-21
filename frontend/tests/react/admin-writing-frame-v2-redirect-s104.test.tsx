@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, within } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -56,7 +56,7 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     vi.stubEnv('ADMIN_FRAME_V2', '1');
 
     expect(() => AdminWritingCohortsPage()).toThrow('REDIRECT:/admin/classes');
-    expect(() => AdminWritingAssignmentsPage()).toThrow('REDIRECT:/admin/classes');
+    await expect(AdminWritingAssignmentsPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('REDIRECT:/admin/classes');
     await expect(
       unwrapServerElement(AdminWritingInstructorQueuePage({ searchParams: Promise.resolve({}) })),
     ).rejects.toThrow('REDIRECT:/admin/writing/queue');
@@ -75,7 +75,7 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     expect(cohorts.container.querySelector('aver-admin-chrome')?.getAttribute('subsection')).toBe('cohorts');
     expect(cohorts.getByText('CohortsView')).toBeTruthy();
 
-    const assignments = render(AdminWritingAssignmentsPage());
+    const assignments = render(await AdminWritingAssignmentsPage({ searchParams: Promise.resolve({}) }));
     expect(assignments.container.querySelector('aver-admin-chrome')?.getAttribute('subsection')).toBe('assignments');
     expect(assignments.getByText('AssignmentsView')).toBeTruthy();
 
@@ -88,5 +88,30 @@ describe('K-D52-S104 /admin/writing/{cohorts,assignments,status,instructor-queue
     expect(queue.getByText('InstructorQueueView')).toBeTruthy();
 
     expect(nav.redirect).not.toHaveBeenCalled();
+  });
+
+  // Item: "Giao đề này" / "Giao bài Writing" deep links must keep their target
+  // under ADMIN_FRAME_V2: /admin/classes has no Writing assignment dialog
+  // (Staging release smoke writing-prompt-courses.spec.js:29 red since 20/12).
+  it.each([
+    [{ prompt_id: 'p-1' }],
+    [{ assign_student: 's-1' }],
+    [{ assign_cohort: 'c-1' }],
+    [{ status: 'pending', prompt_id: 'p-1' }],
+  ])('ADMIN_FRAME_V2=1 with deep link %j: no redirect, the assignment page opens', async (query) => {
+    vi.stubEnv('ADMIN_FRAME_V2', '1');
+    const page = render(await AdminWritingAssignmentsPage({ searchParams: Promise.resolve(query) }));
+    expect(nav.redirect).not.toHaveBeenCalled();
+    expect(page.container.querySelector('aver-admin-chrome')?.getAttribute('subsection')).toBe('assignments');
+    expect(within(page.container).getByText('AssignmentsView')).toBeTruthy();
+  });
+
+  it.each([
+    [{ status: 'pending', cohort: 'c-1', q: 'lan' }],
+    [{ prompt_id: '' }],
+    [{ prompt_id: '   ', assign_student: '' }],
+  ])('ADMIN_FRAME_V2=1 without a deep-link target %j: still redirects to /admin/classes', async (query) => {
+    vi.stubEnv('ADMIN_FRAME_V2', '1');
+    await expect(AdminWritingAssignmentsPage({ searchParams: Promise.resolve(query) })).rejects.toThrow('REDIRECT:/admin/classes');
   });
 });
