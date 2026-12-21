@@ -208,11 +208,15 @@ class _BulkPreviewConflict(Exception):
         self.reason = reason
 
 
+class _BulkReceiptKeyUnavailable(RuntimeError):
+    """Raised only when the receipt signing key is unavailable in staging/prod."""
+
+
 def _bulk_receipt_key() -> bytes:
     secret = (settings.SUPABASE_SERVICE_KEY or "").strip()
     if not secret:
         if (settings.ENVIRONMENT or "").lower() in ("production", "staging"):
-            raise RuntimeError("SUPABASE_SERVICE_KEY is not configured")
+            raise _BulkReceiptKeyUnavailable("SUPABASE_SERVICE_KEY is not configured")
         return _DEV_BULK_RECEIPT_KEY
     return hmac.new(
         secret.encode("utf-8"),
@@ -274,14 +278,21 @@ def _verify_bulk_receipt_claims(
     expected_count: int,
     now: float | None = None,
 ) -> dict[str, Any]:
-    parts = receipt.strip().split(".")
+    cleaned = receipt.strip()
+    if not cleaned.isascii():
+        raise _BulkPreviewConflict("non_ascii_receipt")
+    parts = cleaned.split(".")
     if len(parts) != 3 or parts[0] != "v1":
         raise _BulkPreviewConflict("malformed_receipt")
     _, payload_b64, sig_b64 = parts
-    expected_sig = hmac.new(
-        _bulk_receipt_key(), f"v1.{payload_b64}".encode("ascii"), hashlib.sha256,
-    ).digest()
-    if not hmac.compare_digest(sig_b64, _b64url_encode(expected_sig)):
+    try:
+        expected_sig = hmac.new(
+            _bulk_receipt_key(), f"v1.{payload_b64}".encode("ascii"), hashlib.sha256,
+        ).digest()
+        sig_ok = hmac.compare_digest(sig_b64, _b64url_encode(expected_sig))
+    except (UnicodeEncodeError, TypeError) as exc:
+        raise _BulkPreviewConflict("malformed_signature") from exc
+    if not sig_ok:
         raise _BulkPreviewConflict("invalid_signature")
     try:
         body = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
@@ -291,7 +302,7 @@ def _verify_bulk_receipt_claims(
         raise _BulkPreviewConflict("invalid_version")
     current_time = int(time.time() if now is None else now)
     exp = body.get("exp")
-    if not isinstance(exp, int) or isinstance(exp, bool) or exp < current_time:
+    if not isinstance(exp, int) or isinstance(exp, bool) or exp <= current_time:
         raise _BulkPreviewConflict("expired_receipt")
     if body.get("actor") != str(actor_id or ""):
         raise _BulkPreviewConflict("actor_mismatch")
@@ -506,7 +517,7 @@ async def admin_set_vocab_flag_bulk(
             return await asyncio.to_thread(
                 _bulk_vocab_flag_dry_run_sync, admin_id, cohort_arg, payload.enabled,
             )
-        except RuntimeError as exc:
+        except _BulkReceiptKeyUnavailable as exc:
             logger.warning("[admin] vocab flag bulk preview unavailable: %s", exc.__class__.__name__)
             raise HTTPException(
                 503,
@@ -525,7 +536,7 @@ async def admin_set_vocab_flag_bulk(
     except _BulkPreviewConflict as conflict:
         logger.info("[admin] vocab flag bulk preview rejected: %s", conflict.reason)
         raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
-    except RuntimeError as exc:
+    except _BulkReceiptKeyUnavailable as exc:
         logger.warning("[admin] vocab flag bulk receipt key unavailable: %s", exc.__class__.__name__)
         raise HTTPException(
             503,
@@ -535,6 +546,9 @@ async def admin_set_vocab_flag_bulk(
     counts, to_change = await asyncio.to_thread(
         _resolve_bulk_vocab_targets, supabase_admin, cohort_arg, payload.enabled,
     )
+    if int(time.time()) >= claims["exp"]:
+        logger.info("[admin] vocab flag bulk preview expired after target resolution")
+        raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
     if counts["will_change"] != expected_count or not hmac.compare_digest(
         str(claims["target_hash"]),
         _hash_bulk_target_ids(to_change),

@@ -104,6 +104,8 @@ export function AdminVocabStats() {
   const [bulkPreview, setBulkPreview] = useState<BulkPreview | null>(null);
   const [confirmBulk, setConfirmBulk] = useState(false);
   const sequence = useRef(0);
+  const previewSeq = useRef(0);
+  const previewScopeRef = useRef<'selected' | 'all_cohorts' | null>(null);
 
   const load = useCallback(async (period: string) => {
     const requestId = ++sequence.current;
@@ -137,6 +139,11 @@ export function AdminVocabStats() {
       } else {
         setCohorts([]);
         setSelectedCohortIds([]);
+        if (previewScopeRef.current === 'selected') {
+          previewSeq.current += 1;
+          previewScopeRef.current = null;
+          setBulkBusy(false);
+        }
         setBulkPreview((prev) => (prev && prev.cohortIds !== 'all_cohorts' ? null : prev));
         setCohortsLoadFailed(true);
         nextErrors.push('Danh sách lớp trả về dữ liệu không đúng định dạng.');
@@ -144,6 +151,11 @@ export function AdminVocabStats() {
     } else {
       setCohorts([]);
       setSelectedCohortIds([]);
+      if (previewScopeRef.current === 'selected') {
+        previewSeq.current += 1;
+        previewScopeRef.current = null;
+        setBulkBusy(false);
+      }
       setBulkPreview((prev) => (prev && prev.cohortIds !== 'all_cohorts' ? null : prev));
       setCohortsLoadFailed(true);
       nextErrors.push(`Không tải được danh sách lớp: ${messageOf(cohortResult.reason)}`);
@@ -153,9 +165,12 @@ export function AdminVocabStats() {
 
   useEffect(() => {
     setVocab(null); setFlashcards(null); setNotice(null); setConfirmFlag(null);
+    previewSeq.current += 1;
+    previewScopeRef.current = null;
+    setBulkBusy(false);
     setBulkPreview(null); setConfirmBulk(false);
     void load(days);
-    return () => { sequence.current += 1; };
+    return () => { sequence.current += 1; previewSeq.current += 1; };
   }, [profile.id, days, load]);
 
   const changeDays = (next: string) => {
@@ -214,15 +229,21 @@ export function AdminVocabStats() {
     } finally { setSaving(false); }
   };
 
-  const toggleCohort = (cohortId: string) => {
+  const invalidateBulkPreview = () => {
+    previewSeq.current += 1;
+    previewScopeRef.current = null;
+    setBulkBusy(false);
     setBulkPreview(null);
     setConfirmBulk(false);
+  };
+
+  const toggleCohort = (cohortId: string) => {
+    invalidateBulkPreview();
     setSelectedCohortIds((prev) => (prev.includes(cohortId) ? prev.filter((id) => id !== cohortId) : [...prev, cohortId]));
   };
 
   const toggleAllCohorts = (checked: boolean) => {
-    setBulkPreview(null);
-    setConfirmBulk(false);
+    invalidateBulkPreview();
     setAllCohorts(checked);
   };
 
@@ -233,6 +254,8 @@ export function AdminVocabStats() {
       setNotice({ kind: 'error', message: 'Hãy chọn ít nhất một lớp hoặc chọn tất cả lớp đang hoạt động.' });
       return;
     }
+    const reqId = ++previewSeq.current;
+    previewScopeRef.current = allCohorts ? 'all_cohorts' : 'selected';
     setBulkBusy(true);
     setBulkPreview(null);
     setConfirmBulk(false);
@@ -243,19 +266,23 @@ export function AdminVocabStats() {
         enabled: bulkEnabled,
         dry_run: true,
       });
+      if (reqId !== previewSeq.current) return;
       const parsed = normalizeBulkPreview(raw);
       if (!parsed) throw new Error('Backend trả về dữ liệu xem trước không hợp lệ.');
       setBulkPreview({ cohortIds, enabled: bulkEnabled, ...parsed });
     } catch (caught) {
+      if (reqId !== previewSeq.current) return;
       setNotice({ kind: 'error', message: `Không thể xem trước theo lớp: ${messageOf(caught)}` });
     } finally {
-      setBulkBusy(false);
+      if (reqId === previewSeq.current) setBulkBusy(false);
     }
   };
 
   const applyBulk = async () => {
     if (!bulkPreview || bulkBusy) return;
     const pending = bulkPreview;
+    previewSeq.current += 1;
+    previewScopeRef.current = null;
     setConfirmBulk(false);
     setBulkBusy(true);
     setNotice(null);
@@ -313,7 +340,7 @@ export function AdminVocabStats() {
               id="bulk-vocab-action"
               value={bulkEnabled ? 'enable' : 'disable'}
               disabled={bulkBusy}
-              onChange={(event) => { setBulkEnabled(event.target.value === 'enable'); setBulkPreview(null); setConfirmBulk(false); }}
+              onChange={(event) => { setBulkEnabled(event.target.value === 'enable'); invalidateBulkPreview(); }}
             >
               <option value="enable">Bật sổ từ</option>
               <option value="disable">Tắt sổ từ</option>

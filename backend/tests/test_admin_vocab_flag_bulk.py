@@ -386,6 +386,20 @@ def test_apply_rejects_tampered_expired_wrong_actor_cohort_and_operation_receipt
     preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
     receipt = preview["preview_receipt"]
 
+    # Non-ASCII receipt returns 409 (never 500)
+    res_non_ascii = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": "v1.abc.chữ-có-dấu",
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res_non_ascii.status_code == 409
+
     # Tampered signature
     tampered = receipt[:-1] + ("A" if receipt[-1] != "A" else "B")
     res_tampered = env["client"].post(
@@ -443,8 +457,8 @@ def test_apply_rejects_tampered_expired_wrong_actor_cohort_and_operation_receipt
     )
     assert res_op.status_code == 409
 
-    # Expired receipt
-    future = time.time() + vocab_router._BULK_RECEIPT_TTL_SECONDS + 5
+    # Expired receipt (exp <= current_time)
+    future = time.time() + vocab_router._BULK_RECEIPT_TTL_SECONDS
     monkeypatch.setattr(vocab_router.time, "time", lambda: future)
     res_expired = env["client"].post(
         "/admin/vocab/flag-bulk",
@@ -458,6 +472,35 @@ def test_apply_rejects_tampered_expired_wrong_actor_cohort_and_operation_receipt
         headers={"Authorization": "Bearer admin"},
     )
     assert res_expired.status_code == 409
+    assert env["db"].writes == []
+    assert env["db"].tables["governance_audit"] == []
+
+
+def test_apply_rejects_receipt_expiring_during_target_resolution(env, monkeypatch):
+    preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
+    receipt = preview["preview_receipt"]
+    orig_resolve = vocab_router._resolve_bulk_vocab_targets
+    orig_time = time.time
+
+    def _slow_resolve(*args, **kwargs):
+        result = orig_resolve(*args, **kwargs)
+        # Advance clock past expiry while target resolution was running.
+        monkeypatch.setattr(vocab_router.time, "time", lambda: orig_time() + vocab_router._BULK_RECEIPT_TTL_SECONDS + 1)
+        return result
+
+    monkeypatch.setattr(vocab_router, "_resolve_bulk_vocab_targets", _slow_resolve)
+    res = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": receipt,
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res.status_code == 409
     assert env["db"].writes == []
     assert env["db"].tables["governance_audit"] == []
 
@@ -552,6 +595,20 @@ def test_fail_closed_503_when_atomic_engine_or_prod_secret_missing(env, monkeypa
         headers={"Authorization": "Bearer admin"},
     )
     assert no_secret.status_code == 503
+
+    # Unrelated RuntimeError during target resolution must not be masked as missing receipt key.
+    monkeypatch.setattr(vocab_router.settings, "SUPABASE_SERVICE_KEY", "configured-secret")
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("unexpected resolution failure")
+
+    monkeypatch.setattr(vocab_router, "_resolve_bulk_vocab_targets", _boom)
+    with pytest.raises(RuntimeError, match="unexpected resolution failure"):
+        env["client"].post(
+            "/admin/vocab/flag-bulk",
+            json={"cohort_ids": [C1], "enabled": True, "dry_run": True},
+            headers={"Authorization": "Bearer admin"},
+        )
 
 
 def test_non_admin_forbidden_and_invalid_payloads_rejected(env):
@@ -649,3 +706,94 @@ def test_all_cohorts_filters_active_in_db_and_paginates_past_page_cap(env):
     assert by_id["u-student-role"]["feature_flags"] == {"vocab_enabled": True}
     assert by_id["u-legacy"]["feature_flags"] == {}
     assert by_id["u-arch"]["feature_flags"] == {}
+
+
+def test_set_vocab_enabled_sql_on_real_postgres():
+    """Execute _SET_VOCAB_ENABLED_SQL against a disposable local PostgreSQL cluster.
+
+    Uses TEST_PG_URL; when REQUIRE_PG=1 a missing cluster fails instead of skipping.
+    """
+    import asyncio
+    import os
+    import uuid
+    from sqlalchemy import text
+    from services.async_pg_engine import create_asyncpg_engine
+
+    raw_url = (os.environ.get("TEST_PG_URL") or "").strip()
+    if not raw_url:
+        if os.environ.get("REQUIRE_PG") == "1":
+            pytest.fail("TEST_PG_URL is required")
+        pytest.skip("Disposable TEST_PG_URL is not configured")
+
+    if raw_url.startswith("postgres://"):
+        url = raw_url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif raw_url.startswith("postgresql://"):
+        url = raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    else:
+        url = raw_url
+
+    schema = f"vfb_test_{uuid.uuid4().hex[:12]}"
+    u_sibling = str(uuid.uuid4())
+    u_null = str(uuid.uuid4())
+    u_array = str(uuid.uuid4())
+    u_bad_val = str(uuid.uuid4())
+    u_missing = str(uuid.uuid4())
+
+    sql = text(str(vocab_router._SET_VOCAB_ENABLED_SQL).replace("public.users", f"{schema}.users"))
+
+    async def _run():
+        engine = create_asyncpg_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(f"CREATE SCHEMA {schema}"))
+                await conn.execute(text(f"CREATE TABLE {schema}.users (id uuid PRIMARY KEY, feature_flags jsonb)"))
+                await conn.execute(
+                    text(
+                        f"INSERT INTO {schema}.users (id, feature_flags) VALUES "
+                        "(CAST(:u1 AS uuid), CAST(:f1 AS jsonb)), "
+                        "(CAST(:u2 AS uuid), NULL), "
+                        "(CAST(:u3 AS uuid), CAST(:f3 AS jsonb)), "
+                        "(CAST(:u4 AS uuid), CAST(:f4 AS jsonb))"
+                    ),
+                    {
+                        "u1": u_sibling,
+                        "f1": json.dumps({"learner_v2": True, "vocab_curated_enabled": True}),
+                        "u2": u_null,
+                        "u3": u_array,
+                        "f3": "[]",
+                        "u4": u_bad_val,
+                        "f4": json.dumps({"vocab_enabled": "yes", "flashcard_enabled": True}),
+                    },
+                )
+
+            async with engine.begin() as conn:
+                r1 = (await conn.execute(sql, {"user_id": u_sibling, "enabled": True})).first()
+                r1_repeat = (await conn.execute(sql, {"user_id": u_sibling, "enabled": True})).first()
+                r1_off = (await conn.execute(sql, {"user_id": u_sibling, "enabled": False})).first()
+                r2 = (await conn.execute(sql, {"user_id": u_null, "enabled": True})).first()
+                r3 = (await conn.execute(sql, {"user_id": u_array, "enabled": True})).first()
+                r4 = (await conn.execute(sql, {"user_id": u_bad_val, "enabled": True})).first()
+                r5 = (await conn.execute(sql, {"user_id": u_missing, "enabled": True})).first()
+                rows = (await conn.execute(text(f"SELECT id::text, feature_flags FROM {schema}.users"))).all()
+
+            by_id = {row[0]: row[1] for row in rows}
+            return r1, r1_repeat, r1_off, r2, r3, r4, r5, by_id
+        finally:
+            try:
+                async with engine.begin() as conn:
+                    await conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            finally:
+                await engine.dispose()
+
+    r1, r1_repeat, r1_off, r2, r3, r4, r5, by_id = asyncio.run(_run())
+    assert tuple(r1) == (True, True)
+    assert tuple(r1_repeat) == (False, True)
+    assert tuple(r1_off) == (True, True)
+    assert tuple(r2) == (True, True)
+    assert tuple(r3) == (True, True)
+    assert tuple(r4) == (True, True)
+    assert tuple(r5) == (False, False)
+    assert by_id[u_sibling] == {"learner_v2": True, "vocab_curated_enabled": True, "vocab_enabled": False}
+    assert by_id[u_null] == {"vocab_enabled": True}
+    assert by_id[u_array] == {"vocab_enabled": True}
+    assert by_id[u_bad_val] == {"vocab_enabled": True, "flashcard_enabled": True}

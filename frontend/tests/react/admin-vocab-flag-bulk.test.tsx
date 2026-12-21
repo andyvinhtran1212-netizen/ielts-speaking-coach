@@ -257,3 +257,39 @@ it('rejects a preview payload missing preview_receipt so apply cannot proceed wi
   expect(await screen.findByText(/Backend trả về dữ liệu xem trước không hợp lệ/)).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Kết quả xem trước bật sổ từ theo lớp' })).toBeNull();
 });
+
+it('drops a stale in-flight preview response after cohort selection changes', async () => {
+  let resolvePreview!: (value: unknown) => void;
+  const get = vi.fn(async (url: string) => {
+    if (url === '/admin/vocab/stats') {
+      return { vocab_bank_total: 10, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 0 };
+    }
+    if (url === '/admin/cohorts?is_active=true') {
+      return { cohorts: [{ id: 'c-1', name: 'Class 1' }, { id: 'c-2', name: 'Class 2' }] };
+    }
+    return FLASHCARDS;
+  });
+  const post = vi.fn(() => new Promise((resolve) => { resolvePreview = resolve; }));
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
+
+  render(<AdminVocabStats />);
+  fireEvent.click(await screen.findByLabelText('Class 1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem trước' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+
+  // Change selection while preview request is still in flight.
+  fireEvent.click(screen.getByLabelText('Class 2'));
+  resolvePreview({
+    targets: 5,
+    already: 0,
+    will_change: 5,
+    no_account: 0,
+    global_enabled: true,
+    preview_receipt: 'v1.stale-receipt.sig',
+  });
+
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // Flush microtasks and confirm the stale preview never mounts.
+  await new Promise((r) => setTimeout(r, 10));
+  expect(screen.queryByRole('region', { name: 'Kết quả xem trước bật sổ từ theo lớp' })).toBeNull();
+});
