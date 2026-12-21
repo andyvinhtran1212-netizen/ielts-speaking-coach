@@ -187,8 +187,13 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
         <ClassicProbe />
       </ExerciseBookV2Switch>,
     );
-    await waitFor(() => expect(screen.getByTestId('classic-probe')).toBeTruthy());
-    expect(classicMount).toHaveBeenCalledTimes(1);
+    // The probe's mount effect is passive: React can commit the DOM before it
+    // flushes effects, so the DOM check alone can pass while classicMount has
+    // not run yet (item 369). Wait for both.
+    await waitFor(() => {
+      expect(screen.getByTestId('classic-probe')).toBeTruthy();
+      expect(classicMount).toHaveBeenCalledTimes(1);
+    });
 
     mocks.v2State = 'on';
     lateView.rerender(
