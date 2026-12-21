@@ -401,11 +401,43 @@ async def test_db_failure_is_a_clean_503():
     assert err.value.status_code == 503
 
 
+@pytest.mark.asyncio
+async def test_phrases_never_cross_a_sentence_end_or_a_number():
+    # Andy's HOLD on #3505: "I collect. Old maps …" must not count as
+    # "collect old maps"; a real within-sentence phrase still counts.
+    sessions, responses = _bank([
+        ("hobbies", "Stamps bore me, so I collect. Old maps excite everyone."),
+        ("travel", "Abroad, I collect. Old maps sell cheaply there."),
+        ("history", "Since school I collect. Old maps show forgotten borders."),
+        ("weather", "Rainy evenings mean I read 3 old maps quietly."),
+        ("home", "Honestly, I keep them in a drawer upstairs."),
+        ("study", "Notes? I keep them in a drawer beside books."),
+        ("family", "Photos, I keep them in a drawer forever."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    phrases = [i.phrase for i in out.items]
+    assert not any("collect old" in p or "read old" in p for p in phrases), phrases
+    keep = [i for i in out.items if "keep them in a" in i.phrase]
+    assert len(keep) == 1 and keep[0].answer_count == 3 and keep[0].topic_count == 3
+    # The example is the learner's own text, punctuation kept, inside one sentence.
+    assert "I keep them in a drawer" in keep[0].example
+    assert out.items == keep
+
+
+def test_one_answer_counts_no_phrase_across_its_sentences():
+    tokens = mod._phrase_tokens("I collect. Old maps are great; I read 3 old maps (sometimes) daily.")
+    phrases = mod._answer_phrases(tokens, ())
+    assert ("i", "collect", "old") not in phrases
+    assert ("collect", "old", "maps") not in phrases
+    assert ("read", "old", "maps") not in phrases
+    assert ("old", "maps", "are", "great") in phrases
+
+
 def test_example_is_trimmed_to_120_chars_around_the_phrase():
     long_text = ("word " * 60) + "to be honest with you" + (" tail" * 60)
     tokens = mod._phrase_tokens(long_text)
-    start = next(i for i, t in enumerate(tokens) if t[0] == "to" and tokens[i + 1][0] == "be")
-    example = mod._phrase_example(tokens, start, 5)
+    start = next(i for i, t in enumerate(tokens) if t.lower == "to" and tokens[i + 1].lower == "be")
+    example = mod._phrase_example(long_text, tokens, start, 5)
     assert len(example) <= 120
     assert "to be honest with you" in example
     assert example.startswith("… ") and example.endswith(" …")

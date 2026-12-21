@@ -9,7 +9,7 @@ import logging
 import math
 import re as _re
 import statistics
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -1290,7 +1290,10 @@ _PHRASE_SESSION_COLS = (
 _PHRASE_RESPONSE_COLS = "id,session_id,question_id,transcript,transcript_reliability"
 
 _WORD_RE = _re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)*")
-_SENTENCE_END_RE = _re.compile(r"[.!?]\s*$")
+_SENTENCE_END_RE = _re.compile(r"[.!?…]")
+# Anything between two words other than spaces, commas, dashes, quotes and
+# apostrophes ends a segment: sentence ends, ; :, digits, brackets, slashes.
+_SEGMENT_BREAK_RE = _re.compile(r"[^\s,\-–—'\"“”‘’]")
 # "like" is not here on purpose: it is also a verb ("I like reading"), and
 # dropping it would build phrases the learner never said.
 _FILLER_WORDS = frozenset({"um", "umm", "uh", "uhm", "er", "erm", "ah", "hmm", "mm"})
@@ -1337,35 +1340,60 @@ class RepeatedPhrasesResponse(BaseModel):
     items: list[RepeatedPhraseItem] = Field(default_factory=list)
 
 
-def _phrase_tokens(transcript: Any) -> list[tuple[str, str, bool]]:
-    """(lower, original, proper_noun) per spoken word, fillers dropped.
+class _PhraseToken(NamedTuple):
+    lower: str
+    original: str
+    proper: bool
+    segment: int
+    start: int
+    end: int
 
+
+def _phrase_tokens(transcript: Any) -> list[_PhraseToken]:
+    """Spoken words with their segment, fillers dropped.
+
+    A new segment starts at a sentence end (. ! ? ; : …) and at any non-word
+    span such as a number, a bracket or a slash; a counted phrase never
+    crosses segments, so "I collect. Old maps …" is not "collect old maps".
+    Commas, hyphens, quotes and apostrophes do not break a segment.
     A word is taken as a proper noun when it is capitalised and does not start
     a sentence; "I" and its contractions are not proper nouns.
     """
     if not isinstance(transcript, str) or not transcript.strip():
         return []
-    raw: list[tuple[str, str, bool]] = []
+    raw: list[_PhraseToken] = []
+    segment = 0
+    sentence_start = True
+    prev_end = 0
     for match in _WORD_RE.finditer(transcript):
+        gap = transcript[prev_end:match.start()]
+        if raw and _SEGMENT_BREAK_RE.search(gap):
+            segment += 1
+        if _SENTENCE_END_RE.search(gap):
+            sentence_start = True
         original = match.group(0)
         lower = original.lower()
-        before = transcript[:match.start()]
-        sentence_start = not before.strip() or bool(_SENTENCE_END_RE.search(before))
         proper = (
             original[:1].isupper()
             and not sentence_start
             and lower != "i"
             and not lower.startswith("i'")
         )
-        raw.append((lower, original, proper))
-    out: list[tuple[str, str, bool]] = []
+        raw.append(_PhraseToken(lower, original, proper, segment, match.start(), match.end()))
+        sentence_start = False
+        prev_end = match.end()
+    out: list[_PhraseToken] = []
     idx = 0
     while idx < len(raw):
-        lower = raw[idx][0]
+        lower = raw[idx].lower
         if lower in _FILLER_WORDS:
             idx += 1
             continue
-        if idx + 1 < len(raw) and (lower, raw[idx + 1][0]) in _FILLER_BIGRAMS:
+        if (
+            idx + 1 < len(raw)
+            and raw[idx + 1].segment == raw[idx].segment
+            and (lower, raw[idx + 1].lower) in _FILLER_BIGRAMS
+        ):
             idx += 2
             continue
         out.append(raw[idx])
@@ -1423,7 +1451,7 @@ def _echo_mask(lowers: list[str], question_words: tuple[str, ...]) -> list[bool]
 
 
 def _answer_phrases(
-    tokens: list[tuple[str, str, bool]],
+    tokens: list[_PhraseToken],
     question_words: tuple[str, ...],
 ) -> dict[tuple[str, ...], int]:
     """Phrase -> first token index, one entry per phrase for this answer.
@@ -1431,12 +1459,15 @@ def _answer_phrases(
     Words repeated from the question and proper nouns never start or sit
     inside a phrase.
     """
-    lowers = [t[0] for t in tokens]
+    lowers = [t.lower for t in tokens]
     echoed = _echo_mask(lowers, question_words)
     found: dict[tuple[str, ...], int] = {}
     for size in range(PHRASE_MIN_WORDS, PHRASE_MAX_WORDS + 1):
         for start in range(0, len(tokens) - size + 1):
-            if any(t[2] for t in tokens[start:start + size]) or any(echoed[start:start + size]):
+            span = tokens[start:start + size]
+            if span[0].segment != span[-1].segment:
+                continue
+            if any(t.proper for t in span) or any(echoed[start:start + size]):
                 continue
             gram = tuple(lowers[start:start + size])
             if gram in found or _phrase_excluded(gram):
@@ -1445,12 +1476,19 @@ def _answer_phrases(
     return found
 
 
-def _phrase_example(tokens: list[tuple[str, str, bool]], start: int, size: int) -> str:
-    """The phrase in its own answer, widened word by word up to 120 chars."""
+def _phrase_example(
+    transcript: str, tokens: list[_PhraseToken], start: int, size: int,
+) -> str:
+    """The phrase as the learner said it: the transcript text of its own
+    segment, widened word by word around the phrase up to 120 chars."""
+    segment = tokens[start].segment
     lo, hi = start, start + size
 
-    def _text(a: int, b: int) -> str:
-        return " ".join(t[1] for t in tokens[a:b])
+    def _render(a: int, b: int) -> str:
+        text = transcript[tokens[a].start:tokens[b - 1].end]
+        prefix = "… " if a > 0 and tokens[a - 1].segment == segment else ""
+        suffix = " …" if b < len(tokens) and tokens[b].segment == segment else ""
+        return prefix + text + suffix
 
     grew = True
     while grew:
@@ -1458,16 +1496,15 @@ def _phrase_example(tokens: list[tuple[str, str, bool]], start: int, size: int) 
         for a, b in ((lo - 1, hi), (lo, hi + 1)):
             if a < 0 or b > len(tokens):
                 continue
-            prefix = "… " if a > 0 else ""
-            suffix = " …" if b < len(tokens) else ""
-            if len(prefix + _text(a, b) + suffix) <= PHRASE_EXAMPLE_MAX_CHARS:
+            if tokens[a].segment != segment or tokens[b - 1].segment != segment:
+                continue
+            if len(_render(a, b)) <= PHRASE_EXAMPLE_MAX_CHARS:
                 lo, hi = a, b
                 grew = True
-    text = _text(lo, hi)
+    text = _render(lo, hi)
     if len(text) > PHRASE_EXAMPLE_MAX_CHARS:
         text = text[:PHRASE_EXAMPLE_MAX_CHARS - 1].rstrip() + "…"
-        return text
-    return ("… " if lo > 0 else "") + text + (" …" if hi < len(tokens) else "")
+    return text
 
 
 def _aggregate_repeated_phrases(
@@ -1517,6 +1554,7 @@ def _aggregate_repeated_phrases(
         topic = " ".join(str(session.get("topic") or "").split()).lower()
         answers.append({
             "rid": rid,
+            "transcript": row.get("transcript"),
             "tokens": tokens,
             "topic": topic,
             "started": _parse_recorded_at(session.get("started_at")),
@@ -1579,7 +1617,9 @@ def _aggregate_repeated_phrases(
             phrase=" ".join(gram),
             answer_count=len(info["rids"]),
             topic_count=info["topics"],
-            example=_phrase_example(latest["tokens"], latest["phrases"][gram], len(gram)),
+            example=_phrase_example(
+                latest["transcript"], latest["tokens"], latest["phrases"][gram], len(gram),
+            ),
         ))
     return RepeatedPhrasesResponse(window_days=WINDOW_DAYS, sample_count=sample_count, items=items)
 
