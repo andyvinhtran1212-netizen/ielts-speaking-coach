@@ -24,7 +24,6 @@ export const TAB_PENDING = {
   'ghi-chu': 'Ghi chú chăm sóc và việc đã hẹn sẽ hiện ở đây khi có bảng ghi chú chăm sóc.',
   // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
   'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
-  'nhat-ky': 'Nhật ký các thao tác trên tài khoản này sẽ hiện ở đây khi có API nhật ký.',
 };
 
 /** @returns {string} a tab id; an unknown or missing `?tab=` is Tổng quan. */
@@ -322,4 +321,104 @@ export function roleErrorText(caught) {
 /** "Gỡ khỏi lớp" confirm: what goes and what stays (CHUAN-ADMIN vùng nguy hiểm). */
 export function removeConfirmText(name, cohortName) {
   return `Gỡ ${name} khỏi lớp ${cohortName}? Người này không nhận bài giao mới và không có trong bảng điểm của lớp. Quyền khoá học và lịch sử bài làm giữ nguyên. Thêm lại được từ trang Lớp; bài giao trong thời gian bị gỡ không tự giao lại.`;
+}
+
+// ── Nhật ký hệ thống (ADMINIA-0074 FR-027; mục 119 PR 1) ─────────────────────
+
+/** All eight log sources declared by GET /admin/learners/{ref}/log. */
+export const LOG_SOURCES = [
+  'access_code',
+  'security',
+  'class',
+  'role',
+  'entitlement',
+  'credit',
+  'order',
+  'goal',
+];
+
+/** @type {Record<string, string>} */
+export const LOG_SOURCE_LABEL = {
+  access_code: 'Mã kích hoạt',
+  security: 'Bảo mật',
+  class: 'Lớp học',
+  role: 'Vai trò',
+  entitlement: 'Quyền học',
+  credit: 'Lượt chấm AI',
+  order: 'Đơn đăng ký',
+  goal: 'Mục tiêu',
+};
+
+/** @param {string | null | undefined} source */
+export function logSourceLabel(source) {
+  if (!source) return 'Không rõ';
+  return LOG_SOURCE_LABEL[source] || String(source);
+}
+
+const VN_LOG_TIME = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** Format a UTC ISO timestamp in Asia/Ho_Chi_Minh (DD/MM/YYYY HH:mm). */
+export function formatLogTime(iso) {
+  if (!iso) return 'Không rõ';
+  const parsed = Date.parse(String(iso));
+  if (Number.isNaN(parsed)) return 'Không rõ';
+  return VN_LOG_TIME.format(new Date(parsed));
+}
+
+/**
+ * Normalize GET /admin/learners/{ref}/log payload.
+ * Never turns unavailable or failed sources into an "empty history" claim.
+ * @param {any} raw
+ */
+export function normalizeLearnerLog(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, idx) => {
+      const source = typeof entry.source === 'string' ? entry.source : '';
+      const id = entry.id !== undefined && entry.id !== null ? String(entry.id) : `${idx}`;
+      const at = typeof entry.at === 'string' ? entry.at : '';
+      const rawActor = typeof entry.actor_name === 'string' ? entry.actor_name.trim() : '';
+      return {
+        key: `${source}:${id}`,
+        id,
+        at,
+        atLabel: formatLogTime(at),
+        actorName: rawActor || 'Không rõ',
+        source,
+        sourceLabel: logSourceLabel(source),
+        text: typeof entry.text === 'string' ? entry.text : '',
+      };
+    });
+  return {
+    items,
+    nextCursor: typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null,
+    sourcesFailed: Array.isArray(data.sources_failed)
+      ? data.sources_failed.filter((s) => typeof s === 'string' && s)
+      : [],
+    sourcesUnavailable: Array.isArray(data.sources_unavailable)
+      ? data.sources_unavailable.filter((s) => typeof s === 'string' && s)
+      : [],
+  };
+}
+
+/** Warning line for `sources_failed` in the log tab. */
+export function logFailedText(sourcesFailed) {
+  const names = (sourcesFailed || []).map((s) => (s === 'actors' ? 'Người thực hiện' : logSourceLabel(s)));
+  return names.length ? `Chưa đọc được: ${names.join(', ')}.` : '';
+}
+
+/** Note line for `sources_unavailable` in the log tab (never says "no changes"). */
+export function logUnavailableText(sourcesUnavailable) {
+  const names = (sourcesUnavailable || []).map((s) => logSourceLabel(s));
+  return names.length ? `Chưa có dữ liệu cho: ${names.join(', ')}.` : '';
 }

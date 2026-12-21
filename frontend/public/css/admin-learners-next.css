@@ -91,3 +91,15 @@ aver-admin-chrome[data-collapsed="1"] > .la-shell { width: min(1240px, calc(100v
 .lp-danger__row { display: flex; justify-content: space-between; gap: var(--av-space-3); align-items: flex-start; flex-wrap: wrap; padding: var(--av-space-3) 0; border-top: 1px solid var(--av-border-default); }
 .lp-danger__row p { margin: var(--av-space-1) 0 0; }
 .lp-danger__actions { display: flex; flex-direction: column; gap: var(--av-space-2); }
+.lp-log__head { display: flex; justify-content: space-between; align-items: center; gap: var(--av-space-3); flex-wrap: wrap; margin-bottom: var(--av-space-3); }
+.lp-log__head h2 { margin: 0; }
+.lp-log__filter { display: flex; align-items: center; gap: var(--av-space-2); font-size: var(--av-fs-sm); color: var(--av-text-muted); }
+.lp-log__filter select { min-height: 36px; padding: var(--av-space-1) var(--av-space-2); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-card); color: var(--av-text-primary); }
+.lp-log__more { margin-top: var(--av-space-3); display: flex; justify-content: center; }
+@media (max-width: 720px) {
+  .lp-table--cards thead { display: none; }
+  .lp-table--cards, .lp-table--cards tbody, .lp-table--cards tr, .lp-table--cards td { display: block; width: 100%; }
+  .lp-table--cards tr { padding: var(--av-space-2) 0; border-bottom: 1px solid var(--av-border-default); }
+  .lp-table--cards td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--av-space-2); padding: var(--av-space-1) 0; border-bottom: 0; }
+  .lp-table--cards td::before { content: attr(data-label); color: var(--av-text-muted); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); }
+}

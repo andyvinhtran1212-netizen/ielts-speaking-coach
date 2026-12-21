@@ -99,6 +99,26 @@ export function getLearnerOverview(ref: string, signal?: AbortSignal) {
   return getBrowserJsonAt('/admin/learners/{ref}/overview', `${refPath(ref)}/overview`, signal);
 }
 
+export type LearnerLogWire = ApiGetJson<'/admin/learners/{ref}/log'>;
+export type LearnerLogItemWire = LearnerLogWire['items'][number];
+export type LearnerLogSourceWire = LearnerLogItemWire['source'];
+
+export function getLearnerLog(
+  ref: string,
+  params: { kind?: string; cursor?: string } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams();
+  if (params.kind) query.set('kind', params.kind);
+  if (params.cursor) query.set('cursor', params.cursor);
+  const qs = query.toString();
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/log',
+    `${refPath(ref)}/log${qs ? `?${qs}` : ''}`,
+    signal,
+  );
+}
+
 export function resolveLearnerGoal(ref: string, use: 'admin' | 'learner', seen: GoalSeenWire) {
   return postBrowserJsonAt('/admin/learners/{ref}/goal/resolve', `${refPath(ref)}/goal/resolve`, { use, seen });
 }

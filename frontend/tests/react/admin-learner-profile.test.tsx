@@ -217,4 +217,98 @@ describe('AdminLearnerProfile', () => {
     expect(await screen.findByText(/Chưa xác định được: mua khoá, chưa học\./)).toBeTruthy();
     expect(screen.getByText(/Khoá và quyền \(mua khoá online\)/)).toBeTruthy();
   });
+
+  describe('Nhật ký hệ thống tab (#119 PR 1)', () => {
+    const logPage1 = (extra: Record<string, unknown> = {}) => ({
+      items: [
+        { id: '1', at: '2026-11-23T18:30:00.000000Z', actor_name: null, source: 'role', text: 'Đổi vai trò sang học viên' },
+        { id: '2', at: '2026-11-23T04:00:00.000000Z', actor_name: 'Cô Lan', source: 'class', text: 'Gán vào lớp T2-T4' },
+      ],
+      next_cursor: 'cursor-p2',
+      sources_failed: ['security'],
+      sources_unavailable: ['entitlement', 'credit', 'order'],
+      ...extra,
+    });
+
+    it('loads log entries, shows VN time, "Không rõ" actor, failed warning, unavailable note, filter, and Tải thêm', async () => {
+      nav.search = 'tab=nhat-ky';
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U}/log`) return Promise.resolve(logPage1());
+        if (path === `/admin/learners/${U}/log?cursor=cursor-p2`) {
+          return Promise.resolve({
+            items: [{ id: '3', at: '2026-11-22T02:00:00.000000Z', actor_name: 'Admin B', source: 'goal', text: 'Cập nhật mục tiêu' }],
+            next_cursor: null,
+            sources_failed: [],
+            sources_unavailable: ['entitlement', 'credit', 'order'],
+          });
+        }
+        if (path === `/admin/learners/${U}/log?kind=class`) {
+          return Promise.resolve({
+            items: [{ id: '2', at: '2026-11-23T04:00:00.000000Z', actor_name: 'Cô Lan', source: 'class', text: 'Gán vào lớp T2-T4' }],
+            next_cursor: null,
+            sources_failed: [],
+            sources_unavailable: [],
+          });
+        }
+        return Promise.resolve(detail());
+      });
+
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const region = await screen.findByRole('region', { name: 'Nhật ký hệ thống' });
+      expect(await within(region).findByText('Đổi vai trò sang học viên')).toBeTruthy();
+      expect(within(region).getByText('Không rõ')).toBeTruthy();
+      expect(within(region).getByText(/24\/11\/2026/)).toBeTruthy();
+      expect(within(region).getByText('Chưa đọc được: Bảo mật.')).toBeTruthy();
+      expect(within(region).getByText('Chưa có dữ liệu cho: Quyền học, Lượt chấm AI, Đơn đăng ký.')).toBeTruthy();
+      expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
+
+      // Pagination via Tải thêm
+      fireEvent.click(within(region).getByRole('button', { name: 'Tải thêm' }));
+      expect(await within(region).findByText('Cập nhật mục tiêu')).toBeTruthy();
+      expect(within(region).queryByRole('button', { name: 'Tải thêm' })).toBeNull();
+
+      // Filter by source
+      fireEvent.change(within(region).getByLabelText('Lọc theo nguồn'), { target: { value: 'class' } });
+      await waitFor(() => expect(within(region).queryByText('Đổi vai trò sang học viên')).toBeNull());
+      expect(within(region).getByText('Gán vào lớp T2-T4')).toBeTruthy();
+    });
+
+    it('shows alert with Tải lại on 503 instead of an empty table, and recovers when clicked', async () => {
+      nav.search = 'tab=nhat-ky';
+      let calls = 0;
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U}/log`) {
+          calls += 1;
+          if (calls === 1) return Promise.reject(Object.assign(new Error('Dịch vụ tạm ngưng'), { status: 503 }));
+          return Promise.resolve(logPage1({ sources_failed: [], sources_unavailable: [], next_cursor: null }));
+        }
+        return Promise.resolve(detail());
+      });
+
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const region = await screen.findByRole('region', { name: 'Nhật ký hệ thống' });
+      const alert = await within(region).findByRole('alert');
+      expect(alert.textContent).toMatch(/Chưa tải được nhật ký/);
+      expect(within(region).queryByRole('table')).toBeNull();
+      fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại' }));
+      expect(await within(region).findByText('Đổi vai trò sang học viên')).toBeTruthy();
+    });
+
+    it('resets to the first page when Tải thêm receives 422 bad_cursor', async () => {
+      nav.search = 'tab=nhat-ky';
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U}/log?cursor=cursor-p2`) {
+          return Promise.reject(Object.assign(new Error('Trang nhật ký không hợp lệ. Tải lại từ đầu.'), { status: 422, code: 'bad_cursor' }));
+        }
+        if (path === `/admin/learners/${U}/log`) return Promise.resolve(logPage1());
+        return Promise.resolve(detail());
+      });
+
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const region = await screen.findByRole('region', { name: 'Nhật ký hệ thống' });
+      fireEvent.click(await within(region).findByRole('button', { name: 'Tải thêm' }));
+      expect(await within(region).findByText('Trang nhật ký không còn hợp lệ, đã tải lại từ đầu.')).toBeTruthy();
+      expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/log`).length).toBe(2);
+    });
+  });
 });

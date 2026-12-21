@@ -42,6 +42,7 @@ import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mj
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 import { LearnerAccessTab } from './learner-access-tab';
+import { LearnerLogTab } from './learner-log-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
 
 type Banner = { kind: 'success' | 'error'; text: string } | null;
@@ -248,6 +249,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
       {tab === 'khoa-va-quyen' ? (
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
+      ) : tab === 'nhat-ky' ? (
+        <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (
         <section className="lp-pending" aria-label={PROFILE_TABS.find((t) => t.id === tab)?.label}>
           <p className="la-note" role="status">Chưa mở. {TAB_PENDING[tab]}</p>

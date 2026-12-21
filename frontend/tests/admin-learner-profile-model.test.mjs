@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
-  PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView, removeConfirmText, roleChangeBlocked, roleConfirmText,
-  roleErrorText, roleLabel, roleResultText, assignedView, canonicalHref, continuityView, failedText,
-  goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView, sideView, tabHref,
+  LOG_SOURCES, PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView, formatLogTime,
+  logFailedText, logSourceLabel, logUnavailableText, normalizeLearnerLog, removeConfirmText, roleChangeBlocked,
+  roleConfirmText, roleErrorText, roleLabel, roleResultText, assignedView, canonicalHref, continuityView,
+  failedText, goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView, sideView, tabHref,
 } from '../lib/admin-learner-profile-model.mjs';
 import { adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -23,7 +24,8 @@ describe('tabs in the URL (FR-023)', () => {
     assert.equal(parseTab('?tab=khoa-va-quyen'), 'khoa-va-quyen');
     assert.equal(parseTab('?tab=xoa'), 'tong-quan');
     assert.equal(parseTab(''), 'tong-quan');
-    for (const t of PROFILE_TABS.slice(1)) assert.ok(TAB_PENDING[t.id], t.id);
+    for (const id of ['hoc-tap', 'ghi-chu', 'khoa-va-quyen']) assert.ok(TAB_PENDING[id], id);
+    assert.equal(TAB_PENDING['nhat-ky'], undefined);
   });
 
   it('an s- ref of a person with an account moves to the u- ref and keeps the tab (FR-022)', () => {
@@ -177,5 +179,49 @@ describe('LEARNER-BOUGHT-NOT-STARTED-1 (D-333)', () => {
   it('labels the new code and its read failure', () => {
     assert.equal(alertsView({ open: [], checked_off: ['bought_not_started'], undecided: [] }).off, 'Không bật: mua khoá, chưa học.');
     assert.match(failedText(['course_access']), /Khoá và quyền \(mua khoá online\)/);
+  });
+});
+
+describe('Nhật ký hệ thống model (#119 PR 1)', () => {
+  it('labels all eight log sources cleanly', () => {
+    assert.deepEqual(LOG_SOURCES, ['access_code', 'security', 'class', 'role', 'entitlement', 'credit', 'order', 'goal']);
+    for (const source of LOG_SOURCES) {
+      const label = logSourceLabel(source);
+      assert.ok(label && label !== source, source);
+    }
+    assert.equal(logSourceLabel(null), 'Không rõ');
+  });
+
+  it('normalizes log items, defaults null actor_name to "Không rõ", and formats time in VN timezone', () => {
+    const out = normalizeLearnerLog({
+      items: [
+        { id: '1', at: '2026-11-23T18:30:00.000000Z', actor_name: null, source: 'role', text: 'Đổi vai trò' },
+        { id: '2', at: '2026-11-23T04:00:00.000000Z', actor_name: 'Admin A', source: 'class', text: 'Gán lớp' },
+      ],
+      next_cursor: 'cur-2',
+      sources_failed: ['actors', 'security'],
+      sources_unavailable: ['entitlement', 'credit', 'order'],
+    });
+    assert.equal(out.items.length, 2);
+    assert.equal(out.items[0].actorName, 'Không rõ');
+    assert.equal(out.items[0].sourceLabel, 'Vai trò');
+    assert.match(out.items[0].atLabel, /24\/11\/2026/); // 18:30Z -> 01:30 next day VN
+    assert.equal(out.items[1].actorName, 'Admin A');
+    assert.equal(out.nextCursor, 'cur-2');
+    assert.equal(logFailedText(out.sourcesFailed), 'Chưa đọc được: Người thực hiện, Bảo mật.');
+    assert.equal(logUnavailableText(out.sourcesUnavailable), 'Chưa có dữ liệu cho: Quyền học, Lượt chấm AI, Đơn đăng ký.');
+    assert.doesNotMatch(logUnavailableText(out.sourcesUnavailable), /không có thay đổi/i);
+    assert.equal(formatLogTime('invalid'), 'Không rõ');
+  });
+
+  it('handles empty/missing payloads without throwing', () => {
+    assert.deepEqual(normalizeLearnerLog(null), {
+      items: [],
+      nextCursor: null,
+      sourcesFailed: [],
+      sourcesUnavailable: [],
+    });
+    assert.equal(logFailedText([]), '');
+    assert.equal(logUnavailableText([]), '');
   });
 });
