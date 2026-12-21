@@ -170,7 +170,7 @@ class _FakeAsyncConn:
         sql = " ".join(str(statement).split())
 
         if "FROM public.cohorts c" in sql:
-            assert "FOR SHARE" in sql
+            assert "FOR NO KEY UPDATE" in sql
             all_cohorts = bool(params["all_cohorts"])
             allowed = {str(x) for x in params["cohort_ids"]}
             rows = [
@@ -192,27 +192,21 @@ class _FakeAsyncConn:
             ]
             return _FakeSQLRows(rows)
 
-        if "FROM public.students s WHERE s.cohort_id = ANY" in sql:
+        if "FROM public.students s" in sql:
             assert "FOR SHARE" in sql
-            allowed = {str(x) for x in params["cohort_ids"]}
+            assert "s.archived_at IS NULL" in sql
+            m_ids = {str(x) for x in params["membership_student_ids"]}
+            l_cids = {str(x) for x in params["legacy_cohort_ids"]}
             rows = [
                 (r["id"], r.get("user_id"))
                 for r in sorted(self._tables["students"], key=lambda x: str(x["id"]))
-                if str(r.get("cohort_id")) in allowed
+                if (str(r.get("id")) in m_ids or str(r.get("cohort_id")) in l_cids)
+                and r.get("user_id") is not None
+                and r.get("archived_at") is None
             ]
             return _FakeSQLRows(rows)
 
-        if "FROM public.students s WHERE s.id = ANY" in sql:
-            assert "FOR SHARE" in sql
-            allowed = {str(x) for x in params["student_ids"]}
-            rows = [
-                (r["id"], r.get("user_id"))
-                for r in sorted(self._tables["students"], key=lambda x: str(x["id"]))
-                if str(r.get("id")) in allowed and r.get("user_id") is not None
-            ]
-            return _FakeSQLRows(rows)
-
-        if "FROM public.users u" in sql and "FOR UPDATE" in sql:
+        if "FROM public.users u" in sql and "FOR NO KEY UPDATE" in sql:
             if self._db.before_lock_users is not None:
                 self._db.before_lock_users()
             allowed = {str(x) for x in params["user_ids"]}
@@ -929,15 +923,14 @@ def test_apply_bulk_vocab_in_transaction_on_real_postgres(monkeypatch):
 
     monkeypatch.setattr(vocab_router, "_LOCK_ELIGIBLE_COHORTS_SQL", _rewrite(vocab_router._LOCK_ELIGIBLE_COHORTS_SQL))
     monkeypatch.setattr(vocab_router, "_LOCK_ACTIVE_MEMBERSHIPS_SQL", _rewrite(vocab_router._LOCK_ACTIVE_MEMBERSHIPS_SQL))
-    monkeypatch.setattr(vocab_router, "_LOCK_LEGACY_STUDENTS_BY_COHORT_SQL", _rewrite(vocab_router._LOCK_LEGACY_STUDENTS_BY_COHORT_SQL))
     monkeypatch.setattr(vocab_router, "_LOCK_STUDENTS_SQL", _rewrite(vocab_router._LOCK_STUDENTS_SQL))
     monkeypatch.setattr(vocab_router, "_LOCK_USERS_SQL", _rewrite(vocab_router._LOCK_USERS_SQL))
     monkeypatch.setattr(vocab_router, "_BATCH_SET_VOCAB_ENABLED_SQL", _rewrite(vocab_router._BATCH_SET_VOCAB_ENABLED_SQL))
 
     c_active = str(uuid.uuid4())
     c_legacy = str(uuid.uuid4())
-    s1, s2, s3, s_leg = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    u1, u2, u3, u_leg = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    s1, s2, s3, s_leg, s_arch = (str(uuid.uuid4()) for _ in range(5))
+    u1, u2, u3, u_leg, u_arch = (str(uuid.uuid4()) for _ in range(5))
 
     async def _run():
         engine = create_asyncpg_engine(url)
@@ -951,7 +944,7 @@ def test_apply_bulk_vocab_in_transaction_on_real_postgres(monkeypatch):
                     f"CREATE TABLE {schema}.users (id uuid PRIMARY KEY, role text, email text, feature_flags jsonb)"
                 ))
                 await conn.execute(text(
-                    f"CREATE TABLE {schema}.students (id uuid PRIMARY KEY, user_id uuid, cohort_id uuid)"
+                    f"CREATE TABLE {schema}.students (id uuid PRIMARY KEY, user_id uuid, cohort_id uuid, archived_at timestamptz)"
                 ))
                 await conn.execute(text(
                     f"CREATE TABLE {schema}.student_cohort_memberships "
@@ -966,29 +959,78 @@ def test_apply_bulk_vocab_in_transaction_on_real_postgres(monkeypatch):
                     "(CAST(:u1 AS uuid), 'student', 'a@example.com', CAST(:f1 AS jsonb)), "
                     "(CAST(:u2 AS uuid), 'user', 'b@example.com', NULL), "
                     "(CAST(:u3 AS uuid), 'student', 'c@example.com', CAST(:f3 AS jsonb)), "
-                    "(CAST(:u4 AS uuid), 'student', 'd@example.com', CAST(:f4 AS jsonb))"
+                    "(CAST(:u4 AS uuid), 'student', 'd@example.com', CAST(:f4 AS jsonb)), "
+                    "(CAST(:u5 AS uuid), 'student', 'arch@example.com', CAST(:f5 AS jsonb))"
                 ), {
                     "u1": u1, "f1": json.dumps({"learner_v2": True, "vocab_curated_enabled": True}),
                     "u2": u2,
                     "u3": u3, "f3": "[]",
                     "u4": u_leg, "f4": json.dumps({"vocab_enabled": "yes", "flashcard_enabled": True}),
+                    "u5": u_arch, "f5": json.dumps({}),
                 })
                 await conn.execute(text(
                     f"INSERT INTO {schema}.students VALUES "
-                    "(CAST(:s1 AS uuid), CAST(:u1 AS uuid), CAST(:c1 AS uuid)), "
-                    "(CAST(:s2 AS uuid), CAST(:u2 AS uuid), CAST(:c1 AS uuid)), "
-                    "(CAST(:s3 AS uuid), CAST(:u3 AS uuid), CAST(:c1 AS uuid)), "
-                    "(CAST(:s4 AS uuid), CAST(:u4 AS uuid), CAST(:c2 AS uuid))"
-                ), {"s1": s1, "u1": u1, "s2": s2, "u2": u2, "s3": s3, "u3": u3, "s4": s_leg, "u4": u_leg, "c1": c_active, "c2": c_legacy})
+                    "(CAST(:s1 AS uuid), CAST(:u1 AS uuid), CAST(:c1 AS uuid), NULL), "
+                    "(CAST(:s2 AS uuid), CAST(:u2 AS uuid), CAST(:c1 AS uuid), NULL), "
+                    "(CAST(:s3 AS uuid), CAST(:u3 AS uuid), CAST(:c1 AS uuid), NULL), "
+                    "(CAST(:s4 AS uuid), CAST(:u4 AS uuid), CAST(:c2 AS uuid), NULL), "
+                    "(CAST(:s5 AS uuid), CAST(:u5 AS uuid), CAST(:c1 AS uuid), now())"
+                ), {
+                    "s1": s1, "u1": u1, "s2": s2, "u2": u2, "s3": s3, "u3": u3,
+                    "s4": s_leg, "u4": u_leg, "s5": s_arch, "u5": u_arch,
+                    "c1": c_active, "c2": c_legacy,
+                })
                 await conn.execute(text(
                     f"INSERT INTO {schema}.student_cohort_memberships VALUES "
                     "(gen_random_uuid(), CAST(:c1 AS uuid), CAST(:s1 AS uuid), true), "
                     "(gen_random_uuid(), CAST(:c1 AS uuid), CAST(:s2 AS uuid), true), "
-                    "(gen_random_uuid(), CAST(:c1 AS uuid), CAST(:s3 AS uuid), true)"
-                ), {"c1": c_active, "s1": s1, "s2": s2, "s3": s3})
+                    "(gen_random_uuid(), CAST(:c1 AS uuid), CAST(:s3 AS uuid), true), "
+                    "(gen_random_uuid(), CAST(:c1 AS uuid), CAST(:s5 AS uuid), true)"
+                ), {"c1": c_active, "s1": s1, "s2": s2, "s3": s3, "s5": s_arch})
+
+            # Real 2-connection contention proof: conn_a holds FOR NO KEY UPDATE on cohorts
+            # and FOR SHARE on memberships; conn_b with lock_timeout='200ms' must fail 55P03
+            # on cohort archive, 337's FOR SHARE guard, and membership removal.
+            from sqlalchemy.exc import DBAPIError
+            async with engine.begin() as conn_a:
+                await conn_a.execute(
+                    vocab_router._LOCK_ELIGIBLE_COHORTS_SQL,
+                    {"all_cohorts": False, "cohort_ids": [uuid.UUID(c_active)]},
+                )
+                await conn_a.execute(
+                    vocab_router._LOCK_ACTIVE_MEMBERSHIPS_SQL,
+                    {"cohort_ids": [uuid.UUID(c_active)]},
+                )
+                for label, contender_sql, contender_params in (
+                    (
+                        "cohort_archive",
+                        f"UPDATE {schema}.cohorts SET is_active = false, archived_at = now() WHERE id = CAST(:cid AS uuid)",
+                        {"cid": c_active},
+                    ),
+                    (
+                        "guard_for_share",
+                        f"SELECT id FROM {schema}.cohorts WHERE id = CAST(:cid AS uuid) FOR SHARE",
+                        {"cid": c_active},
+                    ),
+                    (
+                        "membership_remove",
+                        f"UPDATE {schema}.student_cohort_memberships SET is_active = false WHERE student_id = CAST(:sid AS uuid)",
+                        {"sid": s3},
+                    ),
+                ):
+                    with pytest.raises(DBAPIError) as exc_info:
+                        async with engine.begin() as conn_b:
+                            await conn_b.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                            await conn_b.execute(text(contender_sql), contender_params)
+                    orig = exc_info.value.orig
+                    sqlstate = getattr(orig, "sqlstate", None)
+                    err_text = str(exc_info.value).lower()
+                    assert sqlstate == "55P03" or "lock timeout" in err_text or "lock_not_available" in err_text, (
+                        f"{label}: expected 55P03/lock timeout, got sqlstate={sqlstate!r} err={exc_info.value}"
+                    )
 
             target_ids = [u1, u2, u3, u_leg]
-            # First simulate concurrent membership removal on s3 -> must roll back with _BulkPreviewConflict (0 writes).
+            # Simulate concurrent membership removal committed before apply -> rolls back 409 (0 writes).
             async with engine.begin() as conn:
                 await conn.execute(text(
                     f"UPDATE {schema}.student_cohort_memberships SET is_active = false WHERE student_id = CAST(:s3 AS uuid)"
@@ -1009,7 +1051,7 @@ def test_apply_bulk_vocab_in_transaction_on_real_postgres(monkeypatch):
                 )).scalar_one()
             assert u1_after_rollback == {"learner_v2": True, "vocab_curated_enabled": True}
 
-            # Re-activate s3 and apply atomically -> all 4 update and sibling keys survive.
+            # Re-activate s3 and apply atomically -> 4 eligible update (u_arch skipped), sibling keys survive.
             async with engine.begin() as conn:
                 await conn.execute(text(
                     f"UPDATE {schema}.student_cohort_memberships SET is_active = true WHERE student_id = CAST(:s3 AS uuid)"
@@ -1038,3 +1080,4 @@ def test_apply_bulk_vocab_in_transaction_on_real_postgres(monkeypatch):
     assert by_id[u2] == {"vocab_enabled": True}
     assert by_id[u3] == {"vocab_enabled": True}
     assert by_id[u_leg] == {"vocab_enabled": True, "flashcard_enabled": True}
+    assert by_id[u_arch] == {}

@@ -135,9 +135,10 @@ _BULK_CONFLICT_DETAIL = (
 
 # Single-transaction write-boundary validation + atomic jsonb_set UPDATE.
 # Lock order is always cohorts -> student_cohort_memberships -> students -> users
-# (each ordered by id) to prevent deadlocks across concurrent bulk runs while
-# blocking concurrent cohort archive, membership removal, role change, or flag
-# edits until the batch either commits atomically or rolls back with 409.
+# (each ordered by id in one pass) to prevent deadlocks across concurrent bulk
+# runs while blocking concurrent cohort archive, first-membership insert (via
+# 337's FOR SHARE guard), membership removal, student archive, role change, or
+# flag edits until the batch either commits atomically or rolls back with 409.
 _LOCK_ELIGIBLE_COHORTS_SQL = text(
     """
     SELECT c.id::text AS id
@@ -149,7 +150,7 @@ _LOCK_ELIGIBLE_COHORTS_SQL = text(
              OR c.id = ANY(CAST(:cohort_ids AS uuid[]))
            )
      ORDER BY c.id
-       FOR SHARE
+       FOR NO KEY UPDATE
     """
 )
 
@@ -164,22 +165,16 @@ _LOCK_ACTIVE_MEMBERSHIPS_SQL = text(
     """
 )
 
-_LOCK_LEGACY_STUDENTS_BY_COHORT_SQL = text(
-    """
-    SELECT s.id::text AS id, s.user_id::text AS user_id
-      FROM public.students s
-     WHERE s.cohort_id = ANY(CAST(:cohort_ids AS uuid[]))
-     ORDER BY s.id
-       FOR SHARE
-    """
-)
-
 _LOCK_STUDENTS_SQL = text(
     """
     SELECT s.id::text AS id, s.user_id::text AS user_id
       FROM public.students s
-     WHERE s.id = ANY(CAST(:student_ids AS uuid[]))
+     WHERE (
+             s.id = ANY(CAST(:membership_student_ids AS uuid[]))
+             OR s.cohort_id = ANY(CAST(:legacy_cohort_ids AS uuid[]))
+           )
        AND s.user_id IS NOT NULL
+       AND s.archived_at IS NULL
      ORDER BY s.id
        FOR SHARE
     """
@@ -197,7 +192,7 @@ _LOCK_USERS_SQL = text(
       FROM public.users u
      WHERE u.id = ANY(CAST(:user_ids AS uuid[]))
      ORDER BY u.id
-       FOR UPDATE
+       FOR NO KEY UPDATE
     """
 )
 
@@ -428,22 +423,14 @@ async def _apply_bulk_vocab_in_transaction(
             legacy_cohort_ids = [
                 cid for cid in active_cohort_ids if cid not in cohorts_with_memberships
             ]
-            if legacy_cohort_ids:
-                legacy_rows = (
-                    await conn.execute(
-                        _LOCK_LEGACY_STUDENTS_BY_COHORT_SQL,
-                        {"cohort_ids": [_uuid.UUID(cid) for cid in legacy_cohort_ids]},
-                    )
-                ).all()
-                for r in legacy_rows:
-                    if r and r[1]:
-                        candidate_user_ids.setdefault(str(r[1]), None)
-
-            if membership_student_ids:
+            if membership_student_ids or legacy_cohort_ids:
                 student_rows = (
                     await conn.execute(
                         _LOCK_STUDENTS_SQL,
-                        {"student_ids": [_uuid.UUID(sid) for sid in membership_student_ids]},
+                        {
+                            "membership_student_ids": [_uuid.UUID(sid) for sid in membership_student_ids],
+                            "legacy_cohort_ids": [_uuid.UUID(cid) for cid in legacy_cohort_ids],
+                        },
                     )
                 ).all()
                 for r in student_rows:
@@ -550,9 +537,13 @@ def _resolve_bulk_vocab_targets(
     no_account_students: set[str] = set()
     candidate_user_ids: dict[str, None] = {}
     for cid in resolved_cohorts:
-        students = class_membership_service.active_students_for_cohort(db, cid, columns="id, user_id")
+        students = class_membership_service.active_students_for_cohort(
+            db, cid, columns="id, user_id, archived_at",
+        )
         for student in students:
             if not isinstance(student, dict):
+                continue
+            if student.get("archived_at") is not None:
                 continue
             uid = str(student.get("user_id") or "").strip()
             if not uid:
