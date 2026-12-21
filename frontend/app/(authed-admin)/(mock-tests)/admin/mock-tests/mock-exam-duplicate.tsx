@@ -91,6 +91,8 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
 
   if (!source) return null;
   const ready = flag === 'on' || flag === 'off';
+  // After an unconfirmed create the fields stay as sent: no new code, no second create.
+  const locked = pending ? 'Giữ nguyên như lúc gửi để đối chiếu.' : undefined;
   const fields = ready ? duplicateDateFields(source, flag === 'on') : null;
 
   // Read the list again after an unconfirmed create. Nothing here writes: a
@@ -107,8 +109,10 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
     }
     const appeared = exams.find((row) => row.code === body.code && !before.has(row.id as string));
     if (!appeared) {
-      setPending(null);
-      setError(`Chưa tạo được bản sao. ${failure}`);
+      // Not seen yet is not "not created": the server may still be writing
+      // after the response was lost. Stay unconfirmed, keep the issued code.
+      setPending({ kind: 'unknown', body, before, failure });
+      setError(`Chưa thấy kỳ thi mã "${body.code}" trong danh sách. Máy chủ có thể vẫn đang ghi: chờ vài giây rồi bấm "Kiểm tra lại".`);
       return;
     }
     setPending({ kind: 'appeared', id: appeared.id as string, body, missing: missingSettings(body, appeared), failure });
@@ -194,23 +198,23 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
       )}
       {pending?.kind === 'unknown' && (
         <Notice kind="warning" title="Chưa biết bản sao đã được tạo hay chưa">
-          Bấm &quot;Kiểm tra lại&quot; trước khi tạo tiếp, để không có hai bản sao. ({pending.failure})
+          Mã &quot;{pending.body.code}&quot; được giữ nguyên trong lúc kiểm tra; hộp thoại này không tạo thêm bản sao. Bấm &quot;Kiểm tra lại&quot;. Nếu vẫn không thấy, bấm &quot;Xong&quot;: danh sách tải lại, xem kỹ trước khi nhân bản lại. ({pending.failure})
         </Notice>
       )}
-      <TextField label="Tên kỳ thi" value={title} maxLength={200} onChange={(value) => setTitle(value)} />
-      <TextField label="Mã kỳ thi mới" value={code} maxLength={64} hint="Mã không được trùng kỳ thi khác." onChange={(value) => setCode(value)} />
+      <TextField label="Tên kỳ thi" value={title} maxLength={200} readOnlyReason={locked} onChange={(value) => setTitle(value)} />
+      <TextField label="Mã kỳ thi mới" value={code} maxLength={64} hint="Mã không được trùng kỳ thi khác." readOnlyReason={locked} onChange={(value) => setCode(value)} />
       {fields === 'starts_at' && (
         <label className={styles.field}><span>Giờ bắt đầu (giờ Việt Nam), để trống thì đặt sau</span>
-          <input type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
+          <input type="datetime-local" value={startsAt} readOnly={Boolean(locked)} onChange={(event) => setStartsAt(event.target.value)} />
         </label>
       )}
       {fields === 'window' && (<>
         <div className={styles.row}>
           <label className={styles.field}><span>Mở từ (giờ Việt Nam)</span>
-            <input type="datetime-local" value={openFrom} onChange={(event) => setOpenFrom(event.target.value)} />
+            <input type="datetime-local" value={openFrom} readOnly={Boolean(locked)} onChange={(event) => setOpenFrom(event.target.value)} />
           </label>
           <label className={styles.field}><span>Đến (giờ Việt Nam)</span>
-            <input type="datetime-local" value={openUntil} onChange={(event) => setOpenUntil(event.target.value)} />
+            <input type="datetime-local" value={openUntil} readOnly={Boolean(locked)} onChange={(event) => setOpenUntil(event.target.value)} />
           </label>
         </div>
         <p className={styles.help}>Để trống thì đặt sau ở bước Tổ chức.</p>

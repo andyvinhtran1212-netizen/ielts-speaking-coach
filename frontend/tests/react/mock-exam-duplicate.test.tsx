@@ -194,8 +194,8 @@ describe('Nhân bản kỳ thi (item 376)', () => {
     expect(await screen.findByRole('link', { name: 'Thi thử cuối khoá (bản sao)' })).toBeTruthy();
   });
 
-  it('outcome unknown when the read-back fails: no new create until "Kiểm tra lại" reads the list', async () => {
-    mount({ flag: 'on', lists: [[SOURCE], [SOURCE], new Error('Mất kết nối'), [SOURCE]] });
+  it('outcome unknown when the read-back fails: no new create, the code stays fixed, "Kiểm tra lại" reads again', async () => {
+    mount({ flag: 'on', lists: [[SOURCE], [SOURCE], new Error('Mất kết nối'), [COPY, SOURCE]] });
     post.mockRejectedValue(new Error('Hết thời gian chờ'));
     const dialog = await openDuplicate();
     fireEvent.change(within(dialog).getByLabelText('Mã kỳ thi mới'), { target: { value: 'KT9' } });
@@ -203,10 +203,33 @@ describe('Nhân bản kỳ thi (item 376)', () => {
 
     expect(await within(dialog).findByText('Chưa biết bản sao đã được tạo hay chưa')).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Tạo bản sao' })).toBeNull();
+    expect((within(dialog).getByLabelText('Mã kỳ thi mới') as HTMLInputElement).readOnly).toBe(true);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra lại' }));
-    // Nothing was created: the admin may create again (same code is safe).
-    expect(await within(dialog).findByText(/Chưa tạo được bản sao\. Hết thời gian chờ/)).toBeTruthy();
-    expect(within(dialog).getByRole('button', { name: 'Tạo bản sao' })).toBeTruthy();
+    expect(await within(dialog).findByRole('link', { name: 'Mở kỳ thi mã "KT9"' })).toBeTruthy();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('lost response, first read-back has no match, second shows the draft: stays unconfirmed with the same code, never re-creates', async () => {
+    // The server commits after our first read-back.
+    const list = mount({ flag: 'on', lists: [[SOURCE], [SOURCE], [SOURCE], [COPY, SOURCE]] });
+    post.mockRejectedValue(new Error('Mất kết nối'));
+    const dialog = await openDuplicate();
+    fireEvent.change(within(dialog).getByLabelText('Mã kỳ thi mới'), { target: { value: 'KT9' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo bản sao' }));
+
+    expect(await within(dialog).findByText(/Chưa thấy kỳ thi mã "KT9" trong danh sách\. Máy chủ có thể vẫn đang ghi/)).toBeTruthy();
+    expect(within(dialog).getByText('Chưa biết bản sao đã được tạo hay chưa')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Tạo bản sao' })).toBeNull();
+    expect(within(dialog).queryByText(/Chưa tạo được/)).toBeNull();
+    const codeField = within(dialog).getByLabelText('Mã kỳ thi mới') as HTMLInputElement;
+    expect(codeField.value).toBe('KT9');
+    expect(codeField.readOnly).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    expect(await within(dialog).findByText('Máy chủ chưa xác nhận đã tạo bản sao, nhưng có kỳ thi mã "KT9" vừa xuất hiện')).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Mở kỳ thi mã "KT9"' }).getAttribute('href')).toBe('/admin/mock-tests/e9/setup');
+    expect(list.reads()).toBe(4);
     expect(post).toHaveBeenCalledTimes(1);
     expect(patch).not.toHaveBeenCalled();
   });
