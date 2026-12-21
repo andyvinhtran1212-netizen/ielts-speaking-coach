@@ -80,7 +80,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'mua-cho-nguoi-khac',
         q: 'Đăng ký khoá cho người khác được không, ví dụ mua cho con hay mua hộ bạn?',
-        a: 'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn.',
+        a: 'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn. Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên; cha mẹ vẫn có thể chuyển khoản hộ, nhưng đơn phải tạo trên tài khoản của chính người học.',
         link: 'Xem các khoá',
         href: '/courses',
       },

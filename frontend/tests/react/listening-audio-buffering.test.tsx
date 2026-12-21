@@ -51,7 +51,6 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   localStorage.clear();
   sessionStorage.clear();
   testData = makeTestData();
@@ -104,6 +103,13 @@ async function startSession({ examRoom }: { examRoom: boolean }) {
   }
   const audio = rendered.container.querySelector('audio') as HTMLAudioElement;
   expect(audio).not.toBeNull();
+  // Item 369: the session loads on real timers (findBy* polls with them), and
+  // a strict fake clock takes over only now, before any buffering timer
+  // exists. The old `useFakeTimers({ shouldAdvanceTime: true })` let wall
+  // time leak into the fake clock: on a loaded runner the real time spent
+  // between `waiting` and the 999 ms check pushed the 1 s buffering timer past
+  // its boundary (#3444 CI, "Audio is loading" at the 999 ms assertion).
+  vi.useFakeTimers();
   return { ...rendered, audio };
 }
 

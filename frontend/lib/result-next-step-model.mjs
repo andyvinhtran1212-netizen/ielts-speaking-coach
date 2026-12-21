@@ -59,7 +59,8 @@ export function resultExits(ctx) {
   const next = nextStep(ctx);
   const duplicateHub = next?.kind === 'hub' && (ctx?.hideHub === true || (returnHref && next.href === returnHref));
   if (next && !duplicateHub) {
-    exits.push({ key: 'next', label: 'Bài tiếp', href: next.href, detail: next.label, source: next.kind });
+    const label = next.kind === 'hub' ? 'Luyện tiếp' : 'Bài tiếp';
+    exits.push({ key: 'next', label, href: next.href, detail: next.label, source: next.kind });
   }
   return exits;
 }

@@ -43,6 +43,7 @@ export interface ExamRoomSubmit {
   extraWarning?: ReactNode;
   /** FR-034: only the player sets `confirmed`, after a canonical server ack. */
   outcome?: ExamRoomSubmitOutcome;
+  outcomeMessage?: string | null;
   savedUpTo?: string;
   closedAt?: string;
   onRetry?: () => void;

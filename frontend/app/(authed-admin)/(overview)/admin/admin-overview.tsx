@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 
+import { getAdminErrorLogStats } from '@/lib/admin-error-logs-api';
 import {
   getAdminContentOverview,
   getAdminDashboardOverview,
@@ -16,8 +17,10 @@ import {
 import {
   chartPoints,
   finiteNumber,
+  formatBackend5xxCard,
   formatInteger,
   formatTokens,
+  normalizeBackend5xx24h,
   normalizeOpsPayload,
   normalizeOverviewPayload,
   normalizeTrendsPayload,
@@ -288,6 +291,7 @@ export function AdminOverview() {
   const [ops, setOps] = useState<any>(null);
   const [trends, setTrends] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
+  const [backend5xx, setBackend5xx] = useState<any>(null);
   const [opsError, setOpsError] = useState<string | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [loadingScope, setLoadingScope] = useState<LoadingScope>('all');
@@ -339,6 +343,18 @@ export function AdminOverview() {
     const requestId = ++contentSequence.current;
     setContentLoading(true);
     setOverviewError(null);
+    const statsRequest = getAdminErrorLogStats();
+    void statsRequest
+      .then((statsValue) => {
+        if (requestId === contentSequence.current) {
+          setBackend5xx(normalizeBackend5xx24h(statsValue));
+        }
+      })
+      .catch(() => {
+        if (requestId === contentSequence.current) {
+          setBackend5xx(normalizeBackend5xx24h(null));
+        }
+      });
     try {
       const value = await getAdminContentOverview();
       if (requestId !== contentSequence.current) return;
@@ -364,6 +380,7 @@ export function AdminOverview() {
     setOps(null);
     setTrends(null);
     setOverview(null);
+    setBackend5xx(null);
     lastContentAt.current = 0;
     void Promise.all([
       loadOps(selectedWindow.current, 'all'),
@@ -425,6 +442,7 @@ export function AdminOverview() {
   const failedTiles = partialFailureTiles(overview?.partialFailures) as string[];
   const failed = (stat: string) => failedStats.has(stat);
   const anyLoading = loadingScope != null || contentLoading;
+  const backend5xxCard = formatBackend5xxCard(backend5xx);
 
   return (
     <main className="overview-shell">
@@ -465,6 +483,18 @@ export function AdminOverview() {
             <span className="db-attn-card__body">
               <span className="db-attn-card__label">Lỗi chưa xử lý</span>
               <span className="db-attn-card__sub">error_logs chưa dismiss</span>
+            </span>
+          </Link>
+          <Link
+            className={`db-attn-card${backend5xxCard.tone === 'danger' ? ' is-danger' : backend5xxCard.tone === 'warning' ? ' is-warning' : ''}${backend5xxCard.lookupFailed ? ' is-lookup-failed' : ''}`}
+            href="/admin/error-logs?source=backend&level=error"
+            data-testid="attn-backend-5xx-24h"
+            data-severity={backend5xxCard.tone}
+          >
+            <span className="db-attn-card__count">{backend5xxCard.countText}</span>
+            <span className="db-attn-card__body">
+              <span className="db-attn-card__label">Lỗi máy chủ 24 giờ</span>
+              <span className="db-attn-card__sub">{backend5xxCard.subText}</span>
             </span>
           </Link>
           <Link className="db-attn-card" href="/admin/writing/instructor-queue">

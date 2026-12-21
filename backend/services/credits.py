@@ -165,6 +165,58 @@ def _class_cohort(session: Optional[dict], assignment: Optional[dict]) -> tuple[
 _SKILL = {"speaking_grading": "speaking", "writing_grading": "writing", "short_writing_feedback": "writing"}
 
 
+def fetch_product_features(product_ids) -> dict[str, list[str]]:
+    """Read ``course_products(id, features)`` once for the given product IDs.
+
+    Errors propagate so callers never fall back to the unfiltered ``total``
+    balance (D-311 / CREDIT-BALANCE-BY-SKILL-1).
+    """
+    ids = sorted({str(i) for i in (product_ids or ()) if i})
+    if not ids:
+        return {}
+    res = supabase_admin.table("course_products").select("id, features").in_("id", ids).execute()
+    return {
+        str(r["id"]): list(r.get("features") or [])
+        for r in (res.data or [])
+        if isinstance(r, dict) and r.get("id")
+    }
+
+
+def skill_balance(
+    items,
+    features_by_product: dict,
+    skill: str,
+    now: datetime,
+) -> int:
+    """Sum usable credit balances matching ``skill`` (fn_credit_feature_skill).
+
+    Mirrors ``fn_credit_reserve``'s feature check and ``fn_entitlement_credit_usable``'s
+    ``usable_from <= now`` check (mig 384:253-262, 319-329, 473-482).
+    """
+    skill_key = _SKILL.get(skill, skill)
+    total = 0
+    for item in items or ():
+        if not isinstance(item, dict):
+            continue
+        usable_from = ent.parse_ts(item.get("usable_from"))
+        if usable_from is not None and usable_from > now:
+            continue
+        pid = str(item.get("product_id") or "")
+        features = (features_by_product or {}).get(pid) or ()
+        if skill_key not in features:
+            continue
+        total += int(item.get("balance") or 0)
+    return total
+
+
+def skill_balances(items, features_by_product: dict, now: datetime) -> dict[str, int]:
+    """Per-AI-skill usable credit balances (``writing`` and ``speaking``)."""
+    return {
+        "writing": skill_balance(items, features_by_product, "writing", now),
+        "speaking": skill_balance(items, features_by_product, "speaking", now),
+    }
+
+
 # ── charge_plan ───────────────────────────────────────────────────────────
 
 

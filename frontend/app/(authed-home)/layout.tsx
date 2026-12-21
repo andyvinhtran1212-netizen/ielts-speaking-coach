@@ -10,6 +10,8 @@ import Script from 'next/script';
 
 import { AuthedShell } from '@/components/authed-shell';
 
+import { PrehydrateStatus } from './prehydrate-status';
+
 export default function AuthedHomeLayout({ children }: { children: ReactNode }) {
   return (
     <AuthedShell
@@ -35,6 +37,9 @@ export default function AuthedHomeLayout({ children }: { children: ReactNode }) 
         <Script src="/js/speaking-debt.js" strategy="afterInteractive" />
       }
     >
+      {/* HOME-PREHYDRATE-SR-STATUS-1: after the page stylesheets, so it is never
+          painted unstyled; home.css keeps it display:none unless data-lv2-hint. */}
+      <PrehydrateStatus />
       {children}
     </AuthedShell>
   );

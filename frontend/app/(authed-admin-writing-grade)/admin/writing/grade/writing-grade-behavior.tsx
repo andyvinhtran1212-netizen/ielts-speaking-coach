@@ -12,6 +12,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { CommentBank } from '@/components/admin/comment-bank';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
@@ -61,6 +62,7 @@ import {
   validateMistakeEntry,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { liveHref } from '@/lib/admin-todo-model.mjs';
+import { adminLearnerProfileHref } from '@/lib/admin-profile-link-model.mjs';
 import {
   buildLearnerWritingContextView,
   learnerRefForDetail,
@@ -997,10 +999,11 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
   );
 }
 
-function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: InstructorState; dirty: boolean; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
+function InstructorPanel({ accountId, state, dirty, onDeliver, onRelease }: { accountId: string; state: InstructorState; dirty: boolean; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
   const review = (state as any).review;
   const [note, setNote] = useState(review?.instructor_note || '');
   const [busy, setBusy] = useState(false);
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   if (state.kind === 'missing') return null;
   const mine = state.kind === 'mine';
   const delivered = state.kind === 'delivered';
@@ -1014,7 +1017,8 @@ function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: Instru
     <aside id="instructor-panel" className={`instructor-panel${locked ? ' locked' : ''}${delivered ? ' delivered' : ''}`}>
       <div className="instructor-panel-title" id="instructor-panel-title">{title}</div>
       <div className="instructor-panel-meta" id="instructor-panel-meta">{meta}</div>
-      <textarea aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
+      <textarea ref={noteInputRef} aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
+      <CommentBank accountId={accountId} scope="writing-message" value={note} maxLength={1000} disabled={!mine} textareaRef={noteInputRef} onInsert={setNote} />
       {mine ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button><button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Release claim</button></div> : null}
       <p className="instructor-panel-hint">Lưu các edit bằng nút <strong>💾 Lưu &amp; duyệt</strong> trước khi trả bài.</p>
     </aside>
@@ -1030,9 +1034,11 @@ type LearnerContextState =
 function LearnerWritingContextPanel({
   detail,
   resolveLiveHref = liveHref,
+  frameV2 = true,
 }: {
   detail: any;
   resolveLiveHref?: (href: string | null) => string | null;
+  frameV2?: boolean;
 }) {
   const [state, setState] = useState<LearnerContextState>({ phase: 'idle' });
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
@@ -1052,7 +1058,10 @@ function LearnerWritingContextPanel({
   const visible = shouldShowLearnerWritingContext(detail);
   const learnerRef = learnerRefForDetail(detail);
   const attemptsPath = learnerWritingAttemptsPath(detail);
-  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref });
+  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref })
+    // D-310: the profile page 404s while ADMIN_FRAME_V2 is off; search the old roster instead.
+    ?? (frameV2 ? null : adminLearnerProfileHref(
+      { code: detail?.student?.student_code, name: detail?.student?.full_name }, { frameV2: false }));
 
   const fetchContext = useCallback(async (manualRetry = false) => {
     if (!attemptsPath || inFlightRef.current || loadedRef.current) return;
@@ -1189,10 +1198,17 @@ function LearnerWritingContextPanel({
 }
 
 export function AdminWritingGradeBehavior({
-  resolveLiveHref = liveHref,
+  resolveLiveHref,
+  frameV2 = true,
 }: {
   resolveLiveHref?: (href: string | null) => string | null;
+  /** ADMIN_FRAME_V2, read on the server (page.tsx) and passed down. */
+  frameV2?: boolean;
 } = {}) {
+  const resolveHref = useMemo(
+    () => resolveLiveHref ?? ((href: string | null) => liveHref(href, { frameV2 })),
+    [resolveLiveHref, frameV2],
+  );
   const admin = useAdminProfile();
   const params = useSearchParams();
   const essayId = params?.get('id') || params?.get('essay_id') || '';
@@ -1218,6 +1234,7 @@ export function AdminWritingGradeBehavior({
   const [regradeOpen, setRegradeOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const instructorNoteEditRef = useRef<HTMLTextAreaElement | null>(null);
   const [reloading, setReloading] = useState(false);
   const [promptImage, setPromptImage] = useState('');
   const [reviewSeconds, setReviewSeconds] = useState(0);
@@ -1999,8 +2016,8 @@ export function AdminWritingGradeBehavior({
       ) : null}
 
       <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
-      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
-      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveLiveHref} />
+      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} accountId={admin.id} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
+      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveHref} frameV2={frameV2} />
 
       <div className="grade-body">
         {!blindActive ? (
@@ -2012,7 +2029,7 @@ export function AdminWritingGradeBehavior({
           <section id="section-essay" className="grade-section essay-section"><header className="section-header"><h2>📄 Bài viết gốc</h2></header><div id="prompt-box" className="aw-subtitle text-xs mb-2">{detail.prompt_text ? `📝 ${detail.prompt_text}` : ''}</div>{promptImage ? <img id="prompt-image" className="prompt-chart-img" role="button" tabIndex={0} src={promptImage} alt={`Hình đề Task 1: ${(detail.prompt_text || '').slice(0, 60)}`} aria-label="Xem ảnh đề bài Task 1 (phóng to)" onError={() => { const fallback = detail.prompt_image_url_fallback || ''; if (promptImage !== fallback) setPromptImage(fallback); else setPromptImage(''); }} onClick={() => window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1'); } }} /> : detail.task_type === 'task1_academic' && detail.prompt_image_lookup_failed ? <p className="prompt-chart-failed" role="status">⚠ Không tải được hình đề Task 1 (lỗi ký URL). Tải lại trang để thử lại.</p> : null}<pre id="essay-text" className="essay-original">{detail.essay_text || '—'}</pre></section>
 
           {!blindActive ? ADMIN_GRADE_TABS.map((tabItem: any) => <div key={tabItem.key} id={`panel-${tabItem.key}`} className={`tab-panel${tab === tabItem.key ? ' is-active' : ''}`} role="tabpanel" aria-labelledby={`tab-${tabItem.key}`} hidden={tab !== tabItem.key}>
-            {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
+            {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea ref={instructorNoteEditRef} autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><CommentBank accountId={admin.id} scope="writing-note" value={editRaw} maxLength={5000} disabled={saveBlocked} textareaRef={instructorNoteEditRef} onInsert={setEditRaw} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
             {ADMIN_GRADE_SECTIONS.filter((section: any) => section.tab === tabItem.key && !(section.key === 'counterargument' && (feedback.counterargumentAnalysis == null || (typeof feedback.counterargumentAnalysis === 'object' && Object.keys(feedback.counterargumentAnalysis as object).length === 0)))).map((section: any) => (
               <FeedbackSection
                 key={section.key}

@@ -10,8 +10,6 @@
 // Not drawn yet, on purpose:
 // - the VietQR image: spec 0060 open question 2 ("Cục bộ" needs a QR
 //   library) is unanswered, and its fallback is the full manual block;
-// - the shared contact block (G05-T23) and the `site-info.enroll` hours
-//   (T02/T23): sentences that need them are left out;
 // - "Học trước trong lúc chờ" (FR-057): its flag is off by default.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
@@ -40,6 +38,7 @@ import {
   whenText,
   type EnrollOrder,
 } from '@/lib/enroll-order-model.mjs';
+import { contactRows, siteText, type SiteContact, type SiteEnroll } from '@/lib/site-info-model.mjs';
 import { missingOrderRedirectHref, normalizeOrderCode } from '@/lib/orders-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { courseEnrollHref, courseHubHref } from '@/lib/public-commerce.mjs';
@@ -69,7 +68,15 @@ type Message = { kind: 'success' | 'warning' | 'error'; text: string } | null;
  * or sign-out unmounts it in the same render, so another account's order
  * never stays on screen (same pattern as /account and /account/orders).
  */
-export function EnrollOrderPage({ code }: { code: string }) {
+export function EnrollOrderPage({
+  code,
+  contact,
+  enroll,
+}: {
+  code: string;
+  contact?: Partial<SiteContact> | null;
+  enroll?: Partial<SiteEnroll> | null;
+}) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   useEffect(() => {
@@ -82,10 +89,28 @@ export function EnrollOrderPage({ code }: { code: string }) {
       </div>
     );
   }
-  return <OrderContent key={`${accountId}:${code}`} code={code} email={user?.email ?? null} />;
+  return (
+    <OrderContent
+      key={`${accountId}:${code}`}
+      code={code}
+      email={user?.email ?? null}
+      contact={contact}
+      enroll={enroll}
+    />
+  );
 }
 
-function OrderContent({ code, email }: { code: string; email: string | null }) {
+function OrderContent({
+  code,
+  email,
+  contact,
+  enroll,
+}: {
+  code: string;
+  email: string | null;
+  contact?: Partial<SiteContact> | null;
+  enroll?: Partial<SiteEnroll> | null;
+}) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -220,6 +245,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
 
   const cancelOpen = confirmCancel && screen === 'transfer';
   const contactHref = resolve('/contact');
+  const supportRows = contactRows(contact);
 
   if (load.kind === 'loading') {
     return <div className={styles.page}><PageState kind="loading" title="Đang tải đơn đăng ký…" /></div>;
@@ -277,6 +303,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
         <WaitingScreen
           order={order}
           email={email}
+          enroll={enroll}
           busy={busy}
           pollStopped={pollStopped}
           onCheck={() => { opened.current = Date.now(); setPollStopped(false); setAttempt((n) => n + 1); }}
@@ -287,10 +314,20 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       {screen === 'closed' ? (
         <ClosedScreen order={order} busy={busy} onReport={reportTransfer} />
       ) : null}
-      {contactHref ? (
+      {contactHref || supportRows.length > 0 ? (
         <section className={styles.block} aria-label="Hỗ trợ đơn đăng ký">
           <p className={styles.note}>Cần trao đổi về đơn {order.code}? Ghi kèm mã đơn khi gửi câu hỏi.</p>
-          <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button>
+          {supportRows.length > 0 ? (
+            <dl className={styles.contactRows}>
+              {supportRows.map((row) => (
+                <div key={row.key} data-channel={row.key}>
+                  <dt>{row.label}</dt>
+                  <dd>{row.href ? <a href={row.href}>{row.value}</a> : row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {contactHref ? <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button> : null}
         </section>
       ) : null}
 
@@ -534,12 +571,19 @@ function NeedsInfo({ order, email, busy, onSupplement }: {
   );
 }
 
-function WaitingScreen({ order, email, busy, pollStopped, onCheck, onSupplement }: {
-  order: EnrollOrder; email: string | null; busy: string | null; pollStopped: boolean;
+function WaitingScreen({ order, email, enroll, busy, pollStopped, onCheck, onSupplement }: {
+  order: EnrollOrder; email: string | null; enroll?: Partial<SiteEnroll> | null;
+  busy: string | null; pollStopped: boolean;
   onCheck: () => void; onSupplement: (note: string) => Promise<boolean>;
 }) {
   const needsInfo = order.status === 'needs_info';
   const reported = whenText(order.transferReportedAt);
+  const sla = siteText(enroll?.confirm_sla)?.replace(/\.+$/, '') ?? null;
+  const officeHours = siteText(enroll?.office_hours)?.replace(/\.+$/, '') ?? null;
+  const enrollSchedule = [
+    sla ? `Thời gian xác nhận: ${sla}` : null,
+    officeHours ? `Giờ làm việc: ${officeHours}` : null,
+  ].filter(Boolean);
   return (
     <>
       <Header
@@ -574,6 +618,7 @@ function WaitingScreen({ order, email, busy, pollStopped, onCheck, onSupplement 
           {reported ? <li>Bạn báo đã chuyển khoản · {reported}</li> : null}
           <li><strong>{needsInfo ? 'Cần bổ sung' : 'Chờ xác nhận'}</strong></li>
         </ul>
+        {enrollSchedule.length > 0 ? <p className={styles.note}>{`${enrollSchedule.join(' · ')}.`}</p> : null}
         {pollStopped ? (
           <div className={styles.pollStopped}>
             <p role="status">Trang đã ngừng tự kiểm tra. Bạn không cần ở lại trang này.</p>

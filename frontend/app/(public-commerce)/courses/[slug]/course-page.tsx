@@ -35,7 +35,9 @@ import {
 } from '@/lib/commerce-model.mjs';
 import type { CourseChapter, CourseDetail } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
+import { stageHeading } from '@/lib/course-label.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
+import { firstContactChannel, type SiteContact } from '@/lib/site-info-model.mjs';
 
 import styles from './course.module.css';
 
@@ -170,12 +172,13 @@ function primaryAction(
 }
 
 function RegistrationPanel({
-  course, state, signedIn, visibleUntil, ordersOpen, onAlertAvailabilityChange,
+  course, state, signedIn, visibleUntil, contact, ordersOpen, onAlertAvailabilityChange,
 }: {
   course: CourseDetail;
   state: PanelState;
   signedIn: boolean;
   visibleUntil: string | null;
+  contact?: Partial<SiteContact> | null;
   ordersOpen?: boolean | null;
   onAlertAvailabilityChange: (unavailable: boolean) => void;
 }) {
@@ -187,6 +190,7 @@ function RegistrationPanel({
     ? courseRowLabel({ status: course.status, viewer: null }, { ordersOpen })
     : courseRowLabel(course, { ordersOpen });
   const badge = state === 'open_order' ? 'open' : state;
+  const channel = firstContactChannel(contact);
   const showPausedBlock = ordersPaused && (state === 'open' || (state === 'expired' && course.status === 'open'));
 
   return (
@@ -251,6 +255,13 @@ function RegistrationPanel({
 
       {preview && (state === 'open' || state === 'open_order') ? (
         <p className={styles.note}><a href={preview}>Học thử trước khi đăng ký</a></p>
+      ) : null}
+
+      {channel ? (
+        <p className={styles.note}>
+          Có câu hỏi trước khi đăng ký? {channel.label}:{' '}
+          {channel.href ? <a href={channel.href}>{channel.value}</a> : channel.value}
+        </p>
       ) : null}
     </aside>
   );
@@ -329,7 +340,9 @@ function Chapters({ course, state }: { course: CourseDetail; state: PanelState }
             <li key={`${index}-${chapter.title}`} className={styles.chapter}>
               <h3 className={styles.chapterHead}>
                 <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => toggle(index)}>
-                  <span>Chương {index + 1} · {chapter.title}</span>
+                  {/* The stage's own number, never the list index; a title that
+                      already starts with "Chặng N" is kept as it is. */}
+                  <span>{stageHeading(chapter.no, chapter.title)}</span>
                   <span className={styles.muted}>{chapter.lessons.length} bài</span>
                   <span aria-hidden="true">{expanded ? '−' : '+'}</span>
                 </button>
@@ -423,9 +436,11 @@ function Faq({ course }: { course: CourseDetail }) {
 
 export function CoursePage({
   course: initial,
+  contact,
   ordersOpen = null,
 }: {
   course: CourseDetail;
+  contact?: Partial<SiteContact> | null;
   ordersOpen?: boolean | null;
 }) {
   const { status, user } = useAuth();
@@ -513,6 +528,7 @@ export function CoursePage({
           state={state}
           signedIn={signedIn}
           visibleUntil={visibleUntil}
+          contact={contact}
           ordersOpen={ordersOpen}
           onAlertAvailabilityChange={setAlertUnavailable}
         />

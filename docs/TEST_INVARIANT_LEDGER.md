@@ -1249,6 +1249,14 @@ Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab
 |---|---|
 | `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
 
+## Reading Exam Room `submitRoom` payload behavioral replacement — 2026-12-15 (RD-REIMPORT-GAP-1 / D-208 / PR #3295)
+
+Under `RD-REIMPORT-GAP-1` (`D-208`, PR `#3295`), `submitRoom` in `frontend/app/(authed-reading-player)/reading/exam/session/reading-exam-session.tsx` switched from serializing `[...answersRef.current].map(...)` (which omitted locally cleared answers because `answersRef` deletes empty entries, and re-sent untouched answers) to `readingSubmitAnswers({ coordinator, answers, serverAnswers })`, matching standalone `submit()`. Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/reading-exam-native-controller.test.mjs:436` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/reading-stale-tab-submit.test.tsx`:
+
+| Retired source regex | Replacement (renders `<ReadingExamSession />` in standalone & exam-room modes) |
+|---|---|
+| `reading-exam-native-controller.test.mjs:436`: `assert.match(page, /\[\.\.\.answersRef\.current\]\.map/)` | `frontend/tests/react/reading-stale-tab-submit.test.tsx` renders `<ReadingExamSession />` in both standalone mode (503 `reading_reimport_in_progress` keeps player open with unsynced edits intact and retries via `"Nộp lại"`) and exam-room mode (verifying `submitRoom` and its retry after 503 send `{ answers: [{ q_num: 1, user_answer: '' }] }` for an unsynced cleared answer without re-sending untouched answers) |
+
 ## Admin Listening Audit failure & GET-only retry behavioral replacement — 2026-12-15 (ADMIN-LABELS-LEFTOVER-1 / D-239 / PR #3305)
 
 Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening)/admin/listening/audit/admin-listening-audit.tsx` localized the lookup failure pill (`"Không tra được"`) and failed-items retry button (`"Thử lại N mục lỗi"`). Per `TESTPOLICY-0057`, the two stale `.tsx` UI-string source-reading regexes in `frontend/tests/admin-listening-audit-next-behavior.test.mjs:154-155` were retired (while keeping the GET-only negative write-method guard) and replaced by an executable React Testing Library test in `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx`:
@@ -1324,3 +1332,22 @@ Under `LISTENING-LIST-RETRY-1` (`D-331`), `frontend/app/(authed-listening)/liste
 | Retired source assertion | Replacement (behaviour) |
 |---|---|
 | `backend/tests/test_writing_soft_delete.py::test_read_path_filters_deleted_at[services/writing_history.py-3]`: at least 3 `deleted_at` filter strings in `services/writing_history.py` | `backend/tests/test_writing_history.py::test_recurring_patterns_skip_mock_sitting_and_undelivered_essays`, `::test_sentence_structure_history_skips_mock_sitting_and_undelivered_essays`, `::test_history_below_threshold_once_mock_and_undelivered_essays_are_left_out` run all three functions against a fake DB that applies the filters, with a deleted essay, a mock-sitting essay, undelivered essays and another student's essay in the data; none is counted. The other entries of that parametrized test stay. |
+
+## Admin Error Logs `ADMIN_FRAME_V2` redirect behavioral replacement — 2026-12-18 (BACKEND-5XX-BY-ROUTE-1 / D-295)
+
+Under `BACKEND-5XX-BY-ROUTE-1` (`D-295`), `frontend/app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx` accepts Next 16 `searchParams` and forwards `keep = { level }` (never `source`) to `redirectUnderAdminFrameV2('/admin/error-logs', { level })`. Per `TESTPOLICY-0057`, the zero-arg `includes("redirectUnderAdminFrameV2('/admin/error-logs')")` source-string check in `frontend/tests/admin-incidents-model.test.mjs:104` was retired and replaced by executable Vitest behavioral assertions in `frontend/tests/react/admin-overview-backend-5xx.test.tsx`:
+
+| Retired source check (`admin-incidents-model.test.mjs:104`) | Replacement (executes `AdminErrorLogsPage` directly in Vitest) |
+|---|---|
+| `read('app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx').includes("redirectUnderAdminFrameV2('/admin/error-logs')")` | `frontend/tests/react/admin-overview-backend-5xx.test.tsx` calls `AdminErrorLogsPage({ searchParams })` with `ADMIN_FRAME_V2` off (asserting zero redirect and `active="error-logs"`) and with `ADMIN_FRAME_V2='1'` (asserting `?source=backend&level=error` redirects to `/admin/incidents?source=errors&level=error`, preserving `source=errors` and dropping invalid `level` values) |
+
+## Reading entry cutover to `/reading/test` behavioral replacements — 2026-12-15 (READING-ENTRY-TEST-1 / D-221)
+
+Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link `data-tab="reading"`, `speculationrules` `href_matches`, `/reading`, and Student Home CTA) moved from `/reading/vocab` to `/reading/test`, while `/reading?hub=1` and direct links to `/reading/vocab` (including an empty-state suggestion link on `/reading/test`) stay intact. Per `TESTPOLICY-0057`, the stale `aver-chrome.js` source-reading regexes across 4 `.mjs` files were retired and replaced by executable DOM / Shadow DOM / RTL checks in `frontend/tests/react/chrome-active-tab.test.tsx` and `frontend/tests/react/reading-test-empty-suggestion.test.tsx`:
+
+| Retired source regex | Replacement (executes real `<aver-chrome>` Web Component / Next components) |
+|---|---|
+| `frontend/tests/sprint-20-2-l1-reading.test.mjs:90` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` in JSDOM, asserting `0` `span.locked` nodes and `.nav-links a[data-tab="reading"]` href `"/reading/test"` with label `"Reading"` |
+| `frontend/tests/sprint-20-3-l2-skill-and-admin.test.mjs:133` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` Shadow DOM primary-nav and zero-locked-spans behavioral assertions |
+| `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
+| `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |

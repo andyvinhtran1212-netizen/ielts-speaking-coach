@@ -61,6 +61,7 @@ import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSes
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
 
@@ -266,7 +267,7 @@ function InlineGap({ question, value, onChange }: {
       {before}
       <input
         aria-label={`Answer ${question.q_num}`}
-        autoComplete="off"
+        {...EXAM_TEXT_INPUT_PROPS}
         className="exam-q__gap exam-q__gap--inline reading-next-inline-gap"
         name={`q-${question.q_num}`}
         readOnly={!writable}
@@ -288,6 +289,34 @@ function rendersInlinePrompt(question: Question, options: Option[]) {
 // EXAMREAD-0067 FR-017 (0066): a tab that is not the writer shows its answer fields read-only (the frame also
 // disables the panes; this puts the state on the fields themselves). The legacy page is always writable.
 const ReadingWriteContext = createContext(true);
+
+function readingSelectOptions(question: Question, options: Option[]): string[] | null {
+  const type = question.question_type || '';
+  if (['matching_headings', 'matching_sentence_endings'].includes(type)
+      || (type === 'summary_completion' && options.length)) {
+    return options.map(optionValue);
+  }
+  if (type === 'matching_information') {
+    const flatLabels = question.payload?.paragraph_labels;
+    const authored = Array.isArray(flatLabels) && flatLabels.length
+      ? flatLabels : question.payload?.template?.paragraph_labels;
+    return Array.isArray(authored) && authored.length
+      ? authored.map(String)
+      : options.length ? options.map(optionValue)
+        : ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  }
+  return null;
+}
+
+function isReadingGapQuestion(question: Question, sharedOptions?: Option[]): boolean {
+  const type = question.question_type || '';
+  const options = sharedOptions?.length ? sharedOptions : questionOptions(question);
+  if (type === 'true_false_not_given' || type === 'yes_no_not_given' || type === 'mcq_single' || type === 'mcq_multi') {
+    return false;
+  }
+  if (rendersInlinePrompt(question, options)) return true;
+  return !readingSelectOptions(question, options);
+}
 
 function QuestionControl({ question, value, onChange, includePrompt = true }: {
   question: Question;
@@ -353,19 +382,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
     </div>;
   }
 
-  let selectOptions: string[] | null = null;
-  if (['matching_headings', 'matching_sentence_endings'].includes(type)
-      || (type === 'summary_completion' && options.length)) {
-    selectOptions = options.map(optionValue);
-  } else if (type === 'matching_information') {
-    const flatLabels = question.payload?.paragraph_labels;
-    const authored = Array.isArray(flatLabels) && flatLabels.length
-      ? flatLabels : question.payload?.template?.paragraph_labels;
-    selectOptions = Array.isArray(authored) && authored.length
-      ? authored.map(String)
-      : options.length ? options.map(optionValue)
-        : ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
-  }
+  const selectOptions = readingSelectOptions(question, options);
   if (selectOptions) {
     return (
       <select className="exam-q__select" aria-label={`Answer ${question.q_num}`} value={value} disabled={!writable} onChange={(event) => onChange(event.target.value)}>
@@ -378,7 +395,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   return (
     <input
       aria-label={`Answer ${question.q_num}`}
-      autoComplete="off"
+      {...EXAM_TEXT_INPUT_PROPS}
       className="exam-q__gap"
       name={`q-${question.q_num}`}
       placeholder="Type your answer…"
@@ -415,6 +432,11 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
         {question.payload?.image_url ? <img className="exam-diagram-image" src={question.payload.image_url} alt={`Question ${question.q_num} diagram`} /> : null}
         {!hasInlinePrompt ? <p className="exam-q__prompt">{question.prompt || ''}</p> : null}
         <QuestionControl question={question} value={answer} onChange={onAnswer} />
+        {isReadingGapQuestion(question) ? (
+          <p className="lr-telex-hint" role="status">
+            {hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}
+          </p>
+        ) : null}
         {saveState ? <small role="status" aria-live="polite">
           {saveState === 'pending' ? 'Saving…' : saveState === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
         </small> : null}
@@ -541,12 +563,20 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
     return nodes;
   };
 
+  const showTelexSlot = run.some((question) => isReadingGapQuestion(question, sharedOptions));
+  const telexHint = showTelexSlot ? (
+    <p className="lr-telex-hint" role="status">
+      {run.some((question) => hasVietnameseLetters(answers.get(question.q_num) || '')) ? TELEX_WARNING_TEXT : ''}
+    </p>
+  ) : null;
+
   const tableHeaders = Array.isArray(first.payload?.template?.headers)
     ? first.payload.template.headers : [];
   const tableRows = Array.isArray(first.payload?.template?.rows)
     ? first.payload.template.rows : [];
+  let content: ReactNode;
   if (type === 'table_completion' && tableHeaders.length && tableRows.length) {
-    return <div className="exam-summary-table-wrap" data-question-type={type}>
+    content = <div className="exam-summary-table-wrap" data-question-type={type}>
       <table className="exam-summary-table">
         {first.payload?.template?.heading ? <caption>{String(first.payload.template.heading)}</caption> : null}
         <thead><tr>{tableHeaders.map((header: any, index: number) => <th scope="col" key={index}>{String(header ?? '')}</th>)}</tr></thead>
@@ -559,16 +589,13 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
         })}</tr>)}</tbody>
       </table>
     </div>;
-  }
-
-  if (MONO_COMPLETION_TYPES.has(type)) {
-    return <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
+  } else if (MONO_COMPLETION_TYPES.has(type)) {
+    content = <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
       <div className="exam-summary__mono">{renderTemplate(summary, 'mono')}</div>
     </div>;
-  }
-  if (STRUCTURED_COMPLETION_TYPES.has(type)) {
+  } else if (STRUCTURED_COMPLETION_TYPES.has(type)) {
     const lines = summary.split('\n').map((line) => line.trim()).filter(Boolean);
-    return <div className="exam-gap-box exam-gap-box--summary exam-gap-box--notes" data-question-type={type}>
+    content = <div className="exam-gap-box exam-gap-box--summary exam-gap-box--notes" data-question-type={type}>
       {lines.map((line, index) => {
         const bullet = /^[••\-*]\s+(.*)$/.exec(line);
         const className = bullet ? 'exam-note__bullet'
@@ -577,10 +604,12 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
         return <div className={className} key={`${index}-${line}`}>{renderTemplate(bullet?.[1] || line, `line-${index}`)}</div>;
       })}
     </div>;
+  } else {
+    content = <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
+      <p className="exam-summary__prose">{renderTemplate(summary, 'prose')}</p>
+    </div>;
   }
-  return <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
-    <p className="exam-summary__prose">{renderTemplate(summary, 'prose')}</p>
-  </div>;
+  return <>{content}{telexHint}</>;
 }
 
 function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, currentQuestion, onAnswer, onFlag, onCurrent }: Omit<QuestionRunProps, 'part'>) {
@@ -606,7 +635,7 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
       <span className="exam-diagram-row__prompt">{plainDiagramPrompt(question.prompt)}</span>
       <input
         aria-label={`Answer ${question.q_num}`}
-        autoComplete="off"
+        {...EXAM_TEXT_INPUT_PROPS}
         className="exam-diagram-row__input"
         name={`q-${question.q_num}`}
         readOnly={!writable}
@@ -616,6 +645,9 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
       <button className="reading-next-flow-flag" type="button" aria-label={`Flag question ${question.q_num} for review`} aria-pressed={flagged.has(question.q_num)} disabled={!flagReady} onClick={() => onFlag(question.q_num)}>⚑</button>
       <SaveHint state={saveStates.get(question.q_num)} />
     </li>)}</ol>
+    <p className="lr-telex-hint" role="status">
+      {run.some((question) => hasVietnameseLetters(answers.get(question.q_num) || '')) ? TELEX_WARNING_TEXT : ''}
+    </p>
   </div>;
 }
 
@@ -855,11 +887,16 @@ export function readingSubmitAnswers({
   return out;
 }
 
+const READING_REIMPORT_IN_PROGRESS_CODE = 'reading_reimport_in_progress';
+const READING_REIMPORT_503_FALLBACK =
+  'Đề đang được cập nhật nên chưa thể chấm bài lúc này. Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút.';
+
 export function ReadingExamSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof readingExamParams> | null>(null);
   const [phase, setPhase] = useState<ExamPhase>('loading');
   const [error, setError] = useState('');
+  const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [test, setTest] = useState<ReadingTest | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [resumeAvailable, setResumeAvailable] = useState(false);
@@ -1148,6 +1185,7 @@ export function ReadingExamSession() {
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
     setError('');
+    setSubmitNotice(null);
     setPasswordNeeded(false);
     setCambridgeBlocked(false);
     setPhase('loading');
@@ -1542,8 +1580,10 @@ export function ReadingExamSession() {
   }, [flagApi.toggle, params?.adminPreview, phase]);
 
   const submit = useCallback(async () => {
-    if (!attempt || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
+    if (!attempt || submittingRef.current || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
+    submittingRef.current = true;
     setSubmitOpen(false);
+    setSubmitNotice(null);
     setPhase('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
@@ -1563,6 +1603,7 @@ export function ReadingExamSession() {
       }, (headers: Record<string, string>) => window.api.postWith(
         path, body, { ...accessHeaders, ...headers }, { noRedirect: !!params?.share },
       ));
+      setSubmitNotice(null);
       const hook = (window as any).MockHook;
       if (hook?.isSealedResponse?.(response)) {
         setPhase('sealed');
@@ -1577,8 +1618,26 @@ export function ReadingExamSession() {
       setResult(response);
       setPhase('results');
     } catch (caught: any) {
+      const isReimport503 =
+        caught?.status === 503
+        || caught?.detail?.error_code === READING_REIMPORT_IN_PROGRESS_CODE;
+      if (isReimport503) {
+        if (readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes) === 0) {
+          autoSubmittedRef.current = true;
+        }
+        const rawDetailMessage = typeof caught?.detail?.message === 'string' ? caught.detail.message.trim() : '';
+        const rawErrorMessage =
+          typeof caught?.message === 'string' && caught.message.trim() && !/^HTTP\s+503$/i.test(caught.message.trim())
+            ? caught.message.trim()
+            : '';
+        setSubmitNotice(rawDetailMessage || rawErrorMessage || READING_REIMPORT_503_FALLBACK);
+        setPhase('inprogress');
+        return;
+      }
       setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
       setPhase('error');
+    } finally {
+      submittingRef.current = false;
     }
   }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, phase, user?.id]);
 
@@ -1642,7 +1701,13 @@ export function ReadingExamSession() {
     if (auto) setSubmitOutcome('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-      const body = { answers: [...answersRef.current].map(([q_num, user_answer]) => ({ q_num, user_answer })) };
+      const body = {
+        answers: readingSubmitAnswers({
+          coordinator: coordinatorRef.current,
+          answers: answersRef.current,
+          serverAnswers: serverAnswersRef.current,
+        }),
+      };
       const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
       const accessHeaders = params?.share ? anonHeaders() : undefined;
       const response = await coreOperationRequest({
@@ -2706,6 +2771,19 @@ export function ReadingExamSession() {
               </div>;
             })}
           </div>
+          {submitNotice ? (
+            <div className="reading-next-save-banner" role="alert">
+              <span>{submitNotice}</span>
+              <button
+                className="exam-btn exam-btn--primary"
+                type="button"
+                disabled={phase === 'submitting'}
+                onClick={() => void submit()}
+              >
+                Nộp lại
+              </button>
+            </div>
+          ) : null}
           {saveStates.size ? <p className="reading-next-save-banner" role="status">
             {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
             {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}

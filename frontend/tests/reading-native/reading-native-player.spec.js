@@ -79,17 +79,9 @@ test('starts, autosaves and submits the complete in-memory answer set', async ({
   ]);
   await submitAnswers(page);
   await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
-  // D-203 (#3217): non-room submit() sends only un-ACKed or server-diverged answers,
-  // omitting answers already acknowledged by PATCH for the active attempt.
-  expect(submittedBody.answers).toEqual(
-    ROOM_ON
-      ? [
-          { q_num: 1, user_answer: 'first idea' },
-          { q_num: 2, user_answer: 'TRUE' },
-          { q_num: 3, user_answer: 'A' },
-        ]
-      : [],
-  );
+  // D-203 (#3217) / D-208 (#3295): both standalone submit() and room submitRoom()
+  // send only un-ACKed or server-diverged answers, omitting answers already acknowledged by PATCH.
+  expect(submittedBody.answers).toEqual([]);
   expect(calls.filter((call) => call.method === 'PATCH').length).toBeGreaterThanOrEqual(3);
 });
 

@@ -18,16 +18,23 @@ import {
   RECEIVED_TOTAL_HINT,
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
+  adminOrderSweepAlerts,
   adminOrdersQuery,
   belowTuitionWarning,
+  buildConfirmedOrdersCsv,
+  buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
+  currentVietnamDateIso,
   formatAdminDateTime,
   formatAdminVnd,
+  formatTodayReconcileSummary,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   openAlertLines,
+  orderEmailStatusView,
+  orderEmailTemplateLabel,
   orderEventLabel,
   orderStatusLabel,
   receivedAgainstTuition,
@@ -35,10 +42,15 @@ import {
   trimOrderSearch,
   validateCancelDraft,
   validateConfirmDraft,
+  validateConfirmedDateRange,
   validateRequestInfoDraft,
+  buildOrderConfigStrips,
+  normalizeOrderConfigStatus,
+  type AdminOrderConfigStatus,
   type AdminOrderCounts,
   type AdminOrderDetail,
   type AdminOrderView,
+  type ConfirmedDateRange,
   type SubmittedOrderAction,
 } from '@/lib/admin-enrollments-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -84,6 +96,13 @@ function statusBadgeClass(status: string): string {
   return 'eo-badge';
 }
 
+function emailToneBadgeClass(tone: 'ok' | 'neutral' | 'warning' | 'danger'): string {
+  if (tone === 'ok') return 'eo-badge eo-email-badge eo-badge--ok';
+  if (tone === 'warning') return 'eo-badge eo-email-badge eo-badge--warn';
+  if (tone === 'danger') return 'eo-badge eo-email-badge eo-badge--err';
+  return 'eo-badge eo-email-badge';
+}
+
 function productLabel(order: AdminOrderView): string {
   return order.product?.title || order.product?.short_title || order.product?.slug || '—';
 }
@@ -96,8 +115,8 @@ function buyerEmailLabel(order: AdminOrderView): string {
   return order.user?.email || '—';
 }
 
-function queryKeyFor(filterKey: string, search: string): string {
-  return `${filterKey}::${search}`;
+function queryKeyFor(filterKey: string, search: string, confirmedDate: string | null = null): string {
+  return `${filterKey}::${search}::${confirmedDate ?? ''}`;
 }
 
 function hasUnplacedFocus(): boolean {
@@ -111,14 +130,24 @@ function isValidationHttpError(caught: unknown): boolean {
   return status === 422;
 }
 
-export function AdminEnrollments() {
+export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: string } = {}) {
   const profile = useAdminProfile();
   const [apiReady, setApiReady] = useState(false);
 
-  const [filterKey, setFilterKey] = useState<string>('transfer_reported');
-  const [searchInput, setSearchInput] = useState<string>('');
-  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const trimmedInitialCode = trimOrderSearch(initialOrderCode ?? '');
+  const initialSeed =
+    trimmedInitialCode && !searchExceedsMaxCodePoints(trimmedInitialCode, MAX_SEARCH_LENGTH)
+      ? trimmedInitialCode
+      : '';
+
+  const [filterKey, setFilterKey] = useState<string>(() => (initialSeed ? 'all' : 'transfer_reported'));
+  const [searchInput, setSearchInput] = useState<string>(() => initialSeed);
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => initialSeed);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [reconcileDate, setReconcileDate] = useState<string>(() => currentVietnamDateIso());
+  const [appliedConfirmedDate, setAppliedConfirmedDate] = useState<string | null>(null);
+  const [reconcileError, setReconcileError] = useState<string | null>(null);
+  const [csvExporting, setCsvExporting] = useState<boolean>(false);
 
   const [counts, setCounts] = useState<AdminOrderCounts>({});
   const [countsLoading, setCountsLoading] = useState<boolean>(true);
@@ -127,6 +156,7 @@ export function AdminEnrollments() {
   const [loadedQueryKey, setLoadedQueryKey] = useState<string>('');
   const [listLoading, setListLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const [configStatus, setConfigStatus] = useState<AdminOrderConfigStatus | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminOrderDetail | null>(null);
@@ -185,14 +215,18 @@ export function AdminEnrollments() {
 
   const activeFilterRef = useRef(filterKey);
   const activeSearchRef = useRef(appliedSearch);
+  const activeConfirmedDateRef = useRef(appliedConfirmedDate);
+  const csvAbortRef = useRef<AbortController | null>(null);
   const selectedIdRef = useRef(selectedId);
   const selectionRevisionRef = useRef(0);
+  const initialAutoSelectDoneRef = useRef(!initialSeed);
   const loadedQueryRef = useRef(loadedQueryKey);
   const loadedPageCountRef = useRef(1);
   const displayedPagesRef = useRef(1);
 
   activeFilterRef.current = filterKey;
   activeSearchRef.current = appliedSearch;
+  activeConfirmedDateRef.current = appliedConfirmedDate;
   selectedIdRef.current = selectedId;
   loadedQueryRef.current = loadedQueryKey;
   dialogOpenRef.current = Boolean(dialogKind && dialogOrder);
@@ -208,6 +242,8 @@ export function AdminEnrollments() {
       activeLoadDetailRef.current = null;
       loadMoreAbortRef.current?.abort();
       loadMoreAbortRef.current = null;
+      csvAbortRef.current?.abort();
+      csvAbortRef.current = null;
       verifyAbortRef.current?.abort();
       verifyAbortRef.current = null;
       activeVerifyTargetRef.current = null;
@@ -234,6 +270,22 @@ export function AdminEnrollments() {
       detailHeadingRef.current?.focus();
     }
   }, [orders]);
+
+  useEffect(() => {
+    if (initialAutoSelectDoneRef.current) return;
+    if (listLoading || loadedQueryKey !== queryKeyFor('all', initialSeed)) return;
+    initialAutoSelectDoneRef.current = true;
+    if (selectedIdRef.current || orders.length === 0) return;
+    const normalizedSeed = initialSeed.replace(/[\s-]+/g, '').toUpperCase();
+    const matched =
+      orders.find((o) => o.order_code.replace(/[\s-]+/g, '').toUpperCase() === normalizedSeed) ??
+      (orders.length === 1 ? orders[0] : null);
+    if (matched) {
+      selectionRevisionRef.current += 1;
+      selectedIdRef.current = matched.id;
+      setSelectedId(matched.id);
+    }
+  }, [initialSeed, listLoading, loadedQueryKey, orders]);
 
   useEffect(() => {
     if (!profile) return;
@@ -292,10 +344,20 @@ export function AdminEnrollments() {
     async (
       nextFilter: string,
       nextSearch: string,
-      opts: { signal?: AbortSignal; preserveBanner?: boolean; keepExistingRows?: boolean } = {},
+      opts: {
+        signal?: AbortSignal;
+        preserveBanner?: boolean;
+        keepExistingRows?: boolean;
+        confirmedDate?: string | null;
+      } = {},
     ): Promise<boolean> => {
       const seq = ++listSeqRef.current;
-      const key = queryKeyFor(nextFilter, nextSearch);
+      const nextConfirmedDate =
+        opts.confirmedDate !== undefined ? opts.confirmedDate : activeConfirmedDateRef.current;
+      const confirmedRange: ConfirmedDateRange | null = nextConfirmedDate
+        ? { from: nextConfirmedDate, to: nextConfirmedDate }
+        : null;
+      const key = queryKeyFor(nextFilter, nextSearch, nextConfirmedDate);
       const preserveRows = Boolean(opts.keepExistingRows) && loadedQueryRef.current === key;
       const targetPages = preserveRows ? Math.max(1, loadedPageCountRef.current) : 1;
       setListLoading(true);
@@ -319,12 +381,13 @@ export function AdminEnrollments() {
       try {
         while (pagesFetched < targetPages) {
           const res = await listEnrollmentOrders(
-            adminOrdersQuery(nextFilter, nextSearch, cursor),
+            adminOrdersQuery(nextFilter, nextSearch, cursor, undefined, confirmedRange),
             opts.signal,
           );
           if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) {
             return false;
           }
+          setConfigStatus(normalizeOrderConfigStatus(res.config_status));
           pagesFetched += 1;
           for (const item of res.items) {
             if (!seenIds.has(item.id)) {
@@ -402,6 +465,7 @@ export function AdminEnrollments() {
       opts: {
         filter?: string;
         search?: string;
+        confirmedDate?: string | null;
         keepExistingRows?: boolean;
         preserveExistingBanner?: boolean;
       } = {},
@@ -416,12 +480,15 @@ export function AdminEnrollments() {
 
       const targetFilter = opts.filter ?? activeFilterRef.current;
       const targetSearch = opts.search ?? activeSearchRef.current;
+      const targetConfirmedDate =
+        opts.confirmedDate !== undefined ? opts.confirmedDate : activeConfirmedDateRef.current;
       const [countsOk, listOk] = await Promise.all([
         loadCounts(ac.signal),
         loadOrders(targetFilter, targetSearch, {
           signal: ac.signal,
           preserveBanner: true,
           keepExistingRows: opts.keepExistingRows,
+          confirmedDate: targetConfirmedDate,
         }),
       ]);
       if (workspaceListAbortRef.current === ac) {
@@ -546,13 +613,14 @@ export function AdminEnrollments() {
     void runCountsAndOrdersPass({
       filter: filterKey,
       search: appliedSearch,
+      confirmedDate: appliedConfirmedDate,
       keepExistingRows: false,
     });
     return () => {
       workspaceListAbortRef.current?.abort();
       workspaceListAbortRef.current = null;
     };
-  }, [apiReady, filterKey, appliedSearch, runCountsAndOrdersPass, writePageBanner]);
+  }, [apiReady, filterKey, appliedSearch, appliedConfirmedDate, runCountsAndOrdersPass, writePageBanner]);
 
   useEffect(() => {
     if (!apiReady || !selectedId) {
@@ -604,7 +672,12 @@ export function AdminEnrollments() {
       if (rSeq !== refreshSeqRef.current) {
         if (detailOutcome.confirmedPending && refreshDetailMetaRef.current === null) {
           const sameLoadedQuery =
-            loadedQueryRef.current === queryKeyFor(activeFilterRef.current, activeSearchRef.current);
+            loadedQueryRef.current ===
+            queryKeyFor(
+              activeFilterRef.current,
+              activeSearchRef.current,
+              activeConfirmedDateRef.current,
+            );
           void runCountsAndOrdersPass({ keepExistingRows: sameLoadedQuery });
         }
         return 'superseded';
@@ -619,7 +692,8 @@ export function AdminEnrollments() {
     [enqueueConfirmedBanner, loadDetail, runCountsAndOrdersPass],
   );
 
-  const currentQueryKey = queryKeyFor(filterKey, appliedSearch);
+  const currentQueryKey = queryKeyFor(filterKey, appliedSearch, appliedConfirmedDate);
+  const configStrips = buildOrderConfigStrips(configStatus);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore || listLoading || countsLoadingRef.current) return;
@@ -634,8 +708,11 @@ export function AdminEnrollments() {
       writePageBanner(null);
     }
     try {
+      const confirmedRange: ConfirmedDateRange | null = appliedConfirmedDate
+        ? { from: appliedConfirmedDate, to: appliedConfirmedDate }
+        : null;
       const res = await listEnrollmentOrders(
-        adminOrdersQuery(filterKey, appliedSearch, nextCursor),
+        adminOrdersQuery(filterKey, appliedSearch, nextCursor, undefined, confirmedRange),
         ac.signal,
       );
       if (
@@ -646,6 +723,7 @@ export function AdminEnrollments() {
       ) {
         return;
       }
+      setConfigStatus(normalizeOrderConfigStatus(res.config_status));
       displayedPagesRef.current += 1;
       loadedPageCountRef.current = Math.max(loadedPageCountRef.current, displayedPagesRef.current);
       setOrders((prev) => {
@@ -693,6 +771,90 @@ export function AdminEnrollments() {
     setSearchInput('');
     setSearchError(null);
     setAppliedSearch('');
+  }
+
+  function handleSelectFilterTab(nextKey: string) {
+    if (appliedConfirmedDate !== null && nextKey !== 'confirmed') {
+      setAppliedConfirmedDate(null);
+    }
+    setFilterKey(nextKey);
+  }
+
+  function handleApplyConfirmedDate() {
+    const check = validateConfirmedDateRange(reconcileDate, reconcileDate);
+    if (!check.ok) {
+      setReconcileError(check.error);
+      return;
+    }
+    setReconcileError(null);
+    if (filterKey === 'confirmed' && appliedConfirmedDate === check.from) {
+      void refreshWorkspace(selectedIdRef.current);
+      return;
+    }
+    setFilterKey('confirmed');
+    setAppliedConfirmedDate(check.from);
+  }
+
+  function handleClearConfirmedDate() {
+    setReconcileError(null);
+    setAppliedConfirmedDate(null);
+  }
+
+  async function handleDownloadCsv() {
+    if (!apiReady || csvExporting) return;
+    const check = validateConfirmedDateRange(reconcileDate, reconcileDate);
+    if (!check.ok) {
+      setReconcileError(check.error);
+      return;
+    }
+    setReconcileError(null);
+    csvAbortRef.current?.abort();
+    const ac = new AbortController();
+    csvAbortRef.current = ac;
+    setCsvExporting(true);
+    try {
+      const collected: AdminOrderView[] = [];
+      const seenIds = new Set<string>();
+      const seenCursors = new Set<string>();
+      let cursor: string | null = null;
+      const range: ConfirmedDateRange = { from: check.from, to: check.to };
+      while (true) {
+        const res = await listEnrollmentOrders(
+          adminOrdersQuery('confirmed', '', cursor, 100, range),
+          ac.signal,
+        );
+        if (!mountedRef.current || ac.signal.aborted) return;
+        for (const item of res.items) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            collected.push(item);
+          }
+        }
+        const next = res.next_cursor ?? null;
+        if (!next || seenCursors.has(next)) break;
+        seenCursors.add(next);
+        cursor = next;
+      }
+      const csvText = buildConfirmedOrdersCsv(collected);
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+      const href = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = href;
+      anchor.download = `doi-soat-don-${check.from}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(href);
+    } catch (caught) {
+      if (!mountedRef.current || ac.signal.aborted) return;
+      const { text } = adminOrderErrorText(caught, 'tải CSV đối soát');
+      writePageBanner({ kind: 'error', text });
+    } finally {
+      if (csvAbortRef.current === ac) {
+        csvAbortRef.current = null;
+      }
+      if (mountedRef.current) setCsvExporting(false);
+    }
   }
 
   function openActionDialog(kind: Exclude<ActionDialogKind, null>) {
@@ -1019,9 +1181,21 @@ export function AdminEnrollments() {
         {dialogVerifying ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
       </button>
     ) : null;
+  const sweepAlerts = adminOrderSweepAlerts(counts);
+  const todaySummary = formatTodayReconcileSummary(counts);
+  const sevenDayCard = buildSevenDayCardView(counts);
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
+  // ADMIN-SALES-MOBILE-390-1 (D-301): at < 640 px the three actions become a bar
+  // fixed to the bottom, so the detail panel reserves room for it.
+  const detailActionable = Boolean(
+    selectedId
+    && detail
+    && !detailLoading
+    && !detailError
+    && (canConfirmOrder(detail) || canRequestInfoOrder(detail) || canCancelOrder(detail)),
+  );
 
   return (
     <div className="eo-shell">
@@ -1042,6 +1216,17 @@ export function AdminEnrollments() {
         </button>
       </header>
 
+      {configStrips.map((strip) => (
+        <section
+          key={strip.id}
+          className="eo-warning"
+          aria-label={strip.title}
+          data-config-strip={strip.id}
+        >
+          <strong>{strip.title}</strong> — {strip.detail}
+        </section>
+      ))}
+
       <StatusBanner
         banner={pageBanner}
         action={
@@ -1057,7 +1242,148 @@ export function AdminEnrollments() {
         }
       />
 
+      {sweepAlerts.length > 0 && (
+        <div className="eo-alerts" aria-label="Cảnh báo vận hành đơn đăng ký">
+          {sweepAlerts.map((alertItem) => (
+            <div key={alertItem.key} className="eo-warning" role="status">
+              {alertItem.text}
+            </div>
+          ))}
+        </div>
+      )}
+
       <OpenAlertsLine counts={counts} />
+
+      <section className="eo-panel eo-reconcile" aria-label="Hôm nay">
+        <div className="eo-reconcile__summary">
+          <h2 className="eo-reconcile__title">Hôm nay</h2>
+          {todaySummary?.kind === 'error' ? (
+            <p className="eo-warning" role="status">
+              {todaySummary.text}
+            </p>
+          ) : todaySummary?.kind === 'ready' ? (
+            <>
+              <p className="eo-reconcile__line">{todaySummary.confirmedLine}</p>
+              <p className="eo-muted">{todaySummary.openLine}</p>
+            </>
+          ) : (
+            <p className="eo-muted">Tổng hợp đơn xác nhận theo ngày giờ VN (chưa trừ hoàn tiền).</p>
+          )}
+        </div>
+        <div className="eo-reconcile__controls">
+          <div className="eo-reconcile__date">
+            <Field label="Ngày xác nhận (giờ VN)" hint={reconcileError ?? undefined}>
+              <input
+                id="eo-reconcile-date"
+                type="date"
+                value={reconcileDate}
+                onChange={(event) => {
+                  setReconcileDate(event.target.value);
+                  if (reconcileError) setReconcileError(null);
+                }}
+              />
+            </Field>
+          </div>
+          <button
+            type="button"
+            className="adm-btn-secondary eo-compact-action"
+            onClick={handleApplyConfirmedDate}
+            disabled={!apiReady || listLoading}
+          >
+            Lọc ngày này
+          </button>
+          {appliedConfirmedDate && (
+            <button
+              type="button"
+              className="adm-btn-secondary eo-compact-action"
+              onClick={handleClearConfirmedDate}
+              disabled={!apiReady || listLoading}
+            >
+              Bỏ lọc ngày ({appliedConfirmedDate})
+            </button>
+          )}
+          <button
+            type="button"
+            className="adm-btn-secondary eo-compact-action"
+            onClick={() => void handleDownloadCsv()}
+            disabled={!apiReady || csvExporting}
+          >
+            {csvExporting ? 'Đang tạo CSV…' : 'Tải CSV'}
+          </button>
+        </div>
+      </section>
+
+      {sevenDayCard && (
+        <section className="eo-panel eo-seven-day" aria-label={sevenDayCard.title}>
+          <div className="eo-seven-day__header">
+            <h2 className="eo-reconcile__title">{sevenDayCard.title}</h2>
+            <span className="eo-muted">{sevenDayCard.windowLabel}</span>
+          </div>
+          <div className="eo-seven-day__grid">
+            <div className="eo-seven-day__block" role="group" aria-label="Đơn theo khoá">
+              <h3 className="eo-seven-day__heading">Đơn theo khoá</h3>
+              {sevenDayCard.byCourse.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.byCourse.text}</p>
+              ) : sevenDayCard.byCourse.rows.length === 0 ? (
+                <p className="eo-muted">Chưa có đơn nào trong cửa sổ.</p>
+              ) : (
+                <ul className="eo-seven-day__list">
+                  {sevenDayCard.byCourse.rows.map((row) => (
+                    <li key={row.product_id || row.product_title}>
+                      <span>{row.product_title}</span>
+                      <strong>{row.count}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="eo-seven-day__block" role="group" aria-label="Phễu đơn tạo trong cửa sổ">
+              <h3 className="eo-seven-day__heading">Phễu đơn tạo trong cửa sổ</h3>
+              {sevenDayCard.funnel.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.funnel.text}</p>
+              ) : (
+                <>
+                  <p className="eo-reconcile__line">{sevenDayCard.funnel.primaryLine}</p>
+                  <p className="eo-muted">{sevenDayCard.funnel.otherLine}</p>
+                  <p className="eo-muted">{sevenDayCard.funnel.moneyLine}</p>
+                  {sevenDayCard.funnel.priorLine && (
+                    <p className="eo-muted">{sevenDayCard.funnel.priorLine}</p>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="eo-seven-day__block" role="group" aria-label="Thời gian chờ xác nhận">
+              <h3 className="eo-seven-day__heading">Thời gian chờ xác nhận</h3>
+              {sevenDayCard.waitTime.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.waitTime.text}</p>
+              ) : (
+                <>
+                  <p className="eo-reconcile__line">{sevenDayCard.waitTime.statsLine}</p>
+                  <p className="eo-muted">{sevenDayCard.waitTime.countLine}</p>
+                  <p className="eo-muted">{sevenDayCard.waitTime.definition}</p>
+                </>
+              )}
+            </div>
+
+            <div className="eo-seven-day__block" role="group" aria-label="Người mua đã bắt đầu học">
+              <h3 className="eo-seven-day__heading">Người mua đã bắt đầu học</h3>
+              {sevenDayCard.learningStart.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.learningStart.text}</p>
+              ) : (
+                <>
+                  <p className="eo-reconcile__line">{sevenDayCard.learningStart.primaryLine}</p>
+                  {sevenDayCard.learningStart.noteLine && (
+                    <p className="eo-muted">{sevenDayCard.learningStart.noteLine}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+          <p className="eo-muted eo-seven-day__channels">{sevenDayCard.channelsNote}</p>
+        </section>
+      )}
 
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
@@ -1069,7 +1395,7 @@ export function AdminEnrollments() {
               type="button"
               aria-pressed={isActive}
               className={`eo-tab${isActive ? ' is-active' : ''}`}
-              onClick={() => setFilterKey(tab.key)}
+              onClick={() => handleSelectFilterTab(tab.key)}
             >
               <span>{tab.label}</span>
               {typeof countValue === 'number' && <span className="eo-tab__count">{countValue}</span>}
@@ -1191,7 +1517,10 @@ export function AdminEnrollments() {
           )}
         </section>
 
-        <section className="eo-panel" aria-label="Chi tiết đơn đăng ký">
+        <section
+          className={`eo-panel${detailActionable ? ' eo-panel--has-bar' : ''}`}
+          aria-label="Chi tiết đơn đăng ký"
+        >
           <h2 ref={detailHeadingRef} tabIndex={-1}>
             Chi tiết đơn
           </h2>
@@ -1253,6 +1582,13 @@ export function AdminEnrollments() {
                     <dd>{formatAdminVnd(detail.overpaid_vnd)}</dd>
                   </div>
                 )}
+                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
+                  <div className="eo-facts__wide">
+                    <dt>Ghi chú của học viên</dt>
+                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
+                    <dd className="eo-learner-note">{detail.learner_note}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>Quyền học / AI</dt>
                   <dd>
@@ -1290,13 +1626,6 @@ export function AdminEnrollments() {
                     <dd>{formatAdminDateTime(detail.cancelled_at)}</dd>
                   </div>
                 )}
-                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
-                  <div>
-                    <dt>Ghi chú của học viên</dt>
-                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
-                    <dd className="eo-learner-note">{detail.learner_note}</dd>
-                  </div>
-                ) : null}
                 <div>
                   <dt>Phản hồi quản trị</dt>
                   <dd>
@@ -1320,7 +1649,7 @@ export function AdminEnrollments() {
                 )}
               </dl>
 
-              <div className="eo-actions">
+              <div className={`eo-actions${detailActionable ? ' eo-actions--bar' : ''}`}>
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
@@ -1350,6 +1679,47 @@ export function AdminEnrollments() {
                 )}
                 {!canConfirmOrder(detail) && !canRequestInfoOrder(detail) && !canCancelOrder(detail) && (
                   <p className="eo-muted">Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.</p>
+                )}
+              </div>
+
+              <div>
+                <h3>Thư đã gửi</h3>
+                {detail.emails_lookup_failed ? (
+                  <p className="eo-warning" role="alert">
+                    ⚠ không đọc được thư
+                  </p>
+                ) : !Array.isArray(detail.emails) || detail.emails.length === 0 ? (
+                  <p className="eo-muted">Chưa có thư nào được tạo cho đơn này.</p>
+                ) : (
+                  <ul className="eo-events eo-emails">
+                    {detail.emails.map((em, idx) => {
+                      const statusView = orderEmailStatusView(em);
+                      const timeText = em.sent_at
+                        ? `Đã gửi lúc ${formatAdminDateTime(em.sent_at)}`
+                        : em.created_at
+                          ? `Tạo lúc ${formatAdminDateTime(em.created_at)}`
+                          : null;
+                      const attemptsText =
+                        em.status !== 'sent' && typeof em.attempts === 'number' && em.attempts > 0
+                          ? `Thử ${em.attempts} lần`
+                          : null;
+                      const subLine = [timeText, attemptsText].filter(Boolean).join(' · ');
+                      return (
+                        <li key={`${em.template}-${em.created_at || 'na'}-${idx}`}>
+                          <div className="eo-events__meta">
+                            <strong>{orderEmailTemplateLabel(em.template)}</strong>
+                            <span
+                              className={emailToneBadgeClass(statusView.tone)}
+                              data-tone={statusView.tone}
+                            >
+                              {statusView.label}
+                            </span>
+                          </div>
+                          {subLine ? <div className="eo-sub">{subLine}</div> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </div>
 

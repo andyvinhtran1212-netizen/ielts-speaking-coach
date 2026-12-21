@@ -6,23 +6,37 @@ import {
   RECEIVED_TOTAL_HINT,
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
+  adminOrderSweepAlerts,
   adminOrdersQuery,
   belowTuitionWarning,
+  buildConfirmedOrdersCsv,
+  buildOrderConfigStrips,
+  buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
+  currentVietnamDateIso,
   formatAdminVnd,
+  formatTodayReconcileSummary,
+  formatVietnamDateTime,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  isValidIsoDate,
+  normalizeOrderConfigStatus,
   openAlertLines,
+  orderEmailErrorReasonLabel,
+  orderEmailStatusView,
+  orderEmailTemplateLabel,
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
   receivedAgainstTuition,
+  sanitizeCsvTextCell,
   searchExceedsMaxCodePoints,
   trimOrderSearch,
   validateCancelDraft,
   validateConfirmDraft,
+  validateConfirmedDateRange,
   validateRequestInfoDraft,
 } from '../lib/admin-enrollments-model.mjs';
 
@@ -304,6 +318,224 @@ test('canonical backend event labels, currency formatting, and 24h AAL2 step-up 
   );
 });
 
+test('ORDER-EMAILS-VISIBLE-1: Vietnamese email labels, skipped reason split, and sweep/stuck alerts', () => {
+  assert.equal(orderEmailTemplateLabel('order_created'), 'Xác nhận đặt đơn');
+  assert.equal(orderEmailTemplateLabel('order_pay_reminder'), 'Nhắc chuyển khoản');
+  assert.equal(orderEmailTemplateLabel('order_needs_info'), 'Cần bổ sung');
+  assert.equal(orderEmailTemplateLabel('order_confirmed'), 'Đã xác nhận');
+  assert.equal(orderEmailTemplateLabel('unknown_template'), 'Thư đơn đăng ký');
+
+  assert.deepEqual(orderEmailStatusView({ status: 'sent', last_error_code: null }), {
+    label: 'Đã gửi',
+    tone: 'ok',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'pending', last_error_code: null }), {
+    label: 'Đang chờ',
+    tone: 'neutral',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'failed', last_error_code: 'attempts_exhausted' }), {
+    label: 'Lỗi',
+    tone: 'danger',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'skipped', last_error_code: 'no_longer_applies' }), {
+    label: 'Không cần gửi (đơn đã xử lý)',
+    tone: 'neutral',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'skipped', last_error_code: 'sender_unconfigured' }), {
+    label: 'Bỏ qua: chưa gửi được (chưa cấu hình địa chỉ gửi)',
+    tone: 'warning',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'skipped', last_error_code: 'other' }), {
+    label: 'Bỏ qua: chưa gửi được (lỗi cấu hình hoặc dịch vụ gửi)',
+    tone: 'warning',
+  });
+  assert.equal(orderEmailErrorReasonLabel('no_recipient'), 'thiếu email người nhận');
+
+  assert.deepEqual(adminOrderSweepAlerts({ orders_overdue: 0, emails_stuck: 0 }), []);
+  const both = adminOrderSweepAlerts({ orders_overdue: 4, emails_stuck: 2 });
+  assert.deepEqual(
+    both.map((a) => a.text),
+    [
+      'Lịch quét đơn có thể đang dừng: 4 đơn quá hạn chưa huỷ · 2 thư đơn chưa gửi',
+      '2 thư đơn chưa tới học viên',
+    ],
+  );
+  for (const a of both) {
+    assert.doesNotMatch(a.text, /LEARNER_EMAIL|RESEND|enrollment_sweep|orders_overdue|emails_stuck/i);
+  }
+
+  const failedLookups = adminOrderSweepAlerts({
+    orders_overdue: null,
+    orders_overdue_lookup_failed: true,
+    emails_stuck: null,
+    emails_stuck_lookup_failed: true,
+  });
+  assert.equal(failedLookups.length, 2);
+  for (const a of failedLookups) {
+    assert.match(a.text, /⚠/);
+    assert.doesNotMatch(a.text, /\b0\b/);
+  }
+});
+
+test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, and formula-safe CSV', () => {
+  // 17:30 UTC is 00:30 next day in Asia/Ho_Chi_Minh (+07:00).
+  assert.equal(currentVietnamDateIso(new Date('2026-12-18T17:30:00Z')), '2026-12-19');
+  assert.equal(formatVietnamDateTime('2026-12-15T04:05:09Z'), '15/12/2026 11:05:09');
+  assert.equal(isValidIsoDate('2026-12-18'), true);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+
+  assert.equal(validateConfirmedDateRange('2026-12-20', '2026-12-18').ok, false);
+  assert.equal(validateConfirmedDateRange('2026-01-01', '2026-05-01').ok, false);
+  assert.deepEqual(validateConfirmedDateRange('2026-12-18', '2026-12-18'), {
+    ok: true,
+    from: '2026-12-18',
+    to: '2026-12-18',
+  });
+
+  const dateQuery = adminOrdersQuery('late', 'minh@example.com', 'cur-9', 100, {
+    from: '2026-12-18',
+    to: '2026-12-18',
+  });
+  assert.equal(dateQuery.get('confirmed_from'), '2026-12-18');
+  assert.equal(dateQuery.get('confirmed_to'), '2026-12-18');
+  assert.equal(dateQuery.get('late'), null);
+  assert.equal(dateQuery.get('status'), null);
+  assert.equal(dateQuery.get('q'), 'minh@example.com');
+  assert.equal(dateQuery.get('cursor'), 'cur-9');
+
+  const readyToday = formatTodayReconcileSummary({
+    today: {
+      confirmed: 3,
+      tuition_vnd_sum: 7500000,
+      received_vnd_sum: 5000000,
+      received_missing: 1,
+      open: 4,
+    },
+    today_lookup_failed: false,
+  });
+  assert.equal(readyToday?.kind, 'ready');
+  assert.match(readyToday?.confirmedLine ?? '', /3 đơn đã xác nhận/);
+  assert.match(readyToday?.confirmedLine ?? '', /\(1 đơn chưa ghi số tiền nhận\)/);
+  assert.match(readyToday?.confirmedLine ?? '', /chưa trừ hoàn tiền/);
+  assert.equal(readyToday?.openLine, '4 đơn đang chờ');
+
+  const failedToday = formatTodayReconcileSummary({ today: null, today_lookup_failed: true });
+  assert.equal(failedToday?.kind, 'error');
+  assert.doesNotMatch(failedToday?.text ?? '', /\b0\b/);
+
+  assert.equal(sanitizeCsvTextCell('=1+1'), "'=1+1");
+  assert.equal(sanitizeCsvTextCell('+8490123'), "'+8490123");
+  assert.equal(sanitizeCsvTextCell('-cmd'), "'-cmd");
+  assert.equal(sanitizeCsvTextCell('@SUM(A1)'), "'@SUM(A1)");
+  assert.equal(sanitizeCsvTextCell('=A1, "x"'), `"'=A1, ""x"""`);
+
+  const csv = buildConfirmedOrdersCsv([
+    {
+      id: '2',
+      order_code: 'AVER-LATE22',
+      status: 'confirmed',
+      product: { slug: 's', title: '+Khoá nâng cao, B2', short_title: null },
+      tuition_vnd: 3200000,
+      received_vnd: null,
+      confirmed_at: '2026-12-18T09:00:00Z',
+      learner_note: 'secret-learner-note',
+      user: { id: 'u2', email: 'pii2@example.com', display_name: 'Nguyễn Văn B' },
+    },
+    {
+      id: '1',
+      order_code: '=AVER-EARLY1',
+      status: 'confirmed',
+      product: { slug: 'w', title: '@Writing 6.5', short_title: null },
+      tuition_vnd: 2500000,
+      received_vnd: 2500000,
+      confirmed_at: '2026-12-18T02:30:00Z',
+      learner_note: 'other-note',
+      user: { id: 'u1', email: 'pii1@example.com', display_name: 'Trần Thị A' },
+    },
+  ]);
+
+  assert.equal(csv.startsWith('\uFEFF'), true);
+  assert.equal(csv.includes('pii1@example.com'), false);
+  assert.equal(csv.includes('pii2@example.com'), false);
+  assert.equal(csv.includes('Trần Thị A'), false);
+  assert.equal(csv.includes('Nguyễn Văn B'), false);
+  assert.equal(csv.includes('secret-learner-note'), false);
+
+  const lines = csv.slice(1).trim().split('\r\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /chưa trừ hoàn tiền/);
+  // Sorted ascending by confirmed_at (02:30Z -> 09:30 VN first, then 09:00Z -> 16:00 VN):
+  assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận");
+  assert.equal(lines[2], 'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận');
+});
+
+test('normalizeOrderConfigStatus whitelists names and codes; buildOrderConfigStrips covers every state', () => {
+  assert.equal(normalizeOrderConfigStatus(null), null);
+  assert.equal(normalizeOrderConfigStatus(undefined), null);
+  assert.equal(normalizeOrderConfigStatus('x'), null);
+  assert.equal(normalizeOrderConfigStatus([]), null);
+
+  const cleaned = normalizeOrderConfigStatus({
+    orders_enabled: 'yes',
+    orders_missing: ['ENROLL_BANK_NAME', 'SECRET_VALUE_123', 42],
+    email_missing: ['RESEND_API_KEY', 're_live_key', 'ENROLL_BANK_BIN'],
+    site_url_problem: 'http://leak.example',
+  });
+  assert.deepEqual(cleaned, {
+    ordersEnabled: null,
+    ordersMissing: ['ENROLL_BANK_NAME'],
+    emailMissing: ['RESEND_API_KEY'],
+    siteUrlProblem: null,
+  });
+  assert.equal(normalizeOrderConfigStatus({ site_url_problem: 'invalid' }).siteUrlProblem, 'invalid');
+
+  const status = (raw) =>
+    normalizeOrderConfigStatus({
+      orders_enabled: true,
+      orders_missing: [],
+      email_missing: [],
+      site_url_problem: null,
+      ...raw,
+    });
+
+  assert.deepEqual(buildOrderConfigStrips(null), []);
+  assert.deepEqual(buildOrderConfigStrips(status({})), []);
+
+  const paused = buildOrderConfigStrips(status({ orders_enabled: false }));
+  assert.equal(paused.length, 1);
+  assert.equal(paused[0].id, 'orders');
+  assert.equal(paused[0].title, 'Nhận đơn đang tắt');
+  assert.match(paused[0].detail, /cờ enrollment_orders tắt/);
+
+  const pausedMissing = buildOrderConfigStrips(status({ orders_enabled: false, orders_missing: ['ENROLL_BANK_NAME'] }));
+  assert.match(pausedMissing[0].detail, /thiếu cấu hình: ENROLL_BANK_NAME/);
+
+  const missing = buildOrderConfigStrips(status({ orders_missing: ['ENROLL_BANK_ACCOUNT_NO', 'ENROLL_BANK_NAME'] }));
+  assert.equal(missing[0].title, 'Đơn đăng ký đang tạm dừng');
+  assert.match(missing[0].detail, /ENROLL_BANK_ACCOUNT_NO, ENROLL_BANK_NAME/);
+
+  const outage = buildOrderConfigStrips(status({ orders_enabled: null }));
+  assert.equal(outage[0].title, 'Chưa đọc được cờ nhận đơn');
+
+  const mail = buildOrderConfigStrips(status({ email_missing: ['RESEND_API_KEY', 'LEARNER_EMAIL_FROM'] }));
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].id, 'email');
+  assert.equal(mail[0].title, 'Email học viên chưa gửi được');
+  assert.match(mail[0].detail, /RESEND_API_KEY, LEARNER_EMAIL_FROM/);
+
+  const urlMissing = buildOrderConfigStrips(status({ site_url_problem: 'missing' }));
+  assert.equal(urlMissing[0].title, 'Cấu hình email học viên');
+  assert.match(urlMissing[0].detail, /bị bỏ link/);
+
+  const urlInvalid = buildOrderConfigStrips(status({ site_url_problem: 'invalid' }));
+  assert.match(urlInvalid[0].detail, /không phải https/);
+
+  const both = buildOrderConfigStrips(
+    status({ orders_enabled: false, email_missing: ['RESEND_API_KEY'], site_url_problem: 'missing' }),
+  );
+  assert.deepEqual(both.map((s) => s.id), ['orders', 'email']);
+});
+
 // ORDER-RECEIVED-TOTAL-LABEL-1 (D-296)
 test('the confirm box requires the total received; below or above the tuition also needs a note', () => {
   const order = { status: 'transfer_reported', tuition_vnd: 2500000 };
@@ -376,4 +608,72 @@ test('openAlertLines: waiting, unsent, failure and hidden cases (OPEN-ALERT-WAIT
   // Malformed or zero groups are dropped, never shown as "0 người".
   assert.deepEqual(openAlertLines({ open_alerts_waiting: [{ product_title: 'A', waiting: 0 }, { waiting: 3 }, null] }),
     { waiting: null, unsent: null, failed: false });
+});
+
+test('ADMIN-ORDERS-7DAY-CARD-1: buildSevenDayCardView formats 4 blocks and isolates per-block errors', () => {
+  assert.equal(buildSevenDayCardView({}), null);
+  assert.equal(buildSevenDayCardView({ window_summary: null }), null);
+
+  const view = buildSevenDayCardView({
+    window_summary: {
+      days: 7,
+      start_day: '2026-12-15',
+      end_day: '2026-12-21',
+      by_course: [{ product_title: 'Course A', count: 2 }],
+      by_course_error: false,
+      funnel: {
+        created: 5,
+        reported: 3,
+        late_reported: 1,
+        confirmed: 2,
+        confirmed_after_expire: 1,
+        expired: 1,
+        cancelled: 1,
+        tuition_vnd_sum: 5000000,
+        received_vnd_sum: 2000000,
+        received_missing: 1,
+        confirmed_from_prior: 2,
+        confirmed_from_prior_error: false,
+      },
+      funnel_error: false,
+      wait_time: {
+        count: 3,
+        open_count: 1,
+        median_hours: 20,
+        max_hours: 26,
+        over_12h: 2,
+      },
+      wait_time_error: false,
+      learning_start: null,
+      learning_start_error: true,
+      channels: null,
+      channels_note: 'thẻ này chưa tính nguồn khách.',
+    },
+  });
+  assert.equal(view.title, '7 ngày qua');
+  assert.equal(view.windowLabel, '15/12–21/12 (giờ VN, 7 ngày)');
+  assert.deepEqual(view.byCourse, { kind: 'ready', rows: [{ product_title: 'Course A', count: 2 }] });
+  assert.equal(view.funnel.kind, 'ready');
+  assert.match(view.funnel.primaryLine, /5 tạo → 3 đã báo chuyển \(gồm 1 báo muộn\) → 2 đã xác nhận \(gồm 1 xác nhận đơn hết hạn\)/);
+  assert.equal(view.funnel.priorLine, 'Xác nhận trong 7 ngày (đơn tạo trước): 2');
+  assert.equal(view.waitTime.kind, 'ready');
+  assert.match(view.waitTime.statsLine, /Trung vị: 20 giờ/);
+  assert.equal(
+    view.waitTime.definition,
+    'Tính theo giờ lịch, từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận, hoặc đến hiện tại nếu đơn còn mở.',
+  );
+  assert.doesNotMatch(view.waitTime.definition, /report_transfer|event/);
+  assert.equal(view.learningStart.kind, 'error');
+  assert.equal(view.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
+  assert.doesNotMatch(view.channelsNote, /H10|mục 280|chưa có dữ liệu|Kênh: Kênh/);
+});
+
+test('ADMIN-ORDERS-7DAY-COPY-1: channel note fallback is plain and never doubles the prefix', () => {
+  const base = { days: 7, start_day: '2026-12-15', end_day: '2026-12-21', channels: null };
+  for (const channels_note of [undefined, null, '', '   ']) {
+    const view = buildSevenDayCardView({ window_summary: { ...base, channels_note } });
+    assert.equal(view.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
+  }
+  const fromBackend = buildSevenDayCardView({ window_summary: { ...base, channels_note: 'thẻ này chưa tính nguồn khách.' } });
+  assert.equal(fromBackend.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
 });

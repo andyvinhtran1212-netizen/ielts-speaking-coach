@@ -681,7 +681,8 @@ export function QuizPlayer() {
   const visibleReviews = wrongOnly ? reviewRows.filter((row) => row.wrongCount > 0) : reviewRows;
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
   const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
-  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, scopeRef.current?.accountId || user?.id || '');
+  const liveVocabOwnerKey = status === 'signed-in' && user?.id ? user.id : null;
+  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, liveVocabOwnerKey);
   const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
 
   if (!requestKey || !fresh || status === 'initial-loading' || drill === null) return <QuizPlayerLoading />;
@@ -698,6 +699,7 @@ export function QuizPlayer() {
       <QuizRoom
         phase={phase}
         ownerKey={scopeRef.current?.accountId || user?.id || ''}
+        vocabOwnerKey={liveVocabOwnerKey}
         sessionKey={sessionIdRef.current || `quiz:${querySource}`}
         message={message}
         retryable={retryable}
@@ -771,6 +773,7 @@ export function QuizPlayer() {
               {progress.remaining === 0 && (!bank?.managed || bank.managed.isCurrent) ? <button type="button" className="av-button av-button-secondary" disabled={startBusy || resetBusy || bank?.managed && !bank.grammar.new_starts_enabled} onClick={() => void resetProgress()}>{resetBusy ? 'Đang xác nhận…' : '♻️ Làm lại từ đầu'}</button> : null}
               {bank?.managed && !bank.managed.isCurrent ? <a className="av-button av-button-secondary" href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</a> : null}
               {progress.remaining > 0 && bank?.managed?.isCurrent ? <button type="button" className="av-button av-button-secondary" onClick={() => setReopen((value) => value + 1)}>Mở lại bài</button> : null}
+              {area.lessonBackHref ? <a className="av-button av-button-secondary" href={area.lessonBackHref}>{area.lessonBackLabel}</a> : null}
             </div>
             {message ? <p className="qz-inline-error" role="alert">{message}</p> : null}
           </section>

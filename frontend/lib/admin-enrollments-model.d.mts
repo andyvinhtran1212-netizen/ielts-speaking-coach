@@ -57,9 +57,50 @@ export type AdminOrderView = {
   user: AdminOrderUser;
 };
 
+export type AdminOrderEmail = {
+  template: string;
+  status: string;
+  attempts?: number | null;
+  last_error_code?: string | null;
+  created_at?: string | null;
+  sent_at?: string | null;
+  next_attempt_at?: string | null;
+};
+
+export type OrderEmailStatusTone = 'ok' | 'neutral' | 'warning' | 'danger';
+
+export type OrderEmailStatusView = {
+  label: string;
+  tone: OrderEmailStatusTone;
+};
+
+export type AdminOrderSweepAlert = {
+  key: string;
+  text: string;
+};
+
+export type AdminOrdersTodaySummary = {
+  confirmed: number;
+  tuition_vnd_sum: number;
+  received_vnd_sum: number;
+  received_missing: number;
+  open: number;
+};
+
+export type TodayReconcileSummaryView =
+  | { kind: 'error'; text: string }
+  | { kind: 'ready'; confirmedLine: string; openLine: string };
+
+export type ConfirmedDateRange = {
+  from: string;
+  to: string;
+};
+
 export type AdminOrderDetail = AdminOrderView & {
   events: AdminOrderEvent[];
   other_open_order_code: string | null;
+  emails?: AdminOrderEmail[] | null;
+  emails_lookup_failed?: boolean;
 };
 
 export type AdminOrderCountKey =
@@ -80,17 +121,85 @@ export type AdminOpenAlertUnsent = {
   failed: number;
 };
 
+export type AdminWindowCourseCount = {
+  product_id?: string | null;
+  product_title: string;
+  count: number;
+};
+
+export type AdminWindowFunnel = {
+  created: number;
+  reported: number;
+  late_reported: number;
+  confirmed: number;
+  confirmed_after_expire: number;
+  expired: number;
+  cancelled: number;
+  tuition_vnd_sum: number;
+  received_vnd_sum: number;
+  received_missing: number;
+  confirmed_from_prior?: number | null;
+  confirmed_from_prior_error?: boolean;
+};
+
+export type AdminWindowWaitTime = {
+  count: number;
+  open_count: number;
+  median_hours: number | null;
+  max_hours: number | null;
+  over_12h: number;
+};
+
+export type AdminWindowLearningStart = {
+  buyers: number;
+  started: number;
+  without_lessons: number;
+};
+
+export type AdminOrdersWindowSummary = {
+  days: number;
+  start_day: string;
+  end_day: string;
+  by_course?: AdminWindowCourseCount[] | null;
+  by_course_error?: boolean;
+  funnel?: AdminWindowFunnel | null;
+  funnel_error?: boolean;
+  wait_time?: AdminWindowWaitTime | null;
+  wait_time_error?: boolean;
+  learning_start?: AdminWindowLearningStart | null;
+  learning_start_error?: boolean;
+  channels?: null;
+  channels_note?: string;
+};
+
+export type SevenDayCardView = {
+  title: string;
+  windowLabel: string;
+  byCourse: { kind: 'error'; text: string } | { kind: 'ready'; rows: AdminWindowCourseCount[] };
+  funnel:
+    | { kind: 'error'; text: string }
+    | { kind: 'ready'; primaryLine: string; otherLine: string; moneyLine: string; priorLine: string | null };
+  waitTime:
+    | { kind: 'error'; text: string }
+    | { kind: 'ready'; statsLine: string; countLine: string; definition: string };
+  learningStart:
+    | { kind: 'error'; text: string }
+    | { kind: 'ready'; primaryLine: string; noteLine: string | null };
+  channelsNote: string;
+};
+
 /** GET /admin/enrollment-orders/counts. The number fields drive the tab badges. */
 export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
   emails_stuck?: number | null;
   emails_stuck_lookup_failed?: boolean;
   orders_overdue?: number | null;
   orders_overdue_lookup_failed?: boolean;
-  today?: Record<string, number> | null;
+  today?: AdminOrdersTodaySummary | null;
   today_lookup_failed?: boolean;
   open_alerts_waiting?: AdminOpenAlertWaiting[] | null;
   open_alerts_unsent_after_open?: AdminOpenAlertUnsent[] | null;
   open_alerts_lookup_failed?: boolean;
+  window_summary?: AdminOrdersWindowSummary | null;
 };
 
 export type OpenAlertLines = { waiting: string | null; unsent: string | null; failed: boolean };
@@ -98,6 +207,7 @@ export type OpenAlertLines = { waiting: string | null; unsent: string | null; fa
 export const ORDER_STATUS_LABELS: Readonly<Record<string, string>>;
 export const ORDER_INFO_KIND_LABELS: Readonly<Record<string, string>>;
 export const ORDER_EVENT_ACTION_LABELS: Readonly<Record<string, string>>;
+export const ORDER_EMAIL_TEMPLATE_LABELS: Readonly<Record<string, string>>;
 export const ORDER_FILTER_TABS: readonly {
   key: string;
   label: string;
@@ -109,11 +219,34 @@ export const ORDERS_PAGE_SIZE: number;
 
 export function orderStatusLabel(status: unknown): string;
 export function orderEventLabel(action: unknown, event?: Pick<AdminOrderEvent, 'from_status'> | null): string;
+export function orderEmailTemplateLabel(template: unknown): string;
+export function orderEmailErrorReasonLabel(code: unknown): string;
+export function orderEmailStatusView(email: Pick<AdminOrderEmail, 'status' | 'last_error_code'> | null | undefined): OrderEmailStatusView;
+export function adminOrderSweepAlerts(counts: AdminOrderCounts | null | undefined): AdminOrderSweepAlert[];
 export function formatAdminVnd(value: unknown): string;
 export function formatAdminDateTime(iso: unknown): string;
 export function trimOrderSearch(raw: unknown): string;
 export function searchExceedsMaxCodePoints(raw: unknown, maxLen?: number): boolean;
-export function adminOrdersQuery(filterKey: string, search: string, cursor?: string | null, limit?: number): URLSearchParams;
+export function adminOrdersQuery(
+  filterKey: string,
+  search: string,
+  cursor?: string | null,
+  limit?: number,
+  confirmedRange?: ConfirmedDateRange | null,
+): URLSearchParams;
+export function currentVietnamDateIso(now?: Date): string;
+export function formatVietnamDateTime(iso: unknown): string;
+export function isValidIsoDate(raw: unknown): boolean;
+export function validateConfirmedDateRange(
+  fromIso: unknown,
+  toIso: unknown,
+  maxDays?: number,
+): { ok: true; from: string; to: string } | { ok: false; error: string };
+export function formatTodayReconcileSummary(
+  counts: AdminOrderCounts | null | undefined,
+): TodayReconcileSummaryView | null;
+export function sanitizeCsvTextCell(raw: unknown): string;
+export function buildConfirmedOrdersCsv(orders: readonly AdminOrderView[]): string;
 export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canCancelOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
@@ -157,6 +290,22 @@ export type SubmittedOrderAction =
       message: string;
     };
 
+export type AdminOrderConfigStatus = {
+  ordersEnabled: boolean | null;
+  ordersMissing: string[];
+  emailMissing: string[];
+  siteUrlProblem: 'missing' | 'invalid' | null;
+};
+
+export type AdminOrderConfigStrip = {
+  id: 'orders' | 'email';
+  title: string;
+  detail: string;
+};
+
+export function normalizeOrderConfigStatus(raw: unknown): AdminOrderConfigStatus | null;
+export function buildOrderConfigStrips(configStatus: AdminOrderConfigStatus | null | undefined): AdminOrderConfigStrip[];
+
 export function adminOrderErrorText(caught: unknown, actionLabel?: string): { stepUp: boolean; text: string };
 export function isAmbiguousOrderError(caught: unknown): boolean;
 export function isOrderActionConfirmed(
@@ -171,3 +320,4 @@ export function isOrderActionConfirmed(
     | undefined,
 ): boolean;
 export function openAlertLines(counts: AdminOrderCounts | null | undefined): OpenAlertLines;
+export function buildSevenDayCardView(counts: AdminOrderCounts | null | undefined): SevenDayCardView | null;

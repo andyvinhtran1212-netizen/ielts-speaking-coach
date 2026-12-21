@@ -19,6 +19,7 @@ import {
   listeningReviewBackTarget,
   listeningReviewClipClock,
   listeningReviewDataMismatchMessage,
+  listeningReviewDictationSection,
   listeningReviewMatchesFilter,
   listeningReviewNearMiss,
   listeningReviewParams,
@@ -68,9 +69,13 @@ import {
 import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
+
+const NOT_FOUND_MESSAGE = 'Không tìm thấy bài làm để chữa.';
+const NO_QUESTION_MESSAGE = 'Bài làm này chưa có câu nào để chữa.';
 type Filter = 'wrong' | 'blank' | 'all' | 'correct';
 type AudioPlayerElement = HTMLElement & { seekTo?(seconds: number): void; getCurrentTime?(): number };
 
@@ -454,6 +459,8 @@ export function ListeningReviewWorkspace() {
   const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  // LIS-REVIEW-EMPTY-COPY-1: a real attempt with no question is not "not found".
+  const [emptyMessage, setEmptyMessage] = useState(NOT_FOUND_MESSAGE);
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
   const [activeSection, setActiveSection] = useState(1);
   const [activeAnchor, setActiveAnchor] = useState<number | null>(null);
@@ -533,6 +540,7 @@ export function ListeningReviewWorkspace() {
           throw new Error('Mã bài làm trong phản hồi không khớp yêu cầu.');
         }
         if (!normalized.review.length || !normalized.sections.length) {
+          setEmptyMessage(NO_QUESTION_MESSAGE);
           setPhase('empty');
           return;
         }
@@ -549,7 +557,7 @@ export function ListeningReviewWorkspace() {
         if (requestRef.current !== requestId || controller.signal.aborted) return;
         const code = statusOf(caught);
         if (code === 401) { window.location.replace('/login'); return; }
-        if (code === 404) { setPhase('empty'); return; }
+        if (code === 404) { setEmptyMessage(NOT_FOUND_MESSAGE); setPhase('empty'); return; }
         if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 403) setError('Bài làm này không thuộc tài khoản của bạn hoặc kết quả vẫn đang chờ duyệt.');
         else setError(listeningReviewDataMismatchMessage(caught, {
@@ -620,7 +628,6 @@ export function ListeningReviewWorkspace() {
     () => (data?.preview ? 0 : (data?.review || []).filter((item: any) => Boolean(listeningReviewNearMiss(item))).length),
     [data],
   );
-  const dictationHref = useMemo(() => liveHref({ href: '/listening/dictation', today: null }), []);
   const showNextActions = Boolean(
     data
     && !data.preview
@@ -631,6 +638,14 @@ export function ListeningReviewWorkspace() {
     && params.from !== 'admin'
     && params.from !== 'my-class',
   );
+  // LIS-REVIEW-DICTATION-LINK-1 (D-399): open dictation on this paper, at the
+  // section with the most near-misses, through the same admission the test
+  // lists use. Only where the learner may move on freely (not mock/class).
+  const dictationHref = useMemo(() => {
+    if (!showNextActions || !data?.formId || !liveHref({ href: '/listening/dictation/session', today: null })) return null;
+    const section = listeningReviewDictationSection(data.review, data.sections);
+    return admitCorePlayer('listening_dictation', { test_id: data.formId, ...(section ? { section: String(section) } : {}) });
+  }, [data, showNextActions]);
   const showClassNextActions = Boolean(
     phase === 'ready'
     && data
@@ -742,7 +757,7 @@ export function ListeningReviewWorkspace() {
     </header>
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
-    {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
+    {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">{emptyMessage}</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
     {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p><a href={back.href}>{back.label}</a></div></MainTag> : null}
 
     {phase === 'ready' && data ? <>

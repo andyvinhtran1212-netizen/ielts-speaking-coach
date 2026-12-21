@@ -28,6 +28,23 @@ export const ORDER_EVENT_ACTION_LABELS = Object.freeze({
   pay_reminder: 'Nhắc hạn thanh toán',
 });
 
+export const ORDER_EMAIL_TEMPLATE_LABELS = Object.freeze({
+  order_created: 'Xác nhận đặt đơn',
+  order_pay_reminder: 'Nhắc chuyển khoản',
+  order_needs_info: 'Cần bổ sung',
+  order_confirmed: 'Đã xác nhận',
+});
+
+const ORDER_EMAIL_ERROR_REASON_LABELS = Object.freeze({
+  sender_unconfigured: 'chưa cấu hình địa chỉ gửi',
+  no_recipient: 'thiếu email người nhận',
+  send_check_missing: 'thiếu kiểm tra gửi',
+  attempts_exhausted: 'quá số lần thử',
+  template_missing: 'lỗi mẫu thư',
+  template_broken: 'lỗi mẫu thư',
+  payload_invalid: 'thiếu dữ liệu thư',
+});
+
 export const ORDER_FILTER_TABS = Object.freeze([
   { key: 'all', label: 'Tất cả', status: null, late: false, countKey: null },
   { key: 'transfer_reported', label: 'Đã báo chuyển', status: 'transfer_reported', late: false, countKey: 'transfer_reported' },
@@ -54,6 +71,70 @@ export function orderEventLabel(action, event = null) {
     return 'Admin mở lại & xác nhận';
   }
   return ORDER_EVENT_ACTION_LABELS[action] || String(action || '—');
+}
+
+export function orderEmailTemplateLabel(template) {
+  if (typeof template === 'string' && Object.prototype.hasOwnProperty.call(ORDER_EMAIL_TEMPLATE_LABELS, template)) {
+    return ORDER_EMAIL_TEMPLATE_LABELS[template];
+  }
+  return 'Thư đơn đăng ký';
+}
+
+export function orderEmailErrorReasonLabel(code) {
+  if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(ORDER_EMAIL_ERROR_REASON_LABELS, code)) {
+    return ORDER_EMAIL_ERROR_REASON_LABELS[code];
+  }
+  return 'lỗi cấu hình hoặc dịch vụ gửi';
+}
+
+export function orderEmailStatusView(email) {
+  const status = email?.status;
+  if (status === 'sent') return { label: 'Đã gửi', tone: 'ok' };
+  if (status === 'pending') return { label: 'Đang chờ', tone: 'neutral' };
+  if (status === 'failed') return { label: 'Lỗi', tone: 'danger' };
+  if (status === 'skipped') {
+    if (email?.last_error_code === 'no_longer_applies') {
+      return { label: 'Không cần gửi (đơn đã xử lý)', tone: 'neutral' };
+    }
+    return {
+      label: `Bỏ qua: chưa gửi được (${orderEmailErrorReasonLabel(email?.last_error_code)})`,
+      tone: 'warning',
+    };
+  }
+  return { label: 'Không rõ trạng thái', tone: 'neutral' };
+}
+
+export function adminOrderSweepAlerts(counts) {
+  if (!counts || typeof counts !== 'object') return [];
+  const alerts = [];
+  const overdue = counts.orders_overdue;
+  const stuck = counts.emails_stuck;
+  if (typeof overdue === 'number' && overdue > 0) {
+    const stuckPart = typeof stuck === 'number' ? ` · ${stuck} thư đơn chưa gửi` : '';
+    alerts.push({
+      key: 'sweep-overdue',
+      text: `Lịch quét đơn có thể đang dừng: ${overdue} đơn quá hạn chưa huỷ${stuckPart}`,
+    });
+  }
+  if (typeof stuck === 'number' && stuck > 0) {
+    alerts.push({
+      key: 'emails-stuck',
+      text: `${stuck} thư đơn chưa tới học viên`,
+    });
+  }
+  if (counts.orders_overdue_lookup_failed === true) {
+    alerts.push({
+      key: 'overdue-lookup-failed',
+      text: '⚠ Không kiểm tra được số đơn quá hạn chưa huỷ.',
+    });
+  }
+  if (counts.emails_stuck_lookup_failed === true) {
+    alerts.push({
+      key: 'stuck-lookup-failed',
+      text: '⚠ Không kiểm tra được số thư đơn đang kẹt.',
+    });
+  }
+  return alerts;
 }
 
 export function formatAdminVnd(value) {
@@ -84,15 +165,160 @@ export function searchExceedsMaxCodePoints(raw, maxLen = 254) {
   return Array.from(trimOrderSearch(raw)).length > maxLen;
 }
 
-export function adminOrdersQuery(filterKey, search, cursor = null, limit = ORDERS_PAGE_SIZE) {
+export function adminOrdersQuery(
+  filterKey,
+  search,
+  cursor = null,
+  limit = ORDERS_PAGE_SIZE,
+  confirmedRange = null,
+) {
   const tab = ORDER_FILTER_TABS.find((t) => t.key === filterKey) || ORDER_FILTER_TABS[0];
   const params = new URLSearchParams({ limit: String(limit) });
-  if (tab.late) params.set('late', 'true');
-  else if (tab.status) params.set('status', tab.status);
+  if (confirmedRange && confirmedRange.from && confirmedRange.to) {
+    params.set('confirmed_from', String(confirmedRange.from));
+    params.set('confirmed_to', String(confirmedRange.to));
+  } else if (tab.late) {
+    params.set('late', 'true');
+  } else if (tab.status) {
+    params.set('status', tab.status);
+  }
   const q = trimOrderSearch(search);
   if (q) params.set('q', q);
   if (cursor) params.set('cursor', cursor);
   return params;
+}
+
+const VN_DATE_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const VN_DATE_TIME_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+export function currentVietnamDateIso(now = new Date()) {
+  const date = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const map = {};
+  for (const part of VN_DATE_PARTS.formatToParts(date)) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+export function formatVietnamDateTime(iso) {
+  if (!iso) return '';
+  const date = new Date(String(iso));
+  if (Number.isNaN(date.getTime())) return '';
+  const map = {};
+  for (const part of VN_DATE_TIME_PARTS.formatToParts(date)) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.day}/${map.month}/${map.year} ${hour}:${map.minute}:${map.second}`;
+}
+
+export function isValidIsoDate(raw) {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y
+    && dt.getUTCMonth() === m - 1
+    && dt.getUTCDate() === d
+  );
+}
+
+export function validateConfirmedDateRange(fromIso, toIso, maxDays = 92) {
+  const from = typeof fromIso === 'string' ? fromIso.trim() : '';
+  const to = typeof toIso === 'string' ? toIso.trim() : '';
+  if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
+    return { ok: false, error: 'Cần chọn ngày đối soát hợp lệ (YYYY-MM-DD).' };
+  }
+  if (from > to) {
+    return { ok: false, error: 'Ngày bắt đầu không được sau ngày kết thúc.' };
+  }
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  const diffDays = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+  if (diffDays > maxDays) {
+    return { ok: false, error: `Khoảng ngày đối soát tối đa ${maxDays} ngày.` };
+  }
+  return { ok: true, from, to };
+}
+
+export function formatTodayReconcileSummary(counts) {
+  if (!counts || typeof counts !== 'object') return null;
+  if (counts.today_lookup_failed === true) {
+    return { kind: 'error', text: '⚠ Không tải được số đối soát hôm nay.' };
+  }
+  const today = counts.today;
+  if (!today || typeof today !== 'object' || Array.isArray(today)) return null;
+  const confirmed = typeof today.confirmed === 'number' && Number.isFinite(today.confirmed) ? today.confirmed : 0;
+  const tuition = formatAdminVnd(typeof today.tuition_vnd_sum === 'number' ? today.tuition_vnd_sum : 0);
+  const received = formatAdminVnd(typeof today.received_vnd_sum === 'number' ? today.received_vnd_sum : 0);
+  const missing = typeof today.received_missing === 'number' && today.received_missing > 0 ? today.received_missing : 0;
+  const open = typeof today.open === 'number' && Number.isFinite(today.open) ? today.open : 0;
+  const missingPart = missing > 0 ? ` (${missing} đơn chưa ghi số tiền nhận)` : '';
+  return {
+    kind: 'ready',
+    confirmedLine: `${confirmed} đơn đã xác nhận · học phí ${tuition} · đã ghi nhận ${received}${missingPart} · chưa trừ hoàn tiền`,
+    openLine: `${open} đơn đang chờ`,
+  };
+}
+
+export function sanitizeCsvTextCell(raw) {
+  if (raw === null || raw === undefined) return '';
+  let text = String(raw);
+  if (/^[=+\-@\t\r]/.test(text) || /^\s+[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+export function buildConfirmedOrdersCsv(orders) {
+  const header =
+    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái';
+  const list = Array.isArray(orders) ? [...orders] : [];
+  list.sort((a, b) => {
+    const ta = a?.confirmed_at ? Date.parse(String(a.confirmed_at)) : Number.POSITIVE_INFINITY;
+    const tb = b?.confirmed_at ? Date.parse(String(b.confirmed_at)) : Number.POSITIVE_INFINITY;
+    const na = Number.isNaN(ta) ? Number.POSITIVE_INFINITY : ta;
+    const nb = Number.isNaN(tb) ? Number.POSITIVE_INFINITY : tb;
+    if (na !== nb) return na - nb;
+    return String(a?.order_code ?? '').localeCompare(String(b?.order_code ?? ''));
+  });
+  const lines = [header];
+  for (const order of list) {
+    const code = sanitizeCsvTextCell(order?.order_code ?? '');
+    const course = sanitizeCsvTextCell(
+      order?.product?.title || order?.product?.short_title || order?.product?.slug || '',
+    );
+    const tuition =
+      typeof order?.tuition_vnd === 'number' && Number.isFinite(order.tuition_vnd)
+        ? String(Math.trunc(order.tuition_vnd))
+        : '';
+    const received =
+      typeof order?.received_vnd === 'number' && Number.isFinite(order.received_vnd)
+        ? String(Math.trunc(order.received_vnd))
+        : '';
+    const confirmedVn = sanitizeCsvTextCell(formatVietnamDateTime(order?.confirmed_at));
+    const status = sanitizeCsvTextCell(orderStatusLabel(order?.status));
+    lines.push(`${code},${course},${tuition},${received},${confirmedVn},${status}`);
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
 export function canConfirmOrder(order) {
@@ -375,6 +601,78 @@ export function isOrderActionConfirmed(submission, previous, fresh) {
   return false;
 }
 
+const ALLOWED_ORDER_CONFIG_NAMES = new Set([
+  'ENROLLMENT_PAY_HOURS',
+  'ENROLL_BANK_BIN',
+  'ENROLL_BANK_NAME',
+  'ENROLL_BANK_ACCOUNT_NO',
+  'ENROLL_BANK_ACCOUNT_NAME',
+]);
+const ALLOWED_EMAIL_CONFIG_NAMES = new Set(['RESEND_API_KEY', 'LEARNER_EMAIL_FROM']);
+
+/** Whitelist the config_status payload: only known variable names and problem codes survive. */
+export function normalizeOrderConfigStatus(raw) {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const names = (value, allowed) => (Array.isArray(value) ? value : []).filter((n) => allowed.has(n));
+  return {
+    ordersEnabled: typeof raw.orders_enabled === 'boolean' ? raw.orders_enabled : null,
+    ordersMissing: names(raw.orders_missing, ALLOWED_ORDER_CONFIG_NAMES),
+    emailMissing: names(raw.email_missing, ALLOWED_EMAIL_CONFIG_NAMES),
+    siteUrlProblem: raw.site_url_problem === 'missing' || raw.site_url_problem === 'invalid' ? raw.site_url_problem : null,
+  };
+}
+
+export function buildOrderConfigStrips(configStatus) {
+  if (!configStatus) return [];
+  const strips = [];
+
+  if (configStatus.ordersEnabled === false && configStatus.ordersMissing.length > 0) {
+    strips.push({
+      id: 'orders',
+      title: 'Nhận đơn đang tắt',
+      detail: 'Đơn đăng ký đang tạm dừng: cờ enrollment_orders tắt; thiếu cấu hình: ' + configStatus.ordersMissing.join(', ') + '.',
+    });
+  } else if (configStatus.ordersEnabled === false) {
+    strips.push({
+      id: 'orders',
+      title: 'Nhận đơn đang tắt',
+      detail: 'Đơn đăng ký đang tạm dừng: cờ enrollment_orders tắt.',
+    });
+  } else if (configStatus.ordersMissing.length > 0) {
+    strips.push({
+      id: 'orders',
+      title: 'Đơn đăng ký đang tạm dừng',
+      detail: 'Thiếu cấu hình: ' + configStatus.ordersMissing.join(', ') + '.',
+    });
+  } else if (configStatus.ordersEnabled === null) {
+    strips.push({
+      id: 'orders',
+      title: 'Chưa đọc được cờ nhận đơn',
+      detail: 'Không kiểm tra được cờ enrollment_orders; trạng thái nhận đơn hiện chưa xác định.',
+    });
+  }
+
+  const mailPart =
+    configStatus.emailMissing.length > 0
+      ? 'Thư cho người mua chưa gửi được: thiếu ' + configStatus.emailMissing.join(', ') + '.'
+      : '';
+  let urlPart = '';
+  if (configStatus.siteUrlProblem === 'missing') {
+    urlPart = 'PUBLIC_SITE_URL trống: thư cho người mua bị bỏ link (thư không có link).';
+  } else if (configStatus.siteUrlProblem === 'invalid') {
+    urlPart = 'PUBLIC_SITE_URL không phải https: cần bắt đầu bằng https://.';
+  }
+  if (mailPart || urlPart) {
+    strips.push({
+      id: 'email',
+      title: configStatus.emailMissing.length > 0 ? 'Email học viên chưa gửi được' : 'Cấu hình email học viên',
+      detail: [mailPart, urlPart].filter(Boolean).join(' '),
+    });
+  }
+
+  return strips;
+}
+
 // OPEN-ALERT-WAITING-COUNT-1 (D-332): one status line from the /counts
 // "Báo cho tôi khi mở" groups. A failed count never shows as 0; a missing
 // table (null lists, no failure flag) or nobody waiting shows nothing.
@@ -411,5 +709,111 @@ export function openAlertLines(counts) {
       ? unsent.map((g) => `⚠ ${g.product_title} đã mở, chưa gửi thư: ${g.unsent}${unsentDetail(g)}`).join(' · ')
       : null,
     failed: false,
+  };
+}
+
+// ADMIN-ORDERS-7DAY-CARD-1 (D-337): 4-block read-only summary for the VN
+// rolling window returned in `counts.window_summary`. Channel attribution is
+// intentionally omitted until H10 / item 280 exists.
+function shortVnDay(isoDay) {
+  if (typeof isoDay !== 'string') return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
+  return m ? `${m[3]}/${m[2]}` : isoDay;
+}
+
+function formatHours(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giờ`;
+}
+
+export function buildSevenDayCardView(counts) {
+  const raw = counts?.window_summary;
+  if (!raw || typeof raw !== 'object') return null;
+  const days = typeof raw.days === 'number' && raw.days > 0 ? raw.days : 7;
+  const startLabel = shortVnDay(raw.start_day);
+  const endLabel = shortVnDay(raw.end_day);
+  const windowLabel = startLabel && endLabel
+    ? `${startLabel}–${endLabel} (giờ VN, ${days} ngày)`
+    : `${days} ngày gần nhất (giờ VN)`;
+
+  const byCourse = raw.by_course_error === true
+    ? { kind: 'error', text: 'Không tải được số đơn theo khoá.' }
+    : Array.isArray(raw.by_course)
+      ? {
+          kind: 'ready',
+          rows: raw.by_course.filter((r) => r && typeof r.product_title === 'string' && typeof r.count === 'number'),
+        }
+      : { kind: 'error', text: 'Không tải được số đơn theo khoá.' };
+
+  let funnel;
+  if (raw.funnel_error === true || !raw.funnel || typeof raw.funnel !== 'object') {
+    funnel = { kind: 'error', text: 'Không tải được phễu đơn.' };
+  } else {
+    const f = raw.funnel;
+    const reportedParts = [
+      `${f.reported} đã báo chuyển`,
+      f.late_reported > 0 ? `(gồm ${f.late_reported} báo muộn)` : null,
+    ].filter(Boolean).join(' ');
+    const confirmedParts = [
+      `${f.confirmed} đã xác nhận`,
+      f.confirmed_after_expire > 0 ? `(gồm ${f.confirmed_after_expire} xác nhận đơn hết hạn)` : null,
+    ].filter(Boolean).join(' ');
+    const moneyParts = [
+      `Đã nhận: ${formatAdminVnd(f.received_vnd_sum)}`,
+      f.received_missing > 0 ? `(${f.received_missing} đơn chưa ghi số tiền thực nhận)` : null,
+    ].filter(Boolean).join(' ');
+    const priorLine = f.confirmed_from_prior_error === true
+      ? 'Không tải được số đơn tạo trước được xác nhận trong cửa sổ.'
+      : typeof f.confirmed_from_prior === 'number'
+        ? `Xác nhận trong ${days} ngày (đơn tạo trước): ${f.confirmed_from_prior}`
+        : null;
+    funnel = {
+      kind: 'ready',
+      primaryLine: `${f.created} tạo → ${reportedParts} → ${confirmedParts}`,
+      otherLine: `Hết hạn: ${f.expired} · Huỷ: ${f.cancelled}`,
+      moneyLine: moneyParts,
+      priorLine,
+    };
+  }
+
+  let waitTime;
+  if (raw.wait_time_error === true || !raw.wait_time || typeof raw.wait_time !== 'object') {
+    waitTime = { kind: 'error', text: 'Không tải được thời gian chờ xác nhận.' };
+  } else {
+    const w = raw.wait_time;
+    waitTime = {
+      kind: 'ready',
+      statsLine: w.count > 0
+        ? `Trung vị: ${formatHours(w.median_hours)} · Lâu nhất: ${formatHours(w.max_hours)} · Quá 12 giờ: ${w.over_12h} đơn`
+        : 'Chưa có đơn báo chuyển lần đầu trong cửa sổ.',
+      countLine: `Tổng: ${w.count} đơn (đang mở: ${w.open_count})`,
+      definition: 'Tính theo giờ lịch, từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận, hoặc đến hiện tại nếu đơn còn mở.',
+    };
+  }
+
+  let learningStart;
+  if (raw.learning_start_error === true || !raw.learning_start || typeof raw.learning_start !== 'object') {
+    learningStart = { kind: 'error', text: 'Không tải được số người mua đã bắt đầu học.' };
+  } else {
+    const l = raw.learning_start;
+    learningStart = {
+      kind: 'ready',
+      primaryLine: `${l.started}/${l.buyers} người mua đã mở hoặc hoàn thành bài học`,
+      noteLine: l.without_lessons > 0
+        ? `${l.without_lessons} người mua khoá chưa có bài học đã đăng.`
+        : null,
+    };
+  }
+
+  return {
+    title: `${days} ngày qua`,
+    windowLabel,
+    byCourse,
+    funnel,
+    waitTime,
+    learningStart,
+    channelsNote: typeof raw.channels_note === 'string' && raw.channels_note.trim()
+      ? `Kênh: ${raw.channels_note}`
+      : 'Kênh: thẻ này chưa tính nguồn khách.',
   };
 }

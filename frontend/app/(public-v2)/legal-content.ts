@@ -26,6 +26,7 @@ export const TERMS: LegalDocument = {
         { n: '2.2', title: 'Xác nhận và mở khoá' },
         { n: '2.3', title: 'Thời hạn truy cập' },
         { n: '2.4', title: 'Khoá của lớp offline và mã kích hoạt do admin cấp' },
+        { n: '2.5', title: 'Độ tuổi người học', body: 'Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).' },
       ],
     },
     {
@@ -83,7 +84,7 @@ export const PRIVACY: LegalDocument = {
         { n: '1.1', title: 'Thông tin tài khoản' },
         { n: '1.2', title: 'Bản ghi âm giọng nói', body: 'Chỉ khi bạn ghi âm bài Speaking. Dùng để chấm và trả nhận xét; giữ tối đa 60 ngày.' },
         { n: '1.3', title: 'Bài viết bạn nộp' },
-        { n: '1.4', title: 'Dữ liệu sử dụng' },
+        { n: '1.4', title: 'Dữ liệu sử dụng', body: 'Chúng tôi ghi trang bạn xem, trang dẫn bạn tới (chỉ tên miền) và mã chiến dịch trên đường dẫn (utm), kèm một mã ngẫu nhiên lưu trên trình duyệt trong 30 ngày, để biết người học tìm đến khoá qua kênh nào. Mã ngẫu nhiên chỉ dùng khi bạn chưa đăng nhập. Khi bạn đã đăng nhập, lượt xem được ghi kèm tài khoản để cải thiện bài học, và bị xoá khi bạn xoá tài khoản. Không dùng cookie quảng cáo, không chia sẻ cho bên thứ ba. Dữ liệu này được giữ 13 tháng.' },
       ],
     },
     {
@@ -107,7 +108,7 @@ export const PRIVACY: LegalDocument = {
       about: 'Mục này nói về thời gian lưu từng loại dữ liệu và khi nào dữ liệu bị xoá.',
       clauses: [
         { n: '4.1', title: 'Bài viết và bản ghi âm', body: 'Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.' },
-        { n: '4.2', title: 'Thông tin tài khoản' },
+        { n: '4.2', title: 'Thông tin tài khoản', body: 'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.' },
       ],
     },
     {

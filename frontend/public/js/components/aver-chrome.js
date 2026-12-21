@@ -448,7 +448,7 @@ const TEMPLATE = /* html */ `
       <a href="/listening" data-tab="listening">Listening</a>
       <a href="/grammar" data-tab="grammar">Grammar</a>
       <a href="/vocabulary" data-tab="vocabulary">Vocabulary</a>
-      <a href="/reading/vocab" data-tab="reading">Reading</a>
+      <a href="/reading/test" data-tab="reading">Reading</a>
       <a href="/tests" data-tab="mock">Thi thử</a>
     </div>
 
@@ -623,7 +623,7 @@ export class AverChrome extends HTMLElement {
               { href_matches: '/speaking' },
               { href_matches: '/writing/dashboard' },
               { href_matches: '/listening' },
-              { href_matches: '/reading/vocab' },
+              { href_matches: '/reading/test' },
               { href_matches: '/grammar' },
               { href_matches: '/vocabulary' },
             ],

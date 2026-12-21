@@ -225,6 +225,46 @@ it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () 
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
+// AGE-18-ONLINE (D-336): clause 2.5 states the 18+ rule for online courses,
+// verbatim from chu-18-tuoi-20261220.md (sha 79340aaf), approved 21/12.
+it('/terms clause 2.5 shows the approved 18+ wording after 2.4, without renumbering', () => {
+  const { container } = render(<TermsPage />);
+  const article = container.querySelector('#dieu-2')?.textContent ?? '';
+  expect(article).toContain('2.5');
+  expect(article).toContain('Độ tuổi người học.');
+  expect(article).toContain('Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).');
+  expect(article.indexOf('2.4')).toBeLessThan(article.indexOf('2.5'));
+  expect(container.querySelector('#dieu-4')?.textContent ?? '').toContain('4.1');
+});
+
+// ORDER-SOURCE-UTM-1 (D-306): clause 1.4 of /privacy carries the approved
+// usage-data and 13-month retention wording verbatim.
+it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wording', () => {
+  const { container } = render(<PrivacyPage />);
+  const collected = container.querySelector('#dieu-1')?.textContent ?? '';
+  expect(collected).toContain('1.4');
+  expect(collected).toContain('Dữ liệu sử dụng');
+  expect(collected).toContain(
+    'Chúng tôi ghi trang bạn xem, trang dẫn bạn tới (chỉ tên miền) và mã chiến dịch trên đường dẫn (utm), kèm một mã ngẫu nhiên lưu trên trình duyệt trong 30 ngày, để biết người học tìm đến khoá qua kênh nào. Mã ngẫu nhiên chỉ dùng khi bạn chưa đăng nhập. Khi bạn đã đăng nhập, lượt xem được ghi kèm tài khoản để cải thiện bài học, và bị xoá khi bạn xoá tài khoản. Không dùng cookie quảng cáo, không chia sẻ cho bên thứ ba. Dữ liệu này được giữ 13 tháng.',
+  );
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
+// PRIVACY-4-2-RETENTION-COPY-1 (D-336 câu 5): clause 4.2 of /privacy carries
+// the approved 10-year anonymised transaction-record retention wording verbatim.
+it('/privacy clause 4.2 shows the approved account deletion and 10-year retention wording', () => {
+  const { container } = render(<PrivacyPage />);
+  const retention = container.querySelector('#dieu-4')?.textContent ?? '';
+  expect(retention).toContain('4.2');
+  expect(retention).toContain('Thông tin tài khoản');
+  expect(retention).toContain(
+    'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.',
+  );
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {
   render(<TermsPage />);
   const toggle = screen.getByRole('button', { name: 'Mục lục' });

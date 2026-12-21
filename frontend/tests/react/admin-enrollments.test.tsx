@@ -214,6 +214,41 @@ describe('AdminEnrollments', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
+  it('ADMIN-SALES-MOBILE-390-1: learner note sits right under the money facts; the action bar and its reserved room exist only while an action is possible', async () => {
+    const factLabels = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('.eo-facts dt')).map((dt) => dt.textContent);
+
+    const first = render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Em da CK qua VCB', { selector: 'dd' })).toBeTruthy();
+    let labels = factLabels(first.container);
+    expect(labels[labels.indexOf('Ghi chú của học viên') - 1]).toBe('Đã nhận');
+    const actions = first.container.querySelector('.eo-actions') as HTMLElement;
+    expect(actions.classList.contains('eo-actions--bar')).toBe(true);
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual(['Xác nhận', 'Hỏi thêm', 'Huỷ đơn']);
+    expect(first.container.querySelector('section[aria-label="Chi tiết đơn đăng ký"]')?.classList.contains('eo-panel--has-bar')).toBe(true);
+    cleanup();
+
+    // A confirmed order with an overpayment: the note follows "Chuyển dư", and no bar is reserved.
+    detailsById[ORDER_1_ID] = makeDetail(makeOrder({
+      id: ORDER_1_ID,
+      order_code: 'AVER-AB12CD',
+      status: 'confirmed',
+      received_vnd: 2600000,
+      overpaid_vnd: 100000,
+      confirmed_at: '2026-12-15T06:00:00Z',
+    }));
+    const second = render(<AdminEnrollments />);
+    fireEvent.click(filterButton('Tất cả'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Chuyển dư')).toBeTruthy();
+    labels = factLabels(second.container);
+    expect(labels[labels.indexOf('Ghi chú của học viên') - 1]).toBe('Chuyển dư');
+    expect(second.container.querySelector('.eo-actions--bar')).toBeNull();
+    expect(second.container.querySelector('.eo-panel--has-bar')).toBeNull();
+    expect(screen.getByText('Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.')).toBeTruthy();
+  });
+
   it('uses the standard admin button classes everywhere on the screen (ADMIN-ORDERS-BUTTON-CLASS-1)', async () => {
     const view = render(<AdminEnrollments />);
     const noLegacyButtonClass = () => {
@@ -2319,6 +2354,324 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
 
+  describe('ORDER-EMAILS-VISIBLE-1 (D-280 UI)', () => {
+    it('renders "Thư đã gửi" with Vietnamese template/status labels, neutral benign skip, and warning config skip', async () => {
+      detailsById[ORDER_1_ID] = makeDetail(makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD' }), {
+        emails_lookup_failed: false,
+        emails: [
+          {
+            template: 'order_created',
+            status: 'sent',
+            attempts: 1,
+            last_error_code: null,
+            created_at: '2026-12-15T03:00:00Z',
+            sent_at: '2026-12-15T03:01:00Z',
+            next_attempt_at: null,
+          },
+          {
+            template: 'order_pay_reminder',
+            status: 'skipped',
+            attempts: 0,
+            last_error_code: 'no_longer_applies',
+            created_at: '2026-12-15T04:00:00Z',
+            sent_at: null,
+            next_attempt_at: null,
+          },
+          {
+            template: 'order_confirmed',
+            status: 'skipped',
+            attempts: 0,
+            last_error_code: 'sender_unconfigured',
+            created_at: '2026-12-15T05:00:00Z',
+            sent_at: null,
+            next_attempt_at: null,
+          },
+          {
+            template: 'order_needs_info',
+            status: 'failed',
+            attempts: 5,
+            last_error_code: 'attempts_exhausted',
+            created_at: '2026-12-15T06:00:00Z',
+            sent_at: null,
+            next_attempt_at: null,
+          },
+        ],
+      });
+
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      const emailsHeading = await screen.findByRole('heading', { name: 'Thư đã gửi' });
+      const emailsSection = emailsHeading.parentElement as HTMLElement;
+
+      expect(within(emailsSection).getByText('Xác nhận đặt đơn')).toBeTruthy();
+      expect(within(emailsSection).getByText('Đã gửi').getAttribute('data-tone')).toBe('ok');
+
+      expect(within(emailsSection).getByText('Nhắc chuyển khoản')).toBeTruthy();
+      const benignSkip = within(emailsSection).getByText('Không cần gửi (đơn đã xử lý)');
+      expect(benignSkip.getAttribute('data-tone')).toBe('neutral');
+
+      expect(within(emailsSection).getByText('Đã xác nhận')).toBeTruthy();
+      const warnSkip = within(emailsSection).getByText('Bỏ qua: chưa gửi được (chưa cấu hình địa chỉ gửi)');
+      expect(warnSkip.getAttribute('data-tone')).toBe('warning');
+
+      expect(within(emailsSection).getByText('Cần bổ sung')).toBeTruthy();
+      expect(within(emailsSection).getByText('Lỗi').getAttribute('data-tone')).toBe('danger');
+      expect(within(emailsSection).getByText(/Thử 5 lần/)).toBeTruthy();
+    });
+
+    it('renders "⚠ không đọc được thư" instead of an empty state when emails_lookup_failed is true', async () => {
+      detailsById[ORDER_1_ID] = makeDetail(makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD' }), {
+        emails: null,
+        emails_lookup_failed: true,
+      });
+
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      expect(await screen.findByRole('heading', { name: 'Thư đã gửi' })).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toContain('⚠ không đọc được thư');
+      expect(screen.queryByText('Chưa có thư nào được tạo cho đơn này.')).toBeNull();
+    });
+
+    it('renders sweep overdue and stuck email warnings without variable names, and warns instead of 0 on count lookup failure', async () => {
+      countsState = {
+        ...countsState,
+        orders_overdue: 3,
+        orders_overdue_lookup_failed: false,
+        emails_stuck: 2,
+        emails_stuck_lookup_failed: false,
+      };
+      render(<AdminEnrollments />);
+      expect(
+        await screen.findByText('Lịch quét đơn có thể đang dừng: 3 đơn quá hạn chưa huỷ · 2 thư đơn chưa gửi'),
+      ).toBeTruthy();
+      expect(screen.getByText('2 thư đơn chưa tới học viên')).toBeTruthy();
+
+      cleanup();
+      countsState = {
+        ...countsState,
+        orders_overdue: null,
+        orders_overdue_lookup_failed: true,
+        emails_stuck: null,
+        emails_stuck_lookup_failed: true,
+      };
+      render(<AdminEnrollments />);
+      expect(await screen.findByText('⚠ Không kiểm tra được số đơn quá hạn chưa huỷ.')).toBeTruthy();
+      expect(screen.getByText('⚠ Không kiểm tra được số thư đơn đang kẹt.')).toBeTruthy();
+      expect(screen.queryByText(/0 thư đơn/)).toBeNull();
+      expect(screen.queryByText(/0 đơn quá hạn/)).toBeNull();
+    });
+  });
+
+  describe('ORDER-DAILY-RECONCILE-1 (D-281 UI & CSV)', () => {
+    it('renders "Hôm nay" summary with "chưa trừ hoàn tiền", missing received count, and today_lookup_failed warning', async () => {
+      countsState = {
+        ...countsState,
+        today: {
+          confirmed: 2,
+          tuition_vnd_sum: 5000000,
+          received_vnd_sum: 2500000,
+          received_missing: 1,
+          open: 6,
+        },
+        today_lookup_failed: false,
+      };
+      render(<AdminEnrollments />);
+      expect(await screen.findByText(/2 đơn đã xác nhận/)).toBeTruthy();
+      const todayBox = screen.getByRole('region', { name: 'Hôm nay' });
+      expect(within(todayBox).getByText(/\(1 đơn chưa ghi số tiền nhận\)/)).toBeTruthy();
+      expect(within(todayBox).getByText(/chưa trừ hoàn tiền/)).toBeTruthy();
+      expect(within(todayBox).getByText('6 đơn đang chờ')).toBeTruthy();
+
+      cleanup();
+      countsState = {
+        ...countsState,
+        today: null,
+        today_lookup_failed: true,
+      };
+      render(<AdminEnrollments />);
+      expect(await screen.findByText('⚠ Không tải được số đối soát hôm nay.')).toBeTruthy();
+      const failedBox = screen.getByRole('region', { name: 'Hôm nay' });
+      expect(within(failedBox).queryByText(/0 đơn đã xác nhận/)).toBeNull();
+    });
+
+    it('filters by Vietnam confirmation date and exports multi-page sorted BOM CSV without PII and with formula-injection protection', async () => {
+      const page1Order = makeDetail(
+        makeOrder({
+          id: 'c-late',
+          order_code: 'AVER-LATE99',
+          status: 'confirmed',
+          product: { slug: 'p1', title: '-Speaking Intensive', short_title: null },
+          tuition_vnd: 2800000,
+          received_vnd: null,
+          confirmed_at: '2026-12-18T10:15:30Z',
+          learner_note: 'ghi chu bi mat 1',
+          user: { id: 'u-p1', email: 'secret1@example.com', display_name: 'Học Viên Một' },
+        }),
+      );
+      const page2Order = makeDetail(
+        makeOrder({
+          id: 'c-mid',
+          order_code: '+AVER-MID888',
+          status: 'confirmed',
+          product: { slug: 'p2', title: '@Reading Master', short_title: null },
+          tuition_vnd: 1900000,
+          received_vnd: 1900000,
+          confirmed_at: '2026-12-18T05:00:00Z',
+          learner_note: 'ghi chu bi mat 2',
+          user: { id: 'u-p2', email: 'secret2@example.com', display_name: 'Học Viên Hai' },
+        }),
+      );
+      const page3Order = makeDetail(
+        makeOrder({
+          id: 'c-early',
+          order_code: '=AVER-EARL77',
+          status: 'confirmed',
+          product: { slug: 'p3', title: 'Writing 6.5, Online', short_title: null },
+          tuition_vnd: 2500000,
+          received_vnd: 2450000,
+          confirmed_at: '2026-12-18T01:20:05Z',
+          learner_note: 'ghi chu bi mat 3',
+          user: { id: 'u-p3', email: 'secret3@example.com', display_name: 'Học Viên Ba' },
+        }),
+      );
+
+      api.getWith.mockImplementation((path: string) => {
+        if (path === '/admin/enrollment-orders/counts') {
+          return Promise.resolve({ ...countsState });
+        }
+        if (path.startsWith('/admin/enrollment-orders?')) {
+          const qs = new URLSearchParams(path.split('?')[1] ?? '');
+          if (qs.get('confirmed_from') === '2026-12-18' && qs.get('confirmed_to') === '2026-12-18') {
+            const cur = qs.get('cursor');
+            if (!cur) return Promise.resolve({ items: [page1Order], next_cursor: 'csv-cur-2' });
+            if (cur === 'csv-cur-2') return Promise.resolve({ items: [page2Order], next_cursor: 'csv-cur-3' });
+            if (cur === 'csv-cur-3') return Promise.resolve({ items: [page3Order], next_cursor: null });
+          }
+          return Promise.resolve({ items: [detailsById[ORDER_1_ID]], next_cursor: null });
+        }
+        return Promise.reject(new Error(`Unexpected GET: ${path}`));
+      });
+
+      let capturedBlob: Blob | null = null;
+      let clickedDownloadName = '';
+      const origCreateObjectURL = URL.createObjectURL;
+      const origRevokeObjectURL = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+        capturedBlob = obj as Blob;
+        return 'blob:aver-test-csv';
+      });
+      URL.revokeObjectURL = vi.fn();
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(function (this: HTMLAnchorElement) {
+          clickedDownloadName = this.download;
+        });
+
+      try {
+        render(<AdminEnrollments />);
+        await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+        fireEvent.change(screen.getByLabelText('Ngày xác nhận (giờ VN)'), {
+          target: { value: '2026-12-18' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Lọc ngày này' }));
+
+        await waitFor(() => {
+          expect(api.getWith).toHaveBeenCalledWith(
+            '/admin/enrollment-orders?limit=50&confirmed_from=2026-12-18&confirmed_to=2026-12-18',
+            undefined,
+            expect.anything(),
+          );
+        });
+        expect(screen.getByRole('button', { name: /Bỏ lọc ngày \(2026-12-18\)/ })).toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Tải CSV' }));
+        await waitFor(() => {
+          expect(capturedBlob).not.toBeNull();
+        });
+        expect(clickedDownloadName).toBe('doi-soat-don-2026-12-18.csv');
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:aver-test-csv');
+
+        const buf = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as ArrayBuffer);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsArrayBuffer(capturedBlob!);
+        });
+        const bytes = new Uint8Array(buf);
+        // UTF-8 BOM: EF BB BF
+        expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+
+        const csvText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+        expect(csvText.charCodeAt(0)).toBe(0xfeff);
+        // Strictly zero PII or learner note in CSV:
+        for (const pii of [
+          'secret1@example.com',
+          'secret2@example.com',
+          'secret3@example.com',
+          'Học Viên Một',
+          'Học Viên Hai',
+          'Học Viên Ba',
+          'ghi chu bi mat',
+        ]) {
+          expect(csvText).not.toContain(pii);
+        }
+
+        const lines = csvText.slice(1).trim().split('\r\n');
+        expect(lines).toHaveLength(4);
+        expect(lines[0]).toBe(
+          'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái',
+        );
+        // Sorted ascending by confirmed_at across all 3 pages (01:20Z -> 08:20 VN, 05:00Z -> 12:00 VN, 10:15Z -> 17:15 VN):
+        expect(lines[1]).toBe(
+          '\'=AVER-EARL77,"Writing 6.5, Online",2500000,2450000,18/12/2026 08:20:05,Đã xác nhận',
+        );
+        expect(lines[2]).toBe(
+          "'+AVER-MID888,'@Reading Master,1900000,1900000,18/12/2026 12:00:00,Đã xác nhận",
+        );
+        expect(lines[3]).toBe(
+          "AVER-LATE99,'-Speaking Intensive,2800000,,18/12/2026 17:15:30,Đã xác nhận",
+        );
+
+        // Clicking another status tab clears the date filter so status/late queries never 422.
+        fireEvent.click(filterButton(/Đã báo chuyển/i));
+        await waitFor(() => {
+          expect(screen.queryByRole('button', { name: /Bỏ lọc ngày/ })).toBeNull();
+        });
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreateObjectURL;
+        URL.revokeObjectURL = origRevokeObjectURL;
+      }
+    });
+  });
+
+  it('opens a deep-linked order: starts on Tất cả, searches its code and auto-opens the detail', async () => {
+    render(<AdminEnrollments initialOrderCode="AVER-EX9999" />);
+
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        '/admin/enrollment-orders?limit=50&q=AVER-EX9999',
+        undefined,
+        expect.anything(),
+      );
+    });
+    expect(
+      api.getWith.mock.calls.some(([path]) => String(path).includes('status=transfer_reported')),
+    ).toBe(false);
+    expect(await screen.findByRole('button', { name: 'AVER-EX9999' })).toBeTruthy();
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        `/admin/enrollment-orders/${ORDER_3_ID}`,
+        undefined,
+        expect.anything(),
+      );
+    });
+    expect((screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i) as HTMLInputElement).value).toBe(
+      'AVER-EX9999',
+    );
+  });
+
   // D-293 / TRANSFER-WRONG-MEMO-NOTE-1-ADMIN: the buyer's own words, shown to the admin as plain text.
   describe('learner note on the order detail', () => {
     const noteBlock = () => screen.queryByText('Ghi chú của học viên')?.closest('div') ?? null;
@@ -2537,5 +2890,189 @@ describe('AdminEnrollments open-alert line', () => {
     await renderWith(extra as Partial<AdminOrderCounts>);
     expect(screen.queryByTestId('open-alerts-line')).toBeNull();
     expect(screen.queryByText(/Đang chờ mở/)).toBeNull();
+  });
+});
+
+describe('AdminEnrollments config strips', () => {
+  type ConfigStatusPayload = Record<string, unknown> | undefined;
+
+  function serveConfigStatus(current: { value: ConfigStatusPayload }) {
+    const base = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      const res = await base(path, ...rest);
+      if (path.startsWith('/admin/enrollment-orders?') && current.value !== undefined) {
+        return { ...res, config_status: current.value };
+      }
+      return res;
+    });
+  }
+
+  const READY = { orders_enabled: true, orders_missing: [], email_missing: [], site_url_problem: null };
+
+  it('renders neither strip when everything is ready', async () => {
+    serveConfigStatus({ value: READY });
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(view.container.querySelector('[data-config-strip]')).toBeNull();
+  });
+
+  it('shows the paused strip when the orders flag is off', async () => {
+    serveConfigStatus({ value: { ...READY, orders_enabled: false } });
+    render(<AdminEnrollments />);
+    expect(await screen.findByText('Nhận đơn đang tắt')).toBeTruthy();
+    expect(screen.getByText(/cờ enrollment_orders tắt/)).toBeTruthy();
+  });
+
+  it('names missing order variables and clears the strip on refresh once ready', async () => {
+    const current: { value: ConfigStatusPayload } = {
+      value: { ...READY, orders_missing: ['ENROLL_BANK_ACCOUNT_NO', 'ENROLL_BANK_NAME'] },
+    };
+    serveConfigStatus(current);
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByText(/ENROLL_BANK_ACCOUNT_NO, ENROLL_BANK_NAME/)).toBeTruthy();
+
+    current.value = READY;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-config-strip="orders"]')).toBeNull();
+    });
+  });
+
+  it('shows the learner email strip for missing variables and site URL problems', async () => {
+    const current: { value: ConfigStatusPayload } = {
+      value: { ...READY, email_missing: ['RESEND_API_KEY', 'LEARNER_EMAIL_FROM'], site_url_problem: 'missing' },
+    };
+    serveConfigStatus(current);
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByText('Email học viên chưa gửi được')).toBeTruthy();
+    expect(screen.getByText(/RESEND_API_KEY, LEARNER_EMAIL_FROM/)).toBeTruthy();
+    expect(screen.getByText(/bị bỏ link/)).toBeTruthy();
+
+    current.value = { ...READY, site_url_problem: 'invalid' };
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText(/PUBLIC_SITE_URL không phải https/)).toBeTruthy();
+    expect(view.container.querySelector('[data-config-strip="email"]')).not.toBeNull();
+  });
+});
+
+describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
+  it('renders all 4 blocks, wait-time definition, channels note, and isolated block errors', async () => {
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 2,
+          expired: 1,
+          cancelled: 1,
+          expired_late_reported: 1,
+          window_summary: {
+            days: 7,
+            start_day: '2026-12-15',
+            end_day: '2026-12-21',
+            by_course: [
+              { product_title: 'IELTS Reading Pro', count: 3 },
+              { product_title: 'IELTS Writing Core', count: 2 },
+            ],
+            by_course_error: false,
+            funnel: {
+              created: 5,
+              reported: 3,
+              late_reported: 1,
+              confirmed: 2,
+              confirmed_after_expire: 1,
+              expired: 1,
+              cancelled: 1,
+              tuition_vnd_sum: 5000000,
+              received_vnd_sum: 2000000,
+              received_missing: 1,
+              confirmed_from_prior: 2,
+              confirmed_from_prior_error: false,
+            },
+            funnel_error: false,
+            wait_time: null,
+            wait_time_error: true,
+            learning_start: {
+              buyers: 2,
+              started: 1,
+              without_lessons: 0,
+            },
+            learning_start_error: false,
+            channels: null,
+            channels_note: 'thẻ này chưa tính nguồn khách.',
+          },
+        });
+      }
+      return Promise.resolve({ items: [], next_cursor: null });
+    });
+
+    render(<AdminEnrollments />);
+    const card = await screen.findByRole('region', { name: '7 ngày qua' });
+    expect(within(card).getByText('15/12–21/12 (giờ VN, 7 ngày)')).toBeTruthy();
+    expect(within(card).getByText('IELTS Reading Pro')).toBeTruthy();
+    expect(within(card).getByText(/5 tạo → 3 đã báo chuyển \(gồm 1 báo muộn\) → 2 đã xác nhận \(gồm 1 xác nhận đơn hết hạn\)/)).toBeTruthy();
+    expect(within(card).getByText(/1 đơn chưa ghi số tiền thực nhận/)).toBeTruthy();
+    expect(within(card).getByText('Xác nhận trong 7 ngày (đơn tạo trước): 2')).toBeTruthy();
+    // Isolated block failure leaves other blocks intact.
+    expect(within(card).getByText('Không tải được thời gian chờ xác nhận.')).toBeTruthy();
+    expect(within(card).getByText('1/2 người mua đã mở hoặc hoàn thành bài học')).toBeTruthy();
+    expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
+  });
+
+  it('renders wait-time metrics and explicit definition when wait_time succeeds', async () => {
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 2,
+          expired: 0,
+          cancelled: 0,
+          expired_late_reported: 0,
+          window_summary: {
+            days: 7,
+            start_day: '2026-12-15',
+            end_day: '2026-12-21',
+            by_course: [],
+            by_course_error: false,
+            funnel: {
+              created: 0,
+              reported: 0,
+              late_reported: 0,
+              confirmed: 0,
+              confirmed_after_expire: 0,
+              expired: 0,
+              cancelled: 0,
+              tuition_vnd_sum: 0,
+              received_vnd_sum: 0,
+              received_missing: 0,
+            },
+            funnel_error: false,
+            wait_time: {
+              count: 3,
+              open_count: 1,
+              median_hours: 20,
+              max_hours: 26,
+              over_12h: 2,
+            },
+            wait_time_error: false,
+            learning_start: { buyers: 0, started: 0, without_lessons: 0 },
+            learning_start_error: false,
+            channels: null,
+            channels_note: 'thẻ này chưa tính nguồn khách.',
+          },
+        });
+      }
+      return Promise.resolve({ items: [], next_cursor: null });
+    });
+
+    render(<AdminEnrollments />);
+    const card = await screen.findByRole('region', { name: '7 ngày qua' });
+    expect(within(card).getByText(/Trung vị: 20 giờ · Lâu nhất: 26 giờ · Quá 12 giờ: 2 đơn/)).toBeTruthy();
+    expect(within(card).getByText(/từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận/)).toBeTruthy();
+    expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
+    expect(within(card).queryByText(/report_transfer|H10|mục 280/)).toBeNull();
   });
 });

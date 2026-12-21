@@ -50,7 +50,7 @@ const PRIMARY_NAV = [
   { tab: 'listening', href: '/listening', label: 'Listening' },
   { tab: 'grammar', href: '/grammar', label: 'Grammar' },
   { tab: 'vocabulary', href: '/vocabulary', label: 'Vocabulary' },
-  { tab: 'reading', href: '/reading/vocab', label: 'Reading' },
+  { tab: 'reading', href: '/reading/test', label: 'Reading' },
   { tab: 'mock', href: '/tests', label: 'Thi thử' },
 ] as const;
 
@@ -87,4 +87,39 @@ it('an unknown active value highlights no tab and emits no aria-current', () => 
   const { highlighted, current } = mount('my-class');
   expect(highlighted).toEqual([]);
   expect(current).toEqual([]);
+});
+
+it('renders zero locked spans in Shadow DOM and keeps Reading unlocked on /reading/test', () => {
+  const { chrome } = mount('reading');
+  const shadow = chrome.shadowRoot!;
+  expect(shadow.querySelectorAll('span.locked')).toHaveLength(0);
+  const readingLink = shadow.querySelector<HTMLAnchorElement>('.nav-links a[data-tab="reading"]');
+  expect(readingLink?.getAttribute('href')).toBe('/reading/test');
+  expect(readingLink?.textContent).toBe('Reading');
+});
+
+it('injects moderate prefetch speculationrules targeting /reading/test instead of /reading/vocab', () => {
+  const origSupports = (HTMLScriptElement as unknown as { supports?: (type: string) => boolean }).supports;
+  (HTMLScriptElement as unknown as { supports?: (type: string) => boolean }).supports = (type) => type === 'speculationrules';
+  document.head.querySelectorAll('script[data-aver-speculation]').forEach((el) => el.remove());
+  try {
+    mount('home');
+    const ruleScript = document.head.querySelector('script[type="speculationrules"][data-aver-speculation]');
+    expect(ruleScript).toBeTruthy();
+    const parsed = JSON.parse(ruleScript!.textContent || '{}');
+    expect(Array.isArray(parsed.prefetch)).toBe(true);
+    expect(parsed.prefetch[0].eagerness).toBe('moderate');
+    const targets = parsed.prefetch[0].where.or.map((entry: { href_matches?: string }) => entry.href_matches);
+    expect(targets).toContain('/reading/test');
+    expect(targets).not.toContain('/reading/vocab');
+    expect(targets).not.toContain('/pages/practice.html');
+    expect(targets).not.toContain('/pages/admin');
+  } finally {
+    document.head.querySelectorAll('script[data-aver-speculation]').forEach((el) => el.remove());
+    if (origSupports === undefined) {
+      delete (HTMLScriptElement as unknown as { supports?: (type: string) => boolean }).supports;
+    } else {
+      (HTMLScriptElement as unknown as { supports?: (type: string) => boolean }).supports = origSupports;
+    }
+  }
 });
