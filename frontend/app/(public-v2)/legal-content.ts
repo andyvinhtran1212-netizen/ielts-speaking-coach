@@ -26,6 +26,7 @@ export const TERMS: LegalDocument = {
         { n: '2.2', title: 'Xác nhận và mở khoá' },
         { n: '2.3', title: 'Thời hạn truy cập' },
         { n: '2.4', title: 'Khoá của lớp offline và mã kích hoạt do admin cấp' },
+        { n: '2.5', title: 'Độ tuổi người học', body: 'Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).' },
       ],
     },
     {

@@ -225,6 +225,18 @@ it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () 
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
+// AGE-18-ONLINE (D-336): clause 2.5 states the 18+ rule for online courses,
+// verbatim from chu-18-tuoi-20261220.md (sha 79340aaf), approved 21/12.
+it('/terms clause 2.5 shows the approved 18+ wording after 2.4, without renumbering', () => {
+  const { container } = render(<TermsPage />);
+  const article = container.querySelector('#dieu-2')?.textContent ?? '';
+  expect(article).toContain('2.5');
+  expect(article).toContain('Độ tuổi người học.');
+  expect(article).toContain('Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).');
+  expect(article.indexOf('2.4')).toBeLessThan(article.indexOf('2.5'));
+  expect(container.querySelector('#dieu-4')?.textContent ?? '').toContain('4.1');
+});
+
 // ORDER-SOURCE-UTM-1 (D-306): clause 1.4 of /privacy carries the approved
 // usage-data and 13-month retention wording verbatim.
 it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wording', () => {
