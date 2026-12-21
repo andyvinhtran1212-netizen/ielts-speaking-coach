@@ -66,7 +66,7 @@ async def _snapshot_fn(con: asyncpg.Connection, schema: str, sig: str) -> dict:
                   pg_get_functiondef(p.oid) AS def,
                   p.prosecdef,
                   p.proconfig,
-                  p.provolatile,
+                  p.provolatile::text AS provolatile,
                   has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec,
                   has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec,
                   has_function_privilege('service_role', p.oid, 'EXECUTE') AS svc_exec,
