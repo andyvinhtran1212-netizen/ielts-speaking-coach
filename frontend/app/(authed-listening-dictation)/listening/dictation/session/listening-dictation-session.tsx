@@ -34,6 +34,7 @@ import {
   topDictationWords,
 } from '@/lib/listening-dictation-controller.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
@@ -943,7 +944,8 @@ export function ListeningDictationSession() {
         {hints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{hints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
-        <textarea aria-label={`Câu trả lời câu ${sentenceIndex + 1}`} aria-keyshortcuts={DICTATION_ARIA_KEYSHORTCUTS} value={answer} disabled={!!currentResult || grading} onChange={(event) => { setAnswer(event.target.value); setInlineError(''); }} onKeyDown={onAnswerKey} placeholder="Gõ câu bạn nghe được…" />
+        <textarea {...EXAM_TEXT_INPUT_PROPS} aria-label={`Câu trả lời câu ${sentenceIndex + 1}`} aria-keyshortcuts={DICTATION_ARIA_KEYSHORTCUTS} value={answer} disabled={!!currentResult || grading} onChange={(event) => { setAnswer(event.target.value); setInlineError(''); }} onKeyDown={onAnswerKey} placeholder="Gõ câu bạn nghe được…" />
+        <p className="lr-telex-hint" role="status">{hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}</p>
         <p className="dict-next-keyhint" aria-hidden="true">{dictationShortcutHint(Boolean(timing), isMac)}</p>
         {inlineError ? <p className="dict-next-inline-error" role="alert">{inlineError}</p> : null}
         {currentResult ? <div className="dict-next-result"><strong>{percentage(currentResult.score)} · {currentResult.correct_words ?? '—'}/{currentResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={currentResult} /></div> : null}
@@ -962,7 +964,8 @@ export function ListeningDictationSession() {
         {retryHints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{retryHints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
-        <textarea aria-label={`Câu trả lời câu ${retryActiveIdx + 1}`} aria-keyshortcuts={DICTATION_ARIA_KEYSHORTCUTS} value={retryWrong.answer} disabled={retryShowResult || retryWrong.grading || retryAttemptsExhausted} onChange={(event) => { const value = event.target.value; setRetryWrong((prev) => (prev ? { ...prev, answer: value, error: '' } : prev)); }} onKeyDown={(event) => handleTextareaKeyDown(event, Boolean(retryTiming), () => { if (retryShowResult || retryAttemptsExhausted) advanceRetryWrong(); else void gradeRetryWrong(); })} placeholder="Gõ câu bạn nghe được…" />
+        <textarea {...EXAM_TEXT_INPUT_PROPS} aria-label={`Câu trả lời câu ${retryActiveIdx + 1}`} aria-keyshortcuts={DICTATION_ARIA_KEYSHORTCUTS} value={retryWrong.answer} disabled={retryShowResult || retryWrong.grading || retryAttemptsExhausted} onChange={(event) => { const value = event.target.value; setRetryWrong((prev) => (prev ? { ...prev, answer: value, error: '' } : prev)); }} onKeyDown={(event) => handleTextareaKeyDown(event, Boolean(retryTiming), () => { if (retryShowResult || retryAttemptsExhausted) advanceRetryWrong(); else void gradeRetryWrong(); })} placeholder="Gõ câu bạn nghe được…" />
+        <p className="lr-telex-hint" role="status">{hasVietnameseLetters(retryWrong.answer) ? TELEX_WARNING_TEXT : ''}</p>
         <p className="dict-next-keyhint" aria-hidden="true">{dictationShortcutHint(Boolean(retryTiming), isMac)}</p>
         {retryWrong.error ? <p className="dict-next-inline-error" role="alert">{retryWrong.error}</p> : null}
         {retryShowResult && retryResult ? <div className="dict-next-result"><strong>{percentage(retryResult.score)} · {retryResult.correct_words ?? '—'}/{retryResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={retryResult} /></div> : null}
