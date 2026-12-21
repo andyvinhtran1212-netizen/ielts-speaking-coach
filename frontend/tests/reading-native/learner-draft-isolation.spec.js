@@ -70,7 +70,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   await expect(text()).toBeVisible();
   const admission = await page.evaluate(async () => {
     const ua = navigator.userAgent;
-    return { ua, supported: /Macintosh; Intel Mac OS X/.test(ua) && /\bChrome\/(?:152|154)\.0\.0\.0\b/.test(ua) && !/\b(?:Edg|OPR|Firefox|CriOS|HeadlessChrome)\//.test(ua) };
+    return { ua, supported: /Macintosh; Intel Mac OS X/.test(ua) && /\bChrome\/(?:152|154|159)\.0\.0\.0\b/.test(ua) && !/\b(?:Edg|OPR|Firefox|CriOS|HeadlessChrome)\//.test(ua) };
   });
   if (process.env.AVER_NATIVE_CHROME === '1') expect(admission.supported, `Native draft persistence requires a measured browser, actual UA: ${admission.ua}`).toBe(true);
   await text().fill('private A — never visible to B');
