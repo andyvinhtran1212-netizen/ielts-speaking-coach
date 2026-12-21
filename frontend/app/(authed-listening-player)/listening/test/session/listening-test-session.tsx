@@ -7,6 +7,8 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
+import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
@@ -587,6 +589,8 @@ export function ListeningTestSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof listeningTestParams> | null>(null);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
+  // D-442: the attempt is pinned to the removed legacy page; show the notice, never navigate there.
+  const [retiredAttempt, setRetiredAttempt] = useState(false);
   const [error, setError] = useState('');
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [testData, setTestData] = useState<ListeningTest | null>(null);
@@ -799,6 +803,11 @@ export function ListeningTestSession() {
     const canonical = String(claimed?.renderer_affinity || '');
     if (!['legacy', 'next'].includes(canonical)) throw new Error('This attempt cannot be displayed.');
     if (canonical !== 'next') {
+      if (corePlayerRouteRetired('listening_test', canonical)) {
+        reportRetiredCorePlayerAttempt('listening_test', attemptId);
+        setRetiredAttempt(true);
+        return null;
+      }
       window.location.replace(listeningRendererHref(canonical, window.location.search));
       return null;
     }
@@ -2205,6 +2214,7 @@ export function ListeningTestSession() {
   useDialogFocus({ open: audioPromptOpen && !examRoom && nonRoomTabGuard.canEdit, busy: true, onClose: () => {}, dialogRef: audioDialogRef, initialFocusRef: audioPlayRef });
   useDialogFocus({ open: submitOpen && !examRoom && nonRoomTabGuard.canEdit, busy: phase === 'submitting', onClose: () => setSubmitOpen(false), dialogRef: submitDialogRef, initialFocusRef: submitCancelRef });
 
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={backHref} />;
   if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || (params?.classItem ? 'my-class' : null)} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="listening"

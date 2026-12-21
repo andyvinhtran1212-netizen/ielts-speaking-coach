@@ -8,6 +8,8 @@ import type { components } from '@/types/api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { DictationComparison } from '@/components/dictation-evidence';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
+import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import {
   dictationParams,
   dictationReceiptKey,
@@ -170,6 +172,8 @@ export function ListeningDictationSession() {
   const searchParams = useSearchParams();
   const { status, user } = useAuth();
   const [phase, setPhase] = useState<Phase>('loading');
+  // D-442: attempt pinned to the removed legacy page; show the notice, never navigate there.
+  const [retiredAttempt, setRetiredAttempt] = useState(false);
   const [error, setError] = useState('');
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [bundle, setBundle] = useState<any>(null);
@@ -449,6 +453,11 @@ export function ListeningDictationSession() {
       if (!['legacy', 'next'].includes(affinity)) throw new Error('Giao diện lượt làm bài không hợp lệ.');
       if (affinity !== 'next') {
         if (canonicalAttempt.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('Phiên chấm mới cần giao diện tương thích; hãy tải lại trang.');
+        if (corePlayerRouteRetired('listening_dictation', affinity)) {
+          reportRetiredCorePlayerAttempt('listening_dictation', canonicalAttempt.attempt_id);
+          setRetiredAttempt(true);
+          return;
+        }
         window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}`));
         return;
       }
@@ -881,6 +890,7 @@ export function ListeningDictationSession() {
     finally { if (sectionRunRef.current === run && accountRef.current === accountId) setFlagging(false); }
   }, [classItem, flagCategory, flagContext, flagIndex, flagNote, flagging, user?.id]);
 
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={classItem ? '/course/assigned' : '/listening'} className="dict-next-shell" />;
   if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
   if (phase === 'error') {
     if (cambridgeBlocked) {

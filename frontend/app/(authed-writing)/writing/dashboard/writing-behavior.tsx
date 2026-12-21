@@ -83,6 +83,8 @@ import {
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
+import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
+import { CORE_PLAYER_RETIRED_MESSAGE, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import {
   clearForeignLocalDrafts,
   clearLocalDraft,
@@ -2691,6 +2693,12 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
             throw Object.assign(new Error('Phiên làm bài không thuộc trình soạn hiện tại. Mã yêu cầu được giữ; chưa chuyển sang cách bắt đầu khác.'), { writingAdmission: true });
           }
           if (affinity !== 'legacy') throw new Error('Phiên làm bài không có renderer hợp lệ.');
+          if (corePlayerRouteRetired('writing_assignment', affinity)) {
+            // D-442: the old editor page is gone; stay on this list with the shared notice.
+            reportRetiredCorePlayerAttempt('writing_assignment', id);
+            showSubmissionNotice('warning', CORE_PLAYER_RETIRED_MESSAGE);
+            return { kind: 'done' };
+          }
           window.location.replace(writingAssignmentHref(id, affinity));
           return { kind: 'done' };
         }
@@ -2830,6 +2838,13 @@ async function openSubmitModal(
         throw Object.assign(new Error('Phiên làm bài không thuộc trình soạn hiện tại. Mã yêu cầu được giữ; chưa chuyển sang cách bắt đầu khác.'), { writingAdmission: true });
       }
       if (affinity !== 'legacy') throw new Error('Phiên làm bài không có renderer hợp lệ.');
+      if (corePlayerRouteRetired('writing_assignment', affinity)) {
+        // D-442: the old editor page is gone; stay on this list with the shared notice.
+        reportRetiredCorePlayerAttempt('writing_assignment', assignmentId);
+        closeModal(ms);
+        showSubmissionNotice('warning', CORE_PLAYER_RETIRED_MESSAGE);
+        return;
+      }
       window.location.replace(writingAssignmentHref(assignmentId, affinity));
       return;
     }
