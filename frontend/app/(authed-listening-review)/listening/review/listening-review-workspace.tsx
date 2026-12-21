@@ -19,6 +19,7 @@ import {
   listeningReviewBackTarget,
   listeningReviewClipClock,
   listeningReviewDataMismatchMessage,
+  listeningReviewDictationSection,
   listeningReviewMatchesFilter,
   listeningReviewNearMiss,
   listeningReviewParams,
@@ -68,6 +69,7 @@ import {
 import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
@@ -626,7 +628,6 @@ export function ListeningReviewWorkspace() {
     () => (data?.preview ? 0 : (data?.review || []).filter((item: any) => Boolean(listeningReviewNearMiss(item))).length),
     [data],
   );
-  const dictationHref = useMemo(() => liveHref({ href: '/listening/dictation', today: null }), []);
   const showNextActions = Boolean(
     data
     && !data.preview
@@ -637,6 +638,14 @@ export function ListeningReviewWorkspace() {
     && params.from !== 'admin'
     && params.from !== 'my-class',
   );
+  // LIS-REVIEW-DICTATION-LINK-1 (D-399): open dictation on this paper, at the
+  // section with the most near-misses, through the same admission the test
+  // lists use. Only where the learner may move on freely (not mock/class).
+  const dictationHref = useMemo(() => {
+    if (!showNextActions || !data?.formId || !liveHref({ href: '/listening/dictation/session', today: null })) return null;
+    const section = listeningReviewDictationSection(data.review, data.sections);
+    return admitCorePlayer('listening_dictation', { test_id: data.formId, ...(section ? { section: String(section) } : {}) });
+  }, [data, showNextActions]);
   const showClassNextActions = Boolean(
     phase === 'ready'
     && data
