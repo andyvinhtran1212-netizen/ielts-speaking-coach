@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { listeningProgrammeResultHref } from '@/lib/listening-library-context.mjs';
 import { listeningQuestionTypeLabel, listeningSkillPracticeHref } from '@/lib/listening-question-types';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -197,8 +198,12 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
         : `${Math.round(accuracy * 100)}%`,
       perfect: accuracy === 1,
       reportOnly,
-      reviewHref: !reportOnly && status === 'submitted' && attemptId
-        ? `/listening/review?attempt_id=${encodeURIComponent(attemptId)}`
+      // LIS-ANALYTICS-PROGRAMME-LINK-1: a submitted programme attempt opens its
+      // self-review result page; an ordinary attempt keeps the review page.
+      reviewHref: status === 'submitted' && attemptId
+        ? reportOnly
+          ? listeningProgrammeResultHref('', attemptId)
+          : `/listening/review?attempt_id=${encodeURIComponent(attemptId)}`
         : null,
     };
   });
@@ -433,7 +438,14 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
           {data.recentAttempts.map((attempt) => (
             <li key={attempt.key}>
               {attempt.reviewHref ? (
-                <a className="recent-mode" href={attempt.reviewHref}>{attempt.title}</a>
+                <a
+                  className="recent-mode"
+                  href={attempt.reviewHref}
+                  aria-label={`${attempt.reportOnly ? 'Xem phần tự đối chiếu' : 'Xem chữa bài'}: ${attempt.title}`}
+                  title={attempt.reportOnly ? 'Xem phần tự đối chiếu' : 'Xem chữa bài'}
+                >
+                  {attempt.title}
+                </a>
               ) : (
                 <span className="recent-mode">{attempt.title}</span>
               )}
