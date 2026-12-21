@@ -35,6 +35,7 @@ from database import supabase_admin
 from services.question_visibility import redact_questions, should_reveal
 from services.band_rounding import ielts_round
 from services.speaking_topic_label import topic_label
+from services.pronunciation_sampling import PRON_NOT_SAMPLED_FEEDBACK
 from services.phoneme_ref import (
     PHONEME_REF,
     extract_weak_words_from_payload,
@@ -162,26 +163,29 @@ def _ps(name, **kw) -> ParagraphStyle:
     return ParagraphStyle(name, **kw)
 
 _T = {
-    # Purely ASCII labels — Helvetica is fine and guaranteed available
+    # Item 401: only number/ASCII-only styles stay on Helvetica (logo, the big
+    # band, criterion bands and abbreviations). Every style that carries a
+    # Vietnamese label uses the Unicode font (_VI_FONT/_VI_FONT_B); Helvetica
+    # has no glyph for "Đ", "Ệ"…
     "logo":    _ps("logo",    fontName="Helvetica-Bold",    fontSize=17, textColor=_C["teal"],    leading=21),
-    "sub":     _ps("sub",     fontName="Helvetica",         fontSize=9,  textColor=_C["muted"],   leading=12, spaceBefore=2),
-    "bnd_lbl": _ps("bnd_lbl", fontName="Helvetica",         fontSize=8,  textColor=_C["muted"],   alignment=TA_RIGHT, leading=11),
+    "sub":     _ps("sub",     fontName=_VI_FONT,            fontSize=9,  textColor=_C["muted"],   leading=12, spaceBefore=2),
+    "bnd_lbl": _ps("bnd_lbl", fontName=_VI_FONT,            fontSize=8,  textColor=_C["muted"],   alignment=TA_RIGHT, leading=11),
     "bnd_big": _ps("bnd_big", fontName="Helvetica-Bold",    fontSize=44, textColor=_C["teal"],    alignment=TA_RIGHT, leading=52),
     "bnd_na":  _ps("bnd_na",  fontName="Helvetica-Bold",    fontSize=32, textColor=_C["v_muted"], alignment=TA_RIGHT, leading=40),
-    "sec":     _ps("sec",     fontName="Helvetica-Bold",    fontSize=12, textColor=_C["navy"],    leading=15),
+    "sec":     _ps("sec",     fontName=_VI_FONT_B,          fontSize=12, textColor=_C["navy"],    leading=15),
     "cr_abbr": _ps("cr_abbr", fontName="Helvetica-Bold",    fontSize=10, textColor=_C["navy"],    leading=13),
-    "cr_full": _ps("cr_full", fontName="Helvetica",         fontSize=8,  textColor=_C["muted"],   leading=10),
+    "cr_full": _ps("cr_full", fontName=_VI_FONT,            fontSize=8,  textColor=_C["muted"],   leading=10),
     "cr_bnd":  _ps("cr_bnd",  fontName="Helvetica-Bold",    fontSize=16, textColor=_C["teal"],    alignment=TA_CENTER, leading=20),
     "cr_na":   _ps("cr_na",   fontName="Helvetica",         fontSize=13, textColor=_C["v_muted"], alignment=TA_CENTER, leading=17),
-    "q_num":   _ps("q_num",   fontName="Helvetica-Bold",    fontSize=8,  textColor=_C["teal"],    leading=11, spaceBefore=2),
-    "q_bnd":   _ps("q_bnd",   fontName="Helvetica-Bold",    fontSize=9,  textColor=_C["teal"],    leading=12, spaceAfter=5),
+    "q_num":   _ps("q_num",   fontName=_VI_FONT_B,          fontSize=8,  textColor=_C["teal"],    leading=11, spaceBefore=2),
+    "q_bnd":   _ps("q_bnd",   fontName=_VI_FONT_B,          fontSize=9,  textColor=_C["teal"],    leading=12, spaceAfter=5),
     # lbl carries Vietnamese captions ("LUYỆN PHÁT ÂM — GỢI Ý CHUNG"): Ệ/Ợ have no
     # Helvetica glyph, so it uses the Unicode bold (falls back to Helvetica-Bold
     # only when no TTF is found, same as every other Vietnamese style).
     "lbl":     _ps("lbl",     fontName=_VI_FONT_B,          fontSize=8,  textColor=_C["muted"],   leading=11, spaceAfter=2),
-    "no_rsp":  _ps("no_rsp",  fontName="Helvetica-Oblique", fontSize=9,  textColor=_C["v_muted"], leading=13),
-    "ft_gen":  _ps("ft_gen",  fontName="Helvetica",         fontSize=8,  textColor=_C["v_muted"], alignment=TA_CENTER, leading=11),
-    "ft_hd":   _ps("ft_hd",   fontName="Helvetica-Bold",    fontSize=10, textColor=_C["navy"],    leading=14, spaceAfter=4),
+    "no_rsp":  _ps("no_rsp",  fontName=_VI_FONT,            fontSize=9,  textColor=_C["v_muted"], leading=13),
+    "ft_gen":  _ps("ft_gen",  fontName=_VI_FONT,            fontSize=8,  textColor=_C["v_muted"], alignment=TA_CENTER, leading=11),
+    "ft_hd":   _ps("ft_hd",   fontName=_VI_FONT_B,          fontSize=10, textColor=_C["navy"],    leading=14, spaceAfter=4),
     # Content that may contain Vietnamese — use Unicode-capable font (_VI_FONT)
     "meta":    _ps("meta",    fontName=_VI_FONT,   fontSize=9,  textColor=_C["slate"],   leading=15),
     "cr_fb":   _ps("cr_fb",   fontName=_VI_FONT,   fontSize=9,  textColor=_C["slate"],   leading=13),
@@ -388,25 +392,25 @@ def _render_pdf(
 
     # ── Header (logo + meta left | band score right) ───────────────────────────
     meta_xml = (
-        f"<b>Candidate:</b> {_esc(user_display)}<br/>"
-        f"<b>Date:</b> {_esc(date_str)}    <b>Part:</b> {_esc(part_label)}<br/>"
-        f"<b>Topic:</b> {_esc(topic)}"
+        f"<b>Học viên:</b> {_esc(user_display)}<br/>"
+        f"<b>Ngày:</b> {_esc(date_str)}    <b>Part:</b> {_esc(part_label)}<br/>"
+        f"<b>Chủ đề:</b> {_esc(topic)}"
     )
     left_col = [
         Paragraph("IELTS Speaking Coach", _T["logo"]),
-        Paragraph("Performance Report · averlearning.com", _T["sub"]),
+        Paragraph("Phiếu kết quả Speaking · averlearning.com", _T["sub"]),
         Spacer(1, 8),
         Paragraph(meta_xml, _T["meta"]),
     ]
 
     if overall_band is not None:
         right_col = [
-            Paragraph("Overall Band",              _T["bnd_lbl"]),
+            Paragraph("Band tổng quan",            _T["bnd_lbl"]),
             Paragraph(f"{_round_half(overall_band):.1f}", _T["bnd_big"]),
         ]
     else:
         right_col = [
-            Paragraph("Overall Band", _T["bnd_lbl"]),
+            Paragraph("Band tổng quan", _T["bnd_lbl"]),
             Paragraph("—",            _T["bnd_na"]),
         ]
 
@@ -424,14 +428,14 @@ def _render_pdf(
     story.append(hdr)
     story.append(Spacer(1, 18))
 
-    # ── Score Overview ─────────────────────────────────────────────────────────
-    story.append(_section_title("Score Overview"))
+    # ── Điểm theo 4 tiêu chí (Score Overview) ─────────────────────────────────────────────────────
+    story.append(_section_title("Điểm theo 4 tiêu chí"))
     story.append(Spacer(1, 8))
     story.append(_build_criteria_table(band_vals, fb_texts))
     story.append(Spacer(1, 22))
 
-    # ── Question Details ───────────────────────────────────────────────────────
-    story.append(_section_title("Question Details"))
+    # ── Chi tiết từng câu hỏi (Question Details) ─────────────────────────────────────────────────────
+    story.append(_section_title("Chi tiết từng câu hỏi"))
     story.append(Spacer(1, 10))
     for block in _build_question_blocks(questions, responses_by_qid):
         story.append(block)
@@ -441,7 +445,7 @@ def _render_pdf(
     story.append(Spacer(1, 14))
     story.append(HRFlowable(width=_COL_W, thickness=1, color=_C["border"]))
     story.append(Spacer(1, 10))
-    story.append(Paragraph(f"averlearning.com · IELTS Speaking Coach · Generated {gen_date}", _T["ft_gen"]))
+    story.append(Paragraph(f"averlearning.com · IELTS Speaking Coach · Tạo ngày {gen_date}", _T["ft_gen"]))
     story.append(Spacer(1, 12))
 
     str_items  = [Paragraph(f"- {_esc(s)}", _T["ft_li"]) for s in strengths]    or [Paragraph("—", _T["ft_li"])]
@@ -449,8 +453,8 @@ def _render_pdf(
 
     ft = Table(
         [[
-            [Paragraph("Strengths",      _T["ft_hd"])] + str_items,
-            [Paragraph("Areas to Improve", _T["ft_hd"])] + impr_items,
+            [Paragraph("Điểm mạnh",      _T["ft_hd"])] + str_items,
+            [Paragraph("Cần cải thiện", _T["ft_hd"])] + impr_items,
         ]],
         colWidths=[_COL_W * 0.495, _COL_W * 0.495],
         hAlign="LEFT",
@@ -558,6 +562,19 @@ def _build_pronunciation_pills(r: dict | None) -> list:
 
 # ── Phoneme drill-down (parity with result.html _buildPhonemeDrilldown) ────────
 
+def _build_not_sampled_note(r: dict | None, fb: dict | None, is_practice_fb: bool) -> list:
+    """SPK-PDF-NOT-SAMPLED-NOTE-1: an answer the session did not send to
+    pronunciation assessment says so, like /practice and /result do.
+    Test-mode feedback that already stores this exact text as its "P —
+    Pronunciation" row is not repeated; older test answers stored other text,
+    so they still get the note. NULL/segment/full scopes are unchanged."""
+    if not r or r.get("pronunciation_sample_scope") != "not_sampled":
+        return []
+    if fb and not is_practice_fb and fb.get("p_feedback") == PRON_NOT_SAMPLED_FEEDBACK:
+        return []
+    return [Paragraph(_esc(PRON_NOT_SAMPLED_FEEDBACK), _T["note_vn"]), Spacer(1, 6)]
+
+
 def _build_phoneme_section(r: dict | None) -> list:
     """Weak-word phoneme breakdown from the raw pronunciation_payload. Mirrors the
     result.html accordion (rendered statically/expanded for print). Legacy pre-15.1
@@ -632,7 +649,7 @@ def _build_grammar_section(fb: dict | None) -> list:
             order.append(cat)
         groups[cat].append(e)
 
-    out: list = [Paragraph("GRAMMAR ISSUES (LANGUAGETOOL)", _T["lbl"])]
+    out: list = [Paragraph("LỖI NGỮ PHÁP (LANGUAGETOOL)", _T["lbl"])]
     for cat in order:
         out.append(Paragraph(_esc(_GRAMMAR_CAT_LABELS.get(cat, cat)), _T["gr_cat"]))
         for e in groups[cat]:
@@ -656,7 +673,7 @@ def _build_grammar_section(fb: dict | None) -> list:
 
 def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
     if not questions:
-        return [Paragraph("No questions recorded.", _T["no_rsp"])]
+        return [Paragraph("Chưa có câu hỏi nào.", _T["no_rsp"])]
 
     blocks = []
     for i, q in enumerate(questions, start=1):
@@ -685,7 +702,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             block.append(HRFlowable(width="100%", thickness=1, color=_C["border"]))
             block.append(Spacer(1, 10))
 
-        block.append(Paragraph(f"QUESTION {i}", _T["q_num"]))
+        block.append(Paragraph(f"CÂU {i}", _T["q_num"]))
         block.append(Paragraph(_esc(q_text), _T["q_txt"]))
 
         if q_band is not None:
@@ -693,11 +710,11 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
         # Transcript block
         if transcript:
-            block.append(Paragraph("TRANSCRIPT", _T["lbl"]))
+            block.append(Paragraph("BẢN GHI LỜI NÓI", _T["lbl"]))
             block.append(Paragraph(_esc(transcript), _T["trans"]))
             block.append(Spacer(1, 8))
         else:
-            block.append(Paragraph("No recording submitted yet.", _T["no_rsp"]))
+            block.append(Paragraph("Chưa có câu trả lời.", _T["no_rsp"]))
 
         # Structured grammar errors (LanguageTool) — mode-independent, sits below
         # the transcript (parity with result.html line 616).
@@ -708,7 +725,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Strengths
             strengths = fb.get("strengths") or []
             if strengths:
-                block.append(Paragraph("STRENGTHS", _T["lbl"]))
+                block.append(Paragraph("ĐIỂM MẠNH", _T["lbl"]))
                 for s in strengths:
                     block.append(Paragraph(f"• {_esc(s)}", _T["ft_li"]))
                 block.append(Spacer(1, 6))
@@ -716,7 +733,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Grammar Issues
             grammar = fb.get("grammar_issues") or []
             if grammar:
-                block.append(Paragraph("GRAMMAR ISSUES", _T["lbl"]))
+                block.append(Paragraph("LỖI NGỮ PHÁP", _T["lbl"]))
                 for g in grammar:
                     block.append(Paragraph(f"• {_esc(g)}", _T["ft_li"]))
                 block.append(Spacer(1, 6))
@@ -724,7 +741,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Vocabulary Issues
             vocab = fb.get("vocabulary_issues") or []
             if vocab:
-                block.append(Paragraph("VOCABULARY ISSUES", _T["lbl"]))
+                block.append(Paragraph("LỖI TỪ VỰNG", _T["lbl"]))
                 for v in vocab:
                     block.append(Paragraph(f"• {_esc(v)}", _T["ft_li"]))
                 block.append(Spacer(1, 6))
@@ -740,7 +757,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Corrections
             corrections = fb.get("corrections") or []
             if corrections:
-                block.append(Paragraph("CORRECTIONS", _T["lbl"]))
+                block.append(Paragraph("SỬA LỖI", _T["lbl"]))
                 for c in corrections:
                     orig  = _esc(c.get("original", ""))
                     fixed = _esc(c.get("corrected", ""))
@@ -757,7 +774,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Sample Answer
             sample = fb.get("sample_answer") or ""
             if sample:
-                block.append(Paragraph("SAMPLE ANSWER", _T["lbl"]))
+                block.append(Paragraph("CÂU TRẢ LỜI MẪU", _T["lbl"]))
                 block.append(Paragraph(_esc(sample), _T["impr"]))
                 block.append(Spacer(1, 6))
 
@@ -774,7 +791,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Strengths
             strengths = fb.get("strengths") or []
             if strengths:
-                block.append(Paragraph("STRENGTHS", _T["lbl"]))
+                block.append(Paragraph("ĐIỂM MẠNH", _T["lbl"]))
                 for s in strengths:
                     block.append(Paragraph(f"• {_esc(s)}", _T["ft_li"]))
                 block.append(Spacer(1, 6))
@@ -782,7 +799,7 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Improvements
             improvements = fb.get("improvements") or []
             if improvements:
-                block.append(Paragraph("AREAS TO IMPROVE", _T["lbl"]))
+                block.append(Paragraph("CẦN CẢI THIỆN", _T["lbl"]))
                 for imp in improvements:
                     block.append(Paragraph(f"• {_esc(imp)}", _T["ft_li"]))
                 block.append(Spacer(1, 6))
@@ -790,13 +807,16 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             # Band 7+ model answer
             improved = fb.get("improved_response") or ""
             if improved:
-                block.append(Paragraph("BAND 7+ MODEL ANSWER", _T["lbl"]))
+                block.append(Paragraph("BÀI NÓI MẪU BAND 7+", _T["lbl"]))
                 block.append(Paragraph(_esc(improved), _T["impr"]))
                 block.append(Spacer(1, 6))
 
         # Pronunciation pills + phoneme drill-down — mode-independent, at the end
         # of the question block (parity with result.html _buildPronBlock).
-        block.extend(_build_pronunciation_pills(response))
+        pills = _build_pronunciation_pills(response)
+        block.extend(pills)
+        if not pills:
+            block.extend(_build_not_sampled_note(response, fb, is_practice_fb))
         block.extend(_build_phoneme_section(response))
 
         blocks.extend(block)

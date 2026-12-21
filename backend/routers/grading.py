@@ -264,10 +264,9 @@ _PRON_UNAVAILABLE_FEEDBACK = (
 # Same idea as the practice screen's not_sampled note (#3456) and true even when
 # no answer of the session is long enough to be sampled (then "một câu trả lời
 # khác" would be false). Stored feedback of earlier answers keeps its old text.
-_PRON_NOT_SAMPLED_FEEDBACK = (
-    "Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm "
-    "trên một câu trả lời đủ dài."
-)
+# The text lives in services/pronunciation_sampling.py so the PDF export can
+# show it too (SPK-PDF-NOT-SAMPLED-NOTE-1); this name stays for callers/tests.
+from services.pronunciation_sampling import PRON_NOT_SAMPLED_FEEDBACK as _PRON_NOT_SAMPLED_FEEDBACK  # noqa: E402
 _PRON_SAMPLE_FLAG = "pron_sample_window"
 
 

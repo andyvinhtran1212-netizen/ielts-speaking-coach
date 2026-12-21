@@ -1351,3 +1351,11 @@ Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link 
 | `frontend/tests/sprint-20-3-l2-skill-and-admin.test.mjs:133` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` Shadow DOM primary-nav and zero-locked-spans behavioral assertions |
 | `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
 | `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |
+
+## `/listening/skills` retry token — 2026-12-21 (LIS-SKILLS-ERROR-RETRY-1 / D-421)
+
+The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can refetch after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ListeningSkillsBehavior` in Vitest) |
+|---|---|
+| `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |

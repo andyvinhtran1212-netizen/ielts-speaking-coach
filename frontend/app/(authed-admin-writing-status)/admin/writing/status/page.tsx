@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
 import { redirectUnderAdminFrameV2 } from '@/lib/admin-frame-redirect';
+import { writingNavigationHref } from '@/lib/admin-writing-navigation-model.mjs';
 import { writingStatusHref } from '@/lib/admin-writing-status-model.mjs';
 import { firstSearchParams, redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
@@ -20,9 +21,12 @@ async function AdminWritingStatusBody({ searchParams }: {
 }) {
   const params = await searchParams;
   const essayId = searchParamText(params.essay_id) || searchParamText(params.id);
-  redirectUnderAdminFrameV2('/admin/writing/status', {
-    essay_id: essayId || undefined,
-  });
+  // Item 394: the grade page needs the same context the status link carried
+  // (from=queue, queue filters, embed, mocklane, instructor view), or a Mock
+  // essay opened inside the exam frame loses its embed mode and lane.
+  const statusHref = writingNavigationHref('status', firstSearchParams(params));
+  const keep = Object.fromEntries(new URL(statusHref, 'http://admin.local').searchParams);
+  redirectUnderAdminFrameV2('/admin/writing/status', keep);
   const embed = params.embed === '1';
   // G02-T12: without an essay, back to the queue it came from (filters kept).
   if (!essayId) {
