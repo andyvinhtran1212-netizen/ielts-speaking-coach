@@ -225,6 +225,20 @@ it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () 
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
+// ORDER-SOURCE-UTM-1 (D-306): clause 1.4 of /privacy carries the approved
+// usage-data and 13-month retention wording verbatim.
+it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wording', () => {
+  const { container } = render(<PrivacyPage />);
+  const collected = container.querySelector('#dieu-1')?.textContent ?? '';
+  expect(collected).toContain('1.4');
+  expect(collected).toContain('Dữ liệu sử dụng');
+  expect(collected).toContain(
+    'Chúng tôi ghi trang bạn xem, trang dẫn bạn tới (chỉ tên miền) và mã chiến dịch trên đường dẫn (utm), kèm một mã ngẫu nhiên lưu trên trình duyệt trong 30 ngày, để biết người học tìm đến khoá qua kênh nào. Mã ngẫu nhiên chỉ dùng khi bạn chưa đăng nhập. Khi bạn đã đăng nhập, lượt xem được ghi kèm tài khoản để cải thiện bài học, và bị xoá khi bạn xoá tài khoản. Không dùng cookie quảng cáo, không chia sẻ cho bên thứ ba. Dữ liệu này được giữ 13 tháng.',
+  );
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
 // PRIVACY-4-2-RETENTION-COPY-1 (D-336 câu 5): clause 4.2 of /privacy carries
 // the approved 10-year anonymised transaction-record retention wording verbatim.
 it('/privacy clause 4.2 shows the approved account deletion and 10-year retention wording', () => {

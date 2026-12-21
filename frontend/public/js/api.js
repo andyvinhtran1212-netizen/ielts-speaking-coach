@@ -456,6 +456,9 @@
     // of JSON input" (seen on DELETE revoke + remove-user, which return 204).
     // Read the body as text and only JSON.parse when there's something, so a
     // successful empty response resolves to null instead of a fake error toast.
+    if (opts && typeof opts.onStatus === 'function') {
+      try { opts.onStatus(response.status); } catch (_) {}
+    }
     if (response.status === 204) return null;
     var text = await response.text();
     return text ? JSON.parse(text) : null;

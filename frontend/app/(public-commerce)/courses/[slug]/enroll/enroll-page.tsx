@@ -29,6 +29,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { createEnrollmentOrder, fetchCourseForViewer } from '@/lib/commerce-client';
+import { sendEnrollOrderCreated } from '@/lib/order-attribution.mjs';
 import {
   COURSE_ROW_LABELS,
   ORDERS_PAUSED_LABEL,
@@ -213,6 +214,7 @@ function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }
         if (gen !== generation.current) return;
         const code = answer?.order?.order_code;
         if (typeof code === 'string' && code) {
+          if (answer.created === true) sendEnrollOrderCreated(initial.slug);
           // replace: Back from the order page returns to the course, not to a
           // form whose order already exists.
           window.location.replace(orderHref(code));

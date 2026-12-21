@@ -83,7 +83,7 @@ export const PRIVACY: LegalDocument = {
         { n: '1.1', title: 'Thông tin tài khoản' },
         { n: '1.2', title: 'Bản ghi âm giọng nói', body: 'Chỉ khi bạn ghi âm bài Speaking. Dùng để chấm và trả nhận xét; giữ tối đa 60 ngày.' },
         { n: '1.3', title: 'Bài viết bạn nộp' },
-        { n: '1.4', title: 'Dữ liệu sử dụng' },
+        { n: '1.4', title: 'Dữ liệu sử dụng', body: 'Chúng tôi ghi trang bạn xem, trang dẫn bạn tới (chỉ tên miền) và mã chiến dịch trên đường dẫn (utm), kèm một mã ngẫu nhiên lưu trên trình duyệt trong 30 ngày, để biết người học tìm đến khoá qua kênh nào. Mã ngẫu nhiên chỉ dùng khi bạn chưa đăng nhập. Khi bạn đã đăng nhập, lượt xem được ghi kèm tài khoản để cải thiện bài học, và bị xoá khi bạn xoá tài khoản. Không dùng cookie quảng cáo, không chia sẻ cho bên thứ ba. Dữ liệu này được giữ 13 tháng.' },
       ],
     },
     {
