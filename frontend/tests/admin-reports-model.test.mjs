@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  activityReport, aiCostReport, cellKind, csvFileName, footTrafficQuery, formatCell, liveAdminHref,
+  NO_ATTEMPTS, NO_SCORE, activityReport, aiCostReport, cellKind, csvFileName, footTrafficQuery, formatCell, liveAdminHref,
   parseReportsQuery, rangeDays, rangeText, reportCsv, reportsHref, trafficReport,
 } from '../lib/admin-reports-model.mjs';
 import { ADMIN_NAV_GROUPS, adminNavMatch } from '../lib/admin-nav-registry.mjs';
@@ -284,6 +284,27 @@ describe('Hoạt động học viên · điểm trung bình và hoạt động g
       assert.equal(table.missingText, 'chưa có');
       assert.equal(csvRows(table)[index].split(',')[1], '', block);
     }
+  });
+
+  it('attempts but no usable score is "chưa có điểm", not "chưa có lượt" (screen and CSV)', () => {
+    // Backend: a submitted Listening attempt without auto-scored questions
+    // counts in attempts_7d but gives avg_score_7d = null.
+    const table = avgs(withSkills({
+      speaking: { ...overview().skills.speaking, sessions_7d: 2, avg_band_7d: null },
+      reading: { ...overview().skills.reading, attempts_7d: 0, avg_score_7d: null },
+      listening: { ...overview().skills.listening, attempts_7d: 1, avg_score_7d: null },
+    }));
+    assert.deepEqual(table.rows.map((r) => r[1]), [NO_SCORE, NO_ATTEMPTS, NO_SCORE]);
+    assert.deepEqual(shown(table), ['chưa có điểm', '—', 'chưa có điểm']);
+    assert.deepEqual(csvRows(table).map((line) => line.split(',')[1]), ['chưa có điểm', '—', 'chưa có điểm']);
+    assert.match(table.caption, /"chưa có điểm" = có lượt nhưng chưa lượt nào có điểm đủ điều kiện/);
+    // An unreadable count never claims "no attempt".
+    const unknown = avgs(withSkills({ listening: { ...overview().skills.listening, attempts_7d: undefined, avg_score_7d: null } }));
+    assert.equal(unknown.rows[2][1], NO_SCORE);
+    // A failed source still wins over both.
+    const failed = avgs(withSkills({ listening: { ...overview().skills.listening, attempts_7d: 1, avg_score_7d: null } }, { partial_failures: ['listening_recent'] }));
+    assert.equal(failed.rows[2][1], null);
+    assert.equal(csvRows(failed)[2].split(',')[1], '');
   });
 
   it('an average outside its scale is not shown as a number', () => {

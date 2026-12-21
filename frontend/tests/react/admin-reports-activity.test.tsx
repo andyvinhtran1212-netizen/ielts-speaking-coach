@@ -78,6 +78,21 @@ describe('AdminReports · tab Hoạt động: Bảng 3 and Bảng 4', () => {
     expect(averageCells()).toEqual(['6.3', 'chưa có', '—']);
   });
 
+  it('Bảng 3: attempts without a usable score say "chưa có điểm", not "—"', async () => {
+    serve(overview({ skills: { ...overview().skills, listening: { ...overview().skills.listening, attempts_7d: 1, avg_score_7d: null } } }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<AdminReports />);
+    await settle();
+    expect(averageCells()).toEqual(['6.3', '73,4%', 'chưa có điểm']);
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blobs[0]);
+    });
+    expect(text).toContain('Listening · tỉ lệ đúng trung bình,chưa có điểm,% câu đúng');
+  });
+
   it('Bảng 4: 20-row feed in Vietnam time, V1 user fallback and safe links', async () => {
     render(<AdminReports />);
     await settle();

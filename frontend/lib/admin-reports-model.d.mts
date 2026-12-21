@@ -43,6 +43,7 @@ export function rangeDays(range: number, now?: Date): { from: string; to: string
 export function rangeText(range: number, now?: Date): string;
 export function footTrafficQuery(range: number, now?: Date): URLSearchParams;
 export const NO_ATTEMPTS: '—';
+export const NO_SCORE: 'chưa có điểm';
 export function cellKind(table: Pick<ReportTable, 'columns' | 'rowKinds'>, rowIndex: number, columnIndex: number): ReportCellKind;
 export function formatCell(value: ReportCell, kind?: ReportCellKind): string;
 export function reportCsv(tables: Pick<ReportTable, 'title' | 'columns' | 'rows' | 'rowKinds'>[]): string;

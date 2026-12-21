@@ -72,9 +72,15 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
  * both say '—', while a failed read stays 'chưa có' / an empty CSV cell.
  */
 export const NO_ATTEMPTS = '—';
+/**
+ * Also answered, but the window has attempts and none of them yields a score
+ * the average can use (unfinished, ungraded, or no auto-scored question).
+ */
+export const NO_SCORE = 'chưa có điểm';
+const SENTINELS = new Set([NO_ATTEMPTS, NO_SCORE]);
 
 export function formatCell(value, kind = 'text') {
-  if (kind !== 'text' && value === NO_ATTEMPTS) return NO_ATTEMPTS;
+  if (kind !== 'text' && SENTINELS.has(value)) return value;
   if (value == null || (kind !== 'text' && !isNum(value))) return 'chưa có';
   if (kind === 'count') return value.toLocaleString('vi-VN');
   if (kind === 'usd') return `${value.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$`;
@@ -91,7 +97,7 @@ const FORMULA_START = /^[=+\-@\t\r]/;
 
 /** CSV cell: dot decimals, US$ with two digits, a missing value is an empty cell. */
 function csvCell(value, kind = 'text') {
-  if (kind !== 'text' && value === NO_ATTEMPTS) return NO_ATTEMPTS;
+  if (kind !== 'text' && SENTINELS.has(value)) return value;
   if (value == null || (kind !== 'text' && !isNum(value))) return '';
   let out;
   if (kind === 'usd') out = value.toFixed(2);
@@ -216,17 +222,23 @@ export function activityReport(raw, range) {
   const cohortsReason = cohortsOk ? 'chưa có học viên nào trong lớp' : 'danh sách lớp không đọc được';
 
   // Bảng 3: 7-day averages. A failed recent block breaks only its own row
-  // (null → 'chưa có'); an answered block with no attempt is NO_ATTEMPTS ('—').
-  const average = (label, value, block, valid) => [
-    label,
-    !ok(block) ? null : value == null ? NO_ATTEMPTS : valid(value) ? value : null,
-  ];
+  // (null → 'chưa có'). The backend sends a null average when no attempt has
+  // a usable score, not only when there is no attempt: a 0 count of the same
+  // block is NO_ATTEMPTS ('—'), anything else is NO_SCORE.
+  const average = (label, value, count, block, valid) => {
+    let cell = null;
+    if (ok(block)) {
+      if (value == null) cell = num(count) === 0 ? NO_ATTEMPTS : NO_SCORE;
+      else if (valid(value)) cell = value;
+    }
+    return [label, cell];
+  };
   const band = (v) => isNum(v) && v >= 0 && v <= 9;
   const fraction = (v) => isNum(v) && v >= 0 && v <= 1;
   const averages = {
     id: 'averages',
     title: 'Bảng 3 · Điểm trung bình 7 ngày',
-    caption: 'Luôn là 7 ngày gần nhất: nguồn chưa nhận khoảng thời gian khác. — = 7 ngày qua chưa có lượt.',
+    caption: 'Luôn là 7 ngày gần nhất: nguồn chưa nhận khoảng thời gian khác. — = 7 ngày qua chưa có lượt. "chưa có điểm" = có lượt nhưng chưa lượt nào có điểm đủ điều kiện tính trung bình.',
     source: 'Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.',
     missingText: 'chưa có',
     columns: [
@@ -236,9 +248,9 @@ export function activityReport(raw, range) {
     ],
     rowKinds: ['band', 'pct', 'pct'],
     rows: [
-      [...average('Speaking · band trung bình', k.speaking?.avg_band_7d, 'sessions_recent', band), 'band IELTS'],
-      [...average('Reading · tỉ lệ đúng trung bình', k.reading?.avg_score_7d, 'reading_recent', fraction), '% câu đúng'],
-      [...average('Listening · tỉ lệ đúng trung bình', k.listening?.avg_score_7d, 'listening_recent', fraction), '% câu đúng'],
+      [...average('Speaking · band trung bình', k.speaking?.avg_band_7d, k.speaking?.sessions_7d, 'sessions_recent', band), 'band IELTS'],
+      [...average('Reading · tỉ lệ đúng trung bình', k.reading?.avg_score_7d, k.reading?.attempts_7d, 'reading_recent', fraction), '% câu đúng'],
+      [...average('Listening · tỉ lệ đúng trung bình', k.listening?.avg_score_7d, k.listening?.attempts_7d, 'listening_recent', fraction), '% câu đúng'],
     ],
   };
 
