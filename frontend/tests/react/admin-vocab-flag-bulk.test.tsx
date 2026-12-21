@@ -165,3 +165,52 @@ it('disables apply when will_change is 0', async () => {
   const preview = await screen.findByRole('region', { name: 'Kết quả xem trước bật sổ từ theo lớp' });
   expect((within(preview).getByRole('button', { name: 'Xác nhận áp dụng' }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it('surfaces cohort load failure distinctly from an empty roster while stats still render', async () => {
+  const get = vi.fn(async (url: string) => {
+    if (url === '/admin/vocab/stats') {
+      return { vocab_bank_total: 123, fp_reports_total: 1, fp_rate_percent: 2.4, users_with_vocab_enabled: 8 };
+    }
+    if (url === '/admin/cohorts?is_active=true') {
+      throw new Error('503 unavailable');
+    }
+    return FLASHCARDS;
+  });
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post: vi.fn() } });
+
+  render(<AdminVocabStats />);
+  const alert = await screen.findByRole('alert');
+  expect(within(alert).getByText('Không tải được danh sách lớp: 503 unavailable')).toBeTruthy();
+  expect(screen.getByText('Không tải được danh sách lớp đang hoạt động. Vui lòng thử làm mới.')).toBeTruthy();
+  expect(screen.queryByText('Chưa có lớp đang hoạt động để chọn.')).toBeNull();
+  expect(screen.getByText('123')).toBeTruthy();
+  expect(screen.getByText('Manual stacks')).toBeTruthy();
+});
+
+it('clears stale cohorts and selection when refresh returns a malformed cohorts payload', async () => {
+  let cohortsResponse: unknown = { cohorts: [{ id: 'c-1', name: 'Class 1' }] };
+  const get = vi.fn(async (url: string) => {
+    if (url === '/admin/vocab/stats') {
+      return { vocab_bank_total: 10, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 5 };
+    }
+    if (url === '/admin/cohorts?is_active=true') {
+      return cohortsResponse;
+    }
+    return FLASHCARDS;
+  });
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post: vi.fn() } });
+
+  render(<AdminVocabStats />);
+  const classBox = await screen.findByLabelText('Class 1');
+  fireEvent.click(classBox);
+  expect((screen.getByRole('button', { name: 'Xem trước' }) as HTMLButtonElement).disabled).toBe(false);
+
+  cohortsResponse = { unexpected: true };
+  fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+
+  const alert = await screen.findByRole('alert');
+  expect(within(alert).getByText('Danh sách lớp trả về dữ liệu không đúng định dạng.')).toBeTruthy();
+  expect(screen.queryByLabelText('Class 1')).toBeNull();
+  expect(screen.getByText('Không tải được danh sách lớp đang hoạt động. Vui lòng thử làm mới.')).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Xem trước' }) as HTMLButtonElement).disabled).toBe(true);
+});

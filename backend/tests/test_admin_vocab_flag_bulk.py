@@ -32,6 +32,8 @@ class _Query:
         self._insert = None
         self._limit = None
         self._offset = 0
+        self._order_col = None
+        self._order_desc = False
 
     def select(self, *_args, **_kwargs):
         return self
@@ -54,7 +56,9 @@ class _Query:
         self._limit = end - start + 1
         return self
 
-    def order(self, *_args, **_kwargs):
+    def order(self, col, desc=False, **_kwargs):
+        self._order_col = col
+        self._order_desc = bool(desc)
         return self
 
     def update(self, values):
@@ -81,17 +85,30 @@ class _Query:
                 r.update(copy.deepcopy(self._update))
                 self._db.writes.append((self._table, "update", r.get("id"), copy.deepcopy(self._update)))
             return _Result(copy.deepcopy(rows))
-        if self._limit is not None:
-            rows = rows[self._offset: self._offset + self._limit]
+        if self._order_col is not None:
+            col = self._order_col
+            rows = sorted(
+                rows,
+                key=lambda r: (r.get(col) is None, str(r.get(col) or "")),
+                reverse=self._order_desc,
+            )
+        effective_limit = self._limit
+        if self._db.page_cap is not None:
+            effective_limit = (
+                self._db.page_cap if effective_limit is None else min(effective_limit, self._db.page_cap)
+            )
+        if effective_limit is not None:
+            rows = rows[self._offset: self._offset + effective_limit]
         return _Result(copy.deepcopy(rows))
 
 
 class _FakeDB:
-    def __init__(self, tables: dict):
+    def __init__(self, tables: dict, *, page_cap: int | None = None):
         self.tables = tables
         self.writes: list = []
         self.fail_user_ids: set[str] = set()
         self.fail_audit = False
+        self.page_cap = page_cap
 
     def table(self, name: str):
         return _Query(self, name)
@@ -288,3 +305,55 @@ def test_non_admin_forbidden_and_invalid_payloads_rejected(env):
         headers={"Authorization": "Bearer admin"},
     )
     assert missing_expected.status_code == 422
+
+
+def test_all_cohorts_filters_active_in_db_and_paginates_past_page_cap(env):
+    db = env["db"]
+    db.page_cap = 500
+    # Inactive cohorts sort BEFORE active ones (0000... < 1111...): without DB-side
+    # eq("is_active", True), page 1 would contain only inactive rows.
+    for i in range(600):
+        db.tables["cohorts"].append(
+            {"id": f"00000000-0000-4000-8000-{i:012d}", "name": f"Inactive {i}", "is_active": False, "archived_at": None}
+        )
+    # 500 active filler cohorts sort between C2 (2222...) and C_PAGE2 (ffff...),
+    # pushing C_PAGE2 onto page 2 even after filtering is_active=True.
+    for i in range(500):
+        db.tables["cohorts"].append(
+            {"id": f"55555555-0000-4000-8000-{i:012d}", "name": f"Active Filler {i}", "is_active": True, "archived_at": None}
+        )
+    c_page2 = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    db.tables["cohorts"].append({"id": c_page2, "name": "Page 2 Active", "is_active": True, "archived_at": None})
+    db.tables["student_cohort_memberships"].append(
+        {"id": "m-page2", "cohort_id": c_page2, "student_id": "s-page2", "is_active": True}
+    )
+    db.tables["students"].append({"id": "s-page2", "user_id": "u-page2"})
+    db.tables["users"].append({"id": "u-page2", "role": "student", "email": "p2@example.com", "feature_flags": {}})
+
+    preview = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={"cohort_ids": "all_cohorts", "enabled": True, "dry_run": True},
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert preview.status_code == 200
+    assert preview.json() == {
+        "targets": 4,        # u-dup, u-already, u-student-role, u-page2
+        "already": 1,        # u-already
+        "will_change": 3,    # u-dup, u-student-role, u-page2
+        "no_account": 1,     # s-noacc
+        "global_enabled": False,
+    }
+
+    applied = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={"cohort_ids": "all_cohorts", "enabled": True, "dry_run": False, "expected_count": 3},
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert applied.status_code == 200
+    assert applied.json() == {"changed": 3, "failed": 0}
+    by_id = {u["id"]: u for u in db.tables["users"]}
+    assert by_id["u-page2"]["feature_flags"] == {"vocab_enabled": True}
+    assert by_id["u-dup"]["feature_flags"] == {"flashcard_enabled": True, "vocab_enabled": True}
+    assert by_id["u-student-role"]["feature_flags"] == {"vocab_enabled": True}
+    assert by_id["u-legacy"]["feature_flags"] == {}
+    assert by_id["u-arch"]["feature_flags"] == {}

@@ -93,6 +93,7 @@ export function AdminVocabStats() {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [confirmFlag, setConfirmFlag] = useState<{ userId: string; enabled: boolean } | null>(null);
   const [cohorts, setCohorts] = useState<CohortOption[]>([]);
+  const [cohortsLoadFailed, setCohortsLoadFailed] = useState(false);
   const [allCohorts, setAllCohorts] = useState(false);
   const [selectedCohortIds, setSelectedCohortIds] = useState<string[]>([]);
   const [bulkEnabled, setBulkEnabled] = useState(true);
@@ -120,7 +121,29 @@ export function AdminVocabStats() {
       if (normalized) setFlashcards(normalized); else nextErrors.push('Flashcards stats trả về dữ liệu không đúng định dạng.');
     } else nextErrors.push(`Không tải được Flashcards stats: ${messageOf(flashcardResult.reason)}`);
     if (cohortResult.status === 'fulfilled') {
-      setCohorts(normalizeCohorts(cohortResult.value));
+      const value = cohortResult.value;
+      const hasCohortArray = Boolean(
+        value
+        && typeof value === 'object'
+        && !Array.isArray(value)
+        && Array.isArray((value as { cohorts?: unknown }).cohorts),
+      );
+      if (hasCohortArray) {
+        setCohorts(normalizeCohorts(value));
+        setCohortsLoadFailed(false);
+      } else {
+        setCohorts([]);
+        setSelectedCohortIds([]);
+        setBulkPreview((prev) => (prev && prev.cohortIds !== 'all_cohorts' ? null : prev));
+        setCohortsLoadFailed(true);
+        nextErrors.push('Danh sách lớp trả về dữ liệu không đúng định dạng.');
+      }
+    } else {
+      setCohorts([]);
+      setSelectedCohortIds([]);
+      setBulkPreview((prev) => (prev && prev.cohortIds !== 'all_cohorts' ? null : prev));
+      setCohortsLoadFailed(true);
+      nextErrors.push(`Không tải được danh sách lớp: ${messageOf(cohortResult.reason)}`);
     }
     setErrors(nextErrors); setLoading(false);
   }, []);
@@ -308,7 +331,13 @@ export function AdminVocabStats() {
                 <span>{cohort.name}</span>
               </label>
             ))}
-            {!allCohorts && cohorts.length === 0 && <small className="avv-bulk-empty">Chưa có lớp đang hoạt động để chọn.</small>}
+            {!allCohorts && cohorts.length === 0 && (
+              <small className="avv-bulk-empty">
+                {cohortsLoadFailed
+                  ? 'Không tải được danh sách lớp đang hoạt động. Vui lòng thử làm mới.'
+                  : 'Chưa có lớp đang hoạt động để chọn.'}
+              </small>
+            )}
           </div>
           <div>
             <button

@@ -117,6 +117,7 @@ async def admin_set_vocab_flag(
 # ── VOCAB FLAG BULK (VOCAB-FLAG-BULK-COHORT-1 / #234 / D-257) ────────────────
 
 _BULK_USER_CHUNK = 100
+_BULK_COHORT_PAGE_SIZE = 500
 _BULK_ALLOWED_ROLES = frozenset({"user", "student"})
 
 
@@ -161,17 +162,39 @@ class _BulkCountConflict(Exception):
 
 
 def _fetch_bulk_cohorts(db, cohort_ids: list[str] | Literal["all_cohorts"]) -> list[str]:
+    rows: list[dict] = []
     if cohort_ids == "all_cohorts":
-        rows = (db.table("cohorts").select("id, is_active, archived_at").execute().data) or []
+        offset = 0
+        while True:
+            page = (
+                db.table("cohorts")
+                .select("id, is_active, archived_at")
+                .eq("is_active", True)
+                .order("id")
+                .range(offset, offset + _BULK_COHORT_PAGE_SIZE - 1)
+                .execute()
+                .data
+            ) or []
+            rows.extend(page)
+            if len(page) < _BULK_COHORT_PAGE_SIZE:
+                break
+            offset += _BULK_COHORT_PAGE_SIZE
     else:
-        rows = (
-            db.table("cohorts")
-            .select("id, is_active, archived_at")
-            .in_("id", cohort_ids)
-            .execute()
-            .data
-        ) or []
-    return [
+        for offset in range(0, len(cohort_ids), _BULK_USER_CHUNK):
+            chunk = cohort_ids[offset:offset + _BULK_USER_CHUNK]
+            rows.extend(
+                (
+                    db.table("cohorts")
+                    .select("id, is_active, archived_at")
+                    .eq("is_active", True)
+                    .in_("id", chunk)
+                    .order("id")
+                    .execute()
+                    .data
+                )
+                or []
+            )
+    return list(dict.fromkeys(
         str(row["id"])
         for row in rows
         if (
@@ -180,7 +203,7 @@ def _fetch_bulk_cohorts(db, cohort_ids: list[str] | Literal["all_cohorts"]) -> l
             and row.get("is_active") is not False
             and not class_archive_service.is_cohort_archived(row)
         )
-    ]
+    ))
 
 
 def _resolve_bulk_vocab_targets(
