@@ -126,10 +126,15 @@ class GradingOrchestrator:
 
         enforce_ai_kill_switch(self._feature or "speaking_grading")
         events: list[FallbackEvent] = []
+        cancelled = False
         try:
             return await self._walk(events, system_prompt, user_message, **kwargs)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
-            self._record_failures(events)
+            if not cancelled:
+                self._record_failures(events)
 
     def _record_failures(self, events: list[FallbackEvent]) -> None:
         """One failure-log row per non-success attempt (AIOPS-0024 FR-007).

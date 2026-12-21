@@ -33,6 +33,10 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 vi.mock('@/lib/admin-overview-api', () => overviewApi);
 vi.mock('@/lib/admin-error-logs-api', () => errorLogsApi);
+vi.mock('@/lib/admin-ai-api', () => ({
+  getAdminAiFailures1h: vi.fn().mockResolvedValue({ store_status: 'ok', by_provider_feature: [] }),
+  getAdminAiUsage1h: vi.fn().mockResolvedValue({ totals: { calls: 0 } }),
+}));
 
 import { AdminErrorLogs } from '@/app/(authed-admin)/(error-logs)/admin/error-logs/admin-error-logs';
 import AdminErrorLogsPage from '@/app/(authed-admin)/(error-logs)/admin/error-logs/page';
@@ -125,7 +129,7 @@ describe('AdminOverview — "Lỗi máy chủ 24 giờ" card (BACKEND-5XX-BY-ROU
 
     const attentionSection = screen.getByRole('region', { name: 'Cần chú ý' });
     const attentionLinks = within(attentionSection).getAllByRole('link');
-    expect(attentionLinks).toHaveLength(3);
+    expect(attentionLinks).toHaveLength(4);
     expect(attentionLinks[1]).toBe(card);
   });
 

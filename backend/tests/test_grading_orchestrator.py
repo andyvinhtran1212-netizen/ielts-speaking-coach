@@ -345,3 +345,39 @@ def test_build_default_includes_all_three_when_both_keys_present():
     assert set(build_default(_RolledBack()).providers.keys()) == {
         "claude_haiku", "gemini", "claude_sonnet",
     }
+
+
+@pytest.mark.asyncio
+async def test_cancelled_speaking_call_records_no_final_failure(monkeypatch):
+    """AI-ERROR-RATE-ALERT-1 (#156): CancelledError mid-chain must not emit outcome='final'."""
+    import asyncio
+    from services import ai_failure_log
+
+    recorded: list[dict] = []
+    monkeypatch.setattr(ai_failure_log, "record", lambda **kw: recorded.append(kw))
+
+    class _CancellingProvider:
+        def __init__(self):
+            self.model = "gemini-test"
+            self.retry_attempts = 0
+
+        async def invoke(self, *_args, **_kwargs):
+            raise asyncio.CancelledError()
+
+    class _FailingProvider:
+        def __init__(self):
+            self.model = "claude-haiku-test"
+            self.retry_attempts = 0
+
+        async def invoke(self, *_args, **_kwargs):
+            raise RetryableError(provider="claude_haiku", status=529)
+
+    orch = GradingOrchestrator(
+        {"claude_haiku": _FailingProvider(), "gemini": _CancellingProvider()},
+        feature="speaking_grading",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await orch.invoke("sys", "user", order=("claude_haiku", "gemini"), sleep=_noop_sleep)
+
+    assert recorded == []
+    assert not any(row.get("outcome") == "final" for row in recorded)
