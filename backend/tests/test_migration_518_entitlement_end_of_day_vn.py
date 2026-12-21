@@ -51,8 +51,13 @@ def _expected_eod_vn(ts: datetime) -> datetime:
 
 
 def _squash(sql: str) -> str:
+    """Collapse whitespace outside single-quoted SQL literals while stripping -- comments."""
     no_comments = re.sub(r"--[^\n]*", "", sql)
-    return re.sub(r"\s+", "", no_comments)
+    parts = re.split(r"('(?:''|[^'])*')", no_comments)
+    return "".join(
+        part if i % 2 == 1 else re.sub(r"\s+", "", part)
+        for i, part in enumerate(parts)
+    )
 
 
 async def _snapshot_fn(con: asyncpg.Connection, schema: str, sig: str) -> dict:
@@ -199,15 +204,21 @@ async def test_pg_get_functiondef_and_privileges_diff_only_on_expiry_expressions
             out = out.replace(wrapped, original, 1)
         return out
 
+    def vn_add_eod(ts_expr: str, days_expr: str) -> str:
+        return (
+            f"{helper_ref}(({ts_expr} AT TIME ZONE 'Asia/Ho_Chi_Minh') "
+            f"+ make_interval(days => {days_expr})) AT TIME ZONE 'Asia/Ho_Chi_Minh')"
+        )
+
     confirm_unwrapped = strip_exact(
         after[TARGET_RPCS[0]]["def"],
         [
             (
-                f"v_expires := {helper_ref}v_starts + make_interval(days => v_order.access_days));",
+                f"v_expires := {vn_add_eod('v_starts', 'v_order.access_days')};",
                 "v_expires := v_starts + make_interval(days => v_order.access_days);",
             ),
             (
-                f"ELSE {helper_ref}least(v_expires, {helper_ref}v_starts + make_interval(days => v_order.credit_valid_days)))) END,",
+                f"ELSE {helper_ref}least(v_expires, {vn_add_eod('v_starts', 'v_order.credit_valid_days')})) END,",
                 "ELSE least(v_expires, v_starts + make_interval(days => v_order.credit_valid_days)) END,",
             ),
         ],
@@ -218,15 +229,15 @@ async def test_pg_get_functiondef_and_privileges_diff_only_on_expiry_expressions
         after[TARGET_RPCS[1]]["def"],
         [
             (
-                f"ELSE {helper_ref}statement_timestamp() + make_interval(days => v_days)) END,",
+                f"ELSE {vn_add_eod('statement_timestamp()', 'v_days')} END,",
                 "ELSE statement_timestamp() + make_interval(days => v_days) END,",
             ),
             (
-                f"WHEN v_days IS NULL THEN {helper_ref}statement_timestamp() + make_interval(days => v_product.credit_valid_days))",
+                f"WHEN v_days IS NULL THEN {vn_add_eod('statement_timestamp()', 'v_product.credit_valid_days')}",
                 "WHEN v_days IS NULL THEN statement_timestamp() + make_interval(days => v_product.credit_valid_days)",
             ),
             (
-                f"ELSE {helper_ref}statement_timestamp() + make_interval(days => least(v_days, v_product.credit_valid_days))) END,",
+                f"ELSE {vn_add_eod('statement_timestamp()', 'least(v_days, v_product.credit_valid_days)')} END,",
                 "ELSE statement_timestamp() + make_interval(days => least(v_days, v_product.credit_valid_days)) END,",
             ),
         ],
@@ -237,11 +248,11 @@ async def test_pg_get_functiondef_and_privileges_diff_only_on_expiry_expressions
         after[TARGET_RPCS[2]]["def"],
         [
             (
-                f"SET expires_at = {helper_ref}greatest(expires_at, statement_timestamp()) + make_interval(days => p_days)),",
+                f"SET expires_at = {vn_add_eod('greatest(expires_at, statement_timestamp())', 'p_days')},",
                 "SET expires_at = greatest(expires_at, statement_timestamp()) + make_interval(days => p_days),",
             ),
             (
-                f"credits_expire_at = {helper_ref}credits_expire_at + make_interval(days => p_days))",
+                f"credits_expire_at = {vn_add_eod('credits_expire_at', 'p_days')}",
                 "credits_expire_at = credits_expire_at + make_interval(days => p_days)",
             ),
         ],
@@ -252,20 +263,21 @@ async def test_pg_get_functiondef_and_privileges_diff_only_on_expiry_expressions
         after[SYNC_FN]["def"],
         [
             (
-                f"CASE WHEN v_days IS NULL THEN NULL ELSE {helper_ref}v_starts + make_interval(days => v_days)) END)",
+                f"CASE WHEN v_days IS NULL THEN NULL ELSE {vn_add_eod('v_starts', 'v_days')} END)",
                 "CASE WHEN v_days IS NULL THEN NULL ELSE v_starts + make_interval(days => v_days) END)",
             ),
         ],
     )
     assert _squash(sync_unwrapped) == _squash(before[SYNC_FN]["def"])
 
-    # Trigger still points to fn_access_code_entitlement_sync().
+    # Trigger still points to fn_access_code_entitlement_sync() and is enabled.
     trg_ok = await db.con.fetchval(
         """SELECT EXISTS (
                SELECT 1 FROM pg_trigger
                 WHERE tgname = 'trg_access_codes_entitlement_sync'
                   AND tgrelid = ($1 || '.access_codes')::regclass
                   AND tgfoid = ($1 || '.fn_access_code_entitlement_sync()')::regprocedure
+                  AND tgenabled IN ('O', 'A')
            )""",
         db.schema,
     )
@@ -404,3 +416,72 @@ async def test_access_code_activation_and_rollback_fidelity(db: Harness518):
     c4 = await db.code(product_class, grant_days=30, used_by=u4, used_at=datetime(2024, 6, 15, 7, 20, 0, tzinfo=timezone.utc))
     e4 = await db.con.fetchrow("SELECT * FROM entitlements WHERE source = 'access_code' AND source_ref = $1", c4)
     assert e4["expires_at"] == datetime(2024, 7, 15, 7, 20, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_session_timezone_dst_fall_back_matches_utc(db: Harness518):
+    await db.apply_518()
+    admin = await db.user()
+    prod_class = await db.product(kind="class", access_days=30, ai_credits=0)
+    prod_online = await db.product(access_days=30, credit_valid_days=30, ai_credits=5)
+
+    # 1. Access-code sync across US DST fall-back (2024-11-03; past on every clock):
+    #    2024-11-02 23:59:59.999999+07 (16:59:59.999999Z) + 1 day MUST be 2024-11-03 23:59:59.999999+07
+    #    under BOTH UTC and America/New_York (never Nov 4).
+    pre_dst = datetime(2024, 11, 2, 16, 59, 59, 999999, tzinfo=timezone.utc)
+    expected_next_day = datetime(2024, 11, 3, 16, 59, 59, 999999, tzinfo=timezone.utc)
+    results = {}
+    for tz in ("UTC", "America/New_York"):
+        u = await db.user()
+        async with db.con.transaction():
+            await db.con.execute(f"SET LOCAL TimeZone = '{tz}'")
+            code_id = await db.code(prod_class, grant_days=1, used_by=u, used_at=pre_dst)
+            results[tz] = await db.con.fetchval(
+                "SELECT expires_at FROM entitlements WHERE source = 'access_code' AND source_ref = $1",
+                code_id,
+            )
+    assert results["UTC"] == expected_next_day
+    assert results["America/New_York"] == expected_next_day
+
+    # 2. Admin extend across Nov 2026 DST fall-back (credits_expire_at adds directly without greatest(..., now)):
+    #    2026-10-31 23:59:59.999999+07 (16:59:59.999999Z) + 1 day MUST be 2026-11-01 23:59:59.999999+07.
+    ext_results = {}
+    start_2026 = datetime(2026, 10, 1, 0, 0, 0, tzinfo=timezone.utc)
+    for tz in ("UTC", "America/New_York"):
+        u = await db.user()
+        ent_id = await db.entitlement(u, prod_online, credits=5, starts=start_2026, days=30, credits_days=30)
+        await db.con.execute(
+            "UPDATE entitlements SET expires_at = $2, credits_expire_at = $2 WHERE id = $1",
+            ent_id,
+            datetime(2026, 10, 31, 16, 59, 59, 999999, tzinfo=timezone.utc),
+        )
+        async with db.con.transaction():
+            await db.con.execute(f"SET LOCAL TimeZone = '{tz}'")
+            res = await db.rpc("fn_entitlement_admin_extend", admin, ent_id, 1, "dst check")
+            assert res["status"] == "extended"
+            ext_results[tz] = await db.con.fetchval(
+                "SELECT credits_expire_at FROM entitlements WHERE id = $1", ent_id
+            )
+    expected_nov1 = datetime(2026, 11, 1, 16, 59, 59, 999999, tzinfo=timezone.utc)
+    assert ext_results["UTC"] == expected_nov1
+    assert ext_results["America/New_York"] == expected_nov1
+
+
+@pytest.mark.asyncio
+async def test_postcondition_rejects_mixed_owner_missing_helper_execute(db: Harness518):
+    other_role = f"t518_owner_{uuid4().hex[:8]}"
+    orig_owner = await db.con.fetchval("SELECT current_user")
+    await db.con.execute(f"CREATE ROLE {other_role} NOLOGIN")
+    try:
+        await db.con.execute(
+            f"ALTER FUNCTION {db.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text) OWNER TO {other_role}"
+        )
+        with pytest.raises(asyncpg.PostgresError, match="owner lacks helper EXECUTE"):
+            await db.apply_518()
+    finally:
+        if db.con.is_in_transaction():
+            await db.con.execute("ROLLBACK")
+        await db.con.execute(
+            f"ALTER FUNCTION {db.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text) OWNER TO {orig_owner}"
+        )
+        await db.con.execute(f"DROP ROLE IF EXISTS {other_role}")

@@ -392,6 +392,7 @@ BEGIN
          WHERE tgname = 'trg_access_codes_entitlement_sync'
            AND tgrelid = 'public.access_codes'::regclass
            AND tgfoid = v_sync
+           AND tgenabled IN ('O', 'A')
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '518 rollback postcondition: sync trigger';
     END IF;

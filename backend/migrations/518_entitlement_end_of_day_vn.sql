@@ -13,8 +13,9 @@
 --   2. public.fn_entitlement_admin_grant (from 384)
 --   3. public.fn_entitlement_admin_extend (from 384)
 --   4. public.fn_access_code_entitlement_sync (from 511, NOT 383)
--- changing ONLY the expiry rounding expressions. SECURITY DEFINER, search_path,
--- and REVOKE/GRANT match 384 and 511 verbatim.
+-- changing ONLY the expiry expressions to add days in Vietnam-local timestamp
+-- (immune to session TimeZone DST shifts) and round via the shared helper.
+-- SECURITY DEFINER, search_path, and REVOKE/GRANT match 384 and 511 verbatim.
 --
 -- No table, column, or existing row is modified (no backfill; carry_expires_at
 -- untouched). Forward policy: pending_feature entitlement_end_of_day_vn.
@@ -124,7 +125,7 @@ BEGIN
       FROM public.entitlements e
      WHERE e.user_id = v_order.user_id AND e.course_id = v_product.course_id AND e.status = 'active';
     v_starts := coalesce(v_starts, statement_timestamp());
-    v_expires := public.fn_entitlement_end_of_day_vn(v_starts + make_interval(days => v_order.access_days));
+    v_expires := public.fn_entitlement_end_of_day_vn(((v_starts AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => v_order.access_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh');
     -- Linked for carry-over only when the order was created inside the
     -- re-enrol window of the previous term of the same product.
     SELECT e.id INTO v_renews
@@ -145,7 +146,7 @@ BEGIN
     VALUES (v_order.user_id, v_order.product_id, v_product.course_id, 'enrollment_order', v_order.id,
             v_starts, v_expires,
             CASE WHEN v_order.credit_valid_days IS NULL THEN NULL
-                 ELSE public.fn_entitlement_end_of_day_vn(least(v_expires, public.fn_entitlement_end_of_day_vn(v_starts + make_interval(days => v_order.credit_valid_days)))) END,
+                 ELSE public.fn_entitlement_end_of_day_vn(least(v_expires, public.fn_entitlement_end_of_day_vn(((v_starts AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => v_order.credit_valid_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh'))) END,
             v_renews, p_admin_id, p_note)
     RETURNING * INTO v_ent;
     IF v_order.ai_credits > 0 THEN
@@ -219,10 +220,10 @@ BEGIN
                                      credits_expire_at, review_mode, granted_by, reason)
     VALUES (p_user_id, v_product.id, v_product.course_id, 'admin_grant', p_request_key, statement_timestamp(),
             CASE WHEN v_days IS NULL THEN NULL
-                 ELSE public.fn_entitlement_end_of_day_vn(statement_timestamp() + make_interval(days => v_days)) END,
+                 ELSE public.fn_entitlement_end_of_day_vn(((statement_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => v_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh') END,
             CASE WHEN v_product.credit_valid_days IS NULL THEN NULL
-                 WHEN v_days IS NULL THEN public.fn_entitlement_end_of_day_vn(statement_timestamp() + make_interval(days => v_product.credit_valid_days))
-                 ELSE public.fn_entitlement_end_of_day_vn(statement_timestamp() + make_interval(days => least(v_days, v_product.credit_valid_days))) END,
+                 WHEN v_days IS NULL THEN public.fn_entitlement_end_of_day_vn(((statement_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => v_product.credit_valid_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh')
+                 ELSE public.fn_entitlement_end_of_day_vn(((statement_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => least(v_days, v_product.credit_valid_days))) AT TIME ZONE 'Asia/Ho_Chi_Minh') END,
             p_review_mode, p_admin_id, p_reason)
     RETURNING * INTO v_ent;
     IF v_credits > 0 THEN
@@ -265,8 +266,8 @@ BEGIN
     END IF;
     v_before := jsonb_build_object('expires_at', v_ent.expires_at, 'credits_expire_at', v_ent.credits_expire_at);
     UPDATE public.entitlements
-       SET expires_at = public.fn_entitlement_end_of_day_vn(greatest(expires_at, statement_timestamp()) + make_interval(days => p_days)),
-           credits_expire_at = public.fn_entitlement_end_of_day_vn(credits_expire_at + make_interval(days => p_days))
+       SET expires_at = public.fn_entitlement_end_of_day_vn(((greatest(expires_at, statement_timestamp()) AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => p_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh'),
+           credits_expire_at = public.fn_entitlement_end_of_day_vn(((credits_expire_at AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => p_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh')
      WHERE id = v_ent.id RETURNING * INTO v_ent;
     INSERT INTO public.entitlement_events (entitlement_id, action, actor_id, actor_kind, before, after, reason)
     VALUES (v_ent.id, 'extend', p_admin_id, 'admin', v_before,
@@ -349,7 +350,7 @@ BEGIN
     INSERT INTO public.entitlements (user_id, product_id, course_id, source, source_ref,
                                      starts_at, expires_at)
     VALUES (NEW.used_by, v_product.id, v_product.course_id, 'access_code', NEW.id, v_starts,
-            CASE WHEN v_days IS NULL THEN NULL ELSE public.fn_entitlement_end_of_day_vn(v_starts + make_interval(days => v_days)) END)
+            CASE WHEN v_days IS NULL THEN NULL ELSE public.fn_entitlement_end_of_day_vn(((v_starts AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => v_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh') END)
     ON CONFLICT (source, source_ref, user_id) DO NOTHING
     RETURNING id INTO v_entitlement;
     IF v_entitlement IS NULL THEN
@@ -434,6 +435,13 @@ BEGIN
         ) THEN
             RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '518 postcondition: rpc ' || v_fn;
         END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_proc p
+             WHERE p.oid = v_fn
+               AND has_function_privilege(p.proowner, v_helper, 'EXECUTE')
+        ) THEN
+            RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '518 postcondition: owner lacks helper EXECUTE for ' || v_fn;
+        END IF;
         IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                     WHERE p.oid = v_fn AND a.grantee = 0)
            OR has_function_privilege('anon', v_fn, 'EXECUTE')
@@ -452,6 +460,13 @@ BEGIN
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '518 postcondition: sync metadata/body';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_proc p
+         WHERE p.oid = v_sync
+           AND has_function_privilege(p.proowner, v_helper, 'EXECUTE')
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '518 postcondition: owner lacks helper EXECUTE for ' || v_sync;
+    END IF;
     IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                 WHERE p.oid = v_sync AND a.grantee = 0)
        OR has_function_privilege('anon', v_sync, 'EXECUTE')
@@ -464,6 +479,7 @@ BEGIN
          WHERE tgname = 'trg_access_codes_entitlement_sync'
            AND tgrelid = 'public.access_codes'::regclass
            AND tgfoid = v_sync
+           AND tgenabled IN ('O', 'A')
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '518 postcondition: sync trigger';
     END IF;
