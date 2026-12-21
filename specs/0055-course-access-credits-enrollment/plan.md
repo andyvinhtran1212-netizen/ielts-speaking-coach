@@ -253,6 +253,8 @@ Nhãn hiển thị cho học viên (tờ TaiKhoan) do API trả trong `label_vi`
 | `fn_course_product_archive` | `p_admin_id, p_product_id` | `archived`, `already_archived`, `has_active_learners` (+n), `has_open_orders` (+n), `not_found` | Đặt `archived_at`, `status='closed'`, `is_public=false`. |
 | `fn_deliver_writing_essay_instant` | `p_essay_id uuid` | `delivered`, `not_instant`, `not_graded` | `UPDATE writing_essays SET status='delivered', delivered_at=now(), delivery_method='web_view' WHERE id=… AND status='graded' AND review_mode='ai_instant'`. |
 
+> **Cập nhật D-302 (2B) & D-303 (Phần B), migration `518_entitlement_end_of_day_vn.sql`:** Mọi mốc `expires_at` và `credits_expire_at` do `fn_enrollment_order_confirm`, `fn_entitlement_admin_grant`, `fn_entitlement_admin_extend`, và `fn_access_code_entitlement_sync` sinh ra (khi không `NULL`) được **làm tròn tới `23:59:59.999999` giờ VN (`Asia/Ho_Chi_Minh`) của ngày cuối**, khớp `GOI-09 FR-09-049` ("Học được tới: hết ngày DD/MM"). Không đổi `carry_expires_at` và không sửa ngược các quyền đã cấp trước đó.
+
 ### 5.4 Quy tắc truy cập và đo lượt (service Python)
 
 File mới `backend/services/entitlements.py`:
