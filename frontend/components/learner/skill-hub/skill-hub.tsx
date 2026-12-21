@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
+import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
@@ -199,6 +200,7 @@ function SpeakingTracking() {
       <h2 className={styles.blockTitle}>Theo dõi bài nói</h2>
       <div className={styles.speakingCards}>
         <SpeakingWeakPhonemesCard />
+        <SpeakingRepeatedPhrasesCard />
         <SpeakingProgress4wCard />
         <SpeakingShortAnswersCard />
       </div>

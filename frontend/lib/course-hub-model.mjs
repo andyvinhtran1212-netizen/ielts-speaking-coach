@@ -30,6 +30,7 @@ function onlineRow(raw) {
     expired: raw.state === 'expired',
     daysLeft: raw.state === 'active' ? int(raw.days_left) : null,
     canRenew: raw.can_renew === true,
+    renewOrderCode: text(raw.renew_order_code),
     progress: done !== null && total !== null && total > 0 ? { done, total } : null,
     creditsLeft: int(raw.credits_left),
   };

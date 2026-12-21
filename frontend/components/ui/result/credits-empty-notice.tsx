@@ -13,6 +13,12 @@ export type CreditsEmptyNoticeProps = {
   canRenew?: boolean | null;
   /** Where "Đăng ký lại khoá" goes (the course's enroll page). */
   renewHref?: string;
+  /**
+   * `/enroll/{code}` of the course's open renewal order. Wins over `canRenew`
+   * on an online source: says the order is being handled, with "Xem đơn",
+   * never a second "Đăng ký lại" (COURSE-RENEW-PENDING-ORDER-1).
+   */
+  renewOrderHref?: string;
   /** `ai_credits` of the public course product; without it the button drops "· kèm N lượt". */
   renewCredits?: number | null;
   /** `contact` of GET /api/public/site-info, for the "contact Aver" block. */
@@ -46,9 +52,23 @@ function AccountLink({ href }: { href?: string | null }) {
  * to sell or quotes a price.
  */
 export function CreditsEmptyNotice({
-  source, canRenew, renewHref, renewCredits, contact, accountHref, live, draftNote = DRAFT_NOTE, className,
+  source, canRenew, renewHref, renewOrderHref, renewCredits, contact, accountHref, live, draftNote = DRAFT_NOTE, className,
 }: CreditsEmptyNoticeProps) {
   const title = 'Bạn đã hết lượt chấm AI.';
+
+  if (source === 'online' && renewOrderHref) {
+    return (
+      <Notice
+        kind="warning"
+        title={title}
+        live={live}
+        className={className}
+        action={<Button href={renewOrderHref} variant="primary" size="md">Xem đơn</Button>}
+      >
+        Đơn gia hạn của bạn đang được xử lý. {draftNote}<AccountLink href={accountHref} />
+      </Notice>
+    );
+  }
 
   if (source === 'class') {
     return (

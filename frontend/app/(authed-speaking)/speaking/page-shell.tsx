@@ -16,6 +16,7 @@
 
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
+import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 
 import { MicCheck } from '@/components/learner/mic-check';
@@ -141,6 +142,7 @@ export function SpeakingShell() {
           </section>
 
           <SpeakingWeakPhonemesCard />
+          <SpeakingRepeatedPhrasesCard />
           <SpeakingPaceTrendCard />
           <SpeakingShortAnswersCard />
 

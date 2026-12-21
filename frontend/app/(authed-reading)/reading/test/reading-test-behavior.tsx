@@ -208,6 +208,8 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [resumeItems, setResumeItems] = useState<ResumeReadingItem[]>([]);
   const [recentAttempts, setRecentAttempts] = useState<RecentReadingAttempt[]>([]);
+  const [historyRetryToken, setHistoryRetryToken] = useState(0);
+  const [historyFailed, setHistoryFailed] = useState(false);
 
   useEffect(() => {
     if (!accountKey) {
@@ -259,6 +261,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
     if (!accountKey) {
       setResumeItems([]);
       setRecentAttempts([]);
+      setHistoryFailed(false);
       return undefined;
     }
 
@@ -281,12 +284,13 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));
+          setHistoryFailed(false);
         }
-      } catch {
-        if (!disposed) {
-          setResumeItems([]);
-          setRecentAttempts([]);
-        }
+      } catch (caught: unknown) {
+        // D-419: say so instead of silently hiding the resume card and history.
+        // Keep what was already shown; an abort on unmount is not a failure.
+        if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
+        setHistoryFailed(true);
       }
     })();
 
@@ -294,7 +298,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, historyRetryToken]);
 
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
@@ -315,6 +319,12 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       structureCount={structureLabel}
       durationCount={durationLabel}
     >
+      {historyFailed ? (
+        <p className="rv-error" id="reading-history-error" role="status">
+          Chưa tải được bài đang làm và lịch sử.{' '}
+          <button type="button" onClick={() => setHistoryRetryToken((value) => value + 1)}>Thử lại</button>
+        </p>
+      ) : null}
       {resumeItems.length ? (
         <section className="rv-library rv-resume" id="reading-resume" aria-labelledby="rv-resume-title">
           <header className="rv-library__toolbar">
@@ -389,7 +399,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         </div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">

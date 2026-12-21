@@ -15448,6 +15448,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/repeated-phrases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Repeated Phrases */
+        get: operations["get_repeated_phrases_api_speaking_repeated_phrases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -19303,6 +19320,8 @@ export interface components {
              * @default false
              */
             can_renew: boolean;
+            /** Renew Order Code */
+            renew_order_code?: string | null;
             progress?: components["schemas"]["CourseProgress"] | null;
             /** Credits Left */
             credits_left?: number | null;
@@ -25986,6 +26005,32 @@ export interface components {
             /** Of */
             of: number;
         };
+        /** RepeatedPhraseItem */
+        RepeatedPhraseItem: {
+            /** Phrase */
+            phrase: string;
+            /** Answer Count */
+            answer_count: number;
+            /** Topic Count */
+            topic_count: number;
+            /** Example */
+            example: string;
+        };
+        /** RepeatedPhrasesResponse */
+        RepeatedPhrasesResponse: {
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Items */
+            items?: components["schemas"]["RepeatedPhraseItem"][];
+        };
         /** RepeatedWritingError */
         RepeatedWritingError: {
             /** Mistake Type */
@@ -27161,12 +27206,28 @@ export interface components {
         SiteInfo: {
             contact: components["schemas"]["SiteContact"];
             enroll: components["schemas"]["SiteEnroll"];
+            operator: components["schemas"]["SiteOperator"];
             /** Login Code Enabled */
             login_code_enabled: boolean;
             /** Enroll Prelearn Chapter1 */
             enroll_prelearn_chapter1: boolean;
             /** Orders Open */
             orders_open?: boolean | null;
+        };
+        /** SiteOperator */
+        SiteOperator: {
+            /** Name */
+            name?: string | null;
+            /** Address */
+            address?: string | null;
+            /** Reg Label */
+            reg_label?: string | null;
+            /** Reg No */
+            reg_no?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Email */
+            email?: string | null;
         };
         /** SkillHubAccess */
         SkillHubAccess: {
@@ -57184,6 +57245,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Progress4wResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_repeated_phrases_api_speaking_repeated_phrases_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepeatedPhrasesResponse"];
                 };
             };
             /** @description Validation Error */

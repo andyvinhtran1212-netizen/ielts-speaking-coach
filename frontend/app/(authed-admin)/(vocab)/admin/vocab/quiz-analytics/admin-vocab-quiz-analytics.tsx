@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { formatVnDate } from '@/lib/account-model.mjs';
 import {
   QUIZ_SCOPES,
   formatDuration,
@@ -30,7 +31,7 @@ const SCOPE_COPY = {
   course: { title: 'Kết quả bài tập theo buổi', description: 'Theo dõi bài giáo trình, thời gian, lượt làm và trục kiến thức sai nhiều nhất.' },
 } as const;
 const messageOf = (value: unknown) => value instanceof Error ? value.message : String(value || 'lỗi không xác định');
-const dateOnly = (value: string) => value ? value.slice(0, 10) : '—';
+const dateOnly = (value: string) => formatVnDate(value) ?? '—';
 
 function updateUrl(scope: Scope, tab: Tab, bankId = '') {
   const url = new URL(window.location.href);

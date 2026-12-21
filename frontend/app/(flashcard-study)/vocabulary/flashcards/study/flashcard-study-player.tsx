@@ -553,7 +553,7 @@ export function FlashcardStudyPlayer() {
       <main className="fcs-width fcs-main">
         <section className="fcs-summary">
           <span className="fcs-summary__check">✓</span>
-          <p className="fcs-eyebrow">Session complete</p>
+          <p className="fcs-eyebrow">Hoàn thành phiên ôn</p>
           <h2>Đã hoàn thành {cards.length} thẻ</h2>
           <p>{publicMode
             ? (storageOkay ? 'Đánh dấu đã được lưu trên thiết bị này.' : 'Trình duyệt không cho phép lưu; kết quả chỉ còn trong phiên này.')

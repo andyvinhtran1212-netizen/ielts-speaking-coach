@@ -249,6 +249,19 @@ describe('flag off: the page as today', () => {
     await screen.findByText('2 / 2');
     expect(reviews).toHaveLength(1);
   });
+
+  it('after the last card the summary says "Hoàn thành phiên ôn" (D-437)', async () => {
+    setFlag(false);
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText('1 / 2');
+    fireEvent.click(screen.getByRole('button', { name: /^Nhớ/ }));
+    await screen.findByText('2 / 2');
+    fireEvent.click(screen.getByRole('button', { name: /^Nhớ/ }));
+    expect(await screen.findByText('Hoàn thành phiên ôn')).toBeTruthy();
+    expect(screen.getByText('Đã hoàn thành 2 thẻ')).toBeTruthy();
+    expect(screen.queryByText(/session complete/i)).toBeNull();
+    expect(reviews).toHaveLength(2);
+  });
 });
 
 it('the room hides the page header and site bar while shown and gives them back', async () => {

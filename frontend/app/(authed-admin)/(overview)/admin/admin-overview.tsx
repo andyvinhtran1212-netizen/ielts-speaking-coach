@@ -17,7 +17,6 @@ import {
 import {
   chartPoints,
   finiteNumber,
-  formatBackend5xxCard,
   formatInteger,
   formatTokens,
   normalizeBackend5xx24h,
@@ -29,6 +28,8 @@ import {
   periodDelta,
   safeActivityLink,
 } from '@/lib/admin-overview-model.mjs';
+
+import { Backend5xxCard } from './backend-5xx-card';
 
 const REFRESH_MS = 5 * 60 * 1000;
 // Copy pending Content Manager review on the PR (PC-J216).
@@ -442,7 +443,6 @@ export function AdminOverview() {
   const failedTiles = partialFailureTiles(overview?.partialFailures) as string[];
   const failed = (stat: string) => failedStats.has(stat);
   const anyLoading = loadingScope != null || contentLoading;
-  const backend5xxCard = formatBackend5xxCard(backend5xx);
 
   return (
     <main className="overview-shell">
@@ -485,18 +485,7 @@ export function AdminOverview() {
               <span className="db-attn-card__sub">error_logs chưa dismiss</span>
             </span>
           </Link>
-          <Link
-            className={`db-attn-card${backend5xxCard.tone === 'danger' ? ' is-danger' : backend5xxCard.tone === 'warning' ? ' is-warning' : ''}${backend5xxCard.lookupFailed ? ' is-lookup-failed' : ''}`}
-            href="/admin/error-logs?source=backend&level=error"
-            data-testid="attn-backend-5xx-24h"
-            data-severity={backend5xxCard.tone}
-          >
-            <span className="db-attn-card__count">{backend5xxCard.countText}</span>
-            <span className="db-attn-card__body">
-              <span className="db-attn-card__label">Lỗi máy chủ 24 giờ</span>
-              <span className="db-attn-card__sub">{backend5xxCard.subText}</span>
-            </span>
-          </Link>
+          <Backend5xxCard backend5xx={backend5xx} href="/admin/error-logs?source=backend&level=error" />
           <Link className="db-attn-card" href="/admin/writing/instructor-queue">
             <span className="db-attn-card__count">{formatInteger(ops?.attention?.writingPending)}</span>
             <span className="db-attn-card__body">

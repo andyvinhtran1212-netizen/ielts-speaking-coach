@@ -87,6 +87,15 @@ The failed-check copy on Reading practice changed from "Không kiểm tra đư�
 |---|---|
 | `frontend/tests/reading-detail-next-behavior.test.mjs:38` (`assert.match(BEHAVIOR, /Bạn có thể thử lại/)`) | `frontend/tests/react/reading-check-skill-label.test.tsx`: a 500 on `/check` and a malformed check reply each show the alert "Không kiểm tra được câu này. Bạn thử lại nhé." (no "contract"); a 409 still shows "Bài đọc đã thay đổi." with the "Tải lại bài" button; a wrong answer names the skill in learner words (`writer_view_TFNG` → "Writer's view (T/F/NG)", unknown tag shown as it came) |
 
+## SITE-OPERATOR-INFO-1 (#293, PR #3511) — 2026-12-21
+
+Adds optional `operator` and `operatorSlot` props to `PublicFooter`, `PublicShell`, and the four guest-aware public frames (`HomeFrame`, `CommerceFrame`, `LibraryFrame`, `PublicV2Frame`) so operator metadata streams cleanly under `cacheComponents: true`. Replaces the four JSX source-regex assertions that broke on those props with behavioral React rendering tests (`TESTPOLICY-0057`).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/landing-links-u09.test.mjs` | Replaced `assert.match(PAGE, /<HomeFrame>/, ...)` and `assert.match(read(..., 'public-shell.tsx'), /<PublicFooter \/>/)` JSX source-regex assertions with rendered `HomePage` and guest frame checks; kept `public-links.ts`, `public-top-nav.tsx`, and dead `#` link checks. | `frontend/tests/react/site-operator-shells.test.tsx` (`HomePage` logo `/` + 6 public footer links without `"Trang chủ"` + `operatorSlot`) |
+| `frontend/tests/library-shelves.test.mjs` | Replaced `assert.match(code, /<LibraryFrame>\{children\}<\/LibraryFrame>/)` and `assert.match(frame, /<PublicShell active="library">/)` JSX source-regex assertions with rendered `PublicLibraryLayout` and guest frame checks; kept `<LearnerShell`, `<AuthProvider>`, `activationGate`, and legacy-cascade checks. | `frontend/tests/react/site-operator-shells.test.tsx` (`PublicLibraryLayout` -> `LibraryFrame` -> `PublicShell` with `Thư viện` `aria-current="page"`, 1 `<main>`, and `operatorSlot`; 4-frame `operator` / `operatorSlot` forwarding) |
+
 ## WR-WORD-COUNT-RULE-1 (D-221) — 2026-12-15
 
 Unifies Writing word counting on `frontend/lib/writing-word-count.mjs` (`countWords`) and re-exports it from `frontend/lib/writing-draft-recovery.mjs`. Replaces the `readFileSync` `'import '` source-text check in `frontend/tests/writing-draft-recovery.test.mjs` with a runtime behavioral purity test (`TESTPOLICY-0057`).
@@ -1359,3 +1368,11 @@ Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link 
 | `frontend/tests/sprint-20-3-l2-skill-and-admin.test.mjs:133` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` Shadow DOM primary-nav and zero-locked-spans behavioral assertions |
 | `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
 | `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |
+
+## `/listening/skills` retry token — 2026-12-21 (LIS-SKILLS-ERROR-RETRY-1 / D-421)
+
+The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can refetch after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ListeningSkillsBehavior` in Vitest) |
+|---|---|
+| `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
