@@ -977,6 +977,10 @@ function PronunciationDrilldown({
   );
 }
 
+// Same sentence as backend routers/grading.py `_PRON_NOT_SAMPLED_FEEDBACK` (#3461, D-396).
+const PRON_NOT_SAMPLED_NOTE =
+  'Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm trên một câu trả lời đủ dài.';
+
 function Pronunciation({
   response,
   questionId,
@@ -986,6 +990,7 @@ function Pronunciation({
   audioKeyPrefix,
   onPlayWord,
   onSpeakSample,
+  notSampledNoteShownElsewhere = false,
 }: {
   response: any;
   questionId: string;
@@ -995,8 +1000,20 @@ function Pronunciation({
   audioKeyPrefix: string;
   onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
   onSpeakSample: (word: string, locale?: string) => void;
+  notSampledNoteShownElsewhere?: boolean;
 }) {
-  if (response?.pronunciation_status !== 'completed' || response?.pronunciation_score == null) return null;
+  if (response?.pronunciation_status !== 'completed' || response?.pronunciation_score == null) {
+    // D-409: an answer the session did not pick for its one pronunciation sample says so,
+    // unless the mock-mode Pronunciation feedback above already carries that sentence.
+    if (response?.pronunciation_sample_scope === 'not_sampled' && !notSampledNoteShownElsewhere) {
+      return (
+        <p className="text-sm italic" style={{ color: 'var(--av-text-secondary)' }}>
+          {PRON_NOT_SAMPLED_NOTE}
+        </p>
+      );
+    }
+    return null;
+  }
   const scores = [
     ['Overall', response.pronunciation_score],
     ['Fluency', response.pronunciation_fluency],
@@ -1350,6 +1367,12 @@ function QuestionFeedback({
   onBeforeSpeechPlay?: () => void;
 }) {
   const feedback = card.feedback;
+  // True exactly when the mock-mode branch below renders the Pronunciation feedback text.
+  const mockPronFeedbackShown = !card.gradingFailed
+    && !(card.contentPurged && !feedback)
+    && !card.isPractice
+    && hasDetailedFeedback(feedback)
+    && Boolean(feedback.p_feedback);
   return (
     <>
       {card.warnings.length ? (
@@ -1432,6 +1455,7 @@ function QuestionFeedback({
         questionId={String(card.questionId || card.response?.question_id || '')}
         questionPart={sessionPart}
         response={card.response}
+        notSampledNoteShownElsewhere={mockPronFeedbackShown}
       />
     </>
   );
