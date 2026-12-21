@@ -79,6 +79,10 @@ describe('check bắt buộc của staging luôn báo về', () => {
   test('backend-tests.yml — job nặng skip theo `changes`, matrix thì không skip ở mức job', () => {
     const j = jobs(read('backend-tests.yml'));
     assert.ok(j.changes, 'thiếu job `changes`');
+    assert.ok(j.changes.some((l) => l.includes("run_backend: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_backend }}")), 'thiếu output run_backend');
+    assert.ok(j.changes.some((l) => l.includes("run_pg17: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}")), 'thiếu output run_pg17');
+    assert.ok(j.changes.some((l) => l.includes("'backend/tests/conftest.py'")), 'run_pg17 thiếu conftest.py');
+    assert.ok(j.changes.some((l) => l.includes("'backend/tests/*_postgres.py'")), 'run_pg17 thiếu *_postgres.py');
     const testsGate = "(github.event_name == 'push' || needs.changes.outputs.run_tests != 'false')";
     const backendGate = "(github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false'))";
     const pg17Gate = "(github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false'))";
@@ -117,6 +121,7 @@ describe('check bắt buộc của staging luôn báo về', () => {
     const j = jobs(src);
     assert.ok(j.changes, 'thiếu job `changes`');
     const gate = "(github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false')";
+    assert.ok(j.changes.some((l) => l.includes("run_browser: ${{ github.event_name != 'pull_request' && 'true' || (steps.filter.outputs.run_tests == 'false' && 'false') || (steps.filter_browser.outputs.non_backend == 'false' && steps.filter_browser_data.outputs.backend_data == 'false' && 'false') || 'true' }}")), 'thiếu output run_browser');
     assert.ok(j.changes.some((l) => l.includes("id: filter_browser")), 'thiếu filter_browser');
     assert.ok(j.changes.some((l) => l.includes("id: filter_browser_data")), 'thiếu filter_browser_data');
     assert.ok(j.changes.some((l) => l.includes('predicate-quantifier: every')), 'filter_browser phải dùng every');
@@ -158,6 +163,34 @@ describe('check bắt buộc của staging luôn báo về', () => {
     assert.ok(globs.includes('frontend/app/**'), 'thiếu frontend/app/**');
     for (const g of globs.filter((x) => /[()[\]{}!?+@]/.test(x))) {
       assert.ok(g.startsWith('frontend/app/'), `glob đặc biệt ngoài frontend/app/: ${g}`);
+    }
+  });
+
+  test('workflow có prod/backup/smoke secret không chạy trên vars.CI_RUNNER', () => {
+    const trusted = [
+      'offsite-backup.yml',
+      'offsite-restore-drill.yml',
+      'production-smoke.yml',
+      'production-release-drift.yml',
+      'g2-authed-probe.yml',
+      'staging-release-smoke.yml',
+      'staging-promotion-gate.yml',
+    ];
+    for (const file of trusted) {
+      assert.doesNotMatch(read(file), /vars\.CI_RUNNER/, `${file} không được chạy trên runner PR dùng chung`);
+    }
+    const prWorkflows = [
+      'backend-tests.yml',
+      'e2e.yml',
+      'legacy-freeze.yml',
+      'next-native-browser.yml',
+      'offsite-backup-selftest.yml',
+      'route-manifest.yml',
+      'spec-governance.yml',
+      'typecheck.yml',
+    ];
+    for (const file of prWorkflows) {
+      assert.match(read(file), /vars\.CI_RUNNER \|\| 'ubuntu-(?:24\.04|latest)'/, `${file} thiếu biến CI_RUNNER`);
     }
   });
 });

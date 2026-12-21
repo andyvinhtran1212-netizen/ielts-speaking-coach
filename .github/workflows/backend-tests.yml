@@ -156,6 +156,8 @@ jobs:
               - 'backend/scripts/sql/**'
               - 'backend/scripts/staging_clone_*'
               - 'backend/services/staff_guard.py'
+              - 'backend/tests/*_postgres.py'
+              - 'backend/tests/conftest.py'
               - 'backend/tests/test_activate_rate_limit.py'
               - 'backend/tests/test_blackeye_admission_postgres.py'
               - 'backend/tests/test_blackeye_grants_postgres.py'

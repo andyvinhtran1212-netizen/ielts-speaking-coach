@@ -25,5 +25,6 @@ test('draft PRs skip the heavy jobs and run them on ready_for_review', () => {
   assert.match(backend, /types: \[opened, synchronize, reopened, ready_for_review\]/);
   const e2e = read('e2e');
   assert.match(e2e, /types: \[opened, synchronize, reopened, ready_for_review\]/);
+  assert.match(e2e, /run_e2e: \$\{\{ github\.event_name != 'pull_request' && 'true' \|\| github\.event\.pull_request\.draft && 'false' \|\| steps\.filter\.outputs\.run_e2e \}\}/);
   assert.match(e2e, /if: \$\{\{ !cancelled\(\) && \(github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft\) && \(github\.event_name != 'pull_request' \|\| needs\.changes\.outputs\.run_e2e != 'false'\) \}\}/);
 });
