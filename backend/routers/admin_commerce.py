@@ -1676,6 +1676,7 @@ class ExtendEntitlement(BaseModel):
     model_config = {"extra": "forbid"}
     days: int = Field(ge=1, le=3650)
     reason: str = Field(min_length=3, max_length=500)
+    request_key: UUID
 
 
 class AdjustCredits(BaseModel):
@@ -1769,17 +1770,34 @@ _EXTEND_REFUSALS = {
 }
 
 
-def extend_entitlement(admin_id: str, entitlement_id: str, days: int, reason: str) -> dict:
+def extend_entitlement(
+    admin_id: str, entitlement_id: str, days: int, reason: str, request_key: str,
+) -> dict:
     result = _admin_rpc("fn_entitlement_admin_extend", {
-        "p_admin_id": admin_id, "p_entitlement_id": entitlement_id, "p_days": days, "p_reason": reason.strip()})
+        "p_admin_id": admin_id,
+        "p_entitlement_id": entitlement_id,
+        "p_days": days,
+        "p_reason": reason.strip(),
+        "p_request_key": request_key,
+    })
     status = result.get("status")
     if status == "not_found":
         raise _error(404, "entitlement_not_found", "Không tìm thấy quyền học.")
+    if status == "request_key_conflict":
+        raise _request_key_conflict()
     if status in _EXTEND_REFUSALS:
         raise _error(409, f"entitlement_{status}", _EXTEND_REFUSALS[status])
-    if status != "extended":
+    if status not in ("extended", "replay"):
         raise RuntimeError(f"extend answered {status}")
-    return {"status": status, "entitlement": _entitlement_or_404(entitlement_id)}
+    entitlement = _entitlement_or_404(entitlement_id)
+    if status == "replay":
+        # Replay must return the original event's expiry timestamps, never a later extension's.
+        entitlement = {
+            **entitlement,
+            "expires_at": result.get("expires_at"),
+            "credits_expire_at": result.get("credits_expire_at"),
+        }
+    return {"status": status, "entitlement": entitlement}
 
 
 def _entitlement_balance(entitlement: dict) -> Optional[int]:
@@ -1845,7 +1863,9 @@ async def post_extend(body: ExtendEntitlement, entitlement_id: str = Path(patter
                       authorization: Optional[str] = Header(None)):
     admin = await require_admin(authorization)
     _refuse_contact(body.reason)
-    return await _run(extend_entitlement, str(admin["id"]), entitlement_id, body.days, body.reason)
+    return await _run(
+        extend_entitlement, str(admin["id"]), entitlement_id, body.days, body.reason, str(body.request_key),
+    )
 
 
 @router.post("/credits/adjust", response_model=AdminCreditAdjustResponse, responses=staff_guard.STEP_UP_RESPONSES)

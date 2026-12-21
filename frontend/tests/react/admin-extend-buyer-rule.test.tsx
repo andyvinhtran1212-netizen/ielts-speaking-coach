@@ -103,7 +103,7 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.change(reason, { target: { value: 'Học viên ốm, có giấy' } });
     fireEvent.click(submit);
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/admin/entitlements/${E_ONLINE}/extend`,
-      { days: 15, reason: 'Học viên ốm, có giấy' }));
+      { days: 15, reason: 'Học viên ốm, có giấy', request_key: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i) }));
   });
 
   it('already extended once: the tab says so, the dialog warns with date and reason and still sends', async () => {

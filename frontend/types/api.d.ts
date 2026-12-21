@@ -20944,6 +20944,11 @@ export interface components {
             days: number;
             /** Reason */
             reason: string;
+            /**
+             * Request Key
+             * Format: uuid
+             */
+            request_key: string;
         };
         /** FanOutBody */
         FanOutBody: {

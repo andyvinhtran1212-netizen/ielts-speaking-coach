@@ -81,7 +81,7 @@ export function extendCreditNote(days, carryBalance) {
  * does not prove the first try failed. The entitlement stays "unconfirmed"
  * until a read shows the write landed (one more extend event, or a new expiry).
  */
-export function unconfirmedExtend({ entitlementId, days, history, expiresAt, token = null }) {
+export function unconfirmedExtend({ entitlementId, days, history, expiresAt, token = null, requestKey = null }) {
   return {
     entitlementId: String(entitlementId),
     days: Number(days) || null,
@@ -89,6 +89,8 @@ export function unconfirmedExtend({ entitlementId, days, history, expiresAt, tok
     expiresAt: typeof expiresAt === 'string' ? expiresAt : null,
     // The send that holds it now: only that send's answer may release it.
     token: typeof token === 'string' && token ? token : null,
+    // Idempotency key for retrying this uncertain extend safely.
+    requestKey: typeof requestKey === 'string' && requestKey ? requestKey : null,
   };
 }
 
@@ -130,7 +132,8 @@ export function loadUnconfirmedExtends(storage, userId) {
     for (const [id, pending] of Object.entries(value)) {
       if (validPending(pending, id)) {
         out[id] = { entitlementId: id, days: Number(pending.days) || null, count: Number(pending.count), expiresAt: pending.expiresAt,
-          token: typeof pending.token === 'string' && pending.token ? pending.token : null };
+          token: typeof pending.token === 'string' && pending.token ? pending.token : null,
+          requestKey: typeof pending.requestKey === 'string' && pending.requestKey ? pending.requestKey : null };
       }
     }
     return out;
