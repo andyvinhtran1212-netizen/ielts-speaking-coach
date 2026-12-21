@@ -133,32 +133,92 @@ _BULK_CONFLICT_DETAIL = (
     "Vui lòng xem trước lại."
 )
 
-# One statement: only the vocab_enabled key of feature_flags changes, so a
-# concurrent write of another key (learner_v2, vocab_curated_enabled, etc.) is
-# never overwritten by a stale read-modify-write. Matches admin_flags.py.
-_SET_VOCAB_ENABLED_SQL = text(
+# Single-transaction write-boundary validation + atomic jsonb_set UPDATE.
+# Lock order is always cohorts -> student_cohort_memberships -> students -> users
+# (each ordered by id) to prevent deadlocks across concurrent bulk runs while
+# blocking concurrent cohort archive, membership removal, role change, or flag
+# edits until the batch either commits atomically or rolls back with 409.
+_LOCK_ELIGIBLE_COHORTS_SQL = text(
     """
-    WITH updated AS (
-        UPDATE public.users u
-           SET feature_flags = jsonb_set(
-                 CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
-                      THEN u.feature_flags ELSE '{}'::jsonb END,
-                 '{vocab_enabled}',
-                 to_jsonb(CAST(:enabled AS boolean)),
-                 true
-               )
-         WHERE u.id = CAST(:user_id AS uuid)
-           AND (
-                 CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
-                      THEN COALESCE((u.feature_flags->'vocab_enabled') = 'true'::jsonb, false)
-                      ELSE false
-                 END
-               ) IS DISTINCT FROM CAST(:enabled AS boolean)
-     RETURNING u.id
-    )
-    SELECT
-        EXISTS (SELECT 1 FROM updated) AS changed,
-        EXISTS (SELECT 1 FROM public.users WHERE id = CAST(:user_id AS uuid)) AS user_exists
+    SELECT c.id::text AS id
+      FROM public.cohorts c
+     WHERE c.is_active IS TRUE
+       AND c.archived_at IS NULL
+       AND (
+             CAST(:all_cohorts AS boolean)
+             OR c.id = ANY(CAST(:cohort_ids AS uuid[]))
+           )
+     ORDER BY c.id
+       FOR SHARE
+    """
+)
+
+_LOCK_ACTIVE_MEMBERSHIPS_SQL = text(
+    """
+    SELECT scm.cohort_id::text AS cohort_id, scm.student_id::text AS student_id
+      FROM public.student_cohort_memberships scm
+     WHERE scm.cohort_id = ANY(CAST(:cohort_ids AS uuid[]))
+       AND scm.is_active IS TRUE
+     ORDER BY scm.id
+       FOR SHARE
+    """
+)
+
+_LOCK_LEGACY_STUDENTS_BY_COHORT_SQL = text(
+    """
+    SELECT s.id::text AS id, s.user_id::text AS user_id
+      FROM public.students s
+     WHERE s.cohort_id = ANY(CAST(:cohort_ids AS uuid[]))
+     ORDER BY s.id
+       FOR SHARE
+    """
+)
+
+_LOCK_STUDENTS_SQL = text(
+    """
+    SELECT s.id::text AS id, s.user_id::text AS user_id
+      FROM public.students s
+     WHERE s.id = ANY(CAST(:student_ids AS uuid[]))
+       AND s.user_id IS NOT NULL
+     ORDER BY s.id
+       FOR SHARE
+    """
+)
+
+_LOCK_USERS_SQL = text(
+    """
+    SELECT u.id::text AS id,
+           u.role AS role,
+           u.email AS email,
+           CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
+                THEN COALESCE((u.feature_flags->'vocab_enabled') = 'true'::jsonb, false)
+                ELSE false
+           END AS vocab_enabled
+      FROM public.users u
+     WHERE u.id = ANY(CAST(:user_ids AS uuid[]))
+     ORDER BY u.id
+       FOR UPDATE
+    """
+)
+
+_BATCH_SET_VOCAB_ENABLED_SQL = text(
+    """
+    UPDATE public.users u
+       SET feature_flags = jsonb_set(
+             CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
+                  THEN u.feature_flags ELSE '{}'::jsonb END,
+             '{vocab_enabled}',
+             to_jsonb(CAST(:enabled AS boolean)),
+             true
+           )
+     WHERE u.id = ANY(CAST(:user_ids AS uuid[]))
+       AND (
+             CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
+                  THEN COALESCE((u.feature_flags->'vocab_enabled') = 'true'::jsonb, false)
+                  ELSE false
+             END
+           ) IS DISTINCT FROM CAST(:enabled AS boolean)
+    RETURNING u.id::text AS id
     """
 )
 
@@ -318,25 +378,124 @@ def _verify_bulk_receipt_claims(
     return body
 
 
-async def _set_vocab_enabled_atomic(user_id: str, enabled: bool) -> str:
-    """Atomically set only users.feature_flags.vocab_enabled via jsonb_set.
+async def _apply_bulk_vocab_in_transaction(
+    *,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+    expected_count: int,
+    expected_target_hash: str,
+    receipt_exp: int,
+    engine: Any | None = None,
+) -> int:
+    """Re-verify cohort/membership/student/user eligibility and apply jsonb_set
+    inside ONE PostgreSQL transaction.
 
-    Returns ``"changed"``, ``"unchanged"``, or ``"missing"``.
+    Raises ``_BulkPreviewConflict`` before committing on any stale/expired/
+    out-of-scope change set so the transaction rolls back with zero writes.
     """
-    if _db_engine is None:
+    db_engine = _db_engine if engine is None else engine
+    if db_engine is None:
         raise RuntimeError("DATABASE_URL is not configured")
-    async with _db_engine.begin() as conn:
-        row = (
+
+    all_cohorts = cohort_ids == "all_cohorts"
+    cohort_uuid_params = [] if all_cohorts else [_uuid.UUID(cid) for cid in cohort_ids]
+
+    async with db_engine.begin() as conn:
+        cohort_rows = (
             await conn.execute(
-                _SET_VOCAB_ENABLED_SQL,
-                {"enabled": enabled, "user_id": user_id},
+                _LOCK_ELIGIBLE_COHORTS_SQL,
+                {"all_cohorts": all_cohorts, "cohort_ids": cohort_uuid_params},
             )
-        ).first()
-    if row is None:
-        return "missing"
-    if row[0]:
-        return "changed"
-    return "unchanged" if row[1] else "missing"
+        ).all()
+        active_cohort_ids = list(dict.fromkeys(str(r[0]) for r in cohort_rows if r and r[0]))
+
+        candidate_user_ids: dict[str, None] = {}
+        if active_cohort_ids:
+            active_cohort_uuids = [_uuid.UUID(cid) for cid in active_cohort_ids]
+            membership_rows = (
+                await conn.execute(
+                    _LOCK_ACTIVE_MEMBERSHIPS_SQL,
+                    {"cohort_ids": active_cohort_uuids},
+                )
+            ).all()
+            cohorts_with_memberships = {
+                str(r[0]) for r in membership_rows if r and r[0]
+            }
+            membership_student_ids = list(dict.fromkeys(
+                str(r[1]) for r in membership_rows if r and r[1]
+            ))
+
+            legacy_cohort_ids = [
+                cid for cid in active_cohort_ids if cid not in cohorts_with_memberships
+            ]
+            if legacy_cohort_ids:
+                legacy_rows = (
+                    await conn.execute(
+                        _LOCK_LEGACY_STUDENTS_BY_COHORT_SQL,
+                        {"cohort_ids": [_uuid.UUID(cid) for cid in legacy_cohort_ids]},
+                    )
+                ).all()
+                for r in legacy_rows:
+                    if r and r[1]:
+                        candidate_user_ids.setdefault(str(r[1]), None)
+
+            if membership_student_ids:
+                student_rows = (
+                    await conn.execute(
+                        _LOCK_STUDENTS_SQL,
+                        {"student_ids": [_uuid.UUID(sid) for sid in membership_student_ids]},
+                    )
+                ).all()
+                for r in student_rows:
+                    if r and r[1]:
+                        candidate_user_ids.setdefault(str(r[1]), None)
+
+        to_change: list[str] = []
+        if candidate_user_ids:
+            user_rows = (
+                await conn.execute(
+                    _LOCK_USERS_SQL,
+                    {"user_ids": [_uuid.UUID(uid) for uid in candidate_user_ids]},
+                )
+            ).all()
+            found_users = {str(r[0]): r for r in user_rows if r and r[0]}
+            for uid in candidate_user_ids:
+                row = found_users.get(uid)
+                if row is None:
+                    continue
+                role = str(row[1] or "").strip().lower()
+                if role not in _BULK_ALLOWED_ROLES:
+                    continue
+                if test_data_visibility.is_test_email(row[2]):
+                    continue
+                current = row[3] is True
+                if current != enabled:
+                    to_change.append(uid)
+
+        if int(time.time()) >= receipt_exp:
+            raise _BulkPreviewConflict("expired_at_write_boundary")
+        if len(to_change) != expected_count or not hmac.compare_digest(
+            expected_target_hash,
+            _hash_bulk_target_ids(to_change),
+        ):
+            raise _BulkPreviewConflict("stale_change_set")
+
+        if not to_change:
+            return 0
+
+        updated_rows = (
+            await conn.execute(
+                _BATCH_SET_VOCAB_ENABLED_SQL,
+                {
+                    "user_ids": [_uuid.UUID(uid) for uid in to_change],
+                    "enabled": enabled,
+                },
+            )
+        ).all()
+        updated_ids = {str(r[0]) for r in updated_rows if r and r[0]}
+        if updated_ids != set(to_change):
+            raise _BulkPreviewConflict("update_count_mismatch")
+        return len(updated_ids)
 
 
 def _fetch_bulk_cohorts(db, cohort_ids: list[str] | Literal["all_cohorts"]) -> list[str]:
@@ -543,42 +702,32 @@ async def admin_set_vocab_flag_bulk(
             "Chưa cấu hình khóa xác nhận bản xem trước, thử lại sau.",
         ) from None
 
-    counts, to_change = await asyncio.to_thread(
-        _resolve_bulk_vocab_targets, supabase_admin, cohort_arg, payload.enabled,
-    )
-    if int(time.time()) >= claims["exp"]:
-        logger.info("[admin] vocab flag bulk preview expired after target resolution")
-        raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
-    if counts["will_change"] != expected_count or not hmac.compare_digest(
-        str(claims["target_hash"]),
-        _hash_bulk_target_ids(to_change),
-    ):
-        logger.info(
-            "[admin] vocab flag bulk preview stale expected=%d actual=%d",
-            expected_count, counts["will_change"],
-        )
-        raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
-
-    if to_change and _db_engine is None:
+    if _db_engine is None:
         logger.warning("[admin] vocab flag bulk atomic db engine unavailable")
         raise HTTPException(
             503,
             "Chưa cấu hình kết nối cơ sở dữ liệu để cập nhật hàng loạt, thử lại sau.",
         )
 
-    changed = 0
-    failed = 0
-    for uid in to_change:
-        try:
-            outcome = await _set_vocab_enabled_atomic(uid, payload.enabled)
-            if outcome == "changed":
-                changed += 1
-            elif outcome == "missing":
-                failed += 1
-        except Exception as exc:  # noqa: BLE001
-            failed += 1
-            logger.warning("[admin] vocab flag bulk row update failed: %s", exc.__class__.__name__)
+    try:
+        changed = await _apply_bulk_vocab_in_transaction(
+            cohort_ids=cohort_arg,
+            enabled=payload.enabled,
+            expected_count=expected_count,
+            expected_target_hash=str(claims["target_hash"]),
+            receipt_exp=int(claims["exp"]),
+        )
+    except _BulkPreviewConflict as conflict:
+        logger.info("[admin] vocab flag bulk rolled back: %s", conflict.reason)
+        raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin] vocab flag bulk transaction failed: %s", exc.__class__.__name__)
+        raise HTTPException(
+            503,
+            "Chưa cập nhật được hàng loạt, đã hoàn tác toàn bộ. Thử lại sau.",
+        ) from None
 
+    failed = 0
     await asyncio.to_thread(
         _write_bulk_vocab_audit_sync, admin_id, cohort_arg, payload.enabled, changed, failed,
     )
