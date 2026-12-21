@@ -65,7 +65,14 @@ it('runs cohort preview -> global_enabled warning -> ConfirmDialog -> apply -> r
   });
   const post = vi.fn(async (_url: string, body: Record<string, unknown>) => {
     if (body.dry_run) {
-      return { targets: 10, already: 3, will_change: 7, no_account: 1, global_enabled: false };
+      return {
+        targets: 10,
+        already: 3,
+        will_change: 7,
+        no_account: 1,
+        global_enabled: false,
+        preview_receipt: 'v1.receipt-c1.sig',
+      };
     }
     enabledUsers = 9;
     return { changed: 7, failed: 0 };
@@ -98,6 +105,7 @@ it('runs cohort preview -> global_enabled warning -> ConfirmDialog -> apply -> r
     enabled: true,
     dry_run: false,
     expected_count: 7,
+    preview_receipt: 'v1.receipt-c1.sig',
   }));
   expect(await screen.findByText('Đã cập nhật 7 học viên.')).toBeTruthy();
   await waitFor(() => expect(get.mock.calls.filter(([u]) => u === '/admin/vocab/stats').length).toBeGreaterThanOrEqual(2));
@@ -115,7 +123,14 @@ it('clears preview on selection change, supports all_cohorts, and handles 409 er
   });
   const post = vi.fn(async (_url: string, body: Record<string, unknown>) => {
     if (body.dry_run) {
-      return { targets: 5, already: 0, will_change: 5, no_account: 0, global_enabled: true };
+      return {
+        targets: 5,
+        already: 0,
+        will_change: 5,
+        no_account: 0,
+        global_enabled: true,
+        preview_receipt: 'v1.receipt-all.sig',
+      };
     }
     throw new Error('409 conflict');
   });
@@ -156,7 +171,14 @@ it('disables apply when will_change is 0', async () => {
     }
     return FLASHCARDS;
   });
-  const post = vi.fn(async () => ({ targets: 5, already: 5, will_change: 0, no_account: 0, global_enabled: true }));
+  const post = vi.fn(async () => ({
+    targets: 5,
+    already: 5,
+    will_change: 0,
+    no_account: 0,
+    global_enabled: true,
+    preview_receipt: 'v1.receipt-zero.sig',
+  }));
   Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
 
   render(<AdminVocabStats />);
@@ -213,4 +235,25 @@ it('clears stale cohorts and selection when refresh returns a malformed cohorts 
   expect(screen.queryByLabelText('Class 1')).toBeNull();
   expect(screen.getByText('Không tải được danh sách lớp đang hoạt động. Vui lòng thử làm mới.')).toBeTruthy();
   expect((screen.getByRole('button', { name: 'Xem trước' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('rejects a preview payload missing preview_receipt so apply cannot proceed without receipt binding', async () => {
+  const get = vi.fn(async (url: string) => {
+    if (url === '/admin/vocab/stats') {
+      return { vocab_bank_total: 10, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 0 };
+    }
+    if (url === '/admin/cohorts?is_active=true') {
+      return { cohorts: [{ id: 'c-1', name: 'Class 1' }] };
+    }
+    return FLASHCARDS;
+  });
+  const post = vi.fn(async () => ({ targets: 5, already: 0, will_change: 5, no_account: 0, global_enabled: true }));
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
+
+  render(<AdminVocabStats />);
+  fireEvent.click(await screen.findByLabelText('Class 1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem trước' }));
+
+  expect(await screen.findByText(/Backend trả về dữ liệu xem trước không hợp lệ/)).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Kết quả xem trước bật sổ từ theo lớp' })).toBeNull();
 });

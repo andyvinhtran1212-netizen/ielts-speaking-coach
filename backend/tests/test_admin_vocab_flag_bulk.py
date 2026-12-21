@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import time
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -109,9 +110,88 @@ class _FakeDB:
         self.fail_user_ids: set[str] = set()
         self.fail_audit = False
         self.page_cap = page_cap
+        self.before_atomic_update = None
 
     def table(self, name: str):
         return _Query(self, name)
+
+
+class _FakeSQLResult:
+    def __init__(self, row):
+        self._row = row
+
+    def first(self):
+        return self._row
+
+
+class _FakeAsyncConn:
+    """Simulates Postgres single-statement jsonb_set UPDATE semantics."""
+
+    def __init__(self, db: _FakeDB):
+        self._db = db
+
+    async def execute(self, statement, params):
+        sql = " ".join(str(statement).split())
+        assert "UPDATE public.users" in sql
+        assert "jsonb_set(" in sql
+        assert "'{vocab_enabled}'" in sql
+
+        user_id = params["user_id"]
+        enabled = bool(params["enabled"])
+
+        if user_id in self._db.fail_user_ids:
+            raise RuntimeError(f"update failed for {user_id}")
+
+        # Let tests inject a concurrent writer modifying another key right before
+        # Postgres acquires the row lock and evaluates jsonb_set().
+        if self._db.before_atomic_update is not None:
+            self._db.before_atomic_update(user_id)
+
+        user_row = next((r for r in self._db.tables["users"] if r.get("id") == user_id), None)
+        if user_row is None:
+            return _FakeSQLResult((False, False))
+
+        raw_flags = user_row.get("feature_flags")
+        flags = dict(raw_flags) if isinstance(raw_flags, dict) else {}
+        current = flags.get("vocab_enabled") is True
+        if current == enabled:
+            return _FakeSQLResult((False, True))
+
+        flags["vocab_enabled"] = enabled
+        user_row["feature_flags"] = flags
+        self._db.writes.append(("users", "jsonb_set", user_id, {"vocab_enabled": enabled}))
+        return _FakeSQLResult((True, True))
+
+
+class _FakeAsyncBegin:
+    def __init__(self, db: _FakeDB):
+        self._db = db
+
+    async def __aenter__(self):
+        return _FakeAsyncConn(self._db)
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
+class _FakeAsyncEngine:
+    def __init__(self, db: _FakeDB):
+        self._db = db
+
+    def begin(self):
+        return _FakeAsyncBegin(self._db)
+
+
+def _preview(client, *, cohort_ids, enabled, auth="Bearer admin"):
+    res = client.post(
+        "/admin/vocab/flag-bulk",
+        json={"cohort_ids": cohort_ids, "enabled": enabled, "dry_run": True},
+        headers={"Authorization": auth},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert isinstance(body.get("preview_receipt"), str) and body["preview_receipt"].startswith("v1.")
+    return body
 
 
 @pytest.fixture
@@ -160,11 +240,14 @@ def env(monkeypatch):
     }
     db = _FakeDB(tables)
     monkeypatch.setattr(vocab_router, "supabase_admin", db)
+    monkeypatch.setattr(vocab_router, "_db_engine", _FakeAsyncEngine(db))
     monkeypatch.setattr(vocab_router.settings, "VOCAB_BANK_FEATURE_FLAG_ENABLED", False)
 
     async def _admin(auth):
         if auth == "Bearer learner":
             raise HTTPException(403, "Forbidden")
+        if auth == "Bearer other-admin":
+            return {"id": "admin-actor-2", "role": "admin"}
         return {"id": "admin-actor-1", "role": "admin"}
 
     monkeypatch.setattr(vocab_router, "require_admin", _admin)
@@ -175,19 +258,17 @@ def env(monkeypatch):
 
 def test_dry_run_dedupes_filters_roles_test_emails_archived_and_inactive(env, caplog):
     with caplog.at_level(logging.INFO):
-        res = env["client"].post(
-            "/admin/vocab/flag-bulk",
-            json={"cohort_ids": "all_cohorts", "enabled": True, "dry_run": True},
-            headers={"Authorization": "Bearer admin"},
-        )
-    assert res.status_code == 200
-    assert res.json() == {
+        preview = _preview(env["client"], cohort_ids="all_cohorts", enabled=True)
+    receipt = preview.pop("preview_receipt")
+    assert preview == {
         "targets": 3,        # u-dup (once!), u-already, u-student-role (archived + legacy inactive excluded)
         "already": 1,        # u-already
         "will_change": 2,    # u-dup, u-student-role
         "no_account": 1,     # s-noacc
         "global_enabled": False,
     }
+    assert "u-dup" not in receipt
+    assert "u-student-role" not in receipt
     assert env["db"].writes == []
     assert env["db"].tables["governance_audit"] == []
     assert "dup@example.com" not in caplog.text
@@ -195,13 +276,9 @@ def test_dry_run_dedupes_filters_roles_test_emails_archived_and_inactive(env, ca
 
 
 def test_explicit_cohort_ids_excludes_archived_inactive_and_dedupes(env):
-    res = env["client"].post(
-        "/admin/vocab/flag-bulk",
-        json={"cohort_ids": [C1, C2, C_ARCH, C_LEGACY, C1], "enabled": True, "dry_run": True},
-        headers={"Authorization": "Bearer admin"},
-    )
-    assert res.status_code == 200
-    assert res.json() == {
+    preview = _preview(env["client"], cohort_ids=[C1, C2, C_ARCH, C_LEGACY, C1], enabled=True)
+    preview.pop("preview_receipt")
+    assert preview == {
         "targets": 3,        # u-dup, u-already, u-student-role
         "already": 1,
         "will_change": 2,
@@ -211,9 +288,16 @@ def test_explicit_cohort_ids_excludes_archived_inactive_and_dedupes(env):
 
 
 def test_apply_conflict_returns_409_without_writing_or_auditing(env):
+    preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
     res = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": [C1, C2], "enabled": True, "dry_run": False, "expected_count": 99},
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": 99,
+            "preview_receipt": preview["preview_receipt"],
+        },
         headers={"Authorization": "Bearer admin"},
     )
     assert res.status_code == 409
@@ -221,11 +305,175 @@ def test_apply_conflict_returns_409_without_writing_or_auditing(env):
     assert env["db"].tables["governance_audit"] == []
 
 
+def test_same_count_recipient_change_rejects_stale_receipt_with_zero_writes(env):
+    db = env["db"]
+    preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
+    assert preview["will_change"] == 2  # u-dup, u-student-role
+
+    # Swap cohort membership: remove s-student-role, add s-swap -> will_change stays 2!
+    db.tables["student_cohort_memberships"] = [
+        m for m in db.tables["student_cohort_memberships"] if m["student_id"] != "s-student-role"
+    ]
+    db.tables["student_cohort_memberships"].append(
+        {"id": "m-swap", "cohort_id": C2, "student_id": "s-swap", "is_active": True}
+    )
+    db.tables["students"].append({"id": "s-swap", "user_id": "u-swap"})
+    db.tables["users"].append(
+        {"id": "u-swap", "role": "student", "email": "swap@example.com", "feature_flags": {}}
+    )
+
+    res = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": 2,
+            "preview_receipt": preview["preview_receipt"],
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res.status_code == 409
+    assert "xem trước lại" in res.json()["detail"].lower()
+    assert db.writes == []
+    assert db.tables["governance_audit"] == []
+    by_id = {u["id"]: u for u in db.tables["users"]}
+    assert by_id["u-dup"]["feature_flags"] == {"flashcard_enabled": True}
+    assert by_id["u-swap"]["feature_flags"] == {}
+
+
+def test_unrelated_concurrent_flag_edit_survives_atomic_vocab_update(env):
+    db = env["db"]
+    preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
+
+    # Simulate another admin editing unrelated keys on u-dup right before our
+    # atomic jsonb_set UPDATE acquires the row lock in Postgres.
+    def _concurrent_writer(uid: str):
+        if uid == "u-dup":
+            target = next(u for u in db.tables["users"] if u["id"] == "u-dup")
+            target["feature_flags"] = {
+                **(target.get("feature_flags") or {}),
+                "learner_v2": True,
+                "vocab_curated_enabled": True,
+            }
+
+    db.before_atomic_update = _concurrent_writer
+
+    res = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": 2,
+            "preview_receipt": preview["preview_receipt"],
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res.status_code == 200
+    assert res.json() == {"changed": 2, "failed": 0}
+    by_id = {u["id"]: u for u in db.tables["users"]}
+    assert by_id["u-dup"]["feature_flags"] == {
+        "flashcard_enabled": True,
+        "learner_v2": True,
+        "vocab_curated_enabled": True,
+        "vocab_enabled": True,
+    }
+    assert by_id["u-student-role"]["feature_flags"] == {"vocab_enabled": True}
+
+
+def test_apply_rejects_tampered_expired_wrong_actor_cohort_and_operation_receipts(env, monkeypatch):
+    preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
+    receipt = preview["preview_receipt"]
+
+    # Tampered signature
+    tampered = receipt[:-1] + ("A" if receipt[-1] != "A" else "B")
+    res_tampered = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": tampered,
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res_tampered.status_code == 409
+
+    # Wrong actor
+    res_actor = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": receipt,
+        },
+        headers={"Authorization": "Bearer other-admin"},
+    )
+    assert res_actor.status_code == 409
+
+    # Wrong cohort set
+    res_cohort = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": receipt,
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res_cohort.status_code == 409
+
+    # Wrong operation (disable instead of enable)
+    res_op = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": False,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": receipt,
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res_op.status_code == 409
+
+    # Expired receipt
+    future = time.time() + vocab_router._BULK_RECEIPT_TTL_SECONDS + 5
+    monkeypatch.setattr(vocab_router.time, "time", lambda: future)
+    res_expired = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1, C2],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": receipt,
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert res_expired.status_code == 409
+    assert env["db"].writes == []
+    assert env["db"].tables["governance_audit"] == []
+
+
 def test_apply_merges_flags_isolates_row_failure_and_writes_one_audit(env):
+    preview = _preview(env["client"], cohort_ids=[C1, C2], enabled=True)
     env["db"].fail_user_ids.add("u-student-role")
     res = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": [C1, C2], "enabled": True, "dry_run": False, "expected_count": 2},
+        json={
+            "cohort_ids": [C2, C1],  # order-insensitive cohort normalization
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": 2,
+            "preview_receipt": preview["preview_receipt"],
+        },
         headers={"Authorization": "Bearer admin"},
     )
     assert res.status_code == 200
@@ -245,7 +493,7 @@ def test_apply_merges_flags_isolates_row_failure_and_writes_one_audit(env):
     assert audits[0]["action"] == "vocab_flag_bulk"
     assert audits[0]["admin_id"] == "admin-actor-1"
     detail = json.loads(audits[0]["detail"])
-    assert detail == {"enabled": True, "cohort_ids": [C1, C2], "changed": 1, "failed": 1}
+    assert detail == {"enabled": True, "cohort_ids": [C2, C1], "changed": 1, "failed": 1}
     assert "u-dup" not in audits[0]["detail"]
     assert "dup@example.com" not in audits[0]["detail"]
 
@@ -253,13 +501,9 @@ def test_apply_merges_flags_isolates_row_failure_and_writes_one_audit(env):
 def test_apply_disable_and_audit_failure_does_not_fail_main_op(env, monkeypatch):
     monkeypatch.setattr(vocab_router.settings, "VOCAB_BANK_FEATURE_FLAG_ENABLED", True)
     env["db"].fail_audit = True
-    preview = env["client"].post(
-        "/admin/vocab/flag-bulk",
-        json={"cohort_ids": [C1], "enabled": False, "dry_run": True},
-        headers={"Authorization": "Bearer admin"},
-    )
-    assert preview.status_code == 200
-    assert preview.json() == {
+    preview = _preview(env["client"], cohort_ids=[C1], enabled=False)
+    receipt = preview["preview_receipt"]
+    assert {k: v for k, v in preview.items() if k != "preview_receipt"} == {
         "targets": 2,
         "already": 1,
         "will_change": 1,
@@ -268,13 +512,46 @@ def test_apply_disable_and_audit_failure_does_not_fail_main_op(env, monkeypatch)
     }
     applied = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": [C1], "enabled": False, "dry_run": False, "expected_count": 1},
+        json={
+            "cohort_ids": [C1],
+            "enabled": False,
+            "dry_run": False,
+            "expected_count": 1,
+            "preview_receipt": receipt,
+        },
         headers={"Authorization": "Bearer admin"},
     )
     assert applied.status_code == 200
     assert applied.json() == {"changed": 1, "failed": 0}
     by_id = {u["id"]: u for u in env["db"].tables["users"]}
     assert by_id["u-already"]["feature_flags"] == {"vocab_enabled": False}
+
+
+def test_fail_closed_503_when_atomic_engine_or_prod_secret_missing(env, monkeypatch):
+    preview = _preview(env["client"], cohort_ids=[C1], enabled=True)
+    monkeypatch.setattr(vocab_router, "_db_engine", None)
+    no_db = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={
+            "cohort_ids": [C1],
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": preview["will_change"],
+            "preview_receipt": preview["preview_receipt"],
+        },
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert no_db.status_code == 503
+    assert env["db"].writes == []
+
+    monkeypatch.setattr(vocab_router.settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(vocab_router.settings, "SUPABASE_SERVICE_KEY", "")
+    no_secret = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={"cohort_ids": [C1], "enabled": True, "dry_run": True},
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert no_secret.status_code == 503
 
 
 def test_non_admin_forbidden_and_invalid_payloads_rejected(env):
@@ -301,10 +578,23 @@ def test_non_admin_forbidden_and_invalid_payloads_rejected(env):
 
     missing_expected = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": [C1], "enabled": True, "dry_run": False},
+        json={"cohort_ids": [C1], "enabled": True, "dry_run": False, "preview_receipt": "v1.x.y"},
         headers={"Authorization": "Bearer admin"},
     )
     assert missing_expected.status_code == 422
+
+    missing_receipt = env["client"].post(
+        "/admin/vocab/flag-bulk",
+        json={"cohort_ids": [C1], "enabled": True, "dry_run": False, "expected_count": 1},
+        headers={"Authorization": "Bearer admin"},
+    )
+    assert missing_receipt.status_code == 422
+
+
+def test_200_cohort_list_keeps_receipt_compact(env):
+    ids = [f"66666666-0000-4000-8000-{i:012d}" for i in range(200)]
+    preview = _preview(env["client"], cohort_ids=ids, enabled=True)
+    assert len(preview["preview_receipt"]) < 512
 
 
 def test_all_cohorts_filters_active_in_db_and_paginates_past_page_cap(env):
@@ -330,13 +620,9 @@ def test_all_cohorts_filters_active_in_db_and_paginates_past_page_cap(env):
     db.tables["students"].append({"id": "s-page2", "user_id": "u-page2"})
     db.tables["users"].append({"id": "u-page2", "role": "student", "email": "p2@example.com", "feature_flags": {}})
 
-    preview = env["client"].post(
-        "/admin/vocab/flag-bulk",
-        json={"cohort_ids": "all_cohorts", "enabled": True, "dry_run": True},
-        headers={"Authorization": "Bearer admin"},
-    )
-    assert preview.status_code == 200
-    assert preview.json() == {
+    preview = _preview(env["client"], cohort_ids="all_cohorts", enabled=True)
+    receipt = preview["preview_receipt"]
+    assert {k: v for k, v in preview.items() if k != "preview_receipt"} == {
         "targets": 4,        # u-dup, u-already, u-student-role, u-page2
         "already": 1,        # u-already
         "will_change": 3,    # u-dup, u-student-role, u-page2
@@ -346,7 +632,13 @@ def test_all_cohorts_filters_active_in_db_and_paginates_past_page_cap(env):
 
     applied = env["client"].post(
         "/admin/vocab/flag-bulk",
-        json={"cohort_ids": "all_cohorts", "enabled": True, "dry_run": False, "expected_count": 3},
+        json={
+            "cohort_ids": "all_cohorts",
+            "enabled": True,
+            "dry_run": False,
+            "expected_count": 3,
+            "preview_receipt": receipt,
+        },
         headers={"Authorization": "Bearer admin"},
     )
     assert applied.status_code == 200

@@ -28989,6 +28989,8 @@ export interface components {
             no_account: number;
             /** Global Enabled */
             global_enabled: boolean;
+            /** Preview Receipt */
+            preview_receipt: string;
         };
         /** VocabFlagBulkPayload */
         VocabFlagBulkPayload: {
@@ -29003,6 +29005,8 @@ export interface components {
             dry_run: boolean;
             /** Expected Count */
             expected_count?: number | null;
+            /** Preview Receipt */
+            preview_receipt?: string | null;
         };
         /** VocabFlagBulkWriteOut */
         VocabFlagBulkWriteOut: {

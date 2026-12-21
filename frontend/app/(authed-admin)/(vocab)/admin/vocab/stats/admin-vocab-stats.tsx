@@ -27,6 +27,7 @@ type BulkPreview = {
   will_change: number;
   no_account: number;
   global_enabled: boolean;
+  preview_receipt: string;
 };
 type FlashcardStats = {
   activity: Record<string, number>;
@@ -61,12 +62,14 @@ function normalizeBulkPreview(raw: unknown): Omit<BulkPreview, 'cohortIds' | 'en
     if (typeof r[key] !== 'number' || !Number.isFinite(r[key]) || (r[key] as number) < 0) return null;
   }
   if (typeof r.global_enabled !== 'boolean') return null;
+  if (typeof r.preview_receipt !== 'string' || !r.preview_receipt.trim()) return null;
   return {
     targets: r.targets as number,
     already: r.already as number,
     will_change: r.will_change as number,
     no_account: r.no_account as number,
     global_enabled: r.global_enabled,
+    preview_receipt: r.preview_receipt.trim(),
   };
 }
 
@@ -262,6 +265,7 @@ export function AdminVocabStats() {
         enabled: pending.enabled,
         dry_run: false,
         expected_count: pending.will_change,
+        preview_receipt: pending.preview_receipt,
       });
       const changed = typeof raw?.changed === 'number' && Number.isFinite(raw.changed) ? raw.changed : null;
       const failed = typeof raw?.failed === 'number' && Number.isFinite(raw.failed) ? raw.failed : null;
