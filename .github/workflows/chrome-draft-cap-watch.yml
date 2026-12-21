@@ -1,0 +1,113 @@
+name: Chrome draft cap watch
+
+# CHROME-DRAFT-CAP-WATCH-1 (#424, D-460): monthly check comparing Chrome macOS
+# stable against isLearnerTabPersistenceSupported.
+# Note: GitHub Actions cron schedules only run on the default branch (main), so
+# the monthly schedule takes effect after promotion; workflow_dispatch runs on
+# any branch for verification.
+
+on:
+  schedule:
+    - cron: '23 1 2 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-cap:
+    name: Check Chrome stable against draft cap
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Check Chrome stable draft cap
+        id: cap
+        run: node frontend/tooling/check-chrome-draft-cap.mjs
+        continue-on-error: true
+
+      - name: Open or update tracking issue when exceeded or invalid
+        if: steps.cap.outputs.status == 'exceeded' || steps.cap.outputs.status == 'invalid'
+        uses: actions/github-script@v7
+        env:
+          CHECK_STATUS: ${{ steps.cap.outputs.status }}
+          CHECK_MAJOR: ${{ steps.cap.outputs.major }}
+          CHECK_VERSION: ${{ steps.cap.outputs.version }}
+          CHECK_MESSAGE: ${{ steps.cap.outputs.message }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const title = 'Chrome draft cap: stable vượt trần';
+            const label = 'chrome-draft-cap';
+            const status = process.env.CHECK_STATUS || 'unknown';
+            const major = process.env.CHECK_MAJOR || 'n/a';
+            const version = process.env.CHECK_VERSION || 'n/a';
+            const message = process.env.CHECK_MESSAGE || '';
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const checkedAt = new Date().toISOString();
+
+            try {
+              await github.rest.issues.createLabel({
+                owner,
+                repo,
+                name: label,
+                color: 'd93f0b',
+                description: 'Chrome macOS stable exceeded the qualified learner draft persistence cap',
+              });
+            } catch (err) {
+              if (err.status !== 422) throw err;
+            }
+
+            const body = [
+              `Trạng thái kiểm tra: \`${status}\``,
+              `- Thời điểm (UTC): \`${checkedAt}\``,
+              `- Chrome macOS stable: \`${version}\` (major: \`${major}\`)`,
+              `- Kết quả: ${message}`,
+              `- Lượt chạy: ${runUrl}`,
+              '',
+              'Ghi chú: lịch cron hằng tháng chỉ chạy sau khi workflow lên nhánh mặc định `main`.',
+            ].join('\n');
+
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = openIssues.find((issue) => !issue.pull_request && issue.title === title);
+
+            if (existing) {
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body,
+              });
+              core.info(`Updated existing issue #${existing.number}`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner,
+                repo,
+                title,
+                body,
+                labels: [label],
+              });
+              core.info(`Created issue #${created.data.number}`);
+            }
+
+      - name: Fail job when cap exceeded or response invalid
+        if: steps.cap.outcome == 'failure' || steps.cap.outputs.status == 'exceeded' || steps.cap.outputs.status == 'invalid'
+        run: |
+          echo "Chrome draft cap check failed with outcome=${{ steps.cap.outcome }} status=${{ steps.cap.outputs.status }}"
+          exit 1
