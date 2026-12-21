@@ -3000,7 +3000,7 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
             },
             learning_start_error: false,
             channels: null,
-            channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+            channels_note: 'thẻ này chưa tính nguồn khách.',
           },
         });
       }
@@ -3017,7 +3017,7 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
     // Isolated block failure leaves other blocks intact.
     expect(within(card).getByText('Không tải được thời gian chờ xác nhận.')).toBeTruthy();
     expect(within(card).getByText('1/2 người mua đã mở hoặc hoàn thành bài học')).toBeTruthy();
-    expect(within(card).getByText(/chưa có sự kiện, chờ H10\/mục 280/)).toBeTruthy();
+    expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
   });
 
   it('renders wait-time metrics and explicit definition when wait_time succeeds', async () => {
@@ -3061,7 +3061,7 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
             learning_start: { buyers: 0, started: 0, without_lessons: 0 },
             learning_start_error: false,
             channels: null,
-            channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+            channels_note: 'thẻ này chưa tính nguồn khách.',
           },
         });
       }
@@ -3071,6 +3071,8 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
     render(<AdminEnrollments />);
     const card = await screen.findByRole('region', { name: '7 ngày qua' });
     expect(within(card).getByText(/Trung vị: 20 giờ · Lâu nhất: 26 giờ · Quá 12 giờ: 2 đơn/)).toBeTruthy();
-    expect(within(card).getByText(/lần báo chuyển đầu tiên \(event report_transfer đầu tiên\)/)).toBeTruthy();
+    expect(within(card).getByText(/từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận/)).toBeTruthy();
+    expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
+    expect(within(card).queryByText(/report_transfer|H10|mục 280/)).toBeNull();
   });
 });
