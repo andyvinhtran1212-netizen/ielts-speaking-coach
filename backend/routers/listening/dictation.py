@@ -29,6 +29,7 @@ from models.dictation_grading import (
     DictationPolicyErrorResponse, DictationResumeResponse, DictationSentenceGrade,
     DictationSessionResponse, DictationStoredSessionResponse,
 )
+from services.dictation_lexical_policy import tokenize_lexical
 from services.dictation_grading_version import (
     DictationPolicyError, LEGACY_POLICY_VERSION, LEXICAL_POLICY_VERSION,
     frozen_contract, grade_frozen_sentence, persisted_policy_identity, reference_sha256,
@@ -118,12 +119,20 @@ def _dictation_units(section: dict) -> list[dict]:
         units = [
             {"text": (s.get("text") or "").strip(),
              "start": s.get("start"), "end": s.get("end")}
-            for s in segs if (s.get("text") or "").strip()
+            for s in segs if _has_words((s.get("text") or "").strip())
         ]
         if units:
             return units
     return [{"text": t, "start": None, "end": None}
-            for t in split_sentences(section.get("transcript") or "")]
+            for t in split_sentences(section.get("transcript") or "") if _has_words(t)]
+
+
+def _has_words(text: str) -> bool:
+    """A unit with no lexical word ("." left by a stripped "(Q12).", "…",
+    "—", a code fence) has nothing to transcribe and would be refused by the
+    lexical grader, so it is not offered. In-progress attempts keep their
+    own units_snapshot and are unaffected."""
+    return bool(text) and bool(tokenize_lexical(text).lexical)
 
 
 def _section_cue_start(cue_points: list, section_num) -> float | None:
