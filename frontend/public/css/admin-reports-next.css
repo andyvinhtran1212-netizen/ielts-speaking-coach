@@ -67,3 +67,22 @@ aver-admin-chrome[data-collapsed="1"] > .rep-shell { width: min(1180px, calc(100
 .rep-missing { padding: var(--av-space-3) var(--av-space-4); border: 1px dashed var(--av-border-default); border-radius: var(--av-radius-md); }
 .rep-missing p { margin: var(--av-space-1) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
 .rep-links { margin: 0; font-size: var(--av-fs-sm); color: var(--av-text-secondary); }
+
+/* Bảng 4 · Hoạt động gần đây: the V1 overview feed rows (admin-overview.css). */
+.rep-feed-caption { margin: var(--av-space-1) 0 var(--av-space-3); color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
+.rep-feed .activity-feed { border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); overflow: hidden; }
+.rep-feed .activity-row { display: grid; grid-template-columns: 140px 1fr 100px; gap: var(--av-space-3); padding: var(--av-space-3) var(--av-space-4); border-bottom: 1px solid var(--av-border-default); font-size: var(--av-fs-sm); text-decoration: none; color: var(--av-text-primary); }
+.rep-feed .activity-row:last-child { border-bottom: none; }
+.rep-feed .activity-row:hover { background: var(--av-surface-sunken); }
+.rep-feed .activity-row.is-static:hover { background: transparent; cursor: default; }
+.rep-feed .activity-row .ts { font-family: var(--av-font-mono); font-size: var(--av-fs-xs); color: var(--av-text-muted); }
+.rep-feed .activity-row .skill-chip { display: inline-block; padding: 1px 8px; border-radius: var(--av-radius-pill); font-size: var(--av-fs-xs); background: var(--av-surface-sunken); color: var(--av-text-secondary); margin-right: var(--av-space-2); }
+.rep-feed .activity-row .skill-chip.is-speaking { background: var(--av-brand-teal-50); color: var(--av-brand-teal-800); }
+.rep-feed .activity-row .skill-chip.is-writing { background: var(--av-info-soft); color: var(--av-info); }
+.rep-feed .activity-row .skill-chip.is-listening { background: color-mix(in srgb, var(--av-brand-amber-400) 22%, transparent); color: var(--av-brand-amber-600); }
+.rep-feed .activity-row .score { font-family: var(--av-font-mono); text-align: right; color: var(--av-text-secondary); }
+.rep-feed .activity-empty { padding: var(--av-space-6); text-align: center; color: var(--av-text-muted); font-size: var(--av-fs-sm); }
+@media (max-width: 640px) {
+  .rep-feed .activity-row { grid-template-columns: 1fr; gap: var(--av-space-1); }
+  .rep-feed .activity-row .score { text-align: left; }
+}

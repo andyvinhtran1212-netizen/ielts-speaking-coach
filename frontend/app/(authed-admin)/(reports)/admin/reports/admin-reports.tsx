@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import { ActivityFeed } from '@/components/admin/activity-feed';
 import { getBrowserJson } from '@/lib/browser-api';
 import { REVIEW_QUEUE_HREF } from '@/lib/admin-incidents-model.mjs';
 import {
@@ -14,6 +15,7 @@ import {
   REPORT_TABS,
   activityReport,
   aiCostReport,
+  cellKind,
   csvFileName,
   footTrafficQuery,
   formatCell,
@@ -24,6 +26,7 @@ import {
   reportsHref,
   tabLabel,
   trafficReport,
+  type ReportActivityRow,
   type ReportTable,
   type ReportTile,
 } from '@/lib/admin-reports-model.mjs';
@@ -31,7 +34,16 @@ import {
 type Table = ReportTable;
 type Tile = ReportTile;
 type Missing = { id: string; title: string; reason: string };
-type Report = { tiles: Tile[]; tables: Table[]; missing: Missing[]; warning?: string | null; links: { label: string; href: string }[] };
+type Feed = { rows: ReportActivityRow[]; unavailable: boolean };
+type Report = {
+  tiles: Tile[];
+  tables: Table[];
+  missing: Missing[];
+  warning?: string | null;
+  links: { label: string; href: string }[];
+  /** Screen-only block after the tables; never part of the CSV. */
+  feed?: Feed;
+};
 type Load =
   | { kind: 'loading'; key: string }
   | { kind: 'error'; key: string }
@@ -57,7 +69,7 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
     if (!out) return null;
     return {
       tiles: out.tiles,
-      tables: out.tables,
+      tables: [...out.tables, out.averages],
       missing: [
         { id: 'weekly', title: 'Hình 1 · Người hoạt động theo tuần', reason: 'chưa có nguồn số liệu theo tuần.' },
         ...(out.tables.some((t: Table) => t.id === 'cohorts') ? [] : [{ id: 'cohorts', title: 'Bảng 2 · Học viên theo lớp', reason: `${out.cohortsReason}.` }]),
@@ -68,6 +80,7 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
         ['Phiên Speaking', '/admin/speaking/sessions'],
         ['Bài Listening', '/admin/listening/attempts'],
       ]),
+      feed: out.activity,
     };
   }
   if (tab === 'luu-luong') {
@@ -242,6 +255,7 @@ function ReportView({ report }: { report: Report }) {
           <p><strong>chưa có</strong> · {m.reason}</p>
         </section>
       ))}
+      {report.feed ? <FeedView feed={report.feed} /> : null}
       {report.links.length ? (
         <p className="rep-links">
           Xem chi tiết:{' '}
@@ -285,10 +299,10 @@ function TableView({ table }: { table: Table }) {
             {table.rows.map((row, r) => (
               <tr key={r}>
                 {row.map((cell, i) => {
-                  const kind = table.columns[i].kind;
+                  const kind = cellKind(table, r, i);
                   if (i === 0) return <th key={i} scope="row">{String(cell ?? '')}</th>;
                   const gap = cell == null;
-                  return <td key={i} className={gap ? 'is-missing' : undefined}>{gap ? 'không có dữ liệu' : formatCell(cell, kind)}</td>;
+                  return <td key={i} className={gap ? 'is-missing' : undefined}>{gap ? (table.missingText ?? 'không có dữ liệu') : formatCell(cell, kind)}</td>;
                 })}
               </tr>
             ))}
@@ -297,5 +311,26 @@ function TableView({ table }: { table: Table }) {
       </div>
       <p className="rep-source">{table.source}</p>
     </figure>
+  );
+}
+
+// Bảng 4 · Hoạt động gần đây: the overview's 20 newest rows, VN time, the V1
+// feed component and rules. Not exported to CSV (rows carry learner emails).
+function FeedView({ feed }: { feed: Feed }) {
+  return (
+    <section className="rep-figure rep-feed" aria-labelledby="rep-recent-activity">
+      <h2 id="rep-recent-activity">Bảng 4 · Hoạt động gần đây</h2>
+      <p className="rep-feed-caption">Tối đa 20 hoạt động mới nhất trong 30 ngày qua, giờ Việt Nam. Bảng này không có trong file CSV.</p>
+      <div className="activity-feed">
+        <ActivityFeed
+          data={feed.rows}
+          error={null}
+          unavailable={feed.unavailable}
+          timeZone="Asia/Ho_Chi_Minh"
+          linkFilter={liveAdminHref}
+        />
+      </div>
+      <p className="rep-source">Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.</p>
+    </section>
   );
 }

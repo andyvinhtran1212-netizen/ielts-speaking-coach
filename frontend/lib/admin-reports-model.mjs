@@ -6,6 +6,7 @@
 
 import { normalizeAiUsagePayload, serviceLabel, serviceRows } from './admin-ai-usage-model.mjs';
 import { normalizeFootTrafficPayload } from './admin-foot-traffic-model.mjs';
+import { normalizeOverviewPayload, partialFailureStats } from './admin-overview-model.mjs';
 import { routeFor } from './route-registry.mjs';
 
 export const REPORT_TABS = Object.freeze([
@@ -65,12 +66,22 @@ export function footTrafficQuery(range, now = new Date()) {
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
+/**
+ * A numeric cell whose source answered but had nothing to count (e.g. no
+ * attempt in the window). It is not a read failure: the screen and the CSV
+ * both say '—', while a failed read stays 'chưa có' / an empty CSV cell.
+ */
+export const NO_ATTEMPTS = '—';
+
 export function formatCell(value, kind = 'text') {
+  if (kind !== 'text' && value === NO_ATTEMPTS) return NO_ATTEMPTS;
   if (value == null || (kind !== 'text' && !isNum(value))) return 'chưa có';
   if (kind === 'count') return value.toLocaleString('vi-VN');
   if (kind === 'usd') return `${value.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$`;
   if (kind === 'usd4') return `${value.toLocaleString('vi-VN', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} US$`;
   if (kind === 'pct') return `${(value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`;
+  // IELTS band as the overview shows it (toFixed(1), dot decimal).
+  if (kind === 'band') return value.toFixed(1);
   return String(value);
 }
 
@@ -80,11 +91,13 @@ const FORMULA_START = /^[=+\-@\t\r]/;
 
 /** CSV cell: dot decimals, US$ with two digits, a missing value is an empty cell. */
 function csvCell(value, kind = 'text') {
+  if (kind !== 'text' && value === NO_ATTEMPTS) return NO_ATTEMPTS;
   if (value == null || (kind !== 'text' && !isNum(value))) return '';
   let out;
   if (kind === 'usd') out = value.toFixed(2);
   else if (kind === 'usd4') out = value.toFixed(4);
   else if (kind === 'pct') out = (value * 100).toFixed(1);
+  else if (kind === 'band') out = value.toFixed(1);
   else if (kind === 'count') out = String(value);
   else {
     out = String(value);
@@ -93,11 +106,17 @@ function csvCell(value, kind = 'text') {
   return /[",\r\n]/.test(out) ? `"${out.replace(/"/g, '""')}"` : out;
 }
 
+/** The kind of one cell: a column of kind 'row' takes it from `rowKinds`. */
+export function cellKind(table, rowIndex, columnIndex) {
+  const kind = table.columns[columnIndex].kind;
+  return kind === 'row' ? (table.rowKinds?.[rowIndex] ?? 'text') : kind;
+}
+
 /** One file for the open tab: each data table is a block with its title. */
 export function reportCsv(tables) {
   const blocks = tables.map((t) => {
     const lines = [csvCell(t.title), t.columns.map((c) => csvCell(c.label)).join(',')];
-    for (const row of t.rows) lines.push(row.map((cell, i) => csvCell(cell, t.columns[i].kind)).join(','));
+    t.rows.forEach((row, r) => lines.push(row.map((cell, i) => csvCell(cell, cellKind(t, r, i))).join(',')));
     return lines.join('\r\n');
   });
   return `${blocks.join('\r\n\r\n')}\r\n`;
@@ -196,7 +215,46 @@ export function activityReport(raw, range) {
   } : null;
   const cohortsReason = cohortsOk ? 'chưa có học viên nào trong lớp' : 'danh sách lớp không đọc được';
 
-  return { tiles, tables: cohorts ? [skills, cohorts] : [skills], cohortsReason };
+  // Bảng 3: 7-day averages. A failed recent block breaks only its own row
+  // (null → 'chưa có'); an answered block with no attempt is NO_ATTEMPTS ('—').
+  const average = (label, value, block, valid) => [
+    label,
+    !ok(block) ? null : value == null ? NO_ATTEMPTS : valid(value) ? value : null,
+  ];
+  const band = (v) => isNum(v) && v >= 0 && v <= 9;
+  const fraction = (v) => isNum(v) && v >= 0 && v <= 1;
+  const averages = {
+    id: 'averages',
+    title: 'Bảng 3 · Điểm trung bình 7 ngày',
+    caption: 'Luôn là 7 ngày gần nhất: nguồn chưa nhận khoảng thời gian khác. — = 7 ngày qua chưa có lượt.',
+    source: 'Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.',
+    missingText: 'chưa có',
+    columns: [
+      { label: 'Chỉ số', kind: 'text' },
+      { label: 'Trung bình 7 ngày', kind: 'row' },
+      { label: 'Đơn vị', kind: 'text' },
+    ],
+    rowKinds: ['band', 'pct', 'pct'],
+    rows: [
+      [...average('Speaking · band trung bình', k.speaking?.avg_band_7d, 'sessions_recent', band), 'band IELTS'],
+      [...average('Reading · tỉ lệ đúng trung bình', k.reading?.avg_score_7d, 'reading_recent', fraction), '% câu đúng'],
+      [...average('Listening · tỉ lệ đúng trung bình', k.listening?.avg_score_7d, 'listening_recent', fraction), '% câu đúng'],
+    ],
+  };
+
+  // Bảng 4: the overview's recent-activity feed. Screen only, never in the CSV
+  // (rows carry learner emails). Same rules as V1: the `activity` stat fails
+  // when any feeding block failed; rows still show when only emails failed.
+  const activityFailed = partialFailureStats([...failed]).has('activity');
+  const recent = normalizeOverviewPayload(raw).recentActivity;
+
+  return {
+    tiles,
+    tables: cohorts ? [skills, cohorts] : [skills],
+    cohortsReason,
+    averages,
+    activity: { rows: recent, unavailable: activityFailed },
+  };
 }
 
 // ── Lưu lượng: GET /admin/analytics/foot-traffic ───────────────────────────
