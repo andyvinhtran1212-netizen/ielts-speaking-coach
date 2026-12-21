@@ -356,7 +356,7 @@ async def admin_set_vocab_flag_bulk(
         )
         raise HTTPException(
             409,
-            f"Số học viên sẽ thay đổi đã đổi ({conflict.actual} khác {conflict.expected}). Vui lòng xem trước lại.",
+            "Số học viên sẽ thay đổi đã thay đổi so với lần xem trước. Vui lòng xem trước lại.",
         ) from None
 
 
