@@ -78,3 +78,48 @@ export function buildDuplicateBody(raw, input, audiencesEnabled) {
   }
   return { ok: true, value: body };
 }
+
+const SETTING_LABELS = {
+  title: 'Tên kỳ thi', exam_mode: 'Cách thi', total_minutes: 'Tổng thời gian', reading_minutes: 'Thời gian Reading',
+  writing_minutes: 'Thời gian Writing', review_sla_days: 'Hạn chữa bài', post_test_capture_required: 'Phiếu sau thi',
+  cohort_id: 'Lớp', skills: 'Kỹ năng', allow_early_advance: 'Cho làm phần sau sớm', starts_at: 'Giờ bắt đầu',
+  open_from: 'Giờ mở', open_until: 'Giờ đóng', private_content_copy: 'Bản riêng của đề',
+};
+const DATE_KEYS = new Set(['starts_at', 'open_from', 'open_until']);
+
+/** Human label of a copied setting, for "chưa lưu được" notices. */
+export function settingLabel(key) {
+  return SETTING_LABELS[key] || key;
+}
+
+/**
+ * The copied settings that `row` (a persisted exam row) does not hold yet.
+ * Used when a create failed but a draft with the issued code exists: the
+ * API may have committed the draft and lost the follow-up write or the
+ * response. `code` is how the row was found, so it is not compared.
+ */
+export function missingSettings(body, row) {
+  if (!body || !row) return [];
+  const missing = [];
+  for (const [key, want] of Object.entries(body)) {
+    if (key === 'code') continue;
+    const have = row[key];
+    let same;
+    if (key === 'exam_mode') same = modeOf(row) === want;
+    else if (key === 'private_content_copy') same = have === undefined || have === want;
+    else if (key === 'skills') {
+      const got = Array.isArray(have) ? [...new Set(have)] : [];
+      same = got.length === want.length && want.every((s) => got.includes(s));
+    } else if (DATE_KEYS.has(key)) same = typeof have === 'string' && Date.parse(have) === Date.parse(want);
+    else same = have === want;
+    if (!same) missing.push(key);
+  }
+  return missing;
+}
+
+/** The PATCH /admin/mock-exams/{id} body that stores the missing settings again. */
+export function missingSettingsPatch(body, missing) {
+  const patch = {};
+  for (const key of missing) if (key !== 'private_content_copy' && key in body) patch[key] = body[key];
+  return patch;
+}

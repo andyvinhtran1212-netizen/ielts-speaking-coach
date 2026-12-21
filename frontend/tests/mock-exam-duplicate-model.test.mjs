@@ -3,7 +3,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildDuplicateBody, duplicateDateFields, duplicateTitle } from '../lib/mock-exam-duplicate-model.mjs';
+import { buildDuplicateBody, duplicateDateFields, duplicateTitle, missingSettings, missingSettingsPatch } from '../lib/mock-exam-duplicate-model.mjs';
 
 // A source row as GET /admin/mock-exams returns it, with every column the copy must NOT carry.
 const SOURCE = Object.freeze({
@@ -71,4 +71,23 @@ describe('buildDuplicateBody', () => {
 test('duplicateTitle adds the copy suffix', () => {
   assert.equal(duplicateTitle(SOURCE), 'Thi thử cuối khoá (bản sao)');
   assert.equal(duplicateTitle({ title: '  ' }), 'Kỳ thi (bản sao)');
+});
+
+describe('missingSettings (read-back after a failed create)', () => {
+  const body = buildDuplicateBody(SOURCE, { code: 'KT2', title: 'Bản sao', startsAt: '2026-12-24T19:30' }, true).value;
+  const stored = { id: 'e2', code: 'KT2', title: 'Bản sao', exam_mode: 'sequential', exam_mode_v2: 'live', private_content_copy: true,
+    total_minutes: 165, reading_minutes: 60, writing_minutes: 60, review_sla_days: 5, post_test_capture_required: true, cohort_id: 'c1',
+    skills: ['writing', 'listening'], allow_early_advance: true, starts_at: '2026-12-24T12:30:00+00:00' };
+
+  test('a complete row misses nothing (legacy mode name, other skill order, UTC timestamp)', () => {
+    assert.deepEqual(missingSettings(body, stored), []);
+  });
+
+  test('a row without the follow-up write lists the 445 settings and the patch restores only those', () => {
+    const missing = missingSettings(body, { ...stored, skills: null, allow_early_advance: false, starts_at: null });
+    assert.deepEqual(missing, ['skills', 'allow_early_advance', 'starts_at']);
+    assert.deepEqual(missingSettingsPatch(body, missing), {
+      skills: ['listening', 'writing'], allow_early_advance: true, starts_at: '2026-12-24T19:30:00+07:00',
+    });
+  });
 });

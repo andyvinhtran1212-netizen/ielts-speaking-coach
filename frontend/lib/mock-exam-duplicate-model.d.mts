@@ -8,3 +8,6 @@ export type DuplicateInput = { code: string; title: string; startsAt?: string; o
 export function duplicateTitle(raw: unknown): string;
 export function duplicateDateFields(raw: unknown, audiencesEnabled: boolean): 'starts_at' | 'window';
 export function buildDuplicateBody(raw: unknown, input: DuplicateInput, audiencesEnabled: boolean): Built<Partial<ExamCreate> & Pick<ExamCreate, 'code' | 'title'>>;
+export function settingLabel(key: string): string;
+export function missingSettings(body: Record<string, unknown>, row: Record<string, unknown> | null | undefined): string[];
+export function missingSettingsPatch(body: Record<string, unknown>, missing: string[]): Record<string, unknown>;
