@@ -25,7 +25,15 @@ one still runs; any failure makes the exit code non-zero.
    entitlements per run. Runs before the dispatch so a letter queued now can
    go in the same run.
 7. Learner outbox dispatch (``services.learner_email.dispatch_due``).
-8. Account data (ACCOUNTDATA-0100, ``jobs.account_data_sweep``): erasure
+8. Outbox retention purge (COMMERCE-RETENTION-GAPS-1, #309): UPDATE-only
+   scrub of terminal ``learner_email_outbox`` rows older than
+   ``LEARNER_OUTBOX_RETENTION_DAYS`` (default 90, allowed 1..3650; 0/blank/
+   out-of-range disables the step with one log). ``sent`` rows use ``sent_at``,
+   ``skipped``/``failed`` rows use ``created_at``, ``pending`` is untouched.
+   Rows and ``dedupe_key`` stay intact (user rows clear ``payload`` to ``{}``;
+   ``course_open_alert`` rows clear ``payload`` to ``{}`` and replace
+   ``to_email`` with ``erased@erased.invalid``).
+9. Account data (ACCOUNTDATA-0100, ``jobs.account_data_sweep``): erasure
    (dry-run until ``ACCOUNT_ERASURE_ENABLED``), export packages, export
    cleanup. Skipped with a log line until migrations 500 and 504 exist.
    With the flag on, this step erases for real: the cron needs no
@@ -42,9 +50,10 @@ import argparse
 import asyncio
 import logging
 import sys
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from config import settings
+from config import parse_outbox_retention_days, settings
 from services import course_expiry_mail
 from services import enrollment_orders as eo
 from services import learner_email
@@ -54,6 +63,9 @@ logger = logging.getLogger("enrollment_sweep")
 BATCH = 500
 OPEN_ALERT_BATCH = 200   # plan 5.11: fn_course_open_alerts_enqueue(200)
 MAIL_BATCH = 50
+OUTBOX_RETENTION_BATCH = 500
+OUTBOX_RETENTION_PAGE = 500
+ERASED_OUTBOX_EMAIL = "erased@erased.invalid"
 
 
 def _rpc(name: str, params: dict) -> dict:
@@ -118,6 +130,84 @@ def dispatch_mail() -> None:
         raise RuntimeError("learner mail transport unconfigured: " + ",".join(summary.unconfigured))
 
 
+def _outbox_scrub_patch(row: dict) -> dict | None:
+    """Return the UPDATE-only scrub patch for a terminal outbox row, or None if already scrubbed."""
+    payload_empty = row.get("payload") == {}
+    if row.get("user_id") is not None:
+        return None if payload_empty else {"payload": {}}
+    if row.get("template") == "course_open_alert" or row.get("to_email") is not None:
+        if payload_empty and row.get("to_email") == ERASED_OUTBOX_EMAIL:
+            return None
+        return {"payload": {}, "to_email": ERASED_OUTBOX_EMAIL}
+    return None
+
+
+def _scrub_outbox_bucket(
+    *, statuses: tuple[str, ...], ts_column: str, cutoff_iso: str, remaining: int,
+) -> int:
+    scrubbed = 0
+    offset = 0
+    while scrubbed < remaining:
+        query = (
+            eo.supabase_admin.table("learner_email_outbox")
+            .select("id, status, template, user_id, to_email, payload")
+            .lt(ts_column, cutoff_iso)
+            .order(ts_column, desc=False)
+            .order("id", desc=False)
+            .range(offset, offset + OUTBOX_RETENTION_PAGE - 1)
+        )
+        if len(statuses) == 1:
+            query = query.eq("status", statuses[0])
+        else:
+            query = query.in_("status", list(statuses))
+        rows = (query.execute().data or [])
+        if not rows:
+            break
+        for row in rows:
+            if scrubbed >= remaining:
+                break
+            patch = _outbox_scrub_patch(row)
+            if patch is None:
+                continue
+            row_id = row.get("id")
+            row_status = row.get("status")
+            if not row_id or row_status not in statuses:
+                continue
+            (
+                eo.supabase_admin.table("learner_email_outbox")
+                .update(patch)
+                .eq("id", row_id)
+                .eq("status", row_status)
+                .execute()
+            )
+            scrubbed += 1
+        if len(rows) < OUTBOX_RETENTION_PAGE:
+            break
+        offset += OUTBOX_RETENTION_PAGE
+    return scrubbed
+
+
+def purge_outbox_retention() -> None:
+    raw = settings.LEARNER_OUTBOX_RETENTION_DAYS
+    if raw is None:
+        logger.info("[enroll] outbox_retention skipped=disabled")
+        return
+    days = parse_outbox_retention_days(raw, log=True)
+    if days is None:
+        return
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    scrubbed = _scrub_outbox_bucket(
+        statuses=("sent",), ts_column="sent_at",
+        cutoff_iso=cutoff_iso, remaining=OUTBOX_RETENTION_BATCH,
+    )
+    if scrubbed < OUTBOX_RETENTION_BATCH:
+        scrubbed += _scrub_outbox_bucket(
+            statuses=("skipped", "failed"), ts_column="created_at",
+            cutoff_iso=cutoff_iso, remaining=OUTBOX_RETENTION_BATCH - scrubbed,
+        )
+    logger.info("[enroll] outbox_retention scrubbed=%s days=%s", scrubbed, days)
+
+
 def account_data() -> None:
     from jobs import account_data_sweep
     account_data_sweep.run()
@@ -134,6 +224,7 @@ def run(*, no_mail: bool = False) -> int:
     ]
     if not no_mail:
         steps.append(("dispatch_mail", dispatch_mail))
+    steps.append(("outbox_retention", purge_outbox_retention))
     steps.append(("account_data", account_data))
     failed = 0
     for name, step in steps:

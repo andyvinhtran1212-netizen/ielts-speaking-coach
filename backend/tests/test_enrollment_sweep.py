@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from postgrest.exceptions import APIError
 
+from config import Settings
 from scripts import enrollment_sweep as sweep
 from services import course_expiry_mail
 from services import enrollment_orders as eo
@@ -108,3 +110,162 @@ def test_railway_cron_file():
     assert config["deploy"]["startCommand"] == "python -m scripts.enrollment_sweep"
     assert config["deploy"]["cronSchedule"] == "*/5 * * * *"
     assert config["deploy"]["restartPolicyType"] == "NEVER"
+
+
+# ── COMMERCE-RETENTION-GAPS-1 (#309): outbox retention purge ─────────────────
+
+def _iso(days_ago: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+
+
+def test_outbox_retention_scrubs_old_terminal_rows_and_preserves_dedupe(world, monkeypatch, caplog):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    world["db"].tables["learner_email_outbox"] = [
+        # 1. User row sent 91d ago -> payload emptied, row + dedupe_key kept.
+        {
+            "id": "out-user-old", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": "order:1:created",
+            "payload": {"order_code": "AVER-111111"}, "sent_at": _iso(91), "created_at": _iso(92),
+        },
+        # 2. User row sent 89d ago (even though created 95d ago!) -> untouched because sent uses sent_at.
+        {
+            "id": "out-user-recent-sent", "status": "sent", "template": "order_created",
+            "user_id": "u-2", "to_email": None, "dedupe_key": "order:2:created",
+            "payload": {"order_code": "AVER-222222"}, "sent_at": _iso(89), "created_at": _iso(95),
+        },
+        # 3. course_open_alert sent 91d ago -> payload emptied & to_email replaced, dedupe_key kept.
+        {
+            "id": "out-alert-old", "status": "sent", "template": "course_open_alert",
+            "user_id": None, "to_email": "guest@example.com", "dedupe_key": "open_alert:abc",
+            "payload": {"alert_id": "abc", "unsubscribe_token": "tok"},
+            "sent_at": _iso(91), "created_at": _iso(92),
+        },
+        # 4. pending row created 120d ago -> untouched.
+        {
+            "id": "out-pending", "status": "pending", "template": "course_open_alert",
+            "user_id": None, "to_email": "waiting@example.com", "dedupe_key": "open_alert:pend",
+            "payload": {"alert_id": "pend"}, "sent_at": None, "created_at": _iso(120),
+        },
+        # 5. skipped row created 91d ago (sent_at is NULL) -> uses created_at -> scrubbed.
+        {
+            "id": "out-skipped-old", "status": "skipped", "template": "course_open_alert",
+            "user_id": None, "to_email": "skip@example.com", "dedupe_key": "open_alert:skip",
+            "payload": {"alert_id": "skip"}, "sent_at": None, "created_at": _iso(91),
+        },
+        # 6. failed row created 91d ago (sent_at is NULL) -> uses created_at -> scrubbed.
+        {
+            "id": "out-failed-old", "status": "failed", "template": "order_confirmed",
+            "user_id": "u-3", "to_email": None, "dedupe_key": "order:3:confirmed",
+            "payload": {"order_code": "AVER-333333"}, "sent_at": None, "created_at": _iso(91),
+        },
+        # 7. skipped row created 89d ago -> untouched.
+        {
+            "id": "out-skipped-new", "status": "skipped", "template": "order_confirmed",
+            "user_id": "u-4", "to_email": None, "dedupe_key": "order:4:confirmed",
+            "payload": {"order_code": "AVER-444444"}, "sent_at": None, "created_at": _iso(89),
+        },
+    ]
+
+    with caplog.at_level(logging.INFO):
+        assert sweep.run() == 0
+
+    by_id = {r["id"]: r for r in world["db"].tables["learner_email_outbox"]}
+    assert len(by_id) == 7  # zero deletes
+
+    assert by_id["out-user-old"]["payload"] == {}
+    assert by_id["out-user-old"]["to_email"] is None
+    assert by_id["out-user-old"]["dedupe_key"] == "order:1:created"
+
+    assert by_id["out-user-recent-sent"]["payload"] == {"order_code": "AVER-222222"}
+
+    assert by_id["out-alert-old"]["payload"] == {}
+    assert by_id["out-alert-old"]["to_email"] == "erased@erased.invalid"
+    assert by_id["out-alert-old"]["dedupe_key"] == "open_alert:abc"
+
+    assert by_id["out-pending"]["payload"] == {"alert_id": "pend"}
+    assert by_id["out-pending"]["to_email"] == "waiting@example.com"
+
+    assert by_id["out-skipped-old"]["payload"] == {}
+    assert by_id["out-skipped-old"]["to_email"] == "erased@erased.invalid"
+    assert by_id["out-skipped-old"]["dedupe_key"] == "open_alert:skip"
+
+    assert by_id["out-failed-old"]["payload"] == {}
+    assert by_id["out-failed-old"]["dedupe_key"] == "order:3:confirmed"
+
+    assert by_id["out-skipped-new"]["payload"] == {"order_code": "AVER-444444"}
+
+    assert "[enroll] outbox_retention scrubbed=4 days=90" in caplog.text
+    assert "guest@example.com" not in caplog.text
+    assert "AVER-111111" not in caplog.text
+
+    # Second run is idempotent (0 updates).
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        sweep.purge_outbox_retention()
+    assert "[enroll] outbox_retention scrubbed=0 days=90" in caplog.text
+
+
+@pytest.mark.parametrize("raw", [0, "0", "", "   ", None, -1, 3651, "abc", True, 90.5])
+def test_outbox_retention_disabled_values_leave_rows_untouched_with_one_log(world, monkeypatch, caplog, raw):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", raw)
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "out-old", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": "order:1:created",
+            "payload": {"secret": "keep"}, "sent_at": _iso(400), "created_at": _iso(400),
+        },
+    ]
+    with caplog.at_level(logging.INFO):
+        sweep.purge_outbox_retention()
+    assert world["db"].tables["learner_email_outbox"][0]["payload"] == {"secret": "keep"}
+    retention_logs = [r for r in caplog.records if "outbox_retention" in r.getMessage() or "LEARNER_OUTBOX_RETENTION_DAYS" in r.getMessage()]
+    assert len(retention_logs) == 1
+    assert not any(table == "learner_email_outbox" for table, _ in world["db"].calls)
+
+
+@pytest.mark.parametrize("raw", ["0", "", "-5", "3651", "abc"])
+def test_settings_validator_disables_outbox_retention_instead_of_defaulting(caplog, raw):
+    with caplog.at_level(logging.WARNING):
+        cfg = Settings(LEARNER_OUTBOX_RETENTION_DAYS=raw)
+    assert cfg.LEARNER_OUTBOX_RETENTION_DAYS is None
+    assert len([r for r in caplog.records if "LEARNER_OUTBOX_RETENTION_DAYS" in r.getMessage()]) == 1
+
+
+def test_settings_validator_accepts_valid_outbox_retention_bounds():
+    assert Settings(LEARNER_OUTBOX_RETENTION_DAYS="1").LEARNER_OUTBOX_RETENTION_DAYS == 1
+    assert Settings(LEARNER_OUTBOX_RETENTION_DAYS="3650").LEARNER_OUTBOX_RETENTION_DAYS == 3650
+    assert Settings().LEARNER_OUTBOX_RETENTION_DAYS == 90
+
+
+def test_outbox_retention_runs_even_with_no_mail(world, monkeypatch):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "out-old", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": "order:1:created",
+            "payload": {"order_code": "AVER-999999"}, "sent_at": _iso(91), "created_at": _iso(91),
+        },
+    ]
+    assert sweep.run(no_mail=True) == 0
+    assert world["mail"] == []
+    assert world["db"].tables["learner_email_outbox"][0]["payload"] == {}
+
+
+def test_outbox_retention_paginates_past_already_scrubbed_rows(world, monkeypatch):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    rows = [
+        {
+            "id": f"out-done-{i:04d}", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": f"order:{i}:done",
+            "payload": {}, "sent_at": _iso(200), "created_at": _iso(201),
+        }
+        for i in range(505)
+    ]
+    rows.append({
+        "id": "out-next-page", "status": "sent", "template": "order_created",
+        "user_id": "u-2", "to_email": None, "dedupe_key": "order:next:pending",
+        "payload": {"order_code": "AVER-PAGE01"}, "sent_at": _iso(95), "created_at": _iso(96),
+    })
+    world["db"].tables["learner_email_outbox"] = rows
+    sweep.purge_outbox_retention()
+    assert rows[-1]["payload"] == {}

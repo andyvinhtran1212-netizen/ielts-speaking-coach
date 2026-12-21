@@ -74,6 +74,13 @@ def test_owned_course_alerts_are_deleted_without_exporting_unsubscribe_tokens():
     assert alert.action == "delete" and not alert.export
 
 
+def test_enrollment_order_events_note_is_anonymized_after_519():
+    cols = {(c.table, c.column): c for c in inv.TEXT_COLUMNS}
+    entry = cols[("enrollment_order_events", "note")]
+    assert entry.action == "anonymize"
+    assert "written by staff or the system" not in entry.note
+
+
 def test_anonymous_contact_messages_are_scrubbed_by_verified_email_and_stay_out_of_the_plan():
     keyed = {(e.table, e.column): e for e in inv.EMAIL_KEYED}
     assert keyed[("contact_messages", "email")].action == "anonymize"
