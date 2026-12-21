@@ -73,6 +73,12 @@ const SKILL_LABEL: Record<string, string> = {
   reference_cohesion: 'Reference / cohesion', writer_view_TFNG: "Writer's view (T/F/NG)",
 };
 
+// D-432: a wrong answer names the skill in learner words; an unknown tag is
+// shown as it came.
+function skillLabel(tag: string): string {
+  return Object.hasOwn(SKILL_LABEL, tag) ? SKILL_LABEL[tag] : tag;
+}
+
 function messageFor(library: Library, kind: 'empty' | 'error') {
   if (kind === 'empty') return library === 'vocab'
     ? 'Không tìm thấy bài đọc đã phát hành.'
@@ -1059,12 +1065,12 @@ function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnsw
     <QuestionInput answer={answer} disabled={disabled} onAnswer={onAnswer} question={question} />
     <button className="rq-check" disabled={disabled || checking || !answer.trim()} onClick={() => void submit()} type="button">{checking ? 'Đang kiểm tra…' : lockedResult ? 'Đã kiểm tra' : 'Kiểm tra'}</button>
     {lockedResult && <div className={`rq-feedback ${lockedResult.correct ? 'is-correct' : 'is-incorrect'}`} role="status">
-      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — gợi ý kỹ năng: ${lockedResult.skillTag}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${lockedResult.explanation}` : ''}
+      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — kỹ năng cần luyện: ${skillLabel(lockedResult.skillTag)}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${lockedResult.explanation}` : ''}
       {lockedResult.evidence && <button className="rq-evidence" type="button" onClick={() => onLocate(question.qNum, lockedResult.evidence!)}>Xem căn cứ trong bài</button>}
     </div>}
     {error && <div className="rq-feedback is-incorrect" role="alert">{error === 'stale'
       ? <>Bài đọc đã thay đổi. <button className="rq-check" type="button" onClick={() => window.location.reload()}>Tải lại bài</button></>
-      : 'Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại.'}</div>}
+      : 'Không kiểm tra được câu này. Bạn thử lại nhé.'}</div>}
   </div>;
 }
 
