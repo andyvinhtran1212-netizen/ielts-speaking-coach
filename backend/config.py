@@ -113,7 +113,10 @@ def parse_outbox_retention_days(value, *, log: bool = True) -> Optional[int]:
     elif isinstance(value, str):
         stripped = value.strip()
         if stripped.isascii() and stripped.isdigit():
-            parsed = int(stripped)
+            try:
+                parsed = int(stripped)
+            except ValueError:
+                parsed = None
     if parsed is None or not 1 <= parsed <= 3650:
         if log:
             logger.warning(

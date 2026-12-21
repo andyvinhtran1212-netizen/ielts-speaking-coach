@@ -223,7 +223,7 @@ def test_outbox_retention_disabled_values_leave_rows_untouched_with_one_log(worl
     assert not any(table == "learner_email_outbox" for table, _ in world["db"].calls)
 
 
-@pytest.mark.parametrize("raw", ["0", "", "-5", "3651", "abc"])
+@pytest.mark.parametrize("raw", ["0", "", "-5", "3651", "abc", "1" * 5000])
 def test_settings_validator_disables_outbox_retention_instead_of_defaulting(caplog, raw):
     with caplog.at_level(logging.WARNING):
         cfg = Settings(LEARNER_OUTBOX_RETENTION_DAYS=raw)
@@ -251,21 +251,58 @@ def test_outbox_retention_runs_even_with_no_mail(world, monkeypatch):
     assert world["db"].tables["learner_email_outbox"][0]["payload"] == {}
 
 
-def test_outbox_retention_paginates_past_already_scrubbed_rows(world, monkeypatch):
+def test_outbox_retention_keyset_handles_tied_timestamps_and_concurrent_delete(world, monkeypatch):
     monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    tied_ts = _iso(200)
     rows = [
         {
             "id": f"out-done-{i:04d}", "status": "sent", "template": "order_created",
             "user_id": "u-1", "to_email": None, "dedupe_key": f"order:{i}:done",
-            "payload": {}, "sent_at": _iso(200), "created_at": _iso(201),
+            "payload": {}, "sent_at": tied_ts, "created_at": tied_ts,
         }
-        for i in range(505)
+        for i in range(500)
     ]
-    rows.append({
-        "id": "out-next-page", "status": "sent", "template": "order_created",
-        "user_id": "u-2", "to_email": None, "dedupe_key": "order:next:pending",
-        "payload": {"order_code": "AVER-PAGE01"}, "sent_at": _iso(95), "created_at": _iso(96),
-    })
-    world["db"].tables["learner_email_outbox"] = rows
+    target = {
+        "id": "out-done-0500", "status": "sent", "template": "order_created",
+        "user_id": "u-2", "to_email": None, "dedupe_key": "order:500:pending",
+        "payload": {"order_code": "AVER-KEYSET"}, "sent_at": tied_ts, "created_at": tied_ts,
+    }
+    rows.append(target)
+    db = world["db"]
+    db.tables["learner_email_outbox"] = rows
+
+    # Simulate concurrent deletion of an already-scrubbed page-1 row before page 2 runs.
+    orig_table = db.table
+    select_calls = {"n": 0}
+
+    class _ConcurrentTable:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            attr = getattr(self._inner, name)
+            if name == "execute":
+                def _exec():
+                    is_select = self._inner._update is None and self._inner._insert is None
+                    res = attr()
+                    if is_select:
+                        select_calls["n"] += 1
+                        if select_calls["n"] == 1:
+                            db.tables["learner_email_outbox"].pop(0)
+                    return res
+                return _exec
+            if callable(attr):
+                def _wrapped(*args, **kwargs):
+                    out = attr(*args, **kwargs)
+                    return self if out is self._inner else out
+                return _wrapped
+            return attr
+
+    def _table(name):
+        inner = orig_table(name)
+        return _ConcurrentTable(inner) if name == "learner_email_outbox" else inner
+
+    monkeypatch.setattr(db, "table", _table)
     sweep.purge_outbox_retention()
-    assert rows[-1]["payload"] == {}
+    assert select_calls["n"] == 3  # 2 keyset pages for 'sent' + 1 for 'skipped'/'failed'
+    assert target["payload"] == {}

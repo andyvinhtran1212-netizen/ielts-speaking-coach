@@ -10,9 +10,10 @@
 -- 1. Only fn_enrollment_order_learner_action(uuid, text, text, text) changes.
 --    The body is the 384 body verbatim except that fn_enrollment_order_event
 --    receives NULL instead of p_note. Learner text remains on
---    enrollment_orders.learner_note (and cancel_reason on cancel), which
---    account erasure can anonymize; append-only triggers on
---    enrollment_order_events are untouched.
+--    enrollment_orders.learner_note (anonymized by account erasure) and, on
+--    cancel, on enrollment_orders.cancel_reason (currently kept in
+--    account_data_inventory.py as a separate follow-up); append-only triggers
+--    on enrollment_order_events are untouched.
 -- 2. Signature, owner, SECURITY DEFINER, search_path and service_role-only
 --    EXECUTE grants are preserved and asserted in the postcondition block.
 -- 3. No historical rows are backfilled, no rows are deleted, and

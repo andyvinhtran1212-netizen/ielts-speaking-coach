@@ -142,24 +142,37 @@ def _outbox_scrub_patch(row: dict) -> dict | None:
     return None
 
 
+def _normalize_cursor_ts(value: str) -> str:
+    """Normalize ISO-8601 timestamps to UTC ``Z`` form for PostgREST ``or_()`` filters."""
+    return (
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        .astimezone(timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
 def _scrub_outbox_bucket(
     *, statuses: tuple[str, ...], ts_column: str, cutoff_iso: str, remaining: int,
 ) -> int:
     scrubbed = 0
-    offset = 0
+    cursor: tuple[str, str] | None = None
     while scrubbed < remaining:
         query = (
             eo.supabase_admin.table("learner_email_outbox")
-            .select("id, status, template, user_id, to_email, payload")
+            .select(f"id, status, template, user_id, to_email, payload, {ts_column}")
             .lt(ts_column, cutoff_iso)
             .order(ts_column, desc=False)
             .order("id", desc=False)
-            .range(offset, offset + OUTBOX_RETENTION_PAGE - 1)
+            .limit(OUTBOX_RETENTION_PAGE)
         )
         if len(statuses) == 1:
             query = query.eq("status", statuses[0])
         else:
             query = query.in_("status", list(statuses))
+        if cursor is not None:
+            last_ts, last_id = cursor
+            query = query.or_(f"{ts_column}.gt.{last_ts},and({ts_column}.eq.{last_ts},id.gt.{last_id})")
         rows = (query.execute().data or [])
         if not rows:
             break
@@ -183,7 +196,15 @@ def _scrub_outbox_bucket(
             scrubbed += 1
         if len(rows) < OUTBOX_RETENTION_PAGE:
             break
-        offset += OUTBOX_RETENTION_PAGE
+        last_row = rows[-1]
+        raw_last_ts = last_row.get(ts_column)
+        raw_last_id = last_row.get("id")
+        if not raw_last_ts or not raw_last_id:
+            break
+        next_cursor = (_normalize_cursor_ts(str(raw_last_ts)), str(raw_last_id))
+        if next_cursor == cursor:
+            break
+        cursor = next_cursor
     return scrubbed
 
 
@@ -195,7 +216,7 @@ def purge_outbox_retention() -> None:
     days = parse_outbox_retention_days(raw, log=True)
     if days is None:
         return
-    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat().replace("+00:00", "Z")
     scrubbed = _scrub_outbox_bucket(
         statuses=("sent",), ts_column="sent_at",
         cutoff_iso=cutoff_iso, remaining=OUTBOX_RETENTION_BATCH,

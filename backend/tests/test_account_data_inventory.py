@@ -74,11 +74,34 @@ def test_owned_course_alerts_are_deleted_without_exporting_unsubscribe_tokens():
     assert alert.action == "delete" and not alert.export
 
 
-def test_enrollment_order_events_note_is_anonymized_after_519():
+def test_enrollment_order_events_note_stays_out_of_generic_erasure_plan():
+    import asyncio
+    from services import account_erasure
+
+    class _Rows:
+        def all(self):
+            return []
+
+    class _Conn:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def execute(self, *args, **kwargs):
+            return _Rows()
+
+    class _Engine:
+        def connect(self):
+            return _Conn()
+
     cols = {(c.table, c.column): c for c in inv.TEXT_COLUMNS}
     entry = cols[("enrollment_order_events", "note")]
-    assert entry.action == "anonymize"
+    assert entry.action == "keep"
     assert "written by staff or the system" not in entry.note
+    plan = asyncio.run(account_erasure.build_plan(_Engine()))
+    assert not any(item["table"] == "enrollment_order_events" for item in plan["scrub"])
 
 
 def test_anonymous_contact_messages_are_scrubbed_by_verified_email_and_stay_out_of_the_plan():
