@@ -14,7 +14,7 @@ import { PracticeSessionBoot } from '@/app/(authed-practice)/practice/session/pr
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { installPracticePlayerController } from '@/lib/practice-player-lifecycle.mjs';
 import { PracticeBootstrapError } from '@/lib/practice-session-bootstrap.mjs';
-import { CORE_PLAYER_RETIRED_MESSAGE } from '@/components/core-player-retired-notice';
+import { CORE_PLAYER_RETIRED_SPEAKING_MESSAGE } from '@/components/core-player-retired-notice';
 
 const runtime = vi.hoisted(() => ({ router: { push: vi.fn() }, bootstrap: null as any }));
 vi.mock('next/navigation', () => ({ useRouter: () => runtime.router }));
@@ -98,10 +98,11 @@ it('a session pinned to the retired legacy page shows the notice and never navig
   await waitFor(() => expect(player.controller.getStateSnapshot()).toBe('error'));
   const panel = document.getElementById('state-error')!;
   expect(panel.classList.contains('active')).toBe(true);
-  expect(panel.textContent).toContain(CORE_PLAYER_RETIRED_MESSAGE);
+  expect(panel.textContent).toContain(CORE_PLAYER_RETIRED_SPEAKING_MESSAGE);
   // The existing error panel carries the way back to the Speaking list; no new-attempt button.
   expect(panel.querySelector('a[href="/speaking"]')).toBeTruthy();
   expect(panel.textContent).not.toMatch(/Bắt đầu lượt mới/);
+  expect(panel.textContent).not.toMatch(/tự đóng/);
   expect(replace).not.toHaveBeenCalled();
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(reportError.mock.calls[0][1]).toEqual({ type: 'core_player_legacy_retired', surface: 'speaking', attempt_id: 'session-one' });
@@ -110,7 +111,7 @@ it('a session pinned to the retired legacy page shows the notice and never navig
 it('a Next session opens as before', async () => {
   await mount();
   await waitFor(() => expect(player.controller.getStateSnapshot()).toBe('prep'));
-  expect(document.body.textContent).not.toContain(CORE_PLAYER_RETIRED_MESSAGE);
+  expect(document.body.textContent).not.toContain(CORE_PLAYER_RETIRED_SPEAKING_MESSAGE);
   expect(replace).not.toHaveBeenCalled();
   expect(reportError).not.toHaveBeenCalled();
 });

@@ -84,7 +84,7 @@ import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboar
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
-import { CORE_PLAYER_RETIRED_MESSAGE, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
+import { CORE_PLAYER_RETIRED_WRITING_MESSAGE, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import {
   clearForeignLocalDrafts,
   clearLocalDraft,
@@ -2696,7 +2696,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
           if (corePlayerRouteRetired('writing_assignment', affinity)) {
             // D-442: the old editor page is gone; stay on this list with the shared notice.
             reportRetiredCorePlayerAttempt('writing_assignment', id);
-            showSubmissionNotice('warning', CORE_PLAYER_RETIRED_MESSAGE);
+            showSubmissionNotice('warning', CORE_PLAYER_RETIRED_WRITING_MESSAGE);
             return { kind: 'done' };
           }
           window.location.replace(writingAssignmentHref(id, affinity));
@@ -2842,7 +2842,7 @@ async function openSubmitModal(
         // D-442: the old editor page is gone; stay on this list with the shared notice.
         reportRetiredCorePlayerAttempt('writing_assignment', assignmentId);
         closeModal(ms);
-        showSubmissionNotice('warning', CORE_PLAYER_RETIRED_MESSAGE);
+        showSubmissionNotice('warning', CORE_PLAYER_RETIRED_WRITING_MESSAGE);
         return;
       }
       window.location.replace(writingAssignmentHref(assignmentId, affinity));

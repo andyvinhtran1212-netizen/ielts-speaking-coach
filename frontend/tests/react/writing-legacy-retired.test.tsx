@@ -1,7 +1,8 @@
 // D-442 CORE-PLAYER-LEGACY-RETIRED-GUARD-1, Writing: an assignment the server
 // pinned to the removed /pages/writing-dashboard.html must not be sent there
 // (the old URL maps back to /writing/dashboard). The learner stays on the
-// list with the shared notice; the claim is logged once.
+// list with a notice that keeps the assignment and draft (no auto-close
+// promise: the 24 h editor lease does not close the assignment); logged once.
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -13,7 +14,7 @@ vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({ useLearnerV2: 
 
 import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
 import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
-import { CORE_PLAYER_RETIRED_MESSAGE } from '@/components/core-player-retired-notice';
+import { CORE_PLAYER_RETIRED_WRITING_MESSAGE } from '@/components/core-player-retired-notice';
 
 let replace: ReturnType<typeof vi.fn>;
 let reportError: ReturnType<typeof vi.fn>;
@@ -46,7 +47,8 @@ function mount(affinity: 'legacy' | 'next') {
   const detail = {
     assignment: { id: 'a-t2', created_at: '2026-12-04T00:00:00Z', writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } },
     draft: { draft_text: '' },
-    timer: { time_limit_minutes: 40, remaining_seconds: 2400 },
+    // The legacy case is an untimed assignment (no timer), the one the lease expiry never closes.
+    timer: affinity === 'legacy' ? null : { time_limit_minutes: 40, remaining_seconds: 2400 },
   };
   const api = {
     get: vi.fn(async (path: string) => (path === '/api/writing/my-assignments/a-t2' ? detail : {})),
@@ -70,10 +72,16 @@ function mount(affinity: 'legacy' | 'next') {
 
 it('an assignment pinned to the retired legacy editor shows the notice on the list and never navigates', async () => {
   const api = mount('legacy');
-  await waitFor(() => expect(document.getElementById('writing-submit-notice')?.textContent).toContain(CORE_PLAYER_RETIRED_MESSAGE));
+  await waitFor(() => expect(document.getElementById('writing-submit-notice')?.textContent).toContain(CORE_PLAYER_RETIRED_WRITING_MESSAGE));
   expect(api.post).toHaveBeenCalledWith('/api/writing/my-assignments/a-t2/renderer-affinity', { renderer_affinity: 'next' });
   expect(document.getElementById('modal-content')?.classList.contains('hidden') ?? true).toBe(true);
   expect(document.body.textContent).not.toMatch(/Bắt đầu lượt mới/);
+  // An untimed assignment is not closed by the lease expiry: no promise that it closes,
+  // and the notice neither starts, saves nor abandons the assignment or its draft.
+  expect(document.getElementById('writing-submit-notice')?.textContent).not.toMatch(/tự đóng/);
+  expect(api.postWith.mock.calls.map(([path]) => path)).toEqual([]);
+  expect(api.patch).not.toHaveBeenCalled();
+  expect(api.post.mock.calls.map(([path]) => path)).toEqual(['/api/writing/my-assignments/a-t2/renderer-affinity']);
   expect(replace).not.toHaveBeenCalled();
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(reportError.mock.calls[0][1]).toEqual({ type: 'core_player_legacy_retired', surface: 'writing_assignment', attempt_id: 'a-t2' });
@@ -82,7 +90,7 @@ it('an assignment pinned to the retired legacy editor shows the notice on the li
 it('a Next assignment opens the editor as before', async () => {
   mount('next');
   await waitFor(() => expect(document.getElementById('modal-prompt-title')?.textContent).toBe('Assigned T2'));
-  expect(document.body.textContent).not.toContain(CORE_PLAYER_RETIRED_MESSAGE);
+  expect(document.body.textContent).not.toContain(CORE_PLAYER_RETIRED_WRITING_MESSAGE);
   expect(replace).not.toHaveBeenCalled();
   expect(reportError).not.toHaveBeenCalled();
 });
