@@ -27,6 +27,8 @@ import {
 } from '@/lib/admin-todo-model.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 
+import { Backend5xxCardLoader } from './backend-5xx-card';
+
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
 
 async function readAttention(signal: AbortSignal): Promise<Attention | null> {
@@ -37,6 +39,7 @@ export function AdminTodo() {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [rowTried, setRowTried] = useState<Partial<Record<QueueKey, Date>>>({});
   const [rowBusy, setRowBusy] = useState<Partial<Record<QueueKey, true>>>({});
+  const [statsRead, setStatsRead] = useState(0);
   const fullRequest = useRef<AbortController | null>(null);
   const rowRequests = useRef<Partial<Record<QueueKey, AbortController>>>({});
 
@@ -121,8 +124,13 @@ export function AdminTodo() {
             {load.kind === 'ready' && !load.data.thresholdsFailed ? '. Việc vượt ngưỡng ở Cài đặt › Ngưỡng vận hành được tô màu đánh dấu.' : null}
           </p>
         </div>
-        <button type="button" className="btn-secondary" onClick={() => void refresh()}>Làm mới</button>
+        <button type="button" className="btn-secondary" onClick={() => { setStatsRead((n) => n + 1); void refresh(); }}>Làm mới</button>
       </header>
+
+      {/* Item 396: its own read, so a failed stats call breaks only this card. */}
+      <section className="todo-block" aria-label="Lỗi máy chủ">
+        <div className="db-attention"><Backend5xxCardLoader key={statsRead} /></div>
+      </section>
 
       {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
       {load.kind === 'error' ? (
