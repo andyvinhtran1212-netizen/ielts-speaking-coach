@@ -16,3 +16,18 @@ export function hasVietnameseLetters(text: string): boolean {
   if (typeof text !== 'string' || !text) return false;
   return VIETNAMESE_LETTER_RE.test(text.normalize('NFC'));
 }
+
+/**
+ * Props for a field whose accepted answers include Vietnamese (D-427): keep the
+ * keyboard's spellcheck and autocorrect so Vietnamese typing still works, and
+ * show no Telex line there.
+ */
+export const VIETNAMESE_ANSWER_INPUT_PROPS = {
+  autoComplete: 'off',
+  autoCapitalize: 'off',
+} as const;
+
+/** Return true when any accepted answer string contains Vietnamese letters. */
+export function acceptsVietnameseAnswer(accept: unknown): boolean {
+  return Array.isArray(accept) && accept.some((value) => typeof value === 'string' && hasVietnameseLetters(value));
+}

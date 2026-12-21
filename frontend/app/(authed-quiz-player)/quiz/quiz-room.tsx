@@ -28,6 +28,7 @@ import {
   safeQuizLink,
   stripAudioToken,
 } from '@/lib/quiz-player-model.mjs';
+import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 
 import styles from './quiz-room.module.css';
 
@@ -216,10 +217,11 @@ export function QuizRoom(props: QuizRoomProps) {
           ) : null}
           {question.input === 'text' ? (
             <div className="qz-text-answer">
-              <input ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" autoComplete="off" value={props.textAnswer} disabled={Boolean(feedback)} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !feedback) props.onTextEnter(); }} />
+              <input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={props.textAnswer} disabled={Boolean(feedback)} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !feedback) props.onTextEnter(); }} />
               <Button disabled={!props.textAnswer.trim() || Boolean(feedback)} onClick={() => props.onAnswer(props.textAnswer)}>Kiểm tra</Button>
             </div>
           ) : null}
+          {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(props.textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
           <div aria-live="polite" className={styles.feedbackSlot}>
             {feedback ? (
               <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`}>

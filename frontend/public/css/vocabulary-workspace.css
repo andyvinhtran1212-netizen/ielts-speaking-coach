@@ -47,3 +47,7 @@
 @media(max-width:800px) { .vs-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .vs-editor { grid-template-columns:1fr; } }
 @media(max-width:480px) { .vs-workspace { padding-left:16px; padding-right:16px; } .vs-grid,.vs-mode-grid { grid-template-columns:1fr; } .vs-hero,.vs-panel,.vs-tile,.vs-notice { padding:20px; } .vs-nav a { font-size:.78rem; } .vs-workspace h1 { font-size:1.8rem; } .vs-actions > * { flex:1; } }
 @media(prefers-reduced-motion:reduce) { .vs-workspace * { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
+
+/* D-427: Telex hint under typed vocabulary/quiz answers (same look as the exam rooms). */
+.lr-telex-hint { margin: 0; font-size: var(--av-fs-sm, 13px); line-height: 1.45; color: var(--av-text-primary); }
+.lr-telex-hint:not(:empty) { margin-top: var(--av-space-2, 8px); padding: var(--av-space-2, 8px) var(--av-space-3, 12px); border: 1px solid var(--av-border-default); border-left: 3px solid var(--av-warning); border-radius: var(--av-radius-md, 6px); background: var(--av-warning-soft); }

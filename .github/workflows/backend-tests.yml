@@ -275,17 +275,23 @@ jobs:
       - name: Install audio validation tools
         if: env.RUN_TESTS == 'true'
         run: |
-          # #412 / D-445: skip apt when ffmpeg + ffprobe already exist; support runners without sudo.
-          if ! (command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1); then
+          # #412 / D-445 + #3521 (item 401): skip apt when ffmpeg, ffprobe, and DejaVuSans.ttf already exist; support runners without sudo.
+          if ! (command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 && test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf); then
             SUDO="sudo"
             command -v sudo >/dev/null 2>&1 || SUDO=""
             # Drop broken third-party Microsoft apt repo on GitHub runners (403).
             $SUDO rm -f /etc/apt/sources.list.d/microsoft-prod.list* /etc/apt/sources.list.d/microsoft*.list* /etc/apt/sources.list.d/microsoft*.sources* || true
             $SUDO apt-get -o Acquire::Retries=3 update
-            $SUDO apt-get -o Acquire::Retries=3 install --yes --no-install-recommends ffmpeg
+            $SUDO apt-get -o Acquire::Retries=3 install --yes --no-install-recommends ffmpeg fonts-dejavu-core
           fi
           ffmpeg -version
           ffprobe -version
+          # Item 401: the Speaking PDF font/text tests must run here, not skip.
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+
+      - name: Install PDF test reader (CI only, not in requirements.txt)
+        if: env.RUN_TESTS == 'true'
+        run: python -m pip install pypdf==7.4.2
 
       - name: Run pytest shard
         if: env.RUN_TESTS == 'true'
