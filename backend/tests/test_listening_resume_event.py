@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+from concurrent.futures import wait
 from datetime import datetime, timedelta, timezone
 
 from routers.listening import attempts as attempts_mod
@@ -31,9 +34,20 @@ def _seed_attempt(fake, test, **extra):
     return row
 
 
+def _drain():
+    lock = getattr(attempts_mod, "_RESUME_EVENT_LOCK", None)
+    if lock is None:  # writes were synchronous
+        return
+    with lock:
+        pending = set(attempts_mod._RESUME_EVENT_INFLIGHT)
+    wait(pending, timeout=5)
+
+
 def _get(test, authz, **kw):
-    return _run(listening_router.get_in_progress_listening_attempt(
+    out = _run(listening_router.get_in_progress_listening_attempt(
         test_id=test["id"], authorization=authz, **kw))
+    _drain()
+    return out
 
 
 def test_resume_offer_writes_an_event_without_pii(monkeypatch):
@@ -115,3 +129,53 @@ def test_a_failing_event_write_leaves_the_response_unchanged(monkeypatch):
     failing = _get(test, authz, standalone=True)
     calm["attempt"]["server_now"] = failing["attempt"]["server_now"] = fixed_now
     assert failing == calm
+
+
+def test_resume_returns_while_the_event_write_is_still_pending(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    _seed_attempt(fake, test)
+    started, release, written = threading.Event(), threading.Event(), []
+
+    def held_fire(name, data, user_id):
+        started.set()
+        assert release.wait(3), "write never released"
+        written.append(name)
+
+    monkeypatch.setattr(attempts_mod, "fire_event", held_fire)
+    try:
+        t0 = time.monotonic()
+        out = _run(listening_router.get_in_progress_listening_attempt(
+            test_id=test["id"], authorization=authz, standalone=True))
+        assert time.monotonic() - t0 < 1.5  # did not wait for the held write
+        assert out["attempt"]["attempt_id"] == "solo"
+        assert started.wait(5) and written == []  # response is back, write still held
+    finally:
+        release.set()
+        _drain()
+    assert written == ["listening_resume_offered"]
+
+
+def test_events_over_the_in_flight_bound_are_dropped(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    _seed_attempt(fake, test)
+    release, written = threading.Event(), []
+
+    def held_fire(name, data, user_id):
+        release.wait(5)
+        written.append(name)
+
+    monkeypatch.setattr(attempts_mod, "fire_event", held_fire)
+    monkeypatch.setattr(attempts_mod, "_RESUME_EVENT_MAX_INFLIGHT", 2)
+    try:
+        for _ in range(4):
+            out = _run(listening_router.get_in_progress_listening_attempt(
+                test_id=test["id"], authorization=authz, standalone=True))
+            assert out["attempt"]["attempt_id"] == "solo"
+        with attempts_mod._RESUME_EVENT_LOCK:
+            assert len(attempts_mod._RESUME_EVENT_INFLIGHT) == 2
+    finally:
+        release.set()
+        _drain()
+    assert len(written) == 2
