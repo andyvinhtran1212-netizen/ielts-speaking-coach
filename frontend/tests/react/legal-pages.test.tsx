@@ -251,15 +251,20 @@ it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wor
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
-// PRIVACY-4-2-RETENTION-COPY-1 (D-336 câu 5): clause 4.2 of /privacy carries
-// the approved 10-year anonymised transaction-record retention wording verbatim.
-it('/privacy clause 4.2 shows the approved account deletion and 10-year retention wording', () => {
+// PRIVACY-42-HOLD-1 (D-425): the 4.2 wording from 1a6be042e (D-336 câu 5) may
+// reach prod only after its 3 conditions; the 23/12 release is cut from
+// staging, so clause 4.2 of /privacy is back to a title-only clause like the
+// other clauses still being written. The wording is kept in PR text for later.
+it('/privacy clause 4.2 is title-only, like the other clauses without wording yet', () => {
   const { container } = render(<PrivacyPage />);
-  const retention = container.querySelector('#dieu-4')?.textContent ?? '';
-  expect(retention).toContain('4.2');
-  expect(retention).toContain('Thông tin tài khoản');
-  expect(retention).toContain(
-    'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.',
+  const clauses = Array.from(container.querySelectorAll('#dieu-4 li'));
+  const clause42 = clauses.find((li) => li.querySelector('span')?.textContent === '4.2');
+  expect(clause42?.querySelector('p')?.textContent).toBe('Thông tin tài khoản.');
+  expect(container.textContent ?? '').not.toContain('giữ 10 năm làm chứng từ');
+  // 4.1 next to it keeps its wording.
+  const clause41 = clauses.find((li) => li.querySelector('span')?.textContent === '4.1');
+  expect(clause41?.querySelector('p')?.textContent).toBe(
+    'Bài viết và bản ghi âm. Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.',
   );
   // The whole page is still marked as a draft until legal review.
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
