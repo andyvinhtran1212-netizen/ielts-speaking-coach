@@ -194,6 +194,14 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                 if r.get("section_num"):
                     query["section"] = str(r["section_num"])
                 href = today._launch("listening_dictation", **query, **scope)
+                # The hub card shows only the title, so say it is dictation
+                # (D-433). Today V2 prints the kind label itself; its title
+                # stays the plain test name (student_today.py).
+                label = "Chép chính tả"
+                if r.get("section_num"):
+                    label = f"{label} Section {r['section_num']}"
+                name = titles.get(test_id)
+                title = f"{label} · {name}" if name else label
             items.append(_resume_row(kind, title, r, href))
     if skill == "writing":
         draft = _writing_draft(sb, user_id)
