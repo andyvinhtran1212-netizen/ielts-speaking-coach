@@ -555,6 +555,7 @@ export function ListeningDictationSession() {
       setRetryAttemptsByIdx({});
     }
     setRetryWrong(null);
+    setRetiredAttempt(false);
     retryRunRef.current += 1;
     retryGradeSeqRef.current += 1;
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());

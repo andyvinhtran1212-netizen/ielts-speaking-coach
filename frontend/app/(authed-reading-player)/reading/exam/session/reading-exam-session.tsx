@@ -1192,6 +1192,7 @@ export function ReadingExamSession() {
 
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
+    setRetiredAttempt(false);
     setError('');
     setSubmitNotice(null);
     setPasswordNeeded(false);

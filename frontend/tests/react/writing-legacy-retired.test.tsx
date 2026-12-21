@@ -43,9 +43,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(affinity: 'legacy' | 'next') {
+function mount(affinity: 'legacy' | 'next', dueAt: string | null = null) {
   const detail = {
-    assignment: { id: 'a-t2', created_at: '2026-12-04T00:00:00Z', writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } },
+    assignment: { id: 'a-t2', created_at: '2026-12-04T00:00:00Z', due_at: dueAt, writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } },
     draft: { draft_text: '' },
     // The legacy case is an untimed assignment (no timer), the one the lease expiry never closes.
     timer: affinity === 'legacy' ? null : { time_limit_minutes: 40, remaining_seconds: 2400 },
@@ -55,7 +55,7 @@ function mount(affinity: 'legacy' | 'next') {
     getWith: vi.fn(async (path: string) => {
       if (path === '/api/student/permissions') return { writing: true };
       if (path === '/api/writing/my-assignments') {
-        return { student: { full_name: 'Học viên A' }, assignments: [{ id: 'a-t2', status: 'in_progress', created_at: '2026-12-04T00:00:00Z', writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } }] };
+        return { student: { full_name: 'Học viên A' }, assignments: [{ id: 'a-t2', status: 'in_progress', created_at: '2026-12-04T00:00:00Z', due_at: dueAt, writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } }] };
       }
       if (path === '/api/writing/my-essays') return { essays: [] };
       if (path === '/api/writing/my-assignments/a-t2') return detail;
@@ -85,6 +85,18 @@ it('an assignment pinned to the retired legacy editor shows the notice on the li
   expect(replace).not.toHaveBeenCalled();
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(reportError.mock.calls[0][1]).toEqual({ type: 'core_player_legacy_retired', surface: 'writing_assignment', attempt_id: 'a-t2' });
+});
+
+it('promises no reopening time when the deadline comes before the old editor session ends', async () => {
+  const dueAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const api = mount('legacy', dueAt);
+  await waitFor(() => expect(document.getElementById('writing-submit-notice')?.textContent).toContain(CORE_PLAYER_RETIRED_WRITING_MESSAGE));
+  const text = document.getElementById('writing-submit-notice')?.textContent || '';
+  expect(text).not.toMatch(/24 giờ|tự đóng/);
+  expect(text).toContain('nếu bài vẫn còn nhận');
+  expect(api.postWith).not.toHaveBeenCalled();
+  expect(api.patch).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
 });
 
 it('a Next assignment opens the editor as before', async () => {

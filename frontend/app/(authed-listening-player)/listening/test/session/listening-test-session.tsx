@@ -876,7 +876,7 @@ export function ListeningTestSession() {
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
-    setPhase('loading'); setError(''); setCambridgeBlocked(false);
+    setPhase('loading'); setError(''); setCambridgeBlocked(false); setRetiredAttempt(false);
     try {
       return await boot();
     }

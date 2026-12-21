@@ -14,11 +14,12 @@ export const CORE_PLAYER_RETIRED_MESSAGE =
 // Speaking: no evidence that a session closes on its own, so no promise.
 export const CORE_PLAYER_RETIRED_SPEAKING_MESSAGE =
   'Lượt này được mở từ phiên bản cũ nên không làm tiếp được ở đây.';
-// Writing: the editor lease expires after 24 h without touching the assignment
-// or its draft (writing_student.py _effective_writing_renderer); the learner can
-// then open it again in the current editor.
+// Writing: the editor lease expires without touching the assignment or its
+// draft (writing_student.py _effective_writing_renderer), but the next claim
+// still checks the assignment's status and whether the class still accepts it,
+// so no promise of a time: only that the work is kept and may reopen.
 export const CORE_PLAYER_RETIRED_WRITING_MESSAGE =
-  'Bài này đang gắn với trình soạn cũ nên chưa mở được ở đây. Bài và bản nháp vẫn được giữ nguyên; bạn mở lại được sau tối đa 24 giờ.';
+  'Bài này đang gắn với trình soạn cũ nên chưa mở được ở đây. Bài và bản nháp không bị xóa. Bạn có thể thử mở lại sau khi phiên trình soạn cũ hết hạn, nếu bài vẫn còn nhận.';
 
 const reported = new Set<string>();
 

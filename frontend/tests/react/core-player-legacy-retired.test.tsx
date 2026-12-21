@@ -147,6 +147,38 @@ describe('Dictation player', () => {
     expect(screen.queryByText(CORE_PLAYER_RETIRED_MESSAGE)).toBeNull();
     expect(replace).not.toHaveBeenCalled();
   });
+
+  it('a same-component query change from a retired attempt to a Next one clears the notice', async () => {
+    const OTHER = '00000000-0000-4000-8000-000000000102';
+    const OTHER_ATTEMPT = '00000000-0000-4000-8000-000000000202';
+    const affinityFor = (testId: string) => (testId === TEST ? 'legacy' : 'next');
+    route.params = new URLSearchParams(`test_id=${TEST}&section=1`);
+    window.history.replaceState(null, '', `/listening/dictation/session?${route.params}`);
+    vi.stubGlobal('crypto', { randomUUID: () => '550e8400-e29b-41d4-a716-000000000001' });
+    Object.defineProperty(window, 'api', { configurable: true, value: {
+      get: vi.fn(async (path: string) => {
+        const testId = path.includes(OTHER) ? OTHER : TEST;
+        if (path.includes('/attempts/in-progress')) return { attempt: {
+          attempt_id: testId === TEST ? ATTEMPT : OTHER_ATTEMPT, test_id: testId, section_num: 1, status: 'in_progress', renderer_affinity: affinityFor(testId),
+          started_at: new Date().toISOString(), units: [{ text: 'A short sentence.' }], answers: [], grading_version: 'legacy-whitespace-v1',
+        } };
+        if (path === `/api/listening/tests/${testId}/dictation`) return { id: testId, title: 'Dictation', audio_url: '/a.wav', sections: [{ section_num: 1, title: 'Section 1', sentences: ['A short sentence.'] }] };
+        throw new Error(`Unexpected GET ${path}`);
+      }),
+      post: vi.fn(async (path: string) => (path.includes(OTHER_ATTEMPT)
+        ? { attempt_id: OTHER_ATTEMPT, renderer_affinity: 'next' }
+        : { attempt_id: ATTEMPT, renderer_affinity: 'legacy' })),
+      postWith: vi.fn(async () => ({})),
+    } });
+    const view = render(<ListeningDictationSession />);
+    await screen.findByText(CORE_PLAYER_RETIRED_MESSAGE);
+    route.params = new URLSearchParams(`test_id=${OTHER}&section=1`);
+    window.history.replaceState(null, '', `/listening/dictation/session?${route.params}`);
+    view.rerender(<ListeningDictationSession />);
+    expect(await screen.findByLabelText('Câu trả lời câu 1')).toBeTruthy();
+    expect(screen.queryByText(CORE_PLAYER_RETIRED_MESSAGE)).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  });
 });
 
 describe('Reading exam player', () => {
