@@ -845,7 +845,7 @@ def test_preflight_orphan_index_ownership_and_rollback_reapply(pg_factory):
     """)
     psql(_localise(SQL, s_draft))
     assert psql(
-        f"SELECT confdeltype || ':' || convalidated FROM pg_constraint "
+        f"SELECT confdeltype::text || ':' || convalidated FROM pg_constraint "
         f"WHERE conrelid = '{s_draft}.course_writing_drafts'::regclass "
         f"AND conname = 'course_writing_drafts_bank_id_fkey'"
     ) == "a:false"
