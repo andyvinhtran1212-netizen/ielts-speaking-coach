@@ -285,13 +285,69 @@ def test_a_paid_run_needs_a_spending_bound(tmp_path, db):
     assert client.requests == []
 
 
-def test_max_usd_stops_before_the_next_call(tmp_path, db, capsys):
-    # Each fake call costs 120 in + 60 out tokens on Sonnet: more than 0.0001 USD.
+def test_max_usd_reserves_each_calls_worst_case_before_sending(tmp_path, db, capsys, monkeypatch):
+    # Each call reserves 0.01; the first fake call really costs ~0.001.
+    monkeypatch.setattr(script, "worst_case_usd", lambda *_a: 0.01)
     draft = json.dumps({"explanation_vi": 'Đoạn 2 viết "the bread rises overnight", nên đáp án là TRUE.'}, ensure_ascii=False)
     client = _FakeClaude([draft, draft])
     out = tmp_path / "o.jsonl"
-    assert script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--max-usd", "0.0001"],
+    assert script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--max-usd", "0.0105"],
                        client=client, settings_obj=script._ModelSettings(settings)) == 0
     assert len(client.requests) == 1
-    assert len(out.read_text(encoding="utf-8").splitlines()) == 1
-    assert "stopped early (max_usd 0.0001 reached at" in capsys.readouterr().out
+    assert "would exceed it" in capsys.readouterr().out
+
+
+def test_a_cap_below_the_first_calls_worst_case_sends_nothing(tmp_path, db, capsys):
+    client = _FakeClaude([])
+    out = tmp_path / "o.jsonl"
+    assert script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--max-usd", "0.0001"],
+                       client=client, settings_obj=script._ModelSettings(settings)) == 0
+    assert client.requests == [] and db == []
+    assert "2 selected rows not sent" in capsys.readouterr().out
+
+
+def test_worst_case_covers_the_prompt_bytes_and_full_output():
+    row = _rows()[0]
+    worst = script.worst_case_usd(script.MODEL, row)
+    prompt_bytes = len((script.SYSTEM_PROMPT + script.user_prompt(row)).encode("utf-8"))
+    assert worst >= script.estimated_usd(script.MODEL, {
+        "input_tokens": prompt_bytes, "output_tokens": script.MAX_TOKENS,
+        "cache_read_tokens": 0, "cache_write_tokens": 0})
+
+
+def test_unknown_price_sends_nothing(tmp_path, db, capsys, monkeypatch):
+    monkeypatch.setattr(script, "estimated_usd", lambda *_a, **_k: None)
+    client = _FakeClaude([])
+    script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(tmp_path / "o.jsonl"), "--limit", "2"],
+                client=client, settings_obj=script._ModelSettings(settings))
+    assert client.requests == []
+    assert "cost_unknown" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cap", ["nan", "inf", "-1", "0"])
+def test_max_usd_must_be_finite_and_positive(tmp_path, cap):
+    with pytest.raises(SystemExit):
+        script.parse_args(["--input", "x", "--out", str(tmp_path / "o"), "--max-usd", cap])
+
+
+def test_billed_invalid_answers_count_against_the_cap(tmp_path, db, capsys, monkeypatch):
+    # Two invalid-JSON answers, each billed 120 in + 60 out: both must be counted.
+    monkeypatch.setattr(script, "worst_case_usd", lambda *_a: 0.0)
+    client = _FakeClaude(["not json", "not json"])
+    out = tmp_path / "o.jsonl"
+    script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--limit", "2"],
+                client=client, settings_obj=script._ModelSettings(settings))
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [row["failures"] for row in rows] == [["model_error:invalid_json"]] * 2
+    assert rows[0]["usage"]["input_tokens"] == 120
+    printed = capsys.readouterr().out
+    assert '"input_tokens": 240' in printed and '"output_tokens": 120' in printed
+    one_call = script.estimated_usd(script.MODEL, {"input_tokens": 120, "output_tokens": 60,
+                                                   "cache_read_tokens": 0, "cache_write_tokens": 0})
+    assert f"spend counted against the cap: {2 * one_call:.4f} USD" in printed
+
+
+def test_decomposed_vietnamese_counts_as_vietnamese():
+    import unicodedata
+    text = unicodedata.normalize("NFD", "Câu trả lời là B vì bài nói rõ.")
+    assert script.has_vietnamese(text)

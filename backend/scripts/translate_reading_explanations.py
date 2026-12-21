@@ -53,8 +53,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import re
 import sys
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,7 +111,8 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def has_vietnamese(text: str | None) -> bool:
-    return bool(text and _VI_DIACRITICS.search(text))
+    # NFC first: decomposed text (base letter + combining mark) would slip past.
+    return bool(text and _VI_DIACRITICS.search(unicodedata.normalize("NFC", text)))
 
 
 def skip_reason(row: dict[str, Any]) -> str | None:
@@ -263,9 +266,31 @@ class Totals:
         "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
     })
 
-    def add(self, usage: dict[str, int] | None) -> None:
-        for key in self.usage:
-            self.usage[key] += int((usage or {}).get(key, 0) or 0)
+    spent_usd: float = 0.0
+
+    def charge(self, model: str, usage: dict[str, int] | None, reserve: float) -> None:
+        """Add one attempt's tokens and cost; unknown cost counts as the reservation."""
+        if usage:
+            for key in self.usage:
+                self.usage[key] += int(usage.get(key, 0) or 0)
+            cost = estimated_usd(model, {key: int(usage.get(key, 0) or 0) for key in self.usage})
+            self.spent_usd += reserve if cost is None else cost
+        else:
+            self.spent_usd += reserve
+
+
+# Upper bound on input tokens: a byte-level tokenizer never makes more tokens
+# than UTF-8 bytes; plus a margin for the message framing.
+_FRAMING_TOKENS = 64
+
+
+def worst_case_usd(model: str, row: dict[str, Any]) -> float | None:
+    """Most one call for ``row`` can cost: every prompt byte a token, full output."""
+    input_bound = len((SYSTEM_PROMPT + user_prompt(row)).encode("utf-8")) + _FRAMING_TOKENS
+    return estimated_usd(model, {
+        "input_tokens": input_bound, "output_tokens": MAX_TOKENS,
+        "cache_read_tokens": 0, "cache_write_tokens": 0,
+    })
 
 
 async def translate_rows(
@@ -280,13 +305,16 @@ async def translate_rows(
     totals = Totals()
     results: list[dict[str, Any]] = []
     for row in rows:
-        if max_usd is not None and totals.calls:
-            spent = estimated_usd(model, totals.usage)
-            if spent is None or spent >= max_usd:
-                totals.stopped = (
-                    "cost_unknown" if spent is None else f"max_usd {max_usd:.4f} reached at {spent:.4f}"
-                )
-                break
+        reserve = worst_case_usd(model, row)
+        if reserve is None:
+            totals.stopped = "cost_unknown: no price for this model, nothing sent"
+            break
+        if max_usd is not None and totals.spent_usd + reserve > max_usd:
+            totals.stopped = (
+                f"max_usd {max_usd:.4f}: spent {totals.spent_usd:.4f} + worst case "
+                f"{reserve:.4f} for the next call would exceed it"
+            )
+            break
         totals.calls += 1
         out: dict[str, Any] = {
             "id": row["id"], "q_num": row.get("q_num"), "question_type": row.get("question_type"),
@@ -299,13 +327,17 @@ async def translate_rows(
                 usage_context={"metadata": {"question_id": str(row["id"]), "script": "translate_reading_explanations"}},
             )
         except ai_router.AnthropicAttemptError as exc:
-            out.update(ok=False, failures=[f"model_error:{exc.error_code}"], usage=None)
+            # A rejected answer (e.g. invalid JSON) was still billed: count its
+            # tokens. With no token count, charge the whole reservation.
+            usage = getattr(exc, "usage", None)
+            out.update(ok=False, failures=[f"model_error:{exc.error_code}"], usage=usage)
+            totals.charge(model, usage, reserve)
             totals.failed += 1
             results.append(out)
             continue
         failures = check_translation(row["explanation"], draft, row.get("answer"))
         out.update(explanation_vi=draft, ok=not failures, failures=failures, usage=result.usage)
-        totals.add(result.usage)
+        totals.charge(model, result.usage, reserve)
         if failures:
             totals.failed += 1
         else:
@@ -406,7 +438,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--per-type", type=int, default=None, help="at most N rows per question_type")
     parser.add_argument("--dry-run", action="store_true", help="list the rows; no model call, no file write")
     parser.add_argument("--max-usd", type=float, default=None,
-                        help="stop before the next call once the estimated spend reaches this many USD")
+                        help="hard spending cap: a call is sent only if the spend so far plus that "
+                             "call's worst case (every prompt byte a token, full max output) fits")
     parser.add_argument("--ledger", choices=("local", "db"), default="local",
                         help="local (default): ledger rows go to --ledger-file, no DB write; "
                              "db: ledger rows go to the loaded environment's DB, only with --allow-ledger-host")
@@ -419,8 +452,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--limit must be at least 1")
     if args.per_type is not None and args.per_type < 1:
         parser.error("--per-type must be at least 1")
-    if args.max_usd is not None and args.max_usd <= 0:
-        parser.error("--max-usd must be above 0")
+    if args.max_usd is not None and (not math.isfinite(args.max_usd) or args.max_usd <= 0):
+        parser.error("--max-usd must be a finite number above 0")
     if not args.dry_run and args.limit is None and args.max_usd is None:
         parser.error("a paid run needs a spending bound: --limit N or --max-usd X (or use --dry-run)")
     if args.allow_ledger_host and args.ledger != "db":
@@ -464,6 +497,7 @@ def main(argv: list[str] | None = None, *, client: Any | None = None, settings_o
         f"tokens {json.dumps(totals.usage, sort_keys=True)}; "
         f"estimated USD {'unknown' if cost is None else f'{cost:.4f}'}"
     )
+    print(f"spend counted against the cap: {totals.spent_usd:.4f} USD")
     if totals.stopped:
         print(f"stopped early ({totals.stopped}): {len(rows) - totals.calls} selected rows not sent")
     return 0
