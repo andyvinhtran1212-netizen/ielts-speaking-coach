@@ -953,6 +953,7 @@ export function ReadingExamSession() {
   const [passwordNeeded, setPasswordNeeded] = useState(false);
   const [passwordWrong, setPasswordWrong] = useState(false);
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
+  const [expiredError, setExpiredError] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [ask, setAsk] = useState<ReadingAskItem[]>([]);
   const passwordTriedRef = useRef(false);
@@ -1237,6 +1238,7 @@ export function ReadingExamSession() {
         }
       }
     }
+    setExpiredError(false);
     setError(params.share && [403, 404].includes(caught?.status)
       ? 'Liên kết chia sẻ này đã hết hạn hoặc không hợp lệ.'
       : 'Không tải được bài thi. Kiểm tra kết nối và thử lại.');
@@ -1379,6 +1381,7 @@ export function ReadingExamSession() {
     answersRef.current = restored;
     setAnswers(new Map(restored));
     setResult(null);
+    setExpiredError(false);
     setSubmitOpen(false);
     setSubmitOutcome('idle');
     setMockFlushed(false);
@@ -1438,11 +1441,11 @@ export function ReadingExamSession() {
   // FR-005: an attempt past its submit deadline can no longer be sent, so its device copy goes (once per attempt).
   const overdueClearedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!roomOn || phase !== 'prestart' || !resumeAvailable || attempt?.submit_deadline_passed !== true || !copyScope) return;
+    if (phase !== 'prestart' || !resumeAvailable || attempt?.submit_deadline_passed !== true || !copyScope) return;
     if (overdueClearedRef.current === attempt.attempt_id) return;
     overdueClearedRef.current = attempt.attempt_id;
     clearLocalCopy(deviceStorage(), copyScope);
-  }, [attempt, copyScope, deviceStorage, phase, resumeAvailable, roomOn]);
+  }, [attempt, copyScope, deviceStorage, phase, resumeAvailable]);
 
   /**
    * `previousId` is the attempt shown now, used to tell "still the old one" from "replaced" when a reply is lost.
@@ -1521,6 +1524,7 @@ export function ReadingExamSession() {
       }
       const shareStartRateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
       const detail = caught?.detail;
+      setExpiredError(false);
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
         : 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.');
@@ -1579,11 +1583,55 @@ export function ReadingExamSession() {
     } else flagApi.toggle(qNum);
   }, [flagApi.toggle, params?.adminPreview, phase]);
 
+  const pastGrace = useCallback(() => !!attempt
+    && Date.now() + clockOffsetMsRef.current > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
+
+  /** FR-010: after an ambiguous reply the canonical attempt decides; a submitted one shows its stored result and is never POSTed again. */
+  const recoverSubmitted = useCallback(async (): Promise<any | null> => {
+    if (!attempt) return null;
+    try {
+      const review = await window.api.getWith<any>(
+        `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/review`,
+        params?.share ? anonHeaders() : undefined, { noRedirect: true },
+      );
+      if (review?.status !== 'submitted') return null;
+      return { ...review, per_question: Array.isArray(review.review) ? review.review : [] };
+    } catch {
+      return null;
+    }
+  }, [anonHeaders, attempt, params?.share]);
+
+  /**
+   * Canonical state of this attempt, read from the boot payload without exposing review content (FR-010):
+   * `in_progress` = the server still lists it as in progress (a submit may be sent), `not_in_progress` = it is not listed
+   * (already submitted, held back by the confidence step or a sealed mock, or abandoned: never POST again),
+   * `unknown` = the read itself failed (nothing is promised and nothing is sent).
+   * `deadlinePassed` is the server's `submit_deadline_passed` of the attempt in progress (absent when not sent).
+   */
+  const readAttemptState = useCallback(async (): Promise<{ state: 'in_progress' | 'not_in_progress' | 'unknown'; deadlinePassed?: boolean }> => {
+    if (!attempt || !params) return { state: 'unknown' };
+    try {
+      const path = params.share
+        ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
+        : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
+      const sentAt = Date.now();
+      const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
+      const receivedAt = Date.now();
+      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: Attempt | null }).inProgress;
+      if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress' };
+      recordClockSample(live.server_now, sentAt, receivedAt);
+      return { state: 'in_progress', deadlinePassed: typeof live.submit_deadline_passed === 'boolean' ? live.submit_deadline_passed : undefined };
+    } catch {
+      return { state: 'unknown' };
+    }
+  }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
+
   const submit = useCallback(async () => {
     if (!attempt || submittingRef.current || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
     submittingRef.current = true;
     setSubmitOpen(false);
     setSubmitNotice(null);
+    setExpiredError(false);
     setPhase('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
@@ -1634,56 +1682,24 @@ export function ReadingExamSession() {
         setPhase('inprogress');
         return;
       }
+      if (caught?.status === 422 && pastGrace()) {
+        const live = await readAttemptState();
+        if (live.state === 'in_progress' && live.deadlinePassed === true) {
+          setExpiredError(true);
+          setError('Bài này đã hết giờ trước khi được nộp nên không có điểm.');
+          setPhase('error');
+          return;
+        }
+      }
+      setExpiredError(false);
       setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
       setPhase('error');
     } finally {
       submittingRef.current = false;
     }
-  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, phase, user?.id]);
+  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, user?.id]);
 
   // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
-  const pastGrace = useCallback(() => !!attempt
-    && Date.now() + clockOffsetMsRef.current > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
-
-  /** FR-010: after an ambiguous reply the canonical attempt decides; a submitted one shows its stored result and is never POSTed again. */
-  const recoverSubmitted = useCallback(async (): Promise<any | null> => {
-    if (!attempt) return null;
-    try {
-      const review = await window.api.getWith<any>(
-        `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/review`,
-        params?.share ? anonHeaders() : undefined, { noRedirect: true },
-      );
-      if (review?.status !== 'submitted') return null;
-      return { ...review, per_question: Array.isArray(review.review) ? review.review : [] };
-    } catch {
-      return null;
-    }
-  }, [anonHeaders, attempt, params?.share]);
-
-  /**
-   * Canonical state of this attempt, read from the boot payload without exposing review content (FR-010):
-   * `in_progress` = the server still lists it as in progress (a submit may be sent), `not_in_progress` = it is not listed
-   * (already submitted, held back by the confidence step or a sealed mock, or abandoned: never POST again),
-   * `unknown` = the read itself failed (nothing is promised and nothing is sent).
-   * `deadlinePassed` is the server's `submit_deadline_passed` of the attempt in progress (absent when not sent).
-   */
-  const readAttemptState = useCallback(async (): Promise<{ state: 'in_progress' | 'not_in_progress' | 'unknown'; deadlinePassed?: boolean }> => {
-    if (!attempt || !params) return { state: 'unknown' };
-    try {
-      const path = params.share
-        ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
-        : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
-      const sentAt = Date.now();
-      const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
-      const receivedAt = Date.now();
-      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: Attempt | null }).inProgress;
-      if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress' };
-      recordClockSample(live.server_now, sentAt, receivedAt);
-      return { state: 'in_progress', deadlinePassed: typeof live.submit_deadline_passed === 'boolean' ? live.submit_deadline_passed : undefined };
-    } catch {
-      return { state: 'unknown' };
-    }
-  }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
 
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
@@ -2649,7 +2665,16 @@ export function ReadingExamSession() {
       ) : (
         <main className="exam-state-shell reading-next-state">
           <p className="exam-state-msg exam-state-msg--error" role="alert">{error}</p>
-          <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="exam-btn" href={backHref}>← Về danh sách đề</a></div>
+          <div className="reading-next-error-actions">
+            {expiredError ? (
+              !(isFullReadingEntry && !allowNarrowSectionEntry) ? (
+                <button className="exam-btn exam-btn--primary" type="button" onClick={() => void startFreshIfAllowed()}>Làm lượt mới</button>
+              ) : null
+            ) : (
+              <button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button>
+            )}
+            <a className="exam-btn" href={backHref}>← Về danh sách đề</a>
+          </div>
         </main>
       )) : null}
       {phase === 'prestart' && admissionRequired ? (
@@ -2687,13 +2712,24 @@ export function ReadingExamSession() {
               <h1 className="exam-card__title">{test.title}</h1>
               <div className="exam-card__meta">{test.passages.length} passages · {total} questions · {test.time_limit_minutes} minutes</div>
               <div className="exam-rules"><h3>Before you start</h3><ul><li>The timer runs continuously once you start.</li><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>Your answers are submitted automatically when time runs out.</li></ul></div>
+              {resumeAvailable && attempt?.submit_deadline_passed === true ? (
+                <p className="exam-card__note" role="status">Your previous attempt ran out of time while you were away. It could not be submitted and has no score.</p>
+              ) : null}
               <div className="reading-next-prestart-actions">
                 <a className="exam-btn" href={backHref}>← Back</a>
-                {resumeAvailable ? <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button> : null}
+                {resumeAvailable && attempt?.submit_deadline_passed !== true ? (
+                  <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button>
+                ) : null}
                 {!(isFullReadingEntry && !allowNarrowSectionEntry) ? (
-                  <button className="exam-btn" type="button" onClick={() => {
-                    if (!resumeAvailable || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFreshIfAllowed();
-                  }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+                  <button
+                    className={resumeAvailable && attempt?.submit_deadline_passed === true ? 'exam-btn exam-btn--primary' : 'exam-btn'}
+                    type="button"
+                    onClick={() => {
+                      if (!resumeAvailable || attempt?.submit_deadline_passed === true || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) {
+                        void startFreshIfAllowed();
+                      }
+                    }}
+                  >{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
                 ) : null}
               </div>
             </div>
