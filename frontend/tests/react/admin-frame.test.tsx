@@ -15,6 +15,7 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 import { AdminFrame } from '@/components/admin/admin-frame';
 import { ADMIN_ROUTES } from '@/lib/admin-nav-registry.mjs';
 import { ADMIN_FRAME_V2_BODY_CLASS, HIDDEN_IMPORT_COPY } from '@/lib/admin-frame-model.mjs';
+import { resetAttentionCache } from '@/lib/admin-attention-cache.mjs';
 
 const api = { getWith: vi.fn(), post: vi.fn() };
 
@@ -29,6 +30,7 @@ function renderFrame() {
 const sidebar = () => screen.getAllByRole('navigation', { name: 'Điều hướng quản trị' })[0];
 
 beforeEach(() => {
+  resetAttentionCache();
   nav.pathname = '/admin/writing/grade';
   nav.search = '';
   window.localStorage.clear();

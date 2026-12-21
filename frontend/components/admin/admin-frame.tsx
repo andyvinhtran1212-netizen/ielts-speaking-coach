@@ -31,6 +31,7 @@ import {
   initialsOf,
   isEmbedSearch,
 } from '@/lib/admin-frame-model.mjs';
+import { readAttention } from '@/lib/admin-attention-cache.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -40,8 +41,11 @@ import { ThresholdsProvider } from './thresholds-provider';
 
 type Counts = Record<string, number | null>;
 
-/** Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged. */
-function useAttentionCounts(enabled: boolean): Counts {
+/**
+ * Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged.
+ * Item 161: shares the request (and a 30 s answer) with the Việc cần làm page.
+ */
+function useAttentionCounts(enabled: boolean, userId: string | null): Counts {
   const [counts, setCounts] = useState<Counts>({});
   useEffect(() => {
     if (!enabled) return undefined;
@@ -49,7 +53,7 @@ function useAttentionCounts(enabled: boolean): Counts {
     (async () => {
       try {
         if (!await whenGlobalReady(() => !!window.api?.getWith, 'Admin API')) return;
-        const body = await getBrowserJson('/admin/attention');
+        const body = await readAttention({ load: () => getBrowserJson('/admin/attention'), userId });
         if (live) setCounts(attentionCounts(body));
       } catch (caught) {
         console.warn('[admin-frame] attention counts unavailable', caught);
@@ -57,7 +61,7 @@ function useAttentionCounts(enabled: boolean): Counts {
       }
     })();
     return () => { live = false; };
-  }, [enabled]);
+  }, [enabled, userId]);
   return counts;
 }
 
@@ -104,7 +108,7 @@ export function AdminFrame({ children }: { children: ReactNode }) {
   const search = useSearchParams()?.toString() ?? '';
   const { status, user } = useAuth();
   const embed = isEmbedSearch(search);
-  const counts = useAttentionCounts(!embed && status === 'signed-in');
+  const counts = useAttentionCounts(!embed && status === 'signed-in', user?.id ?? null);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
