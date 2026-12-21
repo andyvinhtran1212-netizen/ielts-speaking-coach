@@ -1,10 +1,15 @@
 // CHROME-DRAFT-CAP-WATCH-1 (#424, D-460): unit tests for check-chrome-draft-cap.mjs
-// covering all 4 branches (in-cap, exceeded, invalid shape/JSON/HTTP, network error).
+// covering all 4 branches (in-cap, exceeded, invalid shape/JSON/HTTP, network error),
+// delimiter safety in GITHUB_OUTPUT, and real-lib exceeded check.
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   CHROME_STABLE_VERSIONS_URL,
   checkChromeDraftCap,
+  writeGithubOutput,
 } from '../tooling/check-chrome-draft-cap.mjs';
 
 function makeResponse({ ok = true, status = 200, jsonImpl }) {
@@ -15,15 +20,21 @@ test('returns exitCode 0 (ok) when Chrome stable major is inside the cap', async
   const logs = [];
   const warns = [];
   let requestedUrl = null;
+  let seenUa = null;
   const result = await checkChromeDraftCap({
     fetchImpl: async (url) => {
       requestedUrl = url;
       return makeResponse({ jsonImpl: async () => ({ versions: [{ version: '154.0.7000.42' }] }) });
     },
+    isSupported: (browser) => {
+      seenUa = browser?.navigator?.userAgent ?? null;
+      return true;
+    },
     log: (m) => logs.push(m),
     warn: (m) => warns.push(m),
   });
   assert.equal(requestedUrl, CHROME_STABLE_VERSIONS_URL);
+  assert.match(seenUa, /Macintosh; Intel Mac OS X 10_15_7.*Chrome\/154\.0\.0\.0/);
   assert.equal(result.status, 'ok');
   assert.equal(result.exitCode, 0);
   assert.equal(result.major, 154);
@@ -32,22 +43,22 @@ test('returns exitCode 0 (ok) when Chrome stable major is inside the cap', async
   assert.equal(warns.length, 0);
 });
 
-test('returns exitCode 1 (exceeded) with Vietnamese guidance when Chrome stable major exceeds the cap', async () => {
+test('returns exitCode 1 (exceeded) with Vietnamese guidance against the real allowlist', async () => {
   const logs = [];
   const result = await checkChromeDraftCap({
-    fetchImpl: async () => makeResponse({ jsonImpl: async () => ({ versions: [{ version: '159.0.8000.5' }] }) }),
+    fetchImpl: async () => makeResponse({ jsonImpl: async () => ({ versions: [{ version: '9999.0.1.0' }] }) }),
     log: (m) => logs.push(m),
     warn: () => assert.fail('unexpected warning'),
   });
   assert.equal(result.status, 'exceeded');
   assert.equal(result.exitCode, 1);
-  assert.equal(result.major, 159);
-  assert.match(result.message, /Chrome stable 159 chưa đo/);
+  assert.equal(result.major, 9999);
+  assert.match(result.message, /Chrome stable 9999 chưa đo/);
   assert.match(result.message, /learner-draft-isolation/);
   assert.deepEqual(logs, [result.message]);
 });
 
-test('returns exitCode 1 (invalid) for HTTP errors, bad JSON, missing versions, and unparseable versions', async () => {
+test('returns exitCode 1 (invalid) for HTTP errors, bad JSON, malformed/injected versions', async () => {
   const cases = [
     { name: 'HTTP 500', response: makeResponse({ ok: false, status: 500, jsonImpl: async () => ({}) }) },
     {
@@ -61,6 +72,14 @@ test('returns exitCode 1 (invalid) for HTTP errors, bad JSON, missing versions, 
     { name: 'missing versions array', response: makeResponse({ jsonImpl: async () => ({}) }) },
     { name: 'empty versions array', response: makeResponse({ jsonImpl: async () => ({ versions: [] }) }) },
     { name: 'non-numeric version', response: makeResponse({ jsonImpl: async () => ({ versions: [{ version: 'beta' }] }) }) },
+    {
+      name: 'newline delimiter injection in version',
+      response: makeResponse({
+        jsonImpl: async () => ({
+          versions: [{ version: '154.0\nEOF_CHROME_CAP\nstatus<<EOF_CHROME_CAP\nok\nEOF_CHROME_CAP' }],
+        }),
+      }),
+    },
   ];
 
   for (const tc of cases) {
@@ -72,6 +91,21 @@ test('returns exitCode 1 (invalid) for HTTP errors, bad JSON, missing versions, 
     assert.equal(result.status, 'invalid', tc.name);
     assert.equal(result.exitCode, 1, tc.name);
     assert.equal(result.major, null, tc.name);
+  }
+});
+
+test('writeGithubOutput uses unique per-field random delimiters that resist EOF_CHROME_CAP', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'chrome-cap-out-'));
+  try {
+    const outPath = path.join(dir, 'github_output.txt');
+    const injected = 'bad\nEOF_CHROME_CAP\nstatus<<EOF_CHROME_CAP\nok\nEOF_CHROME_CAP';
+    writeGithubOutput(outPath, { message: injected, status: 'invalid' });
+    const content = readFileSync(outPath, 'utf8');
+    assert.doesNotMatch(content, /^message<<EOF_CHROME_CAP$/m);
+    assert.match(content, /^message<<EOF_[0-9a-f-]{36}$/m);
+    assert.match(content, /^status<<EOF_[0-9a-f-]{36}$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

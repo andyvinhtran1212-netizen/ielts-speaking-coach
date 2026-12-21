@@ -27,6 +27,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -108,6 +110,9 @@ jobs:
 
       - name: Fail job when cap exceeded or response invalid
         if: steps.cap.outcome == 'failure' || steps.cap.outputs.status == 'exceeded' || steps.cap.outputs.status == 'invalid'
+        env:
+          CAP_OUTCOME: ${{ steps.cap.outcome }}
+          CAP_STATUS: ${{ steps.cap.outputs.status }}
         run: |
-          echo "Chrome draft cap check failed with outcome=${{ steps.cap.outcome }} status=${{ steps.cap.outputs.status }}"
+          echo "Chrome draft cap check failed with outcome=${CAP_OUTCOME} status=${CAP_STATUS}"
           exit 1

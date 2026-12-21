@@ -1,6 +1,7 @@
 // CHROME-DRAFT-CAP-WATCH-1 (#424, D-460): monthly check comparing Chrome macOS
 // stable against the live draft persistence allowlist by calling
 // isLearnerTabPersistenceSupported directly (never parses its source regex).
+import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { isLearnerTabPersistenceSupported } from '../lib/learner-tab-draft-support.mjs';
@@ -10,20 +11,22 @@ export const CHROME_STABLE_VERSIONS_URL =
 export const ISSUE_TITLE = 'Chrome draft cap: stable vượt trần';
 export const ISSUE_LABEL = 'chrome-draft-cap';
 
-const MAJOR_RE = /^(\d+)\./;
+const MAJOR_RE = /^(\d+)(?:\.\d+){1,3}$/;
 
 function buildMacChromeUa(major) {
   return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
-function writeGithubOutput(outputPath, fields) {
+export function writeGithubOutput(outputPath, fields) {
   if (!outputPath) return;
   const lines = [];
   for (const [key, value] of Object.entries(fields)) {
     const text = String(value ?? '');
-    lines.push(`${key}<<EOF_CHROME_CAP`);
+    let delimiter = `EOF_${randomUUID()}`;
+    while (text.includes(delimiter)) delimiter = `EOF_${randomUUID()}`;
+    lines.push(`${key}<<${delimiter}`);
     lines.push(text);
-    lines.push('EOF_CHROME_CAP');
+    lines.push(delimiter);
   }
   appendFileSync(outputPath, `${lines.join('\n')}\n`, 'utf8');
 }
