@@ -465,3 +465,130 @@ def test_example_is_trimmed_to_120_chars_around_the_phrase():
     assert len(example) <= 120
     assert "to be honest with you" in example
     assert example.startswith("… ") and example.endswith(" …")
+
+
+# SPK-REPEATED-PHRASES-EDGE-1 (D-438): no phrase starts or ends on a joining
+# word, and the pronoun "I" is shown capitalised.
+
+
+def _phrases(out):
+    return [i.phrase for i in out.items]
+
+
+def _no_edge_conjunction(phrases):
+    for p in phrases:
+        words = p.lower().split()
+        assert words[0] not in {"and", "or", "but", "because", "then"}, p
+        assert words[-1] not in {"and", "or", "but", "so", "because", "then"}, p
+
+
+@pytest.mark.asyncio
+async def test_a_clean_phrase_wins_over_one_glued_to_a_conjunction():
+    # (a) Thanh tra on #3505: "an online speaking club and" and "and sometimes
+    # i record myself" came back instead of the clean phrases.
+    sessions, responses = _bank([
+        ("hobbies", "I joined an online speaking club and sometimes I record myself."),
+        ("weekend", "Saturdays, an online speaking club and sometimes I record myself."),
+        ("english", "My cousin found an online speaking club and then left."),
+        ("practice", "Mirrors help, and sometimes I record myself."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    phrases = _phrases(out)
+    _no_edge_conjunction(phrases)
+    assert sorted(phrases) == ["an online speaking club", "sometimes I record myself"]
+
+
+@pytest.mark.asyncio
+async def test_conjunction_and_function_words_alone_are_never_a_phrase():
+    # (b)
+    sessions, responses = _bank([
+        ("food", "Pizza and I and so it was so."),
+        ("sport", "Tennis and I and so it was so."),
+        ("season", "Winter and I and so it was so."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    assert out.items == []
+
+
+@pytest.mark.asyncio
+async def test_three_word_phrase_led_by_and_is_dropped_not_shortened():
+    # (c) "and coffee shops" has no clean 3-word window left; a clean one still counts.
+    sessions, responses = _bank([
+        ("city", "Bakeries and coffee shops."),
+        ("travel", "Museums and coffee shops."),
+        ("weekend", "Parks and coffee shops."),
+        ("study", "Students love coffee shops downtown."),
+        ("tourism", "Tourists crowd coffee shops downtown."),
+        ("business", "We opened coffee shops downtown."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    assert _phrases(out) == ["coffee shops downtown"]
+
+
+@pytest.mark.asyncio
+async def test_pronoun_i_is_capitalised_in_the_shown_phrase():
+    # (d) "i'm" / "i've" are shown "I'm" / "I've"; other i-words stay as said.
+    sessions, responses = _bank([
+        ("sport", "Lately I'm really into hiking."),
+        ("weekend", "Recently I'm really into hiking."),
+        ("nature", "Honestly I'm really into hiking."),
+        ("art", "Since childhood I've always loved painting."),
+        ("hobbies", "Truly I've always loved painting."),
+        ("colours", "Personally I've always loved painting."),
+        ("winter", "Grandpa said ice is my idea of fun."),
+        ("cold", "Dad thinks ice is my idea of fun."),
+        ("holiday", "Snow aside, ice is my idea of fun."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    assert sorted(_phrases(out)) == [
+        "I'm really into hiking",
+        "I've always loved painting",
+        "ice is my idea of",
+    ]
+
+
+def test_display_phrase_only_capitalises_the_pronoun():
+    # (d) "ice", "idea" and "it's" are never touched.
+    assert mod._display_phrase(("i", "usually", "cook")) == "I usually cook"
+    assert mod._display_phrase(("i'm", "into", "it")) == "I'm into it"
+    assert mod._display_phrase(("so", "i'd", "say", "i'll")) == "so I'd say I'll"
+    assert mod._display_phrase(("it's", "an", "ice", "idea")) == "it's an ice idea"
+    assert mod._display_phrase(("great", "idea", "it's", "ice")) == "great idea it's ice"
+
+
+@pytest.mark.asyncio
+async def test_conjunction_inside_a_phrase_is_kept():
+    # (e)
+    sessions, responses = _bank([
+        ("food", "Our town has one fish and chips shop."),
+        ("hometown", "Near the pier, a fish and chips shop."),
+        ("seaside", "Grandma ran the fish and chips shop."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    assert _phrases(out) == ["fish and chips shop"]
+
+
+@pytest.mark.asyncio
+async def test_so_may_start_a_phrase():
+    # (f) "so" only blocks the end of a phrase.
+    sessions, responses = _bank([
+        ("city", "Wow, so many people here."),
+        ("festival", "Crowds everywhere, so many people here."),
+        ("beach", "Summer brings so many people here."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    assert _phrases(out) == ["so many people here"]
+
+
+@pytest.mark.asyncio
+async def test_phrase_after_a_leading_and_is_shown_without_it():
+    # (g) "and I usually cook dinner" → only "I usually cook dinner".
+    sessions, responses = _bank([
+        ("family", "Mum shops and I usually cook dinner."),
+        ("home", "She cleans and I usually cook dinner."),
+        ("evening", "Tom drives and I usually cook dinner."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    phrases = _phrases(out)
+    assert not any(p.lower().startswith("and ") for p in phrases), phrases
+    assert phrases == ["I usually cook dinner"]
