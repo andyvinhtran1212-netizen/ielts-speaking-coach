@@ -56,7 +56,7 @@ import {
   removeAckedFromCopy, writeLocalCopy,
 } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
-import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted, createListeningBufferStats, sendListeningBufferEvent } from '@/lib/listening-buffer-telemetry';
+import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted, createListeningBufferStats, loadListeningBufferStats, sendListeningBufferEvent } from '@/lib/listening-buffer-telemetry';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
@@ -613,14 +613,14 @@ export function ListeningTestSession() {
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // D-441: per-attempt buffering numbers for the one analytics event.
+  // D-441: per-attempt buffering totals (kept per attempt across reloads in this tab).
   const bufferStatsRef = useRef(createListeningBufferStats());
   const bufferContextRef = useRef<{ attemptId: string | null; mode: 'practice' | 'exam'; preview: boolean; active: boolean }>({ attemptId: null, mode: 'exam', preview: false, active: false });
-  // Best effort, never awaited: after the submit request, or on pagehide (keepalive) if not sent yet.
-  const reportBuffering = useCallback((keepalive = false) => {
+  // Best effort, never awaited: 'final' after the submit request, 'partial' (keepalive) on pagehide.
+  const reportBuffering = useCallback((kind: 'final' | 'partial' = 'final') => {
     const context = bufferContextRef.current;
     if (!context.attemptId || context.preview) return;
-    sendListeningBufferEvent(bufferStatsRef.current, { attemptId: context.attemptId, mode: context.mode }, { keepalive });
+    sendListeningBufferEvent(bufferStatsRef.current, { attemptId: context.attemptId, mode: context.mode }, { kind, keepalive: kind === 'partial' });
   }, []);
   const [playbackStarted, setPlaybackStarted] = useState(false);
   const [audioEnded, setAudioEnded] = useState(false);
@@ -1608,10 +1608,10 @@ export function ListeningTestSession() {
     preview: !!params?.adminPreview,
     active: phase === 'inprogress' || phase === 'submitting',
   };
-  // A new attempt (retry from the result) counts from zero.
-  useEffect(() => { bufferStatsRef.current = createListeningBufferStats(); }, [attempt?.attempt_id]);
+  // Each attempt has its own totals: a resumed attempt continues them, a new one starts from zero.
+  useEffect(() => { bufferStatsRef.current = loadListeningBufferStats(attempt?.attempt_id); }, [attempt?.attempt_id]);
   useEffect(() => {
-    const onPageHide = () => { if (bufferContextRef.current.active) reportBuffering(true); };
+    const onPageHide = () => { if (bufferContextRef.current.active) reportBuffering('partial'); };
     window.addEventListener('pagehide', onPageHide);
     return () => window.removeEventListener('pagehide', onPageHide);
   }, [reportBuffering]);

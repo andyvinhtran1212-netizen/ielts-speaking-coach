@@ -1,11 +1,13 @@
-// D-441 LIS-AUDIO-BUFFER-EVENT-1 (kho 80 step A): one best-effort
-// 'listening_audio_buffering' analytics event per Listening attempt, sent after
-// the submit request or on pagehide (keepalive) if not sent yet. Real
+// D-441 LIS-AUDIO-BUFFER-EVENT-1 (kho 80 step A): best-effort
+// 'listening_audio_buffering' analytics events for a Listening attempt: one
+// 'final' after the submit request, 'partial' on pagehide (keepalive) before
+// it. Totals are per attempt and survive a reload of the same attempt. Real
 // ListeningTestSession; only transport, auth and media are synthetic.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
+import { bufferedPercent } from '@/lib/listening-buffer-telemetry';
 
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-a', email: 'learner@example.test' } }),
@@ -101,7 +103,7 @@ describe('listening_audio_buffering event', () => {
     await submit();
     await waitFor(() => expect(bufferEvents()).toHaveLength(1));
     const [, body, , options] = bufferEvents()[0] as [string, any, unknown, any];
-    expect(body.event_data).toEqual({ attempt_id: 'attempt-a', mode: 'exam', stalls: 0, stall_ms: 0, buffered_pct_at_start: null, effective_type: null });
+    expect(body.event_data).toEqual({ attempt_id: 'attempt-a', kind: 'final', mode: 'exam', stalls: 0, stall_ms: 0, buffered_pct_at_start: null, effective_type: null });
     expect(options).toEqual({ noRedirect: true });
     const submitIndex = api.postWith.mock.calls.findIndex(([path]) => String(path).endsWith('/submit'));
     const eventIndex = api.postWith.mock.calls.findIndex(([path]) => path === '/api/analytics/events');
@@ -140,6 +142,7 @@ describe('listening_audio_buffering event', () => {
     expect(bufferEvents()).toHaveLength(1);
     const [, body, , options] = bufferEvents()[0] as [string, any, unknown, any];
     expect(body.event_data.stalls).toBe(1);
+    expect(body.event_data.kind).toBe('partial');
     expect(body.event_data.effective_type).toBe('3g');
     expect(options).toEqual({ noRedirect: true, keepalive: true });
     delete (navigator as any).connection;
@@ -198,5 +201,53 @@ describe('listening_audio_buffering event', () => {
     }
     act(() => { window.dispatchEvent(new Event('pagehide')); });
     expect(bufferEvents()).toHaveLength(0);
+  });
+  it('leaving mid-test and coming back to the same attempt keeps one running total and one final event', async () => {
+    const first = await startSession();
+    vi.useFakeTimers();
+    await wait(first.audio, 1200);
+    vi.useRealTimers();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    first.unmount();
+    const second = await startSession();
+    vi.useFakeTimers();
+    await wait(second.audio, 1500);
+    vi.useRealTimers();
+    await submit();
+    await waitFor(() => expect(bufferEvents()).toHaveLength(2));
+    const events = bufferEvents().map(([, body]) => (body as any).event_data);
+    expect(events.map((data) => data.kind)).toEqual(['partial', 'final']);
+    expect(events.filter((data) => data.kind === 'final')).toHaveLength(1);
+    // The final event carries both sessions: nothing double counted, nothing lost.
+    expect(events[1].stalls).toBe(2);
+    expect(events[1].stall_ms).toBe(2700);
+    expect(events[0].stalls).toBe(1);
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(bufferEvents()).toHaveLength(2);
+  });
+});
+
+describe('bufferedPercent', () => {
+  const media = (duration: number, currentTime: number, ranges: Array<[number, number]>) => ({
+    duration, currentTime,
+    buffered: { length: ranges.length, start: (i: number) => ranges[i][0], end: (i: number) => ranges[i][1] } as unknown as TimeRanges,
+  });
+
+  it('counts only the stretch buffered without a gap from the play position', () => {
+    expect(bufferedPercent(media(100, 0, [[0, 10], [90, 100]]))).toBe(10);
+    expect(bufferedPercent(media(100, 0, [[90, 100], [0, 10]]))).toBe(10);
+    expect(bufferedPercent(media(100, 0, [[5, 50]]))).toBe(0);
+    expect(bufferedPercent(media(100, 0, [[0, 30], [30.2, 60]]))).toBe(60);
+  });
+
+  it('measures a resumed attempt from its resume point, against what is left to play', () => {
+    expect(bufferedPercent(media(200, 150, [[150, 160]]))).toBe(20);
+    expect(bufferedPercent(media(200, 150, [[0, 160]]))).toBe(20);
+    expect(bufferedPercent(media(200, 150, [[0, 100]]))).toBe(0);
+  });
+
+  it('is null without a finite duration', () => {
+    expect(bufferedPercent(media(Number.NaN, 0, [[0, 10]]))).toBeNull();
+    expect(bufferedPercent(media(Number.POSITIVE_INFINITY, 0, [[0, 10]]))).toBeNull();
   });
 });
