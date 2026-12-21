@@ -26,8 +26,10 @@ Input (``--input``): a JSON array or JSON Lines file, one object per question:
     {"id": "<question uuid>", "explanation": "<current text>",
      "question_type": "true_false_not_given", "q_num": 3,
      "answer": {"answer": "TRUE"} | "TRUE" | ["B", "D"],
-     "mock_protected": false}
-Only rows the export has VERIFIED as outside mock exams are translated:
+     "mock_protected": false, "passage_id": "<uuid>", "difficulty_level": "foundation"}
+``--difficulty foundation`` keeps Foundation passages only (D-484: Foundation
+first); ``--max-passages N`` keeps the rows of the first N passages (the
+staging trial is 3 passages). Only rows the export has VERIFIED as outside mock exams are translated:
 ``mock_protected`` must be exactly ``false``. Rows marked ``true`` (or
 ``library == "l3_test"``) are skipped as ``mock_protected``; rows without that
 field, or with any other value, are skipped as ``mock_unverified``. Rows with
@@ -133,13 +135,31 @@ def skip_reason(row: dict[str, Any]) -> str | None:
 
 def select_rows(
     rows: Iterable[dict[str, Any]], *, limit: int | None = None, per_type: int | None = None,
+    difficulty: str | None = None, max_passages: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Rows to translate (input order) and the count of each skip reason."""
+    """Rows to translate (input order) and the count of each skip reason.
+
+    ``difficulty`` keeps only rows whose passage ``difficulty_level`` equals it
+    (a missing level is not a match). ``max_passages`` keeps the rows of the
+    first N distinct ``passage_id`` values; a row without one is skipped.
+    """
     chosen: list[dict[str, Any]] = []
     skipped: dict[str, int] = {}
     per_type_seen: dict[str, int] = {}
+    passages: list[str] = []
     for row in rows:
         reason = skip_reason(row)
+        if reason is None and difficulty is not None and row.get("difficulty_level") != difficulty:
+            reason = "other_difficulty"
+        if reason is None and max_passages is not None:
+            passage = str(row.get("passage_id") or "").strip()
+            if not passage:
+                reason = "missing_passage_id"
+            elif passage not in passages:
+                if len(passages) >= max_passages:
+                    reason = "beyond_max_passages"
+                else:
+                    passages.append(passage)
         if reason:
             skipped[reason] = skipped.get(reason, 0) + 1
             continue
@@ -436,6 +456,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=None, help="translate at most N rows")
     parser.add_argument("--per-type", type=int, default=None, help="at most N rows per question_type")
+    parser.add_argument("--difficulty", choices=("foundation", "intermediate", "advanced"), default=None,
+                        help="only rows whose passage difficulty_level equals this")
+    parser.add_argument("--max-passages", type=int, default=None,
+                        help="only the rows of the first N passages (by passage_id, input order)")
     parser.add_argument("--dry-run", action="store_true", help="list the rows; no model call, no file write")
     parser.add_argument("--max-usd", type=float, default=None,
                         help="hard spending cap: a call is sent only if the spend so far plus that "
@@ -452,6 +476,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--limit must be at least 1")
     if args.per_type is not None and args.per_type < 1:
         parser.error("--per-type must be at least 1")
+    if args.max_passages is not None and args.max_passages < 1:
+        parser.error("--max-passages must be at least 1")
     if args.max_usd is not None and (not math.isfinite(args.max_usd) or args.max_usd <= 0):
         parser.error("--max-usd must be a finite number above 0")
     if not args.dry_run and args.limit is None and args.max_usd is None:
@@ -465,7 +491,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None, *, client: Any | None = None, settings_obj: Any | None = None) -> int:
     args = parse_args(argv)
-    rows, skipped = select_rows(load_rows(args.input), limit=args.limit, per_type=args.per_type)
+    rows, skipped = select_rows(
+        load_rows(args.input), limit=args.limit, per_type=args.per_type,
+        difficulty=args.difficulty, max_passages=args.max_passages,
+    )
     print(f"selected {len(rows)} rows; skipped {json.dumps(skipped, sort_keys=True)}")
     if args.dry_run:
         for row in rows:

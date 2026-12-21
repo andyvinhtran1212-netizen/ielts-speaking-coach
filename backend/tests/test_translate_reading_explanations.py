@@ -351,3 +351,24 @@ def test_decomposed_vietnamese_counts_as_vietnamese():
     import unicodedata
     text = unicodedata.normalize("NFD", "Câu trả lời là B vì bài nói rõ.")
     assert script.has_vietnamese(text)
+
+
+def test_difficulty_and_max_passages_select_whole_foundation_passages():
+    rows = [
+        {"id": "a1", "passage_id": "p1", "difficulty_level": "foundation", "explanation": "A1.", "mock_protected": False},
+        {"id": "b1", "passage_id": "p2", "difficulty_level": "advanced", "explanation": "B1.", "mock_protected": False},
+        {"id": "a2", "passage_id": "p1", "difficulty_level": "foundation", "explanation": "A2.", "mock_protected": False},
+        {"id": "c1", "passage_id": "p3", "difficulty_level": "foundation", "explanation": "C1.", "mock_protected": False},
+        {"id": "d1", "passage_id": "p4", "difficulty_level": "foundation", "explanation": "D1.", "mock_protected": False},
+        {"id": "c2", "passage_id": "p3", "difficulty_level": "foundation", "explanation": "C2.", "mock_protected": False},
+        {"id": "e1", "difficulty_level": "foundation", "explanation": "E1.", "mock_protected": False},
+        {"id": "f1", "passage_id": "p5", "explanation": "F1.", "mock_protected": False},
+    ]
+    chosen, skipped = script.select_rows(rows, difficulty="foundation", max_passages=2)
+    assert [row["id"] for row in chosen] == ["a1", "a2", "c1", "c2"]
+    assert skipped == {"other_difficulty": 2, "beyond_max_passages": 1, "missing_passage_id": 1}
+
+
+def test_max_passages_must_be_positive(tmp_path):
+    with pytest.raises(SystemExit):
+        script.parse_args(["--input", "x", "--out", str(tmp_path / "o"), "--dry-run", "--max-passages", "0"])
