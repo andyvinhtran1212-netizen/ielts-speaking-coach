@@ -367,6 +367,23 @@ describe('Ghi chú chăm sóc model (#425)', () => {
       classifyCareNoteError({ status: 503, code: 'care_note_saved_unreadable' }, 'patch').text,
       CARE_NOTE_SAVED_UNREADABLE_TEXT,
     );
+    // Ambiguous write 503s (post/patch/delete) must be treated conservatively as saved_unreadable.
+    assert.equal(
+      classifyCareNoteError({ status: 503, detail: { error_code: 'internal_error' } }, 'create').kind,
+      'saved_unreadable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, error_code: 'internal_error' }, 'delete').kind,
+      'saved_unreadable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503 }, 'create').kind,
+      'saved_unreadable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_notes_unavailable' }, 'create').kind,
+      'unavailable',
+    );
     assert.deepEqual(
       classifyCareNoteError({ status: 409, code: 'note_locked', message: 'Khoá sau 12 giờ.' }, 'patch'),
       { kind: 'reload', text: 'Khoá sau 12 giờ.', fieldErrors: {} },

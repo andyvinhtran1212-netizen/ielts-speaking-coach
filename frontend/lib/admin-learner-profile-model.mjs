@@ -619,21 +619,16 @@ export function classifyCareNoteError(caught, action) {
   const detailObj = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : null;
   const code = typeof err.code === 'string'
     ? err.code
-    : (typeof detailObj?.code === 'string' ? detailObj.code : null);
+    : (typeof err.error_code === 'string'
+      ? err.error_code
+      : (typeof detailObj?.code === 'string'
+        ? detailObj.code
+        : (typeof detailObj?.error_code === 'string' ? detailObj.error_code : null)));
   const serverMessage = typeof detailObj?.message === 'string' && detailObj.message.trim()
     ? detailObj.message.trim()
     : (typeof err.message === 'string' && err.message.trim() ? err.message.trim() : '');
 
   if (status === 503) {
-    if (code === 'care_note_saved_unreadable' || (action === 'patch' && detailObj?.error_code === 'internal_error')) {
-      return {
-        kind: 'saved_unreadable',
-        text: code === 'care_note_saved_unreadable' && serverMessage
-          ? serverMessage
-          : CARE_NOTE_SAVED_UNREADABLE_TEXT,
-        fieldErrors: /** @type {Record<string, string>} */ ({}),
-      };
-    }
     if (action === 'read') {
       return {
         kind: 'unavailable',
@@ -641,11 +636,21 @@ export function classifyCareNoteError(caught, action) {
         fieldErrors: /** @type {Record<string, string>} */ ({}),
       };
     }
+    if (code === 'care_notes_unavailable') {
+      return {
+        kind: 'unavailable',
+        text: serverMessage || CARE_NOTES_UNAVAILABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    // Any other write 503 (care_note_saved_unreadable, internal_error masked by
+    // safe_detail(), or missing code) is ambiguous: treat as saved_unreadable so
+    // the UI locks resend and reloads GET instead of risking a duplicate write.
     return {
-      kind: 'unavailable',
-      text: code === 'care_notes_unavailable' && serverMessage
+      kind: 'saved_unreadable',
+      text: code === 'care_note_saved_unreadable' && serverMessage
         ? serverMessage
-        : CARE_NOTES_UNAVAILABLE_TEXT,
+        : CARE_NOTE_SAVED_UNREADABLE_TEXT,
       fieldErrors: /** @type {Record<string, string>} */ ({}),
     };
   }

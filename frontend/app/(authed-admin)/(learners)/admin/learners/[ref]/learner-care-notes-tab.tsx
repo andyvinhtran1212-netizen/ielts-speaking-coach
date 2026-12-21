@@ -121,6 +121,13 @@ export function LearnerCareNotesTab({
       if (classified.kind === 'validation') {
         setCreateErrors(classified.fieldErrors);
         if (classified.text) setNotice({ kind: 'error', text: classified.text });
+      } else if (classified.kind === 'saved_unreadable') {
+        setSaveLocked(true);
+        setBody('');
+        setNextAction('');
+        setDueOn('');
+        setNotice({ kind: 'error', text: classified.text });
+        await loadNotes();
       } else {
         setNotice({ kind: 'error', text: classified.text });
         if (classified.kind === 'reload') {
@@ -217,7 +224,11 @@ export function LearnerCareNotesTab({
     } catch (caught) {
       const classified = classifyCareNoteError(caught, 'delete');
       setNotice({ kind: 'error', text: classified.text });
-      if (classified.kind === 'reload') {
+      if (classified.kind === 'saved_unreadable') {
+        setSaveLocked(true);
+        setConfirmDeleteId(null);
+        await loadNotes();
+      } else if (classified.kind === 'reload') {
         setConfirmDeleteId(null);
         await loadNotes();
       }

@@ -608,6 +608,28 @@ describe('AdminLearnerProfile', () => {
       expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it('clears form, locks resend, and reloads GET on POST 503 care_note_saved_unreadable', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
+      const serverMsg = 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.';
+      api.postWith.mockRejectedValueOnce(Object.assign(new Error(serverMsg), {
+        status: 503,
+        code: 'care_note_saved_unreadable',
+        detail: { code: 'care_note_saved_unreadable', message: serverMsg },
+      }));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tab).findByText('Chưa có ghi chú chăm sóc nào.');
+      const textarea = within(tab).getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+      fireEvent.change(textarea, { target: { value: 'Nội dung test gửi một lần' } });
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+      expect(await within(tab).findByText(serverMsg)).toBeTruthy();
+      expect(textarea.value).toBe('');
+      expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(2));
+    });
+
     it('shows exact server message and reloads on 409 note_locked and 404 note_not_found', async () => {
       nav.search = 'tab=ghi-chu';
       api.getWith.mockImplementation((path: string) =>
