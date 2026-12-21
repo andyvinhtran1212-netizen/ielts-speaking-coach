@@ -129,35 +129,32 @@ async def pg():
 @pytest.mark.asyncio
 async def test_520_signature_privileges_idempotency_conflict_and_rollback(pg: Harness):
     # Legacy 4-arg dropped; 5-arg is SECURITY DEFINER with fixed search_path and service_role-only EXECUTE.
-    legacy = await pg.con.fetchval(
-        f"SELECT to_regprocedure('{pg.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text)')"
-    )
-    assert legacy is None
-    fn5 = await pg.con.fetchval(
-        f"SELECT to_regprocedure('{pg.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')"
-    )
-    assert fn5 is not None
+    legacy_sig = f"{pg.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text)"
+    fn5_sig = f"{pg.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)"
+    assert await pg.con.fetchval("SELECT to_regprocedure($1)::text", legacy_sig) is None
+    assert await pg.con.fetchval("SELECT to_regprocedure($1)::text", fn5_sig) is not None
     meta = await pg.con.fetchrow(
-        "SELECT prosecdef, proconfig FROM pg_proc WHERE oid = $1",
-        fn5,
+        "SELECT prosecdef, proconfig FROM pg_proc WHERE oid = to_regprocedure($1)",
+        fn5_sig,
     )
     assert meta["prosecdef"] is True
     assert meta["proconfig"] == ["search_path=pg_catalog, pg_temp"]
-    assert await pg.con.fetchval("SELECT has_function_privilege('anon', $1, 'EXECUTE')", fn5) is False
-    assert await pg.con.fetchval("SELECT has_function_privilege('authenticated', $1, 'EXECUTE')", fn5) is False
-    assert await pg.con.fetchval("SELECT has_function_privilege('service_role', $1, 'EXECUTE')", fn5) is True
+    assert await pg.con.fetchval("SELECT has_function_privilege('anon', to_regprocedure($1), 'EXECUTE')", fn5_sig) is False
+    assert await pg.con.fetchval("SELECT has_function_privilege('authenticated', to_regprocedure($1), 'EXECUTE')", fn5_sig) is False
+    assert await pg.con.fetchval("SELECT has_function_privilege('service_role', to_regprocedure($1), 'EXECUTE')", fn5_sig) is True
 
     # Index exists, unique, valid; append-only trigger still enabled.
     idx_ok = await pg.con.fetchval(
-        f"""SELECT ix.indisunique AND ix.indisvalid
+        f"""SELECT ix.indisunique AND ix.indisvalid AND ix.indnkeyatts = 1 AND a.attname = 'request_key'
               FROM pg_index ix
               JOIN pg_class i ON i.oid = ix.indexrelid
+              JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[0]
              WHERE ix.indrelid = '{pg.schema}.entitlement_events'::regclass
                AND i.relname = 'ux_entitlement_events_extend_request_key'"""
     )
     assert idx_ok is True
     trig_enabled = await pg.con.fetchval(
-        f"""SELECT tgenabled FROM pg_trigger
+        f"""SELECT tgenabled::text FROM pg_trigger
              WHERE tgname = 'trg_entitlement_events_append_only'
                AND tgrelid = '{pg.schema}.entitlement_events'::regclass"""
     )
@@ -236,18 +233,8 @@ async def test_520_signature_privileges_idempotency_conflict_and_rollback(pg: Ha
 
     # Rollback drops 5-arg & unique index, restores working 4-arg, and preserves request_key column data.
     await pg.con.execute(pg.sql(ROLLBACK_520))
-    assert (
-        await pg.con.fetchval(
-            f"SELECT to_regprocedure('{pg.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')"
-        )
-        is None
-    )
-    assert (
-        await pg.con.fetchval(
-            f"SELECT to_regprocedure('{pg.schema}.fn_entitlement_admin_extend(uuid,uuid,integer,text)')"
-        )
-        is not None
-    )
+    assert await pg.con.fetchval("SELECT to_regprocedure($1)::text", fn5_sig) is None
+    assert await pg.con.fetchval("SELECT to_regprocedure($1)::text", legacy_sig) is not None
     assert (
         await pg.con.fetchval(
             f"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -262,6 +249,20 @@ async def test_520_signature_privileges_idempotency_conflict_and_rollback(pg: Ha
         key1,
     )
     assert kept_key == 1
+
+    # Forward 520 refuses to overwrite a function body that already calls 518's helper.
+    await pg.con.execute(
+        f"""CREATE OR REPLACE FUNCTION {pg.schema}.fn_entitlement_admin_extend(
+                p_admin_id uuid, p_entitlement_id uuid, p_days integer, p_reason text
+            ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $$
+            BEGIN
+                -- fn_entitlement_end_of_day_vn
+                RETURN jsonb_build_object('status', 'extended');
+            END; $$;"""
+    )
+    with pytest.raises(asyncpg.exceptions.ObjectNotInPrerequisiteStateError, match="518_applied_compose_first"):
+        await pg.con.execute(pg.sql(M520))
 
 
 @pytest.mark.asyncio

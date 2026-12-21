@@ -433,4 +433,50 @@ describe('ADMIN-EXTEND-GRANT-EXTRA-1 part 1: nút "Gia hạn {khoá}" (D-278)', 
     expect(thirdKey).toMatch(UUID_RE);
     expect(thirdKey).not.toBe(firstKey);
   });
+
+  it('prefills submitted days and reason when reopening an unconfirmed hold, and keeps the hold on 409 request_key_conflict instead of generating a new key', async () => {
+    window.sessionStorage.clear();
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn Course 1' }));
+
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }), {
+      target: { value: '21' },
+    });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), {
+      target: { value: 'Lý do ban đầu' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    await within(zone).findByText(/vừa gửi chưa rõ kết quả/);
+    const firstKey = api.post.mock.calls[0][1].request_key as string;
+
+    // Reopen: days and reason are restored verbatim from the uncertain send.
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn Course 1' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    const daysInput = within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }) as HTMLInputElement;
+    const reasonInput = within(dialog).getByRole('textbox', { name: /Lý do/ }) as HTMLTextAreaElement;
+    expect(daysInput.value).toBe('21');
+    expect(reasonInput.value).toBe('Lý do ban đầu');
+
+    // Edit reason and hit 409 request_key_conflict -> hold must stay, key must NOT reset, access reloads.
+    api.post.mockRejectedValueOnce(makeHttpError(409, 'request_key_conflict', 'Mã yêu cầu này đã dùng cho một thao tác khác.'));
+    const readsBefore = api.getWith.mock.calls.filter(([p]) => p === `/admin/users/${UID}/access`).length;
+    fireEvent.click(within(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).getByRole('checkbox'));
+    fireEvent.change(reasonInput, { target: { value: 'Lý do đã sửa' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    expect(await screen.findByText('Yêu cầu trước đã được ghi nhận, vui lòng tải lại.')).toBeTruthy();
+    expect(api.post.mock.calls[1][1].request_key).toBe(firstKey);
+    await waitFor(() =>
+      expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/users/${UID}/access`).length).toBeGreaterThan(readsBefore),
+    );
+    // Hold is still active after reopening, keeping firstKey.
+    expect(await within(zone).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    expect(window.sessionStorage.length).toBeGreaterThan(0);
+  });
 });

@@ -6,6 +6,22 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;
 
+DO $pre$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_proc
+         WHERE oid IN (
+             to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text)'),
+             to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')
+         )
+           AND prosrc LIKE '%fn_entitlement_end_of_day_vn%'
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = '55000',
+            MESSAGE = '518_applied_compose_first: refusing rollback that would drop fn_entitlement_end_of_day_vn';
+    END IF;
+END;
+$pre$;
+
 DROP FUNCTION IF EXISTS public.fn_entitlement_admin_extend(uuid, uuid, integer, text, uuid);
 DROP INDEX IF EXISTS public.ux_entitlement_events_extend_request_key;
 
@@ -66,7 +82,11 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 rollback postcondition: definer/search_path ' || v_routine;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-                WHERE p.oid = v_routine AND a.grantee = 0)
+                WHERE p.oid = v_routine
+                  AND a.privilege_type = 'EXECUTE'
+                  AND (a.grantee = 0
+                       OR (a.grantee <> p.proowner
+                           AND a.grantee <> coalesce((SELECT oid FROM pg_roles WHERE rolname = 'service_role'), 0))))
        OR has_function_privilege('anon', v_routine, 'EXECUTE')
        OR has_function_privilege('authenticated', v_routine, 'EXECUTE')
        OR NOT has_function_privilege('service_role', v_routine, 'EXECUTE') THEN

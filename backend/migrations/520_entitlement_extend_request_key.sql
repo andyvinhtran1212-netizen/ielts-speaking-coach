@@ -46,6 +46,17 @@ BEGIN
        AND to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)') IS NULL THEN
         RAISE EXCEPTION 'fn_entitlement_admin_extend_missing: apply 384 first';
     END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_proc
+         WHERE oid IN (
+             to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text)'),
+             to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')
+         )
+           AND prosrc LIKE '%fn_entitlement_end_of_day_vn%'
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = '55000',
+            MESSAGE = '518_applied_compose_first: compose fn_entitlement_end_of_day_vn into 520 before applying';
+    END IF;
 END;
 $pre$;
 
@@ -146,12 +157,27 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_index ix
           JOIN pg_class i ON i.oid = ix.indexrelid
+          JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[0]
          WHERE ix.indrelid = 'public.entitlement_events'::regclass
            AND i.relname = 'ux_entitlement_events_extend_request_key'
            AND ix.indisunique
            AND ix.indisvalid
+           AND ix.indnkeyatts = 1
+           AND a.attname = 'request_key'
+           AND ix.indpred IS NOT NULL
+           AND pg_catalog.lower(
+               pg_catalog.regexp_replace(
+                   pg_catalog.pg_get_expr(ix.indpred, ix.indrelid),
+                   '[()\s]+', '', 'g'
+               )
+           ) IN (
+               'action=''extend''::textandrequest_keyisnotnull',
+               'action=''extend''andrequest_keyisnotnull',
+               'request_keyisnotnullandaction=''extend''::text',
+               'request_keyisnotnullandaction=''extend'''
+           )
     ) THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: unique index missing or invalid';
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: unique index missing, invalid, or wrong definition';
     END IF;
     IF to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text)') IS NOT NULL THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: legacy 4-arg overload still exists';
@@ -161,7 +187,11 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: definer/search_path ' || v_routine;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-                WHERE p.oid = v_routine AND a.grantee = 0)
+                WHERE p.oid = v_routine
+                  AND a.privilege_type = 'EXECUTE'
+                  AND (a.grantee = 0
+                       OR (a.grantee <> p.proowner
+                           AND a.grantee <> coalesce((SELECT oid FROM pg_roles WHERE rolname = 'service_role'), 0))))
        OR has_function_privilege('anon', v_routine, 'EXECUTE')
        OR has_function_privilege('authenticated', v_routine, 'EXECUTE')
        OR NOT has_function_privilege('service_role', v_routine, 'EXECUTE') THEN
@@ -171,9 +201,16 @@ BEGIN
         SELECT 1 FROM pg_trigger
          WHERE tgname = 'trg_entitlement_events_append_only'
            AND tgrelid = 'public.entitlement_events'::regclass
+           AND tgfoid = 'public.fn_course_commerce_append_only()'::regprocedure
+           AND tgenabled IN ('O', 'A')
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+         WHERE tgname = 'trg_entitlement_events_no_truncate'
+           AND tgrelid = 'public.entitlement_events'::regclass
+           AND tgfoid = 'public.fn_course_commerce_append_only()'::regprocedure
            AND tgenabled IN ('O', 'A')
     ) THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: append-only trigger missing';
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 postcondition: append-only trigger missing or rebound';
     END IF;
 END;
 $postcondition$;
