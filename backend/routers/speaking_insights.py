@@ -1310,7 +1310,7 @@ _FUNCTION_WORDS = frozenset({
     "any", "all", "more", "most", "much", "many", "lot", "lots", "i'm", "it's",
     "that's", "there's", "don't", "i've", "i'd", "i'll", "we're", "they're",
 })
-# Stock phrases most learners share; a phrase holding one is not reported.
+# Stock phrases most learners share; no phrase overlapping one is reported.
 _COMMON_PHRASES = tuple(tuple(p.split()) for p in (
     "i think it is", "i think that", "a lot of", "lots of people", "i would say",
     "when i was", "in my free time", "one of the most", "in my opinion",
@@ -1428,9 +1428,24 @@ def _question_words(question_text: Any) -> tuple[str, ...]:
 
 
 def _phrase_excluded(gram: tuple[str, ...]) -> bool:
-    if all(word in _FUNCTION_WORDS for word in gram):
-        return True
-    return any(_contains_run(gram, common) for common in _COMMON_PHRASES)
+    return all(word in _FUNCTION_WORDS for word in gram)
+
+
+def _common_mask(tokens: list["_PhraseToken"]) -> list[bool]:
+    """True for each word inside a stock phrase or Whisper hallucination said
+    within one segment, so no fragment of it ("thank you for") is counted."""
+    mask = [False] * len(tokens)
+    lowers = [t.lower for t in tokens]
+    for common in _COMMON_PHRASES:
+        size = len(common)
+        for start in range(len(lowers) - size + 1):
+            if (
+                tuple(lowers[start:start + size]) == common
+                and tokens[start].segment == tokens[start + size - 1].segment
+            ):
+                for idx in range(start, start + size):
+                    mask[idx] = True
+    return mask
 
 
 def _echo_mask(lowers: list[str], question_words: tuple[str, ...]) -> list[bool]:
@@ -1456,18 +1471,23 @@ def _answer_phrases(
 ) -> dict[tuple[str, ...], int]:
     """Phrase -> first token index, one entry per phrase for this answer.
 
-    Words repeated from the question and proper nouns never start or sit
-    inside a phrase.
+    Words repeated from the question, words of a stock phrase and proper
+    nouns never start or sit inside a phrase.
     """
     lowers = [t.lower for t in tokens]
     echoed = _echo_mask(lowers, question_words)
+    common = _common_mask(tokens)
     found: dict[tuple[str, ...], int] = {}
     for size in range(PHRASE_MIN_WORDS, PHRASE_MAX_WORDS + 1):
         for start in range(0, len(tokens) - size + 1):
             span = tokens[start:start + size]
             if span[0].segment != span[-1].segment:
                 continue
-            if any(t.proper for t in span) or any(echoed[start:start + size]):
+            if (
+                any(t.proper for t in span)
+                or any(echoed[start:start + size])
+                or any(common[start:start + size])
+            ):
                 continue
             gram = tuple(lowers[start:start + size])
             if gram in found or _phrase_excluded(gram):

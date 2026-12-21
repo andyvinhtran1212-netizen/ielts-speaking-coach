@@ -252,6 +252,30 @@ async def test_function_word_only_and_common_phrases_are_never_reported():
 
 
 @pytest.mark.asyncio
+async def test_no_fragment_of_a_stock_phrase_or_hallucination_is_reported():
+    # Codex P2 on #3505: "thank you for" / "you for watching" are fragments of
+    # a Whisper hallucination and must not count either.
+    sessions, responses = _bank([
+        ("a", "Thank you for watching."),
+        ("b", "Thank you for watching."),
+        ("c", "Thank you for watching."),
+        ("d", "Mostly in my free time."),
+        ("e", "Usually in my free time."),
+        ("f", "Sometimes in my free time."),
+    ])
+    out, _ = await _call(_FakeDB(sessions=sessions, responses=responses))
+    assert out.items == []
+
+
+def test_stock_phrase_words_are_masked_but_neighbours_still_count():
+    tokens = mod._phrase_tokens("Thank you for watching my cooking channel today")
+    phrases = mod._answer_phrases(tokens, ())
+    assert ("thank", "you", "for") not in phrases
+    assert ("you", "for", "watching") not in phrases
+    assert ("my", "cooking", "channel", "today") in phrases
+
+
+@pytest.mark.asyncio
 async def test_phrase_copied_from_the_question_is_excluded():
     sessions, responses = _bank([
         ("travel", "My favourite place to visit is the seaside town."),
