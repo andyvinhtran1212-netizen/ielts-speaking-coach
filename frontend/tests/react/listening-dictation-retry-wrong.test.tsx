@@ -520,3 +520,50 @@ describe('DICT-RETRY-WRONG-1 retry wrong sentences on completion', () => {
     await screen.findByText('Đã thử 5 lần, chuyển câu tiếp');
   });
 });
+
+describe('DICT-INPUT-ASSIST-1 (D-422) dictation textareas', () => {
+  const TELEX = 'Nếu bàn phím vừa tự thêm dấu ngoài ý muốn, hãy kiểm tra chế độ gõ trước khi nộp.';
+
+  function expectExamInput(input: HTMLElement) {
+    expect(input.getAttribute('spellcheck')).toBe('false');
+    expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('autocapitalize')).toBe('off');
+    expect(input.getAttribute('autocomplete')).toBe('off');
+  }
+
+  function telexHintFor(input: HTMLElement) {
+    const hint = input.parentElement?.querySelector('p.lr-telex-hint') as HTMLElement | null;
+    expect(hint).toBeTruthy();
+    expect(hint!.getAttribute('role')).toBe('status');
+    expect(hint!.closest('.dict-next-keyhint')).toBeNull();
+    return hint!;
+  }
+
+  it('the main answer box does not autocorrect and warns when Vietnamese tones appear', async () => {
+    render(<ListeningDictationSession />);
+    const input = await screen.findByLabelText('Câu trả lời câu 1');
+    expectExamInput(input);
+    const hint = telexHintFor(input);
+    expect(hint.textContent).toBe('');
+
+    fireEvent.change(input, { target: { value: 'thể' } });
+    expect(hint.textContent).toBe(TELEX);
+    fireEvent.change(input, { target: { value: 'the' } });
+    expect(input.parentElement?.querySelector('p.lr-telex-hint')?.textContent).toBe('');
+  });
+
+  it('the retry-wrong answer box, reached through Luyện lại câu sai, has the same input props and hint', async () => {
+    await completeSectionWithOneWrong();
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    await screen.findByText('Luyện lại câu sai · 1/1 · Điểm đã nộp giữ nguyên');
+
+    const input = screen.getByLabelText('Câu trả lời câu 2');
+    expectExamInput(input);
+    const hint = telexHintFor(input);
+    expect(hint.textContent).toBe('');
+    fireEvent.change(input, { target: { value: 'thể' } });
+    expect(hint.textContent).toBe(TELEX);
+    fireEvent.change(input, { target: { value: 'the' } });
+    expect(hint.textContent).toBe('');
+  });
+});

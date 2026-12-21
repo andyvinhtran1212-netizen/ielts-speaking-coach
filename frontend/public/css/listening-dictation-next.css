@@ -67,6 +67,9 @@
 .dict-next-stage textarea:focus,
 .dict-next-modal textarea:focus { outline: 2px solid var(--av-brand-teal-700); outline-offset: 2px; }
 .dict-next-stage textarea:disabled { opacity: .72; }
+/* D-422: Telex hint under the dictation textareas (same look as the exam rooms). */
+.dict-next-workspace .lr-telex-hint { margin: 0; font-size: var(--av-fs-sm, 13px); line-height: 1.45; color: var(--av-text-primary); }
+.dict-next-workspace .lr-telex-hint:not(:empty) { margin-top: 10px; padding: var(--av-space-2, 8px) var(--av-space-3, 12px); border: 1px solid var(--av-border-default); border-left: 3px solid var(--av-warning); border-radius: var(--av-radius-md, 6px); background: var(--av-warning-soft); }
 .dict-next-keyhint { display: none; margin: 8px 0 0; color: var(--av-text-muted); font-size: 12px; line-height: 1.5; }
 @media (pointer: fine) {
   .dict-next-keyhint { display: block; }
