@@ -29,6 +29,7 @@ const SUB_SCREENS: Partial<Record<SkillSubScreen, ComponentType<ScreenProps>>> =
   'speaking-full-test': dynamic<ScreenProps>(
     () => import('../speaking-setup/speaking-full-test').then((m) => m.SpeakingFullTest), { ssr: false },
   ),
+  'writing-essays': dynamic(() => import('@/components/learner/writing-essays/writing-essays').then((m) => m.WritingEssays), { ssr: false }),
 };
 const BUILT = Object.keys(SUB_SCREENS) as SkillSubScreen[];
 
