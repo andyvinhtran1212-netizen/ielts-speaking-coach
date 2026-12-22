@@ -10,9 +10,9 @@
 //   part fails only its block; a source that does not exist yet is simply empty
 //   and its block is hidden.
 // - Links go only to live routes (`liveHref`), so no block points at a 404.
-// - The only write is `POST /api/student/today/seen`, after the "Vừa có kết quả"
-//   block has rendered (FR-078); a failure is logged and the same results come
-//   back next time.
+// - The only write is `POST /api/student/today/seen`, once the learner has
+//   scrolled to the last row of "Vừa có kết quả" (FR-078, Scenario 5); a failure
+//   is logged and the same results come back next time.
 // - Assigned rows open their exact item through `openClassAssignment`, the same
 //   code `/my-class` uses (FR-022), so there is no second URL builder.
 //
@@ -269,11 +269,29 @@ function Credits({ today }: { today: Today }) {
   );
 }
 
-function NewResults({ today, onRendered }: { today: Today; onRendered: () => void }) {
+/** Height of the sticky phone bar, which covers the end of the viewport. */
+function bottomBarHeight(at: Element): number {
+  if (!window.matchMedia?.('(max-width: 767px)').matches) return 0;
+  return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
+}
+
+function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
+  const lastRow = useRef<HTMLLIElement>(null);
+  // Seen means the last row was on screen: below the first screen, results the
+  // learner never scrolled to must come back next time.
   useEffect(() => {
-    if (shown) onRendered();
-  }, [shown, onRendered]);
+    const row = lastRow.current;
+    if (!shown || !row) return undefined;
+    if (typeof IntersectionObserver !== 'function') { onSeen(); return undefined; }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) return;
+      observer.disconnect();
+      onSeen();
+    }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row)}px 0px` });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [shown, onSeen]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
@@ -281,8 +299,8 @@ function NewResults({ today, onRendered }: { today: Today; onRendered: () => voi
   return (
     <Section title="Vừa có kết quả">
       <ul className={styles.list}>
-        {today.newResults.map((result) => (
-          <li key={result.key} className={styles.row}>
+        {today.newResults.map((result, index) => (
+          <li key={result.key} ref={index === today.newResults.length - 1 ? lastRow : undefined} className={styles.row}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{result.title}</span>
               {vnDateCopy(result.returnedAt) ? <span className={styles.meta}>Trả {vnDateCopy(result.returnedAt)}</span> : null}
@@ -572,7 +590,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {!t.nextLesson && !firstDay && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
-            <NewResults today={t} onRendered={markSeen} />
+            <NewResults today={t} onSeen={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />
             <Credits today={t} />

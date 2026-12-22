@@ -266,7 +266,7 @@ Trang chủ học viên hiện là bảng điểm (`GET /api/student/home-summar
 ### Scenario 5 — Vừa có kết quả
 
 - **Given** bài Writing của QA chuyển sang `delivered` sau lần vào Hôm nay trước
-- **When** mở `/home`, rồi tải lại
+- **When** mở `/home`, cuộn tới hết khối "Vừa có kết quả", rồi tải lại
 - **Then** lần đầu có khối "Vừa có kết quả" với nút "Mở phiếu" mở thẳng phiếu; lần tải lại sau đó không còn bài đó
 
 ### Scenario 6 — Bật cờ theo người
