@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MOCK_WORKFLOW_STEPS } from '@/components/admin/mock-workflow';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-mrr-1', email: 'admin@test.local', role: 'admin' }),
@@ -98,5 +99,33 @@ describe('K-D52-S076-MOCK-REVIEWS-LABELS — localized AdminMockReviews batch/re
     fireEvent.click(screen.getByRole('button', { name: 'Nhận bài (1)' }));
     expect(await screen.findByText('Batch failed. Đã đọc lại bảng lớp chuẩn; không tự gửi lại hàng loạt.')).toBeTruthy();
     expect(screen.queryByText(/ghi batch|bảng canonical|gửi lại batch/)).toBeNull();
+  });
+
+  it('renders shared workflow bar with review steps current and removes internal jargon (#132)', async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [{ id: 'exam-1', code: 'M1', title: 'Mock 1', status: 'published' }] };
+      if (path.endsWith('/roster')) return { roster: [makeRow('1', 'claimed')] };
+      if (path.endsWith('/retest-summary')) return { total_sittings: 1, reviewed_sittings: 0, needs_retest_count: 0, per_skill: { listening: 0, reading: 0, writing: 0, speaking: 0 }, students: [] };
+      return {};
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+
+    render(<AdminMockReviews examId="exam-1" embedded={false} />);
+
+    expect(screen.getByRole('heading', { name: 'Nhận bài, chấm nháp & trả kết quả' })).toBeTruthy();
+    expect(screen.getByText('Nhận hồ sơ cho giám khảo, đối chiếu từng kỹ năng, chốt band; chỉ trả kết quả khi hệ thống đã xác nhận.')).toBeTruthy();
+    expect(screen.getByText('Đang tải bảng lớp…')).toBeTruthy();
+
+    const workflow = screen.getByRole('navigation', { name: 'Quy trình vận hành đề thi' });
+    for (const [number, label, description] of MOCK_WORKFLOW_STEPS) {
+      expect(within(workflow).getByText(number)).toBeTruthy();
+      expect(within(workflow).getByText(label)).toBeTruthy();
+      expect(within(workflow).getByText(description)).toBeTruthy();
+    }
+    const currentSteps = Array.from(workflow.querySelectorAll('.aop-workflow__step.is-current b')).map((el) => el.textContent);
+    expect(currentSteps).toEqual(['05', '06']);
+
+    expect(await screen.findByText('đã nhận hoặc đang sửa')).toBeTruthy();
+    expect(screen.queryByText(/Publish & gán lớp|Phòng live|Sweep & đối chiếu|Công bố canonical|backend xác nhận|Claim hồ sơ|đã claim hoặc đang sửa|Đang tải bảng lớp canonical|Đang tải hồ sơ canonical|có provenance|quyền claim/)).toBeNull();
   });
 });

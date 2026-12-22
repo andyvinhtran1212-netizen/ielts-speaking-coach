@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { MockWorkflow } from '@/components/admin/mock-workflow';
 import { messageOf } from '@/components/admin-directory-ui';
 import {
   clockSeconds,
@@ -68,7 +69,7 @@ function SectionCell({ section }: { section?: StudentSection }) {
   if (section.state === 'waiting') return <span className="mlv-cell"><i className="mlv-dot is-waiting" /><span className="mlv-cell-note">chờ mở</span></span>;
   if (section.state === 'missed') return <span className="mlv-cell"><i className="mlv-dot is-missed" /><b className="mlv-flag is-blank">chưa thu</b></span>;
   if (section.state === 'submitted') return <span className="mlv-cell"><i className="mlv-dot is-submitted" /><span className="mlv-cell-note">nộp {fmtTime(section.submittedAt)}</span></span>;
-  if (!section.live) return <span className="mlv-cell"><i className="mlv-dot is-working" /><span className="mlv-cell-note">đang làm · chưa có tín hiệu live</span></span>;
+  if (!section.live) return <span className="mlv-cell"><i className="mlv-dot is-working" /><span className="mlv-cell-note">đang làm · chưa có tín hiệu trực tiếp</span></span>;
   return <span className="mlv-cell"><i className="mlv-dot is-working" /><span className="mlv-cell-number">{section.answered == null ? '—' : section.answered}{section.total ? `/${section.total}` : ''}</span>{section.answered === 0 ? <b className="mlv-flag is-blank">trắng</b> : section.stalled ? <b className="mlv-flag is-stalled">im</b> : null}{section.lastActivityAt && <span className="mlv-cell-note">{fmtTime(section.lastActivityAt)}</span>}</span>;
 }
 
@@ -280,7 +281,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
 
   return (
     <main className="mlv-shell">
-      {!embedded && <><header className="mlv-hero"><div><p className="mlv-kicker">Mock Test · Phòng điều hành</p><h1>Phòng thi live</h1><p>Nhìn nhanh ai đang làm, ai cần hỗ trợ và chỉ chuyển phần sau khi máy chủ xác nhận đã thu đủ.</p></div><div className="mlv-hero-actions"><a className="adm-btn-secondary" href="/admin/mock-exams">Quản lý & giao đề</a><a className="adm-btn-secondary" href="/admin/mock-tests?tab=review">Nhận & chấm bài</a></div></header><nav className="aop-workflow" aria-label="Quy trình vận hành đề thi"><div className="aop-workflow__step"><b>01</b><span><strong>Soạn đề</strong><small>Nội dung & thời lượng</small></span></div><div className="aop-workflow__step"><b>02</b><span><strong>Giao đề</strong><small>Phát hành & gán lớp</small></span></div><div className="aop-workflow__step is-current"><b>03</b><span><strong>Phòng trực tiếp</strong><small>Mở phần & theo dõi</small></span></div><div className="aop-workflow__step is-current"><b>04</b><span><strong>Thu bài</strong><small>Thu bài & đối chiếu</small></span></div><div className="aop-workflow__step"><b>05</b><span><strong>Chấm nháp</strong><small>Nhận hồ sơ & chốt band</small></span></div><div className="aop-workflow__step"><b>06</b><span><strong>Trả kết quả</strong><small>Công bố kết quả chuẩn</small></span></div></nav></>}
+      {!embedded && <><header className="mlv-hero"><div><p className="mlv-kicker">Mock Test · Phòng điều hành</p><h1>Phòng thi live</h1><p>Nhìn nhanh ai đang làm, ai cần hỗ trợ; chỉ chuyển phần khi hệ thống đã xác nhận thu đủ bài.</p></div><div className="mlv-hero-actions"><a className="adm-btn-secondary" href="/admin/mock-exams">Quản lý & giao đề</a><a className="adm-btn-secondary" href="/admin/mock-tests?tab=review">Nhận & chấm bài</a></div></header><MockWorkflow current="live" /></>}
 
       <section className="mlv-toolbar" aria-label="Điều khiển cập nhật">
         {!embedded && <label>Kỳ thi<select value={examId} onChange={(event) => changeExam(event.target.value)} disabled={Boolean(busyKey)}><option value="">Chọn kỳ thi</option>{exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.code || exam.id} — {exam.title}{exam.examMode === 'retake' ? ' [test lại]' : exam.isOpen ? ' · ĐANG MỞ' : ' · đóng'}</option>)}</select></label>}

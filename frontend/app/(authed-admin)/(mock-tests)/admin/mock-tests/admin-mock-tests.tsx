@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { MockWorkflow } from '@/components/admin/mock-workflow';
 import { messageOf } from '@/components/admin-directory-ui';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
@@ -264,16 +265,7 @@ export function AdminMockTests() {
         <div><span>Đã đóng</span><strong>{counts.closed}</strong></div>
       </section>
 
-      <nav className="aop-workflow" aria-label="Quy trình vận hành đề thi">
-        {[
-          ['01', 'Soạn đề', 'Nội dung & thời lượng', 'manage'],
-          ['02', 'Giao đề', 'Phát hành & gán lớp', 'manage'],
-          ['03', 'Phòng trực tiếp', 'Mở phần & theo dõi', 'live'],
-          ['04', 'Thu bài', 'Quét thu & đối chiếu', 'live'],
-          ['05', 'Chấm nháp', 'Nhận hồ sơ & chốt band', 'review'],
-          ['06', 'Trả kết quả', 'Công bố kết quả đã duyệt', 'review'],
-        ].map(([number, label, description, owner]) => <div className={`aop-workflow__step${tab === owner ? ' is-current' : ''}`} key={number}><b>{number}</b><span><strong>{label}</strong><small>{description}</small></span></div>)}
-      </nav>
+      <MockWorkflow current={tab} />
 
       {error && <div className="mts-alert is-error" role="alert"><strong>{exams.length ? 'Không làm mới được; đang giữ snapshot cũ.' : 'Không tải được danh sách đề.'}</strong><span>{error}</span></div>}
       {notice && <div className="mts-alert is-warning" role="alert">{notice}</div>}
