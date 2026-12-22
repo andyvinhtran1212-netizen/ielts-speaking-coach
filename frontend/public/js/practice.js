@@ -4551,15 +4551,16 @@
     if (window.SpeakingDebt) window.SpeakingDebt.retryAll();
   }
 
-  var FT_DEFINITIVE_RETRY_CODES = {
+  var _DEFINITIVE_SPEAKING_RETRY_CODES = {
     credits_exhausted: true,
     no_entitlement: true,
-    access_denied: true,
-    cohort_archived: true,
+    class_archived: true,
+    access_lost: true,
+    submission_forbidden: true,
+    session_unavailable: true,
+    auth_required: true,
     session_expired: true,
     rate_limited: true,
-    auth_required: true,
-    forbidden: true,
   };
   var FT_COMPLETENESS_DELAYS_MS = [5000, 10000, 15000, 15000, 15000];
 
@@ -5073,6 +5074,17 @@
       var rejected = (snapshot && Array.isArray(snapshot.rejected) && snapshot.rejected.length)
         ? snapshot.rejected
         : ((error && Array.isArray(error.rejected)) ? error.rejected : []);
+      var retryCount = snapshot ? snapshot.retryCount : 0;
+      var definitiveMsg = '';
+      if (retryCount && snapshot && Array.isArray(snapshot.failures)) {
+        for (var fi = 0; fi < snapshot.failures.length; fi++) {
+          var fail = snapshot.failures[fi];
+          if (fail && _DEFINITIVE_SPEAKING_RETRY_CODES[fail.code] && fail.message) {
+            definitiveMsg = fail.message;
+            break;
+          }
+        }
+      }
       if (!isLookupError && rejected.length > 0) {
         var rejectedItems = rejected.map(function (item) {
           return {
@@ -5082,16 +5094,21 @@
           };
         });
         var rejTitle = 'Còn ' + rejectedItems.length + ' câu cần ghi lại';
-        var rejDesc = 'Bài chưa được chốt. Hãy kiểm tra micro rồi ghi lại các câu dưới đây.';
+        var rejDesc = retryCount
+          ? 'Bài chưa được chốt. Còn bản ghi chưa gửi được trên thiết bị; hãy gửi lại và ghi lại các câu dưới đây.'
+          : 'Bài chưa được chốt. Hãy kiểm tra micro rồi ghi lại các câu dưới đây.';
+        var rejStatusText = retryCount
+          ? (definitiveMsg || (retryCount + ' bản ghi cần gửi lại.'))
+          : '';
         if (_updateNativeView('completion', {
           eyebrowVisible: false,
           title: rejTitle,
           description: rejDesc,
           statusTone: 'error',
-          statusText: '',
+          statusText: rejStatusText,
           rejectedItems: rejectedItems,
           reRecordVisible: true,
-          retryVisible: false,
+          retryVisible: retryCount > 0,
           retryDisabled: false,
           retryLabel: 'Gửi lại và chốt bài',
           infoVisible: false,
@@ -5107,25 +5124,16 @@
         if (desc) desc.textContent = rejDesc;
         if (status) {
           status.className = 'practice-completion-submit-status is-error';
-          status.textContent = rejectedItems.map(function (x) { return x.label; }).join(' · ');
+          status.textContent = rejStatusText
+            ? (rejStatusText + ' · ' + rejectedItems.map(function (x) { return x.label; }).join(' · '))
+            : rejectedItems.map(function (x) { return x.label; }).join(' · ');
         }
-        if (retry) retry.style.display = 'none';
+        if (retry) retry.style.display = retryCount > 0 ? '' : 'none';
         if (ctas) ctas.style.display = 'none';
         if (info) info.style.display = 'none';
         return;
       }
 
-      var retryCount = snapshot ? snapshot.retryCount : 0;
-      var definitiveMsg = '';
-      if (retryCount && snapshot && Array.isArray(snapshot.failures)) {
-        for (var fi = 0; fi < snapshot.failures.length; fi++) {
-          var fail = snapshot.failures[fi];
-          if (fail && FT_DEFINITIVE_RETRY_CODES[fail.code] && fail.message) {
-            definitiveMsg = fail.message;
-            break;
-          }
-        }
-      }
       var errorTitle = isLookupError
         ? 'Chưa kiểm tra được đủ câu trả lời'
         : (retryCount ? 'Còn bản ghi chưa gửi được' : 'Chưa chốt được bài thi');
@@ -6552,7 +6560,7 @@
         s.retryBlob = blob;
         s.retryDuration = duration;
         s.retryHadWork = hadWork;
-        var clearReason = Boolean(err && err.code && _SHEET_CLEAR_REASON_CODES[err.code]);
+        var clearReason = Boolean(err && err.code && _DEFINITIVE_SPEAKING_RETRY_CODES[err.code]);
         // C3: session_expired keeps the local blob for replay while hiding "Gửi lại".
         s.retryReason = (clearReason && err.code === 'session_expired') ? 'session_expired' : null;
         if (clearReason) {
@@ -6609,18 +6617,6 @@
       }, { dedupeKey: 'speaking_upload_retry_kept:' + surface + ':' + key });
     } catch (_e) {}
   }
-
-  var _SHEET_CLEAR_REASON_CODES = {
-    credits_exhausted: true,
-    no_entitlement: true,
-    class_archived: true,
-    access_lost: true,
-    submission_forbidden: true,
-    session_unavailable: true,
-    auth_required: true,
-    session_expired: true,
-    rate_limited: true,
-  };
 
   function _sheetNoAnswer(s, blob, hadWork, err, detail) {
     var msg = (detail && typeof detail.message === 'string' && detail.message.trim())

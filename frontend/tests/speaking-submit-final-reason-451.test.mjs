@@ -31,9 +31,12 @@ function extractPracticeUploadFn() {
 }
 
 function extractPracticeSheetFn() {
+  const codesStart = PRACTICE.indexOf('  var _DEFINITIVE_SPEAKING_RETRY_CODES = {');
+  const codesEnd = PRACTICE.indexOf('  };', codesStart);
+  const codesSlice = codesStart >= 0 && codesEnd >= 0 ? PRACTICE.slice(codesStart, codesEnd + 4) : '';
   const start = PRACTICE.indexOf('  function _sheetSubmitBlob(s, blob, hadWork, duration) {');
   const end = PRACTICE.indexOf('  function _sheetCheckLength(', start);
-  return PRACTICE.slice(start, end);
+  return `${codesSlice}\n${PRACTICE.slice(start, end)}`;
 }
 
 describe('SPK-SUBMIT-FINAL-REASON-1 (#451 / D-513) controller', () => {

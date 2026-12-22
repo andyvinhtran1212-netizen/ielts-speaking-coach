@@ -6,6 +6,32 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 import { SpeakingFullTestController } from '../public/js/speaking-full-test-controller.mjs';
+import { SpeakingSubmissionController } from '../public/js/speaking-submission-controller.mjs';
+
+class FakeFormData {
+  constructor() { this.entries = []; }
+  append(...args) { this.entries.push(args); }
+}
+
+function makeRealSubmitter({ sessions, upload }) {
+  const sub = new SpeakingSubmissionController({
+    FormDataCtor: FakeFormData,
+    getSession: async (url) => {
+      const m = /^\/sessions\/([^/]+)$/.exec(url);
+      const sid = m ? decodeURIComponent(m[1]) : '';
+      const raw = typeof sessions[sid] === 'function' ? await sessions[sid]() : sessions[sid];
+      return { submission_retry_safe: true, ...raw };
+    },
+    upload,
+  });
+  return (req) => sub.submit({
+    sessionId: req.sessionId,
+    questionId: req.questionId,
+    blob: req.blob,
+    filename: req.filename,
+    priorResponseId: req.priorResponseId,
+  });
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRACTICE_SRC = readFileSync(path.join(__dirname, '..', 'public', 'js', 'practice.js'), 'utf8');
@@ -638,5 +664,245 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     assert.equal(snap.eyebrowVisible, false);
     assert.equal(snap.description, 'Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
     assert.equal(snap.retryLabel, 'Thử kiểm tra lại');
+  });
+
+  test('R3-1: real SpeakingSubmissionController access_lost (403) and class_archived (409 cohort_archived) show controller messages instead of retry count', async () => {
+    for (const scenario of [
+      {
+        name: 'access_lost',
+        uploadError: Object.assign(new Error('Forbidden'), {
+          status: 403,
+          detail: { message: 'Bạn đã bị xoá khỏi lớp.' },
+        }),
+        expectedMsg: 'Bạn đã bị xoá khỏi lớp. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.',
+      },
+      {
+        name: 'class_archived',
+        uploadError: Object.assign(new Error('Conflict'), {
+          status: 409,
+          detail: { code: 'cohort_archived', message: 'Lớp này đã lưu trữ nên không nhận bài mới.' },
+        }),
+        expectedMsg: 'Lớp này đã lưu trữ nên không nhận bài mới.',
+      },
+    ]) {
+      const sessions = { p1: makeSession('p1', 1, 'in_progress', []) };
+      const submitImpl = makeRealSubmitter({
+        sessions,
+        upload: async () => { throw scenario.uploadError; },
+      });
+      const h = createHarness({
+        sessions,
+        questionsBySession: { p1: makeQuestions(1, 1) },
+        submitImpl,
+      });
+      h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+      await assert.rejects(
+        h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q1', blob: { type: 'audio/webm' }, part: 1 }),
+        (err) => err.code === scenario.name,
+      );
+      h.app.__test.setCompletionPhase('error', new Error('answers_pending'));
+      const snap = h.lastCompletion();
+      assert.equal(snap.statusText, scenario.expectedMsg, scenario.name);
+      assert.equal(snap.statusText.includes('bản ghi cần gửi lại'), false, scenario.name);
+    }
+  });
+
+  test('R3-2: rejected answers in Part 2 and Part 3 open exact questions in place without slicing chain', async () => {
+    for (const target of [
+      { part: 2, sessionId: 'p2', questionId: 'p2-q1', expectedIdx: 0 },
+      { part: 3, sessionId: 'p3', questionId: 'p3-q2', expectedIdx: 1 },
+    ]) {
+      const q1 = makeQuestions(1, 1);
+      const q2 = makeQuestions(2, 1);
+      const q3 = makeQuestions(3, 2);
+      const sessions = {
+        p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+        p2: makeSession('p2', 2, 'in_progress', target.part === 2 ? [] : ['p2-q1']),
+        p3: makeSession('p3', 3, 'in_progress', target.part === 3 ? ['p3-q1'] : ['p3-q1', 'p3-q2']),
+      };
+      const h = createHarness({
+        sessions,
+        questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      });
+      h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+      h.controller.replaceChain(['p1', 'p2', 'p3']);
+      h.controller.replaceRejected([{ sessionId: target.sessionId, questionId: target.questionId, part: target.part, code: 'no_answer' }]);
+      h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 1);
+
+      await h.app.reRecordRejectedAnswer();
+      const mid = h.app.__test.getState();
+      assert.equal(mid.sessionId, target.sessionId);
+      assert.equal(mid.part, target.part);
+      assert.equal(mid.idx, target.expectedIdx);
+      assert.deepEqual(mid.chain, ['p1', 'p2', 'p3']);
+      assert.equal(mid.reRecordActive, true);
+      assert.equal(h.replacedUrls.length, 0);
+    }
+  });
+
+  test('R3-3: two rejected answers across Part 1 and Part 3 resolve sequentially then finalize once', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 2);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q2']),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 1);
+
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 0);
+    assert.equal(h.lastCompletion().title, 'Còn 2 câu cần ghi lại');
+
+    await h.app.reRecordRejectedAnswer();
+    const first = h.app.__test.getState();
+    assert.equal(first.sessionId, 'p1');
+    assert.equal(first.idx, 1);
+    assert.equal(first.remainingQueue, 1);
+
+    // Resolve Part 1, câu 2 -> advance opens Part 3, câu 1 without finalizing yet.
+    sessions.p1.response_receipts.push({ id: 'rec-p1-q2', question_id: 'p1-q2' });
+    await h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q2', blob: { ok: 1 }, part: 1 });
+    h.app.__test.advance();
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(finalized.length, 0);
+    const second = h.app.__test.getState();
+    assert.equal(second.sessionId, 'p3');
+    assert.equal(second.part, 3);
+    assert.equal(second.idx, 0);
+    assert.equal(second.reRecordActive, true);
+
+    // Resolve Part 3, câu 1 -> advance restores return slot and finalizes once.
+    sessions.p3.response_receipts.push({ id: 'rec-p3-q1', question_id: 'p3-q1' });
+    await h.controller.submitAnswer({ sessionId: 'p3', questionId: 'p3-q1', blob: { ok: 2 }, part: 3 });
+    h.app.__test.advance();
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(finalized.length, 1);
+    assert.deepEqual(finalized[0], { p1_id: 'p1', p2_id: 'p2', p3_id: 'p3' });
+    assert.equal(h.app.__test.getState().reRecordActive, false);
+  });
+
+  test('R3-4: re-record returning no_answer a second time stays rejected without finalizing', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1']),
+    };
+    const finalized = [];
+    const submitImpl = makeRealSubmitter({
+      sessions,
+      upload: async () => {
+        throw Object.assign(new Error('Unprocessable'), {
+          status: 422,
+          detail: { code: 'no_answer', message: 'Không nhận dạng được giọng nói.' },
+        });
+      },
+    });
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      submitImpl,
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    // First silent attempt on Part 1 câu 2
+    await assert.rejects(
+      h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q2', blob: { type: 'audio/webm', take: 1 }, part: 1 }),
+      (err) => err.code === 'no_answer',
+    );
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    // Second silent attempt (re-record) on Part 1 câu 2
+    await assert.rejects(
+      h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q2', blob: { type: 'audio/webm', take: 2 }, part: 1 }),
+      (err) => err.code === 'no_answer',
+    );
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 0);
+    const snap = h.lastCompletion();
+    assert.equal(snap.title, 'Còn 1 câu cần ghi lại');
+    assert.equal(snap.reRecordVisible, true);
+    assert.equal(snap.rejectedItems.length, 1);
+    assert.equal(snap.rejectedItems[0].questionId, 'p1-q2');
+  });
+
+  test('R3-5: mixed rejected (no_answer) and retryable network error (ambiguous_commit) keep both actions visible', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', []),
+    };
+    const submitImpl = makeRealSubmitter({
+      sessions,
+      upload: async (url) => {
+        if (url.includes('/p1/')) {
+          throw Object.assign(new Error('Unprocessable'), {
+            status: 422,
+            detail: { code: 'no_answer', message: 'Không nhận dạng được giọng nói.' },
+          });
+        }
+        throw new Error('Failed to fetch');
+      },
+    });
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      submitImpl,
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    await assert.rejects(
+      h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q2', blob: { type: 'audio/webm', id: 1 }, part: 1 }),
+      (err) => err.code === 'no_answer',
+    );
+    await assert.rejects(
+      h.controller.submitAnswer({ sessionId: 'p3', questionId: 'p3-q1', blob: { type: 'audio/webm', id: 2 }, part: 3 }),
+      (err) => err.code === 'ambiguous_commit',
+    );
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+    assert.equal(h.controller.getSnapshot().retryCount, 1);
+
+    h.app.__test.setCompletionPhase('error', new Error('answers_pending'));
+    const snap = h.lastCompletion();
+    assert.equal(snap.title, 'Còn 1 câu cần ghi lại');
+    assert.equal(snap.reRecordVisible, true);
+    assert.equal(snap.rejectedItems.length, 1);
+    assert.equal(snap.retryVisible, true);
+    assert.equal(snap.statusText, '1 bản ghi cần gửi lại.');
+    assert.equal(snap.description.includes('gửi lại và ghi lại'), true);
+    const legacyStatus = h.elements.get('ft-completion-status') || h.elements.get('practice-completion-submit-status');
+    if (legacyStatus && legacyStatus.textContent) {
+      assert.equal(legacyStatus.textContent.includes('1 bản ghi cần gửi lại.'), true);
+    }
   });
 });
