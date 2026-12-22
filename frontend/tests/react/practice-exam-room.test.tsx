@@ -452,6 +452,42 @@ describe('flag on: boxes in the page (FR-006–FR-008, FR-010, FR-012)', () => {
     expect(within(box).queryByText(VI.expiredUnsent)).toBeNull();
   });
 
+  describe('"Leave test" once the Full Test is handed in (item 600)', () => {
+    function completed(unsaved: boolean) {
+      const calls = app({ hasUnsavedWork: () => unsaved });
+      const p = player('completion');
+      p.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'test_full' });
+      p.updateView('completion', { submitted: true });
+      shell(p);
+      return { p, left: () => calls.filter(([name]) => name === 'confirmLeave').length };
+    }
+    const exit = () => screen.getByRole('button', { name: /Leave test/ });
+
+    it('leaves straight away, with no box', () => {
+      const { left } = completed(false);
+      expect(exit().getAttribute('aria-haspopup')).toBeNull();
+      fireEvent.click(exit());
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(left()).toBe(1);
+    });
+
+    it('asks again when a later phase takes the confirmation back', () => {
+      const { p, left } = completed(false);
+      act(() => { p.updateView('completion', { submitted: false }); });
+      expect(exit().getAttribute('aria-haspopup')).toBe('dialog');
+      fireEvent.click(exit());
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      expect(left()).toBe(0);
+    });
+
+    it('asks while a take is still unsent', () => {
+      const { left } = completed(true);
+      fireEvent.click(exit());
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      expect(left()).toBe(0);
+    });
+  });
+
   it('a full test asks in English', () => {
     app();
     roomWith({ kind: 'rerecord', unsent: 1 }, 'test_full');

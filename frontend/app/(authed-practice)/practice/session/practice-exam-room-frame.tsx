@@ -142,6 +142,7 @@ export function PracticeExamRoom({
         detail={detail}
         exitHref={returnHref}
         hasUnsavedWork={() => callApp('hasUnsavedWork') === true}
+        finished={activeState === 'completion' && view.completion?.submitted === true}
         right={(
           <>
             {progress ? <FocusStatus>{progress}</FocusStatus> : null}

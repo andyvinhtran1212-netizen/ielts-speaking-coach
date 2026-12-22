@@ -5048,6 +5048,7 @@
     if (phase === 'accepted') {
       var acceptedResultUrl = resultUrl || '';
       if (_updateNativeView('completion', {
+        submitted: true,
         eyebrowVisible: true,
         title: 'Bạn đã nộp bài nói!',
         description: 'Hệ thống đã nhận đủ bản ghi và đang tổng hợp band score cùng nhận xét chi tiết.',
@@ -5096,6 +5097,7 @@
     }
 
     if (phase === 'legacy-upload-error') {
+      _updateNativeView('completion', { submitted: false });
       var title = $('completion-title');
       var desc = $('completion-desc');
       var status = $('completion-submit-status');
@@ -5151,6 +5153,7 @@
           ? (definitiveMsg || (retryCount + ' bản ghi cần gửi lại.'))
           : '';
         if (_updateNativeView('completion', {
+          submitted: false,
           eyebrowVisible: false,
           title: rejTitle,
           description: rejDesc,
@@ -5201,6 +5204,7 @@
         ? 'Thử kiểm tra lại'
         : (retryCount ? 'Gửi lại và chốt bài' : 'Thử chốt bài lại');
       if (_updateNativeView('completion', {
+        submitted: false,
         eyebrowVisible: false,
         title: errorTitle,
         description: errorDescription,
@@ -5237,6 +5241,7 @@
     }
 
     if (_updateNativeView('completion', {
+      submitted: false,
       eyebrowVisible: false,
       title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',

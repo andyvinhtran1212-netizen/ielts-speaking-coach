@@ -143,14 +143,13 @@ for (const room of [true, false]) test(`Full Test, exam room ${room ? 'on' : 'of
     const stopped = await time.innerText();
     await page.clock.runFor(60_000);
     expect(await time.innerText()).toBe(stopped);
+    // Handed in: "Leave test" goes straight to the Speaking page, no question.
     await page.locator('header').getByRole('button').first().click();
-    await expect(boxes).toHaveCount(1);
-    await expect(boxes).not.toContainText('unsent');
-    await boxes.getByRole('button').first().click();
-    await expect(boxes).toHaveCount(0);
+    await expect(page).toHaveURL(/\/speaking$/);
+  } else {
+    await page.locator('#completion-ctas a').first().click();
+    await expect(page).toHaveURL(/result/);
   }
-  await page.locator('#completion-ctas a').first().click();
-  await expect(page).toHaveURL(/result/);
   expect(dialogs).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
