@@ -48,7 +48,7 @@
 
 .side {
   position: sticky;
-  top: var(--av2-row);
+  top: var(--room-bar, var(--av2-row));
   z-index: 1;
   min-width: 0;
   background: var(--av2-paper);
@@ -56,7 +56,7 @@
 /* The 80-day page has no bar that stays at the top. */
 .columns[data-embedded] .side { top: 0; }
 .side:empty { display: none; }
-.side > p { margin: var(--av2-space-3) 0 0; font-size: var(--av2-fs-14); }
+.audio > p { margin: var(--av2-space-3) 0 0; font-size: var(--av2-fs-14); }
 /* The player's five buttons are one unbroken row, wider than a 360px phone or the 80-day page's column. */
 .player.player { padding-inline: var(--av2-space-5); }
 .player.player > div { flex-wrap: wrap; gap: var(--av2-space-2); }
@@ -101,4 +101,41 @@
   .columns { grid-template-columns: 360px minmax(0, 1fr); align-items: start; gap: var(--av2-space-8); }
   .side { top: calc(var(--av2-row) + var(--av2-space-7)); }
   .columns[data-embedded] .side { top: var(--av2-space-7); }
+}
+
+/* A phone on its side: the top bar, the player and the submit bar together left about 95px of 390 for the questions.
+   Both bars drop to one button's height; the widths below leave out an upright phone whose keyboard is open. */
+@media (max-height: 480px) and (min-width: 560px) {
+  .room { --room-bar: calc(var(--av2-control-md) + var(--av2-rule-w)); }
+  .room > div > header { height: var(--room-bar); }
+  .room > div > main + div { min-height: 0; padding-block: 0; }
+  .room > div > main + div > div { padding-block: 0; }
+}
+@media (max-height: 480px) {
+  @container (min-width: 560px) and (max-width: 919.98px) {
+    .side:has(> .audio[data-resting]) { position: relative; top: auto; }
+
+    /* One row: the buttons, the bar to seek, the clock. An error or a dropped listen keeps its title and its button. */
+    .audio:not([data-resting]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--av2-space-4); }
+    .audio:not([data-resting]) > p { flex-basis: 100%; margin: 0; }
+    .audio:not([data-resting]) > div {
+      display: flex;
+      flex: 1 1 0;
+      align-items: center;
+      gap: var(--av2-space-5);
+      min-width: 0;
+      padding: var(--av2-space-3) var(--av2-space-5);
+    }
+    .audio:not([data-resting]) > div > * { margin: 0; }
+    .audio:not([data-resting]) > div > div { flex: none; flex-wrap: nowrap; }
+    .audio:not([data-resting]) > div > :is(label, span) { flex: 1 1 0; min-width: 0; }
+    .audio:not([data-resting]) > div > button { flex: none; margin-inline-start: auto; }
+    .audio.audio:not([data-resting]) button { height: var(--av2-control-md); min-height: 0; }
+    /* The track name above the buttons, the sentence under a title, the note under the loading row. */
+    .audio.audio:not([data-resting]) > div > p + p,
+    .audio.audio:not([data-resting]) > div > p:first-child:has(+ div),
+    .audio.audio:not([data-resting]) > div[aria-busy] > p { display: none; }
+    .audio:not([data-resting]) > div > p:last-child { flex: none; gap: var(--av2-space-3); }
+    .audio:not([data-resting]) > div > p:last-child > span + span::before { content: '/ '; }
+  }
 }

@@ -151,8 +151,11 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
         : audio.onceState === 'starting' || (audio.onceState === 'playing' && snapshot.waiting) ? 'loading'
           : audio.onceState === 'playing' && snapshot.playing ? 'playing'
             : audio.onceState === 'ready' ? 'ready' : 'paused';
+    // Nothing to reach while answering: before the one listen starts, and after it is used. On a low
+    // screen these tall boxes scroll away with the page instead of covering the questions.
+    const resting = state === 'locked' || state === 'ready' || audio.onceState === 'starting';
     return (
-      <>
+      <div className={styles.audio} data-resting={resting ? '' : undefined}>
         <ExamRoomAudioPlayer
           key={audio.version}
           policy="once"
@@ -177,39 +180,41 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
         />
         {audio.onceState === 'unconfirmed' ? <Button variant="secondary" size="sm" onClick={audio.onOncePlay}>Xác nhận lượt nghe</Button> : null}
         {audio.onceMessage ? <p role="status">{audio.onceMessage}</p> : null}
-      </>
+      </div>
     );
   }
   const state: AudioPlayerState = snapshot.error ? 'error' : snapshot.waiting ? 'loading' : snapshot.playing ? 'playing' : snapshot.duration ? 'paused' : 'ready';
   return (
-    <ExamRoomAudioPlayer
-      key={audio.version}
-      policy="practice"
-      layout="phone"
-      className={styles.player}
-      lang="vi"
-      ownsSpaceKey={active}
-      title={audio.title}
-      state={state}
-      current={snapshot.current}
-      duration={snapshot.duration}
-      speed={snapshot.speed}
-      loop={loop}
-      stoppedAt={snapshot.current}
-      onPlay={() => {
-        const media = element();
-        if (!media) return;
-        pauseOtherListeningAudio(media);
-        void media.play().catch(() => undefined);
-      }}
-      onPause={() => element()?.pause()}
-      onSeek={(seconds) => { const media = element(); if (media) media.currentTime = Math.max(0, seconds); }}
-      onSpeed={(speed) => { const media = element(); if (media) media.playbackRate = speed; }}
-      onSetA={() => setLoop({ a: element()?.currentTime ?? 0 })}
-      onSetB={() => setLoop((prev) => ({ ...prev, b: element()?.currentTime ?? undefined }))}
-      onClearLoop={() => setLoop({})}
-      onRetry={() => { element()?.load(); audio.onRetry?.(); }}
-    />
+    <div className={styles.audio}>
+      <ExamRoomAudioPlayer
+        key={audio.version}
+        policy="practice"
+        layout="phone"
+        className={styles.player}
+        lang="vi"
+        ownsSpaceKey={active}
+        title={audio.title}
+        state={state}
+        current={snapshot.current}
+        duration={snapshot.duration}
+        speed={snapshot.speed}
+        loop={loop}
+        stoppedAt={snapshot.current}
+        onPlay={() => {
+          const media = element();
+          if (!media) return;
+          pauseOtherListeningAudio(media);
+          void media.play().catch(() => undefined);
+        }}
+        onPause={() => element()?.pause()}
+        onSeek={(seconds) => { const media = element(); if (media) media.currentTime = Math.max(0, seconds); }}
+        onSpeed={(speed) => { const media = element(); if (media) media.playbackRate = speed; }}
+        onSetA={() => setLoop({ a: element()?.currentTime ?? 0 })}
+        onSetB={() => setLoop((prev) => ({ ...prev, b: element()?.currentTime ?? undefined }))}
+        onClearLoop={() => setLoop({})}
+        onRetry={() => { element()?.load(); audio.onRetry?.(); }}
+      />
+    </div>
   );
 }
 
