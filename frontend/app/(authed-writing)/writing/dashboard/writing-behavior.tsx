@@ -54,6 +54,8 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
 import {
@@ -61,6 +63,7 @@ import {
   promptBankDifficulties,
   promptBankDifficultyLabel,
   promptBankFacetCounts,
+  promptBankFilterFromUrl,
   promptBankTaskCounts,
   promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
@@ -83,8 +86,6 @@ import {
 } from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
-import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
-import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
@@ -145,6 +146,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  // `task` from a hub link, held until the prompts are loaded; null once used.
+  pbFilterFromUrl: string | null;
   pbTopicFilter: string;
   pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
@@ -169,7 +172,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -1350,6 +1353,15 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
   const topics = promptBankTopics(ps.allPrompts);
   const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbFilterFromUrl !== null) {
+    ps.pbFilter = promptBankFilterFromUrl(ps.pbFilterFromUrl, taskCounts);
+    ps.pbFilterFromUrl = null;
+    // Drop `task` so a reload does not override the chip picked since then.
+    // Keep history.state: it may carry the library marker used by Back.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('task');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
   if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
   if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
     ps.pbTopicFilter = 'all';
@@ -1514,6 +1526,7 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
   const btns = document.querySelectorAll<HTMLElement>('[data-pb-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
+      ps.pbFilterFromUrl = null;
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
       btns.forEach((b) => {
         const active = b === btn;
@@ -1901,7 +1914,17 @@ function scheduleModalAutoSave(ms: ModalState) {
   if (pendingEl) pendingEl.classList.remove('hidden');
   const statusEl = $('modal-save-status');
   if (statusEl) statusEl.classList.add('hidden');
-  ms.autoSaveTimer = setTimeout(() => saveDraft(ms), 3000);
+  ms.autoSaveTimer = setTimeout(() => { ms.autoSaveTimer = null; void saveDraft(ms); }, 3000);
+}
+
+/** Leaving before the 3 s autosave fires: send what was just typed while the editor is still on the page. */
+function flushPendingAutoSave(ms: ModalState, unloading: boolean) {
+  if (!ms.autoSaveTimer || ms.dead || !ms.workspaceReady) return;
+  if (unloading && !ms.selfPractice) return;
+  clearTimeout(ms.autoSaveTimer);
+  ms.autoSaveTimer = null;
+  if (unloading) void saveSelfPracticeDraft(ms, spHooks(), true);
+  else void saveDraft(ms);
 }
 
 async function saveDraft(ms: ModalState) {
@@ -2339,6 +2362,23 @@ function closeModal(ms: ModalState) {
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
   if (returnFocus?.isConnected) returnFocus.focus();
+}
+
+/**
+ * The learner closes the editor. With the new UI a self-practice draft goes
+ * back to the new prompt bank (item 550), but only once the server has it: a
+ * failed save stays here, where the old page can still show the prompt.
+ */
+function closeByLearner(ms: ModalState) {
+  const text = ($('modal-essay-textarea') as HTMLTextAreaElement | null)?.value;
+  const toBank = Boolean(ms.selfPractice) && learnerV2Enabled(getAuthMeProfile(ms.accountId));
+  const saving = text || ms.selfPractice ? saveDraft(ms) : null;
+  closeModal(ms);
+  if (!toBank || !saving) return;
+  const generation = ms.openGeneration;
+  void saving.then((saved) => {
+    if (saved === true && !ms.dead && ms.openGeneration === generation) window.location.assign('/writing/dashboard?tab=prompt-bank');
+  });
 }
 
 function openScratchpadComposer(ms: ModalState) {
@@ -3262,6 +3302,8 @@ export function WritingBehavior() {
     ps.allPrompts = [];
     ps.pbRendered = false;
     ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
+    const openedWith = new URLSearchParams(window.location.search);
+    ps.pbFilterFromUrl = openedWith.get('tab') === 'prompt-bank' ? openedWith.get('task') : null;
     document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
     });
@@ -3342,6 +3384,16 @@ export function WritingBehavior() {
     // the open editor's text in this tab; `false` (nothing open or blank)
     // keeps /login from claiming a draft was saved.
     cleanups.push(registerDraftSaver(() => keepModalLocalDraft(ms)));
+    // Back/Forward can swap this page for a new screen (item 557). Capture runs
+    // before the listener that swaps it, so the editor's text is still there.
+    const onPopState = () => flushPendingAutoSave(ms, false);
+    const onPageHide = () => flushPendingAutoSave(ms, true);
+    window.addEventListener('popstate', onPopState, true);
+    window.addEventListener('pagehide', onPageHide);
+    cleanups.push(() => {
+      window.removeEventListener('popstate', onPopState, true);
+      window.removeEventListener('pagehide', onPageHide);
+    });
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
@@ -3413,6 +3465,7 @@ export function WritingBehavior() {
           pbDifficultyFilter: ps.pbDifficultyFilter,
         }),
         restoreFilters: filters => {
+          ps.pbFilterFromUrl = null; // coming back from a prompt wins over the link
           Object.assign(ps, {
             tipFilter: filters.tipFilter,
             tipTypeFilter: filters.tipTypeFilter,
@@ -3456,18 +3509,12 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value || ms.selfPractice) saveDraft(ms);
-          closeModal(ms);
+          closeByLearner(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
-      on(modalClose, 'click', () => {
-        if ((textarea && textarea.value) || ms.selfPractice) {
-          saveDraft(ms);
-        }
-        closeModal(ms);
-      });
+      on(modalClose, 'click', () => closeByLearner(ms));
 
       if (textarea) {
         on(textarea, 'input', () => {

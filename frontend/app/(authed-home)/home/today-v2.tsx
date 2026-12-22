@@ -178,7 +178,6 @@ function Assigned({ today, opening, onOpen }: {
                 {action && action.kind !== 'closed' ? (
                   <Button
                     variant="secondary"
-                    size="sm"
                     loading={opening === row.itemId}
                     loadingLabel="Đang mở…"
                     onClick={() => onOpen(row as ClassRow)}
@@ -199,7 +198,7 @@ function Assigned({ today, opening, onOpen }: {
                 <span className={styles.itemTitle}>{exam.title}</span>
                 {vnDateCopy(exam.closesAt) ? <span className={styles.meta}>Đóng {vnDateCopy(exam.closesAt)}</span> : null}
               </div>
-              <Button href={exam.href} variant="secondary" size="sm">Mở kỳ thi</Button>
+              <Button href={exam.href} variant="secondary">Mở kỳ thi</Button>
             </li>
           ))}
         </ul>
@@ -213,7 +212,7 @@ function Assigned({ today, opening, onOpen }: {
       {today.overdueOld > 0 ? (
         <p className={styles.meta}>
           {ASSIGNED
-            ? <a className={styles.link} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
+            ? <a className={`${styles.link} ${styles.standalone}`} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
             : `Bài quá hạn cũ: ${today.overdueOld}`}
         </p>
       ) : null}
@@ -238,7 +237,7 @@ function Resume({ today }: { today: Today }) {
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
             </div>
-            <Button href={item.href} variant="secondary" size="sm">Làm tiếp</Button>
+            <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
         ))}
       </ul>
@@ -288,7 +287,7 @@ function NewResults({ today, onRendered }: { today: Today; onRendered: () => voi
               <span className={styles.itemTitle}>{result.title}</span>
               {vnDateCopy(result.returnedAt) ? <span className={styles.meta}>Trả {vnDateCopy(result.returnedAt)}</span> : null}
             </div>
-            <Button href={result.href} variant="secondary" size="sm">Mở phiếu</Button>
+            <Button href={result.href} variant="secondary">Mở phiếu</Button>
           </li>
         ))}
       </ul>
@@ -304,8 +303,8 @@ function RepeatError({ today }: { today: Today }) {
       <p className={styles.itemTitle}>{error.label}</p>
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
       <div className={styles.actions}>
-        {error.reviewHref ? <Button href={error.reviewHref} variant="secondary" size="sm">Ôn 10 phút</Button> : null}
-        {GRAMMAR_ERRORS ? <a className={styles.link} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
+        {error.reviewHref ? <Button href={error.reviewHref} variant="secondary">Ôn 10 phút</Button> : null}
+        {GRAMMAR_ERRORS ? <a className={`${styles.link} ${styles.standalone}`} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
       </div>
     </Section>
   );
@@ -320,7 +319,7 @@ function Banner({ today }: { today: Today }) {
         title={creditsUpcomingCopy(today.credits)}
         live="none"
         action={ACCOUNT ? (
-          <Button href={ACCOUNT} variant="secondary" size="sm">
+          <Button href={ACCOUNT} variant="secondary">
             Xem tài khoản
           </Button>
         ) : undefined}
@@ -347,7 +346,7 @@ function Banner({ today }: { today: Today }) {
       title={view.headline}
       live="none"
       action={view.renewHref ? (
-        <Button href={view.renewHref} variant="secondary" size="sm">
+        <Button href={view.renewHref} variant="secondary">
           {COURSE_ACCESS_ACTIONS.renew}
         </Button>
       ) : undefined}
@@ -372,7 +371,7 @@ function EmptyDay({ today }: { today: Today }) {
           <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
         ) : null}
         {assignedHref ? <Button href={assignedHref} variant="secondary">Bài được giao</Button> : null}
-        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
   );
@@ -395,7 +394,7 @@ function NoCourse({ today }: { today: Today }) {
         {COURSES ? <Button href={COURSES} variant="primary">Xem các khoá</Button> : null}
         {ACTIVATE ? <Button href={ACTIVATE} variant="secondary">Nhập mã kích hoạt của lớp</Button> : null}
         {PRACTICE ? <Button href={PRACTICE} variant={COURSES ? 'secondary' : 'primary'}>Luyện tập</Button> : null}
-        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
   );
@@ -425,7 +424,7 @@ function OrderPending({ today }: { today: Today }) {
                   </Notice>
                 ) : null}
               </div>
-              {href ? <Button href={href} variant="secondary" size="sm">Mở trang đơn</Button> : null}
+              {href ? <Button href={href} variant="secondary">Mở trang đơn</Button> : null}
             </li>
           );
         })}
@@ -445,9 +444,9 @@ function CompletedCourse({ course }: { course: NonNullable<Today['completedCours
       </p>
       {(TESTS || courseHref) ? (
         <p className={styles.completedLinks}>
-          {TESTS ? <a className={styles.link} href={TESTS}>Thi thử</a> : null}
+          {TESTS ? <a className={`${styles.link} ${styles.standalone}`} href={TESTS}>Thi thử</a> : null}
           {TESTS && courseHref ? <span aria-hidden="true"> · </span> : null}
-          {courseHref ? <a className={styles.link} href={courseHref}>Về Lộ trình</a> : null}
+          {courseHref ? <a className={`${styles.link} ${styles.standalone}`} href={courseHref}>Về Lộ trình</a> : null}
         </p>
       ) : null}
     </section>
@@ -545,7 +544,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
         kind="error"
         title="Chưa tải được việc hôm nay"
         live="alert"
-        action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}
+        action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>}
       />
     );
   } else {
@@ -558,7 +557,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
         <header className={styles.header}>
           <h1 className={styles.heading}>{inCourse ? headingCopy(t.name, todayCount(t)) : `Chào ${t.name || 'bạn'}.`}</h1>
           {goal ? (
-            PROGRESS ? <a className={styles.link} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
+            PROGRESS ? <a className={`${styles.link} ${styles.standalone}`} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
           ) : null}
         </header>
         {inCourse ? (

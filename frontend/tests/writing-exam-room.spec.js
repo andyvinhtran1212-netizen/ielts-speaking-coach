@@ -212,7 +212,8 @@ test('timed: 410 on save submits the last text once, by status, with no question
   await page.locator('#modal-btn-save').click();
   await expect.poll(() => state.submits.length, { timeout: 15_000 }).toBe(1);
   expect(state.submits[0].essay_text).toBe(words(60));
-  await expect(page.locator('#focus-content').getByText('Bài của bạn đã được lưu và nộp.')).toBeVisible();
+  // The room also reads the sentence out from a hidden live region.
+  await expect(page.locator('#focus-content').getByRole('paragraph').filter({ hasText: 'Bài của bạn đã được lưu và nộp.' })).toBeVisible();
   expect(state.dialogs).toEqual([]);
 });
 
