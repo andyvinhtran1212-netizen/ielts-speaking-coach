@@ -62,8 +62,7 @@ for (const [name, size] of [['1280x720', { width: 1280, height: 720 }], ['1366x7
     await page.waitForTimeout(200);
     expect(await scrolled(questions(page))).toBe(0);
     const reading = await scrolled(passage(page));
-    if (size.embedded) await page.locator(`#q-${LAST_Q}`).evaluate((node) => node.scrollIntoView({ block: 'center' }));
-    else if (size.width >= 1024) await page.locator(`button[data-q="${LAST_Q}"]`).click();
+    if (size.width >= 1024) await page.locator(`button[data-q="${LAST_Q}"]`).click();
     else {
       await page.getByRole('button', { name: 'Review', exact: true }).click();
       await page.getByRole('dialog').locator(`button[data-q="${LAST_Q}"]`).click();
@@ -130,4 +129,62 @@ test('844x390: a window this low keeps the page scrolling', async ({ page }) => 
   const box = await pageBox(page);
   expect(box.scrolls).toBeGreaterThan(400);
   expect(box.sideways).toBeLessThanOrEqual(0);
+});
+
+// READING-ROOM-EMBED-OPTIONS-1: a mock test embeds the room without its bars, so the question strip and Options
+// stand at the foot of the frame, and Options opens above both columns.
+for (const scheme of ['light', 'dark']) {
+  for (const [width, height] of [[1280, 620], [390, 700], [360, 560]]) {
+    test(`embedded ${width}x${height} ${scheme}: the strip reaches every passage, and Options opens in view`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await openRoom(page, { width, height, embedded: true });
+      const strip = page.locator('[data-embedded-navigator]');
+      const inStrip = () => strip.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const covered = [...node.querySelectorAll('button')].filter((el) => el.offsetParent && !el.disabled).filter((el) => {
+          const r = el.getBoundingClientRect();
+          return !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        });
+        return { foot: Math.round(innerHeight - box.bottom), covered: covered.map((el) => el.textContent) };
+      });
+      expect(await inStrip()).toEqual({ foot: 0, covered: [] });
+      await expect(passage(page).getByRole('button', { name: /^(Passage |Question )?\d+$/ })).toHaveCount(0);
+      if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/embed-${width}-${scheme}.png` });
+
+      await passage(page).evaluate((node) => { node.scrollTop = 500; });
+      const options = page.getByRole('button', { name: 'Options' });
+      await expect(options).toHaveCount(1);
+      await options.click();
+      const size = page.getByLabel('Text size');
+      await expect(size).toBeInViewport({ ratio: 1 });
+      await expect(size).toBeFocused();
+      expect((await page.getByLabel('Reading display options').boundingBox()).height).toBeLessThanOrEqual(height * 0.4);
+      expect((await passage(page).boundingBox()).height).toBeGreaterThan(150);
+      await size.selectOption('large');
+      if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/embed-options-${width}-${scheme}.png` });
+      expect(await scrolled(passage(page))).toBeGreaterThan(300);
+      await page.keyboard.press('Escape');
+      await expect(size).toHaveCount(0);
+      await expect(options).toBeFocused();
+      expect(await pageBox(page)).toEqual(HELD);
+
+      if (width >= 1024) await strip.getByRole('button', { name: /^Passage 3/ }).click();
+      else {
+        await strip.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByRole('dialog').locator('button[data-q="40"]').click();
+      }
+      await expect(page.locator('.exam-questions__part-heading')).toContainText('Passage 3');
+      await expect.poll(() => page.evaluate(() => document.body.dataset.textSize)).toBe('large');
+    });
+  }
+}
+
+test('1280x720: Options opens above both columns with the passage scrolled down', async ({ page }) => {
+  await openRoom(page, { width: 1280, height: 720 });
+  await passage(page).evaluate((node) => { node.scrollTop = 800; });
+  await page.getByRole('button', { name: 'Options' }).click();
+  await expect(page.getByLabel('Text size')).toBeInViewport({ ratio: 1 });
+  expect(await scrolled(passage(page))).toBe(800);
+  expect(await atEnd(questions(page))).toBe(true);
+  expect(await pageBox(page)).toEqual(HELD);
 });

@@ -2632,27 +2632,8 @@ export function ReadingExamSession() {
           onAskChoice={chooseAsk}
           clockRefreshFailed={clockRefreshState === 'failed'}
           onRetryClockRefresh={() => runSlowBootCalibration()}
-          toolbar={<button className="exam-tool" type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>Options</button>}
+          options={{ open: settingsOpen, onOpen: setSettingsOpen, size: displaySize, onSize: setDisplaySize, theme: displayTheme, onTheme: isFullTest ? undefined : setDisplayTheme }}
           notes={<>
-            {params.mockEmbed ? <nav aria-label="Passages and questions" className="reading-next-embed-nav">
-              {passages.map((_: unknown, index: number) => {
-                const first = test.questions.find((question) => Number(question.passage_order || 1) === index + 1);
-                return <button key={index} type="button" aria-current={currentPart === index + 1 ? 'true' : undefined}
-                  onClick={() => (first ? jumpToQuestion(first.q_num) : setCurrentPart(index + 1))}>Passage {index + 1}</button>;
-              })}
-              {roomQuestions.map((question) => <button key={question.q} type="button" aria-label={`Question ${question.q}`}
-                aria-current={currentQuestion === question.q ? 'true' : undefined} onClick={() => jumpToQuestion(question.q)}>{question.q}</button>)}
-            </nav> : null}
-            {settingsOpen ? <aside className="exam-settings" aria-label="Reading display options">
-              <label className="reading-next-setting-field"><span>Text size</span>{' '}
-                <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>
-                  <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
-                </select></label>
-              {isFullTest ? null : <label className="reading-next-setting-field"><span>Colour theme</span>{' '}
-                <select value={displayTheme} onChange={(event) => setDisplayTheme(event.target.value)}>
-                  <option value="default">Default</option><option value="cream">Black on cream</option><option value="dark">White on black</option><option value="yellow-on-blue">Yellow on blue</option>
-                </select></label>}
-            </aside> : null}
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}
