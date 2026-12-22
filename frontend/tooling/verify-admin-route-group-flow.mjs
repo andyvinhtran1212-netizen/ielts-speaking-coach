@@ -83,9 +83,10 @@ const CLIENT_SHOTS = new Set(['/admin/feedback → /admin', '/admin/feedback →
 // Which ordered pairs to walk. `core` (default) is the union of three groups:
 // a ring over PAGES, so every page is left once and entered once; every pair
 // that shares a page sheet, where one page's cascade can leak into the other;
-// and the CLIENT_SHOTS pairs. `full` walks all n×(n-1) pairs: nightly, manual
-// runs, and PRs that touch an (authed-admin) layout or this script (see the
-// `admin_pairs` filter in next-native-browser.yml).
+// and the CLIENT_SHOTS pairs. `full` walks all n×(n-1) pairs. CI uses `core`
+// only on PRs that touch no (authed-admin) layout and not this script; staging
+// and main pushes, nightly and manual runs use `full` (see the `admin_pairs`
+// filter in next-native-browser.yml).
 const PAIR_MODE = process.env.ADMIN_ROUTE_GROUP_PAIRS || 'core';
 if (!['core', 'full'].includes(PAIR_MODE)) throw new Error(`ADMIN_ROUTE_GROUP_PAIRS must be core or full, got "${PAIR_MODE}"`);
 const pairLabel = (from, to) => `${from} → ${to}`;

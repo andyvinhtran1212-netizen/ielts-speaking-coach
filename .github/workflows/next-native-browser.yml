@@ -797,7 +797,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     # 45: in `full` mode the ADMINGROUP-0077 route-group flow visits every
     # ordered pair of (authed-admin) pages; that alone takes ~12 min and the job
-    # ran past 30 (570be010). Staging pushes and most PRs walk `core` (D-529).
+    # ran past 30 (570be010). Only PRs without a layout change walk `core` (D-529).
     timeout-minutes: 45
     # Job LUÔN chạy và luôn báo check (check bắt buộc của staging): skip ở mức job
     # thì GitHub báo «skipped»; ở đây PR ngoài danh sách chỉ chạy bước báo bỏ qua
@@ -1287,9 +1287,11 @@ jobs:
       - name: Kiểm thí điểm route group admin (ADMINGROUP-0077)
         if: env.RUN_BROWSER == 'true'
         env:
-          # `full` = every ordered pair: nightly, manual runs, and PRs whose
-          # `admin_pairs` filter is not exactly 'false' (broken or empty → full).
-          ADMIN_ROUTE_GROUP_PAIRS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.admin_pairs != 'false')) && 'full' || 'core' }}
+          # `core` only on a PR whose `admin_pairs` filter is exactly 'false'.
+          # Everything else walks every ordered pair (`full`): staging and main
+          # pushes, so the SHA to be promoted has its own 812/812 log; nightly;
+          # manual runs; and a PR whose filter is broken or empty.
+          ADMIN_ROUTE_GROUP_PAIRS: ${{ github.event_name == 'pull_request' && needs.changes.outputs.admin_pairs == 'false' && 'core' || 'full' }}
         run: node tooling/verify-admin-route-group-flow.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm luồng Admin Reading Attempts native + rollback
