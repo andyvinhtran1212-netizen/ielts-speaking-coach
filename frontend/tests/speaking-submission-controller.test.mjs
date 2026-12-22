@@ -845,4 +845,61 @@ describe('Next Speaking submission integration', () => {
     const ambigMsg = await runCase({ code: 'ambiguous_commit', message: 'x' }, 1);
     assert.ok(ambigMsg.includes('Chưa thể xác nhận bản ghi đã được lưu.'));
   });
+
+  test('SPK-RETRY-COPY-DEDUP-1 (#167): exact count of “Gửi” and final 404 session_unavailable', async () => {
+    const start = PRACTICE.indexOf('  async function _uploadAndGrade(blob, questionId, generation, processingRun) {');
+    const end = PRACTICE.indexOf('  // audit #3.4', start);
+    const slice = PRACTICE.slice(start, end);
+    const countQuotedSend = (text) => (text.match(/“Gửi”/g) || []).length;
+
+    async function runCase(err, part = 1) {
+      const shown = { rec: [], p2: [] };
+      const runner = new Function(
+        '_submitResponseTransport', 'shown', 'part', 'console', `
+          var _playerActive = true, _playerGeneration = 1, _processingRun = 1;
+          var _sessionId = 's', _sessionData = { part: part }, _processingTimer = null, _testMode = false;
+          var _recordingDirty = true;
+          function _getNativeSubmission() { return {}; }
+          function _checkRecordedLength() { return false; }
+          function _knownResponseId() { return null; }
+          function _clearManagedEffect() {}
+          function _handleAudioTooShort() {}
+          function _roomExpired() {}
+          function _clearP2SubmissionRetry() {}
+          function _showFeedback() {}
+          function showState() {}
+          function _showRecSub() {}
+          function _renderRecordedPlayback() {}
+          function _showRecError(m) { shown.rec.push(m); }
+          function _showP2SubmissionRetry(m) { shown.p2.push(m); }
+          ${slice}
+          return _uploadAndGrade;
+        `,
+      )(() => Promise.reject(err), shown, part, { error() {} });
+      await runner({}, 'q1', 1, 1);
+      return part === 2 ? shown.p2[0] : shown.rec[0];
+    }
+
+    assert.equal(countQuotedSend(await runCase({ code: 'ambiguous_commit', message: 'x' })), 1);
+    assert.equal(countQuotedSend(await runCase({ status: 422, code: 'submission_rejected', message: 'x' })), 1);
+    assert.equal(
+      countQuotedSend(await runCase({
+        status: 500,
+        code: 'response_persist_failed',
+        detail: { error_code: 'response_persist_failed', message: 'Lỗi lưu phản hồi, vui lòng thử lại.' },
+      })),
+      1,
+    );
+    for (const part of [1, 2]) {
+      const s404 = await runCase({
+        status: 404,
+        code: 'session_unavailable',
+        message: 'Phiên học này đã kết thúc hoặc không còn tồn tại. Hãy mở lại phiên học.',
+      }, part);
+      assert.equal(countQuotedSend(s404), 0);
+      assert.ok(s404.includes('Hãy mở lại phiên học.'));
+    }
+    assert.equal(countQuotedSend(await runCase({ code: 'class_archived', message: 'Lớp đã lưu trữ.' })), 0);
+    assert.equal(countQuotedSend(await runCase({ code: 'access_lost', message: 'Hết quyền.' })), 0);
+  });
 });
