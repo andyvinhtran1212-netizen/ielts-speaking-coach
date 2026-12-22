@@ -97,8 +97,8 @@ describe('flashcard-study canonical review ACK', () => {
 
   test('keeps interval hints deterministic and non-authoritative', () => {
     const normalized = normalizePersonalStack({ stack_id: 'auto:recent', cards: [personalCard] }, 'auto:recent');
-    assert.equal(nextIntervalLabel(normalized.cards[0], 'again'), 'Hôm nay');
-    assert.equal(nextIntervalLabel(normalized.cards[0], 'good'), '10 ngày');
+    assert.equal(nextIntervalLabel(normalized.cards[0], 'again', '2026-08-19T00:00:00Z'), 'Hôm nay');
+    assert.equal(nextIntervalLabel(normalized.cards[0], 'good', '2026-08-19T00:00:00Z'), '10 ngày');
   });
 
   test('flashcardSourceCopy preserves Speaking copy and uses saved-word copy for manual/null/unknown', () => {
