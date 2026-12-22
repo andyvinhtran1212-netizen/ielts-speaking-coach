@@ -241,6 +241,8 @@ export function AdminReports() {
           </div>
         ) : null}
         {activeLoad.kind === 'ready' ? <ReportView report={activeLoad.report} /> : null}
+        {/* Item 434A: its own read beside /admin/ai-usage, so either source failing leaves the other on screen. */}
+        {state.tab === 'chi-phi-ai' ? <WritingRatingSummary /> : null}
       </section>
     </main>
   );
@@ -344,6 +346,99 @@ function FeedView({ feed }: { feed: Feed }) {
         />
       </div>
       <p className="rep-source">Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.</p>
+    </section>
+  );
+}
+
+// Item 434A (ADMIN-WRITING-RATING-SUMMARY-CARD-1): average admin star rating of
+// Writing grades per grading model. Read independently of /admin/ai-usage and
+// never joined to it by model name (the two logs may spell models differently).
+// The route takes no range yet, so the table is all-time; an empty list can
+// still mean an unreadable ratings table until the route answers 503 for that.
+const RATING_LOW_SAMPLE = 10;
+type RatingRow = { model: string; n: number; avg: number | null };
+type RatingLoad = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; rows: RatingRow[] };
+
+function ratingRows(payload: unknown): RatingRow[] | null {
+  if (!Array.isArray(payload)) return null;
+  const rows: RatingRow[] = [];
+  for (const item of payload) {
+    if (!item || typeof item !== 'object') return null;
+    const { grading_model: model, n, avg_rating: avg } = item as Record<string, unknown>;
+    if (typeof model !== 'string' || typeof n !== 'number' || !Number.isFinite(n) || n < 0) return null;
+    if (avg != null && (typeof avg !== 'number' || !Number.isFinite(avg))) return null;
+    rows.push({ model, n, avg: avg == null ? null : avg });
+  }
+  return rows.sort((a, b) => b.n - a.n || a.model.localeCompare(b.model));
+}
+
+function stars(value: number) {
+  return value.toLocaleString('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+function WritingRatingSummary() {
+  const [load, setLoad] = useState<RatingLoad>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoad({ kind: 'loading' });
+    (async () => {
+      try {
+        const rows = ratingRows(await getBrowserJson('/admin/writing/grade-ratings/summary', undefined, controller.signal));
+        if (controller.signal.aborted) return;
+        if (!rows) console.warn('[admin-reports] foreign shape', 'grade-ratings');
+        setLoad(rows ? { kind: 'ready', rows } : { kind: 'error' });
+      } catch (caught) {
+        if (controller.signal.aborted) return;
+        console.warn('[admin-reports] load failed', 'grade-ratings', caught);
+        setLoad({ kind: 'error' });
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt]);
+
+  return (
+    <section className="rep-figure" aria-labelledby="rep-writing-ratings">
+      <h2 id="rep-writing-ratings">Sao trung bình theo model chấm Writing</h2>
+      <p className="rep-feed-caption">Đánh giá 1–5 sao của admin cho bài Writing đã chấm, toàn thời gian. Bảng này không có trong file CSV.</p>
+      {load.kind === 'loading' ? <p className="rep-muted" role="status">Đang tải đánh giá…</p> : null}
+      {load.kind === 'error' ? (
+        <div className="rep-error" role="alert">
+          <p>Chưa đọc được bảng đánh giá</p>
+          <div className="rep-actions">
+            <button type="button" onClick={() => setAttempt((n) => n + 1)}>Thử lại</button>
+          </div>
+        </div>
+      ) : null}
+      {load.kind === 'ready' && !load.rows.length ? (
+        <p className="rep-muted">Chưa có đánh giá nào, hoặc chưa đọc được bảng đánh giá.</p>
+      ) : null}
+      {load.kind === 'ready' && load.rows.length ? (
+        <div className="rep-table-wrap">
+          <table className="rep-table">
+            <thead>
+              <tr><th scope="col">Model</th><th scope="col">Số bài chấm sao</th><th scope="col">Sao TB</th></tr>
+            </thead>
+            <tbody>
+              {load.rows.map((row) => (
+                <tr key={row.model}>
+                  <th scope="row">{row.model}</th>
+                  <td>{row.n.toLocaleString('vi-VN')}</td>
+                  <td>
+                    {row.avg == null ? 'không có dữ liệu' : stars(row.avg)}
+                    {row.n < RATING_LOW_SAMPLE ? <span className="rep-low-sample"> · ít mẫu, chưa đủ để so model</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <p className="rep-source">
+        Nguồn: /admin/writing/grade-ratings/summary. Model ghi theo lúc chấm; lượt cũ thiếu tên model được ghi là gemini-2.5-pro.
+        Mỗi bài tính theo lần đánh giá cuối. Dưới {RATING_LOW_SAMPLE} bài thì sao TB chưa đủ để so model.
+      </p>
     </section>
   );
 }
