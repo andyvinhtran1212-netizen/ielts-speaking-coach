@@ -482,6 +482,7 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   order: EnrollOrder; email: string | null; busy: string | null; onReport: (note?: string) => void; onCancel: () => void;
 }) {
   const [note, setNote] = useState('');
+  const reportNoteId = useId();
   const payBy = whenText(order.payBy);
   const hours = holdHours(order);
   return (
@@ -498,12 +499,14 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
       <ManualTransfer order={order} />
       <TransferNoteDisclosure note={note} onChange={setNote} disabled={!order.transfer || busy !== null} />
       <div className={styles.actions}>
-        <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer}>
-          Tôi đã chuyển khoản
-        </Button>
+        <div className={styles.report}>
+          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer} aria-describedby={reportNoteId}>
+            Tôi đã chuyển khoản
+          </Button>
+          <p id={reportNoteId} className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
+        </div>
         <Button variant="secondary" onClick={onCancel} disabled={busy !== null}>Huỷ đơn này</Button>
       </div>
-      <p className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
     </>
   );
 }

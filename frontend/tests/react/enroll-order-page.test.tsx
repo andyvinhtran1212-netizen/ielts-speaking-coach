@@ -142,6 +142,14 @@ describe('/enroll/[orderCode] screen 2 (awaiting_transfer)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Đã ghi nhận, đang chờ xác nhận' })).toBeTruthy();
   });
 
+  it('the note under "Tôi đã chuyển khoản" describes that button and comes before "Huỷ đơn này"', async () => {
+    await mount();
+    const report = screen.getByRole('button', { name: 'Tôi đã chuyển khoản' });
+    const note = screen.getByText(/^Bấm sau khi ngân hàng báo thành công/);
+    expect(report.getAttribute('aria-describedby')).toBe(note.id);
+    expect(note.compareDocumentPosition(screen.getByRole('button', { name: 'Huỷ đơn này' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('no transfer settings: a notice instead of the block, and the report button is off', async () => {
     current = order({ transfer: null });
     await mount();
