@@ -14,7 +14,7 @@
 //   per-class block is drawn at all (HOLD patch).
 // - No teacher comments, uploads/players or course test report (FR-125).
 // - Data is owned by the account that loaded it (same rule as Today).
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,7 @@ import {
   vnDay,
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
+import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -242,7 +243,14 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const workAbort = useRef<AbortController | null>(null);
   const detailRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
-  const today = useMemo(() => vnDay(new Date()), []);
+  // The day moves on while a tab stays open; the ref lets the reads use the
+  // current day without starting over when it changes.
+  const [today, setToday] = useState(() => vnDay(new Date()));
+  const todayRef = useRef(today);
+  const readToday = useCallback(() => {
+    todayRef.current = vnDay(new Date());
+    setToday(todayRef.current);
+  }, []);
   const clearOpening = useCallback(() => {
     openingRef.current = null;
     setOpening(null);
@@ -252,7 +260,9 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   useLayoutEffect(() => () => {
     clearOpening();
     classAbort.current?.abort();
+    classAbort.current = null;
     workAbort.current?.abort();
+    workAbort.current = null;
   }, [clearOpening]);
 
   useEffect(() => {
@@ -277,60 +287,92 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     }
   }, [jumps, list.all]);
 
-  const loadClass = useCallback(async () => {
+  // Each `…Abort` ref holds the read under way, so there is never a second one.
+  // `quiet` (item 615, the tab is shown again): what is on screen stays until an
+  // answer replaces it, and stays when the read fails.
+  const classKey = `class:${accountId}`;
+  const loadClass = useCallback(async (quiet = false) => {
+    if (quiet && (classAbort.current || openingRef.current)) return;
+    noteRead(classKey);
+    readToday();
     classAbort.current?.abort();
     const controller = new AbortController();
     classAbort.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setClassRead({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class)');
-    if (stale()) return;
-    if (!ok) { setClassRead({ kind: 'error' }); return; }
+    const fail = () => { if (!quiet) setClassRead({ kind: 'error' }); };
+    if (!quiet) setClassRead({ kind: 'loading' });
     try {
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class)');
+      if (stale()) return;
+      if (!ok) { fail(); return; }
       const raw = await getBrowserJson('/api/class/me', undefined, controller.signal) as Record<string, unknown>;
       if (stale()) return;
       const data = normalizeMyClassResponse(raw);
-      if (!data) { setClassRead({ kind: 'error' }); return; }
+      // Only a failed class or session list keeps the old answer on screen.
+      if (!data || (quiet && data.hasClass && (!data.lessons || data.warnings?.includes('class')))) { fail(); return; }
       const degraded = Array.isArray(raw.degraded) ? raw.degraded as string[] : [];
       const meta = classMeta(raw.classes, degraded) as Meta;
       if (data.hasClass) {
         const params = new URLSearchParams(window.location.search);
-        const classId = pickClassId(data.classes, params.get('class'));
-        const lessons = (data.lessons || []) as Lesson[];
-        const ofClass = lessonsOfClass(lessons, classId, data.classes?.length || 0);
-        setSelection({ classId, lessonId: defaultLessonId(ofClass, params.get('session'), today) });
+        const pick = (wantedClass: string | null, wantedLesson: string | null) => {
+          const classId = pickClassId(data.classes, wantedClass);
+          const ofClass = lessonsOfClass((data.lessons || []) as Lesson[], classId, data.classes?.length || 0);
+          return { classId, lessonId: defaultLessonId(ofClass, wantedLesson, todayRef.current) };
+        };
+        // A quiet read keeps the open session, also one picked while it was on its way.
+        setSelection((was) => (quiet && was.classId ? pick(was.classId, was.lessonId)
+          : pick(params.get('class'), params.get('session'))));
       }
-      setClassRead({ kind: 'ready', owner, data, meta, raw });
+      setClassRead((was) => ({ kind: 'ready', owner, data, raw,
+        meta: quiet && degraded.includes('class_meta') && was.kind === 'ready' && was.owner === owner ? was.meta : meta }));
     } catch {
-      if (!stale()) setClassRead({ kind: 'error' });
+      if (!stale()) fail();
+    } finally {
+      if (classAbort.current === controller) classAbort.current = null;
     }
-  }, [accountId, today]);
+  }, [accountId, classKey, readToday]);
 
-  const loadWork = useCallback(async () => {
+  const workKey = `class-work:${accountId}`;
+  const loadWork = useCallback(async (quiet = false) => {
+    if (quiet && (workAbort.current || openingRef.current)) return;
+    noteRead(workKey);
     workAbort.current?.abort();
     const controller = new AbortController();
     workAbort.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setWork({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class work)');
-    if (stale()) return;
-    if (!ok) { setWork({ kind: 'error' }); return; }
+    const fail = () => { if (!quiet) setWork({ kind: 'error' }); };
+    if (!quiet) setWork({ kind: 'loading' });
     try {
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class work)');
+      if (stale()) return;
+      if (!ok) { fail(); return; }
       const raw = await getBrowserJson('/api/student/assigned', undefined, controller.signal) as Record<string, unknown>;
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
-      if (!assigned || assigned.degraded.has('items')) { setWork({ kind: 'error' }); return; }
+      if (!assigned || assigned.degraded.has('items')) { fail(); return; }
       const linksDown = Array.isArray(raw.degraded) && raw.degraded.includes('lesson_links');
-      setWork({ kind: 'ready', owner, items: assigned.items, links: lessonLinks(raw.items),
-        linksDown, stale: assigned.stale });
+      setWork((was) => {
+        const links = quiet && linksDown && was.kind === 'ready' && was.owner === owner
+          ? { links: was.links, linksDown: was.linksDown } : { links: lessonLinks(raw.items), linksDown };
+        return { kind: 'ready', owner, items: assigned.items, stale: assigned.stale, ...links };
+      });
     } catch {
-      if (!stale()) setWork({ kind: 'error' });
+      if (!stale()) fail();
+    } finally {
+      if (workAbort.current === controller) workAbort.current = null;
     }
-  }, [accountId]);
+  }, [accountId, workKey]);
 
   useEffect(() => { void loadClass(); void loadWork(); }, [loadClass, loadWork]);
+  useTabRefresh(classKey, useCallback(() => void loadClass(true), [loadClass]));
+  useTabRefresh(workKey, useCallback(() => void loadWork(true), [loadWork]));
+  useEffect(() => {
+    const onVisibility = () => { if (!document.hidden) readToday(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [readToday]);
 
   const select = useCallback((next: { classId: string | null; lessonId: string | null }) => {
     setSelection(next);

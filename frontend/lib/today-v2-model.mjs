@@ -226,6 +226,7 @@ export function normalizeToday(value) {
   const degraded = listOf(row.degraded).filter((item) => typeof item === 'string');
   const cursor = objectOf(row.new_results_cursor);
   const nextLesson = normalizeNextLesson(row.next_lesson);
+  const newResults = listOf(row.new_results).map(normalizeResult).filter(Boolean);
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
@@ -243,7 +244,9 @@ export function normalizeToday(value) {
     credits: normalizeCredits(row.credits),
     orders: listOf(row.orders_open).map(normalizeOrder).filter(Boolean),
     goal: normalizeGoal(row.goal),
-    newResults: listOf(row.new_results).map(normalizeResult).filter(Boolean),
+    newResults,
+    // The rows not scrolled to yet; `newResults` may also hold seen ones (`mergeToday`).
+    unseenKeys: newResults.map((result) => result.key),
     seenCursor: textOf(cursor?.seen_until) && textOf(cursor?.seen_key)
       ? { seen_until: textOf(cursor.seen_until), seen_key: textOf(cursor.seen_key) } : null,
     repeatError: normalizeRepeatError(row.repeat_error),
@@ -252,6 +255,46 @@ export function normalizeToday(value) {
     mockExams: listOf(row.mock_exams).map(normalizeMockExam).filter(Boolean),
     degraded: new Set(degraded),
   };
+}
+
+// What each `degraded` name empties in the answer.
+const TODAY_PARTS = {
+  assigned: ['assigned', 'dueSoon', 'dueLater', 'overdueOld'],
+  resume: ['resume'],
+  goal: ['goal'],
+  new_results: ['newResults', 'seenCursor', 'unseenKeys'],
+  access: ['access', 'credits', 'orders'],
+  course_state: ['nextLesson', 'completedCourse'],
+  returning: ['returning'],
+};
+// The server works these out from three parts together: one of them failing can
+// turn a class learner into "no course".
+const STATE_PARTS = ['access', 'assigned', 'course_state'];
+const STATE_FIELDS = ['state', 'banner', 'hasClass', 'trialTodayLeft'];
+
+/**
+ * Item 615: a quiet re-read laid over the page on screen, part by part. A part
+ * that failed this time keeps what is shown; every other part is the new one.
+ * Results already shown stay below the new ones, although the server stops
+ * sending them once they are marked seen.
+ */
+export function mergeToday(shown, fresh) {
+  const merged = { ...fresh, degraded: new Set(fresh.degraded) };
+  const keeps = (part) => fresh.degraded.has(part) && !shown.degraded.has(part);
+  const keep = (fields) => { for (const field of fields) merged[field] = shown[field]; };
+  for (const [part, fields] of Object.entries(TODAY_PARTS)) {
+    if (!keeps(part)) continue;
+    keep(fields);
+    merged.degraded.delete(part);
+  }
+  if (STATE_PARTS.some(keeps)) keep(STATE_FIELDS);
+  if (!fresh.degraded.has('new_results')) {
+    const had = new Set(shown.newResults.map((result) => result.key));
+    // An answer that left before "seen" was saved still sends the seen rows.
+    merged.unseenKeys = fresh.unseenKeys.filter((key) => !had.has(key) || shown.unseenKeys.includes(key));
+    merged.newResults = [...fresh.newResults.filter((result) => !had.has(result.key)), ...shown.newResults];
+  }
+  return merged;
 }
 
 /** N of FR-020: due-soon assigned work (counted before the cap) + the next course lesson. */
