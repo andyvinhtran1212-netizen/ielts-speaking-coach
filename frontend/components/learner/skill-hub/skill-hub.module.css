@@ -40,7 +40,7 @@
 .tab {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-7);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
@@ -89,6 +89,12 @@
   justify-content: space-between;
   gap: var(--av2-space-6);
   min-height: var(--av2-row);
+}
+
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .rowText {
@@ -144,6 +150,9 @@
 }
 
 .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
   color: var(--av2-link);
   text-decoration: underline;
   font-size: var(--av2-fs-14);

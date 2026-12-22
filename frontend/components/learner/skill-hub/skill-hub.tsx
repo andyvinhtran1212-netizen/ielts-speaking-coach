@@ -80,7 +80,7 @@ function BlockError({ onRetry }: { onRetry: () => void }) {
       kind="warning"
       title="Chưa tải được phần này."
       live="none"
-      action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>}
+      action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>}
     >
       Các phần khác vẫn dùng được.
     </Notice>
@@ -109,7 +109,7 @@ function StarterButton({ starter }: { starter: SkillHubStarter }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const params = starter.sessionParams;
-  if (!params) return <Button href={starter.href} variant="primary" size="sm">Bắt đầu</Button>;
+  if (!params) return <Button href={starter.href} variant="primary">Bắt đầu</Button>;
   const start = async () => {
     if (busy) return;
     setBusy(true);
@@ -129,7 +129,7 @@ function StarterButton({ starter }: { starter: SkillHubStarter }) {
     }
   };
   return (
-    <Button variant="primary" size="sm" onClick={() => { void start(); }} disabled={busy}>
+    <Button variant="primary" onClick={() => { void start(); }} disabled={busy}>
       {busy ? 'Đang mở…' : 'Bắt đầu'}
     </Button>
   );
@@ -150,7 +150,7 @@ function Resume({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
                   {vnDateCopy(item.updatedAt) ? ` · ${vnDateCopy(item.updatedAt)}` : ''}
                 </span>
               </div>
-              <Button href={item.href} variant="secondary" size="sm">Làm tiếp</Button>
+              <Button href={item.href} variant="secondary">Làm tiếp</Button>
             </li>
           ))}
         </ul>
@@ -186,7 +186,7 @@ function Suggestions({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
               <span className={styles.itemTitle}>{s.title}</span>
               {s.why ? <span className={styles.meta}>{s.why}</span> : null}
             </div>
-            <Button href={s.href} variant="secondary" size="sm">Mở</Button>
+            <Button href={s.href} variant="secondary">Mở</Button>
           </li>
         ))}
       </ul>
@@ -256,7 +256,7 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
                 <span className={styles.meta}>{facts.join(' · ')}</span>
                 {result ? <span className={styles.result}>{result}</span> : null}
               </div>
-              {h.href ? <Button href={h.href} variant="text" size="sm">Xem phiếu</Button> : null}
+              {h.href ? <Button href={h.href} variant="text">Xem phiếu</Button> : null}
             </li>
           );
         })}
@@ -321,7 +321,7 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
         kind="error"
         title={`Chưa tải được trang ${label}.`}
         live="alert"
-        action={<Button variant="secondary" size="sm" onClick={retry}>Thử lại</Button>}
+        action={<Button variant="secondary" onClick={retry}>Thử lại</Button>}
       />
     );
   } else if (phase.hub.blocked) {
