@@ -77,6 +77,8 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   // LIS-PROGRAMME-SUBMIT-RECONCILE-1: the attempt whose refused submit could not be
   // read back. Keyed by attempt so another form or account never shows it.
   const [submitUncertainFor, setSubmitUncertainFor] = useState<string | null>(null);
+  const [submitRecheck, setSubmitRecheck] = useState<'idle' | 'checking' | 'failed'>('idle');
+  const submitUncertainRef = useRef<string | null>(null);
   const pending = useRef<Record<number, number>>({});
   const saveQueue = useRef<ReturnType<typeof createProgrammeAnswerWriteQueue> | null>(null);
   const draftStore = useRef<ProgrammeDraftStore | null>(null);
@@ -371,6 +373,39 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     }
     finally { if (revealPromises.current.get(qNum) === operation) revealPromises.current.delete(qNum); }
   }
+  // LIS-PROGRAMME-SUBMIT-RECONCILE-1: one read of this attempt (never the create POST).
+  async function readSubmitOutcome(scope: FormScope): Promise<'submitted' | 'open' | 'unknown' | 'stale'> {
+    if (state.status !== 'ready') return 'stale';
+    let attempt: Record<string, unknown>;
+    try {
+      attempt = row(await window.api.getWith<unknown>(`/api/listening/tests/attempts/${encodeURIComponent(state.attemptId)}`, undefined, apiOpts(scope)));
+    } catch {
+      return current(scope) ? 'unknown' : 'stale';
+    }
+    if (!current(scope)) return 'stale';
+    return String(attempt.attempt_id || '') === state.attemptId && attempt.status === 'submitted' ? 'submitted' : 'open';
+  }
+  function openSubmittedResult() {
+    if (state.status !== 'ready') return;
+    draftStore.current?.clear();
+    window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
+  }
+  async function recheckSubmit() {
+    const scope = scopeRef.current;
+    if (state.status !== 'ready' || submitUncertainFor !== state.attemptId || submitRecheck === 'checking' || !current(scope)) return;
+    setSubmitRecheck('checking');
+    const outcome = await readSubmitOutcome(scope);
+    if (outcome === 'stale') return;
+    if (outcome === 'submitted') { openSubmittedResult(); return; }
+    if (outcome === 'unknown') { setSubmitRecheck('failed'); return; }
+    // Still open on the server: the earlier submit did not land, so it may be sent again.
+    submitUncertainRef.current = null;
+    setSubmitUncertainFor(null);
+    setSubmitRecheck('idle');
+    if (!roomOn) setSaveState('error');
+    submitLock.current = false;
+    setSubmitting(false);
+  }
   async function submit(): Promise<boolean> {
     const scope = scopeRef.current;
     const queue = saveQueue.current;
@@ -399,23 +434,19 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       if (flushed) {
         // LIS-PROGRAMME-SUBMIT-RECONCILE-1: the POST may have landed while its reply was
         // lost. Read the attempt back exactly once before calling the submit a failure.
-        let attempt: Record<string, unknown>;
-        try {
-          attempt = row(await window.api.getWith<unknown>(`/api/listening/tests/attempts/${encodeURIComponent(state.attemptId)}`, undefined, apiOpts(scope)));
-        } catch {
-          if (!current(scope)) return false;
-          // Unknown outcome: keep the lock and the local draft; a second POST would only
-          // meet "already submitted", and a reload opens a new attempt.
+        const outcome = await readSubmitOutcome(scope);
+        if (outcome === 'stale') return false;
+        if (outcome === 'submitted') { openSubmittedResult(); return true; }
+        if (outcome === 'unknown') {
+          // Keep the lock and the local draft: a second POST would only meet "already
+          // submitted", and reloading the page opens a new attempt. The learner checks
+          // this same attempt again instead (recheckSubmit).
           noteError(error);
           tracker.fail(operation.token);
+          setSubmitRecheck('idle');
+          submitUncertainRef.current = state.attemptId;
           setSubmitUncertainFor(state.attemptId);
           return false;
-        }
-        if (!current(scope)) return false;
-        if (String(attempt.attempt_id || '') === state.attemptId && attempt.status === 'submitted') {
-          draftStore.current?.clear();
-          window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
-          return true;
         }
       }
       noteError(error);
@@ -571,7 +602,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   {mode === 'guided' ? <nav className="programme-step-actions" aria-label="Chuyển câu hỏi"><button type="button" disabled={selectedGroup === 0} onClick={() => moveToGroup(selectedGroup - 1)}>Câu trước</button><span>Có thể quay lại và sửa câu trả lời bất cứ lúc nào.</span><button type="button" disabled={selectedGroup >= groups.length - 1} onClick={() => moveToGroup(selectedGroup + 1)}>Câu tiếp theo</button></nav> : null}
 </section>;
   const submitUncertain = submitUncertainFor === state.attemptId
-    ? <p className="programme-submit-uncertain" role="alert">Chưa rõ bài đã nộp chưa. Tải lại trang để kiểm tra. <a href={listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined)}>Xem kết quả</a></p>
+    ? <div className="programme-submit-uncertain" role="alert"><p>Chưa xác nhận được bài đã nộp hay chưa. Câu trả lời của bạn vẫn được giữ trên máy này.{submitRecheck === 'failed' ? ' Vẫn chưa kiểm tra được, hãy thử lại sau ít phút.' : ''}</p><button type="button" disabled={submitRecheck === 'checking'} onClick={() => void recheckSubmit()}>{submitRecheck === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra lại lần nộp'}</button></div>
     : null;
   if (roomOn) {
     // EXAMLISTENP-0069 FR-001: the one branch point, after every hook.
@@ -617,7 +648,12 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       onSubmit={async () => {
         // FR-003: a click during a check waits for it instead of being swallowed.
         await Promise.all([...revealPromises.current.values()].map((operation) => operation.catch(() => undefined)));
-        if (!(await submit())) throw new Error('Chưa hoàn thành được. Câu trả lời của bạn vẫn còn.');
+        if (!(await submit())) {
+          // An unknown outcome closes the box so its own advice and re-check button show;
+          // the local copy stays because the submit is not confirmed.
+          if (submitUncertainRef.current === attemptId) return;
+          throw new Error('Chưa hoàn thành được. Câu trả lời của bạn vẫn còn.');
+        }
         clearLocalCopy(safeLocalStorage(), { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId || '', attemptKey: attemptId });
       }}
       flush={flushRoom}

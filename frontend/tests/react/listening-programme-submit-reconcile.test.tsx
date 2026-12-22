@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProgrammeFormRunner } from '@/app/(authed-listening-player)/listening/programmes/form/[testId]/programme-form-runner';
+import { localCopyKey, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'account-a' } as { id: string } | null }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
@@ -14,7 +15,8 @@ const attemptOf = (test: string, user = auth.user?.id) => `attempt-${user}-${tes
 const ATTEMPT = 'attempt-account-a-OLD';
 const ATTEMPT_URL = `/api/listening/tests/attempts/${ATTEMPT}`;
 const DRAFT_KEY = `listening-programme-draft:${ATTEMPT}`;
-const UNCERTAIN = 'Chưa rõ bài đã nộp chưa. Tải lại trang để kiểm tra.';
+const UNCERTAIN = 'Chưa xác nhận được bài đã nộp hay chưa.';
+const creates = () => vi.mocked(window.api.postWith).mock.calls.filter(([url]) => /\/tests\/[^/]+\/attempts\?/.test(String(url)));
 const payload = (test: string) => ({ title: `${test}_TITLE`, scoring_policy: 'report_only', programme_id: 'general-listening-practice', listening_lesson_id: `${test}_LESSON`, replay_policy: 'allowed', audio_url: `/${test}.mp3`, audio_granularity: 'question', sections: [{ exercises: [{ payload: { variant: 'programme_form_v1', questions: [{ q_num: 1, source_item_id: `source-${test}`, prompt: `${test}_PROMPT`, response_type: 'single_choice', options: { A: `${test}_OPTION_A`, B: `${test}_OPTION_B` } }] } }] }] });
 
 let readBack: (url: string) => Promise<unknown>;
@@ -99,7 +101,9 @@ describe('standard runner', () => {
     await openAndAnswer(); await clickSubmit();
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(UNCERTAIN);
-    expect(within(alert).getByRole('link', { name: 'Xem kết quả' }).getAttribute('href')).toContain(`/listening/programmes/result/${ATTEMPT}`);
+    // The advice is a re-read of this attempt, never "reload the page" (which opens a new attempt).
+    expect(alert.textContent).not.toMatch(/Tải lại/);
+    expect(within(alert).getByRole('button', { name: 'Kiểm tra lại lần nộp' })).toBeTruthy();
     expect(submitButton().disabled).toBe(true);
     expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
     expect(navigate).not.toHaveBeenCalled(); expect(reads()).toHaveLength(1); expect(posts('/submit')).toHaveLength(1);
@@ -107,6 +111,46 @@ describe('standard runner', () => {
     // No polling: nothing else is read later.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     expect(reads()).toHaveLength(1);
+  });
+
+  async function uncertain() {
+    let fail = true; let next: unknown = null;
+    readBack = async () => { if (fail) throw submitError(); return next; };
+    await openAndAnswer(); await clickSubmit();
+    await screen.findByRole('button', { name: 'Kiểm tra lại lần nộp' });
+    return (value: unknown) => { fail = value === null; next = value; };
+  }
+  const recheck = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại lần nộp' })); }); await settle(); };
+
+  it('"Kiểm tra lại lần nộp" reads the same attempt once more and opens the result when it was submitted, with no new attempt', async () => {
+    const answer = await uncertain();
+    answer({ attempt_id: ATTEMPT, status: 'submitted', answers: [] });
+    await recheck();
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(navigate.mock.calls[0][0]).toContain(`/listening/programmes/result/${ATTEMPT}`);
+    expect(reads().map(([url]) => url)).toEqual([ATTEMPT_URL, ATTEMPT_URL]);
+    expect(creates()).toHaveLength(1); expect(posts('/submit')).toHaveLength(1);
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it('a re-check that finds the attempt still open unlocks a retry of the submit', async () => {
+    const answer = await uncertain();
+    answer({ attempt_id: ATTEMPT, status: 'in_progress', answers: [] });
+    await recheck();
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
+    expect(screen.queryByText(UNCERTAIN, { exact: false })).toBeNull(); expect(navigate).not.toHaveBeenCalled();
+    expect(creates()).toHaveLength(1); expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
+    await clickSubmit();
+    await waitFor(() => expect(posts('/submit')).toHaveLength(2));
+  });
+
+  it('a re-check that still cannot read says so and keeps the lock and the draft', async () => {
+    await uncertain();
+    await recheck();
+    expect((await screen.findByRole('alert')).textContent).toContain('Vẫn chưa kiểm tra được');
+    expect(submitButton().disabled).toBe(true); expect(reads()).toHaveLength(2);
+    expect(creates()).toHaveLength(1); expect(posts('/submit')).toHaveLength(1);
+    expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me'); expect(navigate).not.toHaveBeenCalled();
   });
 
   it('a failed flush never reaches the submit POST or the read-back', async () => {
@@ -187,22 +231,34 @@ describe('exam room', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('an unknown outcome shows the reload advice with a result link and sends no second submit', async () => {
+  it('an unknown outcome offers a re-check of the same attempt and sends no second submit', async () => {
     let lockRead = false;
     readBack = async () => { if (lockRead) throw submitError(); return { attempt_id: ATTEMPT, answers: [] }; };
     render(<ProgrammeFormRunner testId="OLD" />);
     await screen.findByText('OLD_PROMPT');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    fireEvent.click(screen.getByRole('radio', { name: /OLD_OPTION_A/ }));
+    await waitFor(() => expect(window.api.patchWith).toHaveBeenCalled()); await settle();
+    const copy = localCopyKey({ surface: 'listening-practice', ownerKey: 'account-a', attemptKey: ATTEMPT });
+    // An answer kept only on this device (not acked): it must outlive an unconfirmed submit.
+    writeLocalCopy(localStorage, { surface: 'listening-practice', ownerKey: 'account-a', attemptKey: ATTEMPT, expiresAt: Date.now() + 60_000, answers: { 9: { value: 'keep-me', baseValue: null } } });
+    const kept = localStorage.getItem(copy);
     lockRead = true;
     fireEvent.click(screen.getByRole('button', { name: 'Hoàn thành và xem lại' }));
     const dialog = await screen.findByRole('alertdialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn thành và xem lại' })); });
     await settle();
-    const advice = await screen.findByText(UNCERTAIN, { exact: false });
-    expect(within(advice).getByRole('link', { name: 'Xem kết quả' }).getAttribute('href')).toContain(`/listening/programmes/result/${ATTEMPT}`);
+    const advice = (await screen.findByText(UNCERTAIN, { exact: false })).closest('[role="alert"]') as HTMLElement;
+    expect(advice.textContent).not.toMatch(/Tải lại/);
+    expect(within(advice).getByRole('button', { name: 'Kiểm tra lại lần nộp' })).toBeTruthy();
     expect(assign).not.toHaveBeenCalled();
-    const again = screen.queryByRole('alertdialog') ? within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Hoàn thành và xem lại' }) : null;
-    if (again) { await act(async () => { fireEvent.click(again); }); await settle(); }
-    expect(posts('/submit')).toHaveLength(1);
+    // The submit box closes instead of showing a plain failure that contradicts the advice.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(kept).not.toBeNull(); expect(localStorage.getItem(copy)).toBe(kept);
+    // A second confirm cannot send another submit while the outcome is unknown.
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn thành và xem lại' }));
+    const box = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(box).getByRole('button', { name: 'Hoàn thành và xem lại' })); }); await settle();
+    expect(posts('/submit')).toHaveLength(1); expect(creates()).toHaveLength(1);
   });
 });
