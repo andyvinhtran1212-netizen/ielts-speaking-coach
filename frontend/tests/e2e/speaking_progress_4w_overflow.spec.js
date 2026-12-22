@@ -1,6 +1,8 @@
 // SPK-PROGRESS-4W-1: the "4 tuần qua" card keeps a screen-reader table next to
-// its charts. The table must not widen the page on a phone, and must stay a
-// table (rows, headers, cells) in the accessibility tree.
+// its charts, hidden by a `.srOnly` wrapper (the component's own markup is
+// checked in tests/react/speaking-progress-4w-card.test.tsx). It must not make
+// the page wider or taller, and must stay a table (rows, headers, cells) in
+// the accessibility tree.
 const { test, expect } = require('@playwright/test');
 
 const WEEKS = ['3 tuần trước', '2 tuần trước', 'Tuần trước', '7 ngày qua'];
@@ -18,25 +20,29 @@ async function mountCard(page) {
       <main style="padding: 32px; font-size: 17px">
         <section class="card">
           <h2 class="title">4 tuần qua</h2>
-          <table class="srOnly">
+          <div class="srOnly"><table>
             <caption>Tiến bộ Speaking 4 tuần qua</caption>
             <thead><tr><th scope="col">Tuần</th><th scope="col">Phát âm</th><th scope="col">Độ trôi chảy</th><th scope="col">Tốc độ nói</th></tr></thead>
             <tbody>${rows}</tbody>
-          </table>
+          </table></div>
         </section>
       </main>`;
   }, WEEKS);
 }
 
-for (const width of [320, 360, 390]) {
-  test(`the hidden weekly table does not widen a ${width}px page`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
+for (const width of [320, 360, 390, 1280]) {
+  test(`the hidden weekly table adds no width or height to a ${width}px page`, async ({ page }) => {
+    // Short viewport: the card ends the page, so extra height would show.
+    await page.setViewportSize({ width, height: 100 });
     await mountCard(page);
-    const overflow = await page.evaluate(() => {
+    const size = await page.evaluate(() => {
       const root = document.documentElement;
-      return root.scrollWidth - root.clientWidth;
+      const overflow = root.scrollWidth - root.clientWidth;
+      const withTable = root.scrollHeight;
+      document.querySelector('.srOnly').remove();
+      return { overflow, extraHeight: withTable - root.scrollHeight };
     });
-    expect(overflow).toBe(0);
+    expect(size).toEqual({ overflow: 0, extraHeight: 0 });
   });
 }
 
