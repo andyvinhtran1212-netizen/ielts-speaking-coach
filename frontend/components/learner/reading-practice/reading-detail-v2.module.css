@@ -107,6 +107,8 @@
 
 @media (max-width: 959px) {
   .panes { position: sticky; top: 0; z-index: var(--av2-z-sticky); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--av2-space-7); background: var(--av2-paper); }
+  /* Tab must not leave the focused word or button under the sticky pane switch. */
+  html:has(.panes) { scroll-padding-top: calc(var(--av2-control-md) + var(--av2-space-3)); }
   .pane { min-height: var(--av2-control-md); margin: 0; border: var(--av2-rule-w) solid var(--av2-ink); background: var(--av2-surface); color: var(--av2-ink); font: var(--av2-fw-regular) var(--av2-fs-16) / 1.2 var(--av2-font-sans); cursor: pointer; }
   .pane + .pane { border-left: 0; }
   .pane[aria-pressed='true'] { background: var(--av2-ink); color: var(--av2-paper); font-weight: var(--av2-fw-strong); }
