@@ -8,6 +8,7 @@ vi.mock('@/lib/admin-error-logs-api', () => errorLogsApi);
 
 import { AdminTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo';
 import { QUEUE_ROWS } from '@/lib/admin-todo-model.mjs';
+import { resetAttentionCache } from '@/lib/admin-attention-cache.mjs';
 
 const attention = () => ({
   queues: Object.fromEntries(QUEUE_ROWS.map((r) => [r.key, {
@@ -22,6 +23,7 @@ const api = { get: vi.fn(), getWith: vi.fn() };
 const INCIDENTS = '/admin/incidents?source=errors&origin=backend&level=error';
 
 beforeEach(() => {
+  resetAttentionCache();
   api.getWith.mockReset();
   api.getWith.mockImplementation(async (path: string) => (path === '/admin/attention' ? attention() : null));
   errorLogsApi.getAdminErrorLogStats.mockReset();
