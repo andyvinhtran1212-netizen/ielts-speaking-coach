@@ -2392,13 +2392,8 @@ async def complete_session(
                 1 for q in q_rows
                 if q.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[complete_session] đếm questions hỏng session=%s: %s",
-                           session_id, exc)
-            asked = 0
-        try:
             r_rows = (
-                supabase_admin.table("responses").select("id, question_id")
+                supabase_admin.table("responses").select("id, question_id", count="exact")
                 .eq("session_id", session_id).execute()
             ).data or []
             saved = sum(
@@ -2407,8 +2402,9 @@ async def complete_session(
             )
         except Exception as exc:  # noqa: BLE001
             # Đọc hỏng thì giữ nguyên hành vi cũ — chặt hơn là an toàn hơn.
-            logger.warning("[complete_session] đếm responses hỏng session=%s: %s",
+            logger.warning("[complete_session] đếm questions/responses hỏng session=%s: %s",
                            session_id, exc)
+            asked = 0
             saved = 0
         if not saved or (asked and saved < asked):
             raise HTTPException(
