@@ -69,6 +69,7 @@ describe('AdminCourses list', () => {
     expect(row.querySelector('[data-col="open-orders"]')?.textContent).toBe('1');
     expect(row.querySelector('[data-col="active-learners"]')?.textContent).toBe('12');
     expect(within(row).getByText('Đang mở đăng ký')).toBeTruthy();
+    expect(within(row).getByRole('link', { name: 'IELTS 7.0 Online' }).getAttribute('href')).toBe(`/admin/courses/${P2}`);
     expect(within(row).getByRole('link', { name: 'Sửa IELTS 7.0 Online' }).getAttribute('href')).toBe(`/admin/courses/${P2}`);
   });
 

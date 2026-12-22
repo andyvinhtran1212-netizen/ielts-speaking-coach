@@ -81,7 +81,7 @@ export function AdminCourses() {
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.id} data-product-id={row.id}>
-                    <td>{row.title}{row.sub ? <div className="cr-sub">{row.sub}</div> : null}</td>
+                    <td><a href={`/admin/courses/${encodeURIComponent(row.id)}`}>{row.title}</a>{row.sub ? <div className="cr-sub">{row.sub}</div> : null}</td>
                     <td>{row.kind}</td>
                     <td>{row.archived ? 'Đã lưu trữ' : row.status}</td>
                     <td>{row.isPublic ? 'Có' : 'Không'}</td>
