@@ -20,6 +20,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     retryResumeCompletionVisible: false,
     testModeBannerVisible: false,
     fullTestMode: false,
+    sessionId: null,
     returnHref: '/speaking',
     returnLabel: 'Quay lại',
     contextLabel: 'Speaking',
@@ -54,6 +55,8 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     cueReflection: '',
     inlineRecordingVisible: false,
     startButtonVisible: true,
+    isFirstQuestion: false,
+    focusEligible: false,
   }),
   recording: Object.freeze({
     substate: 'idle',

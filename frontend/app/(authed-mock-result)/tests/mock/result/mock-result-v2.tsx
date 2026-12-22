@@ -35,13 +35,13 @@ export function MockSourceV2() {
   );
 }
 
-export function MockNextStepsV2({
-  finalBands = null,
-  assignedSkills = null,
-  comparisonText = null,
-}: MockNextStepsV2Props = {}) {
+/** Practise the weakest skill of this sitting, or the exam list when none stands out. */
+export function mockNextExits(
+  finalBands: MockNextStepsV2Props['finalBands'],
+  assignedSkills: MockNextStepsV2Props['assignedSkills'],
+): ResultExit[] {
   const weakest = weakestSkill(finalBands, assignedSkills);
-  const exits: ResultExit[] = weakest
+  return weakest
     ? [
       {
         key: 'next',
@@ -56,6 +56,14 @@ export function MockNextStepsV2({
       },
     ]
     : [...MOCK_NEXT_EXITS];
+}
+
+export function MockNextStepsV2({
+  finalBands = null,
+  assignedSkills = null,
+  comparisonText = null,
+}: MockNextStepsV2Props = {}) {
+  const exits = mockNextExits(finalBands, assignedSkills);
 
   return (
     <div className={`av2-root ${styles.embed} ${styles.embedNext}`}>

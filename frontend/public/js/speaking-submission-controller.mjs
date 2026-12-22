@@ -146,6 +146,17 @@ function classifySubmissionError(error, sessionId, questionId) {
     );
   }
   if (context.status === 403) {
+    const hasErrorCode = Boolean(detail && typeof detail === 'object' && detail.error_code);
+    const backendMessage = typeof detail === 'string'
+      ? detail.trim()
+      : (detail && typeof detail === 'object' && typeof detail.message === 'string' ? detail.message.trim() : '');
+    if (!hasErrorCode && backendMessage) {
+      return new SpeakingSubmissionError(
+        'access_lost',
+        `${backendMessage} Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.`,
+        context,
+      );
+    }
     return new SpeakingSubmissionError(
       'submission_forbidden',
       'Tài khoản hiện tại không có quyền gửi vào phiên này. Hãy đăng nhập đúng tài khoản.',
@@ -164,6 +175,14 @@ function classifySubmissionError(error, sessionId, questionId) {
   // could be accepted. Network errors, malformed 2xx responses and 5xx errors
   // are ambiguous: the response row may already be canonical.
   const definitelyRejected = new Set([400, 413, 415, 422]);
+  if (context.status === 409 && detail && typeof detail === 'object' && detail.code === 'cohort_archived') {
+    return new SpeakingSubmissionError(
+      'class_archived',
+      (typeof detail.message === 'string' && detail.message.trim())
+        || 'Lớp này đã được lưu trữ. Bạn không thể gửi bài mới vào phiên này.',
+      context,
+    );
+  }
   if (context.status === 409 && ['submission_superseded', 'submission_audio_changed'].includes(detail?.code)) {
     return new SpeakingSubmissionError('submission_rejected', detail.message || 'Bản ghi đã thay đổi. Hãy thử gửi lại.', context);
   }
