@@ -353,7 +353,10 @@ function FeedView({ feed }: { feed: Feed }) {
 // Item 434A (ADMIN-WRITING-RATING-SUMMARY-CARD-1): average admin star rating of
 // Writing grades per grading model. Read independently of /admin/ai-usage and
 // never joined to it by model name (the two logs may spell models differently).
-// The route takes no range yet, so the table is all-time; an empty list can
+// The route reads one PostgREST response without paging, so counts may be cut
+// off: the table says coverage is unconfirmed and is not for comparing models
+// until the backend part (434B) pages the read. `n` counts rated grading runs
+// (one per essay feedback version), not distinct essays. An empty list can
 // still mean an unreadable ratings table until the route answers 503 for that.
 const RATING_LOW_SAMPLE = 10;
 type RatingRow = { model: string; n: number; avg: number | null };
@@ -401,7 +404,10 @@ function WritingRatingSummary() {
   return (
     <section className="rep-figure" aria-labelledby="rep-writing-ratings">
       <h2 id="rep-writing-ratings">Sao trung bình theo model chấm Writing</h2>
-      <p className="rep-feed-caption">Đánh giá 1–5 sao của admin cho bài Writing đã chấm, toàn thời gian. Bảng này không có trong file CSV.</p>
+      <p className="rep-feed-caption">Đánh giá 1–5 sao của admin cho các lượt chấm Writing. Bảng này không có trong file CSV.</p>
+      <p className="rep-warning">
+        Chưa xác nhận đủ dữ liệu: bảng hiện chỉ đọc một trang kết quả, nên số lượt và sao TB có thể thiếu. Chưa dùng bảng này để so model.
+      </p>
       {load.kind === 'loading' ? <p className="rep-muted" role="status">Đang tải đánh giá…</p> : null}
       {load.kind === 'error' ? (
         <div className="rep-error" role="alert">
@@ -418,7 +424,7 @@ function WritingRatingSummary() {
         <div className="rep-table-wrap">
           <table className="rep-table">
             <thead>
-              <tr><th scope="col">Model</th><th scope="col">Số bài chấm sao</th><th scope="col">Sao TB</th></tr>
+              <tr><th scope="col">Model</th><th scope="col">Lượt chấm được đánh giá</th><th scope="col">Sao TB</th></tr>
             </thead>
             <tbody>
               {load.rows.map((row) => (
@@ -427,7 +433,7 @@ function WritingRatingSummary() {
                   <td>{row.n.toLocaleString('vi-VN')}</td>
                   <td>
                     {row.avg == null ? 'không có dữ liệu' : stars(row.avg)}
-                    {row.n < RATING_LOW_SAMPLE ? <span className="rep-low-sample"> · ít mẫu, chưa đủ để so model</span> : null}
+                    {row.n < RATING_LOW_SAMPLE ? <span className="rep-low-sample"> · ít mẫu</span> : null}
                   </td>
                 </tr>
               ))}
@@ -437,7 +443,8 @@ function WritingRatingSummary() {
       ) : null}
       <p className="rep-source">
         Nguồn: /admin/writing/grade-ratings/summary. Model ghi theo lúc chấm; lượt cũ thiếu tên model được ghi là gemini-2.5-pro.
-        Mỗi bài tính theo lần đánh giá cuối. Dưới {RATING_LOW_SAMPLE} bài thì sao TB chưa đủ để so model.
+        Mỗi lượt chấm (một phiên bản nhận xét của một bài) tính một lần; bài chấm lại có thể được tính nhiều lượt.
+        Dưới {RATING_LOW_SAMPLE} lượt thì sao TB dao động nhiều.
       </p>
     </section>
   );

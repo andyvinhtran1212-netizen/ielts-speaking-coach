@@ -59,7 +59,9 @@ describe('Báo cáo › Chi phí AI · sao trung bình theo model chấm Writing
     const section = ratingsSection();
     expect(within(section).getByText('Chưa có đánh giá nào, hoặc chưa đọc được bảng đánh giá.')).toBeTruthy();
     expect(within(section).queryByRole('table')).toBeNull();
-    expect(within(section).getByText(/toàn thời gian/)).toBeTruthy();
+    // The route reads one unpaged response, so the table must not claim full coverage.
+    expect(within(section).queryByText(/toàn thời gian/)).toBeNull();
+    expect(within(section).getByText(/^Chưa xác nhận đủ dữ liệu/)).toBeTruthy();
   });
 
   it('a 503 says the ratings could not be read, offers Thử lại, and retrying reads again', async () => {
@@ -81,7 +83,7 @@ describe('Báo cáo › Chi phí AI · sao trung bình theo model chấm Writing
     expect(row.textContent).toContain('4,3');
   });
 
-  it('marks only models under 10 rated essays as "ít mẫu", lists the larger sample first and keeps n visible', async () => {
+  it('counts rated grading runs, marks only models under 10 as "ít mẫu", and never presents the table as fit for comparing models', async () => {
     ratings = () => [
       { grading_model: 'gemini-2.5-pro', n: 3, avg_rating: 2 },
       { grading_model: 'claude-sonnet-5-5', n: 12, avg_rating: 4.5 },
@@ -96,8 +98,16 @@ describe('Báo cáo › Chi phí AI · sao trung bình theo model chấm Writing
     expect(rows[0].textContent).not.toContain('ít mẫu');
     expect(rows[1].textContent).toContain('3');
     expect(rows[1].textContent).toContain('2,0');
-    expect(rows[1].textContent).toContain('ít mẫu, chưa đủ để so model');
-    expect(within(ratingsSection()).getByText(/lượt cũ thiếu tên model được ghi là gemini-2.5-pro/)).toBeTruthy();
+    expect(rows[1].textContent).toContain('ít mẫu');
+    const section = ratingsSection();
+    expect(within(table).getByRole('columnheader', { name: 'Lượt chấm được đánh giá' })).toBeTruthy();
+    expect(within(section).queryByText(/Số bài/)).toBeNull();
+    // A regraded essay is rated once per feedback version, so the count is runs, not essays.
+    expect(within(section).queryByText(/lần đánh giá cuối/)).toBeNull();
+    expect(within(section).getByText(/bài chấm lại có thể được tính nhiều lượt/)).toBeTruthy();
+    // Even with n >= 10 the coverage warning stays: the read is not paged yet.
+    expect(within(section).getByText(/Chưa dùng bảng này để so model\./)).toBeTruthy();
+    expect(within(section).getByText(/lượt cũ thiếu tên model được ghi là gemini-2.5-pro/)).toBeTruthy();
   });
 
   it('an ai-usage failure leaves the ratings table on screen', async () => {
