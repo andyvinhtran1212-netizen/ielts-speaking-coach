@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LessonPage from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
+import styles from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page.module.css';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } } as { status: string; me: Record<string, unknown> | null } }));
@@ -718,4 +719,22 @@ it.each([
   expect(fallbackLink.getAttribute('href')).toBe('/account');
   expect(screen.queryByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ })).toBeNull();
   expect(document.querySelector('a[href="/courses"]')).toBeNull();
+});
+
+describe('reading column', () => {
+  // Widths are measured in a browser; here only which layout the page asks for.
+  it.each([
+    ['headings', BODY, true],
+    ['no headings', 'Một đoạn.\n\n- Ý một\n- Ý hai\n', false],
+    ['only a level-1 heading', '# Tên bài\n\nMột đoạn.\n', false],
+    ['no text at all', '', false],
+  ])('a lesson with %s keeps room for "Trong bài này" only when the list is drawn', async (_name, body, listed) => {
+    install({ ...LESSON, body_md: body });
+    const view = mount();
+    await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+    const column = view.container.querySelector('article')?.parentElement as HTMLElement;
+    expect(screen.queryByRole('navigation', { name: 'Trong bài này' }) !== null).toBe(listed);
+    expect(column.classList.contains(styles.withToc)).toBe(listed);
+    expect(column.classList.contains(styles.withoutToc)).toBe(!listed);
+  });
 });

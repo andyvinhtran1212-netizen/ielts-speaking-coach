@@ -7,7 +7,9 @@
 .done.done { margin: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 
 .layout { display: grid; gap: var(--av2-space-6); grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 1024px) { .layout { grid-template-columns: 220px minmax(0, 1fr); align-items: start; } }
+@media (min-width: 1024px) { .withToc { grid-template-columns: 220px minmax(0, 1fr); align-items: start; } }
+/* No "Trong bài này": one column, as wide as the text column next to it. */
+.withoutToc { max-width: 792px; }
 
 .toc { border: var(--av2-rule-w) solid var(--av2-ink); padding: var(--av2-space-5); background: var(--av2-surface); }
 .tocTitle.tocTitle { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }

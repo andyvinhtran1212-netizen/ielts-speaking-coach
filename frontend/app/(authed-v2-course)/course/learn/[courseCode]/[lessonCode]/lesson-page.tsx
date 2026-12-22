@@ -313,7 +313,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         />
       ) : null}
 
-      <div className={styles.layout}>
+      <div className={`${styles.layout} ${toc.length > 0 ? styles.withToc : styles.withoutToc}`}>
         {toc.length > 0 ? (
           <nav className={styles.toc} aria-label="Trong bài này">
             <p className={styles.tocTitle}>Trong bài này</p>
