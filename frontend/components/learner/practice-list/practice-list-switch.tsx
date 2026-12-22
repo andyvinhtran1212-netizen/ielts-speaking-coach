@@ -35,6 +35,10 @@ const PAGES = {
     title: 'Đang mở Thống kê Listening',
     View: dynamic(() => import('./listening-analytics-v2').then((m) => m.ListeningAnalyticsV2), { ssr: false }),
   },
+  'vocabulary-practice': {
+    title: 'Đang mở Luyện tập từ vựng',
+    View: dynamic(() => import('../vocabulary/vocab-practice-v2').then((m) => m.VocabPracticeV2), { ssr: false }),
+  },
   'vocabulary-exam': {
     title: 'Đang mở Từ vựng luyện thi',
     View: dynamic(() => import('../vocabulary/vocab-exam-v2').then((m) => m.VocabExamV2), { ssr: false }),
