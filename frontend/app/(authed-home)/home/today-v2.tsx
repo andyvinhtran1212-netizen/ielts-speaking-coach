@@ -590,7 +590,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
   if (phase.kind === 'loading' || (phase.kind === 'ready' && !owned)) {
     body = <PageState kind="loading" title="Đang tải việc hôm nay" />;
   } else if (phase.kind === 'error') {
-    body = phase.sessionNotCurrent ? (
+    const notice = phase.sessionNotCurrent ? (
       <Notice kind="warning" title="Tài khoản đang mở ở một thiết bị khác." live="alert">
         Đăng nhập lại ở thiết bị này để tiếp tục.
       </Notice>
@@ -601,6 +601,13 @@ export function TodayV2({ accountId }: { accountId: string }) {
         live="alert"
         action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>}
       />
+    );
+    // The page keeps its name when nothing loads: one h1, as on a normal day.
+    body = (
+      <>
+        <header className={styles.header}><h1 className={styles.heading}>Hôm nay</h1></header>
+        {notice}
+      </>
     );
   } else {
     const t = today as Today;

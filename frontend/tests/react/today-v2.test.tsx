@@ -654,6 +654,21 @@ it('a failed load shows one notice with a retry that calls the API again', async
   expect(get).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  ['a failed load', Object.assign(new Error('HTTP 500'), { status: 500 }), 'Chưa tải được việc hôm nay'],
+  ['a session open on another device', Object.assign(new Error('HTTP 409'), { status: 409, code: 'session_not_current' }),
+    'Tài khoản đang mở ở một thiết bị khác.'],
+])('%s keeps the page heading "Hôm nay"', async (_name, error, notice) => {
+  get = vi.fn().mockRejectedValue(error);
+  post = vi.fn();
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+  render(<TodayV2 accountId="learner-1" />);
+  // Still loading: the page has no name yet, so nothing is announced too early.
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  expect((await screen.findByRole('alert')).textContent).toContain(notice);
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Hôm nay']);
+});
+
 it('a response outside the contract is an error, not a blank page', async () => {
   mount({ state: 'unknown' });
   expect(await screen.findByText('Chưa tải được việc hôm nay')).toBeTruthy();
