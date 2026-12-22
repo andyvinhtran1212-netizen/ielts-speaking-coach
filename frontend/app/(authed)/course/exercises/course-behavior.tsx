@@ -364,6 +364,11 @@ export function CourseBehavior() {
         // localStorage là bộ nhớ CHUNG của trình duyệt: hai học viên dùng chung
         // một máy mà khoá nháp chỉ theo bank sẽ mở ra bài của nhau.
         userId: user.id,
+        // Đọc lại nháp trên máy chủ giữa chừng: vẽ lại đúng câu vừa đổi, và
+        // không bao giờ ghi vào ô đang có con trỏ.
+        focusedQid: () => (document.activeElement as HTMLElement | null)
+          ?.closest?.<HTMLElement>('.cw-write')?.dataset.qid ?? null,
+        onMerge: (changed: string[]) => { if (!disposed) redrawWritingCards(changed); },
       });
       let writingReady = false;
       // Giữ LỜI HỨA, không chỉ một cờ. Màn kết luận có thể vẽ TRƯỚC khi lượt
@@ -1271,6 +1276,25 @@ export function CourseBehavior() {
         if (bar) bar.innerHTML = writing.renderBar();
       }
 
+      /** Vẽ lại vài thẻ câu, lời báo hai bản và thanh nộp; câu khác giữ nguyên. */
+      function redrawWritingCards(changed: string[]) {
+        if (writing.submitted) return;
+        changed.forEach((qid) => {
+          const card = document.getElementById('cw-' + qid);
+          if (card) card.outerHTML = writing.renderCard(qid);
+        });
+        const notice = $('cw-clash');
+        if (notice) notice.innerHTML = writing.renderConflictNotice();
+        syncWritingNote();
+      }
+
+      /** Giữ một trong hai bản của một câu, rồi đưa con trỏ về ô vừa trở lại. */
+      function onWritingChoose(qid: string, side: string) {
+        if (!writing.choose(qid, side)) return;
+        redrawWritingCards([qid]);
+        document.getElementById('cw-' + qid)?.querySelector<HTMLTextAreaElement>('.cw-write')?.focus();
+      }
+
       /** Bấm Nộp lần đầu: chỉ tay chỗ còn thiếu, hoặc sang bước xác nhận. */
       function onWritingArm() {
         const miss = writing.missing;
@@ -1648,6 +1672,7 @@ export function CourseBehavior() {
         // Hai nút, hai việc: `cw-submit` mở bước xác nhận, `cw-confirm` mới nộp
         // thật. Dùng chung một id cho cả hai là dựng lại đúng cú bấm-một-nhát.
         if (t.id === 'cw-submit') return onWritingArm();
+        if (t.classList?.contains('cw-keep')) return onWritingChoose(t.dataset.qid!, t.dataset.side!);
         if (t.id === 'cw-cancel') { writing.disarm(); return syncWritingNote(); }
         if (t.id === 'cw-confirm') return void onWritingSubmit();
         if (t.id === 'cw-revise-submit') return void onRevisionSubmit();
