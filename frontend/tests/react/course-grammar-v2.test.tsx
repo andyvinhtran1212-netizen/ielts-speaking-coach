@@ -64,7 +64,7 @@ const LESSON = {
 let get: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  learner.state = 'on'; learner.account = 'learner-1'; nav.replace.mockReset(); auth.status = 'signed-in'; auth.user = { id: 'learner-1' }; nav.search = ''; sessionStorage.clear();
+  learner.state = 'on'; learner.account = 'learner-1'; nav.replace.mockReset(); auth.status = 'signed-in'; auth.user = { id: 'learner-1' }; nav.search = ''; sessionStorage.clear(); localStorage.clear();
   get = vi.fn(); post = vi.fn();
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post, getWith: vi.fn(() => new Promise(() => {})) } });
   Object.defineProperty(window, 'getSupabase', { configurable: true, value: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) } }) });
@@ -72,6 +72,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const checkup = () => <GrammarCheckupSwitch><GrammarCheckup /></GrammarCheckupSwitch>;
+const draftOf = (user: string, item = 'item-1', question = 'w1') => JSON.parse(localStorage.getItem(`av-grammar-lesson-draft:${user}:${item}:${question}`) || 'null')?.text ?? null;
 const lesson = () => <GrammarLessonSwitch><AssignedGrammarLesson /></GrammarLessonSwitch>;
 
 it('check-up: one session from start, answers saved one by one, then the report', async () => {
@@ -187,7 +188,7 @@ it('lesson: unsent answers survive a reload, sent ones come from the server', as
 
   render(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Draft text'));
-  expect((screen.getByRole('radio', { name: 'B. an' }) as HTMLInputElement).checked).toBe(true);
+  await waitFor(() => expect((screen.getByRole('radio', { name: 'B. an' }) as HTMLInputElement).checked).toBe(true));
   const graded = { ...LESSON, answered_count: 1, correct_count: 1, questions: [
     { ...LESSON.questions[0], selected_index: 1, is_correct: true, correct_index: 1, explanation: 'Vowel sound.' }, LESSON.questions[1],
   ] };
@@ -196,11 +197,12 @@ it('lesson: unsent answers survive a reload, sent ones come from the server', as
   expect(post).toHaveBeenCalledWith('/api/grammar/lessons/items/item-1/answers', { question_id: 'q1', selected_index: 1 });
   expect(await screen.findByText('Vowel sound.')).toBeTruthy();
   expect(document.activeElement?.id).toBe('feedback-q1');
-  const stored = JSON.parse(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')!);
-  expect(stored).toEqual({ drafts: { w1: 'Draft text' }, choices: {} });
+  const stored = sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1');
+  expect(stored).toBeNull();
+  expect(draftOf('learner-1')).toBe('Draft text');
 });
 
-it('lesson: another account never sees the draft, and signing out removes it', async () => {
+it('lesson: another account never sees the draft, and signing out keeps it for its owner only', async () => {
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValue(LESSON);
   const view = render(lesson());
@@ -208,24 +210,23 @@ it('lesson: another account never sees the draft, and signing out removes it', a
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe(''));
-  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+  expect(draftOf('learner-2')).toBeNull();
   auth.status = 'signed-out'; auth.user = null;
   view.rerender(lesson());
   expect(await screen.findByRole('link', { name: 'Đăng nhập' })).toBeTruthy();
-  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+  expect(draftOf('learner-1')).toBe('Private');
 });
 
 it('lesson: a draft is not kept for the next account while its lesson is still loading', async () => {
   nav.search = 'assignment_item=item-1';
-  const mine = 'av-grammar-lesson-unsent:learner-2:item-1';
-  sessionStorage.setItem(mine, JSON.stringify({ drafts: { w1: 'Second learner' }, choices: {} }));
+  localStorage.setItem('av-grammar-lesson-draft:learner-2:item-1:w1', JSON.stringify({ text: 'Second learner', at: Date.now() }));
   get.mockResolvedValueOnce(LESSON).mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(LESSON);
   const view = render(lesson());
   fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
-  expect(sessionStorage.getItem(mine)).not.toContain('Private');
+  expect(draftOf('learner-2')).toBe('Second learner');
   view.unmount();
   render(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Second learner'));
@@ -239,7 +240,7 @@ it('lesson: a draft never lands in an empty store of the next account', async ()
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
-  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+  expect(draftOf('learner-2')).toBeNull();
 });
 
 it('lesson: finished lesson shows the count and the corrections, a paused one cannot be sent', async () => {
@@ -281,17 +282,17 @@ it.each(['another account', 'another assignment'])('lesson: the draft is still t
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValueOnce(LESSON).mockRejectedValueOnce(new Error('down')).mockResolvedValue(LESSON);
   const first = auth.user;
-  const stored = () => sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1');
+  const stored = () => draftOf('learner-1');
   const view = render(lesson());
   fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
   if (visit === 'another account') auth.user = { id: 'learner-2' }; else nav.search = 'assignment_item=item-2';
   view.rerender(lesson());
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
-  expect(stored()).toContain('Private');
+  expect(stored()).toBe('Private');
   auth.user = first; nav.search = 'assignment_item=item-1';
   view.rerender(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Private'));
   await act(async () => {});
-  expect(stored()).toContain('Private');
+  expect(stored()).toBe('Private');
 });

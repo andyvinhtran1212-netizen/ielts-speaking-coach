@@ -18,7 +18,9 @@ import { grammarLessonLabel, grammarQuestionFormatLabel } from '@/lib/learning-l
 
 import styles from './grammar-lesson-v2.module.css';
 import { useUnsentAnswers } from './use-unsent-answers';
-import { LessonNotes, lessonLinks, useAssignedGrammarLesson, type Lesson } from './workspace';
+import {
+  DRAFT_DIFFERS, DRAFT_RESTORED, LessonNotes, draftNote, lessonLinks, useAssignedGrammarLesson, type Lesson,
+} from './workspace';
 
 type Work = ReturnType<typeof useAssignedGrammarLesson>;
 
@@ -48,7 +50,9 @@ function Question({ work: run, lesson, question, index }: {
   const answered = writing ? question.answer_text != null : question.selected_index != null;
   const locked = run.busy || !lesson.can_submit;
   const choice = answered ? question.selected_index : run.choices[question.id];
-  const ready = writing ? Boolean(run.drafts[question.id]?.trim()) : run.choices[question.id] != null;
+  const draft = writing ? run.drafts[question.id] || '' : '';
+  const note = draft ? draftNote(!run.notKept[question.id], lesson.can_submit) : undefined;
+  const ready = writing ? Boolean(draft.trim()) : run.choices[question.id] != null;
   return (
     <li className={work.question} data-question={question.id}>
       <div className={page.rowText}>
@@ -64,9 +68,12 @@ function Question({ work: run, lesson, question, index }: {
             <div className={`${work.markdown} ${styles.prewrap}`}><p><strong>Yêu cầu bài viết</strong></p><GrammarText value={question.output_requirements} /></div>
           ) : null}
           {answered ? null : (
-            <TextArea label={`Bài viết câu ${index + 1}`} rows={5} maxLength={8000} disabled={locked}
-              value={run.drafts[question.id] || ''}
-              onChange={(value) => run.setDrafts((prev) => ({ ...prev, [question.id]: value }))} />
+            <div>
+              <TextArea label={`Bài viết câu ${index + 1}`} rows={5} maxLength={8000} disabled={run.busy || (!lesson.can_submit && !draft)}
+                hint={note} readOnlyReason={lesson.can_submit ? undefined : note}
+                value={draft} onChange={(value) => run.setDraft(question.id, value)} />
+              <div role="status">{run.restored.includes(question.id) ? <p className={page.meta}>{DRAFT_RESTORED}</p> : null}</div>
+            </div>
           )}
         </>
       ) : (
@@ -88,6 +95,14 @@ function Question({ work: run, lesson, question, index }: {
         <div id={`feedback-${question.id}`} tabIndex={-1} className={`${work.markdown} ${styles.feedback}`}>
           <GrammarLessonFeedback question={question} wikiHref={links.wikiReviewHref} wikiLabel={links.wikiReviewLabel} quizHref={links.quizPracticeHref} />
         </div>
+      ) : null}
+      {answered && draft ? (
+        <>
+          <TextArea label={`Bản trên máy này, câu ${index + 1}`} rows={5} value={draft} readOnlyReason={DRAFT_DIFFERS} />
+          <div className={sheet.actions}>
+            <Button variant="secondary" onClick={() => run.dropDraft(question.id)}>Bỏ bản này</Button>
+          </div>
+        </>
       ) : null}
     </li>
   );
