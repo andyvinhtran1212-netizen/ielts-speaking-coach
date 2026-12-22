@@ -106,7 +106,7 @@ export function VocabPracticeV2({ accountId }: { accountId: string }) {
             kind="warning"
             live="status"
             className={listStyles.notice}
-            action={<Button variant="secondary" size="sm" onClick={retry}>Thử lại</Button>}
+            action={<Button variant="secondary" onClick={retry}>Thử lại</Button>}
           >
             Chưa tải được tiến độ của bạn. Các bộ từ vẫn luyện được.
           </Notice>
