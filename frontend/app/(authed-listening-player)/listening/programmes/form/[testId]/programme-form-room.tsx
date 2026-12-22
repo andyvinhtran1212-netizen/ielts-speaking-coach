@@ -9,13 +9,12 @@
 //   the runner's own <audio>, FR-009 account-bound local copy and the legacy
 //   draft choice, FR-010 offline and 401, FR-011 only the active runner holds
 //   the box, banner and write lock, FR-012 one writing tab per attempt.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { ExamRoomAudioPlayer } from '@/components/exam-room/audio-player';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession } from '@/components/exam-room/types';
 import type { AudioLoop, AudioPlayerState } from '@/components/ui/audio-player';
-import { av2MinWidth } from '@/components/ui/breakpoints';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { pauseOtherListeningAudio } from '@/components/listening-question-audio';
@@ -70,17 +69,27 @@ function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: st
   return { snapshot, loop, setLoop };
 }
 
-/** Phones get the player's phone layout, so the first question is not pushed a screen further down. */
-function useIsPhone() {
-  return useSyncExternalStore(
-    (notify) => {
-      const query = window.matchMedia?.(av2MinWidth('tablet'));
-      query?.addEventListener('change', notify);
-      return () => query?.removeEventListener('change', notify);
-    },
-    () => window.matchMedia?.(av2MinWidth('tablet')).matches === false,
-    () => false,
-  );
+/**
+ * While the player sits on top of the questions, the window keeps its height clear: Tab or a jump to a
+ * question must not land under it. Side by side, the frame's own scroll padding is enough.
+ */
+function usePlayerScrollPadding(playerRef: RefObject<HTMLElement | null>, active: boolean) {
+  useEffect(() => {
+    const player = playerRef.current;
+    const page = player?.parentElement;
+    if (!active || !player || !page || typeof ResizeObserver === 'undefined') return undefined;
+    const root = document.documentElement;
+    const measure = () => {
+      const stacked = player.offsetWidth >= page.clientWidth;
+      if (!stacked || !player.offsetHeight) { root.style.removeProperty('scroll-padding-top'); return; }
+      const top = Number.parseFloat(getComputedStyle(player).top) || 0;
+      root.style.setProperty('scroll-padding-top', `${Math.ceil(top + player.offsetHeight)}px`);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(player);
+    observer.observe(page);
+    return () => { observer.disconnect(); root.style.removeProperty('scroll-padding-top'); };
+  }, [playerRef, active]);
 }
 
 export type ProgrammeOnceState = 'ready' | 'starting' | 'playing' | 'paused' | 'unconfirmed' | 'done';
@@ -131,7 +140,6 @@ export interface ProgrammeFormRoomProps {
 
 function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; active: boolean }) {
   const { snapshot, loop, setLoop } = useMediaState(audio.audioRef, audio.version);
-  const phone = useIsPhone();
   const element = () => audio.audioRef.current;
   if (!audio.available) return null;
   if (audio.policy === 'once') {
@@ -174,8 +182,8 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
     <ExamRoomAudioPlayer
       key={audio.version}
       policy="practice"
-      layout={phone ? 'phone' : 'full'}
-      className={phone ? styles.phonePlayer : undefined}
+      layout="phone"
+      className={styles.player}
       lang="vi"
       ownsSpaceKey={active}
       title={audio.title}
@@ -260,25 +268,30 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
     onWriteRightChange,
   } : undefined, [holdsLock, secureCopy, reloadFromServer, onWriteRightChange]);
 
+  const playerRef = useRef<HTMLElement>(null);
+  usePlayerScrollPadding(playerRef, active);
+
   const room = (
-    <div className={styles.workspace} data-embedded={embedded ? '' : undefined}>
-      <div className={styles.intro}>
-        {/* The 80-day page has its own title above the parts. */}
-        {embedded ? null : <h1 className={styles.title}>{title}</h1>}
-        <p>Nghe, thử trả lời và sửa lại. Đây không phải bài tính band IELTS.</p>
-        <AskPanel ask={ask} onAskChoice={onAskChoice} />
-      </div>
-      <aside className={styles.audio} aria-label="Audio và tiến độ bài nghe">
-        <h2>Nghe và khám phá</h2>
-        {audioExtras}
-        <RoomAudio audio={audio} active={active} />
-        <div className={styles.progress}>
-          <p>{progress.tried}</p>
-          {progress.compared.length ? <p>Đã đối chiếu: câu {progress.compared.join(', ')}</p> : null}
-          {progress.compared.length ? <p>Lượt học có hỗ trợ</p> : null}
+    <div className={styles.workspace}>
+      <div className={styles.columns} data-embedded={embedded ? '' : undefined}>
+        <aside ref={playerRef} className={styles.side} aria-label="Trình phát bài nghe">
+          <RoomAudio audio={audio} active={active} />
+        </aside>
+        <div className={styles.main}>
+          {/* The title already shows in the top bar and the player; the 80-day page has its own h1. */}
+          {embedded ? null : <h1 className={styles.srOnly}>{title}</h1>}
+          <AskPanel ask={ask} onAskChoice={onAskChoice} />
+          <div className={styles.notes}>
+            <p>Nghe, thử trả lời và sửa lại. Đây không phải bài tính band IELTS.</p>
+            {audioExtras}
+            <p>
+              {progress.tried}
+              {progress.compared.length ? ` · Đã đối chiếu: câu ${progress.compared.join(', ')} · Lượt học có hỗ trợ` : null}
+            </p>
+          </div>
+          {body}
         </div>
-      </aside>
-      <div className={styles.body}>{body}</div>
+      </div>
     </div>
   );
 

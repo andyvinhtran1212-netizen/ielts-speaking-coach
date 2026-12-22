@@ -38,40 +38,46 @@
   font-family: var(--av2-font-sans);
 }
 
-/* The shell's single pane scrolls by itself, which would pin the audio panel to a box that never scrolls. */
-.room :has(> fieldset > .workspace) { overflow: visible; }
-/* The 80-day page and the phone frame already pad the page. */
-.room :has(> fieldset > .workspace[data-embedded]) { padding: 0; }
+/* The shell's single pane scrolls by itself, which would pin the player to a box that never scrolls. The frame
+   around it already pads the page. */
+.room :has(> fieldset > .workspace) { overflow: visible; padding: 0; }
 
-.workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--av2-space-8);
-  width: 100%;
-  max-width: 1120px;
-  margin-inline: auto;
-}
-.intro { min-width: 0; }
-.title.title { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-24); line-height: 1.25; }
-.intro p { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-15); }
+/* Measured on the room, not on the window: the 80-day page puts it in a narrower column. */
+.workspace { container-type: inline-size; width: 100%; max-width: 1200px; margin-inline: auto; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-7); }
 
-.audio {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--av2-space-5);
-  align-content: start;
+.side {
+  position: sticky;
+  top: var(--av2-row);
+  z-index: 1;
   min-width: 0;
+  background: var(--av2-paper);
 }
-/* The phone player is one unbroken row of five buttons, wider than a 360px phone or the 80-day page's column. */
-.phonePlayer.phonePlayer { padding-inline: var(--av2-space-5); }
-.phonePlayer.phonePlayer > div { flex-wrap: wrap; gap: var(--av2-space-2); }
+/* The 80-day page has no bar that stays at the top. */
+.columns[data-embedded] .side { top: 0; }
+.side:empty { display: none; }
+.side > p { margin: var(--av2-space-3) 0 0; font-size: var(--av2-fs-14); }
+/* The player's five buttons are one unbroken row, wider than a 360px phone or the 80-day page's column. */
+.player.player { padding-inline: var(--av2-space-5); }
+.player.player > div { flex-wrap: wrap; gap: var(--av2-space-2); }
+.player.player > div > button { flex-shrink: 0; }
 
-.audio h2 { font-size: var(--av2-fs-20); }
-.audio p { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); }
-.audio p[role='alert'] { color: var(--av2-danger); }
-.audio label { display: grid; gap: var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
-/* The runner's own "reload audio" button; the player's buttons keep the player's look. */
-.audio > button:not([class]) {
+/* The last column, also when there is no player beside it. */
+.main { grid-column: -2 / -1; min-width: 0; }
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.notes { display: grid; gap: var(--av2-space-3); margin-bottom: var(--av2-space-6); }
+.notes p { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); }
+.notes p[role='alert'] { color: var(--av2-danger); }
+.notes label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-3) var(--av2-space-5); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+/* The runner's own "reload audio" button. */
+.notes > button {
   justify-self: start;
   min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-7);
@@ -82,32 +88,17 @@
   font: var(--av2-fw-strong) var(--av2-fs-15) / 1 var(--av2-font-sans);
   cursor: pointer;
 }
-.audio > button:not([class]):disabled { color: var(--av2-muted); cursor: not-allowed; }
-
-.progress {
-  display: grid;
-  gap: var(--av2-space-2);
-  padding-top: var(--av2-space-5);
-  border-top: var(--av2-rule-w) solid var(--av2-rule);
-}
-.body { min-width: 0; }
+.notes > button:disabled { color: var(--av2-muted); cursor: not-allowed; }
 /* The chosen way of practising is filled like the player's chosen speed, not marked by a faint tint alone. */
-.body :global(.programme-segmented button[aria-pressed='true']) { background: var(--av2-ink); color: var(--av2-surface); }
+.main :global(.programme-segmented button[aria-pressed='true']) { background: var(--av2-ink); color: var(--av2-surface); }
 
-@media (max-width: 767px) {
-  .room :has(> fieldset > .workspace) { padding: 0; }
-  .workspace { gap: var(--av2-space-7); }
+/* Typing on a phone: the keyboard leaves about half the window, so the player gives its place back. */
+@container (max-width: 919.98px) {
+  .columns:has(.main :is(textarea, input:not([type='radio'], [type='checkbox'], [type='range'])):focus) .side { position: relative; top: auto; }
 }
 
-@media (min-width: 1024px) {
-  .workspace:not([data-embedded]) { grid-template-columns: 320px minmax(0, 1fr); }
-  .workspace:not([data-embedded]) .intro { grid-column: 1 / -1; }
-  /* Under the shell's top bar and above its question strip, whatever the strip's height. */
-  .workspace:not([data-embedded]) .audio {
-    position: sticky;
-    top: calc(var(--av2-row) + var(--av2-space-7));
-    align-self: start;
-    max-height: calc(100dvh - var(--av2-row) - var(--av2-focus-bottom-h, 60px) - 2 * var(--av2-space-7));
-    overflow-y: auto;
-  }
+@container (min-width: 920px) {
+  .columns { grid-template-columns: 360px minmax(0, 1fr); align-items: start; gap: var(--av2-space-8); }
+  .side { top: calc(var(--av2-row) + var(--av2-space-7)); }
+  .columns[data-embedded] .side { top: var(--av2-space-7); }
 }

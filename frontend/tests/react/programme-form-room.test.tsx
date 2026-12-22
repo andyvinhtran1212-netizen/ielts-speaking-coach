@@ -343,13 +343,9 @@ describe('flag on', () => {
     setup({ answers: [{ q_num: 1, user_answer: 'A' }] });
     render(<ProgrammeFormRunner testId="t1" />);
     await ready();
-    const panel = screen.getByRole('complementary', { name: 'Audio và tiến độ bài nghe' });
-    expect(within(panel).getByText('1/2 câu đã thử')).toBeTruthy();
-    expect(within(panel).queryByText(/Đã đối chiếu/)).toBeNull();
-    expect(within(panel).queryByText('Lượt học có hỗ trợ')).toBeNull();
+    expect(screen.getByText('1/2 câu đã thử')).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Đối chiếu câu này' })[0]);
-    expect(await within(panel).findByText('Đã đối chiếu: câu 1')).toBeTruthy();
-    expect(within(panel).getByText('Lượt học có hỗ trợ')).toBeTruthy();
+    expect(await screen.findByText('1/2 câu đã thử · Đã đối chiếu: câu 1 · Lượt học có hỗ trợ')).toBeTruthy();
   });
 
   it('shows the length of a recording whose metadata arrived before the room listened', async () => {
@@ -358,16 +354,29 @@ describe('flag on', () => {
     setup();
     render(<ProgrammeFormRunner testId="t1" />);
     await ready();
-    expect(within(screen.getByRole('complementary', { name: 'Audio và tiến độ bài nghe' })).getByText('0:00 / 2:05')).toBeTruthy();
+    expect(screen.getByRole('slider', { name: 'Vị trí trong bài nghe' }).getAttribute('aria-valuetext')).toContain('2:05');
   });
 
-  it('a phone gets the one-row player with the speed on one button', async () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: !query.includes('min-width: 768px'), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  it('keeps the height of a player lying above the questions clear when the window scrolls to one', async () => {
+    let measure = () => {};
+    vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { measure = callback; } observe() {} unobserve() {} disconnect() {} });
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(358);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(170);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(358);
     setup();
-    render(<ProgrammeFormRunner testId="t1" />);
+    const { unmount } = render(<ProgrammeFormRunner testId="t1" />);
     await ready();
-    expect(screen.getByRole('button', { name: /Tốc độ 1×\. Bấm/ })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Tốc độ phát' })).toBeNull();
+    const padding = () => document.documentElement.style.getPropertyValue('scroll-padding-top');
+    act(() => measure());
+    expect(padding()).toBe('170px');
+    // Side by side the player covers nothing.
+    width.mockReturnValue(300);
+    act(() => measure());
+    expect(padding()).toBe('');
+    width.mockReturnValue(358);
+    act(() => measure());
+    unmount();
+    expect(padding()).toBe('');
   });
 
   it('a once track has no pause control and reports its start (FR-008)', async () => {
