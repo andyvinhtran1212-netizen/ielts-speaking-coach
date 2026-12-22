@@ -164,7 +164,8 @@ describe('ListeningTestRoom', () => {
     const onRetry = vi.fn();
     const msg403 = 'Bạn không còn quyền nộp bài này, ví dụ lớp đã lưu trữ (mã 403). Hãy hỏi giáo viên.';
     render(<ListeningTestRoom {...props({ submit: { outcome: 'unconfirmed_manual', message: msg403, onSubmit: vi.fn(), onRetry } })} />);
-    const status = screen.getByText(msg403).closest('[role="status"]') as HTMLElement;
+    const status = document.querySelector('[data-outcome]') as HTMLElement;
+    expect(within(status).getByText(msg403)).toBeTruthy();
     fireEvent.click(within(status).getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
 
@@ -172,7 +173,8 @@ describe('ListeningTestRoom', () => {
     const onRetry404 = vi.fn();
     const msg404 = 'Không tìm thấy lượt làm này trên máy chủ (mã 404). Hãy mở lại bài từ danh sách.';
     render(<ListeningTestRoom {...props({ submit: { outcome: 'unconfirmed_manual', message: msg404, onSubmit: vi.fn(), onRetry: onRetry404 } })} />);
-    const status404 = screen.getByText(msg404).closest('[role="status"]') as HTMLElement;
+    const status404 = document.querySelector('[data-outcome]') as HTMLElement;
+    expect(within(status404).getByText(msg404)).toBeTruthy();
     fireEvent.click(within(status404).getByRole('button', { name: 'Try again' }));
     expect(onRetry404).toHaveBeenCalledTimes(1);
   });

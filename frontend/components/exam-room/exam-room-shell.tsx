@@ -31,7 +31,7 @@ import { SessionExpiredDialog } from './session-expired-dialog';
 import { SplitPane } from './split-pane';
 import { examRoomStrings } from './strings';
 import { SubmitDialog } from './submit-dialog';
-import { OutcomePanel, TimeUpChoice } from './time-up-panel';
+import { OutcomePanel, outcomeSentence, TimeUpChoice } from './time-up-panel';
 import { trackExamRoomEvent } from './track';
 import type { ExamRoomSaveStatus, ExamRoomShellProps } from './types';
 
@@ -374,6 +374,13 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   // ---- layout ----------------------------------------------------------
   const outcomeShown = outcome !== 'idle' || timeUp;
   const choosingAtTimeUp = Boolean(timeUp && timeUpChoice && outcome === 'idle');
+  // Time up and each step of a submit are said once, in the live region that was
+  // there before them. Behind an open dialog nothing is read, so that waits for it to close.
+  const outcomeText = outcomeSentence({ outcome, outcomeMessage: submit?.outcomeMessage, savedUpTo: submit?.savedUpTo, closedAt: submit?.closedAt, strings, timeUp });
+  const spoken = choosingAtTimeUp
+    ? [strings.timeUpChoiceTitle, timeUpChoice?.costNote].filter(Boolean).join('. ')
+    : outcomeText ?? (timeUp ? strings.timeUp : '');
+  useEffect(() => { if (spoken && !submitOpen) setAnnounce(spoken); }, [spoken, submitOpen, attemptKey]);
   // The page is held to one screen, each column scrolling on its own, only while the
   // columns are the whole room. With a result or a choice above them the page scrolls.
   // A pinned player keeps the hold: its room locks <body>, so there the room itself scrolls.

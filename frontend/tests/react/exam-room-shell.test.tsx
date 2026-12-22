@@ -50,6 +50,9 @@ function base(overrides: Partial<ExamRoomShellProps> = {}): ExamRoomShellProps {
   };
 }
 
+/** The box on screen; the live region says the same sentence. */
+const panel = () => within(document.querySelector('[data-outcome]') as HTMLElement);
+
 function stubAssign() {
   const assign = vi.fn();
   vi.stubGlobal('location', { ...window.location, assign });
@@ -177,6 +180,62 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.getAllByText('5 minutes left')).toHaveLength(2);
   });
 
+  describe('time up and submitting are said by the live region', () => {
+    const timer = (remainingSeconds: number) => ({ kind: 'countdown' as const, remainingSeconds, onExpire: vi.fn() });
+    const submit = (outcome: 'idle' | 'submitting' | 'confirmed' | 'unconfirmed_manual') => ({ label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome });
+
+    it('one sentence each, written once, into a region that was already there', async () => {
+      const { rerender } = render(<ExamRoomShell {...base({ timer: timer(301) })} />);
+      const live = document.querySelector('span[aria-live="assertive"]') as HTMLElement;
+      expect(live.textContent).toBe('');
+      const said: string[] = [];
+      const watch = new MutationObserver(() => said.push(live.textContent ?? ''));
+      watch.observe(live, { childList: true, characterData: true, subtree: true });
+      const show = async (over: Partial<ExamRoomShellProps>) => { rerender(<ExamRoomShell {...base({ ...over })} />); await act(async () => {}); };
+      await show({ timer: timer(300) });
+      await show({ timer: timer(0) });
+      await show({ timer: timer(-1) });
+      await show({ timer: timer(-1), submit: submit('submitting') });
+      await show({ timer: timer(-2), submit: submit('submitting') });
+      await show({ timer: timer(-2), submit: submit('confirmed') });
+      expect(said).toEqual(['5 minutes left', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
+      expect(document.querySelector('span[aria-live="assertive"]')).toBe(live);
+      watch.disconnect();
+      // The box on screen says the same words, so it must not be a live region too.
+      expect((document.querySelector('[data-outcome]') as HTMLElement).closest('[role="status"], [aria-live]')).toBeNull();
+    });
+
+    it('embedded, the room stays silent: the mock room around it owns the clock and says it', () => {
+      render(<ExamRoomShell {...base({ embedded: true, timer: timer(0) })} />);
+      expect(document.querySelector('span[aria-live]')).toBeNull();
+      cleanup();
+      render(<ExamRoomShell {...base({ surface: 'mock', timer: timer(0), layout: { kind: 'single', body: <iframe title="paper" /> } })} />);
+      expect(document.querySelector('span[aria-live="assertive"]')?.textContent).toBe('Time is up');
+    });
+  });
+
+  it('the choice at time up is said once, and the focus stays on "Send for marking"', () => {
+    const choice = { onSend: vi.fn(() => Promise.resolve()), onDiscard: vi.fn(() => Promise.resolve()), costNote: 'Uses 1 credit.' };
+    render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, timeUpChoice: choice })} />);
+    expect(document.querySelector('span[aria-live="assertive"]')?.textContent).toBe('Time is up. Uses 1 credit.');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Send for marking' }));
+  });
+
+  it('waits for the submit dialog to close: nothing behind it is read', async () => {
+    let done = () => {};
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => { done = resolve; }));
+    const { rerender } = render(<ExamRoomShell {...base({ submit: { label: 'Submit test', onSubmit } })} />);
+    const live = document.querySelector('span[aria-live="assertive"]') as HTMLElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Submit test' }));
+    const buttons = within(await screen.findByRole('alertdialog')).getAllByRole('button');
+    fireEvent.click(buttons.find((button) => /submit/i.test(button.textContent ?? ''))!);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    rerender(<ExamRoomShell {...base({ submit: { label: 'Submit test', onSubmit, outcome: 'confirmed' } })} />);
+    expect(live.textContent).toBe('');
+    await act(async () => { done(); });
+    expect(live.textContent).toBe('Your answers have been saved and submitted.');
+  });
+
   it('calls onExpire once at zero and locks the inputs', () => {
     const onExpire = vi.fn();
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 1, onExpire } })} />);
@@ -287,24 +346,24 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
 
   it('says "saved and submitted" only when the surface reports confirmed', () => {
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' } })} />);
-    expect(screen.getByText('Submitting your answers…')).toBeTruthy();
+    expect(panel().getByText('Submitting your answers…')).toBeTruthy();
     expect(screen.queryByText(/saved and submitted/)).toBeNull();
     const onRetry = vi.fn();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'unconfirmed_manual', savedUpTo: '10:58', onRetry } })} />);
-    expect(screen.getByText('We could not confirm your submission. Your answers were saved on our server up to 10:58.')).toBeTruthy();
+    expect(panel().getByText('We could not confirm your submission. Your answers were saved on our server up to 10:58.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalled();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'confirmed' } })} />);
-    expect(screen.getByText('Your answers have been saved and submitted.')).toBeTruthy();
+    expect(panel().getByText('Your answers have been saved and submitted.')).toBeTruthy();
   });
 
   it('unconfirmed says "Time is up" only after time ran out; an untimed room says it plainly (0070 FR-010)', () => {
     const submit = { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'unconfirmed' as const };
     const { rerender } = render(<ExamRoomShell {...base({ timer: null, submit })} />);
-    expect(screen.getByText('We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
+    expect(panel().getByText('We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
     expect(screen.queryByText(/Time is up/)).toBeNull();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit })} />);
-    expect(screen.getByText('Time is up. We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
+    expect(panel().getByText('Time is up. We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
   });
 
   it('expired_unsubmitted: no retry, never "submitted", back to exit, and the device copy goes (amendment 1 (a))', () => {
@@ -317,7 +376,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     const { rerender } = render(<ExamRoomShell {...props} submit={{ label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' }} />);
     expect(window.localStorage.getItem(localCopyKey(scope))).not.toBeNull();
     rerender(<ExamRoomShell {...props} submit={{ label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'expired_unsubmitted', savedUpTo: '10:58' }} />);
-    expect(screen.getByText('Time ran out before your answers reached our server. This attempt was not submitted and has no score. Your answers were saved on our server up to 10:58.')).toBeTruthy();
+    expect(panel().getByText('Time ran out before your answers reached our server. This attempt was not submitted and has no score. Your answers were saved on our server up to 10:58.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back' }).getAttribute('href')).toBe('/tests');
     expect(screen.getByRole('textbox', { name: 'Answer 1' }).matches(':disabled')).toBe(true);
