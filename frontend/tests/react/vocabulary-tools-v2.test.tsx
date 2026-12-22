@@ -463,3 +463,26 @@ it('lesson: a closed assignment says so, and a failed load can be tried again wi
   expect(await screen.findByText('Bài này chỉ còn xem lại.')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('lesson: a failed rewrite save moves the focus to the error above the form and keeps what was typed', async () => {
+  replies['/api/advanced-vocab/lessons/bank-1'] = lesson(STEPS.slice(0, 4));
+  writeReply = () => { throw new Error('down'); };
+  open(LESSON_URL);
+  const field = await screen.findByRole('textbox') as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: 'Parental strictness matters.' } });
+  const send = screen.getAllByRole('button').find((item) => /mẫu|Lưu|Nộp/.test(item.textContent ?? '')) as HTMLButtonElement;
+  send.focus();
+  fireEvent.click(send);
+  const alert = (await screen.findByText('Thao tác vừa rồi chưa lưu được.')).closest('[role="alert"]') as HTMLElement;
+  await waitFor(() => expect(document.activeElement?.contains(alert)).toBe(true));
+  expect(document.activeElement).not.toBe(document.body);
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Parental strictness matters.');
+  expect(writes).toHaveLength(1);
+});
+
+it('lesson: a lesson that cannot be opened puts the focus on the reason', async () => {
+  replies['/api/advanced-vocab/lessons/bank-1'] = new Error('down');
+  open(LESSON_URL);
+  const alert = await screen.findByRole('alert');
+  await waitFor(() => expect(document.activeElement).toBe(alert.parentElement));
+});

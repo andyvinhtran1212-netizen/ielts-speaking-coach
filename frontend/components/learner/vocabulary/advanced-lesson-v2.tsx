@@ -123,7 +123,7 @@ function StageBody({ lesson }: { lesson: Lesson }) {
 
 export function AdvancedLessonV2() {
   const lesson = useAdvancedVocabularyLesson();
-  const { status, phase, data, stage, error, load, completed } = lesson;
+  const { status, phase, data, stage, error, errorHeadingRef, inlineErrorRef, load, completed } = lesson;
   const ready = status === 'signed-in' && phase === 'ready' && data ? data : null;
   const top = useFocusOnChange(ready ? stage : null);
   const done = STEPS.filter((item) => completed.has(item.id)).length;
@@ -140,14 +140,16 @@ export function AdvancedLessonV2() {
       {!ready && phase !== 'error' ? <ListLoading title="Đang mở bài học" /> : null}
       {status === 'signed-in' && phase === 'error' ? (
         <div className={styles.sections}>
-          <Notice
-            kind="error"
-            live="alert"
-            title="Chưa mở được bài học."
-            action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}
-          >
-            {error}
-          </Notice>
+          <div ref={errorHeadingRef} tabIndex={-1} className={styles.swap}>
+            <Notice
+              kind="error"
+              live="alert"
+              title="Chưa mở được bài học."
+              action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}
+            >
+              {error}
+            </Notice>
+          </div>
           <p className={styles.actions}><Button variant="secondary" href={CLASS.href}>Về lớp của tôi</Button></p>
         </div>
       ) : null}
@@ -158,14 +160,16 @@ export function AdvancedLessonV2() {
             <Notice title="Bài này chỉ còn xem lại.">Bài đã đóng, bạn không làm thêm được. Phần đã lưu vẫn còn nguyên.</Notice>
           ) : null}
           {error ? (
-            <Notice
-              kind="error"
-              live="alert"
-              title="Thao tác vừa rồi chưa lưu được."
-              action={<Button variant="secondary" size="sm" onClick={() => void load()}>Tải lại phần đã lưu</Button>}
-            >
-              {error}
-            </Notice>
+            <div ref={inlineErrorRef} tabIndex={-1} className={styles.swap}>
+              <Notice
+                kind="error"
+                live="alert"
+                title="Thao tác vừa rồi chưa lưu được."
+                action={<Button variant="secondary" size="sm" onClick={() => void load()}>Tải lại phần đã lưu</Button>}
+              >
+                {error}
+              </Notice>
+            </div>
           ) : null}
           <div ref={top} tabIndex={-1} className={styles.swap}>
             <VocabSection title={nameOf(stage)} count={step < 0 ? undefined : `Bước ${step + 1} trên ${STEPS.length}`}>

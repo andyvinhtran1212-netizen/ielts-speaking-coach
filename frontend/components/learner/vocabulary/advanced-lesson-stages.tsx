@@ -22,6 +22,9 @@ import { Blocks, BlockSections, Fold, isBlank, LessonQuestion, plainPrompt, Resu
 import { useFocusOnChange } from './vocab-section';
 import styles from './vocabulary-v2.module.css';
 
+/** A failed save: the lesson has already put the error above the step and moved the focus there. */
+const shownAbove = (save: Promise<unknown>) => { save.catch(() => {}); };
+
 type Answers = Record<string, any>;
 type Practice = 'practice_1' | 'practice_2';
 
@@ -75,7 +78,7 @@ export function WordsStage({ data, readOnly, onDone }: { data: Json; readOnly: b
         <Button variant="secondary" onClick={() => setFlipped((value) => !value)}>{flipped ? 'Lật lại mặt trước' : 'Lật thẻ để xem nghĩa'}</Button>
         <Button variant="secondary" disabled={index === 0} onClick={() => move(-1)}>Thẻ trước</Button>
         {last ? (
-          <Button disabled={readOnly || seen.size < words.length || busy} onClick={() => void finish()}>
+          <Button disabled={readOnly || seen.size < words.length || busy} onClick={() => shownAbove(finish())}>
             {readOnly ? 'Bài chỉ xem lại' : busy ? 'Đang lưu…' : 'Xong bước học từ'}
           </Button>
         ) : <Button onClick={() => move(1)}>Thẻ tiếp theo</Button>}
@@ -94,7 +97,7 @@ export function PracticeStart({ readOnly, onStart }: { readOnly: boolean; onStar
     <div className={styles.stage}>
       <p className={styles.text}>Khi bạn bắt đầu, hệ thống giữ một bộ câu cố định cho bài này. Tải lại trang hay đổi máy vẫn làm tiếp đúng bộ câu đó.</p>
       <p className={styles.actions}>
-        <Button disabled={busy || readOnly} onClick={() => void start()}>
+        <Button disabled={busy || readOnly} onClick={() => shownAbove(start())}>
           {readOnly ? 'Bài chỉ xem lại' : busy ? 'Đang chuẩn bị…' : 'Bắt đầu luyện tập'}
         </Button>
       </p>
@@ -143,7 +146,7 @@ export function PracticeQuestions({ stage, data, onAnswer, onDone }: {
       <p className={styles.actions}>
         {feedback
           ? <Button onClick={next}>{index === questions.length - 1 ? 'Sang bước tiếp theo' : 'Câu tiếp theo'}</Button>
-          : <Button disabled={busy || answerMissing} onClick={() => void submit()}>{busy ? 'Đang kiểm tra…' : 'Kiểm tra'}</Button>}
+          : <Button disabled={busy || answerMissing} onClick={() => shownAbove(submit())}>{busy ? 'Đang kiểm tra…' : 'Kiểm tra'}</Button>}
       </p>
     </div>
   );
@@ -250,7 +253,7 @@ export function ReadingStage({ content, completed, saved, onSubmit, onContinue }
             {completed || result
               ? <Button onClick={onContinue}>Sang bước viết lại câu</Button>
               : (
-                <Button disabled={busy || filled < questions.length} onClick={() => void submit()}>
+                <Button disabled={busy || filled < questions.length} onClick={() => shownAbove(submit())}>
                   {busy ? 'Đang chấm…' : `Nộp bước Reading (${filled}/${questions.length})`}
                 </Button>
               )}
@@ -324,7 +327,7 @@ export function RewriteStage({ activity, completed, onReveal, onRefresh, onConti
       </ol>
       {!submission && !solutions ? (
         <p className={styles.actions}>
-          <Button disabled={busy || attempted.length < prompts.length} onClick={() => void reveal()}>
+          <Button disabled={busy || attempted.length < prompts.length} onClick={() => shownAbove(reveal())}>
             {busy ? 'Đang nộp…' : `Nộp một lần (${attempted.length}/${prompts.length})`}
           </Button>
         </p>
@@ -416,12 +419,12 @@ export function ListeningStage({ content, completed, saved, onSubmit, onRetry, o
       )}
       <p className={styles.actions}>
         {!completed && !result ? (
-          <Button disabled={busy || filled < questions.length} onClick={() => void submit()}>
+          <Button disabled={busy || filled < questions.length} onClick={() => shownAbove(submit())}>
             {busy ? 'Đang chấm…' : `Nộp bước Listening (${filled}/${questions.length})`}
           </Button>
         ) : null}
         {retrying ? (
-          <Button disabled={busy || wrongIds.some((id: string) => isBlank(retryAnswers[id]))} onClick={() => void retry()}>
+          <Button disabled={busy || wrongIds.some((id: string) => isBlank(retryAnswers[id]))} onClick={() => shownAbove(retry())}>
             {busy ? 'Đang lưu…' : 'Nộp câu đã sửa và xem đáp án'}
           </Button>
         ) : null}
