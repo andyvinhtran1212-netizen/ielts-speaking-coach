@@ -164,7 +164,7 @@ check('callback PKCE được xóa trước khi exchange đang chờ hoàn tất
   delayedUrlBeforeSettle.pathname === '/login' && !delayedUrlBeforeSettle.search
     && JSON.stringify(await delayedCallback.page.evaluate(() => window.__exchangeCodes)) === '["delayed"]');
 await delayedCallback.page.evaluate(() => window.__settleSessions('resolve'));
-await delayedCallback.page.getByRole('alert').first().waitFor();
+await delayedCallback.page.getByRole('main').getByRole('alert').first().waitFor();
 check('exchange thất bại không đọc profile', delayedCallback.reads.length === 0);
 await delayedCallback.context.close();
 
@@ -175,7 +175,7 @@ await rejectedCallback.page.waitForFunction(() => location.pathname === '/login'
   && window.__sessionWaiters.length > 0);
 const rejectedUrlBeforeSettle = new URL(rejectedCallback.page.url());
 await rejectedCallback.page.evaluate(() => window.__settleSessions('reject'));
-await rejectedCallback.page.getByRole('alert').first().waitFor();
+await rejectedCallback.page.getByRole('main').getByRole('alert').first().waitFor();
 const rejectedUrlAfterSettle = new URL(rejectedCallback.page.url());
 check('callback PKCE vẫn sạch khi exchange reject',
   rejectedUrlBeforeSettle.pathname === '/login'
@@ -188,7 +188,7 @@ await rejectedCallback.context.close();
 // PKCE-only: scrub it and refuse it, even with a stored session present.
 const implicitFragment = await fixture({ session: true, profile: { id: 'user-1', is_active: true, onboarding_completed: true } });
 await implicitFragment.page.goto(`${BASE}/login#access_token=forged&refresh_token=r&expires_in=3600&token_type=bearer`, { waitUntil: 'domcontentloaded' });
-const implicitAlert = implicitFragment.page.getByRole('alert').first();
+const implicitAlert = implicitFragment.page.getByRole('main').getByRole('alert').first();
 await implicitAlert.waitFor();
 const implicitMessage = await implicitAlert.textContent();
 const implicitUrl = new URL(implicitFragment.page.url());
@@ -204,7 +204,7 @@ for (const [label, suffix] of [['fragment', '#error=access_denied&error_descript
   ['query PKCE', '?error=access_denied&error_code=bad_oauth_state&error_description=cancelled']]) {
   const denied = await fixture({ session: false, profile: {} });
   await denied.page.goto(`${BASE}/login${suffix}`, { waitUntil: 'domcontentloaded' });
-  await denied.page.getByRole('alert').first().waitFor();
+  await denied.page.getByRole('main').getByRole('alert').first().waitFor();
   const deniedUrl = new URL(denied.page.url());
   check(`callback OAuth bị từ chối (${label}) xóa toàn bộ error material khỏi URL`,
     deniedUrl.pathname === '/login' && !deniedUrl.search && !deniedUrl.hash && denied.reads.length === 0
@@ -225,7 +225,7 @@ try {
   const state = await inactive.page.evaluate(() => ({
     url: location.href,
     busy: document.querySelector('[role="status"][aria-live="polite"]')?.textContent?.trim() || '',
-    error: document.querySelector('[role="alert"]')?.textContent?.trim() || '',
+    error: document.querySelector('main [role="alert"]')?.textContent?.trim() || '',
   }));
   throw new Error(`Activation dialog did not open: ${JSON.stringify(state)}; js=${inactive.errors.join('|')}`, { cause: error });
 }
