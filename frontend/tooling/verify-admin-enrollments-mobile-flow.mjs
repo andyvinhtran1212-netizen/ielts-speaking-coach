@@ -7,6 +7,8 @@
 // the action bar is fixed to the bottom (>= 44 px buttons) and never covers the end of the detail or any dialog,
 // the received-total box keeps its number through the 2-step code prompt, below/above tuition needs a note,
 // every action re-reads the server. At 1280 the list is still the table.
+// ORDER-DETAIL-NOT-IN-VIEW-1 (D-734): picking a card brings the detail into view and "Quay lại danh sách" returns to
+// that card; a deep link does it once, after the counts, unless the admin acted first; the bar names its order.
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
 
@@ -43,12 +45,17 @@ const order = (n, over = {}) => ({
   ...over,
 });
 
+const WINDOW_SUMMARY = {
+  days: 7, start_day: '2026-12-15', end_day: '2026-12-21', by_course: [{ product_title: 'IELTS 6.5 Online', count: 3 }], by_course_error: false,
+  funnel: { created: 5, reported: 3, late_reported: 1, confirmed: 2, confirmed_after_expire: 1, expired: 1, cancelled: 1, tuition_vnd_sum: 5000000, received_vnd_sum: 2000000, received_missing: 1, confirmed_from_prior: 2, confirmed_from_prior_error: false },
+};
+
 const browser = await launch();
 
-async function scenario(name, { width = 390, height = 844, theme = 'light', token = 'aal2-token', stepUp = false }, run) {
+async function scenario(name, { width = 390, height = 844, theme = 'light', token = 'aal2-token', stepUp = false, reducedMotion = 'reduce', countsDelay = 0, countsFail = false }, run) {
   console.log(`\n${name} (${width}x${height} ${theme})`);
   const state = { orders: [order(1), order(2), order(3)], requests: [], writes: [], stepUpPending: stepUp, pageErrors: [] };
-  const context = await browser.newContext({ viewport: { width, height } });
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
   const session = JSON.stringify({ access_token: token, refresh_token: 'x', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: adminId, email } });
   await context.addInitScript(([key, value, chosen]) => {
     try { if (!localStorage.getItem(key)) localStorage.setItem(key, value); localStorage.setItem('av-theme', chosen); } catch (_) { /* storage blocked */ }
@@ -71,8 +78,10 @@ async function scenario(name, { width = 390, height = 844, theme = 'light', toke
     if (path === '/auth/me') return json({ id: adminId, email, role: 'admin', is_active: true });
     if (path === '/auth/check-active') return json({ is_active: true, suspended: false });
     if (path === '/admin/enrollment-orders/counts') {
+      if (countsDelay) await new Promise((resolve) => { setTimeout(resolve, countsDelay); });
+      if (countsFail) return json({ detail: 'fixture' }, 500);
       const n = (s) => state.orders.filter((o) => o.status === s).length;
-      return json({ transfer_reported: n('transfer_reported'), needs_info: n('needs_info'), expired_late_reported: 0, awaiting_transfer: n('awaiting_transfer') });
+      return json({ transfer_reported: n('transfer_reported'), needs_info: n('needs_info'), expired_late_reported: 0, awaiting_transfer: n('awaiting_transfer'), window_summary: WINDOW_SUMMARY });
     }
     const action = path.match(/^\/admin\/enrollment-orders\/([^/]+)\/(confirm|request-info|cancel)$/);
     if (action && method === 'POST') {
@@ -86,8 +95,8 @@ async function scenario(name, { width = 390, height = 844, theme = 'light', toke
     const one = path.match(/^\/admin\/enrollment-orders\/([^/]+)$/);
     if (one && method === 'GET') { const found = state.orders.find((o) => o.id === one[1]); return found ? json(found) : json({ detail: 'not found' }, 404); }
     if (path === '/admin/enrollment-orders' && method === 'GET') {
-      const status = parsed.searchParams.get('status');
-      return json({ items: state.orders.filter((o) => !status || o.status === status), next_cursor: null });
+      const status = parsed.searchParams.get('status'); const q = parsed.searchParams.get('q');
+      return json({ items: state.orders.filter((o) => (!status || o.status === status) && (!q || o.order_code === q)), next_cursor: null });
     }
     return json({});
   });
@@ -244,6 +253,69 @@ await scenario('1280 vẫn là bảng, thanh hành động không dính đáy', 
   }));
   check(`${label}: bảng như cũ, thanh hành động nằm trong dòng`, wide.table === 'table' && wide.row === 'table-row' && wide.head && wide.bar === 'static' && wide.scroll, JSON.stringify(wide));
 });
+
+// ORDER-DETAIL-NOT-IN-VIEW-1 (D-734)
+const detailView = (page) => page.evaluate(() => {
+  const heading = [...document.querySelectorAll('h2')].find((h) => h.textContent.trim() === 'Chi tiết đơn'); const r = heading.getBoundingClientRect();
+  const bar = document.querySelector('.eo-actions--bar'); const fixed = Boolean(bar) && getComputedStyle(bar).position === 'fixed';
+  const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2);
+  return { top: Math.round(r.top), seen: r.top >= 0 && r.bottom <= (fixed ? bar.getBoundingClientRect().top : window.innerHeight) && heading.contains(hit),
+    focused: document.activeElement === heading, y: Math.round(window.scrollY), line: fixed ? bar.querySelector('.eo-actions__order').textContent : null,
+    lineShown: fixed && bar.querySelector('.eo-actions__order').getBoundingClientRect().height > 0, stacked: getComputedStyle(document.querySelector('.eo-workspace')).gridTemplateColumns.split(' ').length === 1 };
+});
+const settled = (page) => page.evaluate(async () => { for (let y = -1, same = 0; same < 6;) { await new Promise((resolve) => { setTimeout(resolve, 60); }); same = window.scrollY === y ? same + 1 : 0; y = window.scrollY; } });
+const openLink = async (page, code) => { await page.goto(`${BASE}/admin/enrollments/${code}`, { waitUntil: 'domcontentloaded' }); await page.getByRole('heading', { name: code, level: 3 }).waitFor(); };
+
+for (const [width, height, theme] of [[320, 640, 'light'], [390, 844, 'light'], [390, 844, 'dark'], [1024, 768, 'light']]) {
+  await scenario('Bấm thẻ đơn rồi quay lại danh sách', { width, height, theme, reducedMotion: 'no-preference' }, async (page, state, label) => {
+    await open(page);
+    await page.locator('.eo-seven-day').waitFor();
+    await page.locator('.eo-order-btn', { hasText: 'AVER-AB12C2' }).click();
+    await page.getByRole('heading', { name: 'AVER-AB12C2', level: 3 }).waitFor(); await settled(page);
+    let view = await detailView(page);
+    check(`${label}: chi tiết vào khung nhìn và có tiêu điểm`, view.stacked && view.seen && view.focused && view.top < height / 3, JSON.stringify(view));
+    if (width < 640) check(`${label}: thanh ghi mã đơn đang mở`, view.line === 'Đơn AVER-AB12C2' && view.lineShown, JSON.stringify(view));
+    const m = await noSideways(page);
+    check(`${label}: không trượt ngang`, m.scroll <= m.inner, JSON.stringify(m));
+    await page.getByRole('button', { name: 'Quay lại danh sách' }).click(); await settled(page);
+    const back = await page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return { id: document.activeElement.dataset.orderId, seen: r.top >= 0 && r.bottom <= window.innerHeight }; });
+    check(`${label}: quay lại đúng thẻ vừa mở`, back.id === state.orders[1].id && back.seen, JSON.stringify(back));
+    await page.locator('.eo-order-btn', { hasText: 'AVER-AB12C3' }).click();
+    await page.getByRole('heading', { name: 'AVER-AB12C3', level: 3 }).waitFor(); await settled(page);
+    view = await detailView(page);
+    check(`${label}: đổi đơn thì lại tới chi tiết`, view.seen && (width >= 640 || view.line === 'Đơn AVER-AB12C3'), JSON.stringify(view));
+  });
+}
+
+for (const [width, height, over, why] of [[320, 640, {}, ''], [390, 844, { countsDelay: 1200 }, ', số đếm về chậm'], [390, 844, { countsFail: true }, ', số đếm lỗi'], [1024, 768, {}, ''], [1280, 800, {}, '']]) {
+  await scenario(`Mở thẳng link đơn${why}`, { width, height, ...over }, async (page, state, label) => {
+    await openLink(page, 'AVER-AB12C2');
+    await (over.countsFail ? page.getByRole('alert').first() : page.locator('.eo-seven-day')).waitFor(); await settled(page);
+    const view = await detailView(page);
+    check(`${label}: chi tiết nằm trong khung nhìn`, view.seen && (width >= 640 || view.line === 'Đơn AVER-AB12C2'), JSON.stringify(view));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole('button', { name: 'Hỏi thêm', exact: true }).evaluate((b) => b.focus({ preventScroll: true })); await page.waitForTimeout(300);
+    check(`${label}: chỉ cuộn một lần`, (await detailView(page)).y === 0);
+  });
+}
+
+await scenario('Tự cuộn trước khi trang tải xong', { countsDelay: 1500 }, async (page, state, label) => {
+  await openLink(page, 'AVER-AB12C2');
+  await page.mouse.move(200, 400); await page.mouse.wheel(0, 150);
+  await page.waitForFunction(() => window.scrollY > 0); await settled(page);
+  const before = (await detailView(page)).y;
+  await page.locator('.eo-seven-day').waitFor(); await page.waitForTimeout(500);
+  const after = await detailView(page);
+  check(`${label}: không bị kéo xuống chi tiết`, !after.seen && Math.abs(after.y - before) <= 5, JSON.stringify({ before, after }));
+});
+
+for (const [width, height, most] of [[320, 640, 300], [390, 844, 250], [1024, 768, 170], [1280, 800, 130]]) {
+  await scenario('Thẻ Hôm nay', { width, height }, async (page, state, label) => {
+    await open(page);
+    const card = await page.locator('.eo-reconcile').evaluate((el) => ({ h: Math.round(el.getBoundingClientRect().height), scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+    check(`${label}: không còn khoảng trống`, card.h <= most && card.scroll <= card.inner, JSON.stringify(card));
+  });
+}
 
 await browser.close();
 const failed = results.filter((item) => !item.ok);

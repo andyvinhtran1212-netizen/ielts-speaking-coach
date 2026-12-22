@@ -2672,6 +2672,149 @@ describe('AdminEnrollments', () => {
     );
   });
 
+  // D-734 / ORDER-DETAIL-NOT-IN-VIEW-1: jsdom has no layout, so the column count and the heading's place are given.
+  describe('bringing the order detail into view', () => {
+    let scrolled: { target: Element; block: unknown }[];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    const heading = () => screen.getByRole('heading', { name: 'Chi tiết đơn' });
+    const panel = () => screen.getByRole('region', { name: 'Chi tiết đơn đăng ký' });
+    const layout = (columns: string) => {
+      document.querySelector<HTMLElement>('.eo-workspace')!.style.gridTemplateColumns = columns;
+    };
+
+    beforeEach(() => {
+      scrolled = [];
+      Element.prototype.scrollIntoView = function scrollIntoView(this: Element, options) {
+        scrolled.push({ target: this, block: (options as ScrollIntoViewOptions).block });
+      };
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    });
+
+    async function openList(columns: string) {
+      render(<AdminEnrollments />);
+      const card = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      layout(columns);
+      return card;
+    }
+
+    it('one column: a card scrolls to the detail and focuses its heading at once; "Quay lại danh sách" returns to the card', async () => {
+      const card = await openList('358px');
+      fireEvent.click(card);
+      expect(scrolled).toEqual([{ target: panel(), block: 'start' }]);
+      expect(document.activeElement).toBe(heading());
+      await screen.findByRole('heading', { name: 'AVER-AB12CD', level: 3 });
+      expect(within(panel()).getByText('Đơn AVER-AB12CD')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
+      expect(scrolled.at(-1)!.target).toBe(card);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('two columns: a card neither scrolls nor moves focus', async () => {
+      const card = await openList('600px 500px');
+      card.focus();
+      fireEvent.click(card);
+      await screen.findByRole('heading', { name: 'AVER-AB12CD', level: 3 });
+      expect(scrolled).toEqual([]);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('an open action box is left alone', async () => {
+      const card = await openList('358px');
+      fireEvent.click(card);
+      fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      const focused = document.activeElement;
+      scrolled.length = 0;
+      fireEvent.click(card);
+      expect(scrolled).toEqual([]);
+      expect(document.activeElement).toBe(focused);
+    });
+
+    it.each([
+      ['358px', /^Danh sách đơn \(/],
+      ['600px 500px', /^Chi tiết đơn$/],
+    ])('%s: when the focused card leaves the list after a refresh, focus goes to the right heading', async (columns, name) => {
+      const card = await openList(columns);
+      fireEvent.click(card);
+      await screen.findByRole('heading', { name: 'AVER-AB12CD', level: 3 });
+      card.focus();
+      detailsById[ORDER_1_ID] = { ...detailsById[ORDER_1_ID], status: 'confirmed' };
+      fireEvent.submit(screen.getByRole('button', { name: 'Tìm' }).closest('form')!);
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'AVER-AB12CD' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name })));
+      if (columns === '358px') {
+        // The card is gone, so the way back leads to the top of the list.
+        heading().focus();
+        fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name }));
+      }
+    });
+
+    describe('from a link', () => {
+      const place = (top: number) =>
+        vi.spyOn(HTMLHeadingElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 300, 24));
+
+      /** Opens the link with the counts held back; `counts` lets them finish. */
+      async function openLink() {
+        const base = api.getWith.getMockImplementation()!;
+        let counts!: (ok: boolean) => void;
+        api.getWith.mockImplementation((path: string) =>
+          path === '/admin/enrollment-orders/counts'
+            ? new Promise((resolve, reject) => {
+                counts = (ok) => (ok ? resolve({ ...countsState }) : reject(new Error('down')));
+              })
+            : base(path),
+        );
+        render(<AdminEnrollments initialOrderCode="AVER-EX9999" />);
+        await screen.findByRole('heading', { name: 'AVER-EX9999', level: 3 });
+        return counts;
+      }
+
+      it.each([true, false])('scrolls once, after the counts are in (counts ok: %s)', async (ok) => {
+        place(2500);
+        const counts = await openLink();
+        expect(scrolled).toEqual([]);
+        counts(ok);
+        await waitFor(() => expect(scrolled).toEqual([{ target: panel(), block: 'start' }]));
+        fireEvent.submit(screen.getByRole('button', { name: 'Tìm' }).closest('form')!);
+        await waitFor(() => expect(api.getWith.mock.calls.filter(([path]) => String(path).endsWith('/counts'))).toHaveLength(2));
+        counts(true);
+        await waitFor(() => expect(screen.queryByText('Đang cập nhật…')).toBeNull());
+        expect(scrolled).toHaveLength(1);
+      });
+
+      it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])('does not scroll after a %s', async (event) => {
+        place(2500);
+        const counts = await openLink();
+        window.dispatchEvent(new Event(event));
+        counts(true);
+        await waitFor(() => expect(filterButton(/Chờ chuyển khoản/).textContent).toMatch(/3/));
+        expect(scrolled).toEqual([]);
+      });
+
+      it('a restored position ("scroll" event) does not stop it; a heading already in view does', async () => {
+        place(2500);
+        const counts = await openLink();
+        window.dispatchEvent(new Event('scroll'));
+        counts(true);
+        await waitFor(() => expect(scrolled).toHaveLength(1));
+        cleanup();
+
+        scrolled.length = 0;
+        place(120);
+        const again = await openLink();
+        again(true);
+        await waitFor(() => expect(filterButton(/Chờ chuyển khoản/).textContent).toMatch(/3/));
+        expect(scrolled).toEqual([]);
+      });
+    });
+  });
+
   // D-699 / ORDER-SEARCH-ALL-STATUS-1: a search looks at every order, and the detail follows it.
   describe('searching for an order', () => {
     const ORDER_4_ID = '44444444-4444-4444-8444-444444444444';
