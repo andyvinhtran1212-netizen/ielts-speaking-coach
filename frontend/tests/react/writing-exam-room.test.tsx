@@ -25,11 +25,11 @@ let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.f
 let notices: string[];
 const rooms: Array<{ dispose: () => void }> = [];
 
-function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]>; returnHref?: string; onClosed?: (byLearner: boolean) => void; isDead?: () => boolean } = {}) {
+function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]>; returnHref?: string; onClosed?: (byLearner: boolean) => void; isDead?: () => boolean; reconcile?: RoomHost['reconcile'] } = {}) {
   const host: RoomHost = {
     api, accountId: ACCOUNT, isDead: opts.isDead ?? (() => false),
     preflight: async () => { await opts.gate; return ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }); },
-    reconcile: async () => null,
+    reconcile: opts.reconcile ?? (async () => null),
     refreshLists: async () => {},
     pageNotice: (_k, m) => { notices.push(m); },
     runSpellCheck: opts.runSpellCheck ?? (async () => []),
@@ -684,6 +684,30 @@ it('551: a flagged essay still closes the room onto the page that carries the wa
   await act(async () => { await controller.submit(); });
   expect(onClosed).toHaveBeenCalledWith(false);
   expect(notices.join(' ')).toContain('Bài bị đánh dấu.');
+});
+
+it.each([['a new screen to go to', '/course/assigned'], ['no new screen', undefined]])(
+  '503: a flagged timed essay says so inside the room (%s)', async (_name, returnHref) => {
+    (window as any).WritingSubmitReceipt.normalizeAck = () => ({ isFlagged: true, message: 'Bài bị đánh dấu.' });
+    const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+    const onClosed = vi.fn();
+    const controller = setup({ data: base('Bài viết ngắn.', timed), returnHref, onClosed });
+    await writable();
+    await act(async () => { await controller.submit(); });
+    expect(onClosed).not.toHaveBeenCalled();
+    const room = document.getElementById('submit-modal')!;
+    expect(room.textContent).toContain('Bài bị đánh dấu. Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.');
+    expect(notices.join(' ')).toContain('Bài bị đánh dấu.');
+  });
+
+it('503: a flagged essay found by reconciling is not reported as a plain success', async () => {
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+  api.postWith.mockRejectedValue(new Error('network'));
+  const controller = setup({ data: base('Bài viết ngắn.', timed), reconcile: async () => ({ isFlagged: true, message: 'Bài bị đánh dấu.' }) });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(document.getElementById('submit-modal')!.textContent).toContain('Bài bị đánh dấu.');
+  expect(notices.join(' ')).not.toContain('nộp thành công');
 });
 
 it('551: without a new screen the submit closes the room as before', async () => {

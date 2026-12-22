@@ -55,10 +55,20 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [unsaved, setUnsaved] = useState<Extract<CloseResult, { kind: 'unsaved' }> | null>(null);
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const trackedShort = useRef(false);
   const trackedStructure = useRef(false);
 
   useEffect(() => { if (s.phase === 'ready' && !s.recovery) areaRef.current?.focus(); }, [s.phase, s.recovery]);
+
+  // The result appears above the two columns, out of sight when a low window was scrolled down to the submit button.
+  const warned = s.outcome === 'confirmed' && s.notice?.kind === 'warning';
+  useEffect(() => {
+    if (s.outcome === 'idle') return;
+    if (overlayRef.current) overlayRef.current.scrollTop = 0;
+    if (warned) noticeRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [s.outcome, warned]);
 
   const lastSaved = clockLabel(s.lastSavedAt);
   const words = countWords(s.text);
@@ -150,7 +160,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         <Button id="modal-close" className={styles.closeInline} variant="secondary" size="sm" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng bài</Button>
       ) : null}
       {timed ? <p className={styles.timer}>Thời gian làm bài {s.totalMinutes} phút</p> : null}
-      {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice> : null}
+      {s.notice ? <div ref={noticeRef}><Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice></div> : null}
       <label className={styles.srOnly} htmlFor="modal-essay-textarea">Bài viết của bạn</label>
       <textarea
         id="modal-essay-textarea"
@@ -326,9 +336,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     />
   );
 
-  if (timed) return <div id="submit-modal" className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>{shell}{dialogs}</div>;
+  if (timed) return <div id="submit-modal" ref={overlayRef} className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>{shell}{dialogs}</div>;
   return (
-    <div id="submit-modal" className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>
+    <div id="submit-modal" ref={overlayRef} className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>
       <header className={styles.head}>
         <h1 id="modal-title" className={styles.headTitle}>{s.title}</h1>
         <Button id="modal-close" variant="secondary" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng</Button>

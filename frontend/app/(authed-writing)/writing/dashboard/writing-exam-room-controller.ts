@@ -320,9 +320,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
       host.pageNotice(kind, message);
       if (closeRoom) finish(true);
-      else publish(snap.timed ? { outcome: 'confirmed' } : { outcome: 'confirmed', notice: { kind, text: message } });
+      // The frame already says a timed essay was submitted; a warning must be read here too, since closing may leave the page.
+      else publish(snap.timed && kind === 'success' ? { outcome: 'confirmed' } : { outcome: 'confirmed', notice: { kind, text: message } });
       await host.refreshLists();
     };
+    const finishAcknowledged = (ack: Any, successText: string) => (ack.isFlagged
+      ? finishWith('warning', (ack.message || 'Bài đã nộp nhưng không được chấm.') + ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.', !snap.timed)
+      : finishWith('success', successText, closeOnSubmit()));
     try {
       const raw = await host.api.postWith(
         pathFor(assignmentId, '/submit'),
@@ -333,11 +337,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       const ack = helper().normalizeAck(raw, assignmentId);
       if (!ack) throw new Error('Phản hồi nộp bài không khớp assignment.');
       submitting = false;
-      if (ack.isFlagged) {
-        await finishWith('warning', (ack.message || 'Bài đã nộp nhưng không được chấm.') + ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.', !snap.timed);
-      } else {
-        await finishWith('success', auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.', closeOnSubmit());
-      }
+      await finishAcknowledged(ack, auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.');
     } catch (err) {
       submitting = false;
       if (closed || host.isDead()) return;
@@ -348,7 +348,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       // A manual submit that fails after the countdown hit zero is an auto-submit from now on (no unlock, retries continue).
       if (expiring) auto = true;
       if (ack) {
-        await finishWith('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.', closeOnSubmit());
+        await finishAcknowledged(ack, 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
       } else if (auto && status === null && !snap.online) {
         // Offline: retries must not be spent while there is no network; one attempt runs when it returns.
         awaitingOnline = true;

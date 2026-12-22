@@ -71,7 +71,7 @@ async function setup(context, page, options = {}) {
       return route.fulfill(json({ assignment_id: A }));
     }
     if (method === 'POST' && p === PATH + '/submit' && options.submitStatus) return route.fulfill(json({ detail: 'fixture' }, options.submitStatus));
-    if (method === 'POST' && p === PATH + '/submit') { state.submits.push(request.postDataJSON()); return route.fulfill(json({ assignment_id: A, essay_id: 'e1', status: 'submitted' })); }
+    if (method === 'POST' && p === PATH + '/submit') { state.submits.push(request.postDataJSON()); return route.fulfill(json({ assignment_id: A, essay_id: 'e1', status: 'submitted', ...options.submitAck })); }
     return route.abort('blockedbyclient');
   });
   return state;
@@ -291,6 +291,33 @@ for (const [width, height] of [[1280, 720], [390, 664]]) {
     expect(box.room).toBeGreaterThan(400);
     expect(box).toMatchObject({ page: 0, sideways: 0 });
   });
+}
+
+for (const [width, height] of [[844, 390], [390, 844], [1280, 720]]) {
+  for (const flagged of [false, true]) {
+    test(`timed ${width}x${height}: ${flagged ? 'a warning on' : 'the result of'} the submitted essay is in view at once`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      const warning = 'Bài có dưới 100 từ nên không được chấm.';
+      await setup(context, page, { timed: true, prompt: LONG, submitAck: flagged ? { is_flagged: true, message: warning } : {} });
+      await page.goto('/writing/dashboard');
+      await page.locator(card).click();
+      if (width < 1024) await roomRoot(page).getByRole('tab', { name: 'Bài làm' }).click();
+      const area = roomRoot(page).locator('#modal-essay-textarea'); // the old modal keeps a hidden one
+      await expect(area).toBeVisible();
+      await expect(area).toBeEditable();
+      await area.fill(words(260));
+      await page.locator('#modal-btn-submit').click();
+      const structure = page.locator('[data-exam-room-structure-confirm]');
+      const confirm = page.locator('[data-exam-room-submit-confirm]');
+      await expect(structure.or(confirm)).toBeVisible();
+      if (await structure.isVisible()) await structure.click();
+      await confirm.click();
+      await expect(page.locator('[data-outcome="confirmed"]')).toBeVisible();
+      if (flagged) await expect(roomRoot(page).getByText(warning)).toBeInViewport({ ratio: 1 });
+      else await expect(page.locator('[data-outcome="confirmed"]')).toBeInViewport({ ratio: 1 });
+      if (process.env.ROOM_SHOTS) await page.screenshot({ path: `${process.env.ROOM_SHOTS}/503-${flagged ? 'canh-bao' : 'da-nop'}-${width}x${height}.png` });
+    });
+  }
 }
 
 test('closing the room gives the list its scroll and focus back', async ({ page, context }) => {
