@@ -363,10 +363,16 @@ it('a Writing assignment deep link keeps the editor with the flag on', async () 
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard when learner_v2 is on', async () => {
+it('a Writing ?tab=essays&filter=pending deep link opens the v2 essay list, and the old page with the flag off', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  const view = render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  // The stand-in for a lazy screen: only the hub is given a skill.
+  expect(screen.getByText('hub for learner-1')).toBeTruthy();
+  expect(screen.queryByText('old writing')).toBeNull();
+  view.unmount();
+  profile.current = { id: 'learner-1', learner_v2_enabled: false };
   render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
   expect(screen.getByText('old writing')).toBeTruthy();
   expect(screen.queryByText(/^hub /)).toBeNull();

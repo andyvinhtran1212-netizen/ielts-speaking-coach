@@ -27,6 +27,10 @@ type ScreenProps = { accountId: string };
 /** The v2 screens that exist besides the hub. Adding one here is what turns it on. */
 const SUB_SCREENS: Partial<Record<SkillSubScreen, ComponentType<ScreenProps>>> = {
   'writing-bank': dynamic(() => import('@/components/learner/practice-list/writing-bank-v2').then((m) => m.WritingBankV2), { ssr: false }),
+  'speaking-full-test': dynamic<ScreenProps>(
+    () => import('../speaking-setup/speaking-full-test').then((m) => m.SpeakingFullTest), { ssr: false },
+  ),
+  'writing-essays': dynamic(() => import('@/components/learner/writing-essays/writing-essays').then((m) => m.WritingEssays), { ssr: false }),
 };
 const BUILT = Object.keys(SUB_SCREENS) as SkillSubScreen[];
 
