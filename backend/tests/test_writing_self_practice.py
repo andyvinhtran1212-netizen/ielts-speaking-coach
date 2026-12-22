@@ -1499,7 +1499,7 @@ def test_r2_m1_all_read_paths_orphan_reaper_and_m3_paste_validation(env):
             "essay_text": _VALID_TEXT, "status": "delivered", "is_flagged": False,
             "created_at": "2026-12-04T01:00:00Z", "delivered_at": "2026-12-04T02:00:00Z",
             "student_first_viewed_at": None, "sitting_id": None, "admin_reviewed_at": "2026-12-04T01:30:00Z",
-            "is_self_practice": False, "self_practice_committed": True, "deleted_at": None,
+            "is_self_practice": False, "self_practice_committed": True, "hide_subbands": False, "deleted_at": None,
             "writing_feedback": {"overall_band_score": 7.0},
         },
         {
@@ -1683,7 +1683,7 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
             "essay_text": _VALID_TEXT, "status": "delivered", "is_flagged": False,
             "created_at": f"2026-12-01T00:{i:02d}:00Z", "delivered_at": f"2026-12-01T01:{i:02d}:00Z",
             "student_first_viewed_at": "2026-12-01T02:00:00Z", "sitting_id": None,
-            "is_self_practice": False, "self_practice_committed": True, "deleted_at": None,
+            "is_self_practice": False, "self_practice_committed": True, "hide_subbands": False, "deleted_at": None,
             "analysis_level": 3, "grading_tier": "standard", "selected_model": "gemini-2.5-pro",
             "regrade_count": 0, "is_manually_edited": False, "last_regraded_at": None,
             "writing_feedback": {"overall_band_score": 7.0},
