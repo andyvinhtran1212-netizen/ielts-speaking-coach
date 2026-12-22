@@ -6,6 +6,8 @@
 .pane .closeInline { align-self: flex-start; }
 .pane .timer, .overlay .loading { margin: 0; }
 .overlay .loading { padding: var(--av2-space-7); }
+/* The save line, first in the bare frame, ends level with "Đóng" in .head. */
+.overlay > [data-exam-room-bare] > :first-child { padding-inline-end: var(--av2-space-7); }
 /* Held to one screen, so only the two columns scroll. With a result above them, or in a
    window of 480px or less, the content keeps its height and the overlay scrolls instead. */
 .overlay > * { flex-shrink: 0; }
