@@ -280,10 +280,12 @@
       // Bind owner and credential to one snapshot, immediately before dispatch.
       var sessionResult = _sb ? await _sb.auth.getSession() : null;
       var session = sessionResult && sessionResult.data && sessionResult.data.session;
-      _lastToken = session ? session.access_token : null;
-      _lastTokenOwner = _sessionOwnerFromResult(sessionResult);
-      opts.assertSessionOwner(_lastTokenOwner);
+      var owner = _sessionOwnerFromResult(sessionResult);
+      opts.assertSessionOwner(owner);
       token = session.access_token;
+      // Lượt `keepalive` sau đó phải mang token mới này, không phải token lúc mở trang.
+      _lastToken = token;
+      _lastTokenOwner = owner;
     } else {
       if (opts && opts.assertSessionOwner) opts.assertSessionOwner(_lastTokenOwner);
       token = (opts && opts.keepalive && _lastToken !== null)
