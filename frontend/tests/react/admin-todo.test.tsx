@@ -6,6 +6,7 @@ import { AdminTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo';
 import AdminOverviewLayout from '@/app/(authed-admin)/(overview)/layout';
 import { AdminAccessGate } from '@/components/admin-access-gate';
 import { QUEUE_ROWS } from '@/lib/admin-todo-model.mjs';
+import { resetAttentionCache } from '@/lib/admin-attention-cache.mjs';
 
 vi.mock('client-only', () => ({}));
 // Item 396: the 5xx card reads /admin/error-logs/stats on its own (tested in
@@ -38,6 +39,7 @@ const body = (queues: Record<string, unknown> = {}, extra: Record<string, unknow
 const api = { get: vi.fn(), getWith: vi.fn() };
 
 beforeEach(() => {
+  resetAttentionCache();
   auth.id = 'admin-a';
   api.getWith.mockReset();
   Object.assign(window, { api });
@@ -55,7 +57,10 @@ describe('AdminTodo', () => {
     render(<AdminTodo />);
     await screen.findByRole('heading', { name: 'Việc cần làm' });
     await screen.findByText(/1 loại việc đang chờ/);
-    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal) });
+    // Item 161: the first load is the read shared with the frame's sidebar, so it
+    // carries no caller's signal (leaving the page must not cancel the sidebar's numbers);
+    // it is bound to the signed-in session by the owner check instead.
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { assertSessionOwner: expect.any(Function) });
     const writing = row(/^Bài chờ duyệt$/);
     expect(writing.textContent).toContain('Writing 3 · AI lỗi cần chấm tay 1');
     expect(writing.textContent).toContain('3 giờ · quá hạn');
@@ -65,7 +70,8 @@ describe('AdminTodo', () => {
     expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('Không có');
     expect(screen.queryByRole('rowheader', { name: /Kỳ thi hôm nay/ })).toBeNull();
     // Links only for live pages.
-    expect(within(row(/^Bài Speaking thi thử chờ chấm$/)).queryByRole('link')).toBeNull();
+    // Item 432: the Speaking queue page is live.
+    expect(within(row(/^Bài Speaking thi thử chờ chấm$/)).getByRole('link').getAttribute('href')).toBe('/admin/speaking/grading');
     expect(within(row(/^Đơn đăng ký$/)).getByRole('link').getAttribute('href')).toBe('/admin/enrollments');
     expect(screen.getByRole('rowheader', { name: 'Lớp IELTS 6.5 T3' }).closest('tr')?.textContent).toContain('Chưa có bài giao');
     expect(screen.getByRole('link', { name: 'Mở lớp' }).getAttribute('href')).toBe('/admin/classes/c1');
@@ -172,17 +178,17 @@ describe('AdminTodo', () => {
     await screen.findByRole('rowheader', { name: 'Yêu cầu chấm lại' });
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Chưa tải được việc cần làm');
-    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal), assertSessionOwner: expect.any(Function) });
     expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('a row retry that comes back after a full Làm mới is dropped', async () => {
     let stale: (v: unknown) => void = () => {};
     let full: (v: unknown) => void = () => {};
-    const attentionSignals: AbortSignal[] = [];
+    const attentionSignals: (AbortSignal | undefined)[] = [];
     api.getWith.mockImplementation((path: string, _q?: unknown, opts?: { signal?: AbortSignal }) => {
       if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
-      if (opts?.signal) attentionSignals.push(opts.signal);
+      attentionSignals.push(opts?.signal);
       if (attentionSignals.length === 1) return Promise.resolve(body({ regrade_new: ok(null, { error: true }) }));
       if (attentionSignals.length === 2) return new Promise((r) => { stale = r; });
       return new Promise((r) => { full = r; });
@@ -190,8 +196,9 @@ describe('AdminTodo', () => {
     render(<AdminTodo />);
     await screen.findByRole('button', { name: 'Tải lại dòng này' });
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại dòng này' }));
+    await waitFor(() => expect(attentionSignals).toHaveLength(2));
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    expect(attentionSignals[1].aborted).toBe(true);
+    expect(attentionSignals[1]?.aborted).toBe(true);
     full(body({ regrade_new: ok(7) }));
     await waitFor(() => expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('7'));
     stale(body({ regrade_new: ok(1) }));
@@ -225,16 +232,19 @@ describe('AdminTodo', () => {
 
   it('only the newest read fills the page', async () => {
     let first: (v: unknown) => void = () => {};
-    const attentionSignals: AbortSignal[] = [];
+    const attentionSignals: (AbortSignal | undefined)[] = [];
     api.getWith.mockImplementation((path: string, _q?: unknown, opts?: { signal?: AbortSignal }) => {
       if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
-      if (opts?.signal) attentionSignals.push(opts.signal);
+      attentionSignals.push(opts?.signal);
       if (attentionSignals.length === 1) return new Promise((r) => { first = r; });
       return Promise.resolve(body({ regrade_new: ok(5) }));
     });
     render(<AdminTodo />);
+    await waitFor(() => expect(attentionSignals).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    expect(attentionSignals[0].aborted).toBe(true);
+    // Item 161: the first load is shared with the sidebar, so it is not aborted
+    // at the transport; the page drops its late answer instead (checked below).
+    expect(attentionSignals[0]).toBeUndefined();
     await waitFor(() => expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('5'));
     first(body({ regrade_new: ok(1) }));
     await new Promise((r) => setTimeout(r, 0));
@@ -244,10 +254,10 @@ describe('AdminTodo', () => {
   it('aborts the prior account’s full read and row retry when the admin gate changes account', async () => {
     let finishFull: (value: unknown) => void = () => {};
     let finishRow: (value: unknown) => void = () => {};
-    const attentionSignals: AbortSignal[] = [];
+    const attentionSignals: (AbortSignal | undefined)[] = [];
     api.getWith.mockImplementation((path: string, _q?: unknown, opts?: { signal?: AbortSignal }) => {
       if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
-      if (opts?.signal) attentionSignals.push(opts.signal);
+      attentionSignals.push(opts?.signal);
       if (attentionSignals.length === 1) return Promise.resolve(body({ regrade_new: ok(null, { error: true }), feedback_open: ok(3) }));
       if (attentionSignals.length === 2) return new Promise((resolve) => { finishFull = resolve; });
       if (attentionSignals.length === 3) return new Promise((resolve) => { finishRow = resolve; });
@@ -259,12 +269,13 @@ describe('AdminTodo', () => {
     expect(row(/^Phản hồi$/).textContent).toContain('3');
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại dòng này' }));
+    await waitFor(() => expect(attentionSignals).toHaveLength(3));
 
     auth.id = 'admin-b';
     rerender(<AdminAccessGate><AdminTodo /></AdminAccessGate>);
     expect(screen.queryByRole('table')).toBeNull();
-    expect(attentionSignals[1].aborted).toBe(true);
-    expect(attentionSignals[2].aborted).toBe(true);
+    expect(attentionSignals[1]?.aborted).toBe(true);
+    expect(attentionSignals[2]?.aborted).toBe(true);
     await screen.findByRole('rowheader', { name: 'Phản hồi' });
     await act(async () => {
       finishFull(body({ feedback_open: ok(99) }));
@@ -300,6 +311,8 @@ describe('AdminTodo', () => {
     expect(tile.textContent).not.toContain('7 ngày');
 
     cleanup();
+    // A second page load within 30 s would reuse the shared answer (item 161); this case needs a new one.
+    resetAttentionCache();
     api.getWith.mockImplementation(async (path: string) => {
       if (path === '/admin/settings/thresholds') throw new Error('503');
       return body({}, { ops_week: { on_time_rate: null, inactive_learners: 1, review_wait_median_hours: null } });

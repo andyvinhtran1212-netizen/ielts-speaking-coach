@@ -78,7 +78,7 @@ concurrency:
 jobs:
   route-manifest:
     name: Build + verify routes-manifest ownership
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -123,7 +123,7 @@ jobs:
 
   production-mode-build:
     name: Production-mode build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:

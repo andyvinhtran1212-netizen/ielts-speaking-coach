@@ -71,7 +71,15 @@ function SkillResult({ skill, result, error }: { skill: string; result: SkillRev
   </div>;
 }
 
-export function AdminMockReviews({ examId, embedded }: { examId: string; embedded: boolean }) {
+const SITTING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `sittingId` (item 432, G09-T38 lát 1): the Speaking queue's deep link. Once
+ * the first roster read settles, the sitting's review opens a single time; a
+ * malformed id, a sitting not in the roster, one without a review yet, or an
+ * unreadable roster only shows a notice. Without it the page is unchanged.
+ */
+export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId: string; embedded: boolean; sittingId?: string }) {
   const profile = useAdminProfile();
   const [rows, setRows] = useState<RosterRow[]>([]);
   const [summary, setSummary] = useState<RetestSummary | null>(null);
@@ -79,6 +87,10 @@ export function AdminMockReviews({ examId, embedded }: { examId: string; embedde
   const [loading, setLoading] = useState(true);
   const [rosterLoaded, setRosterLoaded] = useState(false);
   const [rosterError, setRosterError] = useState('');
+  // `${account}:${examId}` whose roster read last settled (rows or error). The
+  // sitting deep link only trusts roster state carrying the current scope, so a
+  // previous exam's rows or error never decide a new link (item 432).
+  const [rosterScope, setRosterScope] = useState('');
   const [summaryError, setSummaryError] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -132,11 +144,11 @@ export function AdminMockReviews({ examId, embedded }: { examId: string; embedde
       const normalized = normalizeReviewRoster(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/roster`)) as { rows: RosterRow[]; malformedCount: number } | null;
       if (request !== requestRef.current || accountRef.current !== account) return null;
       if (!normalized) throw new Error('Bảng duyệt sai contract.');
-      rowsRef.current = normalized.rows; setRows(normalized.rows); setSelected(new Set()); setRosterError(''); setRosterLoaded(true);
+      rowsRef.current = normalized.rows; setRows(normalized.rows); setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
       if (normalized.malformedCount) setNotice({ kind: 'warning', message: `${normalized.malformedCount} dòng sai contract/duplicate đã bị loại; chưa thể coi bảng này là đầy đủ.` });
       return normalized.rows;
     } catch (caught) {
-      if (request === requestRef.current && accountRef.current === account) { setRows([]); rowsRef.current = []; setRosterLoaded(false); setRosterError(`Không tải được bảng lớp: ${messageOf(caught)}`); }
+      if (request === requestRef.current && accountRef.current === account) { setRows([]); rowsRef.current = []; setRosterLoaded(false); setRosterError(`Không tải được bảng lớp: ${messageOf(caught)}`); setRosterScope(`${account}:${examId}`); }
       return null;
     } finally { if (request === requestRef.current && accountRef.current === account) setLoading(false); }
   }, [examId, profile.id]);
@@ -157,6 +169,32 @@ export function AdminMockReviews({ examId, embedded }: { examId: string; embedde
     })();
     return () => { dead = true; requestRef.current += 1; detailRequestRef.current += 1; };
   }, [examId, loadRoster, loadSummary, profile.id]);
+
+  // Deep link: decided once per exam + sitting, on the first roster read of that
+  // exam (for the current account) only.
+  const deepLinkRef = useRef('');
+  useEffect(() => {
+    const key = `${examId}:${sittingId}`;
+    if (!sittingId || !examId || deepLinkRef.current === key) return;
+    if (!SITTING_ID_RE.test(sittingId)) {
+      deepLinkRef.current = key;
+      setNotice({ kind: 'warning', message: 'Đường dẫn có mã lượt thi không hợp lệ; chọn học viên trong bảng bên dưới.' });
+      return;
+    }
+    if (rosterScope !== `${profile.id}:${examId}`) return;
+    if (rosterError) {
+      deepLinkRef.current = key;
+      setNotice({ kind: 'warning', message: 'Chưa mở được lượt thi được chọn vì bảng lớp chưa tải được.' });
+      return;
+    }
+    if (!rosterLoaded) return;
+    deepLinkRef.current = key;
+    const row = rowsRef.current.find((item) => item.sittingId.toLowerCase() === sittingId.toLowerCase());
+    if (!row) { setNotice({ kind: 'warning', message: 'Không tìm thấy lượt thi này trong kỳ thi; chọn học viên trong bảng bên dưới.' }); return; }
+    if (!row.reviewId) { setNotice({ kind: 'warning', message: `Lượt thi của ${row.studentName} chưa có hồ sơ duyệt.` }); return; }
+    void openDetail(row.reviewId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on roster state; openDetail is recreated each render
+  }, [examId, sittingId, rosterLoaded, rosterError, rosterScope, profile.id]);
 
   const openDetail = async (reviewId: string, keepSkill = 'listening') => {
     const request = ++detailRequestRef.current;

@@ -79,6 +79,13 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
         ['Bài Reading', '/admin/dashboard/reading-attempts'],
         ['Phiên Speaking', '/admin/speaking/sessions'],
         ['Bài Listening', '/admin/listening/attempts'],
+        // Item 418: every page the V2 frame files under Báo cáo › Hoạt động
+        // (admin-nav-registry context reports/activity), labelled by its title.
+        ['Báo cáo chép chính tả', '/admin/listening/dictation'],
+        ['Thống kê Từ vựng', '/admin/vocab/stats'],
+        ['Kết quả Quick-Check', '/admin/vocab/quiz-analytics'],
+        ['Đo lường thí điểm Từ vựng', '/admin/vocab/pilot-metrics'],
+        ['Thống kê sử dụng Grammar', '/admin/grammar/analytics'],
       ]),
       feed: out.activity,
     };

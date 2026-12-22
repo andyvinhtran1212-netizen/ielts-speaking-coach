@@ -21,7 +21,8 @@ from urllib.parse import urlencode
 from models.admin_attention import AdminAttentionOut, InstructorAttentionOut
 from routers import admin_attention as mod
 from services import admin_learner_directory as directory
-from services import incident_inbox, learner_attention, ops_thresholds, staff_attention, staff_scope, test_data_visibility
+from services import (incident_inbox, learner_attention, learner_care_notes, ops_thresholds, speaking_mock_queue,
+                      staff_attention, staff_scope, test_data_visibility)
 from tests.test_admin_incidents import FakeDB as _IncidentDB
 from tests.test_admin_learners import (C_A, C_B, DEFAULTS, NOW, S_LAN, S_MINH, S_OFFLINE, U_ADMIN, U_LAN,
                                        U_MINH, U_TEACH, U_TEACH_B, _as, _ago, _DB)
@@ -89,7 +90,9 @@ def db(monkeypatch):
     fake.rows["class_assignments"][3].update(lesson_id="l-a-today", created_at=_ago(days=1))
     fake.rows["students"][0]["instructor_id"] = U_TEACH
     fake.rows["students"][1]["instructor_id"] = U_TEACH_B
-    for module in (directory, learner_attention, staff_scope, staff_attention):
+    # Item 417: the Speaking mock and care-note rows read the same fake (empty tables here).
+    for module in (directory, learner_attention, staff_scope, staff_attention, speaking_mock_queue,
+                   learner_care_notes):
         monkeypatch.setattr(module, "supabase_admin", fake)
     # Item 397: the "Sự cố" row reads the incident inbox (its own fake; no groups here).
     monkeypatch.setattr(incident_inbox, "supabase_admin", _IncidentDB())
@@ -137,6 +140,9 @@ def test_admin_queue_rows_count_real_sources(db):
     # Item 397: the "Sự cố" row is live; no incident group here, so a real 0.
     assert q["incident_groups_open"] == {"count": 0, "oldest_at": None, "overdue": False,
                                          "error": False, "unavailable": False}
+    # Item 417: the Speaking mock and care-note rows are live; nothing waits here, so real 0s.
+    for key in ("speaking_mock_pending", "care_due_today"):
+        assert q[key] == {"count": 0, "oldest_at": None, "overdue": False, "error": False, "unavailable": False}, key
     assert out["sources_failed"] == []
 
 

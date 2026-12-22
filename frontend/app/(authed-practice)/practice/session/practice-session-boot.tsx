@@ -4,7 +4,8 @@ import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { useAuth } from '@/lib/auth/auth-provider';
-import { corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import { corePlayerRouteRetired, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import { CORE_PLAYER_RETIRED_SPEAKING_MESSAGE, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import {
   createPracticeBootstrapOnce,
@@ -140,6 +141,12 @@ export function PracticeSessionBoot() {
             && error.code === 'renderer_affinity_mismatch'
             && error.renderer_affinity) {
           const sessionId = readPracticeSessionId(window.location.search);
+          if (sessionId && corePlayerRouteRetired('speaking', error.renderer_affinity)) {
+            // D-442: the old practice page is gone; the error panel shows the shared notice and its return link.
+            reportRetiredCorePlayerAttempt('speaking', sessionId);
+            showBootFailure(CORE_PLAYER_RETIRED_SPEAKING_MESSAGE);
+            return;
+          }
           if (sessionId) {
             window.location.replace(corePlayerUrl(
               'speaking',

@@ -114,16 +114,15 @@ def _run_main(monkeypatch, tmp_path, fake):
     return list(csv.reader(out.open(encoding="utf-8")))
 
 
-def test_main_reads_only_published_rows_writes_only_paper_keys_and_never_writes_db(monkeypatch, tmp_path):
+def test_main_reads_the_rows_submit_grades_with_writes_only_paper_keys_and_never_writes_db(monkeypatch, tmp_path, capsys):
+    # A published full test keeps its imported exercises 'draft'; submit grades
+    # with every exercise of the test, so the report must read them too.
     fake = _ReadOnlyClient({
         "web_explanation_objects": [],
-        "listening_tests": [{"id": "t-1", "test_id": "CAM18-T1"}],
-        "listening_content": [{"id": "c-1", "test_id": "t-1", "status": "published"},
-                              {"id": "c-old", "test_id": "t-1", "status": "archived"}],
-        "listening_exercises": [{"status": "archived", "payload": {
-            "template_kind": "gap_fill",
-            "answers": [{"q_num": 1, "answer": "8:15", "alternatives": []}],
-        }}, {"status": "published", "payload": {
+        "listening_tests": [{"id": "t-1", "test_id": "CAM18-T1", "status": "published"},
+                            {"id": "t-2", "test_id": "DRAFT-T", "status": "draft"}],
+        "listening_content": [{"id": "c-1", "test_id": "t-1", "status": "draft"}],
+        "listening_exercises": [{"status": "draft", "payload": {
             "template_kind": "gap_fill",
             "questions": [{"q_num": 2, "word_limit": 1}],
             "answers": [
@@ -136,6 +135,7 @@ def test_main_reads_only_published_rows_writes_only_paper_keys_and_never_writes_
     rows = _run_main(monkeypatch, tmp_path, fake)
     assert rows[0] == ["test_code", "q_num", "answer", "group", "suggested_variant"]
     assert rows[1:] == [["CAM18-T1", "1", "7:30", "time_words", "half past seven"]]
+    assert "đã đọc 1 đề có section, 3 khoá đáp án" in capsys.readouterr().err
     assert set(fake.seen) == {"listening_tests", "listening_content", "listening_exercises",
                               "web_explanation_objects"}
 
