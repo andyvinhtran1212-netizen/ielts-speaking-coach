@@ -26,6 +26,7 @@ import {
   quizAdmissionAllowed,
   quizCorrectedBankHref,
   quizCounterText,
+  quizMasteryRuleText,
   safeQuizLink,
   stripAudioToken,
 } from '@/lib/quiz-player-model.mjs';
@@ -65,6 +66,8 @@ export interface QuizRoomProps {
   questionNo: number;
   progress: { mastered: number; total: number; remaining: number };
   result: AnyRow | null;
+  /** This run plus the earlier ones of the same bank; null on a first run. */
+  cumulative?: { correct: number; wrong: number } | null;
   reviewRows: AnyRow[];
   review: boolean;
   masteryRetained: boolean;
@@ -241,6 +244,7 @@ export function QuizRoom(props: QuizRoomProps) {
           </div>
           {feedback ? <div className={styles.actions}><Button ref={props.nextButtonRef} onClick={props.onNext}>Câu tiếp theo</Button></div> : null}
         </article>
+        {props.review ? null : <p className={styles.muted}>{quizMasteryRuleText(bank, Boolean(area.grammar))}</p>}
       </section>
     );
   } else if (phase === 'finishing') {
@@ -256,6 +260,7 @@ export function QuizRoom(props: QuizRoomProps) {
           <div><dt>Độ chính xác</dt><dd>{result.accuracy}%</dd></div>
         </dl>
         <p>Đúng {result.totalCorrect} câu, sai {result.totalWrong} câu.</p>
+        {props.cumulative ? <p>Tính cả các lần trước trong bài này: đúng {props.cumulative.correct}, sai {props.cumulative.wrong}.</p> : null}
         {result.hardest?.key && result.hardest.attempts > 1 ? <p>{area.hardestNoun}: <b>{label(result.hardest.key)}</b> ({result.hardest.attempts} lần)</p> : null}
         {result.carriedKeys.length ? (
           <div>

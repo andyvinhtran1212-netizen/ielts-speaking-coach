@@ -228,13 +228,20 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
         ) : null}
         <div className={styles.card} data-flipped={flipped ? '' : undefined}>
           {!flipped ? (
-            <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
-              <span className={styles.pill}>{publicMode ? props.title : (card.topic || 'Từ vựng của bạn')}</span>
-              {props.previousMark ? <span className={styles.memory}>{props.previousMark === 'known' ? 'Tự đánh giá nhớ' : 'Cần ôn'}</span> : null}
-              <span className={styles.word} lang="en">{card.headword}</span>
-              {card.pronunciation || card.ipa ? <span className={styles.ipa}>{card.pronunciation || card.ipa}</span> : null}
-              <span className={styles.hint}>Bấm vào thẻ hoặc phím cách để lật</span>
-            </button>
+            <div className={styles.frontSide}>
+              <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
+                <span className={styles.pill}>{publicMode ? props.title : (card.topic || 'Từ vựng của bạn')}</span>
+                {props.previousMark ? <span className={styles.memory}>{props.previousMark === 'known' ? 'Tự đánh giá nhớ' : 'Cần ôn'}</span> : null}
+                <span className={styles.word} lang="en">{card.headword}</span>
+                {card.pronunciation || card.ipa ? <span className={styles.ipa}>{card.pronunciation || card.ipa}</span> : null}
+                <span className={styles.hint}>Bấm vào thẻ hoặc phím cách để lật</span>
+              </button>
+              {card.audioHeadword ? (
+                <div className={styles.frontAudio}>
+                  <AudioButton url={card.audioHeadword} say={card.headword} label={`Nghe phát âm ${card.headword}`} />
+                </div>
+              ) : null}
+            </div>
           ) : (
             <div className={styles.back} tabIndex={0} role="region" aria-label={`Mặt sau của thẻ ${card.headword}`}>
               <div className={styles.backHead}>

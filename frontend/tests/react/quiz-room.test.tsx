@@ -118,6 +118,20 @@ describe('flag on: the practice room', () => {
     expect(await screen.findByText(/^Câu 2 · Đã thuộc/)).toBeTruthy();
   });
 
+  it('says how a word gets counted, and the summary adds the earlier runs of this bank', async () => {
+    resume = [{ item_key: 'alpha', skills_passed: [], correct_count: 2, wrong_count: 3 }];
+    render(<QuizPlayer />);
+    await screen.findByText(/Meaning of/);
+    expect(screen.getByText('Trả lời đúng mỗi từ ở nhiều dạng câu để được tính là thuộc. Bài sẽ tự lặp lại từ bạn còn sai.')).toBeTruthy();
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Câu tiếp theo' }));
+    }
+    await screen.findByRole('heading', { name: 'Xong phiên' });
+    expect(screen.getByText('Đúng 4 câu, sai 0 câu.')).toBeTruthy();
+    expect(screen.getByText('Tính cả các lần trước trong bài này: đúng 6, sai 3.')).toBeTruthy();
+  });
+
   it('asks before a reset in the page, Giữ tiến độ first, and only "Xoá và làm lại" calls reset', async () => {
     resume = MASTERED;
     const confirm = vi.fn(() => true);
