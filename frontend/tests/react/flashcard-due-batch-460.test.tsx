@@ -186,7 +186,8 @@ describe.each([false, true])('auto:due batch of 20 (drill=%s)', (drillOn) => {
 
     await rateAll(2, drillOn, 1);
     fireEvent.click(await screen.findByRole('button', { name: 'Ôn 1 thẻ còn lại' }));
-    await screen.findByText('Máy chủ tạm gián đoạn');
+    // The room answers by status in its own words; the old page repeats the server's.
+    await screen.findByText(drillOn ? 'Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.' : 'Máy chủ tạm gián đoạn');
     expect(screen.getByText(drillOn ? 'Chưa mở được bộ thẻ.' : 'Chưa thể mở phiên học')).toBeTruthy();
   });
 

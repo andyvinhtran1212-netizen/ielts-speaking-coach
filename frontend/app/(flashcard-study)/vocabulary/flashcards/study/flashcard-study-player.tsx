@@ -18,6 +18,7 @@ import {
   normalizeReviewReceipt,
   parseFlashcardStack,
 } from '@/lib/flashcard-study-model.mjs';
+import { learnerErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
@@ -43,6 +44,21 @@ const SOURCE_LABEL: Record<string, string> = {
 
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught);
+}
+
+/**
+ * EXAMDRILL-0073: what the room says when a stack does not load. The status decides, never the
+ * server's text, which can be English ("Stack not found."). Trying again cannot bring back a
+ * stack that is gone, so a 404 offers no reload.
+ */
+function loadFailure(caught: any): { message: string; canReload: boolean } {
+  if (caught?.status === 404) return { message: 'Bộ thẻ này không tồn tại.', canReload: false };
+  const retry = 'Chưa tải được bộ thẻ. Bạn thử lại nhé.';
+  if (caught?.status >= 500) return { message: SERVER_ERROR_COPY, canReload: true };
+  if (caught instanceof TypeError) {
+    return { message: learnerErrorMessage(caught, retry, { fallbackUntranslatedWithoutStatus: true }) || retry, canReload: true };
+  }
+  return { message: retry, canReload: true };
 }
 
 function newReviewId() {
@@ -181,6 +197,7 @@ export function FlashcardStudyPlayer() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [title, setTitle] = useState('Học flashcard');
   const [message, setMessage] = useState('');
+  const [canReload, setCanReload] = useState(false);
   const [cards, setCards] = useState<any[]>([]);
   const [totalDue, setTotalDue] = useState<number | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -241,6 +258,7 @@ export function FlashcardStudyPlayer() {
     setSession('active');
     setRevealedIndex(null);
     setMessage('');
+    setCanReload(false);
     setCards([]);
     setTotalDue(null);
     setIndex(0);
@@ -261,6 +279,7 @@ export function FlashcardStudyPlayer() {
         if (ownsLoad()) {
           reloadingRef.current = false;
           setMessage('Không khởi tạo được trình học. Hãy tải lại trang.');
+          setCanReload(true);
           setPhase('error');
         }
         return;
@@ -307,7 +326,9 @@ export function FlashcardStudyPlayer() {
           setMessage('Flashcards chưa được bật cho tài khoản này.');
           setPhase('disabled');
         } else {
-          setMessage(messageOf(caught));
+          const failure = loadFailure(caught);
+          setMessage(drill ? failure.message : messageOf(caught));
+          setCanReload(failure.canReload);
           setPhase('error');
         }
       }
@@ -384,6 +405,9 @@ export function FlashcardStudyPlayer() {
     if (!card || publicMode || busy || !accountKey) return;
     // FR-003: the exam-room branch rates only a card that was turned.
     if (drill && !retry && revealedIndex !== index) return;
+    // An unsaved rating goes again with its own id only: a number key must not send a second one,
+    // which would count the card twice if the first did reach the server.
+    if (drill && !retry && pendingRating) return;
     const operation = retry || { rating, clientId: newReviewId() };
     if (!operation.clientId) {
       setSaveError('Trình duyệt không tạo được mã lưu an toàn. Hãy tải lại trang.');
@@ -440,7 +464,7 @@ export function FlashcardStudyPlayer() {
         }
       }
     }
-  }, [accountKey, advance, busy, card, drill, index, publicMode, revealedIndex]);
+  }, [accountKey, advance, busy, card, drill, index, pendingRating, publicMode, revealedIndex]);
   // Stays "expired" until the server accepts the pending rating (submitRating
   // sets "active" on success); with nothing pending the session is simply back.
   recoverRef.current = () => {
@@ -478,7 +502,7 @@ export function FlashcardStudyPlayer() {
     return () => document.removeEventListener('keydown', onKey);
   }, [markPublic, phase, publicMode, sourceOpen, submitRating]);
 
-  const loadNextBatch = useCallback(() => {
+  const reloadStack = useCallback(() => {
     if (reloadingRef.current) return;
     reloadingRef.current = true;
     setReloadTick((value) => value + 1);
@@ -553,7 +577,8 @@ export function FlashcardStudyPlayer() {
         onRetrySave={() => { if (pendingRating) void submitRating(pendingRating.rating, pendingRating); }}
         onRestart={restart}
         totalDue={isDueBatch ? totalDue : null}
-        onLoadNextBatch={isDueBatch ? loadNextBatch : undefined}
+        onLoadNextBatch={isDueBatch ? reloadStack : undefined}
+        onReload={canReload ? reloadStack : undefined}
         onOpenSource={(trigger) => { sourceTriggerRef.current = trigger; setSourceOpen(true); }}
         flush={async () => ({ unsaved: pendingRating ? 1 : 0 })}
         // The old av-modal draws in the page's own styles: portalled out of
@@ -595,7 +620,7 @@ export function FlashcardStudyPlayer() {
             <div className="fcs-summary__actions">
               {remaining > 0 ? (
                 <>
-                  <button type="button" className="av-button av-button-primary" onClick={loadNextBatch}>{nextLabel}</button>
+                  <button type="button" className="av-button av-button-primary" onClick={reloadStack}>{nextLabel}</button>
                   <a className="av-button av-button-secondary" href={returnHref}>Để mai</a>
                 </>
               ) : (

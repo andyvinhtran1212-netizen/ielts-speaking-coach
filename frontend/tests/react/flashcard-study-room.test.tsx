@@ -70,6 +70,62 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as any).__AVE
 
 const rate = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) }) as HTMLButtonElement;
 
+/** Makes the next loads of the stack fail with `fail`; `works()` puts the real answer back. */
+function failLoad(fail: () => Response | Promise<Response>) {
+  const real = globalThis.fetch;
+  let broken = true;
+  const loads = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (/\/review$/.test(url)) return real(url, init);
+    loads();
+    return broken ? fail() : real(url, init);
+  }));
+  return { loads, works: () => { broken = false; } };
+}
+const english = /failed to fetch|not found|internal|HTTP \d|error/i;
+
+describe('flag on: a stack that does not load', () => {
+  it.each([
+    ['no network', () => Promise.reject(new TypeError('Failed to fetch')), 'Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.'],
+    ['500 with English text', () => new Response(JSON.stringify({ detail: 'Failed to load the stack.' }), { status: 500 }), 'Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'],
+    ['another 4xx', () => new Response(JSON.stringify({ detail: 'Bad stack error' }), { status: 422 }), 'Chưa tải được bộ thẻ. Bạn thử lại nhé.'],
+    ['an answer of the wrong shape', () => new Response('{}'), 'Chưa tải được bộ thẻ. Bạn thử lại nhé.'],
+  ])('%s: says so in Vietnamese and "Tải lại" loads it again', async (_name, fail, copy) => {
+    const load = failLoad(fail as () => Response);
+    render(<FlashcardStudyPlayer />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(copy);
+    expect(alert.textContent).not.toMatch(english);
+    expect(within(alert).getByRole('link', { name: 'Chọn bộ khác' })).toBeTruthy();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại' }));
+    await waitFor(() => expect(load.loads).toHaveBeenCalledTimes(2));
+    // Still failing: the way out is still there. Then it works.
+    load.works();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tải lại' }));
+    await screen.findByText(/Thẻ 1 trên 2/);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['auto:due', 'wiki:environment'])('404 on %s: the set is gone, so there is no "Tải lại"', async (raw) => {
+    openStack(raw);
+    failLoad(() => new Response(JSON.stringify({ detail: 'Stack not found.' }), { status: 404 }));
+    render(<FlashcardStudyPlayer />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Bộ thẻ này không tồn tại.');
+    expect(alert.textContent).not.toMatch(english);
+    expect(within(alert).queryByRole('button', { name: 'Tải lại' })).toBeNull();
+    expect(within(alert).getByRole('link', { name: 'Chọn bộ khác' })).toBeTruthy();
+  });
+
+  it('a wrong link has no "Tải lại" either', async () => {
+    openStack('nonsense');
+    render(<FlashcardStudyPlayer />);
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).queryByRole('button', { name: 'Tải lại' })).toBeNull();
+    expect(within(alert).getByRole('link', { name: 'Chọn bộ khác' })).toBeTruthy();
+  });
+});
+
 describe('flag on: personal stack', () => {
   it('rates only after the card was turned, by button or number key', async () => {
     const view = render(<FlashcardStudyPlayer />);
@@ -155,6 +211,27 @@ describe('flag on: personal stack', () => {
     await screen.findByText(/Thẻ 2 trên 2/);
     expect(reviews).toHaveLength(2);
     expect(reviews[1].body).toEqual(reviews[0].body);
+  });
+
+  it('while a rating is unsaved the number keys send nothing; only the retry goes, with the same id', async () => {
+    reviewResponse = () => new Response('{}', { status: 500 });
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 2/);
+    fireEvent.keyDown(document.body, { key: ' ' });
+    fireEvent.keyDown(document.body, { key: '1' });
+    await screen.findByRole('button', { name: 'Thử lưu lại' });
+    for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(document.body, { key });
+    await act(async () => {});
+    expect(reviews).toHaveLength(1);
+    reviewResponse = (id) => new Response(JSON.stringify(receipt(id)), { status: 200 });
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    expect(reviews.map((r) => r.body)).toEqual([reviews[0].body, reviews[0].body]);
+    // The next card is rated by key as usual.
+    fireEvent.keyDown(document.body, { key: ' ' });
+    fireEvent.keyDown(document.body, { key: '3' });
+    await screen.findByText(/Xong 2 thẻ/);
+    expect(reviews).toHaveLength(3);
   });
 
   it('Thoát with an unsaved rating asks with the count; with nothing unsaved it leaves at once', async () => {
@@ -260,6 +337,14 @@ describe('flag on: public stack', () => {
 });
 
 describe('flag off: the page as today', () => {
+  it('keeps its own load error: the server text, no "Tải lại"', async () => {
+    setFlag(false);
+    failLoad(() => new Response(JSON.stringify({ detail: 'Stack not found.' }), { status: 404 }));
+    render(<FlashcardStudyPlayer />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Stack not found.');
+    expect(screen.queryByRole('button', { name: 'Tải lại' })).toBeNull();
+  });
+
   it('renders the old player; rating is not gated by the flip', async () => {
     setFlag(false);
     const view = render(<FlashcardStudyPlayer />);

@@ -71,6 +71,8 @@ export interface FlashcardStudyRoomProps {
   onRestart(): void;
   totalDue?: number | null;
   onLoadNextBatch?: () => void;
+  /** Loads the stack again after a failed load; absent when trying again cannot help. */
+  onReload?: () => void;
   onOpenSource(trigger: HTMLButtonElement): void;
   flush(): Promise<{ unsaved: number }>;
   sourceDialog?: ReactNode;
@@ -163,7 +165,16 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     body = <p className={styles.muted} role="status">Đang tải bộ thẻ…</p>;
   } else if (phase === 'error' || phase === 'disabled') {
     body = (
-      <Notice kind="error" title="Chưa mở được bộ thẻ." action={<Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>}>
+      <Notice
+        kind="error"
+        title="Chưa mở được bộ thẻ."
+        action={(
+          <span className={styles.actions}>
+            {phase === 'error' && props.onReload ? <Button onClick={props.onReload}>Tải lại</Button> : null}
+            <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+          </span>
+        )}
+      >
         {props.message}
       </Notice>
     );
