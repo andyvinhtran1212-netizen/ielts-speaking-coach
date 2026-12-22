@@ -223,3 +223,14 @@
 /* bare: the host page keeps its own top bar (0069 FR-011). */
 .bare { display: flex; flex-direction: column; gap: var(--av2-space-4); }
 .bareStatus { display: flex; justify-content: flex-end; align-items: center; gap: var(--av2-space-6); min-height: 1.5rem; }
+
+/* embeddedNavigator: the strip stays at the bottom of the mock-test frame while the paper
+   scrolls; it takes its own space, so the last question is never under it. */
+.embedStrip {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+}

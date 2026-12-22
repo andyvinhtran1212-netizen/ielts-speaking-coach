@@ -270,8 +270,8 @@ describe.each([['the old player', false], ['the exam room', true]])('Listening P
   });
 });
 
-it('embedded in a mock test (old player): going back to Part 1 holds', async () => {
-  room = false;
+it.each([['the old player', false], ['the exam room', true]])('embedded in a mock test (%s): going back to Part 1 holds', async (_name, on) => {
+  room = on;
   openAttempt(0);
   await open('/listening/test/session?id=paper-a&mock_embed=1');
   playsTo(100);

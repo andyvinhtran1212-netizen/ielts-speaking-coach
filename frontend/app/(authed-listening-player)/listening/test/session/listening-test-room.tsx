@@ -302,6 +302,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     mode="test"
     surface="listening"
     embedded={embedded}
+    // The paper shows one Part at a time, so a mock test needs the strip to move between them.
+    embeddedNavigator={!terminal}
     isFullTest={isFullTest}
     attemptKey={attemptId || 'admin-preview'}
     title={`Listening · ${title}`}

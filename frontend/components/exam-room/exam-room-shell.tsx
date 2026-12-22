@@ -74,7 +74,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, bare = false, isFullTest = false, toolbar, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, bare = false, isFullTest = false, toolbar, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -443,8 +443,25 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     </div>
   );
 
-  // FR-023: embedded (mock_embed=1): no bars, timer, submit or leave box.
-  if (embedded) return room;
+  const navigatorNode = sections.length > 0 && questions.length > 0 ? (
+    <QuestionNavigator
+      sections={sections}
+      questions={questions}
+      currentQ={currentQ}
+      width={width}
+      strings={strings}
+      onJump={onJump ? jumpTo : undefined}
+      onToggleFlag={inputsLocked ? undefined : onToggleFlag}
+      flagsReady={flagsReady}
+    />
+  ) : null;
+
+  // FR-023: embedded (mock_embed=1): no top bar, timer, submit or leave box; the question
+  // strip only where the surface asks for it.
+  if (embedded) {
+    if (!embeddedNavigator || !navigatorNode) return room;
+    return <>{room}<div className={styles.embedStrip} data-embedded-navigator="">{navigatorNode}</div></>;
+  }
 
   const timerNode = timer?.kind === 'countdown'
     ? (
@@ -475,21 +492,9 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       </Button>
     </span>
   ) : null;
-  const hasNavigator = sections.length > 0 && questions.length > 0;
-  const bottom = hasNavigator || submitNode ? (
+  const bottom = navigatorNode || submitNode ? (
     <div className={styles.bottomBar}>
-      {hasNavigator ? (
-        <QuestionNavigator
-          sections={sections}
-          questions={questions}
-          currentQ={currentQ}
-          width={width}
-          strings={strings}
-          onJump={onJump ? jumpTo : undefined}
-          onToggleFlag={inputsLocked ? undefined : onToggleFlag}
-          flagsReady={flagsReady}
-        />
-      ) : null}
+      {navigatorNode}
       {submitNode}
     </div>
   ) : undefined;

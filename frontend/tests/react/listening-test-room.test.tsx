@@ -183,6 +183,24 @@ describe('ListeningTestRoom', () => {
     expect(screen.getByText('Paper for part 2')).toBeTruthy();
   });
 
+  it('FR-016: embedded in a mock test, a learner can open every Part and flag a question', () => {
+    const onJump = vi.fn();
+    const onToggleFlag = vi.fn();
+    render(<ListeningTestRoom {...props({ embedded: true, onJump, onToggleFlag })} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Part 3/ }));
+    expect(onJump).toHaveBeenCalledWith(5);
+    fireEvent.click(screen.getByRole('button', { name: /^Part 4/ }));
+    expect(onJump).toHaveBeenLastCalledWith(6);
+    fireEvent.click(screen.getByRole('button', { name: 'Flag for review' }));
+    expect(onToggleFlag).toHaveBeenCalledWith(3);
+  });
+
+  it('a room that is not embedded keeps one question strip, the one of the frame', () => {
+    const { container } = render(<ListeningTestRoom {...props()} />);
+    expect(container.querySelector('[data-embedded-navigator]')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Part 3/ })).toHaveLength(1);
+  });
+
   it('FR-017: admin preview is labelled and cannot submit', () => {
     render(<ListeningTestRoom {...props({ adminPreview: true, attemptId: null })} />);
     expect(screen.getAllByText(/Admin preview/).length).toBeGreaterThan(0);
