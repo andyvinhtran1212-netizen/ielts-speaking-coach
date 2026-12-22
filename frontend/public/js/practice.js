@@ -1049,6 +1049,8 @@
       cueReflection: '',
       inlineRecordingVisible: false,
       startButtonVisible: true,
+      isFirstQuestion: _currentIdx === 0,
+      focusEligible: !_testMode && !(_sessionData && _sessionData.sitting_id),
     });
 
     if (!nativePrep) {
@@ -6730,6 +6732,7 @@
       var classItemId = (classTask && classTask.item_id)
         || (_sessionData && _sessionData.class_assignment_item_id);
       _updateNativeView('frame', {
+        sessionId: _sessionId || (_sessionData && (_sessionData.id || _sessionData.session_id)) || null,
         sessionPart: _sessionData ? (_sessionData.part || null) : null,
         sessionMode: _sessionData && _sessionData.mode ? _sessionData.mode : 'practice',
         sessionTopic: _sessionData && _sessionData.topic ? _sessionData.topic : '',
