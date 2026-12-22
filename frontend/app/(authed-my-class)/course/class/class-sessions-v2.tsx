@@ -77,8 +77,31 @@ type WorkRead =
   | { kind: 'error' }
   | { kind: 'ready'; owner: string; items: AssignedItem[]; links: Map<string, string>; linksDown: boolean; stale: boolean };
 
+/**
+ * Sanitised Markdown as nodes, each table in its own scrolling, named frame.
+ * The frame is added after DOMPurify, so nothing more is allowed through, and
+ * the nodes go on the page as they are: the HTML is not written out and parsed
+ * again.
+ */
+function framedContent(html: string): DocumentFragment {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const tables = [...template.content.querySelectorAll('table')].filter((table) => !table.parentElement?.closest('table'));
+  tables.forEach((table, index) => {
+    const frame = document.createElement('div');
+    frame.className = styles.tableFrame;
+    frame.setAttribute('role', 'region');
+    frame.setAttribute('aria-label', `Bảng ${index + 1}, cuộn ngang để xem hết`);
+    frame.tabIndex = 0;
+    table.replaceWith(frame);
+    frame.append(table);
+  });
+  return document.importNode(template.content, true);
+}
+
 function Markdown({ value }: { value: string }) {
   const [html, setHtml] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let disposed = false;
     setHtml(null);
@@ -88,8 +111,11 @@ function Markdown({ value }: { value: string }) {
       });
     return () => { disposed = true; };
   }, [value]);
-  if (html == null) return <p className={styles.body}>{value}</p>;
-  return <div className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />;
+  useLayoutEffect(() => {
+    if (html != null) bodyRef.current?.replaceChildren(framedContent(html));
+  }, [html]);
+  if (html == null) return <p className={`${styles.body} ${styles.plain}`}>{value}</p>;
+  return <div ref={bodyRef} className={styles.body} />;
 }
 
 function Materials({ lesson }: { lesson: Lesson }) {

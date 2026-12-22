@@ -54,6 +54,68 @@
   color: var(--av2-ink);
 }
 
+/* What the teacher pasted (item 555): nothing in it is wider than the column,
+   and its headings stay smaller than the session title. The class is doubled
+   for the same reason as the headings above. */
+.body.body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.body.body :global(:is(h1, h2, h3)) {
+  margin: var(--av2-space-4) 0 var(--av2-space-2);
+  line-height: var(--av2-lh-tight);
+}
+
+.body.body :global(h1) { font-size: var(--av2-fs-18); }
+.body.body :global(h2) { font-size: var(--av2-fs-16); }
+.body.body :global(h3) { font-size: var(--av2-fs-15); }
+.body.body > :global(:first-child) { margin-top: 0; }
+
+.body :global(img) {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Wrapped, not scrolled: without the Markdown library the whole text is one <pre>. */
+.body :global(pre) {
+  margin: 0 0 var(--av2-space-2);
+  white-space: pre-wrap;
+}
+
+/* The text as typed, while the Markdown scripts load or when they never do. */
+.plain { white-space: pre-wrap; }
+
+.body :global(:is(ul, ol)) {
+  margin: 0 0 var(--av2-space-2);
+  padding-left: 24px;
+}
+
+.body :global(ul) { list-style: disc; }
+.body :global(ol) { list-style: decimal; }
+
+/* Only the frame scrolls; cells break between words (same look as item 520). */
+.tableFrame {
+  overflow-x: auto;
+  margin: var(--av2-space-4) 0;
+}
+
+.tableFrame table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.tableFrame :is(th, td) {
+  min-width: 96px;
+  padding: var(--av2-space-2) var(--av2-space-3);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.tableFrame th { font-weight: var(--av2-fw-strong); }
+.tableFrame th:not([align]) { text-align: left; }
+
 .body :global(p) { margin: 0 0 var(--av2-space-2); }
 .body :global(a) { color: var(--av2-link); }
 
@@ -237,7 +299,8 @@
 .session:focus-visible,
 .back:focus-visible,
 .linkButton:focus-visible,
-.more:focus-visible {
+.more:focus-visible,
+.tableFrame:focus-visible {
   outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
 }
