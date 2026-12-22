@@ -53,7 +53,7 @@ beforeEach(() => {
   delete (window as any).__averAuthMeSingleFlight;
   (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
   (window as any).getSupabase = () => ({
-    auth: { getSession: async () => ({ data: { session: { access_token: `tok-${auth.id}` } } }) },
+    auth: { getSession: async () => ({ data: { session: { access_token: `tok-${auth.id}`, user: { id: auth.id } } } }) },
   });
   fetchMock = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
   vi.stubGlobal('fetch', fetchMock);
@@ -165,14 +165,67 @@ describe('LatchedLearnerTree', () => {
     expect(typed('v2')).toBe('');
   });
 
-  it('a 403 keeps the loading state, even after the wait', async () => {
+  const refuse = (status: number) => new Response(JSON.stringify({ detail: 'refused' }), { status });
+  const session = (token: string, id: string) => {
+    (window as any).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session: { access_token: token, user: { id } } } }) } });
+  };
+
+  it.each([401, 403])('a %i asks once more, tells the learner once, and keeps the loading state after the wait', async (status) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    const expired = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener('aver:session-expired', expired);
     render(page());
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    await act(async () => { answer(new Response(JSON.stringify({ detail: 'forbidden' }), { status: 403 })); await vi.advanceTimersByTimeAsync(LEARNER_TREE_WAIT_MS * 2); });
+    await act(async () => { answer(refuse(status)); await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(expired).not.toHaveBeenCalled();
+    await act(async () => { answer(refuse(status)); await vi.advanceTimersByTimeAsync(LEARNER_TREE_WAIT_MS * 2); });
+    window.removeEventListener('aver:session-expired', expired);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(expired).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
     expect(screen.getByTestId('learner-tree-pending')).toBeTruthy();
     expect(starts).not.toHaveBeenCalled();
+  });
+
+  it('a 401 for a token refreshed meanwhile is asked again with the new token, without a notice', async () => {
+    const expired = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener('aver:session-expired', expired);
+    session('tok-old', A);
+    await pendingPage();
+    session('tok-new', A);
+    await act(async () => { answer(refuse(401)); });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => { answer(profile(A, true)); });
+    await screen.findByLabelText('v2');
+    window.removeEventListener('aver:session-expired', expired);
+    // The profile is filed under the new token, so the page reuses it.
+    const { sharedAuthMe } = await import('@/lib/auth/auth-me-single-flight.mjs');
+    const again = vi.fn();
+    expect((await sharedAuthMe('tok-new', again)).payload.id).toBe(A);
+    expect(again).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(expired).not.toHaveBeenCalled();
+    expect(starts.mock.calls).toEqual([['v2']]);
+  });
+
+  it('a 401 that arrives after another account signed in is not asked again for the old one', async () => {
+    session('tok-a', A);
+    await pendingPage();
+    session('tok-b', B);
+    await act(async () => { answer(refuse(401)); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('learner-tree-pending')).toBeTruthy();
+  });
+
+  it('a short profile stays shared, so the page does not ask for it again', async () => {
+    await pendingPage();
+    await act(async () => { answer(new Response(JSON.stringify({ id: A, d1_enabled: true }), { status: 200, headers: { 'content-type': 'application/json' } })); });
+    await screen.findByLabelText('classic');
+    const { sharedAuthMe } = await import('@/lib/auth/auth-me-single-flight.mjs');
+    const again = vi.fn();
+    expect((await sharedAuthMe(`tok-${A}`, again)).payload.d1_enabled).toBe(true);
+    expect(again).not.toHaveBeenCalled();
   });
 
   it.each([
