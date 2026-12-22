@@ -190,6 +190,23 @@ def test_a_transient_directory_failure_blanks_the_same_panels_in_any_order(db, m
     assert out["queues"]["writing_review"]["count"] == 3 and out["ops_week"]["on_time_rate"] is not None
 
 
+def test_a_failed_read_does_not_reach_the_next_request(db, monkeypatch):
+    real_load = admin_learner_directory.load_people
+    healthy = _body(_build_admin(6))
+    reads = []
+
+    def load(**kw):
+        reads.append(1)
+        if len(reads) == 1:
+            raise RuntimeError("blip")
+        return real_load(**kw)
+
+    monkeypatch.setattr(admin_learner_directory, "load_people", load)
+    failed = _build_admin(6)
+    assert failed["sources_failed"] == ["attention_learners", "ops_week.inactive_learners"]
+    assert _body(_build_admin(6)) == healthy and len(reads) == 2
+
+
 def test_each_block_fails_into_its_own_list(db):
     ctx = _ctx()
     value, failed, ms = staff_attention._run_block(ctx, "regrade_new", lambda: 1 / 0, "fallback")
