@@ -56,13 +56,17 @@ Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
 at most 8, most reasons first then by name) and, for admins, ``ops_week``.
 
-Logs name the block and the exception type only: no learner data.
+Rows and blocks run side by side on up to six threads (item 440); see
+:func:`build`. Logs name the block, the exception type and the block's ms
+only: no learner data.
 """
 
 from __future__ import annotations
 
 import logging
 import statistics
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
@@ -131,7 +135,18 @@ def _unavailable_queue(**extra: Any) -> dict[str, Any]:
 
 
 class _Ctx:
-    """One request. Shared reads are memoised so two rows never disagree."""
+    """One request. Shared reads are memoised so two rows never disagree.
+
+    Blocks run on several threads (item 440), so the memo is locked per key:
+    the first caller reads, any other caller of the same key waits for that
+    read and gets the same value. A read that raises is not stored, exactly
+    as before, so the next caller reads again. Memoised reads never call
+    each other in a loop (``attention`` → ``people`` is the only nesting),
+    so a key lock is never waited on by its own holder.
+
+    ``failed`` is the list of the block that is running on this thread, so
+    blocks never append to one list from several threads; :func:`build`
+    joins them in a fixed order."""
 
     def __init__(self, *, now: datetime, thresholds: Optional[dict[str, Optional[int]]],
                  cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool):
@@ -140,8 +155,16 @@ class _Ctx:
         self.cohort_ids = cohort_ids
         self.viewer_id = viewer_id
         self.hide_test = hide_test
-        self.failed: list[str] = []
+        self._failed: list[str] = []
+        self._local = threading.local()
         self._memo: dict[str, Any] = {}
+        self._memo_guard = threading.Lock()
+        self._memo_locks: dict[str, threading.Lock] = {}
+
+    @property
+    def failed(self) -> list[str]:
+        mine = getattr(self._local, "failed", None)
+        return self._failed if mine is None else mine
 
     @property
     def is_admin(self) -> bool:
@@ -151,9 +174,14 @@ class _Ctx:
         return (self.thresholds or {}).get(key)
 
     def memo(self, key: str, fn: Callable[[], Any]) -> Any:
-        if key not in self._memo:
-            self._memo[key] = fn()
-        return self._memo[key]
+        if key in self._memo:
+            return self._memo[key]
+        with self._memo_guard:
+            lock = self._memo_locks.setdefault(key, threading.Lock())
+        with lock:
+            if key not in self._memo:
+                self._memo[key] = fn()
+            return self._memo[key]
 
 
 # ── Essays a person still has to look at ─────────────────────────────────
@@ -656,11 +684,14 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "speaking_mock_pending": q_speaking_mock_pending,
     "care_due_today": q_care_due_today,
 }
-# Rows read on a side thread while the others run (slow, independent reads).
-BESIDE_QUEUES = ("incident_groups_open", "speaking_mock_pending")
 QUEUE_ORDER = ("exams_today", "writing_review", "speaking_mock_pending", "course_tests_awaiting_release",
                "assignments_overdue", "regrade_new", "enrollments_reported", "care_due_today",
                "incident_groups_open", "feedback_open", "entitlements_expiring", "classes_unmetered")
+
+
+# Item 440: blocks run on at most this many threads inside the one worker
+# thread the route already uses (``asyncio.to_thread``).
+MAX_WORKERS = 6
 
 
 def _attempt(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> Any:
@@ -672,51 +703,81 @@ def _attempt(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> Any:
         return on_error
 
 
+def _run_block(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> tuple[Any, list[str], int]:
+    """One block on the current thread: its value, the source names it
+    failed (its own list, never shared) and how long it took in ms."""
+    ctx._local.failed = []
+    started = time.perf_counter()
+    try:
+        value = _attempt(ctx, name, fn, on_error)
+        return value, ctx._local.failed, round((time.perf_counter() - started) * 1000)
+    finally:
+        ctx._local.failed = None
+
+
 def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool,
-          thresholds: Optional[dict[str, Optional[int]]], now: Optional[datetime] = None) -> dict[str, Any]:
+          thresholds: Optional[dict[str, Optional[int]]], now: Optional[datetime] = None,
+          timings: dict[str, int] | None = None, max_workers: int = MAX_WORKERS) -> dict[str, Any]:
     """``cohort_ids`` None: the admin body. Otherwise the teacher body for
     those classes, and ``viewer_id`` is the teacher (for the essays they can
     open). ``thresholds`` None: they could not be read, so nothing is marked
-    overdue by age and ``thresholds`` is named in ``sources_failed``."""
+    overdue by age and ``thresholds`` is named in ``sources_failed``.
+
+    Item 440: every row and block is independent, so they run side by side
+    on up to ``max_workers`` threads; shared reads stay single through the
+    locked memo. ``sources_failed`` keeps one fixed order (thresholds, the
+    rows in ``QUEUE_ORDER``, ``classes_week``, ``attention_learners``, then
+    ``ops_week``) whatever finishes first, so ``max_workers=1`` gives the
+    same body. ``timings``, when given, receives each block's ms (block names
+    only, for the route's log line)."""
     ctx = _Ctx(now=now or datetime.now(timezone.utc), thresholds=thresholds, cohort_ids=cohort_ids,
                viewer_id=viewer_id, hide_test=hide_test)
-    if thresholds is None:
-        ctx.failed.append("thresholds")
+    failed: list[str] = ["thresholds"] if thresholds is None else []
     admin = cohort_ids is None
-    # Item 397: the incident row reads the inbox (errors + grading, ~1.5 s on
-    # staging 21/12), so it runs beside the other rows instead of adding to them.
-    beside_keys = [k for k in BESIDE_QUEUES if (admin or k not in ADMIN_ONLY_QUEUES) and k not in UNAVAILABLE
-                   and (admin or k not in TEACHER_UNAVAILABLE)]
-    with ThreadPoolExecutor(max_workers=max(1, len(beside_keys)), thread_name_prefix="staff-attention") as pool:
-        beside = {key: pool.submit(_attempt, ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue())
-                  for key in beside_keys}
-        queues: dict[str, Any] = {}
-        for key in QUEUE_ORDER:
-            if not admin and key in ADMIN_ONLY_QUEUES:
-                continue
-            extra = {"ai_failed": None} if key == "writing_review" else {}
-            if key in UNAVAILABLE or (not admin and key in TEACHER_UNAVAILABLE):
-                queues[key] = _unavailable_queue(**extra)
-            elif key in beside:
-                queues[key] = None   # filled in below, keeping QUEUE_ORDER
-            else:
-                queues[key] = _attempt(ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue(**extra))
 
-        out: dict[str, Any] = {
-            "queues": queues,
-            "classes_week": _attempt(ctx, "classes_week", lambda: classes_week(ctx), None),
-            "attention_learners": _attempt(ctx, "attention_learners", lambda: attention_learners(ctx), None),
+    queues: dict[str, Any] = {}
+    blocks: list[tuple[str, Callable[[], Any], Any]] = []
+    for key in QUEUE_ORDER:
+        if not admin and key in ADMIN_ONLY_QUEUES:
+            continue
+        extra = {"ai_failed": None} if key == "writing_review" else {}
+        if key in UNAVAILABLE or (not admin and key in TEACHER_UNAVAILABLE):
+            queues[key] = _unavailable_queue(**extra)
+        else:
+            queues[key] = None   # filled in below, keeping QUEUE_ORDER
+            blocks.append((key, lambda k=key: _QUEUES[k](ctx), _failed_queue(**extra)))
+    blocks.append(("classes_week", lambda: classes_week(ctx), None))
+    blocks.append(("attention_learners", lambda: attention_learners(ctx), None))
+    if admin:
+        blocks.append(("ops_week.on_time_rate", lambda: on_time_rate(ctx), None))
+        blocks.append(("ops_week.inactive_learners", lambda: inactive_learners(ctx), None))
+        blocks.append(("ops_week.review_wait_median_hours", lambda: review_wait_median_hours(ctx), None))
+
+    workers = max(1, min(max_workers, len(blocks)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="staff-attention") as pool:
+        futures = [(name, pool.submit(_run_block, ctx, name, fn, on_error)) for name, fn, on_error in blocks]
+        results: dict[str, Any] = {}
+        for name, future in futures:
+            value, block_failed, ms = future.result()
+            results[name] = value
+            failed.extend(block_failed)
+            if timings is not None:
+                timings[name] = ms
+
+    for key, row in queues.items():
+        if row is None:
+            queues[key] = results[key]
+    out: dict[str, Any] = {
+        "queues": queues,
+        "classes_week": results["classes_week"],
+        "attention_learners": results["attention_learners"],
+    }
+    if admin:
+        out["ops_week"] = {
+            "on_time_rate": results["ops_week.on_time_rate"],
+            "inactive_learners": results["ops_week.inactive_learners"],
+            "review_wait_median_hours": results["ops_week.review_wait_median_hours"],
         }
-        if admin:
-            out["ops_week"] = {
-                "on_time_rate": _attempt(ctx, "ops_week.on_time_rate", lambda: on_time_rate(ctx), None),
-                "inactive_learners": _attempt(ctx, "ops_week.inactive_learners",
-                                              lambda: inactive_learners(ctx), None),
-                "review_wait_median_hours": _attempt(ctx, "ops_week.review_wait_median_hours",
-                                                     lambda: review_wait_median_hours(ctx), None),
-            }
-        for key, future in beside.items():
-            queues[key] = future.result()
-    out["sources_failed"] = list(dict.fromkeys(ctx.failed))
+    out["sources_failed"] = list(dict.fromkeys(failed))
     out["generated_at"] = ctx.now
     return out
