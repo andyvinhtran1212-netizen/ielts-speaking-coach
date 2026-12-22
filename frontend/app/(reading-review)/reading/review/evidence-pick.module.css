@@ -4,6 +4,11 @@
 /* The old page's column has side padding for the strip to spread over; the new one has none. */
 .inset.inset { margin-inline: 0; padding-inline: var(--av-space-4); }
 
+/* One column has no side padding: the old inner outline lies on the first letters. Draw it outside. */
+@media (max-width: 767px) {
+  .frame.frame { outline-offset: 3px; }
+}
+
 .line { display: grid; }
 .line > * { grid-area: 1 / 1; margin: 0; }
 .room { visibility: hidden; }

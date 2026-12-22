@@ -637,7 +637,7 @@ function PassagePane({ passage, mode, highlight, highlightScrolls, evidenceQuest
 
   const askForEvidence = `Câu ${evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng.`;
 
-  return <section className={`exam-passage${evidenceQuestion !== null ? ' rr-evidence-mode' : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
+  return <section className={`exam-passage${evidenceQuestion !== null ? ` rr-evidence-mode${v2 ? ` ${pickStyles.frame}` : ''}` : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
     <div className="rr-passage-toggle" role="group" aria-label="Hiển thị đoạn văn">
       <button type="button" className={`rr-passage-toggle__btn${effectiveMode === 'original' ? ' is-active' : ''}`} aria-pressed={effectiveMode === 'original'} onClick={() => onMode('original')}>Văn bản gốc</button>
       {showTranslationTab ? (
