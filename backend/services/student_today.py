@@ -169,7 +169,7 @@ _RESUME_SOURCES = (
     # (kind, table, extra columns)
     ("speaking", "sessions", "part, mode"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
-    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id"),
+    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
 
@@ -193,6 +193,16 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
         return {}
     rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
     return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
+
+
+def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str]) -> str:
+    """A standalone programme attempt resumes in the programme form, as
+    /listening/overview links it: the exam player cannot open it. Black Eye is
+    also `report_only` (mig 376) but does not run on that page; 376-379 are not
+    applied, so no such attempt exists here."""
+    if row.get("scoring_policy") == "report_only" and not scope:
+        return f"/listening/programmes/form/{test_id}"
+    return _launch("listening_test", id=test_id, **scope)
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
@@ -243,7 +253,7 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                     continue  # no live paper to resume into: never a 404 link
                 href = _launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = _launch("listening_test", id=test_id, **scope)
+                href = _listening_resume_href(r, test_id, scope)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):

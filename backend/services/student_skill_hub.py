@@ -188,7 +188,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                     continue  # no live paper to resume into: never a 404 link
                 href = today._launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = today._launch("listening_test", id=test_id, **scope)
+                href = today._listening_resume_href(r, test_id, scope)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):
