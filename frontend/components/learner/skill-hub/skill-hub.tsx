@@ -208,6 +208,13 @@ function SpeakingTracking() {
   );
 }
 
+// The outlines and sample essays have no page in the library yet, so the second
+// link opens the old list on purpose (item 550).
+const WRITING_READING = [
+  { label: 'Kiến thức Writing', href: '/library/writing-guides' },
+  { label: 'Dàn bài và bài mẫu', href: '/writing/dashboard?tab=tips' },
+];
+
 function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   const label = SKILL_LABELS[hub.skill];
   if (hub.degraded.has('catalog')) return <Section id="catalog" title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
@@ -226,6 +233,9 @@ function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
         </ul>
       ) : null}
       {hub.catalogHref ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
+      {hub.skill === 'writing' ? WRITING_READING.map((link) => (
+        <a key={link.href} href={link.href} className={styles.link}>{link.label} ›</a>
+      )) : null}
     </Section>
   );
 }

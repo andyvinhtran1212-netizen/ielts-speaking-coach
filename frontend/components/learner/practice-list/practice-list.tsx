@@ -29,8 +29,8 @@ export interface PracticeListFrameProps {
   lede: string;
   /** Between "Luyện tập" and this page. */
   parents: readonly BreadcrumbItem[];
-  /** This route, for "Giao diện cũ". */
-  path: string;
+  /** This route, for "Giao diện cũ". Omit when no address opens the old list. */
+  path?: string;
   links?: ReadonlyArray<{ label: string; href: string }>;
   children: ReactNode;
 }
@@ -49,7 +49,7 @@ export function PracticeListFrame({ title, lede, parents, path, links = [], chil
                   { label: title },
                 ]}
               />
-              <a className={styles.quietLink} href={`${path}?view=all`}>Giao diện cũ</a>
+              {path ? <a className={styles.quietLink} href={`${path}?view=all`}>Giao diện cũ</a> : null}
             </div>
             <header className={styles.header}>
               <div className={styles.headerText}>
@@ -91,7 +91,8 @@ export function ListError({ title, onRetry }: { title: string; onRetry: () => vo
 export function FilterChoices({ label, value, options, joined = false, onChange }: {
   label: string;
   value: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
+  /** `disabled`: nothing matches it together with the other filters. */
+  options: ReadonlyArray<{ value: string; label: string; disabled?: boolean }>;
   /** One bordered strip (status) instead of separate chips (kind). */
   joined?: boolean;
   onChange: (value: string) => void;
@@ -106,6 +107,7 @@ export function FilterChoices({ label, value, options, joined = false, onChange 
             key={option.value}
             type="button"
             aria-pressed={option.value === value}
+            disabled={option.disabled && option.value !== value}
             className={joined ? styles.segment : styles.chip}
             onClick={() => onChange(option.value)}
           >
@@ -120,7 +122,7 @@ export function FilterChoices({ label, value, options, joined = false, onChange 
 export function FilterSelect({ label, value, options, onChange }: {
   label: string;
   value: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
+  options: ReadonlyArray<{ value: string; label: string; disabled?: boolean }>;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -128,7 +130,9 @@ export function FilterSelect({ label, value, options, onChange }: {
     <div className={styles.filter}>
       <label htmlFor={id} className={styles.filterLabel}>{label}</label>
       <select id={id} className={styles.select} value={value} onChange={(event) => onChange(event.target.value)}>
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        {options.map((option) => (
+          <option key={option.value} value={option.value} disabled={option.disabled && option.value !== value}>{option.label}</option>
+        ))}
       </select>
     </div>
   );
@@ -177,12 +181,14 @@ export function FilterBar({ query, search, count, filtered, clearPatch, children
   );
 }
 
-export function NoMatch({ title, body, onClear }: { title: string; body: string; onClear: () => void }) {
+export function NoMatch({ title, body, clearLabel = 'Xoá bộ lọc', onClear }: {
+  title: string; body: string; clearLabel?: string; onClear: () => void;
+}) {
   return (
     <div className={styles.noMatch}>
       <h2 className={styles.noMatchTitle}>{title}</h2>
       <p className={styles.noMatchBody}>{body}</p>
-      <Button variant="secondary" onClick={onClear}>Xoá bộ lọc</Button>
+      <Button variant="secondary" onClick={onClear}>{clearLabel}</Button>
     </div>
   );
 }
@@ -192,6 +198,8 @@ export interface PracticeListColumn { key: string; label: string; width: string 
 export interface PracticeListRow {
   key: string;
   title: string;
+  /** Where the title goes when that is not the main action, e.g. reading the prompt. */
+  titleHref?: string;
   sub?: ReactNode;
   /** Side links under the title, e.g. "Xem chữa bài". */
   links?: ReadonlyArray<{ label: string; href: string }>;
@@ -232,8 +240,8 @@ export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabe
       {rows.map((row) => (
         <div role="row" key={row.key} data-status={row.status ?? undefined} className={cx(styles.row, row.status === 'doing' && styles.open)}>
           <div role="cell" className={styles.name}>
-            {row.action
-              ? <a className={styles.nameLink} href={row.action.href}>{row.title}</a>
+            {row.titleHref || row.action
+              ? <a className={cx(styles.nameLink, row.titleHref && styles.nameOwn)} href={row.titleHref ?? row.action?.href}>{row.title}</a>
               : <span className={styles.nameText}>{row.title}</span>}
             {row.sub ? <p className={styles.caption}>{row.sub}</p> : null}
             {row.links?.length ? (

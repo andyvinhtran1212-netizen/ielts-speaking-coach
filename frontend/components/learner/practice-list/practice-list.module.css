@@ -89,6 +89,9 @@
   font-weight: var(--av2-fw-strong);
 }
 
+.chip:disabled,
+.segment:disabled { background: transparent; border-color: var(--av2-rule); color: var(--av2-muted); cursor: not-allowed; }
+
 .select {
   min-height: var(--av2-control-md);
   max-width: 100%;
@@ -200,6 +203,8 @@
   .facts { grid-column: 1 / -1; }
   .page .nameLink,
   .nameText { font-weight: var(--av2-fw-strong); }
+  /* The title does something the button does not: a full-size target, same look. */
+  .nameOwn { display: block; padding-block: 11px; margin-block: -11px; }
   .facts { display: block; font-size: var(--av2-fs-14); color: var(--av2-muted); }
   .blank { display: none; }
   .fact:not(.blank) ~ .fact:not(.blank)::before { content: '·'; padding: 0 var(--av2-space-3); }

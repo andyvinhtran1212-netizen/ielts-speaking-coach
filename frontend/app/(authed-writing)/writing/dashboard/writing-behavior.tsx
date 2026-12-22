@@ -53,6 +53,8 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
 import {
@@ -2356,6 +2358,23 @@ function closeModal(ms: ModalState) {
   if (returnFocus?.isConnected) returnFocus.focus();
 }
 
+/**
+ * The learner closes the editor. With the new UI a self-practice draft goes
+ * back to the new prompt bank (item 550), but only once the server has it: a
+ * failed save stays here, where the old page can still show the prompt.
+ */
+function closeByLearner(ms: ModalState) {
+  const text = ($('modal-essay-textarea') as HTMLTextAreaElement | null)?.value;
+  const toBank = Boolean(ms.selfPractice) && learnerV2Enabled(getAuthMeProfile(ms.accountId));
+  const saving = text || ms.selfPractice ? saveDraft(ms) : null;
+  closeModal(ms);
+  if (!toBank || !saving) return;
+  const generation = ms.openGeneration;
+  void saving.then((saved) => {
+    if (saved === true && !ms.dead && ms.openGeneration === generation) window.location.assign('/writing/dashboard?tab=prompt-bank');
+  });
+}
+
 function openScratchpadComposer(ms: ModalState) {
   ms.admission?.dispose();
   ms.admission = null;
@@ -3430,18 +3449,12 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value || ms.selfPractice) saveDraft(ms);
-          closeModal(ms);
+          closeByLearner(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
-      on(modalClose, 'click', () => {
-        if ((textarea && textarea.value) || ms.selfPractice) {
-          saveDraft(ms);
-        }
-        closeModal(ms);
-      });
+      on(modalClose, 'click', () => closeByLearner(ms));
 
       if (textarea) {
         on(textarea, 'input', () => {
