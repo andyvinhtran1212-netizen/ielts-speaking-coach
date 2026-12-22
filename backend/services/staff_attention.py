@@ -29,17 +29,10 @@ Sources (all read at request time, nothing cached):
   ``regrade_hours``; a teacher counts those on the same essays.
 * ``feedback_open`` (admin) — ``user_feedback`` still ``new``, against
   ``feedback_unanswered_hours``.
-* ``incident_groups_open`` (admin; item 397, D-430) — incident-inbox groups of
-  the ``errors`` and ``grading`` sources whose status is open (``new`` or
-  ``in_review``), by the inbox's own rule (``incident_inbox.effective_status``,
-  so a closed group with a record past its watermark counts again). Feedback
-  groups are left out: ``feedback_open`` is their row. Overdue: any group the
-  inbox marks overdue (``incident_unclaimed_hours``). If either source failed
-  or was cut at the scan limit the row is ``error``, never a short count.
 * Not shipped yet, so ``unavailable``: ``speaking_mock_pending`` (T38),
   ``course_tests_awaiting_release`` (GOI-11 E), ``care_due_today`` (mig 442),
-  and the G04 rows ``enrollments_reported``, ``entitlements_expiring``,
-  ``classes_unmetered``.
+  ``incident_groups_open`` (T07), and the G04 rows ``enrollments_reported``,
+  ``entitlements_expiring``, ``classes_unmetered``.
 
 Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
@@ -52,13 +45,12 @@ from __future__ import annotations
 
 import logging
 import statistics
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from database import supabase_admin
 from services import admin_learner_directory as directory
-from services import incident_inbox, learner_attention
+from services import learner_attention
 from services.class_membership_service import active_memberships_for_cohorts
 
 logger = logging.getLogger(__name__)
@@ -74,9 +66,8 @@ ADMIN_ONLY_QUEUES = ("exams_today", "enrollments_reported", "incident_groups_ope
                      "feedback_open", "classes_unmetered")
 # Rows whose source ships with a later package.
 UNAVAILABLE = ("speaking_mock_pending", "course_tests_awaiting_release", "care_due_today",
-               "enrollments_reported", "entitlements_expiring", "classes_unmetered")
-# Inbox sources counted by ``incident_groups_open``; feedback has its own row.
-INCIDENT_SOURCES = ("errors", "grading")
+               "incident_groups_open", "enrollments_reported", "entitlements_expiring",
+               "classes_unmetered")
 
 
 def _parse(value: Any) -> Optional[datetime]:
@@ -239,30 +230,6 @@ def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
                             .select("id, created_at").eq("status", "new").order("id"))
     times = [t for t in (_parse(r.get("created_at")) for r in rows) if t is not None]
     return _queue(len(rows), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
-
-
-def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
-    snap = incident_inbox.snapshot(INCIDENT_SOURCES)
-    if snap.sources_failed or snap.truncated:
-        # A failed or cut source would make the count short: say "error", not a number.
-        logger.warning("staff_attention: incident_groups_open incomplete (failed=%s truncated=%s)",
-                       snap.sources_failed, snap.truncated)
-        ctx.failed.append("incident_groups_open")
-        return _failed_queue()
-    stored = incident_inbox.stored_states(list(snap.groups)) if snap.groups else {}
-    count, oldest, overdue = 0, None, False
-    for key, group in snap.groups.items():
-        state = stored.get(key)
-        status, reopened = incident_inbox.effective_status(group, state)
-        if status not in incident_inbox.OPEN_STATUSES:
-            continue
-        count += 1
-        start = incident_inbox.opened_at(group, state, reopened)
-        if start is not None and (oldest is None or start < oldest):
-            oldest = start
-        if incident_inbox.is_overdue(group, state, status, reopened, ctx.thresholds, ctx.now):
-            overdue = True
-    return _queue(count, oldest, None, ctx.now, overdue=overdue)
 
 
 def vn_today(now: datetime) -> date:
@@ -594,10 +561,7 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "assignments_overdue": q_assignments_overdue,
     "regrade_new": q_regrade_new,
     "feedback_open": q_feedback_open,
-    "incident_groups_open": q_incident_groups_open,
 }
-# Rows read on a side thread while the others run (slow, independent reads).
-BESIDE_QUEUES = ("incident_groups_open",)
 QUEUE_ORDER = ("exams_today", "writing_review", "speaking_mock_pending", "course_tests_awaiting_release",
                "assignments_overdue", "regrade_new", "enrollments_reported", "care_due_today",
                "incident_groups_open", "feedback_open", "entitlements_expiring", "classes_unmetered")
@@ -623,39 +587,28 @@ def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hid
     if thresholds is None:
         ctx.failed.append("thresholds")
     admin = cohort_ids is None
-    # Item 397: the incident row reads the inbox (errors + grading, ~1.5 s on
-    # staging 21/12), so it runs beside the other rows instead of adding to them.
-    beside_keys = [k for k in BESIDE_QUEUES if (admin or k not in ADMIN_ONLY_QUEUES) and k not in UNAVAILABLE]
-    with ThreadPoolExecutor(max_workers=max(1, len(beside_keys)), thread_name_prefix="staff-attention") as pool:
-        beside = {key: pool.submit(_attempt, ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue())
-                  for key in beside_keys}
-        queues: dict[str, Any] = {}
-        for key in QUEUE_ORDER:
-            if not admin and key in ADMIN_ONLY_QUEUES:
-                continue
-            extra = {"ai_failed": None} if key == "writing_review" else {}
-            if key in UNAVAILABLE:
-                queues[key] = _unavailable_queue(**extra)
-            elif key in beside:
-                queues[key] = None   # filled in below, keeping QUEUE_ORDER
-            else:
-                queues[key] = _attempt(ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue(**extra))
+    queues: dict[str, Any] = {}
+    for key in QUEUE_ORDER:
+        if not admin and key in ADMIN_ONLY_QUEUES:
+            continue
+        extra = {"ai_failed": None} if key == "writing_review" else {}
+        if key in UNAVAILABLE:
+            queues[key] = _unavailable_queue(**extra)
+        else:
+            queues[key] = _attempt(ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue(**extra))
 
-        out: dict[str, Any] = {
-            "queues": queues,
-            "classes_week": _attempt(ctx, "classes_week", lambda: classes_week(ctx), None),
-            "attention_learners": _attempt(ctx, "attention_learners", lambda: attention_learners(ctx), None),
+    out: dict[str, Any] = {
+        "queues": queues,
+        "classes_week": _attempt(ctx, "classes_week", lambda: classes_week(ctx), None),
+        "attention_learners": _attempt(ctx, "attention_learners", lambda: attention_learners(ctx), None),
+    }
+    if admin:
+        out["ops_week"] = {
+            "on_time_rate": _attempt(ctx, "ops_week.on_time_rate", lambda: on_time_rate(ctx), None),
+            "inactive_learners": _attempt(ctx, "ops_week.inactive_learners", lambda: inactive_learners(ctx), None),
+            "review_wait_median_hours": _attempt(ctx, "ops_week.review_wait_median_hours",
+                                                 lambda: review_wait_median_hours(ctx), None),
         }
-        if admin:
-            out["ops_week"] = {
-                "on_time_rate": _attempt(ctx, "ops_week.on_time_rate", lambda: on_time_rate(ctx), None),
-                "inactive_learners": _attempt(ctx, "ops_week.inactive_learners",
-                                              lambda: inactive_learners(ctx), None),
-                "review_wait_median_hours": _attempt(ctx, "ops_week.review_wait_median_hours",
-                                                     lambda: review_wait_median_hours(ctx), None),
-            }
-        for key, future in beside.items():
-            queues[key] = future.result()
     out["sources_failed"] = list(dict.fromkeys(ctx.failed))
     out["generated_at"] = ctx.now
     return out
