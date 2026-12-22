@@ -589,6 +589,8 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
 export function ListeningTestSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof listeningTestParams> | null>(null);
+  // Only a mock sitting is timed; the copy of an ordinary test must not mention a timer.
+  const timedByMock = Boolean(params?.sittingId || params?.mockEmbed);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
   // D-442: the attempt is pinned to the removed legacy page; show the notice, never navigate there.
   const [retiredAttempt, setRetiredAttempt] = useState(false);
@@ -633,6 +635,9 @@ export function ListeningTestSession() {
   const [audioReloadKey, setAudioReloadKey] = useState(0);
   const [resumeOffset, setResumeOffset] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // Where this attempt's audio got to. A tag that failed before its metadata
+  // reports currentTime 0, so a reload cannot read the position from it.
+  const lastAudioPositionRef = useRef<number | null>(null);
   const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
   const [samplePlaying, setSamplePlaying] = useState(false);
   const [sampleError, setSampleError] = useState('');
@@ -680,12 +685,12 @@ export function ListeningTestSession() {
 
   const prepareAudioError = useCallback(() => {
     const msg = navigator.onLine
-      ? 'Unable to load audio. Reload the audio; the test timer continues.'
+      ? (timedByMock ? 'Unable to load audio. Reload the audio; the test timer continues.' : 'Unable to load audio. Reload the audio to continue.')
       : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
     audioErrorRef.current = msg;
     stopBuffering();
     return msg;
-  }, [stopBuffering]);
+  }, [stopBuffering, timedByMock]);
   // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
   // request and the DOM of the existing player.
   const [examRoom, setExamRoom] = useState(false);
@@ -1393,7 +1398,9 @@ export function ListeningTestSession() {
     setPlaying(false); setPlaybackStarted(false); audioEndedRef.current = false; setAudioEnded(false); applyAudioError('');
     setCurrentTime(0); setAudioReloadKey((value) => value + 1);
     setAttempt(nextAttempt); setResumeAvailable(false);
-    setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
+    const startOffset = Number.isFinite(offset) ? Math.max(0, Number(offset)) : null;
+    lastAudioPositionRef.current = startOffset;
+    setResumeOffset(startOffset);
     const firstQuestion = Number(listeningQuestions(nextTest)[0]?.question?.q_num || 0);
     setCurrentQuestion(firstQuestion || null);
     setActiveSection(Number((nextTest?.sections || [])[0]?.section_num || 1));
@@ -1646,13 +1653,13 @@ export function ListeningTestSession() {
       setPlaying(false);
       setAudioPromptOpen(false);
       applyAudioError(navigator.onLine
-        ? 'Audio could not start. Reload the audio and select Play. The test timer continues.'
+        ? `Audio could not start. Reload the audio and select Play.${timedByMock ? ' The test timer continues.' : ''}`
         : 'You are offline and audio could not start. Keep this tab open; audio will reload when the connection returns.');
       // A rejected first play may be retried. A rejected RESUME must retain the
       // single-shot latch so it can never become a restart-from-zero affordance.
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
-  }, [audioEnded, playbackStarted, playing, practice]);
+  }, [audioEnded, playbackStarted, playing, practice, timedByMock]);
   const toggleAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -1688,7 +1695,13 @@ export function ListeningTestSession() {
   const retryAudio = useCallback(async () => {
     if (!params || (!attempt && !params.adminPreview) || audioRetrying) return;
     if (!examRoomRef.current && !nonRoomCanEditRef.current) return;
-    const mediaOffset = Number(audioRef.current?.currentTime);
+    const audio = audioRef.current;
+    const heard = lastAudioPositionRef.current;
+    // Exam audio only moves forward, so a tag that fell back to 0 loses to the
+    // position already reached. Practice audio can be rewound: trust the tag.
+    const mediaOffset = audio && audio.readyState >= 1
+      ? (practice ? audio.currentTime : Math.max(audio.currentTime, heard ?? 0))
+      : heard;
     setAudioRetrying(true);
     try {
       const refreshed = normalizeListeningTest(await window.api.get(params.adminPreview
@@ -1696,7 +1709,7 @@ export function ListeningTestSession() {
         : withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
           ['class_item', params.classItem],
         ])));
-      const offset = params.adminPreview ? 0 : params.sittingId || !Number.isFinite(mediaOffset)
+      const offset = params.adminPreview ? 0 : params.sittingId || mediaOffset == null
         ? await resolveAudioOffset(attempt!, refreshed)
         : Math.max(0, mediaOffset);
       audioRef.current?.pause();
@@ -1704,7 +1717,9 @@ export function ListeningTestSession() {
       setPlaybackStarted(false);
       audioEndedRef.current = false;
       setAudioEnded(false);
-      setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
+      const nextOffset = Number.isFinite(offset) ? Math.max(0, Number(offset)) : null;
+      lastAudioPositionRef.current = nextOffset;
+      setResumeOffset(nextOffset);
       setTestData(refreshed);
       audioSessionTokenRef.current += 1;
       setAudioReloadKey((value) => value + 1);
@@ -1715,7 +1730,7 @@ export function ListeningTestSession() {
     } finally {
       setAudioRetrying(false);
     }
-  }, [attempt, audioRetrying, params, resolveAudioOffset]);
+  }, [attempt, audioRetrying, params, practice, resolveAudioOffset]);
 
   useEffect(() => {
     if (!audioError) return undefined;
@@ -2197,10 +2212,12 @@ export function ListeningTestSession() {
           audioEndedRef.current = true;
           setAudioEnded(true);
           setAudioPromptOpen(false);
+          lastAudioPositionRef.current = knownDuration;
           setResumeOffset(knownDuration);
           setCurrentTime(knownDuration);
         } else {
           const target = knownDuration > 0 ? Math.min(clamped, Math.max(0, knownDuration - 0.25)) : clamped;
+          lastAudioPositionRef.current = target;
           setResumeOffset(clamped);
           if (audioRef.current) {
             try { audioRef.current.currentTime = target; } catch {}
@@ -2266,10 +2283,18 @@ export function ListeningTestSession() {
         const audio = event.currentTarget;
         audio.volume = Math.min(1, Math.max(0, volume));
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
-        if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; setCurrentTime(target); } catch {} }
+        if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
         applyAudioError(''); setAudioRetrying(false);
       }}
-      onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+      onTimeUpdate={(event) => {
+        const audio = event.currentTarget;
+        if (audio === audioRef.current && audio.readyState >= 1) {
+          lastAudioPositionRef.current = practice
+            ? audio.currentTime
+            : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
+        }
+        setCurrentTime(audio.currentTime);
+      }}
       onWaiting={(event) => {
         if (event.currentTarget === audioRef.current) startBufferingDelay();
       }}
@@ -2293,7 +2318,7 @@ export function ListeningTestSession() {
     <section className="ft-rules" aria-labelledby="listening-sound-check-title">
       <h2 id="listening-sound-check-title">Sound check</h2>
       <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
-      <p>The sample is not part of the test.{!resumeAvailable ? ' The timer has not started.' : ''}</p>
+      <p>The sample is not part of the test.{!resumeAvailable ? (timedByMock ? ' The timer has not started.' : ' The test has not started.') : ''}</p>
       <div className="ft-audio-controls">
         <button
           className="ft-control-btn ghost"

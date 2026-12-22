@@ -369,7 +369,9 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
     courses = { items: [{ product_slug: 'writing-6', credits: { carry_balance: 7, carry_expires_at: '2026-12-30T16:59:59Z' } }] };
     await mount();
     expect(screen.getByText('hết ngày 21/02/2027')).toBeTruthy();
-    expect(screen.getByText(/40 lượt · cộng vào số lượt bạn đang có; Writing và Speaking dùng chung/)).toBeTruthy();
+    // Item 447: credits work only for the skills in the course (Terms 3.1).
+    expect(screen.getByText(/40 lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('dùng chung');
     expect(screen.getByText('Chuyển từ kỳ trước: 7 lượt, dùng đến 30/12/2026')).toBeTruthy();
     expect(screen.getByText(/Đã kích hoạt\. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng/)).toBeTruthy();
     // Intentional D-150 contract update: "Bắt đầu học" now includes `?product=<slug>`.

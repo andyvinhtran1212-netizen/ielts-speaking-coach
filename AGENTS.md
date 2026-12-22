@@ -134,6 +134,7 @@ When auditing or editing `backend/content/**/*.md`:
 - **Metadata truth matters.** Frontmatter fields (`category`, `slug`, `related_pages`, `next_articles`, `compare_with`, `prerequisites`, `pathways`) must point to slugs that actually exist.
 - **Progression and compare links must be semantically useful** — not just vaguely related pages. A broken or misleading link is worse than an empty list.
 - **Avoid stale internal links.** Before adding a slug reference, verify the target file exists. `test_grammar_wiki_ref_drift` fails CI when a `related_pages`/`next_articles`/`compare_with`/`prerequisites` slug does not resolve to a live article.
+- **Every live article needs at least one visible inbound link.** In the same PR, list a new article in `related_pages`, `compare_with`, `prerequisites` or the first three `next_articles` of another live article (the page shows only three `next_articles`); `test_grammar_wiki_inbound_links` fails CI on an orphan.
 - **Keep category truth aligned with filesystem location.** A file in `sentence-structures/` should have `category: sentence-structures`.
 - **Do not leave batch-scope files misleadingly incomplete.** If a remediation batch touches 10 files, all 10 should be in a consistent state before the batch is closed.
 - **`common_error_tags` should be precise, not broad** — fewer, accurate tags are better than many vague ones.

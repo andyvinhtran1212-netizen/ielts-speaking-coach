@@ -58,6 +58,8 @@ beforeEach(() => {
     if (path === '/admin/overview') return overview();
     if (path.startsWith('/admin/ai-usage')) return usage;
     if (path.startsWith('/admin/analytics/foot-traffic')) return traffic();
+    // Item 434A: Chi phí AI also reads the Writing rating summary on its own.
+    if (path === '/admin/writing/grade-ratings/summary') return [];
     throw new Error(`unexpected ${path}`);
   });
   Object.assign(window, { api });
@@ -187,7 +189,13 @@ describe('AdminReports', () => {
 
   it('a failed source breaks only its tab: error with Tải lại, no number, and a retry reads again', async () => {
     nav.search = 'tab=chi-phi-ai';
-    api.getWith.mockRejectedValueOnce(new Error('503'));
+    const answer = api.getWith.getMockImplementation()!;
+    let failed = false;
+    api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path.startsWith('/admin/ai-usage') && !failed) { failed = true; throw new Error('503'); }
+      return answer(path, ...rest);
+    });
+    const usageReads = () => api.getWith.mock.calls.filter(([path]) => String(path).startsWith('/admin/ai-usage')).length;
     render(<AdminReports />);
     await settle();
     const alert = screen.getByRole('alert');
@@ -197,7 +205,7 @@ describe('AdminReports', () => {
     await act(async () => { fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại' })); });
     await settle();
     expect(screen.getByText('Chi phí trong kỳ')).toBeTruthy();
-    expect(api.getWith).toHaveBeenCalledTimes(2);
+    expect(usageReads()).toBe(2);
   });
 
   it('a foreign shape is an error, never an empty report', async () => {
