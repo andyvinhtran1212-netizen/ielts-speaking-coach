@@ -30,7 +30,7 @@
 /* 390 px: each row is a card; the short title replaces the long one. */
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-8) var(--av2-space-6) var(--av2-space-10); }
-  .table, .table tbody, .table tr, .table th, .table td { display: block; }
+  .table, .caption, .table tbody, .table tr, .table th, .table td { display: block; }
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .table tbody tr { padding: var(--av2-space-6) 0; }
   .table th, .table td { padding: var(--av2-space-2) 0; }
