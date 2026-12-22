@@ -54,15 +54,20 @@ export function submitDialogModel({ questions, strings, costNote = null }) {
 
 /**
  * The manual submit button. Offline wins (the label itself changes, FR-014),
- * then a submit in flight, then a read-only tab, then unsaved answers.
- * @param {{ online: boolean, submitting?: boolean, unsaved?: number, readOnly?: boolean, strings: any, disabledReason?: string | null }} input
+ * then a submit in flight, then a read-only tab, then unsaved answers. The reason
+ * says the same as the save line: on its way, being sent again, or up to the learner.
+ * @param {{ online: boolean, submitting?: boolean, unsaved?: number, notSaved?: 'retrying' | 'failed' | null, readOnly?: boolean, strings: any, disabledReason?: string | null }} input
+ *   `notSaved` is set while the last save did not go through.
  *   `disabledReason` is a surface-specific reason passed through as is.
- * @returns {{ label: string, disabled: boolean, reason: string | null, why: 'offline' | 'submitting' | 'read_only' | 'saving' | 'surface' | null }}
+ * @returns {{ label: string, disabled: boolean, reason: string | null, why: 'offline' | 'submitting' | 'read_only' | 'saving' | 'not_saved' | 'surface' | null }}
  */
-export function submitButtonState({ online, submitting = false, unsaved = 0, readOnly = false, strings, disabledReason = null }) {
+export function submitButtonState({ online, submitting = false, unsaved = 0, notSaved = null, readOnly = false, strings, disabledReason = null }) {
   if (!online) return { label: strings.waitingConnection, disabled: true, reason: strings.waitingConnection, why: 'offline' };
   if (submitting) return { label: strings.submit, disabled: true, reason: strings.submitBusySubmitting, why: 'submitting' };
   if (readOnly) return { label: strings.submit, disabled: true, reason: strings.submitReadOnly, why: 'read_only' };
+  if (unsaved > 0 && notSaved) {
+    return { label: strings.submit, disabled: true, reason: notSaved === 'failed' ? strings.submitSaveFailed : strings.submitNotSaved, why: 'not_saved' };
+  }
   if (unsaved > 0) return { label: strings.submit, disabled: true, reason: strings.submitBusySaving, why: 'saving' };
   if (disabledReason) return { label: strings.submit, disabled: true, reason: disabledReason, why: 'surface' };
   return { label: strings.submit, disabled: false, reason: null, why: null };
@@ -92,7 +97,7 @@ export function saveStatusText(status, strings) {
     case 'saving': return { text: strings.saving, retry: null, tone: 'busy' };
     case 'saved': return { text: t ? strings.savedAt(t) : null, retry: null, tone: 'quiet' };
     case 'retrying': return { text: strings.notSaved, retry: null, tone: 'warning' };
-    case 'failed': return { text: strings.notSaved, retry: strings.retry, tone: 'warning' };
+    case 'failed': return { text: strings.saveFailed, retry: strings.retry, tone: 'warning' };
     default: return { text: t ? strings.savedAt(t) : null, retry: null, tone: 'quiet' };
   }
 }

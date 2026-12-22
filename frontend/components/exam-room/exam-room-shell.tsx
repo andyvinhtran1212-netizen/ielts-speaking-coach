@@ -267,6 +267,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     online: !offline,
     submitting: submitting || outcome === 'submitting',
     unsaved: pendingSaves,
+    notSaved: saveStatus.state === 'retrying' || saveStatus.state === 'failed' ? saveStatus.state : null,
     readOnly: !canWrite,
     strings,
     disabledReason: submit.disabledReason ?? null,

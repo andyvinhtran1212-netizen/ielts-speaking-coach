@@ -578,6 +578,29 @@ describe('write right gained after another tab (FR-010, FR-013, HOLD #2555)', ()
     vi.useRealTimers();
   });
 
+  it('a save that keeps failing: "Retrying" stays through the automatic retries, then Retry saves', async () => {
+    vi.useFakeTimers();
+    const seen: string[] = [];
+    let retry: (() => void) | null = null;
+    const save = vi.fn((): Promise<unknown> => Promise.reject(new Error('503')));
+    const p = writingProps({
+      saveWriting: save,
+      onSaveStatus: (status) => {
+        if (seen.at(-1) !== status.state) seen.push(status.state);
+        retry = status.state === 'failed' ? status.onRetry : null;
+      },
+    });
+    render(<MockWritingRoom {...p} />);
+    fireEvent.change(screen.getByLabelText('Answer for Task 1'), { target: { value: 'server one more' } });
+    await act(() => vi.advanceTimersByTimeAsync(15_000 + 6 * 5_000 + 100));
+    expect(save).toHaveBeenCalledTimes(7);
+    expect(seen).toEqual(['idle', 'saving', 'retrying', 'failed']);
+    save.mockImplementation(() => Promise.resolve({}));
+    await act(async () => { retry!(); await vi.advanceTimersByTimeAsync(0); });
+    expect(seen).toEqual(['idle', 'saving', 'retrying', 'failed', 'saving', 'saved']);
+    vi.useRealTimers();
+  });
+
   it('unsaved text here and the server still at our last save: keeps ours and re-sends it', async () => {
     const p = writingProps({ saveWriting: vi.fn(() => Promise.reject(new Error('offline'))) });
     const { rerender } = render(<MockWritingRoom {...p} />);

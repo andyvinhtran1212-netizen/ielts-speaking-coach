@@ -1,5 +1,6 @@
 // EXAMROOM-0066 T002 (G08-T03): ExamRoomShell and its parts on G03 components.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExamRoomShell, formatClock, unsavedCount } from '@/components/exam-room/exam-room-shell';
@@ -254,12 +255,51 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.queryByRole('button', { name: 'Submit test' })).toBeNull();
   });
 
+  it.each([
+    ['test', 'Submit test', 'Retry', [['Saving…', 'Saving your answers…'], ['Not saved. Retrying…', 'Answers not saved yet'], ['Not saved.', 'Answers not saved. Press Retry.']], 'Saved at 10:50'],
+    ['practice', 'Nộp bài', 'Thử lưu lại', [['Đang lưu…', 'Đang lưu bài…'], ['Chưa lưu được, đang thử lại', 'Bài chưa lưu xong'], ['Chưa lưu được.', 'Bài chưa lưu được. Hãy bấm Thử lưu lại.']], 'Đã lưu lúc 10:50'],
+  ] as const)('%s: the save line and the submit reason agree from saving to retrying, failed, Retry and saved', (mode, label, again, words, savedLine) => {
+    function Room() {
+      const [save, setSave] = useState<ExamRoomShellProps['saveStatus']>({ state: 'saving' });
+      return (
+        <>
+          <button type="button" onClick={() => setSave({ state: 'retrying', unsaved: 1 })}>drop</button>
+          <button type="button" onClick={() => setSave({ state: 'failed', unsaved: 1, onRetry: () => setSave({ state: 'saving' }) })}>give up</button>
+          <button type="button" onClick={() => setSave({ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) })}>ack</button>
+          <ExamRoomShell {...base({ mode, saveStatus: save, submit: { label, onSubmit: vi.fn(() => Promise.resolve()) } })} />
+        </>
+      );
+    }
+    render(<Room />);
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const submit = () => screen.getByRole('button', { name: label }) as HTMLButtonElement;
+    const shows = ([line, reason]: readonly [string, string]) => {
+      expect(screen.getByText(line)).toBeTruthy();
+      expect(submit().disabled).toBe(true);
+      expect(document.getElementById(submit().getAttribute('aria-describedby')!)!.textContent).toBe(reason);
+    };
+    shows(words[0]);
+    press('drop');
+    shows(words[1]);
+    expect(screen.queryByRole('button', { name: again })).toBeNull();
+    press('give up');
+    shows(words[2]);
+    press(again);
+    shows(words[0]);
+    press('ack');
+    expect(screen.getByText(savedLine)).toBeTruthy();
+    expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute('aria-describedby')).toBeNull();
+  });
+
   it('save failure shows Retry', () => {
     const onRetry = vi.fn();
     render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, onRetry } })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalled();
-    expect(screen.getByText('Not saved. Retrying…')).toBeTruthy();
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(screen.queryByText(/Retrying/)).toBeNull();
+    expect(screen.getByText('Answers not saved. Press Retry.')).toBeTruthy();
   });
 });
 
@@ -373,7 +413,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
   it('unsaved answers lock the manual submit with a reason', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'retrying', unsaved: 2 } })} />);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
-    expect(screen.getByText('Saving your answers…')).toBeTruthy();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
   it('says "saved and submitted" only when the surface reports confirmed', () => {
@@ -445,7 +485,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'retrying', unsaved: 1 }} />);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByText('Saving your answers…')).toBeTruthy();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
   it('closes an open box when the session expires', async () => {
