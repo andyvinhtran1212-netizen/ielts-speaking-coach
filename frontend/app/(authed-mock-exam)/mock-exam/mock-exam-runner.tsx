@@ -119,8 +119,8 @@ interface Prompt {
 interface WritingBridge {
   flush(): Promise<void>;
   finalize(): Promise<{ task1_text: string; task2_text: string }>;
-  /** Exam-room Writing only (FR-012 loss guard). */
-  hasUnsavedText?(): boolean;
+  /** Text in the boxes the server has not acknowledged, before a final submit reads them. */
+  hasUnsavedText(): boolean;
 }
 
 const POLL_MS = 8_000;
@@ -491,6 +491,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         abortRef.current?.abort();
         return { task1_text: task1Ref.current, task2_text: task2Ref.current };
       },
+      hasUnsavedText() {
+        return !finalizedRef.current && dirtyRef.current;
+      },
     };
     register(bridge);
     return () => register(null);
@@ -744,6 +747,8 @@ export function MockExamRunner() {
   const activeSectionRef = useRef<Section | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const writingBridgeRef = useRef<WritingBridge | null>(null);
+  /** A Writing submit was sent and the server has not answered that it took it. */
+  const writingSubmitOpenRef = useRef(false);
   const finalWritingBodyRef = useRef<{ task1_text: string; task2_text: string } | null>(null);
   const timerAnchorRef = useRef({ section: null as Section | null, seconds: 0, at: 0 });
   const timerSubmitTriggeredRef = useRef<Section | null>(null);
@@ -1141,6 +1146,7 @@ export function MockExamRunner() {
   // invigilator collection. The boxes are read once: every retry sends the same
   // text until the section settles.
   const postFinalWriting = useCallback(async (sittingId: string) => {
+    writingSubmitOpenRef.current = true;
     if (!finalWritingBodyRef.current) {
       finalWritingBodyRef.current = await writingBridgeRef.current?.finalize()
         || { task1_text: '', task2_text: '' };
@@ -1150,6 +1156,7 @@ export function MockExamRunner() {
       `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/writing/submit`,
       body,
     );
+    writingSubmitOpenRef.current = false;
     // The server keeps the first text it closed the section with and answers a
     // later submit with that paper: a success, but not proof this text is in.
     if (!keptFinalWriting(reply, body)) return;
@@ -1161,8 +1168,8 @@ export function MockExamRunner() {
 
   /**
    * Hands Writing in while the invigilator collects it, sharing the submit latch
-   * so the text is never on its way twice. Resolves only once the server took a
-   * submit; otherwise it throws and the caller tries again.
+   * so the text is never on its way twice. Resolves only once the server holds the
+   * text of this tab; otherwise it throws and the caller tries again.
    */
   const submitCollectedWriting = useCallback(async () => {
     const sittingId = currentSittingRef.current;
@@ -1176,7 +1183,14 @@ export function MockExamRunner() {
       submitTimersRef.current.clear();
     }
     // Without the boxes there is no text to send; never submit blanks for them.
-    if (!finalWritingBodyRef.current && !writingBridgeRef.current) throw new Error('missing-writing-bridge');
+    const bridge = writingBridgeRef.current;
+    if (!finalWritingBodyRef.current && !bridge) throw new Error('missing-writing-bridge');
+    // Nothing unsaved here: the server's draft stands. It can be newer than these
+    // boxes, from another tab or device, and a submit would write over it.
+    if (!writingSubmitOpenRef.current && !bridge?.hasUnsavedText()) {
+      flushSecuredRef.current.add('writing');
+      return;
+    }
     submittingRef.current = true;
     owedSubmitRef.current = null;
     manualRetryRef.current = null;
@@ -1226,7 +1240,7 @@ export function MockExamRunner() {
       try {
         if (pendingCollectionSection === 'writing') {
           // The server refuses Writing drafts from the moment it is collected, so
-          // the submit carries the text. No acknowledgement before it succeeds.
+          // a submit carries any unsaved text. No acknowledgement before it succeeds.
           if (!writingSubmitted) await submitCollectedWriting();
           writingSubmitted = true;
         } else {
