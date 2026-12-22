@@ -313,12 +313,27 @@ for (const [width, height] of [[844, 390], [390, 844], [1280, 720]]) {
       if (await structure.isVisible()) await structure.click();
       await confirm.click();
       await expect(page.locator('[data-outcome="confirmed"]')).toBeVisible();
-      if (flagged) await expect(roomRoot(page).getByText(warning)).toBeInViewport({ ratio: 1 });
+      if (flagged) await expect(page.getByRole('button', { name: 'Đã hiểu' })).toBeInViewport({ ratio: 1 });
+      if (flagged) await expect(page.locator('dialog[open]').getByText(warning)).toBeInViewport({ ratio: 1 });
       else await expect(page.locator('[data-outcome="confirmed"]')).toBeInViewport({ ratio: 1 });
       if (process.env.ROOM_SHOTS) await page.screenshot({ path: `${process.env.ROOM_SHOTS}/503-${flagged ? 'canh-bao' : 'da-nop'}-${width}x${height}.png` });
     });
   }
 }
+
+test('timed on a phone: time up on the prompt tab still shows why the essay is not marked', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const warning = 'Bài có dưới 100 từ nên không được chấm.';
+  await setup(context, page, { timed: true, expired: true, prompt: LONG, draft: words(60), submitAck: { is_flagged: true, message: warning } });
+  await page.goto('/writing/dashboard');
+  await page.locator(card).click();
+  await expect(roomRoot(page).getByRole('tab', { name: 'Đề bài' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('dialog[open]').getByText(warning)).toBeInViewport({ ratio: 1 });
+  if (process.env.ROOM_SHOTS) await page.screenshot({ path: `${process.env.ROOM_SHOTS}/503-canh-bao-tab-de-bai-390x844.png` });
+  await page.getByRole('button', { name: 'Đã hiểu' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('[data-outcome="confirmed"]')).toBeInViewport({ ratio: 1 });
+});
 
 test('closing the room gives the list its scroll and focus back', async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 500 });

@@ -56,19 +56,17 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const noticeRef = useRef<HTMLDivElement>(null);
   const trackedShort = useRef(false);
   const trackedStructure = useRef(false);
 
   useEffect(() => { if (s.phase === 'ready' && !s.recovery) areaRef.current?.focus(); }, [s.phase, s.recovery]);
 
   // The result appears above the two columns, out of sight when a low window was scrolled down to the submit button.
-  const warned = s.outcome === 'confirmed' && s.notice?.kind === 'warning';
-  useEffect(() => {
-    if (s.outcome === 'idle') return;
-    if (overlayRef.current) overlayRef.current.scrollTop = 0;
-    if (warned) noticeRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [s.outcome, warned]);
+  useEffect(() => { if (s.outcome !== 'idle' && overlayRef.current) overlayRef.current.scrollTop = 0; }, [s.outcome]);
+
+  // "Submitted but not marked" is a box, not only a notice: the notice sits in the answer tab, which a phone may be hiding.
+  const [warningRead, setWarningRead] = useState(false);
+  const unmarked = s.outcome === 'confirmed' && s.notice?.kind === 'warning' ? s.notice.text : null;
 
   const lastSaved = clockLabel(s.lastSavedAt);
   const words = countWords(s.text);
@@ -160,7 +158,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         <Button id="modal-close" className={styles.closeInline} variant="secondary" size="sm" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng bài</Button>
       ) : null}
       {timed ? <p className={styles.timer}>Thời gian làm bài {s.totalMinutes} phút</p> : null}
-      {s.notice ? <div ref={noticeRef}><Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice></div> : null}
+      {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice> : null}
       <label className={styles.srOnly} htmlFor="modal-essay-textarea">Bài viết của bạn</label>
       <textarea
         id="modal-essay-textarea"
@@ -215,6 +213,12 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const selfChecks = s.allowSoftCheck ? writingSelfCheckPrompts(s.taskType) : [];
   const dialogs = (
     <>
+      <Dialog
+        open={Boolean(unmarked) && !warningRead} onClose={() => setWarningRead(true)} tone="warning" title="Bài đã nộp nhưng không được chấm"
+        actions={<Button variant="primary" onClick={() => setWarningRead(true)}>Đã hiểu</Button>}
+      >
+        <p>{unmarked}</p>
+      </Dialog>
       <Dialog
         open={step.kind === 'spell'} onClose={closeStep} title="Có thể có lỗi chính tả"
         actions={<><Button variant="primary" onClick={closeStep}>Quay lại sửa</Button><Button variant="secondary" onClick={() => { setStep({ kind: 'none' }); void startSubmit(true); }}>Vẫn nộp</Button></>}

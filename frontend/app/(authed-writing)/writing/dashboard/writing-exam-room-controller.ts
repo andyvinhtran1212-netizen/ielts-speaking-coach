@@ -321,7 +321,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       host.pageNotice(kind, message);
       if (closeRoom) finish(true);
       // The frame already says a timed essay was submitted; a warning must be read here too, since closing may leave the page.
-      else publish(snap.timed && kind === 'success' ? { outcome: 'confirmed' } : { outcome: 'confirmed', notice: { kind, text: message } });
+      else publish({ outcome: 'confirmed', notice: snap.timed && kind === 'success' ? null : { kind, text: message } });
       await host.refreshLists();
     };
     const finishAcknowledged = (ack: Any, successText: string) => (ack.isFlagged
