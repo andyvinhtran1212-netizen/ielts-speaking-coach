@@ -154,7 +154,8 @@ const isPhone = () => window.matchMedia?.(PHONE).matches === true;
 export interface FilterSheet {
   /** Names of what is chosen inside the sheet: counted on the button, listed beside the count. */
   activeLabels: readonly string[];
-  matches: number;
+  /** `null` while the server is read again or failed: the sheet then claims no count. */
+  matches: number | null;
   /** What the list holds: "đề", "bài". */
   noun: string;
 }
@@ -164,6 +165,7 @@ function FilterSheetButton({ sheet, onClear, children }: { sheet: FilterSheet; o
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const chosen = sheet.activeLabels.length;
+  const done = sheet.matches === null ? 'Xem kết quả' : sheet.matches ? `Xem ${sheet.matches} ${sheet.noun}` : 'Đóng';
   return (
     <>
       <Button
@@ -187,14 +189,14 @@ function FilterSheetButton({ sheet, onClear, children }: { sheet: FilterSheet; o
           <>
             <Button variant="secondary" onClick={onClear}>Xoá bộ lọc</Button>
             <Button className={styles.sheetDone} onClick={() => setOpen(false)}>
-              {sheet.matches ? `Xem ${sheet.matches} ${sheet.noun}` : 'Đóng'}
+              {done}
             </Button>
           </>
         )}
       >
         <div className={styles.sheet}>
           {children}
-          <p role="status" className={styles.sheetNone}>{sheet.matches ? '' : `Không có ${sheet.noun} nào khớp.`}</p>
+          <p role="status" className={styles.sheetNone}>{sheet.matches !== 0 ? '' : `Không có ${sheet.noun} nào khớp.`}</p>
         </div>
       </Dialog>
     </>
