@@ -169,7 +169,7 @@ _RESUME_SOURCES = (
     # (kind, table, extra columns)
     ("speaking", "sessions", "part, mode"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
-    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id"),
+    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
 
@@ -193,6 +193,35 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
         return {}
     rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
     return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
+
+
+# Programmes whose forms run on /listening/programmes/form/<id>: the ones the
+# Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
+# a test keeps the two equal).
+_FORM_PROGRAMMES = frozenset({
+    "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
+})
+
+
+def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
+    """Titles, plus which of these tests are programme forms, in one read."""
+    if not ids:
+        return {}, frozenset()
+    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
+            .execute()).data or []
+    return ({str(r["id"]): r.get("title") or "" for r in rows},
+            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
+
+
+def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
+                           form_ids: frozenset) -> str:
+    """A standalone programme attempt resumes in the programme form, as
+    /listening/overview links it: the exam player cannot open it. `report_only`
+    alone does not make a form (Black Eye papers use it too), so any other or
+    unclassified test keeps the launcher."""
+    if row.get("scoring_policy") == "report_only" and not scope and test_id in form_ids:
+        return f"/listening/programmes/form/{test_id}"
+    return _launch("listening_test", id=test_id, **scope)
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
@@ -228,7 +257,8 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
             continue
         tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles = _titles(sb, tests_table, test_ids)
+        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
+                            else (_titles(sb, tests_table, test_ids), frozenset()))
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
@@ -250,7 +280,7 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                     continue  # no live paper to resume into: never a 404 link
                 href = _launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = _launch("listening_test", id=test_id, **scope)
+                href = _listening_resume_href(r, test_id, scope, form_ids)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):

@@ -61,6 +61,7 @@ jobs:
     outputs:
       run_tests: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.run_tests }}
       run_browser: ${{ github.event_name != 'pull_request' && 'true' || (steps.filter.outputs.run_tests == 'false' && 'false') || (steps.filter_browser.outputs.non_backend == 'false' && steps.filter_browser_data.outputs.backend_data == 'false' && 'false') || 'true' }}
+      admin_pairs: ${{ steps.filter_admin_pairs.outputs.admin_pairs }}
     steps:
       # On pull_request the action lists the PR files through the API (renames
       # count both old and new path), so no checkout is needed.
@@ -769,6 +770,20 @@ jobs:
               - 'backend/content/**'
               - 'backend/services/grammar_quiz_reviewed_sources.json'
 
+      # D-529: the admin route-group step walks all page pairs on a PR only when
+      # an (authed-admin) layout or the verifier itself changes. `[(]` keeps the
+      # parentheses literal for picomatch.
+      - name: Check for admin route-group layout changes
+        id: filter_admin_pairs
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some
+          filters: |
+            admin_pairs:
+              - 'frontend/app/[(]authed-admin[)]/**/layout.tsx'
+              - 'frontend/tooling/verify-admin-route-group-flow.mjs'
+
       - name: Report
         env:
           EVENT: ${{ github.event_name }}
@@ -780,9 +795,9 @@ jobs:
   browser-regression:
     name: Next-native browser regression
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-    # 45: the ADMINGROUP-0077 route-group flow visits every ordered pair of
-    # (authed-admin) pages; after T007 it alone takes ~12 min and the job ran
-    # past 30 (570be010).
+    # 45: in `full` mode the ADMINGROUP-0077 route-group flow visits every
+    # ordered pair of (authed-admin) pages; that alone takes ~12 min and the job
+    # ran past 30 (570be010). Only PRs without a layout change walk `core` (D-529).
     timeout-minutes: 45
     # Job LUÔN chạy và luôn báo check (check bắt buộc của staging): skip ở mức job
     # thì GitHub báo «skipped»; ở đây PR ngoài danh sách chỉ chạy bước báo bỏ qua
@@ -1271,6 +1286,12 @@ jobs:
       # never duplicates the base sheets (FR-005 leftovers are reported).
       - name: Kiểm thí điểm route group admin (ADMINGROUP-0077)
         if: env.RUN_BROWSER == 'true'
+        env:
+          # `core` only on a PR whose `admin_pairs` filter is exactly 'false'.
+          # Everything else walks every ordered pair (`full`): staging and main
+          # pushes, so the SHA to be promoted has its own 812/812 log; nightly;
+          # manual runs; and a PR whose filter is broken or empty.
+          ADMIN_ROUTE_GROUP_PAIRS: ${{ github.event_name == 'pull_request' && needs.changes.outputs.admin_pairs == 'false' && 'core' || 'full' }}
         run: node tooling/verify-admin-route-group-flow.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm luồng Admin Reading Attempts native + rollback
@@ -1700,14 +1721,16 @@ jobs:
             /tmp/dictation-versioned-browser.json \
             /tmp/grammar-managed-quiz-browser.json \
             /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json
+            /tmp/admin-grammar-revision-browser.json \
+            /tmp/grammar-navigation-home-key.png
           node tooling/scan-artifact-secrets.mjs \
             /tmp/next-native-browser.log \
             /tmp/next-native-fixture-api.log \
             /tmp/dictation-versioned-browser.json \
             /tmp/grammar-managed-quiz-browser.json \
             /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json
+            /tmp/admin-grammar-revision-browser.json \
+            /tmp/grammar-navigation-home-key.png
 
       - name: Nộp log server khi lỗi
         if: ${{ failure() && steps.native_log_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
@@ -1721,6 +1744,7 @@ jobs:
             /tmp/grammar-managed-quiz-browser.json
             /tmp/grammar-quiz-history-browser.json
             /tmp/admin-grammar-revision-browser.json
+            /tmp/grammar-navigation-home-key.png
 
       - name: Dừng Next
         if: ${{ always() && env.RUN_BROWSER == 'true' }}

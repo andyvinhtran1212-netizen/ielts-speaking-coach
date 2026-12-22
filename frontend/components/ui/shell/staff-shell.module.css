@@ -141,6 +141,9 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   border: 0;
   background: transparent;
   color: var(--av2-ink);
+}
+/* Doubled: the admin pages load `.av-admin-surface :where(button, input) { font: inherit }` after this file. */
+.searchInput.searchInput {
   font: var(--av2-fw-regular) var(--av2-fs-15) / 1 var(--av2-font-sans);
 }
 .searchInput:focus { outline: none; }
@@ -207,8 +210,10 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
   color: var(--av2-ink);
-  font: var(--av2-fw-strong) var(--av2-fs-13) / 1 var(--av2-font-sans);
   cursor: pointer;
+}
+.accountButton.accountButton {
+  font: var(--av2-fw-strong) var(--av2-fs-13) / 1 var(--av2-font-sans);
 }
 .accountButton[aria-expanded='true'] { background: var(--av2-ink); color: var(--av2-paper); }
 .accountMenu {
@@ -301,11 +306,13 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   border: 0;
   background: transparent;
   color: var(--av2-muted);
-  font: var(--av2-fw-strong) var(--av2-fs-12) / 1.2 var(--av2-font-sans);
   letter-spacing: 0.08em;
   text-align: left;
   text-transform: uppercase;
   cursor: pointer;
+}
+.groupHead.groupHead {
+  font: var(--av2-fw-strong) var(--av2-fs-12) / 1.2 var(--av2-font-sans);
 }
 .groupHead:hover { background: var(--av2-tint); }
 .groupHeadCurrent { color: var(--av2-ink); }

@@ -1795,7 +1795,10 @@ async def get_repeated_phrases(
         except Exception as exc:  # noqa: BLE001
             raise _phrases_unavailable(exc, "speaking_insights.phrases_questions") from exc
 
-    return _aggregate_repeated_phrases(
+    # CPU work that grows with the number of answers: off the event loop, so other
+    # requests are still served meanwhile.
+    return await run_in_threadpool(
+        _aggregate_repeated_phrases,
         response_rows,
         session_rows,
         question_rows,
