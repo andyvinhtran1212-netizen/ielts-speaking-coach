@@ -354,6 +354,37 @@ describe('flag on: boxes in the page (FR-006–FR-008, FR-010, FR-012)', () => {
     expect(within(box).getByRole('button', { name: VI.leaveGo })).toBeTruthy();
   });
 
+  it('Part 2 under the minimum: the hint and the early-stop box show in the room (D-069)', () => {
+    const confirmP2EarlyStop = vi.fn();
+    const calls = app({ confirmP2EarlyStop });
+    const p = player('p2c');
+    p.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'practice' });
+    p.updateView('part2', { speakMinHint: 'Còn 40 giây nữa là đủ.', earlyStopDialogVisible: true, earlyStopSpokenText: '40 giây', earlyStopMinText: '1 phút 20 giây' });
+    shell(p);
+    expect(screen.getByText('Còn 40 giây nữa là đủ.')).toBeTruthy();
+    const box = screen.getByRole('alertdialog');
+    expect(within(box).getByRole('heading', { name: 'Bạn mới nói 40 giây' })).toBeTruthy();
+    fireEvent.click(within(box).getByRole('button', { name: 'Nói tiếp' }));
+    fireEvent.click(within(box).getByRole('button', { name: 'Dừng và làm lại' }));
+    expect(confirmP2EarlyStop.mock.calls).toEqual([[false], [true]]);
+    expect(calls).toEqual([]);
+  });
+
+  it('"‹ Thoát" while the early-stop box is open: that box closes, only the leave box stays', () => {
+    app();
+    const p = player('p2c');
+    p.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'practice' });
+    (window as any).PracticeApp.confirmP2EarlyStop = (stop: boolean) => {
+      if (!stop) p.updateView('part2', { earlyStopDialogVisible: false });
+    };
+    p.updateView('part2', { earlyStopDialogVisible: true, earlyStopSpokenText: '40 giây', earlyStopMinText: '1 phút 20 giây' });
+    shell(p);
+    fireEvent.click(screen.getByText(/Thoát/, { selector: 'button' }));
+    const boxes = screen.getAllByRole('alertdialog');
+    expect(boxes).toHaveLength(1);
+    expect(within(boxes[0]).getByText(VI.leaveTitle)).toBeTruthy();
+  });
+
   it('submit with failed re-records: the count, "Gửi lại bản ghi" first, "Vẫn nộp" second', async () => {
     const calls = app();
     roomWith({ kind: 'submit', unsent: 1 });

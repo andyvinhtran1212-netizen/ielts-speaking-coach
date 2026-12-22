@@ -463,6 +463,7 @@
     _roomMicLostShown = true;
     _roomMicState = 'not_found';
     _updateNativeView('mic', { state: 'not_found', lost: true });
+    _roomCloseEarlyStop();
     if (stopping) {
       // The legacy recorder's onstop does not clear the P1/P3 elapsed timer.
       if (_timerId) { _clearManagedEffect('recording-elapsed', _timerId, 'interval'); _timerId = null; }
@@ -535,8 +536,16 @@
   // when to ask and what each answer does; the room only draws the box.
 
   function _roomDialog(kind, unsent) {
+    _roomCloseEarlyStop();
     _roomDialogKind = kind;
     _updateNativeView('dialog', { kind: kind, unsent: unsent || 0 });
+  }
+
+  // Practice Part 2 asks before stopping under the minimum (D-069). That box
+  // never stays under another one: a room box, a lost microphone or a lost write
+  // right takes it down the "Nói tiếp" way, so the recording goes on as it was.
+  function _roomCloseEarlyStop() {
+    if (_p2EarlyStopDialogOpen) confirmP2EarlyStop(false);
   }
 
   function _roomCloseDialog() {
@@ -544,8 +553,14 @@
     _updateNativeView('dialog', { kind: null, unsent: 0 });
   }
 
+  // Part 2 speaks through its own recorder path, which leaves `_recSubState`
+  // idle: without this the room lets the learner walk out mid-answer unasked.
+  function _roomP2Recording() {
+    return _examRoomMode && _currentState === 'p2c' && _roomRecorderActive();
+  }
+
   function _roomUnsentCount() {
-    var n = (_recSubState === 'recording' || _recordingDirty) ? 1 : 0;
+    var n = (_recSubState === 'recording' || _recordingDirty || _roomP2Recording()) ? 1 : 0;
     n += _roomFullTestUnsent();
     if (_sheet && Array.isArray(_sheet.slots)) {
       n += _sheet.slots.filter(function (slot) { return !!slot.retryBlob; }).length;
@@ -667,6 +682,7 @@
   function setWriteRight(allowed) {
     if (!_examRoomMode) return;
     _roomWriteRight = allowed !== false;
+    if (!_roomWriteRight) _roomCloseEarlyStop();
     if (_roomWriteRight && _roomResumeCompletionPending) retryResumeCompletion();
   }
 
@@ -724,7 +740,7 @@
     }
     // Part 2 keeps its take outside the answer sheet (CR #2649, Codex P2):
     // speaking, uploading, or kept for a retry after a failed send.
-    if (_currentState === 'p2c' || _currentState === 'processing') busy += 1;
+    if ((_currentState === 'p2c' && !_roomP2Recording()) || _currentState === 'processing') busy += 1;
     if (_roomRecStarting > 0 && busy === 0) busy = 1;
     if (_p2RetryQuestionId) busy += 1;
     if (_hasUnsentWork() && busy === 0) busy = 1;
@@ -752,7 +768,7 @@
 
   function _hasUnsentWork() {
     if (_roomLeaving) return false;
-    if (_recSubState === 'recording' || _recordingDirty) return true;
+    if (_recSubState === 'recording' || _recordingDirty || _roomP2Recording()) return true;
     if (_roomFullTestUnsent() > 0) return true;
     return !!(_sheet && Array.isArray(_sheet.slots)
       && _sheet.slots.some(function (slot) { return !!slot.retryBlob; }));
@@ -4226,7 +4242,7 @@
   }
 
   function _renderP2SpeakMinHint() {
-    if (_testMode || (typeof _examRoomMode !== 'undefined' && _examRoomMode)) {
+    if (_testMode) {
       if (typeof _updateNativeView === 'function') _updateNativeView('part2', { speakMinHint: '' });
       return;
     }
@@ -4263,7 +4279,7 @@
   }
 
   function stopP2SpeakingEarly() {
-    if (!_testMode && !(typeof _examRoomMode !== 'undefined' && _examRoomMode)) {
+    if (!_testMode) {
       var minSec = MIN_RECORD_SEC[2];
       var spoken = _getP2SpokenSeconds();
       if (spoken < minSec && typeof _updateNativeView === 'function') {
@@ -4319,6 +4335,8 @@
     _p2EarlyStopDialogOpen = false;
     _p2DiscardRequested = true;
     _closeP2SpeakOverlays();
+    // The cue card says one thing: an older too-short reason is not about this take.
+    _roomView('part2', { tooShort: null });
     _resetRecorder();
     _clearP2SubmissionRetry();
     _showP2Cue();

@@ -22,6 +22,7 @@ import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { callApp, elapsedClock } from './practice-exam-room';
+import styles from './practice-exam-room.module.css';
 import { SpeakingRoomDialogs, dialogKind, useSpeakingLinkGuard } from './speaking-room-dialogs';
 import { SpeakingTabNotice, speakingAttemptKey, useSpeakingTabGuard } from './speaking-tab-guard';
 
@@ -103,7 +104,12 @@ export function PracticeExamRoom({
         leaveCopy={mode === 'test'
           ? (unsentAtOpen ? { ...unsentCopy, lead: undefined } : { lead: undefined })
           : unsentCopy}
-        onLeaveOpen={() => setUnsentAtOpen(callApp('hasUnsavedWork') === true)}
+        onLeaveOpen={() => {
+          // The bar draws its own leave box: the Part 2 "stop early?" box closes
+          // first, the "Nói tiếp" way, so two boxes never stack.
+          callApp('confirmP2EarlyStop', false);
+          setUnsentAtOpen(callApp('hasUnsavedWork') === true);
+        }}
         // The learner chose to drop the unsent takes; the bar navigates itself.
         onLeave={() => { callApp('confirmLeave', true); }}
         title={title}
@@ -126,7 +132,7 @@ export function PracticeExamRoom({
           onReload={() => { tab.reload(); }}
         />
         {showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
-        <div className="flex-1 flex flex-col" data-exam-room-speaking>{children}</div>
+        <div className={`flex-1 flex flex-col ${styles.body}`} data-exam-room-speaking>{children}</div>
       </FocusShell>
       {/* The boxes are dialogs on the top layer; they sit outside the body, inside the room's fonts. */}
       <div className="av2-root">

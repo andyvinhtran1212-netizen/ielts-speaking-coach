@@ -446,7 +446,8 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
         this.onstop();
       }
     }
-    const stream = { active: true, getTracks: () => [{ stop() {} }] };
+    const track = { readyState: 'live', muted: false, stop() {} };
+    const stream = { active: true, getTracks: () => [track], getAudioTracks: () => [track] };
     const controller = new SpeakingRecorderController({
       mediaDevices: { getUserMedia: async () => stream },
       MediaRecorderCtor: FakeMediaRecorder,
@@ -459,6 +460,7 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       _testMode: mode, _playerGeneration: 1, _playerActive: true, _processingRun: 1, _processingTimer: null,
       _audioChunks: [], _recordedBlob: null, _recordingDirty: false,
       _elapsedSecs: 0, _analyser: null, _stream: null, _audioCtx: null,
+      _currentState: 'p2b', _recSubState: 'idle', _timerId: null, _sheet: null,
       _recorder: null, _p2SpeakTimerId: null, _p2SpeakSecsLeft: 0,
       _p2PrepTimerId: null, _p2PrepSecsLeft: 0,
       _p2RetryPlaybackUrl: null, _p2RetryQuestionId: null, _p2NotesRevision: 0,
@@ -537,6 +539,7 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
         if (id === 'int-1') activeInterval = null;
       }
       ${PRACTICE_JS.slice(PRACTICE_JS.indexOf('  function _checkRecordedLength()'), PRACTICE_JS.indexOf('  function submitRecording()'))}
+      ${PRACTICE_JS.slice(PRACTICE_JS.indexOf('  function _hasUnsentWork()'), PRACTICE_JS.indexOf('  function _canLeave(href)'))}
       ${PRACTICE_JS.slice(uploadStart, uploadEnd)}
       ${PRACTICE_JS.slice(shortStart, shortEnd)}
       ${PRACTICE_JS.slice(prepStart, prepEnd)}
@@ -549,6 +552,10 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
         startPrep: startP2Prep,
         clearRetry: _clearP2SubmissionRetry,
         uploadAndGrade: _uploadAndGrade,
+        requestLeave, confirmLeave, setWriteRight, expired: _roomExpired, flush: roomFlush,
+        hasUnsent: _hasUnsentWork,
+        showSpeaking() { _currentState = 'p2c'; },
+        roomLevelTick() { if (_roomTrackEnded()) _roomMicLost(); },
         tick(seconds) {
           for (let i = 0; i < seconds; i++) {
             advanceTimersSecond();
@@ -567,7 +574,7 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       };
     `)(...Object.values(env));
     api.isRecording = () => (native ? controller.isRecording() : true);
-    return { api, alerts, views, submissions, controller };
+    return { api, alerts, views, submissions, controller, track };
   }
 
   for (const native of [true, false]) {
@@ -675,7 +682,8 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
   for (const [label, opts] of [
     ['test_full', { native: true, mode: 'test_full', examRoom: false }],
     ['test_part', { native: true, mode: 'test_part', examRoom: false }],
-    ['examRoom practice', { native: true, mode: null, examRoom: true }],
+    ['test_full in the exam room', { native: true, mode: 'test_full', examRoom: true }],
+    ['test_part in the exam room', { native: true, mode: 'test_part', examRoom: true }],
   ]) {
     test(`${label}: omits minimum hint and early-stop confirmation dialog`, async () => {
       const h = createHarness(opts);
@@ -698,6 +706,139 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       }
     });
   }
+
+  // SPEAKING-ROOM-P2-MINLEN-LOST-1: the exam room keeps the D-069 hint and the
+  // question before an early stop in practice mode.
+  describe('exam room, practice mode', () => {
+    const dialogs = (h) => h.views.filter(([s, p]) => s === 'part2' && 'earlyStopDialogVisible' in p)
+      .map(([, p]) => p.earlyStopDialogVisible);
+
+    async function speakingWithBoxOpen() {
+      const h = createHarness({ native: true, mode: null, examRoom: true });
+      await h.api.startSpeaking();
+      h.api.showSpeaking();
+      h.api.tick(40);
+      h.api.stopEarly();
+      assert.equal(dialogs(h).at(-1), true);
+      return h;
+    }
+
+    function stillRecording(h) {
+      assert.equal(dialogs(h).at(-1), false, 'the early-stop box is down');
+      assert.equal(h.api.isRecording(), true);
+      assert.equal(h.api.timerRunning(), true);
+      assert.equal(h.submissions.length, 0);
+      const before = h.views.length;
+      h.api.confirmEarlyStop(true);
+      assert.equal(h.views.length, before, 'a late "Dừng và làm lại" drops nothing');
+      assert.equal(h.api.isRecording(), true);
+    }
+
+    test('counts down to the minimum and asks before stopping under it', async () => {
+      const h = createHarness({ native: true, mode: null, examRoom: true });
+      try {
+        await h.api.startSpeaking();
+        h.api.tick(40);
+        assert.equal(h.views.filter(([s, p]) => s === 'part2' && 'speakMinHint' in p).at(-1)[1].speakMinHint,
+          'Nói ít nhất 1 phút 20 giây để được chấm. Còn 40 giây nữa là đủ.');
+        h.api.stopEarly();
+        assert.equal(dialogs(h).at(-1), true);
+        assert.equal(h.api.isRecording(), true, 'the question alone stops nothing');
+        h.api.confirmEarlyStop(false);
+        h.api.tick(40);
+        h.api.stopEarly();
+        assert.equal(dialogs(h).at(-1), false, 'at the minimum the stop is immediate');
+        assert.equal(h.submissions.length, 1);
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('"Dừng và làm lại" drops the take and clears an older too-short reason', async () => {
+      const h = await speakingWithBoxOpen();
+      try {
+        h.api.confirmEarlyStop(true);
+        assert.equal(h.api.isRecording(), false);
+        assert.equal(h.submissions.length, 0);
+        assert.equal(h.views.filter(([s, p]) => s === 'part2' && 'tooShort' in p).at(-1)[1].tooShort, null);
+        assert.equal(h.views.filter(([s]) => s === 'state').at(-1)[1], 'p2a');
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('a link while speaking opens the leave box over a closed early-stop box', async () => {
+      const h = await speakingWithBoxOpen();
+      try {
+        assert.equal(h.api.requestLeave('/speaking'), false, 'speaking counts as unsent work');
+        assert.deepEqual(h.views.filter(([s]) => s === 'dialog').at(-1)[1], { kind: 'leave', unsent: 1 });
+        stillRecording(h);
+        h.api.confirmLeave(false);
+        assert.equal(h.api.isRecording(), true, '"Ở lại" keeps speaking');
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('a 401 while speaking opens the sign-in box over a closed early-stop box', async () => {
+      const h = await speakingWithBoxOpen();
+      try {
+        assert.equal(h.api.expired({ status: 401 }), true);
+        assert.deepEqual(h.views.filter(([s]) => s === 'dialog').at(-1)[1], { kind: 'expired', unsent: 1 });
+        stillRecording(h);
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('another tab taking the write right closes the early-stop box', async () => {
+      const h = await speakingWithBoxOpen();
+      try {
+        h.api.setWriteRight(false);
+        stillRecording(h);
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('a microphone lost under the box closes it, so the cut take cannot be dropped by it', async () => {
+      const h = await speakingWithBoxOpen();
+      try {
+        h.track.readyState = 'ended';
+        h.api.roomLevelTick();
+        assert.equal(dialogs(h).at(-1), false);
+        const before = h.views.length;
+        h.api.confirmEarlyStop(true);
+        assert.equal(h.views.length, before);
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('speaking keeps the write right here and counts once', async () => {
+      const h = createHarness({ native: true, mode: null, examRoom: true });
+      try {
+        assert.equal(h.api.hasUnsent(), false);
+        await h.api.startSpeaking();
+        h.api.showSpeaking();
+        assert.equal(h.api.hasUnsent(), true);
+        assert.deepEqual(await h.api.flush(), { secured: false, unsaved: 1 });
+      } finally {
+        h.controller.destroy();
+      }
+    });
+
+    test('outside the room, leaving while speaking is unchanged', async () => {
+      const h = createHarness({ native: true, mode: null, examRoom: false });
+      try {
+        await h.api.startSpeaking();
+        h.api.showSpeaking();
+        assert.equal(h.api.hasUnsent(), false);
+      } finally {
+        h.controller.destroy();
+      }
+    });
+  });
 
   for (const native of [true, false]) {
     test(`early-stop dialog opened at 79s and confirmed at 81s discards recording without upload (native=${native})`, async () => {

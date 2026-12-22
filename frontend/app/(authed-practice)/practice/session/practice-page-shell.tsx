@@ -1388,6 +1388,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     </>
   );
 
+  // Practice Part 2 under the minimum (D-069): the same box with and without the room.
+  const earlyStopDialog = (
+    <Part2EarlyStopDialog
+      open={Boolean(view.part2.earlyStopDialogVisible)}
+      spokenText={view.part2.earlyStopSpokenText || ''}
+      minText={view.part2.earlyStopMinText || ''}
+    />
+  );
+
   if (examRoom) {
     // While the room chunk loads, the page body stays mounted (same ids for
     // practice.js), without the legacy header.
@@ -1395,6 +1404,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       <Suspense fallback={<main className="flex-1 flex flex-col" data-exam-room-loading>{body}</main>}>
         <PracticeExamRoom view={view} activeState={activeState} mode={examRoom.mode} returnHref={returnHref}>
           {body}
+          {earlyStopDialog}
         </PracticeExamRoom>
       </Suspense>
     );
@@ -1407,11 +1417,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       <main className="flex-1 flex flex-col">
         {showLegacyNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         {body}
-        <Part2EarlyStopDialog
-          open={Boolean(view.part2.earlyStopDialogVisible)}
-          spokenText={view.part2.earlyStopSpokenText || ''}
-          minText={view.part2.earlyStopMinText || ''}
-        />
+        {earlyStopDialog}
       </main>
     </>
   );
