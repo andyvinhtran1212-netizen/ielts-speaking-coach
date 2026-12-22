@@ -195,7 +195,7 @@ def _optional_paren_variants(part: str) -> list[str]:
 def answer_matches(user: str | None, expected: str, alternatives: list[str],
                    *, response_policy: dict | None = None,
                    number_forms: bool = False,
-                   answer_forms: bool = False,
+                   answer_forms: int = 0,
                    word_limit: int | None = None) -> bool:
     """Compare a user answer against the canonical answer + its
     alternatives. Cambridge answer keys sometimes retain their printed
@@ -246,7 +246,7 @@ def answer_matches(user: str | None, expected: str, alternatives: list[str],
 
 
 def _extra_forms_match(raw_user: str, candidates: list[Any], *, number_forms: bool,
-                       answer_forms: bool, word_limit: int | None) -> bool:
+                       answer_forms: int, word_limit: int | None) -> bool:
     """The extra Listening-only branches, tried after every old rule failed,
     so they can only add matches. One order for both sides: (answer_forms:
     learner money symbols on the raw text) → normalize_answer → 348 number
@@ -289,6 +289,9 @@ def _extra_forms_match(raw_user: str, candidates: list[Any], *, number_forms: bo
                 shape = forms.KeyShape(key, word_limit)
                 if (forms.canonical_forms(key, shape, learner=False)
                         == forms.canonical_forms(user, shape, learner=True)):
+                    return True
+                if (answer_forms >= 2
+                        and forms.matches_v2(variant, raw_user, word_limit, _prep)):
                     return True
     return False
 
@@ -424,14 +427,19 @@ def score_fields(score: int | None, per_question: list[dict[str, Any]]) -> dict[
 
 NUMBER_FORMS_RULE = "number_forms"
 ANSWER_FORMS_RULE = "answer_forms"
+ANSWER_FORMS_2_RULE = "answer_forms_2"
+# ``answer_forms`` is a level: 0 off, 1 (or True) = D-376's rules, 2 = plus
+# LIS-ANSWER-FORMS-RULES-2. New gradings use the latest level; a stored row is
+# always replayed with the level it was marked with (``row_rule_flags``).
+ANSWER_FORMS_LATEST = 2
 
 
-def answer_forms_allowed(attempt: dict[str, Any] | None) -> bool:
-    """D-376 is practice-only: an attempt that belongs to a mock sitting never
+def answer_forms_allowed(attempt: dict[str, Any] | None) -> int:
+    """The ``answer_forms`` level a new grading may use. D-376 is practice-only: an attempt that belongs to a mock sitting never
     gets the extra written forms, whether or not its paper was pinned (a legacy
     mock with no paper revision falls back to the live key rows, which carry no
     response policy). D-368 number forms keep their own, unchanged scope."""
-    return not (attempt or {}).get("sitting_id")
+    return 0 if (attempt or {}).get("sitting_id") else ANSWER_FORMS_LATEST
 
 
 def row_uses_number_forms(row: dict[str, Any] | None) -> bool:
@@ -439,16 +447,16 @@ def row_uses_number_forms(row: dict[str, Any] | None) -> bool:
     return NUMBER_FORMS_RULE in ((row or {}).get("rules") or [])
 
 
-def row_rule_flags(row: dict[str, Any] | None) -> dict[str, bool]:
+def row_rule_flags(row: dict[str, Any] | None) -> dict[str, int]:
     """The rule keywords that re-create how a stored row was marked:
     ``{"number_forms": …, "answer_forms": …}``. No mark = the old rules."""
     rules = (row or {}).get("rules") or []
-    return {"number_forms": NUMBER_FORMS_RULE in rules, "answer_forms": ANSWER_FORMS_RULE in rules}
+    return {"number_forms": NUMBER_FORMS_RULE in rules, "answer_forms": 2 if ANSWER_FORMS_2_RULE in rules else int(ANSWER_FORMS_RULE in rules)}
 
 
 def check_answer(ak: dict[str, Any], user_answer: Any, *,
                  number_forms: bool = False,
-                 answer_forms: bool = False) -> tuple[bool, list[Any]]:
+                 answer_forms: int = 0) -> tuple[bool, list[Any]]:
     """Mark one ungrouped answer-key row; ``grade_attempt``'s single-question path.
 
     ``number_forms`` (Listening only, D-368) adds the "fifteen" = "15" branch
@@ -492,7 +500,7 @@ def grade_attempt(
     answer_key:      list[dict[str, Any]],
     *,
     number_forms:    bool = False,
-    answer_forms:    bool = False,
+    answer_forms:    int = 0,
 ) -> dict[str, Any]:
     """Grade a complete attempt.
 
@@ -626,6 +634,8 @@ def grade_attempt(
 
     per_question.sort(key=lambda r: r.get("q_num") or 0)
     rules = ([NUMBER_FORMS_RULE] if number_forms else []) + ([ANSWER_FORMS_RULE] if answer_forms else [])
+    if answer_forms >= 2:
+        rules.append(ANSWER_FORMS_2_RULE)
     if rules:
         for row in per_question:
             row["rules"] = list(rules)
