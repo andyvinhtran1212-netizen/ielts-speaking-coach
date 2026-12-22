@@ -158,6 +158,14 @@
   font-size: var(--av2-fs-15);
 }
 
+/* A link on its own line, not one inside a sentence. */
+.link,
+a.meta {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+}
+
 .emptyCard {
   display: grid;
   gap: var(--av2-space-3);
