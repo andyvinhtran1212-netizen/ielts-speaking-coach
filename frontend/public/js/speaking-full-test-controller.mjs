@@ -390,6 +390,40 @@ export class SpeakingFullTestController {
     return this.#rejectedSnapshot();
   }
 
+  markServerConfirmed(sessionId, questionIds) {
+    const sid = cleanId(sessionId);
+    if (!sid) return false;
+    let changed = false;
+    const set = this.confirmed.get(sid) || new Set();
+    for (const rawId of Array.isArray(questionIds) ? questionIds : []) {
+      const qid = cleanId(rawId);
+      if (!qid) continue;
+      const key = `${sid}\u0000${qid}`;
+      if (!set.has(qid)) {
+        set.add(qid);
+        changed = true;
+      }
+      if (this.rejected.delete(key)) changed = true;
+      if (this.retryable.delete(key)) changed = true;
+    }
+    if (set.size) this.confirmed.set(sid, set);
+    if (changed) this.#persist();
+    return changed;
+  }
+
+  clearRejectedForSession(sessionId) {
+    const sid = cleanId(sessionId);
+    if (!sid) return 0;
+    let removed = 0;
+    for (const [key, item] of Array.from(this.rejected.entries())) {
+      if (item.sessionId === sid) {
+        this.rejected.delete(key);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
   async retryFailed() {
     if (this.disposed) throw this.#disposedError();
     const items = Array.from(this.retryable.values());

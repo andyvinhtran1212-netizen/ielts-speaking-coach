@@ -223,6 +223,7 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
       finalize: _fireAndForgetFullTestGrading,
       advance: _advanceTestMode,
       setCompletionPhase: _setFullTestCompletionPhase,
+      deactivate() { _playerActive = false; },
     },
     submitRecording:      submitRecording,`,
   );
@@ -413,5 +414,177 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     await assert.rejects(h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q1', blob: {}, part: 1 }));
     h.app.__test.setCompletionPhase('error', new Error('answers_pending'));
     assert.equal(h.lastCompletion().statusText, 'Bạn đã hết lượt chấm hôm nay.');
+    assert.equal(h.lastCompletion().eyebrowVisible, false);
+  });
+
+  test('M1: receipt arriving after final poll clears stale rejected and finalizes on retry or re-record click', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1']),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 0);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    // Late receipt arrives AFTER the final poll finished.
+    sessions.p1.response_receipts.push({ id: 'rec-late', question_id: 'p1-q2' });
+
+    // Clicking "Ghi lại câu này" re-checks server first, clears rejected, and finalizes without re-recording.
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(h.controller.getSnapshot().rejectedCount, 0);
+    assert.equal(h.app.__test.getState().reRecordActive, false);
+    assert.equal(finalized.length, 1);
+  });
+
+  test('M1+L1: C4 session leaving in_progress clears stale rejected entries for that session', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1']),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    // Server marks p1 as archived/submitted out-of-band (status !== 'in_progress').
+    sessions.p1.status = 'submitted';
+    await h.app.__test.finalize();
+    assert.equal(h.controller.getSnapshot().rejectedCount, 0);
+    assert.equal(finalized.length, 1);
+  });
+
+  test('M2: lookup error hides eyebrow and shows neutral message even when rejected list is non-empty', async () => {
+    const q1 = makeQuestions(1, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', [], { response_lookup_failed: true }),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    h.controller.replaceChain(['p1']);
+    h.app.__test.setChain(['p1'], 1, sessions.p1, q1, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 0);
+    const snap = h.lastCompletion();
+    assert.equal(snap.eyebrowVisible, false);
+    assert.equal(snap.description, 'Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
+    assert.equal(snap.retryLabel, 'Thử kiểm tra lại');
+
+    // Sending also keeps eyebrow hidden; only accepted shows it.
+    h.app.__test.setCompletionPhase('sending');
+    assert.equal(h.lastCompletion().eyebrowVisible, false);
+    h.app.__test.setCompletionPhase('accepted');
+    assert.equal(h.lastCompletion().eyebrowVisible, true);
+  });
+
+  test('M3: deactivating player mid-poll aborts completeness check without finalizing or updating UI', async () => {
+    let reads = 0;
+    const q1 = makeQuestions(1, 2);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions: {
+        p1: () => {
+          reads += 1;
+          if (reads === 1) h.app.__test.deactivate();
+          return sessions.p1;
+        },
+      },
+      questionsBySession: { p1: q1 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    h.controller.replaceChain(['p1']);
+    h.app.__test.setChain(['p1'], 1, sessions.p1, q1, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 0);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 0);
+  });
+
+  test('L2+L3: missing target question in re-record throws instead of opening index 0 and restores return state', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1']),
+    };
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p3: q3 },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p3']);
+    h.controller.replaceRejected([{ sessionId: 'p1', questionId: 'p1-missing-id', part: 1, code: 'missing_response' }]);
+    h.app.__test.setChain(['p1', 'p3'], 3, sessions.p3, q3, 0);
+
+    await h.app.reRecordRejectedAnswer();
+    const st = h.app.__test.getState();
+    assert.equal(st.sessionId, 'p3');
+    assert.equal(st.part, 3);
+    assert.equal(st.reRecordActive, false);
+    assert.equal(h.beacons.length, 0);
+  });
+
+  test('C6: no_entitlement retryable error shows controller message', async () => {
+    const h = createHarness({
+      sessions: { p1: makeSession('p1', 1, 'in_progress', []) },
+      questionsBySession: { p1: makeQuestions(1, 1) },
+      submitImpl: async () => {
+        throw Object.assign(new Error('Tài khoản chưa có quyền dùng bài thi này.'), {
+          status: 403,
+          code: 'no_entitlement',
+        });
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    await assert.rejects(h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q1', blob: {}, part: 1 }));
+    h.app.__test.setCompletionPhase('error', new Error('answers_pending'));
+    assert.equal(h.lastCompletion().statusText, 'Tài khoản chưa có quyền dùng bài thi này.');
   });
 });

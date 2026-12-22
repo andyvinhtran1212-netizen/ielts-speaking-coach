@@ -4469,24 +4469,29 @@
     return tracked;
   }
 
+  function _restoreFtReturn() {
+    var back = _ftReRecordReturn;
+    _ftReRecordActive = false;
+    _ftReRecordReturn = null;
+    _ftReRecordQueue = [];
+    if (back) {
+      _sessionId = back.sessionId;
+      _sessionData = back.sessionData;
+      _questions = back.questions;
+      _currentIdx = back.currentIdx;
+      _currentQ = back.currentQ;
+      _ftCurrentPart = back.ftCurrentPart;
+    }
+    return back;
+  }
+
   function _advanceTestMode() {
     if (_ftReRecordActive) {
       if (_ftReRecordQueue.length > 0) {
         _openNextReRecordTarget();
         return;
       }
-      var back = _ftReRecordReturn;
-      _ftReRecordActive = false;
-      _ftReRecordReturn = null;
-      _ftReRecordQueue = [];
-      if (back) {
-        _sessionId = back.sessionId;
-        _sessionData = back.sessionData;
-        _questions = back.questions;
-        _currentIdx = back.currentIdx;
-        _currentQ = back.currentQ;
-        _ftCurrentPart = back.ftCurrentPart;
-      }
+      _restoreFtReturn();
       _fireAndForgetFullTestGrading();
       return;
     }
@@ -4545,9 +4550,9 @@
     if (window.SpeakingDebt) window.SpeakingDebt.retryAll();
   }
 
-  var FT_ACCEPTED_STATUSES = { submitted: true, completed: true, analysis_failed: true };
   var FT_DEFINITIVE_RETRY_CODES = {
     credits_exhausted: true,
+    no_entitlement: true,
     access_denied: true,
     cohort_archived: true,
     session_expired: true,
@@ -4648,26 +4653,37 @@
     return map;
   }
 
+  function _playerInactiveError() {
+    var err = new Error('Phiên làm bài đã dừng.');
+    err.code = 'player_inactive';
+    return err;
+  }
+
   async function _checkFullTestCompleteness(sessionIds, nativeFullTest, generation) {
     var ids = (sessionIds || []).filter(Boolean);
-    if (!ids.length) return;
+    if (!ids.length) return true;
     var delays = _completenessDelays();
     var sessionsToCheck = ids.slice();
 
     for (var attempt = 0; attempt <= delays.length; attempt++) {
-      if (!_playerActive || generation !== _playerGeneration) return;
+      if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
       var missing = [];
       var nextToCheck = [];
 
       for (var i = 0; i < sessionsToCheck.length; i++) {
         var sid = sessionsToCheck[i];
         var sess = await window.api.get('/sessions/' + encodeURIComponent(sid));
-        if (!_playerActive || generation !== _playerGeneration) return;
-        // C4: skip sessions that already left in_progress (submitted/completed/analysis_failed).
+        if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
+        // C4 (L1): skip any session that has left in_progress and clear stale rejected entries for it.
         var status = sess && sess.status ? String(sess.status).trim() : '';
-        if (FT_ACCEPTED_STATUSES[status]) continue;
+        if (status && status !== 'in_progress') {
+          if (typeof nativeFullTest.clearRejectedForSession === 'function') {
+            nativeFullTest.clearRejectedForSession(sid);
+          }
+          continue;
+        }
         if (sess && sess.response_lookup_failed === true) {
-          var lookupErr = new Error('Không thể đọc tiến độ bài thi. Hãy thử chốt bài lại.');
+          var lookupErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
           lookupErr.code = 'response_lookup_failed';
           throw lookupErr;
         }
@@ -4675,9 +4691,9 @@
         var qs = cached && Array.isArray(cached.questions) && cached.questions.length ? cached.questions : null;
         if (!qs) {
           qs = await window.api.get('/sessions/' + encodeURIComponent(sid) + '/questions');
-          if (!_playerActive || generation !== _playerGeneration) return;
+          if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
           if (!Array.isArray(qs) || !qs.length) {
-            var qErr = new Error('Không thể đọc danh sách câu hỏi. Hãy thử chốt bài lại.');
+            var qErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
             qErr.code = 'question_lookup_failed';
             throw qErr;
           }
@@ -4687,6 +4703,10 @@
         _cacheFtPart(sid, sess || (cached && cached.sessionData) || {}, qs);
 
         var confirmed = _confirmedIdsFromSession(sess);
+        // M1: mark every server-confirmed receipt and drop any stale rejected entry for it.
+        if (typeof nativeFullTest.markServerConfirmed === 'function') {
+          nativeFullTest.markServerConfirmed(sid, Object.keys(confirmed));
+        }
         var localConfirmed = nativeFullTest.confirmedQuestionIds(sid);
         for (var c = 0; c < localConfirmed.length; c++) confirmed[localConfirmed[c]] = true;
         var tracked = _trackedKeysFromController(nativeFullTest);
@@ -4707,7 +4727,7 @@
         if (sessMissing) nextToCheck.push(sid);
       }
 
-      if (!missing.length) return;
+      if (!missing.length) return true;
       if (attempt >= delays.length) {
         if (typeof nativeFullTest.replaceRejected === 'function') {
           nativeFullTest.replaceRejected(missing);
@@ -4721,24 +4741,16 @@
       sessionsToCheck = nextToCheck;
       _setFullTestCompletionPhase('sending');
       await _waitMs(delays[attempt]);
+      if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
     }
+    return true;
   }
 
   async function _openNextReRecordTarget() {
     var generation = _playerGeneration;
     var target = _ftReRecordQueue.shift();
     if (!target) {
-      var back = _ftReRecordReturn;
-      _ftReRecordActive = false;
-      _ftReRecordReturn = null;
-      if (back) {
-        _sessionId = back.sessionId;
-        _sessionData = back.sessionData;
-        _questions = back.questions;
-        _currentIdx = back.currentIdx;
-        _currentQ = back.currentQ;
-        _ftCurrentPart = back.ftCurrentPart;
-      }
+      _restoreFtReturn();
       _fireAndForgetFullTestGrading();
       return;
     }
@@ -4761,7 +4773,9 @@
           break;
         }
       }
-      if (idx === -1) idx = 0;
+      if (idx === -1) {
+        throw new Error('Không tìm thấy câu hỏi cần ghi lại. Hãy thử lại.');
+      }
       // C5: swap all 6 fields together without cutting _ftAllSessionIds or changing the URL.
       _sessionId = target.sessionId;
       _sessionData = cached.sessionData;
@@ -4773,21 +4787,65 @@
       _showPrep();
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return;
-      _ftReRecordActive = false;
-      _ftReRecordQueue = [];
-      _ftReRecordReturn = null;
+      _restoreFtReturn();
       showState('completion');
       _setFullTestCompletionPhase('error', err);
     }
   }
 
-  function reRecordRejectedAnswer() {
+  async function reRecordRejectedAnswer() {
     if (_roomReadOnly()) return;
     var nativeFullTest = _getNativeFullTest();
     if (!nativeFullTest) return;
+    var generation = _playerGeneration;
     var snap = nativeFullTest.getSnapshot();
-    var rejected = Array.isArray(snap.rejected) ? snap.rejected : [];
-    if (!rejected.length) return;
+    var initialRejected = Array.isArray(snap.rejected) ? snap.rejected : [];
+    if (!initialRejected.length) return;
+    // M1: re-check server receipts for rejected sessions before forcing a re-record.
+    var seenSessions = {};
+    var uniqueSessions = [];
+    for (var s = 0; s < initialRejected.length; s++) {
+      var rSid = initialRejected[s] && initialRejected[s].sessionId;
+      if (rSid && !seenSessions[rSid]) {
+        seenSessions[rSid] = true;
+        uniqueSessions.push(rSid);
+      }
+    }
+    try {
+      for (var u = 0; u < uniqueSessions.length; u++) {
+        var checkSid = uniqueSessions[u];
+        var sess = await window.api.get('/sessions/' + encodeURIComponent(checkSid));
+        if (!_playerActive || generation !== _playerGeneration) return;
+        var st = sess && sess.status ? String(sess.status).trim() : '';
+        if (st && st !== 'in_progress') {
+          if (typeof nativeFullTest.clearRejectedForSession === 'function') {
+            nativeFullTest.clearRejectedForSession(checkSid);
+          }
+          continue;
+        }
+        if (sess && sess.response_lookup_failed === true) {
+          var lErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
+          lErr.code = 'response_lookup_failed';
+          throw lErr;
+        }
+        var confirmed = _confirmedIdsFromSession(sess);
+        if (typeof nativeFullTest.markServerConfirmed === 'function') {
+          nativeFullTest.markServerConfirmed(checkSid, Object.keys(confirmed));
+        }
+      }
+    } catch (err) {
+      if (!_playerActive || generation !== _playerGeneration) return;
+      showState('completion');
+      _setFullTestCompletionPhase('error', err);
+      return;
+    }
+    if (!_playerActive || generation !== _playerGeneration) return;
+    var rejected = Array.isArray(nativeFullTest.getSnapshot().rejected)
+      ? nativeFullTest.getSnapshot().rejected
+      : [];
+    if (!rejected.length) {
+      return _fireAndForgetFullTestGrading();
+    }
     if (!_ftReRecordActive) {
       _ftReRecordReturn = {
         sessionId: _sessionId,
@@ -4844,6 +4902,7 @@
           );
         })
         .catch(function (err) {
+          if (err && err.code === 'player_inactive') return;
           if (!_playerActive || generation !== _playerGeneration) return;
           console.warn('[practice] native full-test finalize paused:', err);
           _setFullTestCompletionPhase('error', err);
@@ -4986,10 +5045,13 @@
     }
 
     if (phase === 'error') {
+      var isLookupError = !!(error && (
+        error.code === 'response_lookup_failed' || error.code === 'question_lookup_failed'
+      ));
       var rejected = (snapshot && Array.isArray(snapshot.rejected) && snapshot.rejected.length)
         ? snapshot.rejected
         : ((error && Array.isArray(error.rejected)) ? error.rejected : []);
-      if (rejected.length > 0) {
+      if (!isLookupError && rejected.length > 0) {
         var rejectedItems = rejected.map(function (item) {
           return {
             sessionId: item.sessionId,
@@ -5042,16 +5104,24 @@
           }
         }
       }
-      var errorTitle = retryCount ? 'Còn bản ghi chưa gửi được' : 'Chưa chốt được bài thi';
-      var errorDescription = retryCount
-        ? 'Bản ghi vẫn còn trên thiết bị này. Đừng đóng trang; hãy gửi lại để bài thi đủ câu.'
-        : 'Các bản ghi đã gửi, nhưng máy chủ chưa xác nhận chốt bài. Hãy thử lại.';
-      var errorStatus = retryCount
-        ? (definitiveMsg || (retryCount + ' bản ghi cần gửi lại.'))
-        : ((error && error.message) || 'Chưa thể xác nhận yêu cầu chốt bài.');
-      var retryLabel = retryCount ? 'Gửi lại và chốt bài' : 'Thử chốt bài lại';
+      var errorTitle = isLookupError
+        ? 'Chưa kiểm tra được đủ câu trả lời'
+        : (retryCount ? 'Còn bản ghi chưa gửi được' : 'Chưa chốt được bài thi');
+      var errorDescription = isLookupError
+        ? 'Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.'
+        : (retryCount
+          ? 'Bản ghi vẫn còn trên thiết bị này. Đừng đóng trang; hãy gửi lại để bài thi đủ câu.'
+          : 'Các bản ghi đã gửi, nhưng máy chủ chưa xác nhận chốt bài. Hãy thử lại.');
+      var errorStatus = isLookupError
+        ? ((error && error.message) || 'Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.')
+        : (retryCount
+          ? (definitiveMsg || (retryCount + ' bản ghi cần gửi lại.'))
+          : ((error && error.message) || 'Chưa thể xác nhận yêu cầu chốt bài.'));
+      var retryLabel = isLookupError
+        ? 'Thử kiểm tra lại'
+        : (retryCount ? 'Gửi lại và chốt bài' : 'Thử chốt bài lại');
       if (_updateNativeView('completion', {
-        eyebrowVisible: true,
+        eyebrowVisible: false,
         title: errorTitle,
         description: errorDescription,
         statusTone: 'error',
@@ -5087,7 +5157,7 @@
     }
 
     if (_updateNativeView('completion', {
-      eyebrowVisible: true,
+      eyebrowVisible: false,
       title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',
       statusTone: 'pending',
@@ -5157,6 +5227,7 @@
         );
       })
       .catch(function (err) {
+        if (err && err.code === 'player_inactive') return;
         if (!_playerActive || generation !== _playerGeneration) return;
         _fullTestRetryInFlight = false;
         console.warn('[practice] full-test retry failed:', err);
