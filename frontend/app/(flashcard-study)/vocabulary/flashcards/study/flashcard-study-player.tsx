@@ -8,6 +8,8 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
   applyReviewReceipt,
+  DUE_BATCH_SIZE,
+  dueRemainingCount,
   flashcardReturnHref,
   flashcardSourceCopy,
   nextIntervalLabel,
@@ -180,6 +182,9 @@ export function FlashcardStudyPlayer() {
   const [title, setTitle] = useState('Học flashcard');
   const [message, setMessage] = useState('');
   const [cards, setCards] = useState<any[]>([]);
+  const [totalDue, setTotalDue] = useState<number | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const reloadingRef = useRef(false);
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -196,6 +201,7 @@ export function FlashcardStudyPlayer() {
 
   const card = cards[index] || null;
   const publicMode = stack?.mode === 'wiki' || stack?.mode === 'exam';
+  const isDueBatch = stack?.mode === 'personal' && stack.raw === 'auto:due';
   if (status !== 'signed-out') heldAccountRef.current = drill && stack?.mode === 'personal' && phase === 'active' ? accountKey : null;
   const held = status === 'signed-out' && Boolean(heldAccountRef.current);
   const loadIdentity = held ? `signed-in:${accountKey}` : `${status}:${accountKey || 'guest'}`;
@@ -236,6 +242,7 @@ export function FlashcardStudyPlayer() {
     setRevealedIndex(null);
     setMessage('');
     setCards([]);
+    setTotalDue(null);
     setIndex(0);
     setFlipped(false);
     setPendingRating(null);
@@ -252,6 +259,7 @@ export function FlashcardStudyPlayer() {
       );
       if (!ready || !ownsLoad()) {
         if (ownsLoad()) {
+          reloadingRef.current = false;
           setMessage('Không khởi tạo được trình học. Hãy tải lại trang.');
           setPhase('error');
         }
@@ -266,6 +274,9 @@ export function FlashcardStudyPlayer() {
             `/api/flashcards/stacks/${encodeURIComponent(stack.raw)}/cards`,
             ownsLoad,
             { signal: controller.signal },
+            drill && reloadTick > 0
+              ? { noRedirect: ownsLoad, onUnauthorized: () => { if (ownsLoad()) setSession('expired'); } }
+              : undefined,
           );
           normalized = normalizePersonalStack(payload, stack.raw);
         } else {
@@ -284,11 +295,14 @@ export function FlashcardStudyPlayer() {
         }
         if (!ownsLoad()) return;
         if (!normalized) throw new Error('Máy chủ trả về bộ thẻ không đúng định dạng.');
+        reloadingRef.current = false;
         setTitle(normalized.title);
         setCards(normalized.cards);
+        setTotalDue('total' in normalized && typeof normalized.total === 'number' ? normalized.total : null);
         setPhase(normalized.cards.length ? 'active' : 'empty');
       } catch (caught: any) {
         if (!ownsLoad()) return;
+        reloadingRef.current = false;
         if (caught?.status === 403) {
           setMessage('Flashcards chưa được bật cho tài khoản này.');
           setPhase('disabled');
@@ -300,7 +314,7 @@ export function FlashcardStudyPlayer() {
     })();
 
     return () => { disposed = true; controller.abort(); };
-  }, [stack, loadIdentity]);
+  }, [stack, loadIdentity, reloadTick]);
 
   // FR-013: the same account is back (here or in another tab): send the pending rating again.
   // Retries come only from a real change: the account signing back in (auth
@@ -464,6 +478,12 @@ export function FlashcardStudyPlayer() {
     return () => document.removeEventListener('keydown', onKey);
   }, [markPublic, phase, publicMode, sourceOpen, submitRating]);
 
+  const loadNextBatch = useCallback(() => {
+    if (reloadingRef.current) return;
+    reloadingRef.current = true;
+    setReloadTick((value) => value + 1);
+  }, []);
+
   const restart = () => {
     setRevealedIndex(null);
     setIndex(0);
@@ -532,6 +552,8 @@ export function FlashcardStudyPlayer() {
         onMark={markPublic}
         onRetrySave={() => { if (pendingRating) void submitRating(pendingRating.rating, pendingRating); }}
         onRestart={restart}
+        totalDue={isDueBatch ? totalDue : null}
+        onLoadNextBatch={isDueBatch ? loadNextBatch : undefined}
         onOpenSource={(trigger) => { sourceTriggerRef.current = trigger; setSourceOpen(true); }}
         flush={async () => ({ unsaved: pendingRating ? 1 : 0 })}
         // The old av-modal draws in the page's own styles: portalled out of
@@ -555,6 +577,35 @@ export function FlashcardStudyPlayer() {
     return <main className="fcs-width fcs-main"><StateCard><span className="fcs-state__icon">0</span><h2>Chưa có thẻ để học</h2><p>Bộ thẻ này đang trống hoặc chưa có thẻ đến hạn.</p><a href={returnHref}>Chọn bộ khác</a></StateCard></main>;
   }
   if (phase === 'summary') {
+    if (isDueBatch && totalDue !== null) {
+      const remaining = dueRemainingCount(totalDue, cards.length, breakdown.again);
+      const nextLabel = remaining >= DUE_BATCH_SIZE ? 'Ôn 20 thẻ tiếp' : `Ôn ${remaining} thẻ còn lại`;
+      return (
+        <main className="fcs-width fcs-main">
+          <section className="fcs-summary">
+            <span className="fcs-summary__check">✓</span>
+            <p className="fcs-eyebrow">Hoàn thành phiên ôn</p>
+            <h2>{remaining > 0
+              ? `Xong ${cards.length} thẻ. Còn ${remaining} thẻ đến hạn hôm nay.`
+              : `Xong ${cards.length} thẻ. Hôm nay không còn thẻ đến hạn.`}</h2>
+            <p>Mọi đánh giá trong tổng kết đã được máy chủ xác nhận.</p>
+            <div className="fcs-breakdown">
+              {RATINGS.map((rating) => <div key={rating}><strong>{breakdown[rating]}</strong><span>{RATING_LABEL[rating]}</span></div>)}
+            </div>
+            <div className="fcs-summary__actions">
+              {remaining > 0 ? (
+                <>
+                  <button type="button" className="av-button av-button-primary" onClick={loadNextBatch}>{nextLabel}</button>
+                  <a className="av-button av-button-secondary" href={returnHref}>Để mai</a>
+                </>
+              ) : (
+                <a className="av-button av-button-primary" href={returnHref}>Chọn bộ khác</a>
+              )}
+            </div>
+          </section>
+        </main>
+      );
+    }
     return (
       <main className="fcs-width fcs-main">
         <section className="fcs-summary">
@@ -591,6 +642,9 @@ export function FlashcardStudyPlayer() {
     <main className="fcs-width fcs-main">
       <div className="fcs-progress">
         <div><span>{title}</span><strong>{index + 1} / {cards.length}</strong></div>
+        {isDueBatch && totalDue !== null && totalDue > DUE_BATCH_SIZE && (
+          <p className="fcs-meta">Mẻ {DUE_BATCH_SIZE} thẻ trong tổng số {totalDue} thẻ đến hạn</p>
+        )}
         <div className="fcs-progress__track" role="progressbar" aria-valuemin={0} aria-valuemax={cards.length} aria-valuenow={index}>
           <span style={{ width: `${percent}%` }} />
         </div>

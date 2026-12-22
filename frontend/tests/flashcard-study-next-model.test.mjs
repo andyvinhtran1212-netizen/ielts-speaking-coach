@@ -78,6 +78,22 @@ describe('flashcard-study payload boundaries', () => {
     assert.equal(first.cards[0].review, null);
     assert.equal(normalizePersonalStack({ stack_id: 'auto:recent', cards: [{ ...personalCard, review: { ...personalCard.review, review_count: -1 } }] }, 'auto:recent'), null);
   });
+
+  test('slices auto:due to 20 before normalizing and returns total while keeping 1000 cap for other stacks (#460)', () => {
+    const makeCard = (idx) => ({
+      ...personalCard,
+      id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+    });
+    const due1200 = Array.from({ length: 1200 }, (_, i) => (i < 20 ? makeCard(i) : { broken: true }));
+    const normalizedDue = normalizePersonalStack({ stack_id: 'auto:due', cards: due1200 }, 'auto:due');
+    assert.equal(normalizedDue.cards.length, 20);
+    assert.equal(normalizedDue.total, 1200);
+
+    const other1001 = Array.from({ length: 1001 }, (_, i) => makeCard(i));
+    assert.equal(normalizePersonalStack({ stack_id: 'auto:all_vocab', cards: other1001 }, 'auto:all_vocab'), null);
+    assert.equal(normalizePersonalStack({ stack_id: 'auto:due', cards: 'not-an-array' }, 'auto:due'), null);
+    assert.equal('total' in normalizePersonalStack({ stack_id: 'auto:all_vocab', cards: [makeCard(0)] }, 'auto:all_vocab'), false);
+  });
 });
 
 describe('flashcard-study canonical review ACK', () => {

@@ -127,11 +127,21 @@ export function parseFlashcardStack(value) {
   return null;
 }
 
+export const DUE_BATCH_SIZE = 20;
+
+export function dueRemainingCount(total, batchSize, againCount) {
+  return Math.max(0, total - batchSize + againCount);
+}
+
 export function normalizePersonalStack(value, expectedStack) {
   const row = object(value);
-  const cards = normalizeCards(row?.cards, normalizePersonalCard, 1000);
-  if (!row || text(row.stack_id) !== expectedStack || !cards) return null;
-  return { title: 'Học flashcard', cards };
+  if (!row || text(row.stack_id) !== expectedStack || !Array.isArray(row.cards)) return null;
+  const isDue = expectedStack === 'auto:due';
+  const total = row.cards.length;
+  const source = isDue ? row.cards.slice(0, DUE_BATCH_SIZE) : row.cards;
+  const cards = normalizeCards(source, normalizePersonalCard, 1000);
+  if (!cards) return null;
+  return { title: 'Học flashcard', cards, ...(isDue ? { total } : {}) };
 }
 
 export function normalizePublicStack(value, stack) {
