@@ -545,6 +545,14 @@
   .rr-review-header { align-items: stretch; flex-direction: column; }
 }
 
+/* READING-REVIEW-OLD-IPAD-1: up to 900px reading-exam-mockup.css lays the old exam room out as four rows, with the
+   passage above the questions. This page has three rows and two columns side by side, so its number strip took the row
+   meant for the questions, over half of an upright iPad. The new review page (.rv2-root) scrolls as one page. */
+@media (min-width: 761px) and (max-width: 900px) {
+  body.exam-chrome:not(:has(.rv2-root)) { grid-template-rows: auto minmax(0, 1fr) auto; }
+  body.exam-chrome:not(:has(.rv2-root)) .exam-split { grid-template-rows: minmax(0, 1fr); }
+}
+
 @media (max-width: 760px) {
   .exam-chrome { height: auto; min-height: 100vh; display: block; padding-bottom: 72px; }
   .rr-topbar { position: sticky; top: 0; z-index: 30; padding-inline: var(--av-space-3); }

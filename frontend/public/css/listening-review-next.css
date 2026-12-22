@@ -211,6 +211,14 @@
   .lr-skills-panel__chips { grid-column: 1 / -1; grid-row: 2; }
 }
 
+/* READING-REVIEW-OLD-IPAD-1: up to 900px reading-exam-mockup.css lays the old exam room out as four rows, with the
+   passage above the questions. This page has three rows and two columns side by side, so its number strip took the row
+   meant for the questions, over half of an upright iPad. The new review page (.rv2-root) scrolls as one page. */
+@media (min-width: 821px) and (max-width: 900px) {
+  body.exam-chrome:not(:has(.rv2-root)) { grid-template-rows: auto minmax(0, 1fr) auto; }
+  body.exam-chrome:not(:has(.rv2-root)) .exam-split { grid-template-rows: minmax(0, 1fr); }
+}
+
 @media (max-width: 820px) {
   .exam-chrome { height: auto; min-height: 100vh; display: block; padding-bottom: calc(var(--lr-bottombar-h, 116px) + 16px); }
   .lr-topbar { padding-inline: var(--av-space-3); }
