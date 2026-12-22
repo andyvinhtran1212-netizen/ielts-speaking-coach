@@ -25,6 +25,8 @@
 .avv-card:hover { background: var(--av-surface-sunken); }
 .avv-card--featured { background: color-mix(in srgb, var(--av-primary-soft) 72%, var(--av-surface-card)); }
 .avv-card--featured .avv-card__eyebrow { color: var(--av-primary); }
+.avv-card--featured .adm-status-pill.is-live { background: var(--av-surface-card); color: var(--av-primary); }
+.avv-card--featured .adm-status-pill.is-new { background: var(--av-surface-card); color: color-mix(in srgb, var(--av-warning) 72%, var(--av-text-primary)); }
 .avv-card__top, .avv-card footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .avv-card__top > span:first-child { color: var(--av-text-muted); font-family: var(--av-font-mono); font-size: .78rem; }
 .avv-card__eyebrow { margin: 0 0 7px; color: var(--av-primary); font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
