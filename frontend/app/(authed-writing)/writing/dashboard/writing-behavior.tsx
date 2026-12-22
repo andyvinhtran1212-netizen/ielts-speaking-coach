@@ -1898,7 +1898,17 @@ function scheduleModalAutoSave(ms: ModalState) {
   if (pendingEl) pendingEl.classList.remove('hidden');
   const statusEl = $('modal-save-status');
   if (statusEl) statusEl.classList.add('hidden');
-  ms.autoSaveTimer = setTimeout(() => saveDraft(ms), 3000);
+  ms.autoSaveTimer = setTimeout(() => { ms.autoSaveTimer = null; void saveDraft(ms); }, 3000);
+}
+
+/** Leaving before the 3 s autosave fires: send what was just typed while the editor is still on the page. */
+function flushPendingAutoSave(ms: ModalState, unloading: boolean) {
+  if (!ms.autoSaveTimer || ms.dead || !ms.workspaceReady) return;
+  if (unloading && !ms.selfPractice) return;
+  clearTimeout(ms.autoSaveTimer);
+  ms.autoSaveTimer = null;
+  if (unloading) void saveSelfPracticeDraft(ms, spHooks(), true);
+  else void saveDraft(ms);
 }
 
 async function saveDraft(ms: ModalState) {
@@ -3280,6 +3290,16 @@ export function WritingBehavior() {
     // the open editor's text in this tab; `false` (nothing open or blank)
     // keeps /login from claiming a draft was saved.
     cleanups.push(registerDraftSaver(() => keepModalLocalDraft(ms)));
+    // Back/Forward can swap this page for a new screen (item 557). Capture runs
+    // before the listener that swaps it, so the editor's text is still there.
+    const onPopState = () => flushPendingAutoSave(ms, false);
+    const onPageHide = () => flushPendingAutoSave(ms, true);
+    window.addEventListener('popstate', onPopState, true);
+    window.addEventListener('pagehide', onPageHide);
+    cleanups.push(() => {
+      window.removeEventListener('popstate', onPopState, true);
+      window.removeEventListener('pagehide', onPageHide);
+    });
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
