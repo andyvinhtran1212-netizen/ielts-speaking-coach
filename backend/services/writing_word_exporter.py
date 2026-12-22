@@ -22,6 +22,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from models.writing_feedback import WritingFeedback
+from services.writing_band_consistency import strip_attained_band_sentences
 from services.writing_render import (
     COLOR_BLUE, COLOR_BODY, COLOR_BORDER, COLOR_GRAY_BG, COLOR_GREEN,
     COLOR_GREEN_BG, COLOR_MUTED, COLOR_RED, COLOR_RED_BG, COLOR_SUBHEADING,
@@ -171,9 +172,14 @@ def _build_document(
     # before the next section). The visual band display is the big
     # 72pt block above; this heading just anchors the section.
     doc.add_heading("Overall Band Score", level=2)
-    if feedback.overallBandScoreSummary:
+    summary_text = (
+        strip_attained_band_sentences(feedback.overallBandScoreSummary)
+        if hide_scores and audience == "student"
+        else feedback.overallBandScoreSummary
+    )
+    if summary_text:
         s_para = doc.add_paragraph()
-        s_run = s_para.add_run(feedback.overallBandScoreSummary)
+        s_run = s_para.add_run(summary_text)
         s_run.italic = True
         s_run.font.color.rgb = _RGB_BODY
 
