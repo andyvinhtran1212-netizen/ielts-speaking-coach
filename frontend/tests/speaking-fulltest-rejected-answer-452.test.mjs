@@ -47,6 +47,9 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
   const beacons = [];
   const apiCalls = [];
   const replacedUrls = [];
+  const clearedEffects = [];
+  const startedTimeouts = [];
+  let customStartTimeout = null;
 
   const controller = new SpeakingFullTestController({
     storage,
@@ -160,9 +163,14 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
         viewSnapshots.push({ section: 'state', patch: { state } });
         return true;
       },
-      clearEffect() {},
+      clearEffect(key) { clearedEffects.push(key); },
       startInterval() {},
-      startTimeout() {},
+      startTimeout(key, fn, ms) {
+        startedTimeouts.push({ key, ms });
+        if (customStartTimeout) return customStartTimeout(key, fn, ms);
+        fn();
+        return startedTimeouts.length;
+      },
       startCountdown() {},
       listen() {},
       createObjectUrl() { return 'blob:fake'; },
@@ -264,6 +272,9 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
     apiCalls,
     replacedUrls,
     elements,
+    clearedEffects,
+    startedTimeouts,
+    setStartTimeout: (fn) => { customStartTimeout = fn; },
     lastCompletion: () => [...viewSnapshots].reverse().find((v) => v.section === 'completion')?.patch || null,
   };
 }
@@ -904,5 +915,39 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     if (legacyStatus && legacyStatus.textContent) {
       assert.equal(legacyStatus.textContent.includes('1 bản ghi cần gửi lại.'), true);
     }
+  });
+
+  test('R3-6: destroy cancels managed completeness poll timer (ft-completeness-poll) without finalizing', async () => {
+    let pendingCb = null;
+    const q1 = makeQuestions(1, 2);
+    const sessions = { p1: makeSession('p1', 1, 'in_progress', ['p1-q1']) };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1 },
+      delays: [5000],
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id] };
+      },
+    });
+    h.setStartTimeout((key, fn) => {
+      assert.equal(key, 'ft-completeness-poll');
+      pendingCb = fn;
+      return 42;
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    h.controller.replaceChain(['p1']);
+    h.app.__test.setChain(['p1'], 1, sessions.p1, q1, 0);
+
+    const finalizePromise = h.app.__test.finalize();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(typeof pendingCb, 'function');
+    assert.equal(h.startedTimeouts.some((t) => t.key === 'ft-completeness-poll' && t.ms === 5000), true);
+
+    h.app.destroy();
+    await finalizePromise;
+    assert.equal(h.clearedEffects.includes('ft-completeness-poll'), true);
+    assert.equal(finalized.length, 0);
   });
 });

@@ -4612,8 +4612,37 @@
     return prefix + ': ' + _rejectedReasonText(item.code);
   }
 
+  var _ftCompletenessTimer = null;
+  var _ftCompletenessCancel = null;
+
+  function _cancelFtCompletenessWait() {
+    var hadWait = _ftCompletenessTimer !== null || _ftCompletenessCancel !== null;
+    if (hadWait) {
+      _clearManagedEffect('ft-completeness-poll', _ftCompletenessTimer, 'timeout');
+      _ftCompletenessTimer = null;
+    }
+    if (typeof _ftCompletenessCancel === 'function') {
+      var done = _ftCompletenessCancel;
+      _ftCompletenessCancel = null;
+      done();
+    }
+  }
+
   function _waitMs(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    _cancelFtCompletenessWait();
+    return new Promise(function (resolve) {
+      var settled = false;
+      function finish() {
+        if (settled) return;
+        settled = true;
+        _ftCompletenessTimer = null;
+        _ftCompletenessCancel = null;
+        resolve();
+      }
+      _ftCompletenessCancel = finish;
+      var handle = _startManagedTimeout('ft-completeness-poll', finish, ms);
+      if (!settled) _ftCompletenessTimer = handle;
+    });
   }
 
   function _completenessDelays() {
@@ -6949,6 +6978,7 @@
     _clearManagedEffect('p2-thank-you-delay', null, 'timeout');
     _clearManagedEffect('recording-error-hide', null, 'timeout');
     _clearManagedEffect('grammar-entry-flash', null, 'timeout');
+    _cancelFtCompletenessWait();
     if (_roomLevelTimer) { _clearManagedEffect('recording-level', _roomLevelTimer, 'interval'); _roomLevelTimer = null; }
 
     _ttsGeneration++;
