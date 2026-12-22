@@ -36,10 +36,21 @@ Sources (all read at request time, nothing cached):
   groups are left out: ``feedback_open`` is their row. Overdue: any group the
   inbox marks overdue (``incident_unclaimed_hours``). If either source failed
   or was cut at the scan limit the row is ``error``, never a short count.
-* Not shipped yet, so ``unavailable``: ``speaking_mock_pending`` (T38),
-  ``course_tests_awaiting_release`` (GOI-11 E), ``care_due_today`` (mig 442),
-  and the G04 rows ``enrollments_reported``, ``entitlements_expiring``,
-  ``classes_unmetered``.
+* ``speaking_mock_pending`` (item 417) — mock-exam sittings waiting for a
+  Speaking band, by ``speaking_mock_queue.pending_items`` (the one rule the
+  grading queue uses), in the caller's classes, test accounts hidden when
+  asked. Count, oldest submission and overdue (``speaking_mock_hours``) only:
+  no names, no bands, no link.
+* ``care_due_today`` (admin count; item 417) — open care notes (not done,
+  not removed) due on or before today in Vietnam time
+  (``learner_care_notes.open_due_by``); overdue when one was due before
+  today. Care notes are admin only (Q16 b), so a teacher gets
+  ``unavailable`` and the table is not read. A missing
+  ``learner_care_notes`` table (mig 442 not applied) makes the row
+  ``unavailable``; any other failed read makes it ``error``, never 0.
+* Not shipped yet, so ``unavailable``: ``course_tests_awaiting_release``
+  (GOI-11 E) and the G04 rows ``enrollments_reported``,
+  ``entitlements_expiring``, ``classes_unmetered``.
 
 Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
@@ -58,7 +69,13 @@ from typing import Any, Callable, Optional
 
 from database import supabase_admin
 from services import admin_learner_directory as directory
-from services import incident_inbox, learner_attention
+from services import (
+    incident_inbox,
+    learner_attention,
+    learner_care_notes,
+    speaking_mock_queue,
+    test_data_visibility,
+)
 from services.class_membership_service import active_memberships_for_cohorts
 
 logger = logging.getLogger(__name__)
@@ -73,8 +90,11 @@ _REVIEW_STATUSES = ("graded", "failed")
 ADMIN_ONLY_QUEUES = ("exams_today", "enrollments_reported", "incident_groups_open",
                      "feedback_open", "classes_unmetered")
 # Rows whose source ships with a later package.
-UNAVAILABLE = ("speaking_mock_pending", "course_tests_awaiting_release", "care_due_today",
-               "enrollments_reported", "entitlements_expiring", "classes_unmetered")
+UNAVAILABLE = ("course_tests_awaiting_release", "enrollments_reported", "entitlements_expiring",
+               "classes_unmetered")
+# Rows a teacher gets as ``unavailable`` while an admin gets the count (the
+# key stays in the teacher body). Care notes are admin only (Q16 b).
+TEACHER_UNAVAILABLE = ("care_due_today",)
 # Inbox sources counted by ``incident_groups_open``; feedback has its own row.
 INCIDENT_SOURCES = ("errors", "grading")
 
@@ -267,6 +287,44 @@ def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
 
 def vn_today(now: datetime) -> date:
     return now.astimezone(VN).date()
+
+
+def _hidden_user_ids(ctx: _Ctx) -> frozenset[str]:
+    if not ctx.hide_test:
+        return frozenset()
+    return ctx.memo("hidden_user_ids", lambda: frozenset(test_data_visibility.test_user_ids()))
+
+
+def q_speaking_mock_pending(ctx: _Ctx) -> dict[str, Any]:
+    items = speaking_mock_queue.pending_items(cohort_ids=ctx.cohort_ids, hide_user_ids=_hidden_user_ids(ctx),
+                                              overdue_hours=ctx.limit("speaking_mock_hours"), now=ctx.now)
+    times = [t for t in (_parse(i.get("submitted_at")) for i in items) if t is not None]
+    return _queue(len(items), min(times) if times else None, None, ctx.now,
+                  overdue=any(i.get("overdue") for i in items))
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    return code in {"42P01", "PGRST205"} or "42P01" in text or "PGRST205" in text
+
+
+def q_care_due_today(ctx: _Ctx) -> dict[str, Any]:
+    today = vn_today(ctx.now)
+    hidden_students = (ctx.memo("hidden_student_ids", lambda: frozenset(test_data_visibility.hidden_student_ids()))
+                       if ctx.hide_test else frozenset())
+    try:
+        rows = learner_care_notes.open_due_by(today, hide_user_ids=_hidden_user_ids(ctx),
+                                              hide_student_ids=hidden_students)
+    except Exception as exc:
+        if not _is_missing_table(exc):
+            raise
+        # mig 442 not applied here: the package has not shipped, so no number.
+        logger.warning("staff_attention: care_due_today table missing (%s)", type(exc).__name__)
+        return _unavailable_queue()
+    days = sorted({str(r["due_on"])[:10] for r in rows})
+    oldest = datetime.combine(date.fromisoformat(days[0]), datetime.min.time(), tzinfo=VN) if days else None
+    return _queue(len(rows), oldest, None, ctx.now, overdue=bool(days) and days[0] < today.isoformat())
 
 
 def q_exams_today(ctx: _Ctx) -> dict[str, Any]:
@@ -595,9 +653,11 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "regrade_new": q_regrade_new,
     "feedback_open": q_feedback_open,
     "incident_groups_open": q_incident_groups_open,
+    "speaking_mock_pending": q_speaking_mock_pending,
+    "care_due_today": q_care_due_today,
 }
 # Rows read on a side thread while the others run (slow, independent reads).
-BESIDE_QUEUES = ("incident_groups_open",)
+BESIDE_QUEUES = ("incident_groups_open", "speaking_mock_pending")
 QUEUE_ORDER = ("exams_today", "writing_review", "speaking_mock_pending", "course_tests_awaiting_release",
                "assignments_overdue", "regrade_new", "enrollments_reported", "care_due_today",
                "incident_groups_open", "feedback_open", "entitlements_expiring", "classes_unmetered")
@@ -625,7 +685,8 @@ def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hid
     admin = cohort_ids is None
     # Item 397: the incident row reads the inbox (errors + grading, ~1.5 s on
     # staging 21/12), so it runs beside the other rows instead of adding to them.
-    beside_keys = [k for k in BESIDE_QUEUES if (admin or k not in ADMIN_ONLY_QUEUES) and k not in UNAVAILABLE]
+    beside_keys = [k for k in BESIDE_QUEUES if (admin or k not in ADMIN_ONLY_QUEUES) and k not in UNAVAILABLE
+                   and (admin or k not in TEACHER_UNAVAILABLE)]
     with ThreadPoolExecutor(max_workers=max(1, len(beside_keys)), thread_name_prefix="staff-attention") as pool:
         beside = {key: pool.submit(_attempt, ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue())
                   for key in beside_keys}
@@ -634,7 +695,7 @@ def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hid
             if not admin and key in ADMIN_ONLY_QUEUES:
                 continue
             extra = {"ai_failed": None} if key == "writing_review" else {}
-            if key in UNAVAILABLE:
+            if key in UNAVAILABLE or (not admin and key in TEACHER_UNAVAILABLE):
                 queues[key] = _unavailable_queue(**extra)
             elif key in beside:
                 queues[key] = None   # filled in below, keeping QUEUE_ORDER
