@@ -34,6 +34,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, createElement, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { countWords } from '@/lib/writing-word-count.mjs';
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
@@ -1311,7 +1312,6 @@ function spHooks(): SelfPracticeUiHooks {
   return {
     $,
     escapeHtml,
-    countWords,
     statusCode,
     showSubmissionNotice,
     showModalNotice,
@@ -2128,6 +2128,7 @@ function hideSpellPanel() {
   if (panel) panel.classList.add('hidden');
 }
 
+/** `force` means time is up: no spelling panel, no question. Every other submit asks first. */
 async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
   if (ms.selfPractice) return submitSelfPracticeFromModal(ms, force, spHooks());
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
@@ -2137,7 +2138,11 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   const generation = ms.openGeneration;
   const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === generation;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   let text = textarea ? textarea.value : '';
+
+  // The essay is on its way: a spelling panel left open would ask about it again.
+  if (force) hideSpellPanel();
 
   if (!force && ms.allowSoftCheck) {
     const checkSpell = softCheck ?? runSpellCheck;
@@ -2145,7 +2150,8 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       const checkedText = text;
       let spellIssues: any[] = [];
       try { spellIssues = await checkSpell(checkedText); } catch (e) { spellIssues = []; }
-      if (!isCurrent()) return;
+      // Time can run out while the dictionary loads; that submit already owns the essay.
+      if (!isCurrent() || submitBtn?.disabled) return;
       const latestText = textarea ? textarea.value : '';
       if (latestText !== checkedText) {
         text = latestText;
@@ -2157,19 +2163,16 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   }
 
   text = textarea ? textarea.value : text;
-  const wc = countWords(text);
 
   if (!force) {
-    if (wc < 100) {
-      if (!confirm('Bài viết chỉ có ' + wc + ' từ.\nIELTS Task 2 yêu cầu tối thiểu 250 từ.\nBạn chắc muốn nộp bài?')) return;
-    }
-    if (!confirm('Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?')) return;
+    const question = ungradedEssayWarning(text)?.question
+      ?? 'Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?';
+    if (!confirm(question)) return;
   }
 
   text = textarea ? textarea.value : text;
   const helper = (window as any).WritingSubmitReceipt;
   const receipt = helper.begin(accountId, assignmentId, text);
-  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
   const choiceButtons = ms.draftRecovery === 'offered'
     ? $('modal-notice')?.querySelectorAll<HTMLButtonElement>('.wd-notice-action') : undefined;
@@ -2216,7 +2219,9 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
         (result.message || 'Bài đã nộp nhưng không được chấm.') +
         ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'
       );
-    } else if (!force) {
+    } else if (force) {
+      showSubmissionNotice('success', 'Hết giờ. Bài của bạn đã được nộp.');
+    } else {
       showSubmissionNotice('success', 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.');
     }
 
@@ -3521,7 +3526,8 @@ export function WritingBehavior() {
 
       on(spellBtnSubmit, 'click', () => {
         hideSpellPanel();
-        submitFromModal(ms, true);
+        // Skips the spelling step only: the learner still gets the submit question.
+        submitFromModal(ms, false, async () => []);
       });
     };
 
