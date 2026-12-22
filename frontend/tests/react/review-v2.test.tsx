@@ -25,6 +25,7 @@ vi.mock('next/dynamic', () => ({
     return (props: any) => <Suspense fallback={options?.loading?.() ?? null}><Lazy {...props} /></Suspense>;
   },
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/components/ui/shell/learner-shell', () => ({
   LearnerShell: ({
     children, user, canSwitchToAdmin, canSwitchToInstructor,
@@ -173,6 +174,8 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
   expect(await screen.findByText('tree:new')).toBeTruthy();
   const studentShell = screen.getByTestId('learner-shell');
+  // Without the font class --av2-font-sans is empty and the page falls back to Times.
+  expect(studentShell.closest('.av2-root')?.classList.contains('av2-fonts')).toBe(true);
   expect(studentShell.getAttribute('data-initials')).toBe('VT');
   expect(studentShell.getAttribute('data-admin')).toBe('false');
   expect(studentShell.getAttribute('data-instructor')).toBe('false');
