@@ -1447,6 +1447,6 @@ async def get_stats(authorization: str | None = Header(default=None)):
     return {
         "total_vocab":     _count("user_vocabulary", is_archived=False),
         "total_reviewed":  _count("flashcard_reviews"),
-        "due_now":         _count_due_vocab(sb, auth_user["id"]),
+        "due_now":         await run_in_threadpool(_count_due_vocab, sb, auth_user["id"]),
         "manual_stacks":   _count("flashcard_stacks"),
     }
