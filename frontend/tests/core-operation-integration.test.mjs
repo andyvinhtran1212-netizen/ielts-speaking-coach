@@ -197,7 +197,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   try {
     const submit = actualHandler('writing', 'submitFromModal', {
       $: id => id === 'modal-essay-textarea' ? { value: 'Unsaved new editor text' } : null,
-      countWords: () => 300, showSubmissionNotice() {}, coreOperationHeaders,
+      hideSpellPanel() {}, showSubmissionNotice() {}, coreOperationHeaders,
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
