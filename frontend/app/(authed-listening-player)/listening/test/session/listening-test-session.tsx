@@ -72,6 +72,15 @@ import {
 } from './listening-tab-guard';
 
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
+/** The last Part whose `section_start` cue the recording has passed at `seconds`; 0 before any cue. */
+function partAtTime(cuePoints: any[] | undefined, seconds: number) {
+  let part = 0;
+  for (const cue of cuePoints || []) {
+    if (cue?.type === 'section_start' && Number(cue.timestamp_seconds) <= seconds + 0.5) part = Math.max(part, Number(cue.section_num) || 0);
+  }
+  return part;
+}
+
 type AnswerMap = Map<number, string>;
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
 type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
@@ -634,6 +643,9 @@ export function ListeningTestSession() {
   const [audioRetrying, setAudioRetrying] = useState(false);
   const [audioReloadKey, setAudioReloadKey] = useState(0);
   const [resumeOffset, setResumeOffset] = useState<number | null>(null);
+  // The last Part the recording itself opened. A Part the learner opens by hand stays open
+  // until the recording reaches the next Part (LISTENING-PART-SNAPBACK-1).
+  const reachedPartRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Where this attempt's audio got to. A tag that failed before its metadata
   // reports currentTime 0, so a reload cannot read the position from it.
@@ -860,6 +872,7 @@ export function ListeningTestSession() {
     const firstSection = Number(normalizedTest.sections[0]?.section_num || 1);
     const firstQuestion = Number(listeningQuestions(normalizedTest)[0]?.question?.q_num || 0);
     setTestData(normalizedTest);
+    reachedPartRef.current = 0;
     setActiveSection(firstSection);
     setCurrentQuestion(firstQuestion || null);
     if (params.adminPreview) {
@@ -1403,6 +1416,7 @@ export function ListeningTestSession() {
     setResumeOffset(startOffset);
     const firstQuestion = Number(listeningQuestions(nextTest)[0]?.question?.q_num || 0);
     setCurrentQuestion(firstQuestion || null);
+    reachedPartRef.current = 0;
     setActiveSection(Number((nextTest?.sections || [])[0]?.section_num || 1));
     // Embedded mock sections still need an explicit user gesture before a
     // browser may start media. Suppressing this prompt leaves full-test audio
@@ -1640,6 +1654,7 @@ export function ListeningTestSession() {
     }
     if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
+    if (practice && audio.ended) reachedPartRef.current = 0; // Play after the end starts from 0:00.
     if (!bufferStatsRef.current.startCaptured) {
       bufferStatsRef.current.startCaptured = true;
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
@@ -1660,6 +1675,13 @@ export function ListeningTestSession() {
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
   }, [audioEnded, playbackStarted, playing, practice, timedByMock]);
+  /** Practice only: after a seek back, the recording opens the Parts it reaches again. */
+  const seekPracticeAudio = useCallback((seconds: number) => {
+    reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData?.cue_points, seconds));
+    if (audioRef.current) audioRef.current.currentTime = seconds;
+    setCurrentTime(seconds);
+  }, [testData?.cue_points]);
+
   const toggleAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -1799,11 +1821,10 @@ export function ListeningTestSession() {
 
   useEffect(() => {
     if (!testData?.cue_points?.length) return;
-    let nextSection = activeSection;
-    for (const cue of testData.cue_points) {
-      if (cue?.type === 'section_start' && Number(cue.timestamp_seconds) <= currentTime + 0.5 && Number(cue.section_num) > nextSection) nextSection = Number(cue.section_num);
-    }
-    if (nextSection !== activeSection) {
+    const nextSection = partAtTime(testData.cue_points, currentTime);
+    if (nextSection <= reachedPartRef.current) return;
+    reachedPartRef.current = nextSection;
+    if (nextSection > activeSection) {
       setActiveSection(nextSection);
       const firstQuestion = allQuestions.find(({ sectionNum }: any) => Number(sectionNum) === nextSection);
       const qNum = Number(firstQuestion?.question?.q_num || 0);
@@ -2284,6 +2305,8 @@ export function ListeningTestSession() {
         audio.volume = Math.min(1, Math.max(0, volume));
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
+        // Practice audio loads again from its start.
+        if (practice) reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData.cue_points, audio.currentTime));
         applyAudioError(''); setAudioRetrying(false);
       }}
       onTimeUpdate={(event) => {
@@ -2411,7 +2434,7 @@ export function ListeningTestSession() {
         element: audioElement,
         onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current) void startAudio(); },
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
-        onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) { audioRef.current.currentTime = seconds; setCurrentTime(seconds); } },
+        onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) seekPracticeAudio(seconds); },
         onRetry: () => { void retryAudio(); },
         volume,
         onVolume: setVolume,
@@ -2568,7 +2591,7 @@ export function ListeningTestSession() {
           </> : <div className="listening-next-full-audio-copy"><span className="listening-next-headphones" aria-hidden="true">◉</span><span><strong>{audioEnded ? 'Audio has ended' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused by the browser' : 'Audio ready'}</strong><small>{audioEnded ? 'Continue answering before you submit.' : 'The recording cannot be rewound or restarted.'}</small></span></div>}
           {audioError ? <div className="ft-audio-error" role="alert"><span>{audioError}</span><button className="ft-control-btn ghost" type="button" onClick={() => void retryAudio()} disabled={audioRetrying || nonRoomLocked}>{audioRetrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
           <div className="ft-audio-controls">
-            {practice ? <><button className="ft-control-btn" type="button" disabled={nonRoomLocked} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={nonRoomLocked} value={currentTime} onChange={(event) => { if (nonRoomLocked) return; const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
+            {practice ? <><button className="ft-control-btn" type="button" disabled={nonRoomLocked} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={nonRoomLocked} value={currentTime} onChange={(event) => { if (nonRoomLocked) return; seekPracticeAudio(Number(event.target.value)); }} /></>
               : !audioPromptOpen && !playing && !audioEnded && !closedElsewhere ? <button className="ft-control-btn" type="button" disabled={!nonRoomTabGuard.canEdit} onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
             <label>Volume <input aria-label="Volume" type="range" min="0" max="100" value={Math.round(volume * 100)} onChange={(event) => { const next = Math.min(1, Math.max(0, Number(event.target.value) / 100)); if (audioRef.current) audioRef.current.volume = next; setVolume(next); }} /></label>
             <label className="listening-next-text-size"><span>Text size</span> <select value={textSize} onChange={(event) => changeTextSize(event.target.value)}>
