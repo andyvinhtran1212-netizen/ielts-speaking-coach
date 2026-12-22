@@ -23970,6 +23970,11 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /**
+             * Attempts Lookup Failed
+             * @default false
+             */
+            attempts_lookup_failed: boolean;
         };
         /**
          * ListeningTestPatchRequest
