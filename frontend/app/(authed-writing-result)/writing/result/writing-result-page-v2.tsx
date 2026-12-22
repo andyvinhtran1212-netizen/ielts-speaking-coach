@@ -14,8 +14,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
+import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
+import embed from '@/components/ui/result/result-sheet.module.css';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { TextArea } from '@/components/ui/text-area';
+import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { pendingProgress } from '@/lib/result-pending-model.mjs';
 import {
   WRITING_TASK_LABELS,
@@ -26,6 +29,7 @@ import {
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
 
+import { useNextClassAssignment } from './use-next-class-assignment';
 import {
   REGRADE_MAX,
   REGRADE_MIN,
@@ -253,8 +257,29 @@ function Tips({ taskType }: { taskType: unknown }) {
   );
 }
 
-function Delivered({ view, essayId, accountId, onReload }: {
-  view: ReadyView; essayId: string; accountId: string; onReload: () => void;
+/** Opened from the class while it still has work: that work is the main way on. */
+function NextSteps({ essay, essayId, accountId, hasMistakes, fromMyClass }: {
+  essay: any; essayId: string; accountId: string; hasMistakes: boolean; fromMyClass: boolean;
+}) {
+  const next = useNextClassAssignment({ enabled: fromMyClass, essayId, accountId });
+  if (!next) return <WritingNextStepsV2 hasAnnotations={hasMistakes} essay={essay} />;
+  return (
+    <div className={`av2-root ${embed.embed} ${embed.embedNext}`}>
+      {essay?.task_type === 'task1_academic' ? <Task1LearnLinks className={embed.credit} /> : null}
+      {next.error ? <Notice kind="error" title={next.error} /> : null}
+      <ResultNextSteps
+        exits={[
+          ...(hasMistakes ? [{ key: 'review' as const, label: 'Xem lại', href: '#annotations' }] : []),
+          { key: 'next', label: 'Bài giao tiếp theo', detail: next.title, loading: next.opening, loadingLabel: 'Đang mở…', onClick: () => void next.open() },
+          { key: 'retry', label: 'Luyện tiếp', href: HUB, detail: 'Trang kỹ năng' },
+        ]}
+      />
+    </div>
+  );
+}
+
+function Delivered({ view, essayId, accountId, fromMyClass, onReload }: {
+  view: ReadyView; essayId: string; accountId: string; fromMyClass: boolean; onReload: () => void;
 }) {
   const { essay, feedback, feedbackJson: json, instructorNote } = view;
   const hideScores = Boolean(essay.hide_subbands);
@@ -335,7 +360,7 @@ function Delivered({ view, essayId, accountId, onReload }: {
       </div>
 
       <div className={styles.noPrint}>
-        <WritingNextStepsV2 hasAnnotations={mistakes.length > 0} essay={essay} />
+        <NextSteps essay={essay} essayId={essayId} accountId={accountId} hasMistakes={mistakes.length > 0} fromMyClass={fromMyClass} />
       </div>
       <div className={styles.noPrint}><Regrade essay={essay} essayId={essayId} /></div>
       <Tips taskType={essay.task_type} />
@@ -374,7 +399,7 @@ export function WritingResultPageV2({ accountId }: { accountId: string }) {
   return (
     <Frame essay={view.essay} fromMyClass={fromMyClass}>
       {view.kind === 'ready'
-        ? <Delivered view={view} essayId={essayId} accountId={accountId} onReload={reload} />
+        ? <Delivered view={view} essayId={essayId} accountId={accountId} fromMyClass={fromMyClass} onReload={reload} />
         : <Waiting essay={view.essay} onReload={reload} fromMyClass={fromMyClass} />}
     </Frame>
   );

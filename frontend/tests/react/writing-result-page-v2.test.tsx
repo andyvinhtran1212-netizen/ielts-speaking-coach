@@ -257,3 +257,109 @@ it('reports a refused .docx export on the page', async () => {
   expect(fetchMock.mock.calls[0][0]).toBe('http://api.test/api/writing/my-essays/essay-1/export.docx');
   expect(await screen.findByRole('alert')).toBeTruthy();
 });
+
+// ── opened from "Lớp học của tôi" while the class still has work (D-091) ──────
+
+const A1 = '22222222-2222-4222-8222-222222222222';
+function classRow(id: string, title: string, skill: string, over: Record<string, unknown> = {}) {
+  return {
+    item_id: `item-${id}`, state: 'assigned', submitted_at: null, score: null, passed_at: null, course_action: null,
+    writing_expected: skill === 'writing' ? false : null, is_late: false, is_missing: false, review_state: null, band: null, result_path: null,
+    assignment: { id, cohort_id: 'c-1', title, skill, due_at: null, content_config: {} }, ...over,
+  };
+}
+function classReply(rows: Array<ReturnType<typeof classRow>>) {
+  const submitted = rows.filter((row) => row.submitted_at).length;
+  return {
+    has_class: true, class: { id: 'c-1', name: 'IELTS', status: 'active' }, classes: [{ id: 'c-1', name: 'IELTS', status: 'active' }],
+    assignments: rows, lessons: [], degraded: [],
+    progress: { total: rows.length, submitted, todo: rows.length - submitted, missing: 0, late: 0, on_time_pct: submitted ? 100 : null },
+  };
+}
+const THIS_ESSAY = classRow('asg-now', 'Bài đang xem', 'writing', {
+  state: 'submitted', submitted_at: '2026-10-30T05:00:00Z', review_state: 'returned', band: 6, result_path: '/writing/result?essay_id=essay-1',
+});
+const stubLocation = () => {
+  const assign = vi.fn();
+  vi.stubGlobal('location', { assign, href: 'http://app.test/writing/result', origin: 'http://app.test', pathname: '/writing/result', search: '', hash: '' });
+  return assign;
+};
+afterEach(() => { vi.unstubAllGlobals(); delete (window as any).__AVER_RUNTIME_CONFIG__; delete (window as any).getSupabase; });
+
+it('from the class: the next assignment is the main button, "Luyện tiếp" the second one', async () => {
+  replies['/api/class/me'] = classReply([THIS_ESSAY, classRow(A1, 'Essay on Public Transport', 'writing')]);
+  const assign = stubLocation();
+  await mount(delivered(), 'id=essay-1&from=my-class');
+  const button = await screen.findByRole('button', { name: 'Bài giao tiếp theo' });
+  const next = screen.getByRole('region', { name: 'Làm gì tiếp' });
+  expect(within(next).getByText('Essay on Public Transport')).toBeTruthy();
+  expect(within(next).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(next).getByRole('link', { name: 'Xem lại' })).toBeTruthy();
+  await act(async () => { fireEvent.click(button); });
+  expect(assign.mock.calls).toEqual([[`/writing/dashboard?assignment_id=${A1}`]]);
+});
+
+it('from the class: with admission on, a refused start stays on the sheet and says why', async () => {
+  (window as any).__AVER_RUNTIME_CONFIG__ = { writingAdmissionEnabled: true };
+  (window as any).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'learner-1' }, access_token: 't' } } }) } });
+  replies['/api/class/me'] = classReply([THIS_ESSAY, classRow(A1, 'Essay on Public Transport', 'writing')]);
+  const assign = stubLocation();
+  await mount(delivered(), 'id=essay-1&from=my-class');
+  const postWith = vi.fn(async () => ({ renderer_affinity: 'legacy' }));
+  (window as any).api.postWith = postWith;
+  await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Bài giao tiếp theo' })); });
+  expect(await screen.findByText(/chưa chuyển sang cách bắt đầu khác/)).toBeTruthy();
+  expect(postWith).toHaveBeenCalledWith(`/api/writing/my-assignments/${A1}/renderer-affinity`, { renderer_affinity: 'next' }, { Authorization: 'Bearer t' }, { noRedirect: true });
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it('from the class: with admission on, the attempt is started before the editor opens', async () => {
+  const me = '11111111-1111-4111-8111-111111111111';
+  const command = '33333333-3333-4333-8333-333333333333';
+  auth.value = { status: 'signed-in', user: { id: me } };
+  (window as any).__AVER_RUNTIME_CONFIG__ = { writingAdmissionEnabled: true };
+  (window as any).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: me }, access_token: 't' } } }) } });
+  replies['/api/class/me'] = classReply([THIS_ESSAY, classRow(A1, 'Essay on Public Transport', 'writing')]);
+  const ack = (bound: boolean) => ({
+    assignment_id: A1, started: bound,
+    command: {
+      command_id: command, episode_id: '44444444-4444-4444-8444-444444444444', activity_epoch_id: '55555555-5555-4555-8555-555555555555',
+      phase: bound ? 'bound' : 'accepted', generation: 0, execute_before: '2026-12-15T12:02:00Z',
+    },
+    timer: {
+      status: bound ? 'in_progress' : 'pending', is_timed: false, time_limit_minutes: null, started_at: bound ? '2026-12-11T12:00:00Z' : null,
+      expires_at: null, time_remaining_seconds: null, is_expired: false, auto_submitted: false,
+    },
+  });
+  const base = `/api/writing/my-assignments/${A1}`;
+  const { command: _command, ...entry } = ack(false);
+  replies[`${base}/entry`] = { ...entry, kind: 'eligible' };
+  const assign = stubLocation();
+  nav.params = new URLSearchParams('id=essay-1&from=my-class');
+  replies[ESSAY_PATH] = delivered();
+  const postWith = vi.fn(async (path: string) => (path.endsWith('/renderer-affinity') ? { renderer_affinity: 'next' } : ack(path.endsWith('/execute'))));
+  (window as any).api.postWith = postWith;
+  render(<WritingResultPageV2 accountId={me} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Bài giao tiếp theo' }));
+  await waitFor(() => expect(assign.mock.calls).toEqual([[`/writing/dashboard?assignment_id=${A1}`]]));
+  expect(postWith.mock.calls.map(([path]) => path)).toEqual([`${base}/renderer-affinity`, `${base}/admissions`, `${base}/admissions/${command}/execute`]);
+  window.sessionStorage.clear();
+});
+
+it('from the class: another skill opens through the class start request', async () => {
+  replies['/api/class/me'] = classReply([THIS_ESSAY, classRow(A1, 'Reading 5', 'reading')]);
+  await mount(delivered(), 'id=essay-1&from=my-class');
+  await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Bài giao tiếp theo' })); });
+  expect(post).toHaveBeenCalledWith(`/api/class/assignments/item-${A1}/start`);
+});
+
+it.each([
+  ['the class has nothing left', 'id=essay-1&from=my-class', classReply([THIS_ESSAY])],
+  ['the class read failed', 'id=essay-1&from=my-class', new Error('down')],
+  ['not opened from the class', 'id=essay-1', classReply([THIS_ESSAY, classRow(A1, 'Next', 'writing')])],
+])('%s: the usual exits', async (_name, query, reply) => {
+  replies['/api/class/me'] = reply;
+  await mount(delivered(), query);
+  expect(await screen.findByRole('link', { name: 'Luyện tiếp' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Bài giao tiếp theo' })).toBeNull();
+});
