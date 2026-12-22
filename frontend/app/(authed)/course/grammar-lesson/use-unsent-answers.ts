@@ -42,7 +42,9 @@ export function useUnsentAnswers({ authStatus, userId, itemId, lesson, loadedFor
 
   useEffect(() => {
     // Right after an account change `lesson` and `drafts` are still the previous learner's.
-    if (!key || !lesson || loadedFor !== `${userId}:${itemId}`) return;
+    // Coming back later must read the stored draft again, not write an empty one over it.
+    if (key && loadedFor !== `${userId}:${itemId}`) { restored.current = ''; return; }
+    if (!key || !lesson) return;
     const open = new Map(lesson.questions
       .filter((question) => question.answer_text == null && question.selected_index == null)
       .map((question) => [question.id, question]));
