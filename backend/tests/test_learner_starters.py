@@ -134,11 +134,8 @@ def _stored(db):
 # ── read ─────────────────────────────────────────────────────────────────────
 
 
-def test_unset_reads_as_four_nulls_for_admin_and_teacher_gets_403(client):
+def test_unset_reads_as_four_nulls_and_a_teacher_may_read(client):
     client.who["role"] = "teacher"
-    assert client.get(URL).status_code == 403
-
-    client.who["role"] = "admin"
     res = client.get(URL)
     assert res.status_code == 200
     assert res.json()["items"] == [
