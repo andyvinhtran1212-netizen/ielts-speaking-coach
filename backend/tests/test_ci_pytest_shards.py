@@ -251,11 +251,20 @@ def test_workflow_matrix_run_and_verify_agree_on_shard_count():
     assert jobs["backend"]["name"] == "Backend (pytest + anchor drift)"
     assert set(jobs["backend"]["needs"]) == {"changes", "backend-shard", "backend-collect"}
     # Still reports after a red shard; skipped only on a PR whose every file is
-    # a spec no test reads (push runs always evaluate the gate to true).
+    # a spec no test reads or a frontend-only file outside backend pytest inputs.
+    # Push runs always evaluate the gate to true.
     assert jobs["backend"]["if"] == (
         "${{ always() && (github.event_name == 'push' "
-        "|| needs.changes.outputs.run_tests != 'false') }}"
+        "|| (needs.changes.outputs.run_tests != 'false' "
+        "&& needs.changes.outputs.run_backend != 'false')) }}"
     )
+    pg17_if = (
+        "${{ !cancelled() && (github.event_name == 'push' "
+        "|| (needs.changes.outputs.run_tests != 'false' "
+        "&& needs.changes.outputs.run_pg17 != 'false')) }}"
+    )
+    assert yaml.safe_load(text)["jobs"]["backend-pg17"]["if"] == pg17_if
+    assert yaml.safe_load(text)["jobs"]["backend-pg17-verify"]["if"] == pg17_if
     # A job-level skip of a matrix job reports an unexpanded name, so the
     # required "shard N/4" checks would never report: the shard job must run.
     assert jobs["backend-shard"]["if"] == "${{ !cancelled() }}"
