@@ -62,6 +62,9 @@ function Score({ view }: { view: any }) {
         {formatBand(view.overall) === '—'
           ? <p className={page.itemTitle}>Chưa có band</p>
           : <p className={sheet.scoreValue} data-testid="overall">{formatBand(view.overall)}</p>}
+        {view.isMockSitting && formatBand(view.overall) !== '—'
+          ? <p className={sheet.note}>Band ước tính: do AI chấm, không phải điểm thi IELTS chính thức.</p>
+          : null}
         {previous ? (
           <>
             <p>{compareSentence(previous.overall.curr, { band: previous.overall.prev, date: previous.dateLabel || undefined })}, cùng chủ đề.</p>

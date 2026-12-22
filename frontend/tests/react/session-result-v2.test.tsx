@@ -225,6 +225,19 @@ it('a sealed mock shows no band, topic or recording', async () => {
   expect(screen.queryByRole('button', { name: 'Nghe lại' })).toBeNull();
 });
 
+it('a released mock says its band comes from AI, and says nothing when there is no band', async () => {
+  const line = 'Band ước tính: do AI chấm, không phải điểm thi IELTS chính thức.';
+  saved.session = { ...SESSION, sitting_id: 'sit-1' };
+  render(<SessionResultPageV2 />);
+  expect((await screen.findByTestId('overall')).textContent).toBe('6.0');
+  expect(screen.getByText(line)).toBeTruthy();
+  cleanup();
+  saved.session = { ...SESSION, sitting_id: 'sit-1', overall_band: null };
+  render(<SessionResultPageV2 />);
+  await screen.findByText('Chưa có band');
+  expect(screen.queryByText(line)).toBeNull();
+});
+
 it('a failed load offers "Thử lại" and then shows the sheet', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   saved.detail.mockRejectedValueOnce(new Error('500'));
