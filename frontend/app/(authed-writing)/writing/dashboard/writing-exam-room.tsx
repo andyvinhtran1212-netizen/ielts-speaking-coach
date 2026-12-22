@@ -308,7 +308,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         savedUpTo: lastSaved ?? undefined, onRetry: () => controller.retrySubmit(),
       } : undefined}
       exit={{
-        href: DASHBOARD,
+        href: controller.exitHref(),
         flush: async () => { const r = await controller.flush(); return { unsaved: r.secured ? 0 : r.unsaved }; },
         losesWork: () => controller.isDirty() && !controller.flushCopy(),
         note: timed ? 'Đồng hồ vẫn chạy khi bạn đóng bài.' : undefined,

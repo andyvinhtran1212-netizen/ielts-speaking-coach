@@ -12,6 +12,12 @@ const A = '22222222-2222-4222-8222-222222222222';
 const TOKEN = 'local-writing-room-fixture-token';
 const PATH = `/api/writing/my-assignments/${A}`;
 const session = { access_token: TOKEN, user: { id: USER, email: 'learner@fixture.invalid' } };
+const V2_PROFILE = {
+  id: USER, email: 'learner@fixture.invalid', display_name: 'Fixture learner', avatar_url: null, role: 'student',
+  is_active: true, onboarding_completed: true, target_band: 6.5, exam_date: null, self_level: null, preferred_topics: [],
+  permissions: ['practice_writing'], vocab_bank_enabled: false, d1_enabled: false, d3_enabled: false,
+  flashcard_enabled: false, vocab_curated_enabled: false, learner_v2_enabled: true,
+};
 const cors = {
   'access-control-allow-origin': ORIGIN,
   'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
@@ -43,7 +49,7 @@ async function setup(context, page, options = {}) {
     const p = url.pathname;
     if (method === 'POST' && ['/api/analytics/events', '/api/error-logs'].includes(p)) return route.fulfill({ status: 204, headers: cors });
     if (method === 'GET') {
-      if (p === '/auth/me') return route.fulfill(json({ id: USER, role: 'student' }));
+      if (p === '/auth/me') return route.fulfill(json(options.learnerV2 ? V2_PROFILE : { id: USER, role: 'student' }));
       if (p === '/auth/check-active') return route.fulfill(json({ is_active: true }));
       if (p === '/api/student/permissions') return route.fulfill(json({ writing: true }));
       if (p === '/api/writing/my-assignments') return route.fulfill(json({ student: { display_name: 'Fixture learner', student_code: 'LOCAL', target_band: 6.5 }, assignments: [assignment()] }));
@@ -295,4 +301,41 @@ test('closing the room gives the list its scroll and focus back', async ({ page,
   await expect(roomRoot(page)).toHaveCount(0);
   await expect(page.locator(card)).toBeFocused();
   expect(await page.evaluate(() => ({ overflow: getComputedStyle(document.documentElement).overflowY, inert: document.querySelectorAll('[inert]').length }))).toEqual({ overflow: 'visible', inert: 0 });
+});
+
+// Item 551: with the new learner UI on, closing the room must not uncover the old page under it.
+for (const [from, to] of [['/course/assigned', '/course/assigned'], ['/home', '/writing/dashboard'], [null, '/writing/dashboard']]) {
+  test(`new UI: closing the room opened from ${from ?? 'a saved link'} goes to ${to}`, async ({ page, context }) => {
+    const state = await setup(context, page, { learnerV2: true });
+    await page.goto(`/writing/dashboard?assignment_id=${A}`, from ? { referer: ORIGIN + from } : undefined);
+    const area = page.locator('[data-writing-exam-room-root] #modal-essay-textarea');
+    await expect(area).toBeEditable();
+    await area.fill('kept before leaving');
+    await page.locator('[data-writing-exam-room-root] #modal-close').click();
+    await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe(to);
+    await expect(page.locator('[data-writing-exam-room-root]')).toHaveCount(0);
+    if (to === '/writing/dashboard') await expect(page.locator('.av2-root').first()).toBeVisible();
+    await expect(page.locator('main.shell')).toHaveCount(0);
+    expect(state.draft).toBe('kept before leaving');
+    expect(state.dialogs).toEqual([]);
+  });
+}
+
+test('new UI: a submit is confirmed in the room, then its close leaves', async ({ page, context }) => {
+  const state = await setup(context, page, { learnerV2: true });
+  await page.goto(`/writing/dashboard?assignment_id=${A}`);
+  const area = page.locator('[data-writing-exam-room-root] #modal-essay-textarea');
+  await expect(area).toBeEditable();
+  await area.fill(words(260));
+  await page.locator('#modal-btn-submit').click();
+  const structure = page.locator('[data-exam-room-structure-confirm]');
+  const confirm = page.locator('[data-exam-room-submit-confirm]');
+  await expect(structure.or(confirm)).toBeVisible();
+  if (await structure.isVisible()) await structure.click();
+  await confirm.click();
+  await expect(page.locator('[data-outcome="confirmed"]')).toBeVisible();
+  await page.locator('[data-writing-exam-room-root] #modal-close').click();
+  await expect(page.locator('[data-writing-exam-room-root]')).toHaveCount(0);
+  await expect(page.locator('main.shell')).toHaveCount(0);
+  expect(state.submits).toHaveLength(1);
 });

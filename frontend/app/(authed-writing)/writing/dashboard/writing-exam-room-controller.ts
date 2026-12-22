@@ -80,6 +80,8 @@ export interface RoomHost {
   /** Where the old editor kept its unsaved copy (this tab only). */
   tabStorage?(): Storage | null;
   now?(): number;
+  /** The new screen to go to when the learner leaves the room; null keeps the list under it. */
+  returnHref?(): string | null;
 }
 
 const TASK_LABELS: Record<string, string> = {
@@ -90,7 +92,7 @@ function pathFor(assignmentId: string, tail: string) {
   return '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + tail;
 }
 
-export function createWritingRoomController(host: RoomHost, assignmentId: string, onClosed: () => void) {
+export function createWritingRoomController(host: RoomHost, assignmentId: string, onClosed: (byLearner: boolean) => void) {
   const now = () => (host.now ? host.now() : Date.now());
   let snap: RoomSnapshot = {
     phase: 'loading', assignmentId, ownerKey: host.accountId, readOnly: false, title: 'Làm bài', meta: '',
@@ -318,7 +320,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
       host.pageNotice(kind, message);
       if (closeRoom) finish(true);
-      else publish({ outcome: 'confirmed' });
+      else publish(snap.timed ? { outcome: 'confirmed' } : { outcome: 'confirmed', notice: { kind, text: message } });
       await host.refreshLists();
     };
     try {
@@ -334,7 +336,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (ack.isFlagged) {
         await finishWith('warning', (ack.message || 'Bài đã nộp nhưng không được chấm.') + ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.', !snap.timed);
       } else {
-        await finishWith('success', auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.', !snap.timed);
+        await finishWith('success', auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.', closeOnSubmit());
       }
     } catch (err) {
       submitting = false;
@@ -346,7 +348,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       // A manual submit that fails after the countdown hit zero is an auto-submit from now on (no unlock, retries continue).
       if (expiring) auto = true;
       if (ack) {
-        await finishWith('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.', !snap.timed);
+        await finishWith('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.', closeOnSubmit());
       } else if (auto && status === null && !snap.online) {
         // Offline: retries must not be spent while there is no network; one attempt runs when it returns.
         awaitingOnline = true;
@@ -390,7 +392,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
 
   // ---- public API -------------------------------------------------------
   /** `clearUrl`: the learner closed or the work ended (FR-010). A failed open keeps `assignment_id`, so a reload can recover (as the legacy editor does). */
-  function finish(clearUrl: boolean) {
+  function finish(clearUrl: boolean, byLearner = false) {
     if (closed) return;
     closed = true;
     queue.stop();
@@ -408,8 +410,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       }
     } catch { /* URL left as it was */ }
     publish({ phase: 'closed' });
-    onClosed();
+    onClosed(byLearner);
   }
+
+  /** With a new screen to go to, the list that would show the result is left behind: the room says it instead. */
+  function closeOnSubmit() { return !snap.timed && !host.returnHref?.(); }
 
   const onOnline = () => {
     publish({ online: true });
@@ -565,12 +570,12 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     dismissNotice() { publish({ notice: null }); },
     /** FR-010. */
     async requestClose(): Promise<CloseResult> {
-      if (snap.readOnly || closed || snap.phase === 'loading') { finish(true); return { kind: 'closed' }; }
+      if (snap.readOnly || closed || snap.phase === 'loading' || snap.outcome === 'confirmed') { finish(true, true); return { kind: 'closed' }; }
       if (queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(); }
       if (!queue.isDirty()) {
         const label = clockLabel(snap.lastSavedAt);
         if (label) host.pageNotice('success', 'Đã lưu lúc ' + label + '.');
-        finish(true);
+        finish(true, true);
         return { kind: 'closed' };
       }
       const kept = flushCopy().kept;
@@ -579,10 +584,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     /** Only offered when the read-back matched (FR-010). */
     closeKeepingCopy(): boolean {
       if (!flushCopy().kept) return false;
-      finish(true);
+      finish(true, true);
       return true;
     },
     expire,
+    exitHref: () => host.returnHref?.() ?? '/writing/dashboard',
     dispose() { finish(false); },
   };
 }

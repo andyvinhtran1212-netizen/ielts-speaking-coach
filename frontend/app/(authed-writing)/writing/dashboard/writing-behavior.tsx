@@ -82,6 +82,9 @@ import {
 } from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
+import { writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
@@ -2674,6 +2677,12 @@ function closeExamRoom(ms: ModalState) {
   opener?.focus();
 }
 
+/** With the new learner UI on, the page under the room is the old one: name the new screen to leave for. */
+function examRoomReturnHref(accountId: string): string | null {
+  if (!learnerV2Enabled(getAuthMeProfile(accountId))) return null;
+  return writingRoomReturnHref(document.referrer, window.location.origin);
+}
+
 async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
   const accountId = ms.accountId;
   if (!accountId) return;
@@ -2704,6 +2713,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
     runSpellCheck,
     storage: () => { try { return window.localStorage; } catch { return null; } },
     tabStorage: draftStorage,
+    returnHref: () => examRoomReturnHref(accountId),
     preflight: async (id) => {
       try {
         const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
@@ -2787,9 +2797,13 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   mount.dataset.writingExamRoomRoot = '';
   document.body.appendChild(mount);
   const root = createRoot(mount);
-  const controller = createWritingRoomController(host, assignmentId, () => {
+  const controller = createWritingRoomController(host, assignmentId, (byLearner) => {
     // The room closed itself (saved + closed, submitted, nothing to open).
-    if (ms.room?.controller === controller) closeExamRoom(ms);
+    if (ms.room?.controller !== controller) return;
+    closeExamRoom(ms);
+    // A room that closed on its own leaves its reason on this page, so only the learner's own close moves on.
+    const href = byLearner ? host.returnHref?.() : null;
+    if (href) window.location.assign(href);
   });
   ms.room = { controller, root, host: mount };
   root.render(createElement(Suspense, { fallback: null }, createElement(writingRoom(), { controller })));

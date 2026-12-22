@@ -10,7 +10,7 @@ import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writin
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { resetDraftSavers, saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
 import { takeDisplaced } from '@/lib/auth/session-claim.mjs';
-import { readWritingCopy, writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+import { readWritingCopy, writeWritingCopy, writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
 import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
 
 const A = 'asg-1';
@@ -25,7 +25,7 @@ let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.f
 let notices: string[];
 const rooms: Array<{ dispose: () => void }> = [];
 
-function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]> } = {}) {
+function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]>; returnHref?: string; onClosed?: (byLearner: boolean) => void } = {}) {
   const host: RoomHost = {
     api, accountId: ACCOUNT, isDead: () => false,
     preflight: async () => { await opts.gate; return ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }); },
@@ -35,8 +35,9 @@ function setup(opts: { server?: string; storage?: Storage | null; data?: any; ga
     runSpellCheck: opts.runSpellCheck ?? (async () => []),
     storage: () => (opts.storage === undefined ? window.localStorage : opts.storage),
     tabStorage: () => window.sessionStorage,
+    returnHref: () => opts.returnHref ?? null,
   };
-  const controller = createWritingRoomController(host, A, () => {});
+  const controller = createWritingRoomController(host, A, opts.onClosed ?? (() => {}));
   render(<WritingExamRoom controller={controller} />);
   controller.start();
   rooms.push(controller);
@@ -648,4 +649,47 @@ it('WR-T1-MAP-WIKI-1 (#157): shows Task 1 grammar links only for untimed task1_a
     cleanup();
     rooms.splice(0).forEach((room) => room.dispose());
   }
+});
+
+// Item 551: with the new learner UI on, the page under the room is the old one.
+it('551: the way back is the class screens when the page was opened from there, else Writing', () => {
+  const origin = 'https://app.test';
+  expect(writingRoomReturnHref(origin + '/course/assigned?tab=1', origin)).toBe('/course/assigned');
+  expect(writingRoomReturnHref(origin + '/course', origin)).toBe('/course/assigned');
+  expect(writingRoomReturnHref(origin + '/courses', origin)).toBe('/writing/dashboard');
+  expect(writingRoomReturnHref(origin + '/home', origin)).toBe('/writing/dashboard');
+  expect(writingRoomReturnHref('https://other.test/course/assigned', origin)).toBe('/writing/dashboard');
+  expect(writingRoomReturnHref('', origin)).toBe('/writing/dashboard');
+});
+
+it('551: a submit is confirmed inside the room, and its own close then leaves', async () => {
+  const onClosed = vi.fn();
+  const controller = setup({ server: 'Bài đã viết xong.', returnHref: '/course/assigned', onClosed });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(onClosed).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-outcome="confirmed"]')?.textContent).toContain('đã được lưu và nộp');
+  expect(document.body.textContent).toContain('Giáo viên sẽ duyệt và trả bài');
+  expect(area().readOnly).toBe(true);
+  fireEvent.click(document.getElementById('modal-close')!);
+  await waitFor(() => expect(onClosed).toHaveBeenCalledWith(true));
+  expect(api.postWith).toHaveBeenCalledTimes(1);
+});
+
+it('551: a flagged essay still closes the room onto the page that carries the warning', async () => {
+  (window as any).WritingSubmitReceipt.normalizeAck = () => ({ isFlagged: true, message: 'Bài bị đánh dấu.' });
+  const onClosed = vi.fn();
+  const controller = setup({ server: 'Bài đã viết xong.', returnHref: '/course/assigned', onClosed });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(onClosed).toHaveBeenCalledWith(false);
+  expect(notices.join(' ')).toContain('Bài bị đánh dấu.');
+});
+
+it('551: without a new screen the submit closes the room as before', async () => {
+  const onClosed = vi.fn();
+  const controller = setup({ server: 'Bài đã viết xong.', onClosed });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(onClosed).toHaveBeenCalledWith(false);
 });
