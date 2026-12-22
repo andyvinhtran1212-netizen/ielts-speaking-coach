@@ -14,7 +14,11 @@
   margin: 0 auto;
   padding: 0;
   display: grid;
-  gap: var(--av2-space-6);
+  gap: var(--av2-space-9);
+}
+
+@media (min-width: 768px) {
+  .main { gap: var(--av2-space-10); }
 }
 
 .header {
@@ -31,7 +35,10 @@
   color: var(--av2-ink);
 }
 
+/* `home.css` gives every `section` a 48px bottom margin; the grid gap of
+   `.main` is the only space between blocks here. */
 .block {
+  margin: 0;
   display: grid;
   gap: var(--av2-space-3);
   padding-top: var(--av2-space-4);
