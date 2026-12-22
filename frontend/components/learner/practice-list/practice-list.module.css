@@ -215,12 +215,13 @@
 
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-2) var(--av2-space-7) calc(var(--av2-space-11) + var(--av2-bottombar-h)); }
-  .page .title { font-size: 30px; }
+  .page .title { font-size: var(--av2-fs-24); }
   .header { margin: var(--av2-space-2) 0 var(--av2-space-7); }
   .filters { gap: var(--av2-space-6); }
   .filter { width: 100%; }
   .filter:has(> .select) { display: grid; grid-template-columns: 88px minmax(0, 1fr); }
-  .filter > .select { width: 100%; max-width: none; }
+  /* 16px: Safari on iPhone zooms the page when a smaller field takes focus. */
+  .filter > .select { width: 100%; max-width: none; font-size: var(--av2-fs-16); }
   .strip { width: 100%; }
   .segment { flex: 1 1 auto; padding: 0 var(--av2-space-4); }
   .search { flex: 1 1 100%; }
