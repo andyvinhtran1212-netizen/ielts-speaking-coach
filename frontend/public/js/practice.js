@@ -733,10 +733,9 @@
 
   // Full Test answers already handed to the upload queue but not confirmed
   // (still uploading, or failed and waiting for a retry) live only in memory.
-  // The room's leave box counts them too (CR #2626, Codex P1); the flag-off
-  // page keeps relying on the Full Test bridge's beforeunload, as today.
+  // Both the exam room and the legacy page's in-page link guard count them so
+  // clearing _recordingDirty on handoff never skips exit confirmation (mục 543 / D-634).
   function _roomFullTestUnsent() {
-    if (!_examRoomMode) return 0;
     var controller = window.PracticeFullTest;
     if (!controller) return 0;
     try {
@@ -1713,6 +1712,10 @@
     if (_testMode === 'test_full') {
       // Eager upload — fire and forget; backend finalize handles aggregation
       _submitGradingEager(_sessionId, questionId, _recordedBlob);
+      // The upload queue holds this take now and guards it until the server
+      // confirms it. Left dirty, the completion screen warned about recordings
+      // the server already had.
+      if (_getNativeFullTest()) _recordingDirty = false;
       _advanceTestMode();
       return;
     }
