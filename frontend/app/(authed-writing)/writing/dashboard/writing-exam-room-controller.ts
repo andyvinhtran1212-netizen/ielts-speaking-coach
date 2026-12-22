@@ -589,7 +589,12 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     },
     expire,
     exitHref: () => host.returnHref?.() ?? '/writing/dashboard',
-    dispose() { finish(false); },
+    /** The page under the room went away (Back, another account): keep the last second of typing on this machine. */
+    dispose() {
+      // Not live(): by now the page has already marked itself dead.
+      if (!closed && snap.outcome !== 'confirmed') flushCopy();
+      finish(false);
+    },
   };
 }
 

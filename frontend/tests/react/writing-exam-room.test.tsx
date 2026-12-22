@@ -25,9 +25,9 @@ let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.f
 let notices: string[];
 const rooms: Array<{ dispose: () => void }> = [];
 
-function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]>; returnHref?: string; onClosed?: (byLearner: boolean) => void } = {}) {
+function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]>; returnHref?: string; onClosed?: (byLearner: boolean) => void; isDead?: () => boolean } = {}) {
   const host: RoomHost = {
-    api, accountId: ACCOUNT, isDead: () => false,
+    api, accountId: ACCOUNT, isDead: opts.isDead ?? (() => false),
     preflight: async () => { await opts.gate; return ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }); },
     reconcile: async () => null,
     refreshLists: async () => {},
@@ -692,4 +692,14 @@ it('551: without a new screen the submit closes the room as before', async () =>
   await writable();
   await act(async () => { await controller.submit(); });
   expect(onClosed).toHaveBeenCalledWith(false);
+});
+
+it('551: Back out of the page right after typing keeps that text on this machine', async () => {
+  let pageGone = false;
+  const controller = setup({ server: 'Bản đã lưu.', isDead: () => pageGone });
+  await writable();
+  fireEvent.change(area(), { target: { value: 'Bản đã lưu. Chữ vừa gõ.' } });
+  pageGone = true;
+  controller.dispose();
+  expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('Bản đã lưu. Chữ vừa gõ.');
 });
