@@ -31,7 +31,7 @@ import { Select } from '@/components/ui/select';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -203,7 +203,7 @@ function Repractice({ assigned, onRetry }: { assigned: Assigned; onRetry: () => 
           <li key={grant.key} className={styles.row}>
             <span className={styles.title}>{grant.title}</span>
             {grant.code ? (
-              <Button href={`/course?course=${encodeURIComponent(grant.code)}`} variant="secondary" size="sm"
+              <Button href={`/course?course=${encodeURIComponent(grant.code)}${LESSONS_HASH}`} variant="secondary" size="sm"
                 className={styles.action} aria-label={`Xem bài học: ${grant.title}`}>
                 Xem bài học
               </Button>

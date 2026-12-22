@@ -15,6 +15,7 @@ import { PageState } from '@/components/ui/page-state';
 import { isLiveRoute, liveHref } from '@/components/ui/shell/learner-sections';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
+import { LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import {
   lessonFailure,
@@ -264,7 +265,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const video = l.video;
   const crumbs = [
     { label: 'Lộ trình', href: '/course' },
-    { label: courseTitle ?? courseCode, href: `/course?course=${encodeURIComponent(courseCode)}` },
+    { label: courseTitle ?? courseCode, href: `/course?course=${encodeURIComponent(courseCode)}${LESSONS_HASH}` },
     { label: l.stage.no ? `Chặng ${l.stage.no}` : 'Chặng' },
   ];
   const saveRefusedCoursesHref = saveRefused ? coursesHref() : null;
