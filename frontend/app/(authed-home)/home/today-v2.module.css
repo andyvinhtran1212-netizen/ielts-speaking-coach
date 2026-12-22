@@ -61,6 +61,12 @@
   min-height: var(--av2-row);
 }
 
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button) {
+  flex: none;
+  white-space: nowrap;
+}
+
 .rowText {
   display: grid;
   gap: var(--av2-space-1);
@@ -110,6 +116,13 @@
   color: var(--av2-link);
   text-decoration: underline;
   font-size: var(--av2-fs-14);
+}
+
+/* A link on its own line, not one inside a sentence. */
+.standalone {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
 }
 
 .link.link:focus-visible {
