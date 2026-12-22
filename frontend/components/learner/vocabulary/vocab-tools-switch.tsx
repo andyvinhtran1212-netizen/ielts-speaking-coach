@@ -13,6 +13,7 @@ const loading = () => <LearnerTreePending />;
 const PAGES = {
   flashcards: dynamic(() => import('./flashcard-stacks-v2').then((m) => m.FlashcardStacksV2), { ssr: false, loading }),
   'fill-in': dynamic(() => import('./fill-in-v2').then((m) => m.FillInV2), { ssr: false, loading }),
+  'course-lesson': dynamic(() => import('./advanced-lesson-v2').then((m) => m.AdvancedLessonV2), { ssr: false, loading }),
 } satisfies Record<string, ComponentType>;
 
 export function VocabToolsSwitch({ page, children }: { page: keyof typeof PAGES; children: ReactNode }) {
