@@ -861,6 +861,10 @@ def test_list_my_essays_redacts_sealed_and_missing_sittings_in_one_batch_query(m
         assert by_id[redacted_id]["has_new_feedback"] is False
         assert by_id[redacted_id]["status"] == "delivered"
 
+    assert {i: e["result_sealed"] for i, e in by_id.items()} == {
+        "e-reg": False, "e-open": False, "e-sealed-1": True, "e-sealed-2": True, "e-missing-sit": True,
+    }
+
     # Exactly ONE mock_exam_sittings query for the entire list.
     sitting_calls = [c for c in db.calls if c["table"] == "mock_exam_sittings"]
     assert len(sitting_calls) == 1
@@ -927,6 +931,7 @@ def test_list_my_essays_fails_closed_on_db_error_while_preserving_regular_essays
     assert by_id["e-reg"]["has_new_feedback"] is True
     assert by_id["e-mock"]["overall_band_score"] is None
     assert by_id["e-mock"]["has_new_feedback"] is False
+    assert (by_id["e-reg"]["result_sealed"], by_id["e-mock"]["result_sealed"]) == (False, True)
 
 
 @pytest.mark.parametrize("seal_mode", ["sealed_true", "missing_sitting", "db_error", "helper_boom"])

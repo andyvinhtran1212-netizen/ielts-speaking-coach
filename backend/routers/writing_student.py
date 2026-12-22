@@ -508,6 +508,9 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
             "overall_band_score": None if is_row_sealed else band_by_essay.get(e["id"]),
+            # True: a mock-exam essay not released yet, or its release could not
+            # be confirmed. Tells it apart from a band that failed to load.
+            "result_sealed":      is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
