@@ -33,7 +33,11 @@ export type ExamRoomLayout =
     /** Which text the left column shows: when it changes, that column starts at its top. */
     leftKey?: string | number;
   }
-  | { kind: 'single'; body: ReactNode };
+  | {
+    kind: 'single'; body: ReactNode;
+    /** The body lays itself out in exactly the space left by the bars, edge to edge (an embedded paper, a mock test section). */
+    fill?: boolean;
+  };
 
 export interface ExamRoomSubmit {
   label: string;

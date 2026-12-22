@@ -376,7 +376,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const choosingAtTimeUp = Boolean(timeUp && timeUpChoice && outcome === 'idle');
   // The page is held to one screen, each column scrolling on its own, only while the
   // columns are the whole room. With a result or a choice above them the page scrolls.
-  const fit = layout.kind === 'split' && !bare && !choosingAtTimeUp && (embedded || !outcomeShown);
+  const fill = layout.kind === 'single' && Boolean(layout.fill);
+  const fit = (layout.kind === 'split' || fill) && !bare && !choosingAtTimeUp && (embedded || !outcomeShown);
   const inputsLocked = timeUp || outcome !== 'idle' || !canWrite || sessionBlocked;
   const work = layout.kind === 'split'
     ? (
@@ -393,7 +394,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         revealRight={revealQuestions}
       />
     )
-    : <div className={styles.single}><fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset></div>;
+    : <div className={fill ? `${styles.single} ${styles.fill}` : styles.single}><fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset></div>;
 
   if (session === 'not_current') {
     const body = (
