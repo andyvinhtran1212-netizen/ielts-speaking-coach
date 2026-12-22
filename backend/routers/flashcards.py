@@ -1328,7 +1328,7 @@ async def submit_review(
     try:
         existing = (
             sb.table("flashcard_reviews")
-            .select("interval_days, ease_factor, review_count, lapse_count")
+            .select("interval_days, ease_factor, review_count, lapse_count, last_reviewed_at, next_review_at")
             .eq("vocabulary_id", vocab_id)
             .limit(1)
             .execute()
@@ -1352,7 +1352,12 @@ async def submit_review(
     r.lapse_count   = cur["lapse_count"]
 
     try:
-        new_state = update_srs(r, body.rating)
+        new_state = update_srs(
+            r,
+            body.rating,
+            last_reviewed_at=cur.get("last_reviewed_at"),
+            next_review_at=cur.get("next_review_at"),
+        )
     except ValueError as ve:
         # Pydantic already rejected unknown ratings, but a future caller
         # bypassing the model still gets a 422 here rather than 500.

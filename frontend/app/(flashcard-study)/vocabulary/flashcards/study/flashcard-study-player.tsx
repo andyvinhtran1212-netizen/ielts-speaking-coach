@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
+  applyReviewReceipt,
   flashcardReturnHref,
   flashcardSourceCopy,
   nextIntervalLabel,
@@ -408,6 +409,11 @@ export function FlashcardStudyPlayer() {
       if (!receipt) throw new Error('Máy chủ chưa xác nhận bản ghi SRS hợp lệ.');
       if (!ownsMutation()) return;
       setSession('active');
+      setCards((current) => current.map((item) => (
+        item.id === expectedCardId
+          ? { ...item, review: applyReviewReceipt(item.review, operation.rating, receipt) }
+          : item
+      )));
       setBreakdown((current) => ({ ...current, [operation.rating]: current[operation.rating] + 1 }));
       advance();
     } catch (caught) {
