@@ -351,9 +351,18 @@ def test_a_cursor_that_was_not_issued_is_rejected():
 @pytest.fixture
 def exams(monkeypatch, mock_skills):
     state = {"open": [], "mine": [], "retake": set(), "cohorts": {"c-mine"}}
-    monkeypatch.setattr(ms, "list_open_exams", lambda u: state["open"] if u == ME else [])
+    monkeypatch.setattr(
+        ms,
+        "list_open_exams_context",
+        lambda u: {
+            "open_rows": state["open"] if u == ME else [],
+            "assignments_by_exam": {str(eid): {"exam_id": str(eid), "skills": None} for eid in state["retake"]},
+            "audience_enabled": False,
+            "audience_exams": set(),
+            "audience_by_exam": {},
+        },
+    )
     monkeypatch.setattr(ms, "list_my_sittings", lambda u: state["mine"] if u == ME else [])
-    monkeypatch.setattr(ms, "_retake_assigned_exam_ids", lambda u: state["retake"])
     monkeypatch.setattr(ms, "_user_in_cohort", lambda u, c: u == ME and c in state["cohorts"])
     return state
 
