@@ -53,6 +53,7 @@ import {
   normalizeToday,
   orderStatusCopy,
   resumeKindCopy,
+  returningNextAction,
   todayHeading,
   vnDateCopy,
 } from '@/lib/today-v2-model.mjs';
@@ -328,6 +329,42 @@ function RepeatError({ today }: { today: Today }) {
   );
 }
 
+function Returning({ today, opening, onOpen }: {
+  today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
+}) {
+  const returning = today.returning;
+  if (!returning) return null;
+  const action = returningNextAction(today);
+  const assignedRow = action.kind === 'assigned' ? normalizeClassAssignment(action.item) : null;
+  const href = action.kind === 'link' ? action.href : null;
+  return (
+    <Section title={`Chào bạn quay lại sau ${returning.daysAway} ngày`}>
+      {returning.last ? (
+        <p className={styles.meta}>
+          Lần trước:{' '}
+          {returning.last.reviewHref
+            ? <a className={styles.link} href={returning.last.reviewHref}>{returning.last.title}</a>
+            : returning.last.title}
+        </p>
+      ) : null}
+      <div className={styles.actions}>
+        {assignedRow ? (
+          <Button
+            variant="primary"
+            loading={opening === assignedRow.itemId}
+            loadingLabel="Đang mở…"
+            onClick={() => onOpen(assignedRow as ClassRow)}
+          >
+            {action.label}
+          </Button>
+        ) : href ? (
+          <Button href={href} variant="primary">{action.label}</Button>
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
 function Banner({ today }: { today: Today }) {
   if (today.degraded.has('access')) return null;
   if (today.banner === 'credits_upcoming') {
@@ -580,6 +617,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
         </header>
         {inCourse ? (
           <>
+            <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
             {t.nextLesson ? (
               firstDay ? <FirstDay lesson={t.nextLesson} /> : <NextLesson lesson={t.nextLesson} />
@@ -597,6 +635,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
           </>
         ) : (
           <>
+            <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
             {/* A failed class read falls back to an empty class on the server, so
                 the state can read no_course for a class learner: the block's own
