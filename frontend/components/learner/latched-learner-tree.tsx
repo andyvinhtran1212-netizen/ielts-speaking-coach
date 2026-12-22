@@ -98,7 +98,7 @@ async function readProfile(accountId: string, signal: AbortSignal): Promise<Prof
   const session = await readSession();
   // Another account signed in meanwhile: this refusal is not about it. The auth
   // provider reports the new account and the page decides again.
-  if (signal.aborted || (session && session.user?.id !== accountId)) return first;
+  if (signal.aborted || (session?.user?.id && session.user.id !== accountId)) return first;
   return readProfileWith(session?.access_token ?? token, signal, false);
 }
 
