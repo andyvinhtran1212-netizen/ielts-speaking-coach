@@ -524,6 +524,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       : null;
   const saveNode = <SaveStatus status={saveStatus} strings={strings} />;
   const phone = width < 768;
+  const disconnected = connection.status === 'offline';
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
@@ -599,7 +600,15 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       detail={subtitle}
       exitHref={exit.href}
       hasUnsavedWork={hasUnsavedWork}
-      right={<span className={styles.barRight}>{toolbar}{phone ? null : saveNode}{timerNode}</span>}
+      right={(
+        <span className={`${styles.barRight} ${styles.topBar}`} data-offline={disconnected ? '' : undefined}>
+          {toolbar}
+          {phone ? null : saveNode}
+          {/* Said by the banner's live region; this one stays in sight while the page scrolls. */}
+          {disconnected ? <span className={styles.offlineLabel}>{strings.shell.offlineLabel}</span> : null}
+          {timerNode}
+        </span>
+      )}
       subline={phone ? saveNode : undefined}
       bottom={bottom}
       onAbandon={abandon && !exit.locked ? () => setAbandonOpen(true) : undefined}

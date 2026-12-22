@@ -146,7 +146,15 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
   cursor: pointer;
 }
 .textButton:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
-.fiveLeft { font-weight: var(--av2-fw-strong); }
+.fiveLeft, .offlineLabel { font-weight: var(--av2-fw-strong); }
+/* The top bar on a phone has no room for every label: the clock always stays, "Offline" goes before
+   "5 minutes left", and that one, which the live region has said, leaves the narrowest bars. */
+@media (max-width: 767px) {
+  .topBar[data-offline] .fiveLeft { display: none; }
+}
+@media (max-width: 399px) {
+  .topBar .fiveLeft { display: none; }
+}
 .srOnly {
   position: absolute;
   width: 1px;

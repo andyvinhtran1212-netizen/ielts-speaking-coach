@@ -770,6 +770,34 @@ check('flag on: "Leave test" opens the frame box, with no Abandon and no browser
   await onRetake.page.getByRole('alertdialog').getByRole('button', { name: /Abandon/ }).count() === 0);
 await onRetake.context.close();
 
+// D-709: a phone held sideways scrolls the whole page, so the notice above the paper leaves the screen; the bar stays.
+const onOffline = await fixturePage(browser, mockState({
+  active_section: 'writing', section_time_left_seconds: 290, section_duration_seconds: 3600,
+}), { examRoom: true, viewport: { width: 667, height: 375 } });
+flagOnRuns.push(onOffline);
+await onOffline.page.goto(`${BASE}/mock-exam?sitting=${SITTING_ID}`, { waitUntil: 'domcontentloaded' });
+await onOffline.page.getByLabel('Answer for Task 1').waitFor();
+const offlineBar = onOffline.page.locator('header').filter({ has: onOffline.page.getByRole('timer') });
+const barFits = [];
+for (const [width, height] of [[360, 740], [390, 844], [844, 390], [1280, 720], [667, 375]]) {
+  await onOffline.page.setViewportSize({ width, height });
+  await onOffline.page.getByLabel('Answer for Task 1').scrollIntoViewIfNeeded();
+  for (const offline of [false, true]) {
+    await onOffline.context.setOffline(offline);
+    await offlineBar.getByText('Offline').waitFor({ state: offline ? 'visible' : 'detached' });
+    barFits.push(await offlineBar.evaluate((bar, size) => {
+      const clock = bar.querySelector('[role="timer"]').getBoundingClientRect();
+      const label = [...bar.querySelectorAll('span')].find((node) => node.textContent === 'Offline')?.getBoundingClientRect();
+      const inside = (box) => box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      return { size, ok: document.documentElement.scrollWidth <= innerWidth && inside(clock) && (!label || inside(label)) };
+    }, `${width}x${height}${offline ? ' offline' : ''}`));
+  }
+  await onOffline.context.setOffline(false);
+}
+check('flag on: "Offline" stays on the bar next to the clock while the page is scrolled to the answer, at every size',
+  barFits.length === 10 && barFits.every((item) => item.ok), barFits.filter((item) => !item.ok).map((item) => item.size).join(', '));
+await onOffline.context.close();
+
 check('flag on: no window.confirm, alert or prompt (dialog events = 0)',
   flagOnRuns.every((run) => run.state.dialogs === 0), flagOnRuns.map((run) => run.state.dialogs).join(','));
 check('flag on: no production egress or browser error',
