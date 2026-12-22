@@ -489,10 +489,11 @@ def test_suggestions_follow_source_order_cap_three_and_skill(wire):
     ], False)
     out = _run(_DB(t), "listening")
     kinds = [s["kind"] for s in out["suggestions"]]
-    assert kinds == ["assigned", "assigned", "least_practised"]
-    assert [s["title"] for s in out["suggestions"][:2]] == ["x-late", "x-soon"]
-    assert out["suggestions"][0]["why"] == "Bài lớp giao, đã quá hạn"
-    least = out["suggestions"][2]
+    # D-456: x-late is past its deadline and a Listening give takes no late
+    # hand-in (closed), so it is not suggested any more.
+    assert kinds == ["assigned", "least_practised"]
+    assert [s["title"] for s in out["suggestions"][:1]] == ["x-soon"]
+    least = out["suggestions"][1]
     assert least["title"] == "Mini test" and least["href"] == "/listening/mini-test"
 
     wire["assigned"] = (True, [_assigned(f"y{i}", "listening") for i in range(5)], False)
@@ -766,7 +767,11 @@ def test_hub_get_shows_only_unsubmitted_homework_without_writing_ledgers(monkeyp
 
     db, _ = _two_student_ledger_db()
     assignment = db.tables["class_assignments"][0]
-    db.tables["class_assignments"].append({**assignment, "id": "unstarted", "title": "Still open"})
+    # The route reads the real clock: the new give is due a week from now so it
+    # still takes a hand-in (D-456 hides a closed one).
+    db.tables["class_assignments"].append({
+        **assignment, "id": "unstarted", "title": "Still open",
+        "due_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()})
     item = db.tables["class_assignment_items"][0]
     db.tables["class_assignment_items"].append({**item, "id": "unstarted-s1", "assignment_id": "unstarted"})
 

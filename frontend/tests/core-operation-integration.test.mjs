@@ -219,8 +219,9 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
 for (const file of ['reading', 'listening']) {
   test(`actual ${file} start preserves path/body/access headers and retries the unacknowledged intent`, async () => {
     const h = harness(), calls = [];
+    let expiredError = null;
     const scope = { params: { testId: 'test-1', classItem: 'class-1' }, test: { test_id: 'test-1' }, user: h.user,
-      resumeAvailable: false, setPhase() {}, setError() {}, stopSampleCheck() {}, coreOperationRequest: h.request,
+      resumeAvailable: false, setPhase() {}, setError() {}, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
       READING_RENDERER_AFFINITY_PROTOCOL: { renderer_affinity_protocol: 'claim-v1' },
@@ -228,6 +229,7 @@ for (const file of ['reading', 'listening']) {
       window: { api: { postWith: async (...args) => { calls.push(args); throw Error('lost reply'); } } },
     };
     await actualHandler(file, 'startFresh', scope)();
+    if (file === 'reading') assert.equal(expiredError, false);
     await actualHandler(file, 'startFresh', { ...scope, coreOperationRequest: harnessTransport(h) })();
     assert.deepEqual(calls[0], calls[1]);
     assert.ok(calls[0][0].endsWith('?class_item=class-1'));

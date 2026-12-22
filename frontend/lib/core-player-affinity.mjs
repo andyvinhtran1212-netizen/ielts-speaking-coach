@@ -16,7 +16,7 @@ export const CORE_PLAYER_AFFINITY_POLICY = Object.freeze({
       admit_new: 'next',
       identity_query_any_of: Object.freeze(['session_id']),
       allowed_query: Object.freeze(['session_id']),
-      legacy: Object.freeze({ path: '/pages/practice.html', route_ready: true }),
+      legacy: Object.freeze({ path: '/pages/practice.html', route_ready: true, retired: true }),
       // The Next implementation was established and drilled in separate
       // floor/cutover/rollback releases before becoming the canonical target.
       next: Object.freeze({ path: '/practice/session', route_ready: true }),
@@ -32,7 +32,7 @@ export const CORE_PLAYER_AFFINITY_POLICY = Object.freeze({
       allowed_query: Object.freeze([
         'test_id', 'share', 'sitting_id', 'mock_embed', 'admin_preview', 'from', 'class_item',
       ]),
-      legacy: Object.freeze({ path: '/pages/reading-exam.html', route_ready: true }),
+      legacy: Object.freeze({ path: '/pages/reading-exam.html', route_ready: true, retired: true }),
       // Native App Router owns fresh attempts. The stable Legacy path remains
       // available only for attempts that claimed it before cutover.
       next: Object.freeze({ path: '/reading/exam/session', route_ready: true }),
@@ -46,7 +46,7 @@ export const CORE_PLAYER_AFFINITY_POLICY = Object.freeze({
       admit_new: 'next',
       identity_query_any_of: Object.freeze(['id']),
       allowed_query: Object.freeze(['id', 'sitting_id', 'mock_embed', 'admin_preview', 'from', 'class_item']),
-      legacy: Object.freeze({ path: '/pages/listening-test.html', route_ready: true }),
+      legacy: Object.freeze({ path: '/pages/listening-test.html', route_ready: true, retired: true }),
       // Native App Router owns fresh attempts. The stable Legacy path remains
       // available only for attempts that claimed it before cutover.
       next: Object.freeze({ path: '/listening/test/session', route_ready: true }),
@@ -60,7 +60,7 @@ export const CORE_PLAYER_AFFINITY_POLICY = Object.freeze({
       admit_new: 'next',
       identity_query_any_of: Object.freeze(['test_id']),
       allowed_query: Object.freeze(['test_id', 'section', 'class_item']),
-      legacy: Object.freeze({ path: '/pages/listening-test-dictation.html', route_ready: true }),
+      legacy: Object.freeze({ path: '/pages/listening-test-dictation.html', route_ready: true, retired: true }),
       // Native App Router owns the complete flow, including durable completion
       // reconciliation. Legacy remains available for persisted affinity.
       next: Object.freeze({ path: '/listening/dictation/session', route_ready: true }),
@@ -72,7 +72,7 @@ export const CORE_PLAYER_AFFINITY_POLICY = Object.freeze({
       admit_new: 'next',
       identity_query_any_of: Object.freeze(['assignment_id']),
       allowed_query: Object.freeze(['assignment_id']),
-      legacy: Object.freeze({ path: '/pages/writing-dashboard.html', route_ready: true }),
+      legacy: Object.freeze({ path: '/pages/writing-dashboard.html', route_ready: true, retired: true }),
       next: Object.freeze({ path: '/writing/dashboard', route_ready: true }),
     }),
   }),
@@ -167,6 +167,9 @@ export function validateCorePlayerAffinityPolicy(policy = CORE_PLAYER_AFFINITY_P
       if (typeof target?.route_ready !== 'boolean') {
         errors.push(`${surface}:${implementation}-readiness-invalid`);
       }
+      if (target && Object.hasOwn(target, 'retired') && typeof target.retired !== 'boolean') {
+        errors.push(`${surface}:${implementation}-retired-invalid`);
+      }
     }
     if (config.legacy?.path === config.next?.path) errors.push(`${surface}:paths-not-distinct`);
     if (config[config.admit_new]?.route_ready !== true) errors.push(`${surface}:admission-route-not-ready`);
@@ -208,6 +211,21 @@ export function corePlayerUrl(
     params.set(key, value);
   }
   return `${target.path}?${params.toString()}`;
+}
+
+/**
+ * D-442: the page behind this implementation path was removed and
+ * tooling/legacy-url-mapping.mjs sends it back to the Next player. A player
+ * whose attempt is pinned to a retired path must not navigate there (that is
+ * a reload loop); it shows the retired-attempt notice instead.
+ */
+export function corePlayerRouteRetired(
+  surface,
+  implementation,
+  policy = CORE_PLAYER_AFFINITY_POLICY,
+) {
+  const config = surfacePolicy(surface, policy);
+  return IMPLEMENTATIONS.has(implementation) && config[implementation]?.retired === true;
 }
 
 /** Resolve on the server/runtime deployment that receives the navigation. */

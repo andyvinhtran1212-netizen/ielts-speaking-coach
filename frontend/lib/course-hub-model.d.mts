@@ -1,6 +1,7 @@
 export type CourseOnlineRow = {
   code: string; slug: string | null; title: string; expired: boolean; daysLeft: number | null;
-  canRenew: boolean; progress: { done: number; total: number } | null; creditsLeft: number | null;
+  canRenew: boolean; renewOrderCode: string | null;
+  progress: { done: number; total: number } | null; creditsLeft: number | null;
 };
 export type CourseOther = { slug: string; title: string; comingSoon: boolean };
 export type CourseClass = {

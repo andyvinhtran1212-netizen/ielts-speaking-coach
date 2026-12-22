@@ -19320,6 +19320,8 @@ export interface components {
              * @default false
              */
             can_renew: boolean;
+            /** Renew Order Code */
+            renew_order_code?: string | null;
             progress?: components["schemas"]["CourseProgress"] | null;
             /** Credits Left */
             credits_left?: number | null;
@@ -27204,12 +27206,28 @@ export interface components {
         SiteInfo: {
             contact: components["schemas"]["SiteContact"];
             enroll: components["schemas"]["SiteEnroll"];
+            operator: components["schemas"]["SiteOperator"];
             /** Login Code Enabled */
             login_code_enabled: boolean;
             /** Enroll Prelearn Chapter1 */
             enroll_prelearn_chapter1: boolean;
             /** Orders Open */
             orders_open?: boolean | null;
+        };
+        /** SiteOperator */
+        SiteOperator: {
+            /** Name */
+            name?: string | null;
+            /** Address */
+            address?: string | null;
+            /** Reg Label */
+            reg_label?: string | null;
+            /** Reg No */
+            reg_no?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Email */
+            email?: string | null;
         };
         /** SkillHubAccess */
         SkillHubAccess: {

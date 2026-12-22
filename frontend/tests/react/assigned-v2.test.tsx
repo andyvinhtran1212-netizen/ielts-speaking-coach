@@ -455,21 +455,41 @@ it('flag on for this account only: the new tree', async () => {
   expect(screen.queryByText('legacy my class')).toBeNull();
 });
 
-it('ASSIGNED-OVERDUE-NOTE-1 (D-339): the overdue note says only Writing is still accepted, rows agree', async () => {
+const OVERDUE_NOTE_TEXT = 'Bài nào còn nhận sẽ có nút làm bài và được ghi "Nộp trễ" kèm số ngày; bài đã đóng hiện "Không còn nhận bài".';
+
+it('ASSIGNED-OVERDUE-NOTE-COPY-1 (D-439): the overdue note promises nothing per skill, rows agree', async () => {
   mount(payload([
     item('essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
     item('audio', 'overdue', 'self_practice', { skill: 'listening', due: PAST, accepting: false }),
   ]));
   const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
-  expect(overdue.textContent).toContain(
-    'Bài Writing vẫn nộp được sau hạn và được ghi "Nộp trễ" kèm số ngày. Các bài khác đóng đúng giờ hạn nộp và hiện "Không còn nhận bài".',
-  );
+  expect(overdue.textContent).toContain(OVERDUE_NOTE_TEXT);
+  expect(overdue.textContent).not.toContain('Bài Writing vẫn nộp được');
   expect(overdue.textContent).not.toContain('Giáo viên vẫn nhận bài nộp trễ');
   const rows = within(overdue).getAllByRole('listitem');
   const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
   expect(within(byTitle('essay')).getByText('Quá hạn')).toBeTruthy();
   expect(within(byTitle('essay')).queryByText('Không còn nhận bài')).toBeNull();
   expect(within(byTitle('audio')).getByText('Không còn nhận bài')).toBeTruthy();
+});
+
+it('D-439: two overdue Writing rows follow their own accepting flag, and the closed one promises nothing', async () => {
+  mount(payload([
+    item('open-essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
+    item('shut-essay', 'overdue', 'none', { skill: 'writing', due: PAST, accepting: false }),
+  ]));
+  const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
+  expect(overdue.textContent).toContain(OVERDUE_NOTE_TEXT);
+  expect(overdue.textContent).not.toMatch(/Writing vẫn nộp được/);
+  const rows = within(overdue).getAllByRole('listitem');
+  const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  const open = byTitle('open-essay');
+  const shut = byTitle('shut-essay');
+  expect(within(open).getByRole('button', { name: 'Làm bài' })).toBeTruthy();
+  expect(within(open).queryByText('Không còn nhận bài')).toBeNull();
+  expect(within(shut).getByText('Không còn nhận bài')).toBeTruthy();
+  expect(within(shut).queryByRole('button')).toBeNull();
+  expect(shut.textContent).not.toMatch(/nộp được|Nộp trễ|Làm bài/);
 });
 
 // CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the

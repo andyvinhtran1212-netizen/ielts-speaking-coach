@@ -7,6 +7,8 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
+import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
@@ -56,6 +58,7 @@ import {
   removeAckedFromCopy, writeLocalCopy,
 } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
+import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted, createListeningBufferStats, loadListeningBufferStats, sendListeningBufferEvent } from '@/lib/listening-buffer-telemetry';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
@@ -587,6 +590,8 @@ export function ListeningTestSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof listeningTestParams> | null>(null);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
+  // D-442: the attempt is pinned to the removed legacy page; show the notice, never navigate there.
+  const [retiredAttempt, setRetiredAttempt] = useState(false);
   const [error, setError] = useState('');
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [testData, setTestData] = useState<ListeningTest | null>(null);
@@ -612,6 +617,15 @@ export function ListeningTestSession() {
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // D-441: per-attempt buffering totals (kept per attempt across reloads in this tab).
+  const bufferStatsRef = useRef(createListeningBufferStats());
+  const bufferContextRef = useRef<{ attemptId: string | null; mode: 'practice' | 'exam'; preview: boolean; active: boolean }>({ attemptId: null, mode: 'exam', preview: false, active: false });
+  // Best effort, never awaited: 'final' after the submit request, 'partial' (keepalive) on pagehide.
+  const reportBuffering = useCallback((kind: 'final' | 'partial' = 'final') => {
+    const context = bufferContextRef.current;
+    if (!context.attemptId || context.preview) return;
+    sendListeningBufferEvent(bufferStatsRef.current, { attemptId: context.attemptId, mode: context.mode }, { kind, keepalive: kind === 'partial' });
+  }, []);
   const [playbackStarted, setPlaybackStarted] = useState(false);
   const [audioEnded, setAudioEnded] = useState(false);
   const [audioError, setAudioError] = useState('');
@@ -640,6 +654,7 @@ export function ListeningTestSession() {
 
   const stopBuffering = useCallback(() => {
     clearBufferingTimer();
+    bufferWaitEnded(bufferStatsRef.current);
     setBuffering(false);
   }, [clearBufferingTimer]);
 
@@ -647,10 +662,12 @@ export function ListeningTestSession() {
     if (!isActiveAudioPhaseRef.current || audioErrorRef.current || audioEndedRef.current) return;
     if (bufferingTimerRef.current !== null) return;
     const sessionToken = audioSessionTokenRef.current;
+    bufferWaitStarted(bufferStatsRef.current);
     bufferingTimerRef.current = setTimeout(() => {
       bufferingTimerRef.current = null;
       if (!isActiveAudioPhaseRef.current || audioErrorRef.current || audioEndedRef.current) return;
       if (sessionToken !== audioSessionTokenRef.current) return;
+      bufferWaitCounted(bufferStatsRef.current);
       setBuffering(true);
     }, 1000);
   }, []);
@@ -799,6 +816,11 @@ export function ListeningTestSession() {
     const canonical = String(claimed?.renderer_affinity || '');
     if (!['legacy', 'next'].includes(canonical)) throw new Error('This attempt cannot be displayed.');
     if (canonical !== 'next') {
+      if (corePlayerRouteRetired('listening_test', canonical)) {
+        reportRetiredCorePlayerAttempt('listening_test', attemptId);
+        setRetiredAttempt(true);
+        return null;
+      }
       window.location.replace(listeningRendererHref(canonical, window.location.search));
       return null;
     }
@@ -867,7 +889,7 @@ export function ListeningTestSession() {
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
-    setPhase('loading'); setError(''); setCambridgeBlocked(false);
+    setPhase('loading'); setError(''); setCambridgeBlocked(false); setRetiredAttempt(false);
     try {
       return await boot();
     }
@@ -1525,6 +1547,7 @@ export function ListeningTestSession() {
           input: [...answersRef.current].sort(([a], [b]) => a - b),
           acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
         }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
+        reportBuffering();
         audioRef.current?.pause();
         const hook = (window as any).MockHook;
         if (hook?.isSealedResponse?.(response)) {
@@ -1540,7 +1563,7 @@ export function ListeningTestSession() {
     } finally {
       nonRoomSubmittingRef.current = false;
     }
-  }, [attempt, drillPlayback, flagApi.flush, params?.mockEmbed, phase, testData?.skill_drill_homework, user?.id]);
+  }, [attempt, drillPlayback, flagApi.flush, params?.mockEmbed, phase, reportBuffering, testData?.skill_drill_homework, user?.id]);
 
   useEffect(() => {
     if (!params?.mockEmbed) return undefined;
@@ -1588,6 +1611,19 @@ export function ListeningTestSession() {
   }, [leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
+  bufferContextRef.current = {
+    attemptId: attempt?.attempt_id ?? null,
+    mode: testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice' ? 'practice' : 'exam',
+    preview: !!params?.adminPreview,
+    active: phase === 'inprogress' || phase === 'submitting',
+  };
+  // Each attempt has its own totals: a resumed attempt continues them, a new one starts from zero.
+  useEffect(() => { bufferStatsRef.current = loadListeningBufferStats(attempt?.attempt_id); }, [attempt?.attempt_id]);
+  useEffect(() => {
+    const onPageHide = () => { if (bufferContextRef.current.active) reportBuffering('partial'); };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [reportBuffering]);
   const startAudio = useCallback(async () => {
     const audio = audioRef.current;
     if (!examRoomRef.current && !nonRoomCanEditRef.current) {
@@ -1597,6 +1633,10 @@ export function ListeningTestSession() {
     }
     if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
+    if (!bufferStatsRef.current.startCaptured) {
+      bufferStatsRef.current.startCaptured = true;
+      bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
+    }
     try {
       await audio.play();
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
@@ -1807,6 +1847,7 @@ export function ListeningTestSession() {
         input: [...answersRef.current].sort(([a], [b]) => a - b),
         acknowledged: (r: any) => listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply: r }).next === 'results',
       }, (headers: Record<string, string>) => window.api.postWith(path, leaseBody(leaseRef.current.token), headers, { noRedirect: true }));
+      reportBuffering();
     } catch (caught) { error = caught; }
     if (generation !== submitGeneration.current) return;
     // FR-006: another tab holds the write lease; this tab only reads now.
@@ -1866,7 +1907,7 @@ export function ListeningTestSession() {
       }
     };
     schedule(autoRetries, state.waitFor);
-  }, [attempt, clearRoomRetry, finishRoomSubmit, leaseUnsettled, markLeaseLost, params?.sittingId, readAttemptStatus, roomScope, user?.id]);
+  }, [attempt, clearRoomRetry, finishRoomSubmit, leaseUnsettled, markLeaseLost, params?.sittingId, readAttemptStatus, reportBuffering, roomScope, user?.id]);
 
   const submitRoom = useCallback(async () => {
     if (!attempt || closedElsewhereRef.current || ['submitting', 'results', 'sealed'].includes(phase)) return;
@@ -2205,6 +2246,7 @@ export function ListeningTestSession() {
   useDialogFocus({ open: audioPromptOpen && !examRoom && nonRoomTabGuard.canEdit, busy: true, onClose: () => {}, dialogRef: audioDialogRef, initialFocusRef: audioPlayRef });
   useDialogFocus({ open: submitOpen && !examRoom && nonRoomTabGuard.canEdit, busy: phase === 'submitting', onClose: () => setSubmitOpen(false), dialogRef: submitDialogRef, initialFocusRef: submitCancelRef });
 
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={backHref} />;
   if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || (params?.classItem ? 'my-class' : null)} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="listening"
