@@ -21,6 +21,7 @@ import {
   lessonFailure,
   lessonHref,
   normalizeLesson,
+  resumePoint,
   tableOfContents,
   type Lesson,
   type LessonFailure,
@@ -321,7 +322,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           videoRef={video.ref}
           available={video.available}
           seconds={video.seconds}
-          startAt={l.position}
+          startAt={resumePoint(l.position, video.seconds)}
           onSave={onSave}
           saveReady={sessionOpen}
           unavailableAction={markDone({ label: 'Đánh dấu đã đọc', variant: 'secondary', size: 'sm', centered: true })}
