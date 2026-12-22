@@ -17690,6 +17690,13 @@ export interface components {
              * @default false
              */
             has_sitting_in_progress: boolean;
+            /**
+             * Is Retake
+             * @default false
+             */
+            is_retake: boolean;
+            /** Result Wait Days */
+            result_wait_days?: number | null;
             /** Href */
             href: string;
         };

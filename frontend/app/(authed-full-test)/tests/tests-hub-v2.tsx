@@ -220,7 +220,9 @@ function Assigned({ exams, gate, minViewportPx }: {
         {exams.map((e) => (
           <li key={e.key} className={page.row}>
             <div className={page.rowText}>
-              <p className={page.itemTitle}>{e.title}</p>
+              <p className={page.itemTitle}>
+                {e.title}{e.retake ? <> <span className={styles.retake}>Bài thi lại</span></> : null}
+              </p>
               {assignedFacts(e).map((line) => <p key={line} className={page.meta}>{line}</p>)}
               <p><span className={styles.badge} data-state={e.state}>{ASSIGNED_STATE_LABELS[e.state]}</span></p>
             </div>

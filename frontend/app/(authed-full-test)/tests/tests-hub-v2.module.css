@@ -22,6 +22,18 @@
 
 .badge[data-state='released'] { border-color: var(--av2-ok); color: var(--av2-ok); }
 
+/* Beside the exam's name; outlined, so it is not read as one of the states below it. */
+.retake {
+  display: inline-block;
+  margin-left: var(--av2-space-2);
+  padding: 0 var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  white-space: nowrap;
+}
+
 .unfinished {
   display: grid;
   gap: var(--av2-space-6);

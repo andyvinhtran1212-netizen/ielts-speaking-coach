@@ -17,6 +17,9 @@ export type AssignedExam = {
   skills: string[];
   totalMinutes: number | null;
   inProgress: boolean;
+  retake: boolean;
+  /** "Results in about N days"; null when the server has nothing true to say. */
+  resultWaitDays: number | null;
   href: string | null;
 };
 
@@ -105,6 +108,8 @@ export function normalizeTests(raw: unknown): TestsHub | null {
         skills: skillsOf(e.skills),
         totalMinutes: num(e.total_minutes),
         inProgress: e.has_sitting_in_progress === true,
+        retake: e.is_retake === true,
+        resultWaitDays: num(e.result_wait_days),
         href: safeHref(e.href),
       } satisfies AssignedExam];
     }),
@@ -178,8 +183,10 @@ export function assignedFacts(e: AssignedExam): string[] {
   const time = [opens && `Mở lúc ${opens}`, closes && `đóng lúc ${closes}`].filter(Boolean).join(', ');
   const oneGo = e.mode === 'self_paced' && e.totalMinutes
     ? `Làm liền một mạch khoảng ${e.totalMinutes} phút. Đã bắt đầu thì không dừng giữa các phần.` : '';
+  const wait = e.state === 'submitted' && e.resultWaitDays
+    ? `Thường có kết quả sau khoảng ${e.resultWaitDays} ngày kể từ ngày thi.` : '';
   const facts = [mode, partial].filter(Boolean).join(' · ');
-  return [facts, time && time[0].toUpperCase() + time.slice(1), oneGo].filter(Boolean);
+  return [facts, time && time[0].toUpperCase() + time.slice(1), oneGo, wait].filter(Boolean);
 }
 
 /** Handed-in sittings that still owe their Speaking part (`GET /api/mock-exams/my-sittings`). */
