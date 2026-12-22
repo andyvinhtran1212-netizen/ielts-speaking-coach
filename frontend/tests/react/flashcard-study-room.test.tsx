@@ -135,6 +135,57 @@ describe('flag on: personal stack', () => {
     expect(reviews[1].body).toEqual(reviews[0].body);
   });
 
+  // D-732 / FLASHCARD-ROOM-SAVE-FAILED-COPY-1
+  describe('the bar while a rating is not saved', () => {
+    const bar = () => document.querySelector('[data-tone]')!.textContent;
+    const retryButtons = () => screen.queryAllByRole('button', { name: 'Thử lưu lại' });
+    async function rateOnce(response: typeof reviewResponse) {
+      reviewResponse = response;
+      render(<FlashcardStudyPlayer />);
+      await screen.findByText(/Thẻ 1 trên 2/);
+      fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+      fireEvent.click(rate('Khó nhớ'));
+    }
+    const down = () => new Response('{}', { status: 500 });
+
+    it('failed: "Chưa lưu được." with one retry button, on the card; the network coming back sends nothing; retry saves', async () => {
+      await rateOnce(down);
+      await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
+      expect(bar()).toBe('Chưa lưu được.');
+      expect(retryButtons()).toHaveLength(1);
+
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      await act(async () => { window.dispatchEvent(new Event('online')); });
+      expect(reviews).toHaveLength(1);
+      expect(bar()).toBe('Chưa lưu được.');
+
+      let answer!: (response: Response) => void;
+      reviewResponse = () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response;
+      fireEvent.click(retryButtons()[0]);
+      await waitFor(() => expect(reviews).toHaveLength(2));
+      expect(bar()).toBe('Đang lưu…');
+      expect(retryButtons()).toHaveLength(0);
+      await act(async () => { answer(new Response(JSON.stringify(receipt(CARD_A)))); });
+      await screen.findByText(/Thẻ 2 trên 2/);
+      expect(bar()).toBe('');
+    });
+
+    it('session expired: still "đang thử lại", because signing in sends it again', async () => {
+      await rateOnce(() => new Response('{}', { status: 401 }));
+      await waitFor(() => expect(bar()).toBe('Chưa lưu được, đang thử lại'));
+      expect(retryButtons().length).toBeLessThanOrEqual(1);
+    });
+
+    it('no save code could be made: nothing is waiting, so the bar stays empty', async () => {
+      vi.stubGlobal('crypto', {});
+      await rateOnce(down);
+      await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
+      expect(reviews).toHaveLength(0);
+      expect(bar()).toBe('');
+      expect(retryButtons()).toHaveLength(0);
+    });
+  });
+
   it('Thoát with an unsaved rating asks with the count; with nothing unsaved it leaves at once', async () => {
     reviewResponse = () => new Response('{}', { status: 503 });
     render(<FlashcardStudyPlayer />);

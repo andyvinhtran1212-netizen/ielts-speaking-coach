@@ -15,7 +15,8 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; onRetry(): void };
+  /** Without `onRetry` the bar shows no button: the surface has its own next to what failed. */
+  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; onRetry?(): void };
 
 export type ExamRoomSubmitOutcome =
   | 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual' | 'closed_unconfirmed'

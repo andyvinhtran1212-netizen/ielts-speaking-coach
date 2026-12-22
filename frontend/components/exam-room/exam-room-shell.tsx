@@ -267,7 +267,9 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     online: !offline,
     submitting: submitting || outcome === 'submitting',
     unsaved: pendingSaves,
-    notSaved: saveStatus.state === 'retrying' || saveStatus.state === 'failed' ? saveStatus.state : null,
+    // "Press Retry" only when the bar has that button.
+    notSaved: saveStatus.state === 'failed' && saveStatus.onRetry ? 'failed'
+      : saveStatus.state === 'failed' || saveStatus.state === 'retrying' ? 'retrying' : null,
     readOnly: !canWrite,
     strings,
     disabledReason: submit.disabledReason ?? null,
