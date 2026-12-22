@@ -85,9 +85,10 @@ Review độc lập lần 1, ngày 23/11/2026 (R142), người review không ph�
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
   - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`, gồm `test_listening_abandon_attempt.py`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do chưa cấu hình PostgreSQL cục bộ).
 - Bổ sung 22/12/2026 (mục 502; T003 đã merge ở #2879), trên bản build production cục bộ, API giả lập:
-  - Journey session `38/38`. Ca mới khi bật cờ: mất mạng, tải lại lúc mất mạng, hai tab, và thi thử khi `mock` tắt còn `listening` bật (hết giờ thì lưu câu cuối, nộp đúng một lần rồi sang phần kế).
+  - Journey session `45/45`. Ca mới khi bật cờ: mất mạng, tải lại lúc mất mạng, hai tab, và thi thử khi `mock` tắt còn `listening` bật (hết giờ thì lưu câu cuối, nộp đúng một lần rồi sang phần kế).
   - Sửa một lỗi FR-014: phòng chưa ghi bản sao cục bộ khi `pagehide`, nên câu gõ lúc mất mạng bị mất khi tải lại. Bỏ bản sửa thì ca tải lại trượt.
   - Phòng trước đây không nằm trong `.av2-root` nên dùng phông hệ thống. Nay nạp qua `lazyLegacyRoom` như Reading: có Source Sans 3 và `base.css`; cờ tắt không tải khung và phông. Tờ đề giữ phông của `ielts-test-paper.css`.
-  - Journey overflow `304/323` trên Chromium của máy cục bộ; vẫn đúng 19 ca trượt như trước khi sửa. Bước này đang xanh trên CI của staging.
+  - Journey overflow `323/323`. Trước đó `304/323`: cả 19 ca trượt ở 360 và 390px đều thuộc phòng mới, phòng cũ không trượt ca nào. Ô điền giữ bề rộng mặc định của trình duyệt (rộng hơn chỗ còn lại sau bốn lớp lề) nên đẩy tờ đề tràn ngang. Nay ô điền co theo dòng và tờ đề dùng hết bề rộng vùng làm bài.
+  - D-608: khung nhúng của thi thử có dải câu (FR-023: không có thanh trên, đồng hồ, nút nộp, nút thoát); bài luyện có tốc độ và đoạn lặp A–B, đề thi và thi thử không có. Nhớ tốc độ cho bài sau (0066 FR-028) nằm ngoài phạm vi mục 502.
 - Staging SHA and checks: PENDING (chờ #2879 + bật cờ `exam_room=on` cho `listening` và nghiệm thu `NT` trên staging).
 - Production verification: PENDING (N/A cho tới khi anh Andy cho bật).

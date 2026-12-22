@@ -15,6 +15,7 @@ import type {
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
+import styles from './listening-test-room.module.css';
 
 type SaveState = 'pending' | 'retrying' | 'failed';
 
@@ -226,7 +227,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
-  const body = <div className="listening-next-shell listening-next-room" data-exam-room-listening>
+  const body = <div className={`listening-next-shell listening-next-room ${styles.room}`} data-exam-room-listening>
     {adminPreview ? <aside className="listening-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span></aside> : null}
     {closedElsewhere ? (
       <section className="error-banner" role="alert" data-closed-elsewhere>
