@@ -76,6 +76,34 @@
   .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-rule-w); }
 }
 
+/* ---- one screen, a pinned part above the body (Listening's player) ---- */
+/* Held at every height: the Listening room locks <body>, so nothing else could scroll. */
+div:has(> main > .root[data-pinned]) { height: 100dvh; min-height: 0; }
+main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
+.root[data-pinned] { min-width: 0; }
+.root[data-pinned][data-embedded] { height: 100dvh; }
+/* Warnings and the player together leave the paper at least 60% of the window. */
+.head { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; max-height: 40dvh; overflow-y: auto; }
+.root[data-pinned] > .head > .banners { flex: 0 1 auto; min-height: 0; padding-bottom: var(--av2-space-3); overflow-y: auto; }
+.pinned { flex: 0 0 auto; min-width: 0; margin: 0; padding: 0; border: 0; }
+.root[data-pinned] .single { min-width: 0; overscroll-behavior: contain; scroll-padding-block: var(--av2-rule-w); }
+.root[data-pinned] .single:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.root[data-pinned] .embedStrip { position: static; flex: 0 0 auto; }
+/* A result or a choice stands above the player: the room scrolls as one, from its top. */
+.root[data-result] { overflow-y: auto; }
+.root[data-result] > .head { max-height: none; overflow: visible; }
+.root[data-result] > .work { flex: 0 0 auto; }
+.root[data-result] .single { overflow: visible; }
+@media (max-width: 767px) {
+  .root[data-pinned] .single { padding: var(--av2-space-5); }
+}
+/* A phone held sideways: one low row for each bar. */
+@media (max-height: 480px) {
+  div:has(> main > .root[data-pinned]) > header { height: var(--av2-control-md); }
+  main:has(> .root[data-pinned]) + div { min-height: 0; padding-block: 0; }
+  .root[data-pinned] .single { padding: var(--av2-space-3) var(--av2-space-5); }
+}
+
 /* ---- tabs below 900px (FR-005) ------------------------------------- */
 .tabsLayout { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .paneTabs {
@@ -240,3 +268,18 @@
 /* bare: the host page keeps its own top bar (0069 FR-011). */
 .bare { display: flex; flex-direction: column; gap: var(--av2-space-4); }
 .bareStatus { display: flex; justify-content: flex-end; align-items: center; gap: var(--av2-space-6); min-height: 1.5rem; }
+
+/* embeddedNavigator: the strip stays at the bottom of the mock-test frame while the paper
+   scrolls; it takes its own space, so the last question is never under it. */
+.embedStrip {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+}
