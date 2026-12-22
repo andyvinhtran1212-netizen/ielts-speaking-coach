@@ -4,7 +4,7 @@
 // that this file keeps for as long as the page is open. A new signed URL (or a
 // retry of the same one) reloads that element and puts the position, speed and
 // playback back, so the learner does not lose their place.
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 
 import { ExamRoomAudioPlayer } from '@/components/exam-room/audio-player';
 import { Button } from '@/components/ui/button';
@@ -89,7 +89,8 @@ export function ExerciseBookAudioV2({ src, version = 0, title, label, failed, do
     }));
   };
 
-  useEffect(() => {
+  // Layout effect: listening before the browser can report the new file, so the place is always put back.
+  useLayoutEffect(() => {
     const element = ref.current;
     if (!element || loaded.current === version) return undefined;
     loaded.current = version;
