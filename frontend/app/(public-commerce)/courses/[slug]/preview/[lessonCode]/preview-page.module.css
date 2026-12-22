@@ -3,7 +3,9 @@
 .header { display: grid; gap: var(--av2-space-2); }
 .kicker.kicker { margin: 0; font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
 .stage.stage { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
-.heading { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); line-height: var(--av2-lh-tight); font-weight: var(--av2-fw-strong); }
+/* Doubled class: base.css `.av2-root h1` outranks a single one. */
+.heading.heading { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); line-height: var(--av2-lh-tight); font-weight: var(--av2-fw-strong); }
+@media (max-width: 767px) { .heading.heading { font-size: var(--av2-fs-24); } }
 .body { min-width: 0; font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
 .body h2, .body h3 { font-family: var(--av2-font-serif); line-height: var(--av2-lh-tight); }
 .body img, .body table { max-width: 100%; }
