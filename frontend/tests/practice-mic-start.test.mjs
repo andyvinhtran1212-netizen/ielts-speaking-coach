@@ -580,3 +580,66 @@ describe('phiếu: ghi được NHIỀU câu liên tiếp, không chỉ câu đ�
     assert.equal(handed.length, 2);
   });
 });
+
+// Item 127 (ERR-VI-COPY-1-B2): a failed completion shows one Vietnamese
+// sentence chosen by status, never the server's raw text or "HTTP …".
+describe('nộp phiếu Speaking lỗi thì báo bằng câu tiếng Việt theo mã', () => {
+  const start = JS.indexOf('  async function _sheetSubmit() {');
+  const end = JS.indexOf('  async function finishSession() {');
+  function submitWith(error) {
+    const button = { disabled: false, textContent: 'Nộp bài' };
+    const note = { textContent: '' };
+    const env = {
+      window: {
+        api: { patch: async () => { throw error; } },
+        confirm: () => true,
+        location: { href: '' },
+      },
+      $: (id) => (id === 'btn-sheet-submit' ? button : note),
+      _sessionId: 'session-1',
+      _timerId: null,
+      clearInterval: () => {},
+      _stopWaveform: () => {},
+      _clearP2SubmissionRetry: () => {},
+      _sheet: { slots: [] },
+      _sheetSubmitting: false,
+      _updateNativeView: () => false,
+      _getNativeRecorder: () => null,
+      // The completion transport lives outside this slice; fail it with the error under test.
+      _completeSpeakingSession: async () => { throw error; },
+      _recorder: null,
+      _stream: null,
+      _audioCtx: null,
+      _analyser: null,
+      _playerGeneration: 1,
+      _playerActive: true,
+    };
+    const names = Object.keys(env);
+    const submit = new Function(...names, `${PRACTICE_ROOM_OFF}
+      ${JS.slice(start, end)}
+      return _sheetSubmit;
+    `)(...names.map((name) => env[name]));
+    return submit().then(() => ({ note, button }));
+  }
+  const withStatus = (status, message) => Object.assign(new Error(message), { status });
+
+  const CASES = [
+    ['422', withStatus(422, 'HTTP 422: Cannot complete: 2 responses not graded'), 'Chưa nộp được: còn câu chưa ghi âm hoặc chưa chấm xong. Kiểm tra phiếu rồi bấm nộp lại.'],
+    ['409', withStatus(409, 'Session already completed'), 'Chưa nộp được: bài làm vừa thay đổi ở nơi khác. Tải lại trang rồi nộp lại nhé.'],
+    ['404', withStatus(404, 'Session not found'), 'Chưa nộp được: không tìm thấy bài làm này. Tải lại trang rồi thử lại nhé.'],
+    ['401', withStatus(401, 'Unauthorized'), 'Chưa nộp được: phiên đăng nhập đã hết. Đăng nhập lại rồi bấm nộp lại.'],
+    ['500', withStatus(500, 'Internal Server Error'), 'Chưa nộp được (mã 500). Bấm nộp lại sau ít phút nhé.'],
+    ['không có mã (mất mạng)', new Error('mạng đứt'), 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.'],
+    ['lỗi không phải Error', { detail: { message: 'x' } }, 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.'],
+  ];
+  for (const [name, error, sentence] of CASES) {
+    test(`mã ${name}`, async () => {
+      const { note, button } = await submitWith(error);
+      assert.equal(note.textContent, sentence);
+      for (const bad of ['Cannot', '[object Object]', 'HTTP ', 'Essay', 'Session', 'Internal']) {
+        assert.ok(!note.textContent.includes(bad), `${name}: "${bad}" lọt ra màn hình`);
+      }
+      assert.equal(button.disabled, false);
+    });
+  }
+});

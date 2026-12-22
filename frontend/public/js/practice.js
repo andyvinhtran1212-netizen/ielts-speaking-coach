@@ -6278,7 +6278,7 @@
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return;
       _sheetSubmitting = false;
-      var failureMessage = 'Chưa nộp được: ' + (err.message || err) + '. Bấm lại giúp nhé.';
+      var failureMessage = speakingSubmitFailureCopy(err);
       _roomExpired(err);
       if (_updateNativeView('sheet', {
         submitting: false,
@@ -6290,6 +6290,18 @@
     }
     if (!_playerActive || generation !== _playerGeneration || sessionId !== _sessionId) return;
     _navigateTo(_singleSessionResultUrl(sessionId));
+  }
+
+  // Item 127 (ERR-VI-COPY-1-B2): one Vietnamese sentence per completion
+  // failure, chosen by HTTP status; never the raw server text or "HTTP …".
+  function speakingSubmitFailureCopy(err) {
+    var status = err && typeof err === 'object' ? Number(err.status) || 0 : 0;
+    if (status === 422) return 'Chưa nộp được: còn câu chưa ghi âm hoặc chưa chấm xong. Kiểm tra phiếu rồi bấm nộp lại.';
+    if (status === 409) return 'Chưa nộp được: bài làm vừa thay đổi ở nơi khác. Tải lại trang rồi nộp lại nhé.';
+    if (status === 404) return 'Chưa nộp được: không tìm thấy bài làm này. Tải lại trang rồi thử lại nhé.';
+    if (status === 401) return 'Chưa nộp được: phiên đăng nhập đã hết. Đăng nhập lại rồi bấm nộp lại.';
+    if (status) return 'Chưa nộp được (mã ' + status + '). Bấm nộp lại sau ít phút nhé.';
+    return 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.';
   }
 
   function nextQuestion() {
