@@ -500,6 +500,8 @@ export function ListeningReviewWorkspace() {
   const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  // Only a failure that loading again can fix offers "Thử lại".
+  const [canRetry, setCanRetry] = useState(false);
   // LIS-REVIEW-EMPTY-COPY-1: a real attempt with no question is not "not found".
   const [emptyMessage, setEmptyMessage] = useState(NOT_FOUND_MESSAGE);
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
@@ -599,11 +601,13 @@ export function ListeningReviewWorkspace() {
         const code = statusOf(caught);
         if (code === 401) { window.location.replace('/login'); return; }
         if (code === 404) { setEmptyMessage(NOT_FOUND_MESSAGE); setPhase('empty'); return; }
+        const mismatch = listeningReviewDataMismatchMessage(caught, {
+          staff: Boolean(params.adminTestId) || params.from === 'admin',
+        });
+        setCanRetry(!mismatch && code !== 403 && code !== 409);
         if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 403) setError('Bài làm này không thuộc tài khoản của bạn hoặc kết quả vẫn đang chờ duyệt.');
-        else setError(listeningReviewDataMismatchMessage(caught, {
-          staff: Boolean(params.adminTestId) || params.from === 'admin',
-        }) || 'Không tải được chữa bài. Vui lòng thử lại.');
+        else setError(mismatch || 'Không tải được chữa bài. Vui lòng thử lại.');
         setPhase('error');
       }
     })();
@@ -802,6 +806,9 @@ export function ListeningReviewWorkspace() {
     })}</div><a className="lr-skills-panel__cta" href={skillsPrimaryHref}>Luyện nghe thêm →</a></section> : null;
   const scored = Boolean(data && !data.preview && data.score !== null && data.maxScore > 0);
 
+  // Clearing the error in the same step removes the button, so a second press has nothing to hit.
+  const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
+
   return <>
     {v2 ? <ReviewV2Head
       skill="Listening"
@@ -830,9 +837,9 @@ export function ListeningReviewWorkspace() {
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
     {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">{emptyMessage}</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
-    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>{v2
-      ? <button type="button" className="lr-next__btn2" onClick={() => setReloadToken((token) => token + 1)}>Thử lại</button>
-      : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
+    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>
+      {canRetry ? <button type="button" className="lr-next__btn2" onClick={reload}>Thử lại</button> : null}
+      {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
       {v2 ? <>

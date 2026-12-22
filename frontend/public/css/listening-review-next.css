@@ -19,6 +19,9 @@
   font-weight: var(--av-fw-semibold);
 }
 
+/* The old page keeps its way back under "Thử lại"; this shell has no side padding on a phone. */
+.listening-review-next-error .lr-next__btn2:has(+ a) { width: auto; }
+
 .lr-card__top:focus-visible,
 .lr-nav-q:focus-visible,
 .lr-section-tab:focus-visible,

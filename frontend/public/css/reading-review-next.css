@@ -13,6 +13,9 @@
   font-weight: var(--av-fw-semibold);
 }
 
+/* The old page keeps its way back under "Thử lại"; this shell has no side padding on a phone. */
+.reading-review-next-error .rr-next__btn2:has(+ a) { width: auto; }
+
 .rr-review {
   padding: 0;
   background: var(--exam-surface-page);
@@ -366,6 +369,8 @@
 .exam-palette__group-btns { grid-auto-columns: 44px; }
 .rr-nav-q { width: 44px; height: 44px; border-radius: var(--av-radius-md); background: var(--av-surface-card); font-family: var(--av-font-mono); }
 .rr-nav-q.is-current { box-shadow: 0 0 0 2px var(--av-primary); }
+/* A paler tint than the shared rule: on a dark page the pale red number needs the darker ground to reach 4.5. */
+.rr-nav-q.is-incorrect.is-current { background: color-mix(in srgb, var(--av-error) 12%, transparent); }
 
 .rr-review-feedback { margin-inline: var(--av-space-4); }
 .rr-next { margin: var(--av-space-6) var(--av-space-4) var(--av-space-6); padding-top: var(--av-space-4); border-top: 2px solid var(--exam-border-strong); }
