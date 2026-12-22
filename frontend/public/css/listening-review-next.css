@@ -14,7 +14,7 @@
 .lr-review-pane,
 .lr-review-header > div:first-child { min-width: 0; box-sizing: border-box; }
 
-.listening-review-next-error a {
+.listening-review-next-error a:not(.lr-next__btn) {
   color: var(--exam-accent);
   font-weight: var(--av-fw-semibold);
 }
