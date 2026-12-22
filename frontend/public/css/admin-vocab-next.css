@@ -256,7 +256,7 @@
 .avv-editorial-diff summary { color: var(--av-brand-teal-700); font-size: .78rem; font-weight: 750; cursor: pointer; }
 .avv-editorial-diff details > div { margin: 10px -12px -12px; border-top: 1px solid var(--av-border-default); }
 .avv-editorial-diff article section { min-width: 0; padding: 12px; }
-.avv-editorial-diff article section + section { border-left: 1px solid var(--av-border-default); background: color-mix(in srgb, var(--av-brand-teal-50) 38%, var(--av-surface-card)); }
+.avv-editorial-diff article section + section { border-left: 1px solid var(--av-border-default); background: color-mix(in srgb, var(--av-primary-soft) 72%, var(--av-surface-card)); }
 .avv-editorial-diff article section > span { display: block; margin-bottom: 8px; color: var(--av-text-muted); font-size: .65rem; font-weight: 800; text-transform: uppercase; }
 .avv-editorial-diff pre, .avv-editorial-tasks pre { font-family: var(--av-font-mono); font-size: .72rem; }
 .avv-editorial-tasks { display: grid; gap: 10px; }
