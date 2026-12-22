@@ -111,7 +111,6 @@ export type ReadingAccountMemory = { previous: string | null; confirmed: string 
 export const ReadingAccountMemoryContext = createContext<ReadingAccountMemory | null>(null);
 
 export type ReadingDetailStateProps = {
-  embedded: boolean;
   kind: 'loading' | 'empty' | 'error';
   message: string;
   backHref?: string;
@@ -121,7 +120,6 @@ export type ReadingDetailStateProps = {
 };
 export type ReadingWorkspaceProps = {
   accountKey: string | null;
-  embedded: boolean;
   getAccountId(): string | null;
   detail: NonNullable<Detail>;
   library: Library;
@@ -131,11 +129,11 @@ export type ReadingWorkspaceProps = {
 /** What draws the page; loading, drafts, checking and account safety stay in this file. */
 export type ReadingDetailViews = {
   State: ComponentType<ReadingDetailStateProps>;
-  CambridgeDenied: ComponentType<{ embedded: boolean; backHref: string; backLabel: string }>;
+  CambridgeDenied: ComponentType<{ backHref: string; backLabel: string }>;
   Workspace: ComponentType<ReadingWorkspaceProps>;
 };
 
-export function ReadingDetail({ library, slug, embedded = false, views = CLASSIC_VIEWS }: { library: Library; slug: string; embedded?: boolean; views?: ReadingDetailViews }) {
+export function ReadingDetail({ library, slug, views = CLASSIC_VIEWS }: { library: Library; slug: string; views?: ReadingDetailViews }) {
   const { status, user } = useAuth();
   const memory = useContext(ReadingAccountMemoryContext);
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
@@ -250,11 +248,10 @@ export function ReadingDetail({ library, slug, embedded = false, views = CLASSIC
   }, [status]);
   return (
     <>
-      {returnState === 'checking' && <views.State embedded={embedded} kind="loading" message="Đang xác nhận tài khoản…" />}
+      {returnState === 'checking' && <views.State kind="loading" message="Đang xác nhận tài khoản…" />}
       <div hidden={returnState === 'checking'} ref={workspaceRef}>
         {returnState === 'active' && <ReadingDetailWorkspace
           accountKey={accountKey}
-          embedded={embedded}
           getAccountId={() => currentAccount.current}
           key={`${accountKey || status}|${library}|${slug}|${returnGeneration}`}
           library={library}
@@ -275,9 +272,8 @@ function readingReturnDestination(library: Library, params?: URLSearchParams | n
   };
 }
 
-function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug, views, warnUnsavedOnMount }: {
+function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug, views, warnUnsavedOnMount }: {
   accountKey: string | null;
-  embedded: boolean;
   getAccountId(): string | null;
   library: Library;
   slug: string;
@@ -332,49 +328,46 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
   }, [accountKey, attempt, library, slug]);
 
   if (state.status === 'loading') {
-    return <views.State embedded={embedded} kind="loading" message="Đang mở không gian đọc…" />;
+    return <views.State kind="loading" message="Đang mở không gian đọc…" />;
   }
   if (state.status === 'empty') {
-    return <views.State embedded={embedded} kind="empty" message={messageFor(library, 'empty')} backHref={backHref} backLabel={backLabel} />;
+    return <views.State kind="empty" message={messageFor(library, 'empty')} backHref={backHref} backLabel={backLabel} />;
   }
   if (state.status === 'error') {
     if (state.cambridgeDenied) {
-      return <views.CambridgeDenied embedded={embedded} backHref={backHref} backLabel={backLabel} />;
+      return <views.CambridgeDenied backHref={backHref} backLabel={backLabel} />;
     }
-    return <views.State embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} onRetry={() => setAttempt((count) => count + 1)} />;
+    return <views.State kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} onRetry={() => setAttempt((count) => count + 1)} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);
-  return <views.Workspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} warnUnsavedOnMount={warnUnsavedOnMount} />;
+  return <views.Workspace accountKey={accountKey} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} warnUnsavedOnMount={warnUnsavedOnMount} />;
 }
 
 function ReadingDetailState({
-  embedded,
   kind,
   message,
   backHref = '/reading/vocab',
   backLabel = 'Trở về thư viện Vocab Reading',
 }: ReadingDetailStateProps) {
-  const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
-      <ShellTag className="rv-shell rv-detail-shell">
+      <main className="rv-shell rv-detail-shell">
         <div className={kind === 'error' ? 'rv-error' : 'rv-empty'} role={kind === 'error' ? 'alert' : 'status'}>
           {message}
           {kind === 'error' && <p><button className="rq-check" onClick={() => window.location.reload()} type="button">Thử lại</button></p>}
           {kind !== 'loading' && <p><a href={backHref}>{backLabel}</a></p>}
         </div>
-      </ShellTag>
+      </main>
     </div>
   );
 }
 
-function ReadingCambridgeDenied({ embedded, backHref, backLabel }: { embedded: boolean; backHref: string; backLabel: string }) {
-  const ShellTag = embedded ? 'div' : 'main';
+function ReadingCambridgeDenied({ backHref, backLabel }: { backHref: string; backLabel: string }) {
   return (
     <div className="shell">
-      <ShellTag className="rv-shell rv-detail-shell">
+      <main className="rv-shell rv-detail-shell">
         <CambridgeCohortNotice skill="reading" backHref={backHref} backLabel={backLabel} />
-      </ShellTag>
+      </main>
     </div>
   );
 }
@@ -384,7 +377,7 @@ function skimTimerMinutes(wordCount: number | null | undefined): number {
   return Math.min(3, Math.max(1, Math.ceil(wordCount / 300)));
 }
 
-function formatSkimClock(totalSeconds: number): string {
+export function formatSkimClock(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const minutes = Math.floor(safe / 60);
   const seconds = safe % 60;
@@ -392,7 +385,7 @@ function formatSkimClock(totalSeconds: number): string {
 }
 
 /** Answers, results, tab draft, skim timer and next reading of one open reading. */
-export function useReadingWorkspace({ accountKey, getAccountId, detail, library, version, warnUnsavedOnMount }: Omit<ReadingWorkspaceProps, 'embedded'>) {
+export function useReadingWorkspace({ accountKey, getAccountId, detail, library, version, warnUnsavedOnMount }: ReadingWorkspaceProps) {
   const warnUnsavedRef = useRef(warnUnsavedOnMount);
   warnUnsavedRef.current = warnUnsavedOnMount;
   const params = useSearchParams();
@@ -773,7 +766,7 @@ function useReadingProgress(articleRef: React.RefObject<HTMLElement | null>, slu
   return progress;
 }
 
-function ReadingWorkspace({ embedded, ...props }: ReadingWorkspaceProps) {
+function ReadingWorkspace(props: ReadingWorkspaceProps) {
   const { detail, library } = props;
   const {
     allChecked, answers, articleRef, backHref, backLabel, changeAnswer, acceptResult, contextLinks, correct,
@@ -790,13 +783,11 @@ function ReadingWorkspace({ embedded, ...props }: ReadingWorkspaceProps) {
     ? 'Trả lời từng câu và nhận phản hồi ngay.'
     : 'Kiểm tra từng câu để nhận phản hồi tức thì.';
 
-  const ShellTag = embedded ? 'div' : 'main';
-
   return (
     <>
       <div className="rv-progress" aria-hidden="true"><div className="rv-progress__fill" style={{ width: `${progress}%` }} /></div>
       <div className="shell">
-        <ShellTag className="rv-shell rv-detail-shell">
+        <main className="rv-shell rv-detail-shell">
           <div className={`rv-detail${library === 'skill' ? ' rv-detail--skill' : ''}`}>
             <header className="rv-detail__header">
               <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Luyện theo dạng'}</a>
@@ -935,7 +926,7 @@ function ReadingWorkspace({ embedded, ...props }: ReadingWorkspaceProps) {
               )}
             </div>
           </div>
-        </ShellTag>
+        </main>
       </div>
     </>
   );

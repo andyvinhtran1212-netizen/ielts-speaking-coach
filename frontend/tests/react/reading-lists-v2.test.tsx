@@ -26,7 +26,7 @@ import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
 import ReadingTestPage from '@/app/(authed-reading)/reading/test/page';
 import ReadingVocabPage from '@/app/(authed-reading)/reading/vocab/page';
 import { LEARNER_TREE_WAIT_MS } from '@/components/learner/latched-learner-tree';
-import { ReadingVocabDetailSwitch } from '@/components/learner/reading-practice/reading-vocab-detail-switch';
+import { ReadingDetailSwitch } from '@/components/learner/reading-practice/reading-detail-switch';
 import { LEARNER_V2_HINT_PREFIX } from '@/components/learner/skill-hub/use-learner-v2';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import { LEARNER_DRAFT_KEY } from '@/lib/learner-tab-drafts.mjs';
@@ -144,11 +144,11 @@ afterEach(() => {
 /** The page's client part; its async route wrapper only reads `slug`. */
 function ArticlePage() {
   return (
-    <ReadingVocabDetailSwitch slug="tidal-mills">
+    <ReadingDetailSwitch library="vocab" slug="tidal-mills">
       {/* @ts-ignore custom element supplied by the coexistence chrome */}
       <aver-chrome active="reading" />
       <ReadingDetail library="vocab" slug="tidal-mills" />
-    </ReadingVocabDetailSwitch>
+    </ReadingDetailSwitch>
   );
 }
 

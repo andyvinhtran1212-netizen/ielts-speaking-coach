@@ -73,6 +73,18 @@
 .wrong { border-color: var(--av2-mark); }
 .done { display: grid; gap: var(--av2-space-6); padding: var(--av2-space-8) 0; }
 
+/* Skimming drill */
+.skim { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-3) var(--av2-space-7); margin-bottom: var(--av2-space-7); padding: var(--av2-space-4) var(--av2-space-6); background: var(--av2-tint); }
+.switch { display: inline-flex; align-items: center; gap: var(--av2-space-5); min-height: var(--av2-control-md); padding: 0; border: 0; background: transparent; color: var(--av2-ink); font: var(--av2-fw-strong) var(--av2-fs-16) / 1.3 var(--av2-font-sans); text-align: left; cursor: pointer; }
+.switch:disabled { color: var(--av2-muted); cursor: default; }
+.track { position: relative; flex: none; width: 40px; height: 22px; box-sizing: border-box; border: var(--av2-rule-w) solid var(--av2-control-border); border-radius: 11px; background: var(--av2-surface); }
+.track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--av2-ink); }
+.switch[aria-checked='true'] .track { border-color: var(--av2-accent); background: var(--av2-accent); }
+.switch[aria-checked='true'] .track::after { left: 21px; background: var(--av2-on-accent); }
+.clock { font-size: var(--av2-fs-20); font-weight: var(--av2-fw-strong); font-variant-numeric: tabular-nums; color: var(--av2-ink); }
+.folded { display: grid; gap: var(--av2-space-6); padding: var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-rule); background: var(--av2-surface); }
+.hiddenText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* Word note */
 .word { display: grid; gap: var(--av2-space-5); }
 .related { display: grid; gap: var(--av2-space-3); padding-top: var(--av2-space-6); border-top: var(--av2-rule-w) solid var(--av2-rule); }

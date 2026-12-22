@@ -518,22 +518,6 @@
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.embedWrap {
-  margin-top: var(--av2-space-6);
-}
-
-/* Override legacy shell widths cleanly when wrapped inside LearnerFrame. */
-.embedWrap :global(.shell),
-.embedWrap :global(.listening-library),
-.embedWrap :global(.listening-lesson-detail),
-.embedWrap :global(.ls-shell),
-.embedWrap :global(.rv-shell) {
-  max-width: none;
-  padding-inline: 0;
-  background: transparent;
-  color: var(--av2-ink);
-}
-
 @media (max-width: 760px) {
   .page {
     padding: var(--av2-space-7) var(--av2-space-7) var(--av2-space-10);

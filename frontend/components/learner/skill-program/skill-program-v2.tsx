@@ -5,9 +5,6 @@ import '@/styles/av2/base.css';
 
 import { Suspense } from 'react';
 
-import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
-import { ReadingDetailAssets } from '@/app/(authed-reading)/reading/reading-detail-assets';
-import { ReadingSkillBehavior } from '@/app/(authed-reading)/reading/skill/reading-skill-behavior';
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { skillProgramRouteMeta, type SkillProgramRouteKind } from '@/lib/skill-program-v2-model.mjs';
@@ -24,7 +21,6 @@ export interface SkillProgramV2Props {
   day?: number;
   lessonId?: string;
   origin?: 'general' | 'ielts' | 'lessons';
-  slug?: string;
 }
 
 /** The Listening lists and lessons bring their own page frame (the practice-list one). */
@@ -46,7 +42,6 @@ export function SkillProgramV2(props: SkillProgramV2Props) {
     day: props.day,
     lessonId: props.lessonId,
     origin: props.origin,
-    slug: props.slug,
   });
 
   return (
@@ -62,19 +57,6 @@ export function SkillProgramV2(props: SkillProgramV2Props) {
           <Suspense fallback={<div className={styles.noticeBox} role="status">Đang tải…</div>}>
             {props.kind === '80-days' ? <SkillProgram80Days /> : null}
             {props.kind === '80-day' && props.day ? <SkillProgram80Day day={props.day} /> : null}
-
-            {props.kind === 'reading-skill' ? (
-              <div className={styles.embedWrap}>
-                <ReadingSkillBehavior embedded />
-              </div>
-            ) : null}
-
-            {props.kind === 'reading-skill-detail' && props.slug ? (
-              <div className={styles.embedWrap}>
-                <ReadingDetailAssets />
-                <ReadingDetail library="skill" slug={props.slug} embedded />
-              </div>
-            ) : null}
           </Suspense>
         </div>
       </div>
