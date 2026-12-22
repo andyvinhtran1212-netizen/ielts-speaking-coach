@@ -692,7 +692,7 @@ const SPEAKING_CARD_FIXTURES = {
   },
 };
 
-it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" between Suggestions and Catalog with all 3 cards in page-shell order', async () => {
+it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" last, below History, with all 3 cards in page-shell order', async () => {
   pathname.current = '/speaking';
   profile.current = fullProfile('learner-1', true);
   get = vi.fn(async () => payload('speaking', FULL));
@@ -711,15 +711,15 @@ it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" between 
   const paceCard = await screen.findByTestId('speaking-progress-4w-card');
   const shortCard = await screen.findByTestId('speaking-short-answers-card');
 
-  // Top-level blocks inside .main appear in exact order: Resume -> Suggestions -> Theo dõi bài nói -> Catalog -> History.
+  // Top-level blocks inside .main appear in exact order: Resume -> Suggestions -> Catalog -> History -> Theo dõi bài nói.
   const topRegions = Array.from(view.container.querySelectorAll('[data-skill-hub="speaking"] section[aria-label]'))
     .map((el) => el.getAttribute('aria-label'));
   expect(topRegions).toEqual([
     'Làm tiếp',
     'Gợi ý cho bạn',
-    'Theo dõi bài nói',
     'Kho bài luyện',
     'Lịch sử và kết quả gần đây',
+    'Theo dõi bài nói',
   ]);
 
   const trackingRegion = screen.getByRole('region', { name: 'Theo dõi bài nói' });
