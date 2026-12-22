@@ -3829,7 +3829,7 @@ export interface paths {
         };
         /**
          * Get Learner Starters
-         * @description The starter paper of each skill (LEARNERCORE-0063 FR-126); a teacher reads only.
+         * @description The starter paper of each skill (LEARNERCORE-0063 FR-126); admin only to match /admin/settings.
          */
         get: operations["get_learner_starters_admin_settings_learner_starters_get"];
         put?: never;
