@@ -350,22 +350,3 @@ it.each(OPEN_FAILURES)('session homework: a %s failure on open gives learner cop
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });
-
-it('a pressed session gets the focus on its title; "‹ Danh sách buổi" gives it back to that session (D-712)', async () => {
-  mount(classMe(), assigned([]));
-  await screen.findByRole('heading', { name: 'Chủ đề L2' });
-  expect(document.activeElement).toBe(document.body);
-  fireEvent.click(screen.getByRole('button', { name: /Buổi 3/ }));
-  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Chủ đề L3' }));
-  fireEvent.click(screen.getByRole('button', { name: '‹ Danh sách buổi' }));
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: /Buổi 3/ }));
-});
-
-it('picking another class keeps the focus where it is (D-712)', async () => {
-  mount(classMe(), assigned([]));
-  const picker = await screen.findByLabelText('Lớp');
-  picker.focus();
-  fireEvent.change(picker, { target: { value: 'c2' } });
-  await screen.findByRole('heading', { name: 'Chủ đề W1' });
-  expect(document.activeElement).toBe(picker);
-});

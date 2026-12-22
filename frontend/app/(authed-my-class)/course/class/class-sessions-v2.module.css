@@ -236,7 +236,6 @@
 .card:focus-visible,
 .session:focus-visible,
 .back:focus-visible,
-.detailTitle:focus-visible,
 .linkButton:focus-visible,
 .more:focus-visible {
   outline: var(--av2-focus);
@@ -251,7 +250,6 @@
   .heading.heading { font-size: var(--av2-fs-24); }
   .split { grid-template-columns: minmax(0, 1fr); }
   .back { display: inline; }
-  .session { scroll-margin-block: var(--av2-space-6) calc(var(--av2-space-6) + var(--av2-bottombar-h)); }
   .picker { min-width: 0; width: 100%; }
 
   .row {

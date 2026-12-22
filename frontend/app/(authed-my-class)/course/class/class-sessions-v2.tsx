@@ -190,9 +190,6 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const workAbort = useRef<AbortController | null>(null);
   const detailRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
-  const detailTitleRef = useRef<HTMLHeadingElement | null>(null);
-  // The session the learner just pressed; the default one of a loaded page never takes focus.
-  const pickedRef = useRef<string | null>(null);
   const today = useMemo(() => vnDay(new Date()), []);
   const clearOpening = useCallback(() => {
     openingRef.current = null;
@@ -273,22 +270,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     setSelection(next);
     const search = selectionSearch(window.location.search, next);
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
-    if (!scroll) return;
-    pickedRef.current = next.lessonId;
-    detailRef.current?.scrollIntoView?.({ block: 'start' });
-  }, []);
-  useEffect(() => {
-    if (!pickedRef.current || pickedRef.current !== selection.lessonId) return;
-    pickedRef.current = null;
-    detailTitleRef.current?.focus({ preventScroll: true });
-  }, [selection]);
-
-  const backToList = useCallback(() => {
-    listRef.current?.scrollIntoView?.({ block: 'start' });
-    const chosen = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
-    chosen?.focus({ preventScroll: true });
-    // Only moves when the chosen session is further down a long list.
-    chosen?.scrollIntoView?.({ block: 'nearest' });
+    if (scroll) detailRef.current?.scrollIntoView?.({ block: 'start' });
   }, []);
 
   const open = useCallback(async (entry: AssignedItem) => {
@@ -398,13 +380,14 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
             </section>
             {lesson ? (
               <article ref={detailRef} className={styles.detail} aria-label={`${lessonHeading(lesson)} · ${lesson.title}`}>
-                <button type="button" className={styles.back} onClick={backToList}>‹ Danh sách buổi</button>
+                <button type="button" className={styles.back}
+                  onClick={() => listRef.current?.scrollIntoView?.({ block: 'start' })}>‹ Danh sách buổi</button>
                 <p className={styles.meta}>
                   {[lessonHeading(lesson), lesson.lessonNo != null ? lessonDateLabel(lesson.lessonDate) : null]
                     .filter(Boolean).join(' · ')}
                   {lessonStatus(lesson, today) ? ` · ${STATUS_LABELS[lessonStatus(lesson, today) as keyof typeof STATUS_LABELS]}` : ''}
                 </p>
-                <h2 ref={detailTitleRef} tabIndex={-1} className={styles.detailTitle}>{lesson.title}</h2>
+                <h2 className={styles.detailTitle}>{lesson.title}</h2>
                 {lesson.bodyMarkdown ? <Markdown value={lesson.bodyMarkdown} /> : null}
                 <Materials lesson={lesson} />
                 {classId ? (
