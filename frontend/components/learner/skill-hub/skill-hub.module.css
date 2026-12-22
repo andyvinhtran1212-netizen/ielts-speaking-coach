@@ -165,7 +165,11 @@
   display: none;
 }
 
+/* A card keeps a screen-reader table, which stays as wide as its text: clip it
+   here or a 360 px page scrolls sideways. */
 .speakingCards {
+  position: relative;
+  overflow-x: clip;
   display: grid;
   gap: var(--av2-space-6);
   --av-surface-card: var(--av2-surface);
