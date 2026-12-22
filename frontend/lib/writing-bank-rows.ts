@@ -27,6 +27,7 @@ export type BankEssay = {
   created_at?: string | null;
   is_flagged?: boolean;
   overall_band_score?: number | null;
+  result_sealed?: boolean;
   self_practice_prompt_id?: string | null;
 };
 
@@ -65,11 +66,11 @@ function latestByPrompt(essays: readonly BankEssay[]): Map<string, { essay: Bank
   return out;
 }
 
-/** Never a band for a flagged, unfinished or withheld essay. */
+/** Never a band for a flagged, unfinished or withheld essay; a returned one without a band is still marked. */
 function resultText(essay: BankEssay): string {
   const band = essay.overall_band_score;
-  return !essay.is_flagged && essay.status === 'delivered' && typeof band === 'number'
-    ? `Band ${band.toFixed(1)}` : 'Chưa có điểm';
+  if (essay.is_flagged || essay.status !== 'delivered' || essay.result_sealed) return 'Chưa có điểm';
+  return typeof band === 'number' ? `Band ${band.toFixed(1)}` : 'Đã chấm';
 }
 
 export function bankRows({ prompts, eligibility, essays, readHref }: {

@@ -109,6 +109,18 @@ it('lists every prompt with its last self-practice and one action each', async (
   expect(screen.queryByRole('link', { name: 'Giao diện cũ' })).toBeNull();
 });
 
+it.each([
+  ['the teacher hides the band', { overall_band_score: null }, 'Đã chấm'],
+  ['still being marked', { status: 'grading', overall_band_score: null }, 'Chưa có điểm'],
+  ['not released yet', { result_sealed: true, overall_band_score: null }, 'Chưa có điểm'],
+])('%s: says so without a band', async (_name, over, words) => {
+  replies['/api/writing/my-essays'] = { essays: [essay('p-done', over)], self_practice_prompts_known: true };
+  open('?tab=prompt-bank');
+  await table();
+  expect(row('City Schools').textContent).toContain(words);
+  expect(row('City Schools').textContent).not.toMatch(/Band/);
+});
+
 it('filters live in the URL, and task=task1 from the hub picks a Task 1', async () => {
   open('?tab=prompt-bank&task=task2&status=done');
   await table();
