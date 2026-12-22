@@ -609,6 +609,44 @@ describe('flag on', () => {
     expect(screen.queryByRole('button', { name: /Tạm dừng|Pause/ })).toBeNull();
   });
 
+  it('a start that was not recorded asks again without playing twice', async () => {
+    setup({ replay: 'once' });
+    const answer = api.postWith.getMockImplementation() as (url: string) => Promise<unknown>;
+    let online = false;
+    api.postWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/playback-started') && !online) throw new Error('offline');
+      return answer(url);
+    });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu nghe' }));
+    const confirm = await screen.findByRole('button', { name: 'Xác nhận lượt nghe' });
+    expect(screen.getByText(/chưa xác nhận được lượt nghe/)).toBeTruthy();
+    online = true;
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Xác nhận lượt nghe' })).toBeNull());
+    expect(calls(api.postWith, '/playback-started')).toHaveLength(2);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[true, 'the keyboard brings the whole choice into view'], [false, 'a tap does not move the page']])('focus from the keyboard: %s, %s', async (keyboard) => {
+    setup();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    const moved: Element[] = [];
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Element.prototype.scrollIntoView = function scrollIntoView() { moved.push(this); };
+    onTestFinished(() => {
+      if (before) Object.defineProperty(Element.prototype, 'scrollIntoView', before);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+    const radio = screen.getByRole('radio', { name: /Ben/ });
+    const matches = radio.matches.bind(radio);
+    radio.matches = (selector: string) => (selector === ':focus-visible' ? keyboard : matches(selector));
+    act(() => radio.focus());
+    expect(moved).toEqual(keyboard ? [radio.closest('label')] : []);
+  });
+
   it('retrying a once track after an error resumes where it stopped, not from 0 (Codex P2 #2592)', async () => {
     setup({ replay: 'once' });
     const { container } = render(<ProgrammeFormRunner testId="t1" />);

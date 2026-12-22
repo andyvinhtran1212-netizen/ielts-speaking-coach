@@ -139,3 +139,17 @@
     .audio:not([data-resting]) > div > p:last-child > span + span::before { content: '/ '; }
   }
 }
+/* The start of the one listen was not recorded: only the question to answer stays, not the warning read before it. */
+@media (max-height: 480px) {
+  .audio[data-confirming] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--av2-space-3) var(--av2-space-5);
+    padding: var(--av2-space-3) var(--av2-space-5);
+    border: var(--av2-rule-w) solid var(--av2-mark);
+  }
+  .audio.audio[data-confirming] > div { display: none; }
+  .audio.audio[data-confirming] > p { order: -1; flex: 1 1 260px; margin: 0; }
+  .audio.audio[data-confirming] > button { flex: none; height: var(--av2-control-md); }
+}

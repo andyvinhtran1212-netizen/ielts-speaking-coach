@@ -9,7 +9,7 @@
 //   the runner's own <audio>, FR-009 account-bound local copy and the legacy
 //   draft choice, FR-010 offline and 401, FR-011 only the active runner holds
 //   the box, banner and write lock, FR-012 one writing tab per attempt.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 
 import { ExamRoomAudioPlayer } from '@/components/exam-room/audio-player';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
@@ -93,6 +93,18 @@ function usePlayerScrollPadding(playerRef: RefObject<HTMLElement | null>, active
   }, [playerRef, active]);
 }
 
+/**
+ * WebKit leaves a choice alone once part of it shows, even with its edge under a bar: bring the whole row clear.
+ * It scrolls only after the event, so look one frame later. A tap or a click moves nothing.
+ */
+function showWholeField(event: FocusEvent<HTMLElement>) {
+  const field = event.target;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== field || !field.matches(':focus-visible')) return;
+    (field.closest('label') ?? field).scrollIntoView?.({ block: 'nearest' });
+  });
+}
+
 export type ProgrammeOnceState = 'ready' | 'starting' | 'playing' | 'paused' | 'unconfirmed' | 'done';
 
 export interface ProgrammeFormRoomProps {
@@ -155,7 +167,11 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
     // screen these tall boxes scroll away with the page instead of covering the questions.
     const resting = state === 'locked' || state === 'ready' || audio.onceState === 'starting';
     return (
-      <div className={styles.audio} data-resting={resting ? '' : undefined}>
+      <div
+        className={styles.audio}
+        data-resting={resting ? '' : undefined}
+        data-confirming={audio.onceState === 'unconfirmed' ? '' : undefined}
+      >
         <ExamRoomAudioPlayer
           key={audio.version}
           policy="once"
@@ -285,7 +301,7 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
         <aside ref={playerRef} className={styles.side} aria-label="Trình phát bài nghe">
           <RoomAudio audio={audio} active={active} />
         </aside>
-        <div className={styles.main}>
+        <div className={styles.main} onFocus={showWholeField}>
           {/* The title already shows in the top bar and the player; the 80-day page has its own h1. */}
           {embedded ? null : <h1 className={styles.srOnly}>{title}</h1>}
           <AskPanel ask={ask} onAskChoice={onAskChoice} />
