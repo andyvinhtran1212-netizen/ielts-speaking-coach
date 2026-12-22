@@ -1,0 +1,34 @@
+'use client';
+
+// Chooses the tree of a practice list (sheet DanhSachDe). Flag off, still
+// unknown without a remembered v2 hint, or `?view=all`: the page as it is
+// today, unchanged. `learner_v2` on: the v2 list, loaded lazily so its CSS and
+// requests never reach the old tree. A remembered 'on' hint shows the v2
+// loading frame while `/auth/me` answers, so the old list never flashes and
+// never sends a request that is thrown away (same rule as /home).
+import dynamic from 'next/dynamic';
+import type { ComponentType, ReactNode } from 'react';
+
+import { useLearnerV2HintWait, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
+import { wantsClassicView } from '@/lib/skill-hub-model.mjs';
+
+const WaitingFrame = dynamic(() => import('@/components/learner/learner-v2-waiting-frame'), { ssr: false });
+
+const PAGES = {
+  'listening-tests': {
+    title: 'Đang mở danh sách đề',
+    View: dynamic(() => import('./listening-test-list-v2').then((m) => m.ListeningFullTestsV2), { ssr: false }),
+  },
+} satisfies Record<string, { title: string; View: ComponentType<{ accountId: string }> }>;
+
+export type PracticeListPage = keyof typeof PAGES;
+
+export function PracticeListSwitch({ page, children }: { page: PracticeListPage; children: ReactNode }) {
+  const forceClassic = wantsClassicView(useLocationSearch());
+  const { state, accountId, waiting } = useLearnerV2HintWait(forceClassic);
+  const { title, View } = PAGES[page];
+
+  if (state === 'on' && accountId && !forceClassic) return <View key={accountId} accountId={accountId} />;
+  if (waiting) return <WaitingFrame title={title} />;
+  return <>{children}</>;
+}

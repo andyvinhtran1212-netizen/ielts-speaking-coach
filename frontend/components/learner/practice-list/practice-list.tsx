@@ -1,0 +1,310 @@
+'use client';
+
+// Shared pieces of the v2 practice lists (sheet DanhSachDe): page frame, filter
+// bar, ruled list and paging. Pages own their data and words.
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+
+import { useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+
+import { LearnerFrame } from '@/components/learner/learner-frame';
+import { Breadcrumb, type BreadcrumbItem } from '@/components/ui/breadcrumb';
+import { Button } from '@/components/ui/button';
+import { cx } from '@/components/ui/cx';
+import { Notice } from '@/components/ui/notice';
+import { PageState } from '@/components/ui/page-state';
+import { Pagination } from '@/components/ui/pagination';
+import { SearchField } from '@/components/ui/search-field';
+import { liveHref } from '@/components/ui/shell/learner-sections';
+import type { PracticeStatus } from '@/lib/practice-list-model.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
+
+import styles from './practice-list.module.css';
+import type { ListQuery } from './use-list-query';
+
+const PRACTICE_HREF = liveHref({ href: '/practice', today: null });
+
+export interface PracticeListFrameProps {
+  title: string;
+  lede: string;
+  /** Between "Luyện tập" and this page. */
+  parents: readonly BreadcrumbItem[];
+  /** This route, for "Giao diện cũ". */
+  path: string;
+  links?: ReadonlyArray<{ label: string; href: string }>;
+  children: ReactNode;
+}
+
+export function PracticeListFrame({ title, lede, parents, path, links = [], children }: PracticeListFrameProps) {
+  return (
+    <div className={`av2-root ${av2FontClass}`}>
+      <LearnerFrame>
+        <div className={styles.page}>
+          <div className={styles.inner}>
+            <div className={styles.topBar}>
+              <Breadcrumb
+                items={[
+                  ...(PRACTICE_HREF ? [{ label: 'Luyện tập', href: PRACTICE_HREF }] : []),
+                  ...parents,
+                  { label: title },
+                ]}
+              />
+              <a className={styles.quietLink} href={`${path}?view=all`}>Giao diện cũ</a>
+            </div>
+            <header className={styles.header}>
+              <div className={styles.headerText}>
+                <h1 className={styles.title}>{title}</h1>
+                <p className={styles.lede}>{lede}</p>
+              </div>
+              {links.length ? (
+                <p className={styles.headerLinks}>
+                  {links.map((link) => <a key={link.href} className={styles.link} href={link.href}>{link.label}</a>)}
+                </p>
+              ) : null}
+            </header>
+            {children}
+          </div>
+        </div>
+      </LearnerFrame>
+    </div>
+  );
+}
+
+export function ListLoading({ title }: { title: string }) {
+  return <PageState kind="loading" title={title} />;
+}
+
+export function ListError({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <Notice
+      kind="error"
+      title={title}
+      live="alert"
+      action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>}
+    >
+      Kiểm tra kết nối mạng rồi thử lại.
+    </Notice>
+  );
+}
+
+/** One choice of a filter; the pressed one is the current value. */
+export function FilterChoices({ label, value, options, joined = false, onChange }: {
+  label: string;
+  value: string;
+  options: ReadonlyArray<{ value: string; label: string }>;
+  /** One bordered strip (status) instead of separate chips (kind). */
+  joined?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className={styles.filter}>
+      <span id={id} className={styles.filterLabel}>{label}</span>
+      <div role="group" aria-labelledby={id} className={joined ? styles.strip : styles.chips}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={option.value === value}
+            className={joined ? styles.segment : styles.chip}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function FilterSelect({ label, value, options, onChange }: {
+  label: string;
+  value: string;
+  options: ReadonlyArray<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className={styles.filter}>
+      <label htmlFor={id} className={styles.filterLabel}>{label}</label>
+      <select id={id} className={styles.select} value={value} onChange={(event) => onChange(event.target.value)}>
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+export function FilterBar({ query, search, count, filtered, clearPatch, children }: {
+  query: ListQuery;
+  /** Adds the search box (`q` on the URL). */
+  search?: { label: string; placeholder: string };
+  /** "12 đề khớp"; announced politely. */
+  count: string;
+  filtered: boolean;
+  /** Parameters "Xoá bộ lọc" removes. */
+  clearPatch: Record<string, null>;
+  children?: ReactNode;
+}) {
+  return (
+    <section aria-label="Bộ lọc" className={styles.filters}>
+      {children}
+      {search ? (
+        <SearchField
+          key={query.revision}
+          className={styles.search}
+          label={search.label}
+          placeholder={search.placeholder}
+          defaultValue={query.params.get('q') ?? ''}
+          onSearch={(q) => query.update({ q })}
+        />
+      ) : null}
+      <div className={styles.count}>
+        <strong role="status">{count}</strong>
+        {filtered ? (
+          <Button variant="text" size="sm" onClick={() => query.update(clearPatch, { reset: true })}>Xoá bộ lọc</Button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+export function NoMatch({ title, body, onClear }: { title: string; body: string; onClear: () => void }) {
+  return (
+    <div className={styles.noMatch}>
+      <h2 className={styles.noMatchTitle}>{title}</h2>
+      <p className={styles.noMatchBody}>{body}</p>
+      <Button variant="secondary" onClick={onClear}>Xoá bộ lọc</Button>
+    </div>
+  );
+}
+
+export interface PracticeListColumn { key: string; label: string; width: string }
+
+export interface PracticeListRow {
+  key: string;
+  title: string;
+  sub?: ReactNode;
+  /** Side links under the title, e.g. "Xem chữa bài". */
+  links?: ReadonlyArray<{ label: string; href: string }>;
+  /** Column key → value; an empty value leaves the cell blank. */
+  facts: Record<string, string | null>;
+  status: PracticeStatus | null;
+  last?: { title: string; detail?: string | null } | null;
+  /** The one main action; the title links to the same place. */
+  action?: { label: string; href: string } | null;
+  /** In place of `action`, for rows with several equal choices. */
+  actions?: ReadonlyArray<{ label: string; href: string }>;
+  /** Words shown before `actions`, e.g. why there is nothing to open. */
+  actionsNote?: string;
+}
+
+export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabel, actionWidth = '120px', rows }: {
+  label: string;
+  titleLabel: string;
+  columns: readonly PracticeListColumn[];
+  /** Omit to leave the whole column out (history unavailable, or no history). */
+  lastLabel?: string;
+  /** Visible heading of the action column; hidden words "Hành động" when omitted. */
+  actionLabel?: string;
+  actionWidth?: string;
+  rows: readonly PracticeListRow[];
+}) {
+  const template = ['minmax(0, 1fr)', ...columns.map((c) => c.width), ...(lastLabel ? ['210px'] : []), actionWidth].join(' ');
+  return (
+    <div role="table" aria-label={label} className={styles.table} style={{ '--practice-cols': template } as CSSProperties}>
+      <div role="row" className={cx(styles.row, styles.head)}>
+        <span role="columnheader">{titleLabel}</span>
+        {columns.map((column) => <span role="columnheader" key={column.key}>{column.label}</span>)}
+        {lastLabel ? <span role="columnheader">{lastLabel}</span> : null}
+        <span role="columnheader">
+          {actionLabel ?? <span className={styles.visuallyHidden}>Hành động</span>}
+        </span>
+      </div>
+      {rows.map((row) => (
+        <div role="row" key={row.key} data-status={row.status ?? undefined} className={cx(styles.row, row.status === 'doing' && styles.open)}>
+          <div role="cell" className={styles.name}>
+            {row.action
+              ? <a className={styles.nameLink} href={row.action.href}>{row.title}</a>
+              : <span className={styles.nameText}>{row.title}</span>}
+            {row.sub ? <p className={styles.caption}>{row.sub}</p> : null}
+            {row.links?.length ? (
+              <p className={styles.rowLinks}>
+                {row.links.map((link) => (
+                  <a key={link.href} className={styles.link} href={link.href} aria-label={`${link.label}: ${row.title}`}>{link.label}</a>
+                ))}
+              </p>
+            ) : null}
+          </div>
+          <div role="none" className={styles.facts}>
+            {columns.map((column) => (
+              <span role="cell" key={column.key} className={cx(styles.fact, !row.facts[column.key] && styles.blank)}>
+                {row.facts[column.key]}
+              </span>
+            ))}
+          </div>
+          {lastLabel ? (
+            <span role="cell" className={styles.last}>
+              {row.last ? (
+                <>
+                  <strong className={cx(row.status === 'doing' && styles.lastOpen, row.status === 'todo' && styles.lastTodo)}>
+                    {row.last.title}
+                  </strong>
+                  {row.last.detail ? <span className={styles.caption}>{row.last.detail}</span> : null}
+                </>
+              ) : null}
+            </span>
+          ) : null}
+          <span role="cell" className={row.action ? styles.action : styles.actionWide}>
+            {row.action ? (
+              <Button variant="secondary" href={row.action.href} aria-label={`${row.action.label}: ${row.title}`} className={styles.actionButton}>
+                {row.action.label}
+              </Button>
+            ) : (
+              <>
+                {row.actionsNote ? <span className={styles.caption}>{row.actionsNote}</span> : null}
+                <span className={styles.choices}>
+                  {row.actions?.map((choice) => (
+                    <a key={choice.href} className={styles.link} href={choice.href} aria-label={`${choice.label}: ${row.title}`}>{choice.label}</a>
+                  ))}
+                </span>
+              </>
+            )}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The list plus its paging. A page is a URL; a plain click changes it in place and returns to the top of the list. */
+export function PagedList({ query, page, totalPages, totalLabel, note, children }: {
+  query: ListQuery;
+  page: number;
+  totalPages: number;
+  totalLabel: string;
+  note?: string;
+  children: ReactNode;
+}) {
+  const top = useRef<HTMLDivElement>(null);
+  const openPage = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest('a[href]');
+    if (!(link instanceof HTMLAnchorElement)) return;
+    event.preventDefault();
+    const next = new URL(link.href, window.location.href).searchParams.get('page') ?? '1';
+    query.update({ page: next }, { push: true });
+    top.current?.focus({ preventScroll: true });
+    top.current?.scrollIntoView?.({ block: 'start' });
+  };
+  return (
+    <div ref={top} tabIndex={-1} className={styles.paged}>
+      {children}
+      <div className={styles.foot}>
+        {note ? <p className={styles.caption}>{note}</p> : null}
+        <div onClick={openPage}>
+          <Pagination page={page} totalPages={totalPages} totalLabel={totalLabel} hrefFor={(n) => query.hrefFor({ page: n })} />
+        </div>
+      </div>
+    </div>
+  );
+}
