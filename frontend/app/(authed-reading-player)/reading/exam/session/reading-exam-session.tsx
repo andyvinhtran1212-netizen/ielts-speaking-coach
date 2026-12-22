@@ -1694,6 +1694,15 @@ export function ReadingExamSession() {
         setPhase('inprogress');
         return;
       }
+      // READING-MANUAL-SUBMIT-RECOVER-1: a reply lost after the server stored the submit shows the stored result (one GET, no re-POST).
+      const stored = await recoverSubmitted();
+      if (stored) {
+        setSubmitNotice(null);
+        setExpiredError(false);
+        setResult(stored);
+        setPhase('results');
+        return;
+      }
       if (caught?.status === 422 && pastGrace()) {
         const live = await readAttemptState();
         if (live.state === 'in_progress' && live.deadlinePassed === true) {
@@ -1709,7 +1718,7 @@ export function ReadingExamSession() {
     } finally {
       submittingRef.current = false;
     }
-  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, user?.id]);
+  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
 
   // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
 
