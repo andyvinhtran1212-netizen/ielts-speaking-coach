@@ -95,7 +95,8 @@ it('nothing typed: leaving sends nothing', async () => {
   expect(patchWith).not.toHaveBeenCalled();
 });
 
-it.each([[true, 1], [false, 0]])('closing the editor: draft saved %s, goes to the new prompt bank %i time', async (ok, times) => {
+it.each([[true, 1, []], [false, 0, []], [true, 1, ['writing']]])('closing the editor: draft saved %s, goes to the new prompt bank %i time, rooms on: %j', async (ok, times, examRoomSurfaces) => {
+  vi.stubGlobal('__AVER_RUNTIME_CONFIG__', { environment: 'test', examRoomSurfaces });
   const assign = vi.fn();
   if (!ok) patch.mockRejectedValue(new Error('down'));
   await openAndType('Đã gõ xong');
