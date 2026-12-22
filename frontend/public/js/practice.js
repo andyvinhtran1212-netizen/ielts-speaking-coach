@@ -750,9 +750,14 @@
     }
   }
 
+  function _roomP2Recording() {
+    return _currentState === 'p2c' && _roomRecorderActive();
+  }
+
   function _hasUnsentWork() {
     if (_roomLeaving) return false;
     if (_recSubState === 'recording' || _recordingDirty) return true;
+    if (_roomP2Recording()) return true;
     if (_roomFullTestUnsent() > 0) return true;
     return !!(_sheet && Array.isArray(_sheet.slots)
       && _sheet.slots.some(function (slot) { return !!slot.retryBlob; }));

@@ -59,6 +59,7 @@ function sandbox({ on, blob = null, slots = null, complete = async () => ({}), n
     var _playerGeneration = 1, _playerActive = true, _sessionId = 'sess';
     var _navigate = function () {};
     var _recSubState = 'idle', _recordingDirty = false;
+    var _currentState = 'prep', _recorder = null;
     var _recordedBlob = ${blob ? 'new Object()' : 'null'};
     var _sheet = ${slots ? JSON.stringify({ slots }) : 'null'};
     var _sheetSubmitting = false;
