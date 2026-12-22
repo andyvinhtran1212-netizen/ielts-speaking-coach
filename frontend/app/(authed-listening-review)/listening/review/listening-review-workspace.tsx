@@ -402,6 +402,32 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
   </article>;
 }
 
+/** Centre a transcript line inside its own scroller. `scrollIntoView` would
+ * scroll the page too, and on a phone carry the question in hand off screen. */
+function scrollLineInPane(line: HTMLElement | null | undefined): void {
+  const pane = line?.closest<HTMLElement>('#lr-transcript-pane');
+  if (!line || !pane || pane.scrollHeight <= pane.clientHeight || typeof pane.scrollTo !== 'function') return;
+  const box = line.getBoundingClientRect();
+  pane.scrollTo({
+    top: pane.scrollTop + box.top - pane.getBoundingClientRect().top - (pane.clientHeight - box.height) / 2,
+    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+}
+
+/** Ref callback: the fixed bar's height, for the room the page leaves under its last button. */
+function measureBottomBar(bar: HTMLElement | null): (() => void) | undefined {
+  if (!bar) return undefined;
+  const root = document.documentElement;
+  const measure = () => root.style.setProperty('--lr-bottombar-h', `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+  measure();
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+  observer?.observe(bar);
+  return () => {
+    observer?.disconnect();
+    root.style.removeProperty('--lr-bottombar-h');
+  };
+}
+
 function TranscriptPane({ sections, activeSection, activeAnchor, onSection, retrying = false }: {
   sections: any[];
   activeSection: number;
@@ -419,11 +445,10 @@ function TranscriptPane({ sections, activeSection, activeAnchor, onSection, retr
   const folded = retrying && !unfolded;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (activeAnchor === null) return;
-    bodyRef.current?.querySelector<HTMLElement>(`[data-para="${activeAnchor}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [activeAnchor, activeSection]);
-  return <section className="exam-passage" id="lr-transcript-pane" aria-label="Transcript">
+    if (activeAnchor === null || folded) return;
+    scrollLineInPane(bodyRef.current?.querySelector<HTMLElement>(`[data-para="${activeAnchor}"]`));
+  }, [activeAnchor, activeSection, folded]);
+  return <section className="exam-passage" id="lr-transcript-pane" aria-label="Transcript" data-folded={folded || undefined}>
     <div className="lr-section-tabs" role="tablist" aria-label="Chọn section">{sections.map((row) => <button
       type="button"
       role="tab"
@@ -869,7 +894,7 @@ export function ListeningReviewWorkspace() {
           </div>
         </section>
       </MainTag>
-      <footer className="lr-bottombar" role="navigation" aria-label="Phát lại + chọn câu">
+      <footer className="lr-bottombar" ref={measureBottomBar} role="navigation" aria-label="Phát lại + chọn câu">
         <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} media-title={data.title || undefined} /></div>
         <span className="lr-player-label">Bấm mốc thời gian ở mỗi câu để nghe lại đúng đoạn đáp án</span>
         <div className="lr-palette-strip" role="group" aria-label={`${data.review.length} câu — chọn để chữa`}>{data.review.map((item: any, index: number) => {
