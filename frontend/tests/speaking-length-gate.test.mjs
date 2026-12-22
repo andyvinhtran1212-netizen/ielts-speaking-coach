@@ -828,12 +828,12 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       }
     });
 
-    test('outside the room, leaving while speaking is unchanged', async () => {
+    test('outside the room, leaving while speaking asks too (mục 535 / D-625)', async () => {
       const h = createHarness({ native: true, mode: null, examRoom: false });
       try {
         await h.api.startSpeaking();
         h.api.showSpeaking();
-        assert.equal(h.api.hasUnsent(), false);
+        assert.equal(h.api.hasUnsent(), true);
       } finally {
         h.controller.destroy();
       }

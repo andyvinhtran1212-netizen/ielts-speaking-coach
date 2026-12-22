@@ -553,12 +553,6 @@
     _updateNativeView('dialog', { kind: null, unsent: 0 });
   }
 
-  // Part 2 speaks through its own recorder path, which leaves `_recSubState`
-  // idle: without this the room lets the learner walk out mid-answer unasked.
-  function _roomP2Recording() {
-    return _examRoomMode && _currentState === 'p2c' && _roomRecorderActive();
-  }
-
   function _roomUnsentCount() {
     var n = (_recSubState === 'recording' || _recordingDirty || _roomP2Recording()) ? 1 : 0;
     n += _roomFullTestUnsent();
@@ -749,10 +743,9 @@
 
   // Full Test answers already handed to the upload queue but not confirmed
   // (still uploading, or failed and waiting for a retry) live only in memory.
-  // The room's leave box counts them too (CR #2626, Codex P1); the flag-off
-  // page keeps relying on the Full Test bridge's beforeunload, as today.
+  // Both the exam room and the legacy page's in-page link guard count them so
+  // clearing _recordingDirty on handoff never skips exit confirmation (mục 543 / D-634).
   function _roomFullTestUnsent() {
-    if (!_examRoomMode) return 0;
     var controller = window.PracticeFullTest;
     if (!controller) return 0;
     try {
@@ -764,6 +757,12 @@
     } catch (_) {
       return 0;
     }
+  }
+
+  // Part 2 speaks through its own recorder path, which leaves `_recSubState`
+  // idle: without this the learner walks out mid-answer unasked, room or not.
+  function _roomP2Recording() {
+    return _currentState === 'p2c' && _roomRecorderActive();
   }
 
   function _hasUnsentWork() {
