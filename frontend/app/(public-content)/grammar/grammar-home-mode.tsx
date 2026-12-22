@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { Icon } from '@/components/ui/icon/icon';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { grammarLoginHref, grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
@@ -136,7 +137,7 @@ export function GrammarModeSwitcher({ reference, learning }: { reference: ReactN
           <span aria-hidden="true">⌕</span><strong>Tra cứu</strong><small>Tìm câu trả lời ngay</small>
         </button>
         <button id="grammar-mode-learning" type="button" role="tab" aria-controls="grammar-panel-learning" className={s.modeTab} aria-selected={mode === 'learning'} tabIndex={mode === 'learning' ? 0 : -1} onKeyDown={handleKeyDown} onClick={() => setMode('learning')}>
-          <span aria-hidden="true">↗</span><strong>Học &amp; luyện</strong><small>Đi theo lộ trình của bạn</small>
+          <span aria-hidden="true"><Icon name="trend" size={20} /></span><strong>Học &amp; luyện</strong><small>Đi theo lộ trình của bạn</small>
         </button>
       </div>
       <div id="grammar-panel-reference" role="tabpanel" aria-labelledby="grammar-mode-reference" className={`gw-mode-panel ${s.panel}`} hidden={mode !== 'reference'}>{reference}</div>
