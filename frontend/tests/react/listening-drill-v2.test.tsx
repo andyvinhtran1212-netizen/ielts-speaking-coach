@@ -42,6 +42,7 @@ const PAYLOADS: Record<string, object> = {
 const CONTENT = { id: ID, title: 'Station announcement', audio_signed_url: 'https://audio.test/a.mp3', audio_duration_seconds: 42 };
 
 let learnerV2: boolean;
+let profileId: string;
 let holdProfile: Promise<void> | null;
 let reads: string[];
 let writes: any[];
@@ -50,7 +51,7 @@ let writeReply: (body: any) => unknown;
 let noExercise: boolean;
 
 const profile = () => ({
-  id: 'learner-1', email: 'a@example.test', display_name: 'Minh Anh', avatar_url: null, role: 'student', is_active: true,
+  id: profileId, email: 'a@example.test', display_name: 'Minh Anh', avatar_url: null, role: 'student', is_active: true,
   onboarding_completed: true, target_band: null, exam_date: null, self_level: null, preferred_topics: [], permissions: [],
   vocab_bank_enabled: true, d1_enabled: true, d3_enabled: true, flashcard_enabled: true, vocab_curated_enabled: true,
   learner_v2_enabled: learnerV2, flags: { learner_v2: learnerV2 },
@@ -77,6 +78,8 @@ beforeAll(async () => { await import('@/components/learner/listening-drill/liste
 
 beforeEach(() => {
   learnerV2 = true;
+  profileId = 'learner-1';
+  auth.user = { id: 'learner-1', email: 'a@example.test' };
   holdProfile = null;
   reads = [];
   writes = [];
@@ -133,6 +136,15 @@ function open(page: Route, query = `?content_id=${ID}`) {
   const Page = ROUTES[page];
   return render(<Page />);
 }
+/** Another learner signs in on the same page, with the URL left as it was. */
+function signInAs(id: string) {
+  auth.user = { id, email: 'b@example.test' };
+  profileId = id;
+  setAuthMeAccount(id);
+  const session = { access_token: `tok-${id}`, user: { id } };
+  (window as { getSupabase?: unknown }).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session } }) } });
+}
+
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const player = (root: HTMLElement) => root.querySelector('audio-player') as HTMLElement;
 
@@ -175,6 +187,19 @@ it('a profile that arrives after typing keeps the old page, the text and one att
   press('Kiểm tra');
   await screen.findByText(/76 \/ 100/);
   expect(writes).toHaveLength(1);
+});
+
+it.each([true, false])('another account signs in (learner_v2 %s): the exercise is read again and the text of the first is gone', async (on) => {
+  learnerV2 = on;
+  const view = open('gist');
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'private to A' } });
+  const before = reads.length;
+
+  signInAs('learner-2');
+  view.rerender(<GistPage />);
+  await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(''));
+  expect(reads).toHaveLength(before * 2);
+  expect(writes).toHaveLength(0);
 });
 
 it('mcq: asks for every answer, sends one attempt with the listen count, then says right or wrong', async () => {
