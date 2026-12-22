@@ -127,9 +127,15 @@ export function useMarkDone({ done, refused, onSaved, onRefused }: {
       halt();
       const current = job.current;
       if (!current) return;
-      if (currentAccountId() !== current.accountId) { finish('idle'); return; }
+      const { accountId } = current;
+      if (currentAccountId() !== accountId) { finish('idle'); return; }
       // The write on the wire, if any, dies with the page; this one does not. `noRedirect`: a page being left goes nowhere else.
-      saveProgress(current.lessonId, { completed: true }, { keepalive: true, noRedirect: true }).then(
+      saveProgress(current.lessonId, { completed: true }, {
+        keepalive: true,
+        noRedirect: true,
+        // The token it will carry may already be another account's before AuthProvider has heard.
+        assertSessionOwner: (owner) => { if (owner !== accountId) throw new AccountChanged(); },
+      }).then(
         (saved: ProgressSaved | null) => {
           if (saved?.completed !== true || job.current !== current) return;
           savedWhileAway.current = true;

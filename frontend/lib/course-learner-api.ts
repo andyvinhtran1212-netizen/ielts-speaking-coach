@@ -32,7 +32,7 @@ export function fetchLesson(courseCode: string, lessonCode: string, signal?: Abo
  * trusting any device clock.
  *
  * `assertSessionOwner` is run by the transport on the session it is about to send with; it
- * throws to stop a write that would go out for another account. It needs `signal`.
+ * throws to stop a write that would go out for another account.
  */
 export function saveProgress(
   lessonId: string,
@@ -48,7 +48,8 @@ export function saveProgress(
     '/api/course/lessons/{lesson_id}/progress',
     `/api/course/lessons/${encodeURIComponent(lessonId)}/progress`,
     body,
-    options,
+    // Options reach the transport only next to one that `patchBrowserJsonAt` looks for.
+    options.assertSessionOwner ? { signal: new AbortController().signal, ...options } : options,
   ) as Promise<ProgressSaved>;
 }
 

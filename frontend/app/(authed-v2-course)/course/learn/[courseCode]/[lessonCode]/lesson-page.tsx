@@ -63,7 +63,17 @@ function parseOutlinePayload(raw: unknown): { title: string | null; lessons: Out
   return { title, lessons };
 }
 
-export default function LessonPage({ courseCode, lessonCode }: { courseCode: string; lessonCode: string }) {
+export default function LessonPage({ accountId, courseCode, lessonCode }: {
+  /** Who this page was opened for; its progress is never written with another account's session. */
+  accountId: string;
+  courseCode: string;
+  lessonCode: string;
+}) {
+  // Run by the transport on the owner of the token it is about to send, which another tab may have
+  // changed before this page hears of it. The write fails, is kept, and goes out if this account is back.
+  const assertSessionOwner = useCallback((owner: string | null) => {
+    if (owner !== accountId) throw new Error('the session is not of the learner this lesson was opened for');
+  }, [accountId]);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
   const [outlineLessons, setOutlineLessons] = useState<OutlineLesson[] | null>(null);
@@ -171,7 +181,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       let pause = 2000;
       while (!cancelled) {
         try {
-          const saved = await saveProgress(lesson.id, { opened: true });
+          const saved = await saveProgress(lesson.id, { opened: true }, { assertSessionOwner });
           if (cancelled) return;
           if (!Number.isInteger(saved?.epoch)) throw new Error('no epoch');
           epochRef.current = saved.epoch;
@@ -194,7 +204,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       }
     })();
     return () => { cancelled = true; };
-  }, [lesson]);
+  }, [lesson, assertSessionOwner]);
 
   const onSave = useCallback(async (position: number, options: { keepalive: boolean }) => {
     if (!lesson) return undefined;
@@ -206,7 +216,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       const saved = await saveProgress(
         lesson.id,
         { video_position_seconds: position, position_epoch: epoch, position_seq: seqRef.current },
-        { keepalive: options.keepalive },
+        { keepalive: options.keepalive, assertSessionOwner },
       );
       setSaveFailed(false);
       if (saved.completed && !doneRef.current) {
@@ -225,7 +235,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       }
       throw caught;
     }
-  }, [lesson, loadOutline]);
+  }, [lesson, loadOutline, assertSessionOwner]);
 
   // The "Đánh dấu…" buttons: their own state, so a position save of the video never speaks for them.
   const mark = useMarkDone({

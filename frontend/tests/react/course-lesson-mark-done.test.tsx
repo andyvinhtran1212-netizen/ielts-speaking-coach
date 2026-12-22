@@ -63,7 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-const page = (lessonCode = 'B02') => <LessonPage key={lessonCode} courseCode="C1" lessonCode={lessonCode} />;
+const page = (lessonCode = 'B02') => <LessonPage key={lessonCode} accountId="u1" courseCode="C1" lessonCode={lessonCode} />;
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 async function open(lesson: unknown = READING) {
   lessons.B02 = lesson;

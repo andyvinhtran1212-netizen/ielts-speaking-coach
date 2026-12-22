@@ -23,7 +23,7 @@ async function open(position: number, seconds: number | null) {
     ? { course: { code: 'C1', title: 'Khoá' }, stages: [] }
     : { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds, available: true }, progress: { video_position_seconds: position, completed: true } });
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
-  const view = render(<LessonPage courseCode="C1" lessonCode="B02" />);
+  const view = render(<LessonPage accountId="u1" courseCode="C1" lessonCode="B02" />);
   await screen.findByRole('heading', { level: 1 });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
