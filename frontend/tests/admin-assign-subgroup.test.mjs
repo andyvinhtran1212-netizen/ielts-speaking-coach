@@ -54,8 +54,8 @@ describe('giao cho một nhóm', () => {
 });
 
 describe('nút nói rõ nó sắp giao cho ai', () => {
-  test('cả lớp hay số em được chọn', () => {
-    assert.ok(HW.includes("editor?.recipientScope === 'subset' ? `Giao cho ${editor.studentIds.length} học viên` : 'Giao cho cả lớp'"));
+  test('cả lớp hay số em được chọn (kể cả tiền tố "Vẫn " khi cảnh báo trùng #122)', () => {
+    assert.ok(HW.includes("${openDuplicate ? 'Vẫn g' : 'G'}${editor?.recipientScope === 'subset' ? `iao cho ${editor.studentIds.length} học viên` : 'iao cho cả lớp'}"));
   });
   test('danh sách đọc đúng hình dạng /members (tên + student_id), không gọi mạng khi mở hộp thoại', () => {
     assert.ok(HW.includes('<label key={member.student_id}><input type="checkbox" checked={editor.studentIds.includes(member.student_id)}') || /editor\.studentIds\.includes\(member\.student_id\)/.test(HW));
