@@ -124,6 +124,13 @@
   min-height: var(--av2-row);
 }
 
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button),
+.row > .meta {
+  flex: none;
+  white-space: nowrap;
+}
+
 .rowText {
   display: grid;
   gap: var(--av2-space-1);
