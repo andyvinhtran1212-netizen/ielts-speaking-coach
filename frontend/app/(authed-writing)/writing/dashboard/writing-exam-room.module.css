@@ -6,7 +6,12 @@
 .pane .closeInline { align-self: flex-start; }
 .pane .timer, .overlay .loading { margin: 0; }
 .overlay .loading { padding: var(--av2-space-7); }
-.overlay > [data-exam-room-bare] { flex: 1 1 auto; min-height: 0; }
+/* Held to one screen, so only the two columns scroll. With a result above them, or in a
+   window of 480px or less, the content keeps its height and the overlay scrolls instead. */
+.overlay > * { flex-shrink: 0; }
+@media (min-height: 480.02px) {
+  .overlay > [data-exam-room-bare]:not(:has([data-outcome])) { flex: 1 1 0; min-height: 0; }
+}
 .prompt { white-space: pre-line; margin: 0; }
 .chart { max-width: 100%; height: auto; }
 .textarea { width: 100%; height: clamp(12rem, 45vh, 36rem); min-height: 12rem; box-sizing: border-box; padding: var(--av2-space-6); border: 1px solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); color: inherit; font: inherit; line-height: 1.6; resize: vertical; }

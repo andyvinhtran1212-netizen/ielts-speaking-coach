@@ -28,7 +28,7 @@ async function setup(context, page, options = {}) {
   await context.addInitScript({ content: `window.__AVER_SUPABASE_CLIENT__={auth:{getSession:async()=>({data:{session:${JSON.stringify(session)}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})}};` });
   page.on('dialog', async (d) => { state.dialogs.push(d.message()); await d.dismiss(); });
   const timer = () => ({ is_timed: state.timed, time_limit_minutes: state.timed ? 40 : null, time_remaining_seconds: state.timed ? (options.expired ? 0 : 2100) : null, is_expired: Boolean(state.timed && options.expired), status: 'in_progress', started_at: state.startedAt });
-  const assignment = () => ({ id: A, name: 'QA TEST Task 2 – do not use', status: 'pending', deadline: null, has_draft: !!state.draft, draft_word_count: 0, renderer_affinity: 'next', is_timed: state.timed, time_limit_minutes: state.timed ? 40 : null, allow_soft_check: false, instructions: '', writing_prompts: { id: 'p1', title: 'Fixture prompt', task_type: 'task2', prompt_text: 'Discuss the benefits of learning.', prompt_image_url: null } });
+  const assignment = () => ({ id: A, name: 'QA TEST Task 2 – do not use', status: 'pending', deadline: null, has_draft: !!state.draft, draft_word_count: 0, renderer_affinity: 'next', is_timed: state.timed, time_limit_minutes: state.timed ? 40 : null, allow_soft_check: false, instructions: '', writing_prompts: { id: 'p1', title: 'Fixture prompt', task_type: 'task2', prompt_text: options.prompt ?? 'Discuss the benefits of learning.', prompt_image_url: null } });
   await context.route('**/*', async (route) => {
     const request = route.request(); const url = new URL(request.url()); const method = request.method();
     if (url.origin === ORIGIN) {
@@ -64,6 +64,7 @@ async function setup(context, page, options = {}) {
       state.draft = request.postDataJSON().draft_text;
       return route.fulfill(json({ assignment_id: A }));
     }
+    if (method === 'POST' && p === PATH + '/submit' && options.submitStatus) return route.fulfill(json({ detail: 'fixture' }, options.submitStatus));
     if (method === 'POST' && p === PATH + '/submit') { state.submits.push(request.postDataJSON()); return route.fulfill(json({ assignment_id: A, essay_id: 'e1', status: 'submitted' })); }
     return route.abort('blockedbyclient');
   });
@@ -201,4 +202,97 @@ test('401 on save: the sign-in-again box, text still in the box', async ({ page,
   await expect(page.getByRole('alertdialog', { name: 'Phiên đăng nhập đã hết hạn' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Đăng nhập lại' })).toBeVisible();
   expect(state.dialogs).toEqual([]);
+});
+
+// EXAM-ROOM-SPLIT-SCROLL-1, Writing part: a room open over the assignment list is one screen; the prompt and the
+// answer scroll on their own and nothing behind the room moves or takes focus.
+const LONG = Array.from({ length: 70 }, (_, i) => `Prompt line ${i + 1}`).join('\n');
+const roomRoot = (page) => page.locator('[data-writing-exam-room-root]');
+const column = (page, index) => roomRoot(page).locator('section').nth(index);
+const top = (pane) => pane.evaluate((node) => Math.round(node.scrollTop));
+const outer = (page) => page.evaluate(() => {
+  const overlay = document.querySelector('[data-writing-exam-room-root] #submit-modal');
+  return { room: overlay.scrollHeight - overlay.clientHeight, page: scrollY, sideways: document.documentElement.scrollWidth - innerWidth };
+});
+const reachableBehind = (page) => page.evaluate(() => [...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+  .filter((el) => !el.closest('[data-writing-exam-room-root]') && !el.closest('[inert]') && el.tabIndex >= 0 && el.checkVisibility())
+  .map((el) => el.outerHTML.slice(0, 80)));
+
+for (const timed of [false, true]) {
+  const kind = timed ? 'timed' : 'untimed';
+  // 911x512 is a 1366x768 laptop at 150% zoom.
+  for (const [width, height] of [[1280, 720], [1366, 768], [1920, 1080], [911, 512]]) {
+    test(`${kind} ${width}x${height}: each column scrolls on its own over a still list`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      await setup(context, page, { timed, prompt: LONG, draft: words(60) });
+      const area = await openRoom(page);
+      expect(await outer(page)).toEqual({ room: 0, page: 0, sideways: 0 });
+      const box = await column(page, 0).boundingBox();
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      // Past the end of the prompt too: neither the answer nor the list may start moving.
+      for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, 600);
+      await expect.poll(() => column(page, 0).evaluate((n) => Math.ceil(n.scrollTop + n.clientHeight) >= n.scrollHeight - 1)).toBe(true);
+      expect(await top(column(page, 0))).toBeGreaterThan(100);
+      expect(await top(column(page, 1))).toBe(0);
+      expect(await outer(page)).toEqual({ room: 0, page: 0, sideways: 0 });
+      await expect(area).toBeInViewport();
+      expect(await reachableBehind(page)).toEqual([]);
+      // The answer column reaches its own end: the submit button is not cut off.
+      await page.locator('#modal-btn-submit').scrollIntoViewIfNeeded();
+      await expect(page.locator('#modal-btn-submit')).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  for (const height of [844, 664]) {
+    test(`${kind} 390x${height}: the open tab scrolls and each tab keeps its place`, async ({ page, context }) => {
+      await page.setViewportSize({ width: 390, height });
+      await setup(context, page, { timed, prompt: LONG, draft: words(60) });
+      await page.goto('/writing/dashboard');
+      await page.locator(card).click();
+      await expect(roomRoot(page).getByRole('tab', { name: 'Đề bài' })).toBeVisible();
+      await column(page, 0).evaluate((n) => { n.scrollTop = 300; });
+      expect(await top(column(page, 0))).toBe(300);
+      await roomRoot(page).getByRole('tab', { name: 'Bài làm' }).click();
+      await page.locator('#modal-btn-submit').scrollIntoViewIfNeeded();
+      await expect(page.locator('#modal-btn-submit')).toBeInViewport({ ratio: 1 });
+      await roomRoot(page).getByRole('tab', { name: 'Đề bài' }).click();
+      expect(await top(column(page, 0))).toBe(300);
+      expect(await outer(page)).toEqual({ room: 0, page: 0, sideways: 0 });
+    });
+  }
+
+  test(`${kind} 844x390: a window this low scrolls the room as one page`, async ({ page, context }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await setup(context, page, { timed, prompt: LONG, draft: words(60) });
+    await page.goto('/writing/dashboard');
+    await page.locator(card).click();
+    await expect(roomRoot(page).getByRole('tab', { name: 'Đề bài' })).toBeVisible();
+    const box = await outer(page);
+    expect(box.room).toBeGreaterThan(400);
+    expect(box).toMatchObject({ page: 0, sideways: 0 });
+  });
+}
+
+for (const [width, height] of [[1280, 720], [390, 664]]) {
+  test(`timed ${width}x${height}: time up shows its message whole and the room scrolls`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    await setup(context, page, { timed: true, expired: true, prompt: LONG, draft: words(60), submitStatus: 500 });
+    await page.goto('/writing/dashboard');
+    await page.locator(card).click();
+    await expect(roomRoot(page).locator('[data-outcome]')).toBeInViewport({ ratio: 1 });
+    const box = await outer(page);
+    expect(box.room).toBeGreaterThan(400);
+    expect(box).toMatchObject({ page: 0, sideways: 0 });
+  });
+}
+
+test('closing the room gives the list its scroll and focus back', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await setup(context, page, { prompt: LONG });
+  await openRoom(page);
+  await page.locator('#modal-close').click();
+  await expect(roomRoot(page)).toHaveCount(0);
+  await expect(page.locator(card)).toBeFocused();
+  expect(await page.evaluate(() => ({ overflow: getComputedStyle(document.documentElement).overflowY, inert: document.querySelectorAll('[inert]').length }))).toEqual({ overflow: 'visible', inert: 0 });
 });

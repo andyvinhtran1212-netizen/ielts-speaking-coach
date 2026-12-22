@@ -2653,6 +2653,7 @@ function setPageBehindRoom(covered: boolean) {
 function closeExamRoom(ms: ModalState) {
   const room = ms.room;
   if (!room) return;
+  const assignmentId = ms.assignmentId;
   ms.room = null;
   ms.assignmentId = null;
   ms.openGeneration += 1;
@@ -2664,9 +2665,13 @@ function closeExamRoom(ms: ModalState) {
   room.host.remove();
   restoreLegacyEditorIds();
   setPageBehindRoom(false);
-  const returnFocus = ms.returnFocus;
+  // The card opens the room through a page load, so usually nothing had focus before it: go back to the card.
+  const opener = ms.returnFocus?.isConnected && ms.returnFocus !== document.body
+    ? ms.returnFocus
+    : [...document.querySelectorAll<HTMLElement>('.assignment-card')].find((el) => el.dataset.assignmentId === assignmentId)
+      ?.querySelector<HTMLElement>('.btn-start-assignment');
   ms.returnFocus = null;
-  if (returnFocus?.isConnected) returnFocus.focus();
+  opener?.focus();
 }
 
 async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
