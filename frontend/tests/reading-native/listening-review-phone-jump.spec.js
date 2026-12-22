@@ -87,8 +87,11 @@ for (const learnerV2 of [false, true]) {
 
   test(`${tree} 390: at the end of the page the bar covers no button`, async ({ page }) => {
     await open(page, { width: 390, height: 664 }, learnerV2);
+    // "Làm gì tiếp" grows when its suggestions answer (this fixture has none); only then is the end of the page final.
+    await expect(page.locator('.lr-next').getByRole('button', { name: 'Thử lại' })).toBeVisible();
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
     const last = page.locator('.lr-review-pane, .exam-questions').first().locator('a:visible, button:visible').last();
+    await restingTop(page, '.lr-next');
     const [button, bar] = [await last.boundingBox(), await page.locator('.lr-bottombar').boundingBox()];
     expect(button.y + button.height).toBeLessThanOrEqual(bar.y);
   });
