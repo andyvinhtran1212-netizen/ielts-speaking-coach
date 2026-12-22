@@ -43,6 +43,7 @@ next_articles:
 - strong-vs-cautious-opinions
 - hedging-language
 - discourse-markers
+- softening-disagreement-politely
 pathways:
 - grammar-for-ielts-speaking
 anchors:

@@ -38,6 +38,7 @@ next_articles:
 - parts-of-speech
 - singular-vs-plural
 - phrase-vs-clause
+- many-much-a-lot-of
 pathways:
 - grammar-for-beginners
 anchors:
