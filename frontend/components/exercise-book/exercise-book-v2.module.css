@@ -113,6 +113,46 @@
   margin-bottom: var(--av2-space-6);
 }
 
+.audioRegion { display: contents; }
+.audioRegion > .rowMeta { margin-top: var(--av2-space-3); }
+
+/* The one-line player: takes no room of its own, so nothing moves when it comes and goes.
+   Narrower windows keep the player at the top of the exercise only, as in the classic page. */
+.dock { display: none; }
+@media (min-width: 821px) {
+  .dock { display: block; position: sticky; top: 0; z-index: var(--av2-z-sticky); height: 0; }
+  .columns .sticky { top: calc(var(--av2-space-6) + 72px); }
+  /* An answer box reached with Tab stops below the bar; the bar's own buttons must not scroll the page. */
+  html:has(.dock) { scroll-padding-top: 88px; }
+  .dock button { scroll-margin-top: -96px; }
+}
+.dockBar {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-3) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-paper);
+}
+.dockPlayer { flex: 1 1 auto; min-width: 0; }
+.dockError { flex: 1 1 auto; margin: 0; color: var(--av2-danger); font-weight: var(--av2-fw-strong); }
+.skip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--av2-control-md);
+  height: var(--av2-control-md);
+  padding: 0;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  cursor: pointer;
+}
+.skip:hover { background: var(--av2-tint); }
+.skip:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
 /* The side column stretches so its panel can stick beside a long exercise. */
 .aside {
   display: grid;
@@ -514,6 +554,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .columns .sticky,
   .sticky {
     position: static;
   }

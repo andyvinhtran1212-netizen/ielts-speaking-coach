@@ -190,6 +190,37 @@ describe('runner', () => {
     await waitFor(() => expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(2));
   });
 
+  it('keeps a one-line player for the same track once the player has scrolled away', async () => {
+    let seen: (entries: unknown[]) => void = () => undefined;
+    vi.stubGlobal('IntersectionObserver', class { constructor(callback: typeof seen) { seen = callback; } observe() {} disconnect() {} });
+    try {
+      await open(mockApi(), TEXT_TEST);
+      const audio = document.querySelector('audio') as HTMLAudioElement;
+      Object.defineProperty(audio, 'duration', { configurable: true, value: 100 });
+      audio.currentTime = 50;
+      fireEvent.durationChange(audio);
+      expect(screen.queryByRole('group', { name: 'Audio, thanh thu gọn' })).toBeNull();
+      // Below the window is not "scrolled away".
+      act(() => seen([{ isIntersecting: false, boundingClientRect: { top: 900 } }]));
+      expect(screen.queryByRole('group', { name: 'Audio, thanh thu gọn' })).toBeNull();
+      act(() => seen([{ isIntersecting: false, boundingClientRect: { top: -400 } }]));
+      const bar = within(screen.getByRole('group', { name: 'Audio, thanh thu gọn' }));
+      expect(document.querySelectorAll('audio')).toHaveLength(1);
+      expect(document.querySelector('audio')).toBe(audio);
+      fireEvent.click(bar.getByRole('button', { name: 'Lùi 5 giây' }));
+      expect(audio.currentTime).toBe(45);
+      fireEvent.click(bar.getByRole('button', { name: 'Tới 5 giây' }));
+      expect(audio.currentTime).toBe(50);
+      // Two players on the page, one answer to the space key.
+      const play = vi.mocked(HTMLMediaElement.prototype.play);
+      play.mockClear();
+      fireEvent.keyDown(document.body, { key: ' ', code: 'Space' });
+      expect(play).toHaveBeenCalledTimes(1);
+      act(() => seen([{ isIntersecting: true, boundingClientRect: { top: 0 } }]));
+      expect(screen.queryByRole('group', { name: 'Audio, thanh thu gọn' })).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('asks before submitting blanks, starts on the way back, and submits once confirmed', async () => {
     const base = mockApi();
     const submitAttempt = vi.fn(base.submitAttempt);
@@ -220,6 +251,39 @@ describe('review', () => {
     }, <LearnerReview embedded attemptId={REVIEW_ID} />);
     expect(await screen.findByText('không hiển thị')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/SECRET|EXPLAINED/);
+  });
+
+  it('reloading a broken recording keeps the place, the speed and the open transcript', async () => {
+    let calls = 0;
+    const getReview = vi.fn(async () => {
+      calls += 1;
+      if (calls === 2) throw mockError('NETWORK');
+      return { ...reviewText, audio: { ...reviewText.audio, url: `https://audio.test/${calls}.mp3` } } as never;
+    });
+    show(mockApi({ getReview }), <LearnerReview attemptId={REVIEW_ID} embedded />);
+    const details = (await screen.findByText('Lời thoại của bài')).closest('details') as HTMLDetailsElement;
+    details.open = true;
+    const audio = document.querySelector('audio') as HTMLAudioElement;
+    let at = 0;
+    Object.defineProperty(audio, 'currentTime', { configurable: true, get: () => at, set: (value) => { at = value; } });
+    at = 61;
+    fireEvent.timeUpdate(audio);
+    fireEvent.click(screen.getByRole('button', { name: /0,75/ }));
+    expect(audio.playbackRate).toBe(0.75);
+    fireEvent.error(audio);
+    // The first try fails: the page says so and stays as it was.
+    fireEvent.click(await screen.findByRole('button', { name: 'Tải lại bài nghe' }));
+    expect(await screen.findByText(/^Không tải lại được audio\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài nghe' }));
+    await waitFor(() => expect(audio.getAttribute('src')).toBe('https://audio.test/3.mp3'));
+    // A new file starts at zero and normal speed until its metadata is in.
+    at = 0;
+    audio.playbackRate = 1;
+    fireEvent.loadedMetadata(audio);
+    expect([at, audio.playbackRate]).toEqual([61, 0.75]);
+    expect(document.querySelector('audio')).toBe(audio);
+    expect(details.isConnected && details.open).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Tải lại bài nghe' })).toBeNull();
   });
 
   it('offers a retry and the way back when the review cannot be read', async () => {

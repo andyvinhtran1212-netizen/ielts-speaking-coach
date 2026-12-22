@@ -143,7 +143,7 @@ function LearnerReviewSession({ attemptId, embedded = false }: { attemptId: stri
     const retry = () => setReload((value) => value + 1);
     if (error) return <ErrorV2 title="Không mở được phần tự đối chiếu" body={error} onRetry={retry}><BackToListV2 /></ErrorV2>;
     if (!review) return <LoadingV2 title="Đang tải phần tự đối chiếu" />;
-    return <><ReviewV2 review={review} title={title} labels={labels} onReload={retry} /><p className={styles.footerNav}><BackToListV2 /></p></>;
+    return <><ReviewV2 review={review} title={title} labels={labels} loadAudio={async () => (await api.getReview(attemptId)).audio} /><p className={styles.footerNav}><BackToListV2 /></p></>;
   }
   return (
     <main className="programme-runner">

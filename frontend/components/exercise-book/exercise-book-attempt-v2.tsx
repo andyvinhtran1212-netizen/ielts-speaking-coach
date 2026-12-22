@@ -117,9 +117,10 @@ export function AttemptV2({
         </p>
       </header>
 
-      <section aria-label="Audio" className={styles.stackTight}>
+      {/* The region has no box of its own, so the one-line player can stay in view down the whole exercise. */}
+      <section aria-label="Audio" className={styles.audioRegion}>
         {audio.url ? (
-          <ExerciseBookAudioV2 src={audio.url} version={audioVersion} title={title} label="Audio của bài tập" failed={audioFailed}
+          <ExerciseBookAudioV2 src={audio.url} version={audioVersion} title={title} label="Audio của bài tập" failed={audioFailed} dock
             onError={onAudioError} onPlay={onPlay} onRetry={onReloadAudio} />
         ) : <Notice live="none">Chưa có audio cho bài tập này.</Notice>}
         {audioNote ? <p className={styles.rowMeta} role="status">{audioNote}</p> : null}
