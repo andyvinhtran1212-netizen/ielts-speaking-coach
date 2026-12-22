@@ -623,8 +623,13 @@ describe('nộp phiếu Speaking lỗi thì báo bằng câu tiếng Việt theo
   }
   const withStatus = (status, message) => Object.assign(new Error(message), { status });
 
+  const NEUTRAL_422 = 'Chưa nộp được: máy chủ chưa chốt được kết quả của phiếu này. Xem trạng thái từng câu trong phiếu, rồi bấm nộp lại sau ít phút.';
   const CASES = [
-    ['422', withStatus(422, 'HTTP 422: Cannot complete: 2 responses not graded'), 'Chưa nộp được: còn câu chưa ghi âm hoặc chưa chấm xong. Kiểm tra phiếu rồi bấm nộp lại.'],
+    // The two real 422 bodies of PATCH /sessions/{id}/complete carry no code.
+    ['422 thiếu câu/chưa chấm', withStatus(422, 'Cannot complete session — no usable band scores found in responses. Ensure all responses have been graded before calling this endpoint.'), NEUTRAL_422],
+    ['422 không tính được band', withStatus(422, 'Cannot complete session — band computation failed.'), NEUTRAL_422],
+    ['409 lớp đã lưu trữ', Object.assign(withStatus(409, 'x'), { code: 'cohort_archived' }), 'Chưa nộp được: lớp đã lưu trữ nên không nhận bài nộp mới. Bài của bạn vẫn được giữ.'],
+    ['410', withStatus(410, 'x'), 'Chưa nộp được: phiên làm bài đã hết thời gian tiếp tục. Dữ liệu cũ vẫn được lưu; hãy bắt đầu một phiên mới.'],
     ['409', withStatus(409, 'Session already completed'), 'Chưa nộp được: bài làm vừa thay đổi ở nơi khác. Tải lại trang rồi nộp lại nhé.'],
     ['404', withStatus(404, 'Session not found'), 'Chưa nộp được: không tìm thấy bài làm này. Tải lại trang rồi thử lại nhé.'],
     ['401', withStatus(401, 'Unauthorized'), 'Chưa nộp được: phiên đăng nhập đã hết. Đăng nhập lại rồi bấm nộp lại.'],
@@ -639,6 +644,7 @@ describe('nộp phiếu Speaking lỗi thì báo bằng câu tiếng Việt theo
       for (const bad of ['Cannot', '[object Object]', 'HTTP ', 'Essay', 'Session', 'Internal']) {
         assert.ok(!note.textContent.includes(bad), `${name}: "${bad}" lọt ra màn hình`);
       }
+      if (error.status === 422) assert.doesNotMatch(note.textContent, /ghi âm|ghi lại|chưa chấm/);
       assert.equal(button.disabled, false);
     });
   }

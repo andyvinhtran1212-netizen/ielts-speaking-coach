@@ -6278,6 +6278,7 @@
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return;
       _sheetSubmitting = false;
+      console.warn('[practice] sheet submit failed:', err);
       var failureMessage = speakingSubmitFailureCopy(err);
       _roomExpired(err);
       if (_updateNativeView('sheet', {
@@ -6294,9 +6295,15 @@
 
   // Item 127 (ERR-VI-COPY-1-B2): one Vietnamese sentence per completion
   // failure, chosen by HTTP status; never the raw server text or "HTTP …".
+  // PATCH /complete answers 422 both for missing/ungraded responses and for a
+  // band computation failure, with no code to tell them apart, so the 422
+  // sentence stays neutral and never asks for a new recording.
   function speakingSubmitFailureCopy(err) {
     var status = err && typeof err === 'object' ? Number(err.status) || 0 : 0;
-    if (status === 422) return 'Chưa nộp được: còn câu chưa ghi âm hoặc chưa chấm xong. Kiểm tra phiếu rồi bấm nộp lại.';
+    if (status === 422) return 'Chưa nộp được: máy chủ chưa chốt được kết quả của phiếu này. Xem trạng thái từng câu trong phiếu, rồi bấm nộp lại sau ít phút.';
+    // Final refusals: reloading or retrying cannot help, so do not suggest it.
+    if (status === 409 && err.code === 'cohort_archived') return 'Chưa nộp được: lớp đã lưu trữ nên không nhận bài nộp mới. Bài của bạn vẫn được giữ.';
+    if (status === 410) return 'Chưa nộp được: phiên làm bài đã hết thời gian tiếp tục. Dữ liệu cũ vẫn được lưu; hãy bắt đầu một phiên mới.';
     if (status === 409) return 'Chưa nộp được: bài làm vừa thay đổi ở nơi khác. Tải lại trang rồi nộp lại nhé.';
     if (status === 404) return 'Chưa nộp được: không tìm thấy bài làm này. Tải lại trang rồi thử lại nhé.';
     if (status === 401) return 'Chưa nộp được: phiên đăng nhập đã hết. Đăng nhập lại rồi bấm nộp lại.';
