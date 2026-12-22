@@ -188,3 +188,15 @@ test('1280x720: Options opens above both columns with the passage scrolled down'
   expect(await atEnd(questions(page))).toBe(true);
   expect(await pageBox(page)).toEqual(HELD);
 });
+
+test('1280x720: with the keyboard on the current question number, a second ring shows it', async ({ page }) => {
+  await openRoom(page, { width: 1280, height: 720 });
+  const current = page.locator('button[aria-current="true"]').first();
+  const look = () => current.evaluate((el) => { const s = getComputedStyle(el); return `${s.outline} ${s.boxShadow}`; });
+  const resting = await look();
+  await page.keyboard.press('Tab');
+  await current.focus();
+  await expect(current).toBeFocused();
+  expect(await look()).not.toBe(resting);
+  expect(await current.evaluate((el) => getComputedStyle(el).boxShadow)).toContain('inset');
+});
