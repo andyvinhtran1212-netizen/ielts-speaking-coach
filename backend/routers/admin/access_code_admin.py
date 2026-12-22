@@ -13,7 +13,10 @@ from database import supabase_admin
 from services.class_membership_service import active_memberships_for_students, add_student
 from services.student_service import student_archived_error
 from services.access_code_gen import (
-    generate_access_code, insert_one_with_unique_code, insert_with_unique_codes,
+    generate_access_code,
+    insert_one_with_unique_code,
+    insert_with_unique_codes,
+    normalize_access_code,
 )
 from services import staff_guard, staff_security
 from services.access_code_permissions import (
@@ -309,7 +312,7 @@ async def revoke_used_access_code(
     row = code_res.data[0]
     code_value = str(row.get("code") or "")
 
-    if body.confirm_code.strip().upper() != code_value.strip().upper():
+    if normalize_access_code(body.confirm_code) != normalize_access_code(code_value):
         raise HTTPException(422, {
             "code": "confirm_code_mismatch",
             "message": "Mã gõ lại không khớp. Hãy gõ đúng mã cần thu hồi.",
