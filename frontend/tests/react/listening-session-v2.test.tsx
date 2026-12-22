@@ -31,7 +31,6 @@ vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 
 import DictationPage from '@/app/(authed-listening-dictation)/listening/dictation/session/page';
 import PracticeRunPage from '@/app/(authed-listening-practice-run)/listening/practice-run/page';
-import { DictationSessionV2 } from '@/components/learner/listening-session/dictation-session-v2';
 import { LEARNER_TREE_WAIT_MS } from '@/components/learner/latched-learner-tree';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 
@@ -469,13 +468,11 @@ it.each(['in_progress', 'lost'] as const)('practice run: a submit that fails whi
   expect(await screen.findByRole('heading', { name: 'Đúng 1 trên 2 câu ngay lần đầu' })).toBeTruthy();
 });
 
-// Drawn without the switch: a link with `session_id` still opens the old page
-// there (`wantsClassicView`), so this is the report the v2 page has ready.
 it('dictation: a saved session opened by its link has the report and can flag a sentence, not a new attempt', async () => {
   save({ client_request_id: 'r', sentences: [{ user_transcript: 'Good morning.' }, { user_transcript: 'Bad like tea.' }] });
-  window.history.replaceState(null, '', `/listening/dictation/session?session_id=${SESSION}`);
-  render(<DictationSessionV2 />);
+  const { container } = open('dictation', `/listening/dictation/session?session_id=${SESSION}`);
   await screen.findByText(/Đã lưu\. Mở lại/);
+  expect(container.querySelector('.dict-next-shell')).toBeNull();
   expect(screen.queryByRole('button', { name: /Luyện lại/ })).toBeNull();
   await press('Báo lỗi câu 2');
   const dialog = await screen.findByRole('dialog', { name: 'Báo lỗi câu 2' });
@@ -489,6 +486,9 @@ it('dictation: a saved session opened by its link has the report and can flag a 
     test_id: 'test-1', section_num: 1, sentence_idx: 1, category: 'transcript_wrong', note: null,
   });
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0);
+  cleanup();
+  const forced = open('dictation', `/listening/dictation/session?session_id=${SESSION}&view=all`);
+  await waitFor(() => expect(forced.container.querySelector('.dict-next-shell')).toBeTruthy());
 });
 
 it('dictation: an attempt of the removed page is said to be closed, with a way out', async () => {

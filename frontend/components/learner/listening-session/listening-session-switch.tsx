@@ -18,5 +18,7 @@ const PracticeRunView = dynamic(
 );
 
 export function ListeningSessionSwitch({ page, children }: { page: 'dictation' | 'practice-run'; children: ReactNode }) {
-  return <LatchedLearnerTree v2={page === 'dictation' ? <DictationView /> : <PracticeRunView />} classic={children} />;
+  if (page === 'practice-run') return <LatchedLearnerTree v2={<PracticeRunView />} classic={children} />;
+  // A saved session opens by `session_id`, and a finished one puts it in the address.
+  return <LatchedLearnerTree v2={<DictationView />} classic={children} handles={['session_id']} />;
 }
