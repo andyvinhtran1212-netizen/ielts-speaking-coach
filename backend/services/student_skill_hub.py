@@ -371,9 +371,9 @@ def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str
         # `done` stays null rather than counting essays as papers (FR-114).
         return [
             {"group": "task1", "label": "Task 1", "count": prompts(["task1_academic", "task1_general"]),
-             "href": WRITING_BANK, "keys": None, "no_done": True},
-            {"group": "task2", "label": "Task 2", "count": prompts(["task2"]), "href": WRITING_BANK,
-             "keys": None, "no_done": True},
+             "href": WRITING_BANK + "&task=task1", "keys": None, "no_done": True},
+            {"group": "task2", "label": "Task 2", "count": prompts(["task2"]),
+             "href": WRITING_BANK + "&task=task2", "keys": None, "no_done": True},
         ]
     groups = []
     cam_cohort_checked: Optional[bool] = None

@@ -204,6 +204,40 @@ export function wantsClassicView(search) {
   }
 }
 
+/** The screen a Speaking or Writing address asks for, whether or not its v2 is built. */
+function askedScreen(skill, params) {
+  const all = params.get('view') === 'all';
+  const tab = (params.get('tab') || '').trim().toLowerCase();
+  if (skill === 'writing') {
+    // The composer lives in the existing page: an assignment, a prompt to practise, a blank or sample sheet.
+    if (params.get('assignment_id') || params.get('self_practice_prompt_id') || params.get('compose') === '1') {
+      return 'classic';
+    }
+    if (tab === 'prompt-bank') return 'writing-bank';
+    if (tab === 'essays') return 'writing-essays';
+    // Outlines ("Xem dàn bài mẫu Task 2") have no other home yet.
+    if (tab === 'tips') return 'classic';
+    return all ? 'writing-essays' : 'hub';
+  }
+  if (tab === 'fulltest') return 'speaking-full-test';
+  if (tab === 'history') return 'speaking-history';
+  if (tab === 'partbpart' || tab === 'practice') return 'speaking-topics';
+  return all ? 'speaking-topics' : 'hub';
+}
+
+/**
+ * Which screen `/speaking`, `/writing/dashboard` or `/listening` shows while
+ * learner_v2 is on. One named piece of work (an assignment, a prompt to
+ * practise, a blank sheet) wins over `tab`, and `tab` wins over `view=all`. A
+ * screen missing from `built` falls back to the existing page. `essay_id` and
+ * `session_id` open the hub: nothing links here with them.
+ */
+export function skillScreen(skill, search, built = []) {
+  if (skill !== 'speaking' && skill !== 'writing') return wantsClassicView(search) ? 'classic' : 'hub';
+  const screen = askedScreen(skill, new URLSearchParams(textOf(search)));
+  return screen === 'hub' || built.includes(screen) ? screen : 'classic';
+}
+
 /**
  * `/reading` with the flag off: the Reading test library target, query kept. `hub=1`
  * only chose the hub and is not passed on.

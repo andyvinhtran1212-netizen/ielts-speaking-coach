@@ -352,7 +352,7 @@ export async function openSelfPracticeSession(
   }
 }
 
-async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks): Promise<DraftSaveStatus> {
+async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks, unloading = false): Promise<DraftSaveStatus> {
   const sp: SelfPracticeModalSession | null = ms.selfPractice;
   if (!sp || !ms.workspaceReady || ms.dead) return 'error';
   const { $, statusCode, hideDraftSaveError, showDraftSaveError } = hooks;
@@ -382,10 +382,10 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks):
     }
 
     try {
-      const reply: any = await api.patch(
-        `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/draft`,
-        payload,
-      );
+      const path = `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/draft`;
+      const reply: any = unloading
+        ? await api.patchWith(path, payload, undefined, { keepalive: true, noRedirect: true })
+        : await api.patch(path, payload);
       if (!reply || reply.session_id !== sessionId) {
         throw new Error('Máy chủ chưa xác nhận bản nháp.');
       }
@@ -404,7 +404,8 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks):
     }
   };
 
-  const run = prev ? prev.catch(() => 'error' as DraftSaveStatus).then(execSave) : execSave();
+  // A document that is going away cannot wait for the save before this one.
+  const run = prev && !unloading ? prev.catch(() => 'error' as DraftSaveStatus).then(execSave) : execSave();
   const tracked = run.finally(() => {
     if (_sessionSaveQueue.get(sessionId) === tracked) _sessionSaveQueue.delete(sessionId);
     if (_promptSaveQueue.get(promptId) === tracked) _promptSaveQueue.delete(promptId);
@@ -416,8 +417,8 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks):
   return await tracked;
 }
 
-export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks): Promise<boolean> {
-  return (await saveSelfPracticeDraftStatus(ms, hooks)) === 'saved';
+export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks, unloading = false): Promise<boolean> {
+  return (await saveSelfPracticeDraftStatus(ms, hooks, unloading)) === 'saved';
 }
 
 type ReconcileOutcome =
