@@ -593,6 +593,8 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     pasteEv.clipboardData = { getData: () => 'a'.repeat(50) };
     // Render full WritingBehavior so setupAntiPaste listener runs cleanly on real DOM textarea
     modal.remove();
+    // These stub hooks never stop the workspace clock; it would tick after jsdom is gone (item 455).
+    clearInterval(ms.elapsedInterval);
   });
 
   it('logs exact 50-char paste into self-practice paste_events payload matching backend threshold', async () => {
