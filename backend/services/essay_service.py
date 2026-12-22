@@ -3154,7 +3154,7 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     payload = {
         "essay_id":         essay_id,
         "feedback_version": run["version"],
-        "grading_model":    run.get("model_used") or "gemini-2.5-pro",
+        "grading_model":    run.get("model_used") or "unknown",
         "analysis_level":   essay.get("analysis_level"),
         "grading_tier":     essay.get("grading_tier"),
         "rating":           rating,

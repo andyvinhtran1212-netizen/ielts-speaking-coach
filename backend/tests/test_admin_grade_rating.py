@@ -141,6 +141,28 @@ def test_rate_grade_snapshots_actual_model_and_run_version():
         "essay_id,feedback_version"]
 
 
+@pytest.mark.parametrize("feedback_run", [
+    {"version": 2, "model_used": None},
+    {"version": 2, "model_used": ""},
+    {"version": 2},
+])
+def test_rate_grade_defaults_missing_model_used_to_unknown(feedback_run):
+    """Missing/empty run.model_used snapshots 'unknown' instead of guessing gemini-2.5-pro (#436 / D-490)."""
+    fake = _FakeSupa(
+        feedback_run=feedback_run,
+        essay_row={"analysis_level": 4, "grading_tier": "deep"},
+    )
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN)), \
+         patch("services.essay_service.supabase_admin", fake):
+        r = _client().post(
+            f"/admin/writing/essays/{_ESSAY_ID}/grade-rating",
+            json={"rating": 4},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert fake.captured["payload"]["grading_model"] == "unknown"
+
+
 def test_rate_grade_409_when_not_graded():
     """An essay with no current feedback run can't be quality-rated → 409."""
     fake = _FakeSupa(feedback_run=None, essay_row={"analysis_level": 3})
