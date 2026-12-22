@@ -1,6 +1,7 @@
 import { corePlayerUrl } from './core-player-affinity.mjs';
 import { coreInputDigest } from './core-operation-intent.mjs';
 import { isPureFiller } from './dictation-filler-policy.mjs';
+import { spellingVariantOf } from './dictation-variants.mjs';
 
 const SAFE_AUDIO_PROTOCOLS = new Set(['https:', 'http:']);
 const DICTATION_RENDERERS = new Set(['legacy', 'next']);
@@ -89,10 +90,19 @@ export function dictationDisplaySegments(grade, side) {
   const segments = grade[`${side}_segments`];
   const spanKey = side === 'reference' ? 'expected_span' : 'actual_span';
   const operations = new Map(grade.diff.filter((op) => op[spanKey]).map((op) => [op[spanKey].segment_index, op]));
-  return segments.map((segment, index) => ({ ...segment,
-    op: segment.kind === 'lexical' ? operations.get(index)?.op : null,
-    filler: operations.get(index)?.filler === true,
-  }));
+  return segments.map((segment, index) => {
+    const operation = operations.get(index);
+    const variant = segment.kind === 'lexical'
+      && operation?.op === 'wrong'
+      && Boolean(operation.expected_span && operation.actual_span)
+      && spellingVariantOf(operation.expected, operation.actual);
+    return {
+      ...segment,
+      op: segment.kind === 'lexical' ? operation?.op : null,
+      filler: operation?.filler === true,
+      variant,
+    };
+  });
 }
 
 function text(value) {

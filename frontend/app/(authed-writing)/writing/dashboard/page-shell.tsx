@@ -5,6 +5,7 @@
 // Ở đây còn một ràng buộc mạnh hơn: tầng hành vi (PR sau) với tay vào DOM theo **id**
 // và **class**, giống khuôn `home-behavior.tsx` + `speaking-behavior.tsx`. Trang này
 
+import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { OUTLINE_FIELD_MAX_CHARS } from '@/lib/writing-task2-outline.mjs';
 // có ~60+ id riêng biệt; đổi tên bất kỳ chỗ nào là hỏng cả hai bản.
 //
@@ -322,6 +323,9 @@ export function WritingShell() {
                   {/* W-UI follow-up — đề (prompt_text) ABOVE the Task-1 chart so the
                        question reads first, then the chart it refers to. */}
                   <p className="wd-modal-prompt__body whitespace-pre-line" id="modal-prompt-text">—</p>
+                  <div id="modal-task1-learn" className="wd-modal-prompt__meta hidden" hidden>
+                    <Task1LearnLinks />
+                  </div>
                   <img id="modal-prompt-image" className="wd-modal-prompt__image hidden"
                        alt="Biểu đồ hoặc hình minh họa của đề Writing Task 1" loading="lazy" />
                   <div id="modal-prompt-image-failed" className="wd-modal-prompt__image-failed hidden" role="alert">
