@@ -98,6 +98,43 @@ describe('EXAM-ROOM-SPLIT-SCROLL-1: one screen, each column scrolls on its own',
   });
 });
 
+describe('a pinned part above the body (Listening player)', () => {
+  const layout = { kind: 'single' as const, body: <input aria-label="answer" />, pinned: <button type="button">Play</button>, bodyKey: 1 };
+  const room = () => document.querySelector('[data-exam-room]') as HTMLElement;
+
+  it('stands outside the scroll area, holds the room to one screen and locks with the body', () => {
+    const { rerender } = render(<ExamRoomShell {...base({ layout })} />);
+    const play = screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement;
+    const scroller = screen.getByLabelText('answer').closest('[tabindex="0"]') as HTMLElement;
+    expect(scroller.contains(play)).toBe(false);
+    expect(room().hasAttribute('data-fit')).toBe(true);
+    expect(play.matches(':disabled')).toBe(false);
+    // Sent: both are locked, the player is the same element, and the room still holds the screen.
+    rerender(<ExamRoomShell {...base({ layout, submit: { label: 'Submit', onSubmit: vi.fn(), outcome: 'submitting' } })} />);
+    expect(screen.getByRole('button', { name: 'Play' })).toBe(play);
+    expect(play.matches(':disabled')).toBe(true);
+    expect(screen.getByLabelText('answer').matches(':disabled')).toBe(true);
+    expect(room().hasAttribute('data-fit')).toBe(true);
+  });
+
+  it('another text in the body starts at its top', () => {
+    const { rerender } = render(<ExamRoomShell {...base({ layout })} />);
+    const scroller = screen.getByLabelText('answer').closest('[tabindex="0"]') as HTMLElement;
+    scroller.scrollTop = 400;
+    rerender(<ExamRoomShell {...base({ layout, currentQ: 2 })} />);
+    expect(scroller.scrollTop).toBe(400);
+    rerender(<ExamRoomShell {...base({ layout: { ...layout, bodyKey: 2 } })} />);
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('embedded: the tools of the page stand at the start of the question strip', () => {
+    const { container } = render(<ExamRoomShell {...base({ layout, embedded: true, embeddedNavigator: true, toolbar: <button type="button">Options</button> })} />);
+    const strip = container.querySelector('[data-embedded-navigator]') as HTMLElement;
+    expect(within(strip).getAllByRole('button')[0].textContent).toBe('Options');
+    expect(room().contains(strip)).toBe(true);
+  });
+});
+
 describe('helpers', () => {
   it('formats the clock and never shows a negative time', () => {
     expect(formatClock(1200)).toBe('20:00');

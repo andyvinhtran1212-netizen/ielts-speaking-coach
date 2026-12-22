@@ -35,9 +35,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+// jsdom's window is 1024×768: the practice player there is the one with a single A–B button and a speed button.
+const SET_A = 'Loop: press to set A';
+const setB = () => screen.getByRole('button', { name: /^A set at .* Press to set B$/ });
+
 async function openRoom() {
   const view = render(<ListeningTestSession />);
-  await screen.findByRole('button', { name: 'Set A' });
+  await screen.findByRole('button', { name: SET_A });
   const audio = view.container.querySelector('audio') as HTMLAudioElement;
   const at = async (seconds: number) => {
     audio.currentTime = seconds;
@@ -48,9 +52,11 @@ async function openRoom() {
 
 it('a speed button changes how fast the recording plays, and a reloaded file keeps it', async () => {
   const { audio } = await openRoom();
-  fireEvent.click(screen.getByRole('button', { name: /0[.,]75/ }));
-  expect(audio.playbackRate).toBe(0.75);
-  expect(screen.getByRole('button', { name: /0[.,]75/ }).getAttribute('aria-pressed')).toBe('true');
+  for (const next of [1.25, 1.5, 0.75]) {
+    fireEvent.click(screen.getByRole('button', { name: /^Speed .* Press to change/ }));
+    expect(audio.playbackRate).toBe(next);
+  }
+  expect(screen.getByRole('button', { name: /^Speed 0[.,]75/ })).toBeTruthy();
   audio.playbackRate = 1; // what a browser does when the file loads again
   fireEvent.loadedMetadata(audio);
   expect(audio.playbackRate).toBe(0.75);
@@ -59,12 +65,12 @@ it('a speed button changes how fast the recording plays, and a reloaded file kee
 it('A then B repeats that stretch until the loop is cleared', async () => {
   const { audio, at } = await openRoom();
   await at(10);
-  fireEvent.click(screen.getByRole('button', { name: 'Set A' }));
+  fireEvent.click(screen.getByRole('button', { name: SET_A }));
   await at(20);
-  fireEvent.click(screen.getByRole('button', { name: 'Set B' }));
+  fireEvent.click(setB());
   await at(20.3);
   expect(audio.currentTime).toBe(10);
-  fireEvent.click(screen.getByRole('button', { name: 'Clear loop' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Looping .* Press to clear$/ }));
   await at(25);
   expect(audio.currentTime).toBe(25);
 });
@@ -72,10 +78,10 @@ it('A then B repeats that stretch until the loop is cleared', async () => {
 it('B at or before A is ignored, so the recording never sticks', async () => {
   const { audio, at } = await openRoom();
   await at(20);
-  fireEvent.click(screen.getByRole('button', { name: 'Set A' }));
+  fireEvent.click(screen.getByRole('button', { name: SET_A }));
   await at(12);
-  fireEvent.click(screen.getByRole('button', { name: 'Set B' }));
+  fireEvent.click(setB());
   await at(30);
   expect(audio.currentTime).toBe(30);
-  expect(screen.getByRole('button', { name: 'Set B' }).getAttribute('aria-pressed')).toBe('false');
+  expect(setB()).toBeTruthy();
 });
