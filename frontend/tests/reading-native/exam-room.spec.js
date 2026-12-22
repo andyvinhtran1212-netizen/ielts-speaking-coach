@@ -321,7 +321,7 @@ test.describe('connection, session, time and sealed', () => {
       inProgress: { attempt_id: ATTEMPT, started_at: started, time_limit_minutes: 60, answers: [{ q_num: 1, user_answer: 'late' }], submit_deadline_passed: false },
     });
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page.getByText(/We have not confirmed your submission yet/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-outcome]').getByText(/We have not confirmed your submission yet/)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('Your answers have been saved and submitted.')).toHaveCount(0);
     expect(state.submits.length).toBeGreaterThanOrEqual(1);
   });

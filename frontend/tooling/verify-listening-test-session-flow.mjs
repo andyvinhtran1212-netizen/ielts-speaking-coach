@@ -677,10 +677,10 @@ check('exam room: no "Check your headphones" modal; the player owns Play',
   await page.getByRole('dialog', { name: 'Check your headphones' }).count() === 0
     && await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().isVisible());
 await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().click();
-await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').waitFor();
+await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: 'Playing · cannot be paused' }).waitFor();
 check('exam room: Play enters active playback with zero audio error',
   await page.locator('.ft-audio-error').count() === 0
-    && await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').isVisible());
+    && await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: 'Playing · cannot be paused' }).isVisible());
 await page.getByLabel('Answer 1').fill('library');
 for (let t = 0; t < 60 && state.answers.get(1) !== 'library'; t += 1) await page.waitForTimeout(50);
 await page.getByText(/Saved at \d/).first().waitFor({ timeout: 5000 });
@@ -1155,17 +1155,18 @@ const mockSitting = () => ({ calls: [], flags: new Map(), current: {
 const paper = page.frameLocator('iframe');
 const wide = page.viewportSize();
 const inFrame = (read, arg) => page.frames().find((frame) => frame !== page.mainFrame() && frame.url().includes('mock_embed')).evaluate(read, arg);
-/** Scrolled to the end: nothing sideways, and the last answer box is above the question strip. */
+/** The paper scrolled to its end: nothing sideways, the page itself does not scroll, and the last answer box is above the question strip. */
 const layoutFits = async (width) => {
   await page.setViewportSize({ width, height: 844 });
   await page.waitForTimeout(250);
   return inFrame(async () => {
     const root = document.documentElement;
-    window.scrollTo(0, root.scrollHeight);
+    const paperScroll = document.querySelector('#listening-paper').closest('[tabindex="0"]');
+    paperScroll.scrollTop = paperScroll.scrollHeight;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const last = [...document.querySelectorAll('#listening-paper input')].at(-1).getBoundingClientRect();
     const strip = document.querySelector('[data-embedded-navigator]').getBoundingClientRect();
-    return root.scrollWidth <= root.clientWidth && last.bottom <= strip.top && strip.bottom <= window.innerHeight + 1;
+    return root.scrollWidth <= root.clientWidth && root.scrollHeight <= window.innerHeight && last.bottom <= strip.top && strip.bottom <= window.innerHeight + 1;
   });
 };
 const audioAt = () => inFrame(() => { const audio = document.querySelector('audio'); return `${audio.currentTime}|${audio.paused}|${audio.src}`; });
