@@ -23,19 +23,22 @@ import styles from './practice-list.module.css';
 import type { ListQuery } from './use-list-query';
 
 const PRACTICE_HREF = liveHref({ href: '/practice', today: null });
+const PRACTICE = PRACTICE_HREF ? { label: 'Luyện tập', href: PRACTICE_HREF } : undefined;
 
 export interface PracticeListFrameProps {
   title: string;
   lede: string;
-  /** Between "Luyện tập" and this page. */
+  /** First crumb; "Luyện tập" unless the page lives in another section. */
+  section?: BreadcrumbItem;
+  /** Between the section and this page. */
   parents: readonly BreadcrumbItem[];
-  /** This route, for "Giao diện cũ". */
+  /** This route, for "Giao diện cũ"; include the query when the page needs it. */
   path: string;
   links?: ReadonlyArray<{ label: string; href: string }>;
   children: ReactNode;
 }
 
-export function PracticeListFrame({ title, lede, parents, path, links = [], children }: PracticeListFrameProps) {
+export function PracticeListFrame({ title, lede, section = PRACTICE, parents, path, links = [], children }: PracticeListFrameProps) {
   return (
     <div className={`av2-root ${av2FontClass}`}>
       <LearnerFrame>
@@ -44,12 +47,12 @@ export function PracticeListFrame({ title, lede, parents, path, links = [], chil
             <div className={styles.topBar}>
               <Breadcrumb
                 items={[
-                  ...(PRACTICE_HREF ? [{ label: 'Luyện tập', href: PRACTICE_HREF }] : []),
+                  ...(section ? [section] : []),
                   ...parents,
                   { label: title },
                 ]}
               />
-              <a className={styles.quietLink} href={`${path}?view=all`}>Giao diện cũ</a>
+              <a className={styles.quietLink} href={`${path}${path.includes('?') ? '&' : '?'}view=all`}>Giao diện cũ</a>
             </div>
             <header className={styles.header}>
               <div className={styles.headerText}>
