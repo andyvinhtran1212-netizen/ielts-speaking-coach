@@ -13,6 +13,7 @@ import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 import { ListeningTestsShell } from './page-shell';
 
 const PAGE_LIMIT = 100;
@@ -55,7 +56,7 @@ interface ListeningTest {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; tests: ListeningTest[] }
+  | { status: 'ready'; tests: ListeningTest[]; historyUnavailable: boolean }
   | { status: 'error' };
 
 function textValue(value: unknown): string {
@@ -121,6 +122,8 @@ async function fetchAllTests(signal: AbortSignal): Promise<unknown[]> {
       : null;
     const pageItems = Array.isArray(items) ? items : [];
     all.push(...pageItems);
+    // One page without history makes the whole list unknown until the page is reloaded.
+    noteAttemptsLookup(signal, payload);
     if (pageItems.length < PAGE_LIMIT) return all;
     offset += PAGE_LIMIT;
   }
@@ -171,8 +174,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
 
       try {
         const items = await fetchAllTests(controller.signal);
+        const historyUnavailable = attemptsLookupFailedFor(controller.signal);
         if (disposed) return;
-        setState({ status: 'ready', tests: normalizeTests(items) });
+        setState({ status: 'ready', tests: normalizeTests(withoutAttemptHistory(items, historyUnavailable)), historyUnavailable });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         // The learner sees one fixed sentence; technical detail stays in the console.
@@ -188,7 +192,8 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
-  const filteredTests = tests.filter((test) => {
+  const historyUnavailable = state.status === 'ready' && state.historyUnavailable;
+  const filteredTests = historyUnavailable ? tests : tests.filter((test) => {
     const submitted = test.submittedAttemptCount > 0;
     if (filter === 'done') return submitted;
     if (filter === 'new') return !submitted;
@@ -220,7 +225,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
               <p className="eyebrow">THƯ VIỆN FULL TEST</p>
               <h2 id="lt-library-title">Chọn đề thi</h2>
             </div>
-            <div className="lt-filter" role="group" aria-label="Lọc full test">
+            {historyUnavailable ? null : <div className="lt-filter" role="group" aria-label="Lọc full test">
               {([
                 ['all', 'Tất cả'],
                 ['new', 'Chưa làm'],
@@ -237,8 +242,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                   {label}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
+          {historyUnavailable ? <AttemptsHistoryNotice /> : null}
           <p className="lt-visible-count" id="lt-visible-count" aria-live="polite">
             {filteredTests.length} đề thi
           </p>
@@ -266,9 +272,11 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                 >
                   <div className="lt-card__head">
                     <div className="lt-card-code">FULL TEST</div>
-                    <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
-                      {cardCopy.statusLabel}
-                    </span>
+                    {historyUnavailable ? null : (
+                      <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
+                        {cardCopy.statusLabel}
+                      </span>
+                    )}
                   </div>
                   <h3 className="lt-card-title">{test.title}</h3>
                   <div className="lt-card-facts" aria-label="Cấu trúc đề thi">
@@ -292,7 +300,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                     ) : null}
                     {test.submittedAttemptCount > 0 ? (
                       <span><strong>{test.submittedAttemptCount}</strong> lượt làm</span>
-                    ) : !cardCopy.resumeHint ? (
+                    ) : !cardCopy.resumeHint && !historyUnavailable ? (
                       <span>Chưa làm</span>
                     ) : null}
                   </div>
@@ -301,7 +309,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                       className="lt-card-cta"
                       href={admitCorePlayer('listening_test', { id: test.id, from: 'full' })}
                     >
-                      {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu test'}</>} <span aria-hidden="true">→</span>
+                      {historyUnavailable ? LISTENING_HISTORY_UNAVAILABLE_CTA : resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu test'}</>} <span aria-hidden="true">→</span>
                     </a>
                     <a
                       className="lt-card-cta secondary"
@@ -309,7 +317,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                     >
                       Chép chính tả
                     </a>
-                    {attempted && test.latestAttemptId ? (
+                    {!historyUnavailable && attempted && test.latestAttemptId ? (
                       <a
                         className="lt-card-cta secondary lt-card-cta--review"
                         href={`/listening/review?attempt_id=${encodeURIComponent(test.latestAttemptId)}`}

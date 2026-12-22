@@ -29,6 +29,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { WritingTopFixes } from './writing-top-fixes';
 import { useClassReviewNextStep } from '@/lib/class-review-next';
+import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { createWritingAdmissionController, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 
@@ -365,9 +366,8 @@ function WritingResultReady({
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (!response.ok) {
-        let detail = '';
-        try { detail = (await response.json()).detail || ''; } catch {}
-        throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+        setDownloadError(essayDocxErrorCopy(response.status, await essayDocxErrorDetail(response)));
+        return;
       }
       const match = (response.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
       const filename = match?.[1] || `essay_${essayId}.docx`;
@@ -381,7 +381,7 @@ function WritingResultReady({
       URL.revokeObjectURL(objectUrl);
     } catch (caught) {
       console.error('[writing-result] download failed', caught);
-      setDownloadError(`Lỗi tải file: ${messageOf(caught)}`);
+      setDownloadError(essayDocxErrorCopy(null));
     } finally {
       setDownloading(false);
     }

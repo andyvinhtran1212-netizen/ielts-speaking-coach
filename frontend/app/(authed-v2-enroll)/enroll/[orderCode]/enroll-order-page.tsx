@@ -656,7 +656,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <div>
             <dt>Lượt chấm AI</dt>
             <dd>
-              {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; Writing và Speaking dùng chung
+              {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này
               {order.creditValidDays ? `, dùng trong ${order.creditValidDays} ngày` : ''}
               {carried ? <span className={styles.carry}>{carried}</span> : null}
             </dd>
