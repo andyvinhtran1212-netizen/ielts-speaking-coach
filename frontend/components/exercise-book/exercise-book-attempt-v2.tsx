@@ -72,6 +72,12 @@ function AnswerRow({ item, value, disabled, onChange }: { item: PublicItem; valu
   );
 }
 
+/** The browser leaves a field alone once part of it shows, even with its edge under a bar: move it clear. */
+function showWholeField(event: { target: EventTarget }) {
+  const field = event.target as HTMLElement;
+  if (field.tagName === 'TEXTAREA') field.scrollIntoView?.({ block: 'nearest' });
+}
+
 export function AttemptV2({
   title, items, answers, audio, audioVersion, audioFailed, audioNote, saveState, saveError, savedAt, unsavedItems,
   frozen, submitting, submitError, confirming, onAudioError, onPlay, onReloadAudio, onChange, onRetrySave, onSubmit, onConfirm, onCancelConfirm,
@@ -129,7 +135,7 @@ export function AttemptV2({
       {frozen ? <Notice kind="error" title="Bài này không sửa hay nộp được nữa.">{frozen}</Notice> : null}
 
       <div className={styles.columns}>
-        <div className={styles.stack}>
+        <div className={styles.stack} onFocus={showWholeField}>
           {itemSections(items).map((section) => (
             <section key={section[0].source_item_id} aria-labelledby={`${fieldId(section[0])}-head`}>
               <h2 className={styles.sectionTitle} id={`${fieldId(section[0])}-head`}>{sectionTitle(section)}</h2>

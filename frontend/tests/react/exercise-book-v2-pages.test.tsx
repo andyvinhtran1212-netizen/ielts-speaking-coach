@@ -147,6 +147,24 @@ describe('runner', () => {
     expect((screen.getByRole('textbox', { name: /Từ đúng/ }) as HTMLTextAreaElement).value).toBe('library');
   });
 
+  it('moves an answer box clear of the bars when it is reached, and leaves other controls alone', async () => {
+    await open(mockApi());
+    const moved: [string, unknown][] = [];
+    const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value(this: Element, options: unknown) { moved.push([this.tagName, options]); } });
+    try {
+      const choice = screen.getAllByRole('combobox', { name: /Giữ hay sửa/ })[0];
+      fireEvent.focus(choice);
+      expect(moved).toEqual([]);
+      fireEvent.change(choice, { target: { value: 'CHANGE' } });
+      fireEvent.focus(await screen.findByRole('textbox', { name: /Từ đúng/ }));
+      expect(moved).toEqual([['TEXTAREA', { block: 'nearest' }]]);
+    } finally {
+      if (before) Object.defineProperty(Element.prototype, 'scrollIntoView', before);
+      else delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
   it('jumps from the answer map to the field and marks it answered', async () => {
     await open(mockApi(), TEXT_TEST);
     const [, second] = within(screen.getByRole('complementary', { name: 'Câu đã trả lời' })).getAllByRole('button');
