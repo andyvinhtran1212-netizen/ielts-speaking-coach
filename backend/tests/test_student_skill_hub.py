@@ -507,6 +507,21 @@ def test_no_source_means_no_suggestions(wire):
     assert _run(_DB(t), "listening")["suggestions"] == []
 
 
+@pytest.mark.parametrize("written, title, href", [
+    ("task2", "Task 1", "/writing/dashboard?view=all&tab=prompt-bank&task=task1"),
+    ("task1_academic", "Task 2", "/writing/dashboard?view=all&tab=prompt-bank&task=task2"),
+])
+def test_writing_least_practised_opens_the_bank_on_that_task(wire, written, title, href):
+    t = _base_tables()
+    t["writing_essays"] = [
+        {"id": f"e{i}", "student_id": "s1", "task_type": written, "status": "delivered", "created_at": _ts(days=i)}
+        for i in range(1, 4)
+    ]
+    out = _run(_DB(t), "writing")
+    least = [s for s in out["suggestions"] if s["kind"] == "least_practised"]
+    assert [(s["title"], s["href"]) for s in least] == [(title, href)]
+
+
 # ── catalog (FR-114) ──────────────────────────────────────────────────────────
 
 
@@ -514,9 +529,9 @@ def test_catalog_done_is_null_before_any_attempt(wire):
     out = _run(_DB(_base_tables()), "writing")
     assert out["catalog"] == [
         {"group": "task1", "label": "Task 1", "count": 1, "done": None,
-         "href": "/writing/dashboard?view=all&tab=prompt-bank"},
+         "href": "/writing/dashboard?view=all&tab=prompt-bank&task=task1"},
         {"group": "task2", "label": "Task 2", "count": 1, "done": None,
-         "href": "/writing/dashboard?view=all&tab=prompt-bank"},
+         "href": "/writing/dashboard?view=all&tab=prompt-bank&task=task2"},
     ]
     assert out["catalog_href"] == "/writing/dashboard?view=all&tab=prompt-bank"
 

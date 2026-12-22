@@ -38,6 +38,8 @@
 .hint { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
 .notice { margin-bottom: var(--av2-space-7); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-6); margin-top: var(--av2-space-9); }
+/* Apart from the buttons above it; a long email breaks instead of widening the page. */
+.account { margin: var(--av2-space-9) 0 0; font-size: var(--av2-fs-15); color: var(--av2-muted); overflow-wrap: anywhere; }
 
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-9) var(--av2-space-7) var(--av2-space-11); }

@@ -14,6 +14,10 @@
 //   A failed `/api/class/me` is NOT "no class": it shows the error with "Thử lại".
 // - Signed out → /login, like the other learner pages; an account change
 //   drops the steps drawn for the previous one.
+// - Step 1 and the error name the account and offer "Đăng xuất" (wrong Google
+//   account): nothing is written, so that account still gets this page later.
+//   It is the shell's sign-out, not `useAuth().signOut`: that one drops the
+//   account first, and this page would leave for /login before the server is told.
 // - Every way out ("Bỏ qua", "Để sau", the step-3 links) first writes
 //   `onboarding_completed=true`, then leaves; a failed write keeps the learner
 //   here with an error and a retry, never a silent loop.
@@ -29,6 +33,7 @@ import { Select } from '@/components/ui/select';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getCurrentUser, type AuthMeWire } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { signOutFromShell } from '@/lib/auth/shell-sign-out';
 import { patchBrowserJsonAt } from '@/lib/browser-api';
 import {
   START_BANDS,
@@ -88,6 +93,7 @@ export function StartFlow() {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [goalError, setGoalError] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const dateId = useId();
   const firstStep = useRef(true);
@@ -99,6 +105,8 @@ export function StartFlow() {
     setStep(1);
     if (status === 'signed-out') { window.location.replace('/login'); return undefined; }
     if (!accountId) return undefined;
+    // A signed-in account means no sign-out is under way (Back can restore this page as it was left).
+    setSigningOut(false);
     const abort = new AbortController();
     (async () => {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (start)');
@@ -162,10 +170,26 @@ export function StartFlow() {
     else setStep(3);
   }, [band, examDate, finish]);
 
+  const account = (
+    <p className={styles.account}>
+      {user?.email ? <>Bạn đang dùng tài khoản {user.email}.{' '}</> : null}
+      <Button
+        variant="text"
+        size="sm"
+        disabled={busy || signingOut}
+        onClick={() => { setSigningOut(true); void signOutFromShell(); }}
+      >
+        {signingOut ? 'Đang đăng xuất…' : 'Đăng xuất'}
+      </Button>
+    </p>
+  );
+
   if (phase.kind === 'loading') {
     return (
       <main id="main-content" className={styles.page}>
-        <PageState kind="loading" title="Đang mở trang bắt đầu…" />
+        {signingOut
+          ? <PageState kind="loading" label="Đang đăng xuất…" />
+          : <PageState kind="loading" title="Đang mở trang bắt đầu…" />}
       </main>
     );
   }
@@ -174,12 +198,14 @@ export function StartFlow() {
       <main id="main-content" className={styles.page}>
         <PageState
           kind="error"
+          headingLevel={1}
           title="Chưa mở được trang bắt đầu."
           body="Bạn vẫn vào trang chính được; trang này sẽ hiện lại lần sau."
           action={(
             <>
-              <Button variant="primary" onClick={() => setRetry((n) => n + 1)}>Thử lại</Button>
-              <Button href={HOME} variant="secondary">Vào trang chính</Button>
+              <Button variant="primary" onClick={() => setRetry((n) => n + 1)} disabled={signingOut}>Thử lại</Button>
+              <Button href={HOME} variant="secondary" disabled={signingOut}>Vào trang chính</Button>
+              {account}
             </>
           )}
         />
@@ -200,7 +226,7 @@ export function StartFlow() {
     <div className={styles.frame}>
       <header className={styles.top}>
         <span className={styles.brand}>Aver Learning</span>
-        <Button variant="text" onClick={() => void finish(HOME)} disabled={busy}>Bỏ qua, vào trang chính</Button>
+        <Button variant="text" onClick={() => void finish(HOME)} disabled={busy || signingOut}>Bỏ qua, vào trang chính</Button>
       </header>
       <main id="main-content" className={styles.page}>
         <p className={styles.count}>Bước {step} trên {total}</p>
@@ -220,8 +246,9 @@ export function StartFlow() {
               <div><dt>Thư viện</dt><dd>Mở cho mọi người: bài mẫu Writing, đề Speaking, ngữ pháp, từ vựng.</dd></div>
             </dl>
             <div className={styles.actions}>
-              <Button variant="primary" onClick={() => setStep(2)}>Bắt đầu</Button>
+              <Button variant="primary" onClick={() => setStep(2)} disabled={signingOut}>Bắt đầu</Button>
             </div>
+            {account}
           </section>
         ) : null}
 

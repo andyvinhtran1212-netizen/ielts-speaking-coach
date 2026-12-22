@@ -157,6 +157,7 @@ describe('/start', () => {
     await mount();
     expect(await screen.findByText('Chưa mở được trang bắt đầu.')).toBeTruthy();
     expect(screen.queryByText('Bước 1 trên 3')).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Chưa mở được trang bắt đầu.']);
     expect(patches).toEqual([]);
     state.clsFails = false;
     state.cls = { has_class: true, classes: [{ id: 'k1', name: 'Lớp tối' }] };

@@ -858,7 +858,179 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
 
 # "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
 # so an empty day is never claimed while the course outline is unknown.
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state")
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state", "returning")
+
+# TODAY-RETURNING-1 (D-235): read the most frequent study-day sources first so
+# regular learners short-circuit in <= 3 queries.
+_RETURNING_PRIORITY_ORDER: Tuple[str, ...] = (
+    "sessions",
+    "listening_test_attempts",
+    "reading_test_attempts",
+    "course_lesson_progress",
+    "quiz_sessions",
+    "flashcard_review_log",
+    "user_vocabulary",
+    "vocabulary_exercise_attempts",
+    "article_views",
+    "listening_attempts",
+    "dictation_sessions",
+    "vocab_unit_attempts",
+    "writing_self_practice_sessions",
+    "mock_exam_sittings",
+)
+_RETURNING_LOOKBACK_DAYS = 180
+_RETURNING_MIN_DAYS_AWAY = 7
+
+
+def _returning_sources() -> List[Tuple[str, str]]:
+    from services import study_day
+
+    by_table = {table: ts_col for table, ts_col in study_day.STUDY_USER_SOURCES}
+    ordered: List[Tuple[str, str]] = []
+    seen: set[str] = set()
+    for table in _RETURNING_PRIORITY_ORDER:
+        if table in by_table and table not in seen:
+            ordered.append((table, by_table[table]))
+            seen.add(table)
+    for table, ts_col in study_day.STUDY_USER_SOURCES:
+        if table not in seen:
+            ordered.append((table, ts_col))
+            seen.add(table)
+    return ordered
+
+
+def _returning_select_cols(table: str, ts_col: str) -> str:
+    if table == "sessions":
+        return f"id, {ts_col}, sitting_id, part, status"
+    if table in ("reading_test_attempts", "listening_test_attempts"):
+        return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
+    if table == "writing_self_practice_sessions":
+        return f"id, {ts_col}, essay_id"
+    return ts_col
+
+
+def _capture_pending(skill: str, row: Dict[str, Any]) -> bool:
+    """True when viewing review would return 409 waiting for confidence capture.
+
+    Only called once after confirming the learner is returning (7..180d away),
+    so regular learners never run this check. Fails closed (omits link) on error.
+    """
+    from services import mock_correction_service
+
+    try:
+        return bool(mock_correction_service.capture_required_envelope(skill, row, []))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] returning %s capture check failed: %s", skill, exc.__class__.__name__)
+        return True
+
+
+def _returning_last(table: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if table == "sessions":
+        if row.get("sitting_id") is not None or not row.get("id"):
+            return None
+        part = row.get("part")
+        link = (
+            f"/result?{urlencode({'id': str(row['id'])})}"
+            if row.get("status") == "completed"
+            else None
+        )
+        return {
+            "skill": "speaking",
+            "title": f"Speaking Part {part}" if part else "Speaking",
+            "review_href": link,
+        }
+    if table == "reading_test_attempts":
+        if row.get("sitting_id") is not None or not row.get("id"):
+            return None
+        link = (
+            review_href("reading", row["id"], None)
+            if row.get("status") == "submitted" and not _capture_pending("reading", row)
+            else None
+        )
+        return {
+            "skill": "reading",
+            "title": "Bài Reading",
+            "review_href": link,
+        }
+    if table == "listening_test_attempts":
+        if row.get("sitting_id") is not None or not row.get("id"):
+            return None
+        link = (
+            review_href("listening", row["id"], None)
+            if row.get("status") == "submitted" and not _capture_pending("listening", row)
+            else None
+        )
+        return {
+            "skill": "listening",
+            "title": "Bài Listening",
+            "review_href": link,
+        }
+    if table == "writing_self_practice_sessions":
+        essay_id = row.get("essay_id")
+        if not essay_id:
+            return None
+        return {
+            "skill": "writing",
+            "title": "Bài viết tự luyện",
+            "review_href": f"/writing/result?{urlencode({'essay_id': str(essay_id)})}",
+        }
+    return None
+
+
+def build_returning(sb: Any, user_id: str, now: datetime) -> Optional[Dict[str, Any]]:
+    """TODAY-RETURNING-1 (D-235): return ``{days_away, last_day, last}`` when
+    the caller's latest activity across ``study_day.STUDY_USER_SOURCES`` is
+    7..180 VN days ago; ``None`` for recent or inactive-180d learners."""
+    from services import study_day
+
+    today_vn = study_day.vn_today(now)
+    recent_cutoff = study_day.vn_day_start_utc(now - timedelta(days=_RETURNING_MIN_DAYS_AWAY - 1))
+    window_cutoff = study_day.vn_day_start_utc(now - timedelta(days=_RETURNING_LOOKBACK_DAYS))
+    cutoff_iso = _iso(window_cutoff)
+
+    best: Optional[Tuple[datetime, date, str, Dict[str, Any]]] = None
+    for table, ts_col in _returning_sources():
+        try:
+            rows = (
+                sb.table(table)
+                .select(_returning_select_cols(table, ts_col))
+                .eq("user_id", user_id)
+                .gte(ts_col, cutoff_iso)
+                .order(ts_col, desc=True)
+                .limit(1)
+                .execute()
+            ).data or []
+        except Exception as exc:
+            if study_day.is_missing_relation_error(exc):
+                continue
+            raise
+        if not rows:
+            continue
+        row = rows[0]
+        ts = study_day.parse_utc(row.get(ts_col))
+        if ts is None:
+            continue
+        if ts >= recent_cutoff:
+            return None
+        row_day = study_day.vn_day(ts)
+        if row_day is None:
+            continue
+        if (today_vn - row_day).days < _RETURNING_MIN_DAYS_AWAY:
+            return None
+        if best is None or ts > best[0]:
+            best = (ts, row_day, table, row)
+
+    if best is None:
+        return None
+    _, best_day, best_table, best_row = best
+    days_away = (today_vn - best_day).days
+    if days_away < _RETURNING_MIN_DAYS_AWAY:
+        return None
+    return {
+        "days_away": days_away,
+        "last_day": best_day.isoformat(),
+        "last": _returning_last(best_table, best_row),
+    }
 
 
 async def get_resume_view(make_sb: Callable[[], Any], user_id: str, *, active: bool) -> Dict[str, Any]:
@@ -894,6 +1066,7 @@ async def get_today_concurrent(
             "repeat_error": lambda: _run_with_today_context(
                 make_sb(), now, lambda: _safe_repeat_error(user_id),
             ),
+            "returning": lambda: build_returning(make_sb(), user_id, now),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -958,6 +1131,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
             "new_results": [],
             "new_results_cursor": None,
             "repeat_error": None,
+            "returning": None,
             "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
             "open_surveys": [],
             "mock_exams": [],
@@ -990,6 +1164,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         "new_results": new["new_results"],
         "new_results_cursor": new["new_results_cursor"],
         "repeat_error": results.get("repeat_error") if isinstance(results.get("repeat_error"), dict) else None,
+        "returning": take("returning", None),
         "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
         "open_surveys": _open_surveys_for(user_id),
         "mock_exams": _mock_exams_for(user_id),
