@@ -275,7 +275,8 @@ function WritingResultReady({
     return dataKey ? fj[dataKey] : undefined;
   };
   const shouldHide = (sectionKey: string, value: unknown) => (
-    (sectionKey === 'criteria' && hideScores)
+    // Both sections are made of bands, so both go when the teacher hides the scores.
+    ((sectionKey === 'criteria' || sectionKey === 'trajectory') && hideScores)
     || (sectionKey === 'counterargument' && isEmpty(value))
     || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
     || (sectionKey === 'key-takeaways' && takeawaysEmpty(value))
