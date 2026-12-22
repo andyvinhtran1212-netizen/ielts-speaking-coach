@@ -106,7 +106,8 @@ it('Reading: locating the answer opens the passage column, picking a question go
 });
 
 it('beside the questions only the source column scrolls, never the page', async () => {
-  Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
+  // jsdom applies no stylesheet; review-v2.css makes the column sticky in the two-column layout.
+  const sheet = document.head.appendChild(document.createElement('style')); sheet.textContent = '.exam-passage { position: sticky; }';
   const scrollTo = vi.fn(); const before = Element.prototype.scrollTo; Element.prototype.scrollTo = scrollTo as any;
   try {
     window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
@@ -122,7 +123,7 @@ it('beside the questions only the source column scrolls, never the page', async 
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   } finally {
     Element.prototype.scrollTo = before;
-    Reflect.deleteProperty(window, 'matchMedia');
+    sheet.remove();
   }
 });
 

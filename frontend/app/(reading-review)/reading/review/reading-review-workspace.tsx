@@ -48,7 +48,8 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
 import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
-import { scrollToSource } from '@/components/review-v2/scroll-to-source';
+import { measureStrip } from '@/components/review-v2/measure-strip';
+import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
 import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
 import {
   ReviewAnswerChoiceText,
@@ -495,6 +496,9 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [exactLocated, setExactLocated] = useState(false);
   const html = useMarkdown(passage?.body_markdown || '');
+
+  // Before the highlight effect: a located quote then scrolls from the top.
+  useEffect(() => { if (v2) sourceToTop(bodyRef.current); }, [passage?.passage_order, v2]);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -1141,7 +1145,7 @@ export function ReadingReviewWorkspace() {
           ) : null}
         </section>
       </MainTag>
-      <footer className="exam-palette" role="navigation" aria-label="Chọn câu để chữa">
+      <footer className="exam-palette" ref={v2 ? measureStrip : undefined} role="navigation" aria-label="Chọn câu để chữa">
         <div className="exam-palette__grid" role="group" aria-label={`${data.review.length} câu`}>{data.passages.map((part: any) => <div className="exam-palette__group" key={part.passage_order}>
           <span className="exam-palette__group-label">Passage {part.passage_order}</span>
           <div className="exam-palette__group-btns">{data.review.filter((item: any) => item.passage_order === part.passage_order).map((item: any) => <button

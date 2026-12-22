@@ -60,7 +60,8 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
 import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
-import { scrollToSource } from '@/components/review-v2/scroll-to-source';
+import { measureStrip } from '@/components/review-v2/measure-strip';
+import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
 import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
 import {
   extractReviewContextSentence,
@@ -425,6 +426,8 @@ function TranscriptPane({ sections, activeSection, activeAnchor, onSection, pane
   ), [retrying, section?.transcript]);
   const folded = retrying && !unfolded;
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  // Before the anchor effect: a located line then scrolls from the top.
+  useEffect(() => { if (v2) sourceToTop(bodyRef.current); }, [activeSection, v2]);
   useEffect(() => {
     if (activeAnchor === null) return;
     scrollToSource(bodyRef.current?.querySelector<HTMLElement>(`[data-para="${activeAnchor}"]`) ?? null,
@@ -911,7 +914,7 @@ export function ListeningReviewWorkspace() {
           </div>
         </section>
       </MainTag>
-      <footer className="lr-bottombar" role="navigation" aria-label="Phát lại + chọn câu">
+      <footer className="lr-bottombar" ref={v2 ? measureStrip : undefined} role="navigation" aria-label="Phát lại + chọn câu">
         <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} media-title={data.title || undefined} /></div>
         <span className="lr-player-label">Bấm mốc thời gian ở mỗi câu để nghe lại đúng đoạn đáp án</span>
         <div className="lr-palette-strip" role="group" aria-label={`${data.review.length} câu — chọn để chữa`}>{data.review.map((item: any, index: number) => {
