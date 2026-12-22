@@ -279,7 +279,11 @@ def test_the_save_verb_passes_the_cors_preflight():
 
 def test_note_bodies_are_never_logged():
     src = inspect.getsource(RN)
-    assert "logger" not in src and "logging" not in src and "print(" not in src
+    # Only the single once-per-process missing-table warning is allowed (REVIEW-NOTES-UNAVAILABLE-1 / #106);
+    # note bodies and exceptions are never logged.
+    rn_calls = [line.strip() for line in src.splitlines() if "logger." in line]
+    assert rn_calls == ['logger.warning("[review-notes] table missing (mig 421 not applied?)")']
+    assert "print(" not in src
     # The service logs only the exception type of a failed flag read.
     calls = [line.strip() for line in inspect.getsource(svc).splitlines() if "logger." in line]
     assert calls == ['logger.warning("[review_notes] my_flagged_q_nums read failed: %s", type(exc).__name__)']
@@ -410,3 +414,71 @@ def test_both_review_routes_return_my_flagged_q_nums():
         assert 'review["my_flagged_q_nums"] = await asyncio.to_thread(' in src, fn.__name__
         assert "my_flagged_q_nums, supabase_admin, attempt_id=attempt_id" in src, fn.__name__
     assert ListeningAttemptReviewResponse().my_flagged_q_nums == []
+
+
+# ── REVIEW-NOTES-UNAVAILABLE-1 (#106 / D-464) ─────────────────────────────
+
+
+def _missing_table_error():
+    return RuntimeError("Could not find the table 'public.review_notes' in the schema cache (PGRST205)")
+
+
+def test_missing_review_notes_table_returns_unavailable_warns_once_and_skips_error_logs(db, monkeypatch):
+    from unittest.mock import MagicMock
+    import main as app_main
+
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+    warn_spy = MagicMock()
+    err_log_spy = MagicMock()
+    monkeypatch.setattr(RN.logger, "warning", warn_spy)
+    monkeypatch.setattr(app_main, "_insert_error_log_safely", err_log_spy)
+
+    orig_table = db.table
+
+    def failing_table(name):
+        if name == "review_notes":
+            raise _missing_table_error()
+        return orig_table(name)
+
+    db.table = failing_table
+
+    assert _get() == {"notes": [], "available": False}
+    with pytest.raises(HTTPException) as exc:
+        _put(q_num=3, body="note")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {"error": "review_notes_unavailable"}
+    assert exc.value.headers == {"Cache-Control": "private, no-store"}
+
+    # Warned strictly once across both GET and PATCH requests; error_logs untouched.
+    assert warn_spy.call_count == 1
+    assert warn_spy.call_args[0] == ("[review-notes] table missing (mig 421 not applied?)",)
+    assert err_log_spy.call_count == 0
+
+    # Ownership check still runs BEFORE hitting review_notes when table is missing.
+    with pytest.raises(HTTPException) as exc_other:
+        _get(attempt_id=A_OTHER)
+    assert exc_other.value.status_code == 403
+    with pytest.raises(HTTPException) as exc_unknown:
+        _get(attempt_id=str(uuid.uuid4()))
+    assert exc_unknown.value.status_code == 404
+
+
+def test_non_missing_table_error_still_raises_500(db, monkeypatch):
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+    orig_table = db.table
+
+    def boom_table(name):
+        if name == "review_notes":
+            raise RuntimeError("connection reset")
+        return orig_table(name)
+
+    db.table = boom_table
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _get()
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _put(q_num=3, body="note")
+
+
+def test_present_review_notes_table_returns_available_true(db):
+    assert _get() == {"notes": [], "available": True}

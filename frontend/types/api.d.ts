@@ -26251,6 +26251,11 @@ export interface components {
         ReviewNotesOut: {
             /** Notes */
             notes: components["schemas"]["ReviewNoteOut"][];
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
         };
         /** RevokeAllOut */
         RevokeAllOut: {
