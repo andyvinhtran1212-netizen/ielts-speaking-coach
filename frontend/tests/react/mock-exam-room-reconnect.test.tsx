@@ -375,6 +375,32 @@ it('(k) self-paced: a failed "Submit section" keeps the box locked, and the text
   expect(server.kept.task1).toBe('OLD');
 });
 
+it('an outage only the state reads notice, with no browser event: each one earns one send', async () => {
+  const server = fakeServer('writing', 'sequential', 10);
+  await open('writing');
+  type('Every last word');
+  await advance(9_000);
+  server.network = false;
+  await advance(40_000);
+  expect(server.sends).toHaveLength(4);
+  expect(text()).toContain(WAITING);
+
+  server.network = true;
+  server.submitStatus = 503;
+  await advance(30_000);
+  expect(server.sends).toHaveLength(5);
+  expect(text()).toMatch(NOT_SUBMITTED);
+
+  server.network = false;
+  await advance(20_000);
+  expect(text()).toContain(WAITING);
+  server.network = true;
+  server.submitStatus = null;
+  await advance(20_000);
+  expect(server.sends).toHaveLength(6);
+  expect(server.kept.task1).toBe('Every last word');
+});
+
 it('connection lost in the middle of the section: today\'s notice, and it goes when the connection is back', async () => {
   const server = fakeServer('writing', 'sequential', 1_500);
   await open('writing');
