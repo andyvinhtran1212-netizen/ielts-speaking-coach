@@ -9,19 +9,19 @@
 //   the runner's own <audio>, FR-009 account-bound local copy and the legacy
 //   draft choice, FR-010 offline and 401, FR-011 only the active runner holds
 //   the box, banner and write lock, FR-012 one writing tab per attempt.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { ExamRoomAudioPlayer } from '@/components/exam-room/audio-player';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession } from '@/components/exam-room/types';
 import type { AudioLoop, AudioPlayerState } from '@/components/ui/audio-player';
+import { av2MinWidth } from '@/components/ui/breakpoints';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { pauseOtherListeningAudio } from '@/components/listening-question-audio';
-// The room is loaded only while the flag is on; it brings the av2 tokens the
-// legacy Listening route groups do not load (UIBASE-0056 FR-003, as in #2597).
-import '@/styles/av2/tokens.css';
 import { LISTENING_PRACTICE_SURFACE } from '@/lib/listening-programme-answer-queue.mjs';
+
+import styles from './programme-form-room.module.css';
 
 /** A question whose on-device value differs from the saved one and was never sent on its own. */
 export interface ProgrammeAskItem { qNum: number; label: string; local: string; saved: string }
@@ -63,9 +63,24 @@ function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: st
       ['error', () => read({ error: true, playing: false })],
     ];
     for (const [name, fn] of handlers) element.addEventListener(name, fn);
+    // A cached file can have its metadata before this effect runs; its event is already gone.
+    if (element.readyState >= 1) read();
     return () => { for (const [name, fn] of handlers) element.removeEventListener(name, fn); };
   }, [audioRef, version]);
   return { snapshot, loop, setLoop };
+}
+
+/** Phones get the player's phone layout, so the first question is not pushed a screen further down. */
+function useIsPhone() {
+  return useSyncExternalStore(
+    (notify) => {
+      const query = window.matchMedia?.(av2MinWidth('tablet'));
+      query?.addEventListener('change', notify);
+      return () => query?.removeEventListener('change', notify);
+    },
+    () => window.matchMedia?.(av2MinWidth('tablet')).matches === false,
+    () => false,
+  );
 }
 
 export type ProgrammeOnceState = 'ready' | 'starting' | 'playing' | 'paused' | 'unconfirmed' | 'done';
@@ -110,12 +125,13 @@ export interface ProgrammeFormRoomProps {
   };
   /** Variant select, retry button, alerts and the hidden <audio>, as the runner draws them. */
   audioExtras: ReactNode;
-  progress: ReactNode;
+  progress: { tried: string; /** Labels of the questions already compared with the answer, in order. */ compared: string[] };
   body: ReactNode;
 }
 
 function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; active: boolean }) {
   const { snapshot, loop, setLoop } = useMediaState(audio.audioRef, audio.version);
+  const phone = useIsPhone();
   const element = () => audio.audioRef.current;
   if (!audio.available) return null;
   if (audio.policy === 'once') {
@@ -158,6 +174,8 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
     <ExamRoomAudioPlayer
       key={audio.version}
       policy="practice"
+      layout={phone ? 'phone' : 'full'}
+      className={phone ? styles.phonePlayer : undefined}
       lang="vi"
       ownsSpaceKey={active}
       title={audio.title}
@@ -243,20 +261,29 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
   } : undefined, [holdsLock, secureCopy, reloadFromServer, onWriteRightChange]);
 
   const room = (
-    <>
-      <AskPanel ask={ask} onAskChoice={onAskChoice} />
-      <aside className="programme-audio" aria-label="Audio và tiến độ bài nghe">
+    <div className={styles.workspace} data-embedded={embedded ? '' : undefined}>
+      <div className={styles.intro}>
+        {/* The 80-day page has its own title above the parts. */}
+        {embedded ? null : <h1 className={styles.title}>{title}</h1>}
+        <p>Nghe, thử trả lời và sửa lại. Đây không phải bài tính band IELTS.</p>
+        <AskPanel ask={ask} onAskChoice={onAskChoice} />
+      </div>
+      <aside className={styles.audio} aria-label="Audio và tiến độ bài nghe">
         <h2>Nghe và khám phá</h2>
         {audioExtras}
         <RoomAudio audio={audio} active={active} />
-        {progress}
+        <div className={styles.progress}>
+          <p>{progress.tried}</p>
+          {progress.compared.length ? <p>Đã đối chiếu: câu {progress.compared.join(', ')}</p> : null}
+          {progress.compared.length ? <p>Lượt học có hỗ trợ</p> : null}
+        </div>
       </aside>
-      {body}
-    </>
+      <div className={styles.body}>{body}</div>
+    </div>
   );
 
   return (
-    <div className="programme-runner programme-runner--exam-room" data-exam-room-surface={LISTENING_PRACTICE_SURFACE}>
+    <div className={`programme-runner programme-runner--exam-room ${styles.room}`} data-exam-room-surface={LISTENING_PRACTICE_SURFACE}>
       <ExamRoomShell
         mode="practice"
         surface={LISTENING_PRACTICE_SURFACE}

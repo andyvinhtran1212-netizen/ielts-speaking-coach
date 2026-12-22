@@ -9,6 +9,7 @@ import { writerTokenKey } from '@/lib/exam-room/tab-guard.mjs';
 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1' } }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font' }));
 
 const questions = [
   { q_num: 1, source_item_id: 'item-1', prompt: 'Mai rủ ai?', response_type: 'single_choice', options: { A: 'Cả hai', B: 'Ben' } },
@@ -311,9 +312,62 @@ describe('flag on', () => {
     render(<ProgrammeFormRunner testId="t1" />);
     await ready();
     const nav = screen.getByRole('navigation', { name: 'Danh sách câu' });
-    fireEvent.click(within(nav).getByRole('button', { name: /Phần 2/ }));
+    fireEvent.click(within(nav).getByRole('button', { name: /^Câu 2/ }));
     await waitFor(() => expect(screen.queryByText(questions[0].prompt)).toBeNull());
     expect(screen.getByText(questions[1].prompt)).toBeTruthy();
+  });
+
+  it('questions without a source block share one row of cells instead of one part each (FR-006)', async () => {
+    setup();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    const nav = screen.getByRole('navigation', { name: 'Danh sách câu' });
+    expect(within(nav).getAllByRole('button').map((button) => button.textContent)).toEqual(['1', '2']);
+    expect(within(nav).getAllByRole('group')).toHaveLength(1);
+  });
+
+  it('keeps the page title and says this is no band test; the 80-day page keeps its own title', async () => {
+    setup();
+    const { unmount } = render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    expect(screen.getAllByRole('heading', { level: 1 }).map((node) => node.textContent)).toEqual(['Bài luyện 1']);
+    expect(screen.getByText(/Đây không phải bài tính band IELTS/)).toBeTruthy();
+    unmount();
+    render(<ProgrammeFormRunner testId="t1" embedded />);
+    await ready();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.getByText(/Đây không phải bài tính band IELTS/)).toBeTruthy();
+  });
+
+  it('names the questions already compared, and says the attempt had help, only after the first check', async () => {
+    setup({ answers: [{ q_num: 1, user_answer: 'A' }] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    const panel = screen.getByRole('complementary', { name: 'Audio và tiến độ bài nghe' });
+    expect(within(panel).getByText('1/2 câu đã thử')).toBeTruthy();
+    expect(within(panel).queryByText(/Đã đối chiếu/)).toBeNull();
+    expect(within(panel).queryByText('Lượt học có hỗ trợ')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Đối chiếu câu này' })[0]);
+    expect(await within(panel).findByText('Đã đối chiếu: câu 1')).toBeTruthy();
+    expect(within(panel).getByText('Lượt học có hỗ trợ')).toBeTruthy();
+  });
+
+  it('shows the length of a recording whose metadata arrived before the room listened', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4);
+    vi.spyOn(HTMLMediaElement.prototype, 'duration', 'get').mockReturnValue(125);
+    setup();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    expect(within(screen.getByRole('complementary', { name: 'Audio và tiến độ bài nghe' })).getByText('0:00 / 2:05')).toBeTruthy();
+  });
+
+  it('a phone gets the one-row player with the speed on one button', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: !query.includes('min-width: 768px'), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    setup();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    expect(screen.getByRole('button', { name: /Tốc độ 1×\. Bấm/ })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Tốc độ phát' })).toBeNull();
   });
 
   it('a once track has no pause control and reports its start (FR-008)', async () => {
