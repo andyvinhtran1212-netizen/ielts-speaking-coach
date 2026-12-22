@@ -123,7 +123,8 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
     const box = await screen.findByRole('region', { name: 'Sound check' });
     expect(within(box).getByText('Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.')).toBeTruthy();
     expect(within(box).getByText(/The sample is not part of the test\./)).toBeTruthy();
-    expect(within(box).getByText(/The timer has not started\./)).toBeTruthy();
+    expect(within(box).getByText('The sample is not part of the test. The test has not started.')).toBeTruthy();
+    expect(box.textContent).not.toMatch(/timer/i);
     const sampleAudio = box.querySelector('audio') as HTMLAudioElement;
     expect(sampleAudio.getAttribute('src')).toBe('/audio/sound-check.mp3');
     cleanup();
@@ -142,6 +143,15 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
       expect(apiPostWith.mock.calls.some(([path]) => String(path).includes('/attempts'))).toBe(true);
     });
     expect(screen.queryByRole('region', { name: 'Sound check' })).toBeNull();
+  });
+
+  it('(a2) keeps the timer sentence before a mock sitting', async () => {
+    window.history.replaceState(null, '', '/listening/test/session?id=LIS-SC-1&sitting_id=sit-1');
+    setupApi({ testType: 'full' });
+    render(<ListeningTestSession />);
+
+    const box = await screen.findByRole('region', { name: 'Sound check' });
+    expect(within(box).getByText('The sample is not part of the test. The timer has not started.')).toBeTruthy();
   });
 
   it('(b) playing the sample uses the dedicated <audio> without starting or posting an attempt', async () => {
@@ -200,7 +210,7 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
     expect((screen.getByLabelText('Volume') as HTMLInputElement).value).toBe('80');
   });
 
-  it('(e) keeps Sound check visible when resumeAvailable is true while hiding The timer has not started', async () => {
+  it('(e) keeps Sound check visible when resumeAvailable is true while hiding The test has not started', async () => {
     window.history.replaceState(null, '', '/listening/test/session?id=LIS-SC-1');
     setupApi({
       testType: 'full',
@@ -217,7 +227,7 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
     const box = await screen.findByRole('region', { name: 'Sound check' });
     expect(within(box).getByRole('button', { name: 'Play sample' })).toBeTruthy();
     expect(within(box).getByText('The sample is not part of the test.')).toBeTruthy();
-    expect(within(box).queryByText(/The timer has not started\./)).toBeNull();
+    expect(within(box).queryByText(/The test has not started\./)).toBeNull();
     expect(screen.getByRole('button', { name: 'Resume test' })).toBeTruthy();
   });
 
@@ -244,7 +254,7 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
     const box = within(prestartShell).getByRole('region', { name: 'Sound check' });
     expect(within(box).getByRole('button', { name: 'Play sample' })).toBeTruthy();
     expect(within(box).getByText('The sample is not part of the test.')).toBeTruthy();
-    expect(within(box).queryByText(/The timer has not started\./)).toBeNull();
+    expect(within(box).queryByText(/The test has not started\./)).toBeNull();
 
     const sampleSlider = within(box).getByLabelText('Sound check volume') as HTMLInputElement;
     fireEvent.change(sampleSlider, { target: { value: '50' } });
