@@ -84,6 +84,7 @@ import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboar
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
+import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
 import { CORE_PLAYER_RETIRED_WRITING_MESSAGE, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import {
   clearForeignLocalDrafts,
@@ -1055,9 +1056,8 @@ async function downloadEssayDocx(essayId: string, btn: HTMLElement | null) {
       headers: { 'Authorization': 'Bearer ' + session.access_token },
     });
     if (!res.ok) {
-      let detail = '';
-      try { detail = (await res.json()).detail || ''; } catch {}
-      throw new Error('HTTP ' + res.status + (detail ? ': ' + detail : ''));
+      showSubmissionNotice('error', essayDocxErrorCopy(res.status, await essayDocxErrorDetail(res)));
+      return;
     }
     const cd = res.headers.get('Content-Disposition') || '';
     const m = cd.match(/filename="([^"]+)"/);
@@ -1069,7 +1069,8 @@ async function downloadEssayDocx(essayId: string, btn: HTMLElement | null) {
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(dl);
   } catch (err: any) {
-    showSubmissionNotice('error', 'Lỗi tải file: ' + ((err && err.message) || 'không xác định'));
+    console.error('[writing-dashboard] download failed', err);
+    showSubmissionNotice('error', essayDocxErrorCopy(null));
   } finally {
     if (btn) { (btn as any).disabled = false; btn.innerHTML = orig; }
   }
