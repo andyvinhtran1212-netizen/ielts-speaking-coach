@@ -18,7 +18,16 @@ import {
   pendingMockSittings,
   type PendingMockSitting,
 } from '@/lib/mock-pending-sittings-model.mjs';
+import { SKILL_LABELS } from '@/lib/skill-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+// D-431: learner copy shows the skill name ("Listening"), never the code; an
+// unknown code is shown as it came.
+// Own-key check without Object.hasOwn, which Safari 15.0–15.3 lacks.
+const skillLabel = (code: string): string =>
+  Object.prototype.hasOwnProperty.call(SKILL_LABELS, code)
+    ? (SKILL_LABELS as Record<string, string>)[code]
+    : code;
 
 interface MockExamSummary {
   id: string;
@@ -174,7 +183,7 @@ function PublishedResultsSection({
                 const scoreLabel = item.overall !== null
                   ? `Overall ${item.overall.toFixed(1)}`
                   : item.pendingSkills.length
-                    ? `Còn thiếu band: ${item.pendingSkills.join(', ')}`
+                    ? `Chưa có band: ${item.pendingSkills.map(skillLabel).join(', ')}`
                     : 'Đã có kết quả từng kỹ năng';
                 return (
                   <article className="ft-card ft-published__card" key={item.id}>
