@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -13,6 +14,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { FullTestPhoneBlock } from '@/components/exam-room/full-test-phone-block';
 import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -50,8 +52,12 @@ import {
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
-import { MockExamRoom, type MockExamRoomProps, type MockSubmitTrack } from './mock-exam-room';
-import { MockWritingRoom, type MockWritingBridge } from './mock-writing-room';
+import type { MockExamRoomProps, MockSubmitTrack } from './mock-exam-room';
+import type { MockWritingBridge } from './mock-writing-room';
+
+// The room and its look (--av2-* tokens, base.css, fonts) load only when the flag is on;
+// this route group's layout has none of them.
+const MockExamRoom = lazyLegacyRoom<MockExamRoomProps>(() => import('./mock-exam-room').then((m) => m.MockExamRoom));
 
 export type Section = 'listening' | 'reading' | 'writing';
 export type ConnectionState = null | 'offline' | 'submitting' | 'submit_failed';
@@ -1538,6 +1544,7 @@ export function MockExamRunner() {
   // FR-001: the one branch, after every hook. Flag off: the code below is unchanged.
   if (examRoom) {
     return (
+      <Suspense fallback={<MockExamRunnerLoading />}>
       <MockExamRoom
         loading={status === 'initial-loading' || (!state && !fatal)}
         fatal={fatal}
@@ -1554,7 +1561,7 @@ export function MockExamRunner() {
         timerLive={Boolean(activeSection) && state?.sectionTimeLeftSeconds != null}
         frameSrc={frameSrc}
         frameRef={frameRef}
-        renderWriting={(onSaveStatus) => (state && renderedSection === 'writing' ? (
+        renderWriting={(onSaveStatus, MockWritingRoom) => (state && renderedSection === 'writing' ? (
           <MockWritingRoom
             key={`${state.sitting.id}:${user?.id || ''}`}
             state={state}
@@ -1595,6 +1602,7 @@ export function MockExamRunner() {
         frameQuestions={frameQuestions && frameQuestions.section === renderedSection ? frameQuestions.list : null}
         losesWork={writingLosesWork}
       />
+      </Suspense>
     );
   }
 
