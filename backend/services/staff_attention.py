@@ -140,9 +140,9 @@ class _Ctx:
     Blocks run on several threads (item 440), so the memo is locked per key:
     the first caller reads, any other caller of the same key waits for that
     read and gets the same value. A read that raises is not stored, exactly
-    as before, so the next caller reads again. Memoised reads never call
-    each other in a loop (``attention`` → ``people`` is the only nesting),
-    so a key lock is never waited on by its own holder.
+    as before, so the next caller reads again. Memoised reads nest only
+    one way (``attention`` → ``people``; ``past_due_work`` → ``past_due`` and
+    ``past_due_writing``), never in a loop, so key locks cannot deadlock.
 
     ``failed`` is the list of the block that is running on this thread, so
     blocks never append to one list from several threads; :func:`build`
