@@ -1310,6 +1310,11 @@ _FUNCTION_WORDS = frozenset({
     "any", "all", "more", "most", "much", "many", "lot", "lots", "i'm", "it's",
     "that's", "there's", "don't", "i've", "i'd", "i'll", "we're", "they're",
 })
+# A phrase never starts or ends on a joining word ("… club and", "and
+# sometimes i …"); the window is skipped, not trimmed, so the clean shorter
+# window wins. "so" may start one ("so many people") but not end one.
+_EDGE_START_WORDS = frozenset({"and", "or", "but", "because", "then"})
+_EDGE_END_WORDS = frozenset({"and", "or", "but", "so", "because", "then"})
 # Stock phrases most learners share; no phrase overlapping one is reported.
 _COMMON_PHRASES = tuple(tuple(p.split()) for p in (
     "i think it is", "i think that", "a lot of", "lots of people", "i would say",
@@ -1427,6 +1432,15 @@ def _question_words(question_text: Any) -> tuple[str, ...]:
     return _echo_key(tuple(m.group(0).lower() for m in _WORD_RE.finditer(question_text)))
 
 
+def _display_phrase(gram: tuple[str, ...]) -> str:
+    """The phrase as shown: the pronoun "I" (and "I'm", "I've", …) capitalised;
+    every other word stays as matched ("ice", "idea", "it's")."""
+    return " ".join(
+        "I" + word[1:] if word == "i" or word.startswith("i'") else word
+        for word in gram
+    )
+
+
 def _phrase_excluded(gram: tuple[str, ...]) -> bool:
     return all(word in _FUNCTION_WORDS for word in gram)
 
@@ -1490,6 +1504,8 @@ def _answer_phrases(
             ):
                 continue
             gram = tuple(lowers[start:start + size])
+            if gram[0] in _EDGE_START_WORDS or gram[-1] in _EDGE_END_WORDS:
+                continue
             if gram in found or _phrase_excluded(gram):
                 continue
             found[gram] = start
@@ -1634,7 +1650,7 @@ def _aggregate_repeated_phrases(
     for gram, info in chosen:
         latest = max(info["answers"], key=lambda a: (a["started"] or epoch, a["rid"]))
         items.append(RepeatedPhraseItem(
-            phrase=" ".join(gram),
+            phrase=_display_phrase(gram),
             answer_count=len(info["rids"]),
             topic_count=info["topics"],
             example=_phrase_example(

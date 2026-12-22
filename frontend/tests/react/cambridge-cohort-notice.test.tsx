@@ -297,9 +297,12 @@ it('ended-cohort Listening learner can follow "Xem bài đã làm" CTA to open a
 
   window.history.replaceState(null, '', targetHref);
   render(<ListeningAnalyticsBehavior />);
-  const reviewLink = await screen.findByRole('link', { name: 'Cambridge 19 Listening Test 1' });
+  const reviewLink = await screen.findByRole('link', { name: 'Xem chữa bài: Cambridge 19 Listening Test 1' });
   expect(document.querySelector('#recent-list')).not.toBeNull();
   expect(reviewLink.getAttribute('href')).toBe('/listening/review?attempt_id=att-cam-l1');
-  expect(screen.queryByRole('link', { name: 'Cambridge 19 Listening Test 2' })).toBeNull();
-  expect(screen.queryByRole('link', { name: 'Hoạt động chương trình' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Cambridge 19 Listening Test 2/ })).toBeNull();
+  // LIS-ANALYTICS-PROGRAMME-LINK-1 (D-444): a submitted programme attempt now
+  // opens its self-review result page, never the Cambridge review page.
+  expect(screen.getByRole('link', { name: 'Xem phần tự đối chiếu: Hoạt động chương trình' }).getAttribute('href'))
+    .toBe('/listening/programmes/result/att-prog-1');
 });

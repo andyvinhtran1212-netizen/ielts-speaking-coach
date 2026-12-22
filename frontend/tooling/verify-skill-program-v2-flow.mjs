@@ -183,10 +183,31 @@ try {
       page.on('console', (msg) => {
         if (msg.type() === 'error') consoleErrors.push(msg.text());
       });
+      // Item 421: a request the page itself cancels (net::ERR_ABORTED, e.g. an
+      // AbortController on re-render) is not a network failure, but only when
+      // the same path later answers 200 or the request was a navigation.
+      // Anything else (ERR_FAILED, other errors, an abort never followed by a
+      // 200) still fails the run; 4xx/5xx fail via the Day 54 card and the 200
+      // count below.
+      let eventNo = 0;
+      const okResponses = [];   // { path, at }
+      const abortedRequests = [];   // { url, path, at, navigation }
+      page.on('response', (res) => {
+        if (res.status() === 200) okResponses.push({ path: new URL(res.url()).pathname, at: ++eventNo });
+      });
       page.on('requestfailed', (req) => {
-        if (!/fonts\.(googleapis|gstatic)\.com/.test(req.url())) {
-          failedRequests.push(`${req.url()}: ${req.failure()?.errorText}`);
+        if (/fonts\.(googleapis|gstatic)\.com/.test(req.url())) return;
+        const errorText = req.failure()?.errorText;
+        if (errorText === 'net::ERR_ABORTED') {
+          abortedRequests.push({
+            url: req.url(),
+            path: new URL(req.url()).pathname,
+            at: ++eventNo,
+            navigation: req.isNavigationRequest() || req.resourceType() === 'document',
+          });
+          return;
         }
+        failedRequests.push(`${req.url()}: ${errorText}`);
       });
 
       await page.goto(`${BASE}/listening/ielts/80-days`, { waitUntil: 'domcontentloaded' });
@@ -203,6 +224,17 @@ try {
         throw err;
       }
 
+      const unresolvedAborts = abortedRequests.filter((a) => !a.navigation
+        && !okResponses.some((r) => r.path === a.path && r.at > a.at));
+      const unresolvedApiAborts = unresolvedAborts.filter((a) => a.path.startsWith('/api/'));
+      if (unresolvedAborts.length) console.error('ABORTED without a later 200:', unresolvedAborts.map((a) => a.url));
+      for (const a of unresolvedAborts) {
+        if (!a.path.startsWith('/api/')) failedRequests.push(`${a.url}: net::ERR_ABORTED (no later 200)`);
+      }
+      assert.equal(unresolvedApiAborts.length, 0,
+        `${theme}/${width} /api/ requests aborted without a later 200: ${unresolvedApiAborts.map((a) => a.url).join('; ')}`);
+      assert.ok(okResponses.some((r) => r.path === '/api/listening/source-collections/80-days'),
+        `${theme}/${width} expected at least one 200 from /api/listening/source-collections/80-days`);
       assert.equal(pageErrors.length, 0, `${theme}/${width} pageErrors: ${pageErrors.join('; ')}`);
       assert.equal(failedRequests.length, 0, `${theme}/${width} failedRequests: ${failedRequests.join('; ')}`);
       assert.equal(authMeRequests, 1, `${theme}/${width} expected single /auth/me call, got ${authMeRequests}`);

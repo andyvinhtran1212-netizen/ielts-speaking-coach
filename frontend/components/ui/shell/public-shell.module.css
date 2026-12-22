@@ -183,6 +183,12 @@
   color: var(--av2-muted);
   font-size: var(--av2-fs-14);
 }
+.operator {
+  margin: var(--av2-space-3) 0 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 767px) {
   .main { padding: 0 var(--av2-space-7) var(--av2-space-11); }
