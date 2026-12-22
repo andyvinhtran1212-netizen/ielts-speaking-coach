@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup } from '../attempts-history-notice';
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
@@ -289,8 +289,9 @@ function ListeningPracticeLibrary({ accountKey }: { accountKey: string | null })
         return;
       }
       try {
-        const items = await fetchAllTests(active, controller.signal);
+        const fetched = await fetchAllTests(active, controller.signal);
         const historyUnavailable = attemptsLookupFailedFor(controller.signal);
+        const items = withoutAttemptHistory(fetched, historyUnavailable);
         if (disposed) return;
         setCache((current) => ({ ...current, [active]: normalizeTests(items) }));
         if (historyUnavailable) setHistoryUnavailableTabs((current) => ({ ...current, [active]: true }));

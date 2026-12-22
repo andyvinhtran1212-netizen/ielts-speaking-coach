@@ -13,7 +13,7 @@ import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { miniLessonTitle } from '@/lib/next-library-item.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup } from '../attempts-history-notice';
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 import { ListeningMiniTestShell } from './page-shell';
 
 const PAGE_LIMIT = 100;
@@ -175,7 +175,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
         const items = await fetchAllMiniTests(controller.signal);
         const historyUnavailable = attemptsLookupFailedFor(controller.signal);
         if (disposed) return;
-        setState({ status: 'ready', tests: normalizeTests(items), historyUnavailable });
+        setState({ status: 'ready', tests: normalizeTests(withoutAttemptHistory(items, historyUnavailable)), historyUnavailable });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         setState({ status: 'error' });

@@ -8,7 +8,7 @@ import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup } from '../attempts-history-notice';
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 import { ListeningSkillsShell } from './page-shell';
 
 const PAGE_LIMIT = 100;
@@ -233,7 +233,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
         const items = await fetchAllDrills(controller.signal);
         const historyUnavailable = attemptsLookupFailedFor(controller.signal);
         if (disposed) return;
-        const drills = normalizeDrills(items);
+        const drills = normalizeDrills(withoutAttemptHistory(items, historyUnavailable));
         const requestedSkill = typeof window !== 'undefined'
           ? new URLSearchParams(window.location.search).get('skill')?.trim().toLowerCase() || ''
           : '';

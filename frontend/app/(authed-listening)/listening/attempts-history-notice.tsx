@@ -25,6 +25,26 @@ export function attemptsLookupFailedFor(signal: AbortSignal): boolean {
   return lookupFailedBySignal.get(signal) === true;
 }
 
+// Per-learner fields of GET /api/listening/tests (user_* plus the score fields the backend copies from an attempt).
+const ATTEMPT_HISTORY_FIELDS = [
+  'user_best_score', 'user_attempt_count', 'user_submitted_attempt_count', 'user_has_resumable_attempt',
+  'user_latest_attempt_id', 'max_score', 'score_mode', 'self_check_count', 'self_check_only',
+] as const;
+
+/**
+ * When any page of a load had no history, drop the history that other pages did return, so no card shows a
+ * partial history (resume hint, attempt count, score, review link) under the "history hidden" notice.
+ */
+export function withoutAttemptHistory(items: unknown[], historyUnavailable: boolean): unknown[] {
+  if (!historyUnavailable) return items;
+  return items.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const copy: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    ATTEMPT_HISTORY_FIELDS.forEach((field) => { delete copy[field]; });
+    return copy;
+  });
+}
+
 export function AttemptsHistoryNotice() {
   return (
     <p className="lt-history-notice" id="listening-history-unavailable" role="status">

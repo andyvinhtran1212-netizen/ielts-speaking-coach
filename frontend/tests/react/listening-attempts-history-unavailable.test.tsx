@@ -127,3 +127,39 @@ describe.each(SCREENS.filter((entry) => entry.name !== 'Practice'))('$name list 
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
+
+// Owner HOLD on #3556: page 1 answers with history, page 2 says the lookup failed. Nothing from page 1's history
+// may show under the notice (attempt count, resume hint, score, review link); entries stay reachable via "Vào bài".
+describe.each(SCREENS)('$name list with a failed second page', ({ Component, path, item, title, entryHref }) => {
+  beforeEach(() => window.history.replaceState(null, '', path));
+
+  it('drops the history page 1 returned and keeps a neutral entry', async () => {
+    const withHistory = { ...item, ...doneHistory, user_attempt_count: 2, user_has_resumable_attempt: true,
+      self_check_count: 3, score_mode: 'mixed' };
+    const filler = Array.from({ length: 99 }, (_, index) => ({
+      ...item, id: `${String(item.id)}-fill-${index}`, title: `Filler ${index}`, ...unknownHistory,
+    }));
+    const pageOne = [withHistory, ...filler];
+    const pageTwo = [{ ...item, id: `${String(item.id)}-p2`, title: 'Second page item', ...unknownHistory }];
+    const getWith = vi.fn(async (url: string) => {
+      if (url === '/api/listening/overview') return { practice_groups: { trap: 101, section: 0, curated: 0 } };
+      if (/offset=0\b/.test(url)) return { items: pageOne, total: 101, limit: 100, offset: 0, attempts_lookup_failed: false };
+      return { items: pageTwo, total: 101, limit: 100, offset: 100, attempts_lookup_failed: true };
+    });
+    Object.assign(window, { api: { getWith, postWith: vi.fn(), patchWith: vi.fn() } });
+
+    render(<Component />);
+    const article = await card(title);
+
+    expect(getWith.mock.calls.some(([url]) => /offset=100\b/.test(String(url)))).toBe(true);
+    expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+    expect(screen.queryByText(/Làm tiếp|Đang làm dở|bài làm dở/)).toBeNull();
+    expect(screen.queryByText(/lượt làm|Đã làm:|đã mở|Đã có lượt làm/)).toBeNull();
+    expect(screen.queryByText(/Tốt nhất|Điểm tốt nhất|tự đối chiếu/)).toBeNull();
+    expect(screen.queryByRole('link', { name: /Xem chữa bài/ })).toBeNull();
+    expect(screen.queryByText(/Chưa làm|chưa làm|Chưa bắt đầu|Đã hoàn thành/)).toBeNull();
+
+    const entry = within(article).getByRole('link', { name: /Vào bài/ });
+    expect(entry.getAttribute('href')).toMatch(entryHref);
+  });
+});
