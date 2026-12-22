@@ -620,7 +620,7 @@
     if (_roomDialogKind === 'submit') _roomCloseDialog();
     if (choice === 'submit') { _roomRun(_sheetSubmit); return; }
     if (choice !== 'retry' || !_sheet || !Array.isArray(_sheet.slots)) return;
-    _sheet.slots.forEach(function (slot, i) { if (slot.retryBlob) _sheetRetrySubmission(i); });
+    _sheet.slots.forEach(function (slot, i) { if (slot.retryBlob && slot.retryReason !== 'session_expired') _sheetRetrySubmission(i); });
   }
 
   // FR-010 (0072 amendment 1, after 0066 FR-015 amendment 2): a 401 keeps the
@@ -1781,6 +1781,11 @@
         _handleAudioTooShort(detail);
         return;
       }
+      if ((err && err.code === 'no_answer') || (detail && detail.code === 'no_answer')) {
+        if (_processingTimer) { _clearManagedEffect('processing-copy', _processingTimer, 'interval'); _processingTimer = null; }
+        _handleNoAnswer(err, detail);
+        return;
+      }
       // P0-2: the grade was NOT persisted (backend now fails loud with a 500 +
       // error_code instead of the old silent 200/null). Show retry, never enter
       // feedback — no silent data loss, and /complete won't see 0 responses.
@@ -1804,6 +1809,8 @@
           || err.code === 'no_entitlement'
           || err.code === 'class_archived'
           || err.code === 'access_lost'
+          || err.code === 'session_expired'
+          || err.code === 'rate_limited'
         );
         var retryMessage = explicitStop
           ? err.message
@@ -1816,6 +1823,8 @@
           err.code === 'class_archived'
           || err.code === 'access_lost'
           || err.code === 'session_unavailable'
+          || err.code === 'session_expired'
+          || err.code === 'rate_limited'
         )) {
           _handlePersistFailure({ message: retryMessage }, { final: true });
         } else {
@@ -1954,6 +1963,29 @@
     _renderRecordedPlayback();
     _renderRecordedLengthHint();
     if (_roomTooShort('recording', part, detail.duration_seconds, detail.min_seconds)) return;
+    _showRecError(msg);
+  }
+
+  function _handleNoAnswer(err, detail) {
+    var msg = (detail && typeof detail.message === 'string' && detail.message.trim())
+      || (err && typeof err.message === 'string' && err.message.trim())
+      || 'Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.';
+    var part = _sessionData ? _sessionData.part : null;
+    _clearP2SubmissionRetry();
+    _resetRecorder();
+    if (part === 2) {
+      showState('p2a');
+      if (!(typeof _updateNativeView === 'function' && _updateNativeView('part2', { tooShortMessage: msg }))) {
+        var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
+        if (shortEl) {
+          shortEl.textContent = msg;
+          shortEl.style.display = '';
+        }
+      }
+      return;
+    }
+    showState('prep');
+    _showRecSub('idle');
     _showRecError(msg);
   }
 
@@ -5722,7 +5754,7 @@
         recording: recording,
         busy: busy,
         recordLabel: recordLabel,
-        canRetry: !nativeLocked && !!s.retryBlob,
+        canRetry: !nativeLocked && !!s.retryBlob && s.retryReason !== 'session_expired',
         retryLabel: s.retryReason === 'mic_lost' ? 'Gửi bản này' : 'Gửi lại bản ghi',
         canReview: s.state === 'saved' && !!s.resp,
         band: (s.band === null || s.band === undefined) ? null : Number(s.band),
@@ -5777,7 +5809,7 @@
       var review = (s.state === 'saved' && s.resp)
         ? '<button type="button" class="btn btn-ghost" data-review="' + i + '">Xem nhận xét</button>'
         : '';
-      var retry = (!locked && s.retryBlob)
+      var retry = (!locked && s.retryBlob && s.retryReason !== 'session_expired')
         ? '<button type="button" class="btn btn-primary" data-retry="' + i + '"'
           + (busy ? ' disabled' : '') + '>' + (s.retryReason === 'mic_lost' ? 'Gửi bản này' : 'Gửi lại bản ghi') + '</button>'
         : '';
@@ -5994,7 +6026,7 @@
   function _sheetRetrySubmission(i) {
     if (_roomReadOnly()) return;
     var s = _sheet && _sheet.slots[i];
-    if (!s || !s.retryBlob || s.state === 'grading') return;
+    if (!s || !s.retryBlob || s.retryReason === 'session_expired' || s.state === 'grading') return;
     _sheetSubmitBlob(s, s.retryBlob, s.retryHadWork || null, s.retryDuration);
   }
 
@@ -6054,6 +6086,10 @@
           _sheetAudioTooShort(s, blob, hadWork, Object.assign({ duration_seconds: duration }, detail || {}));
           return;
         }
+        if ((err && err.code === 'no_answer') || (detail && detail.code === 'no_answer')) {
+          _sheetNoAnswer(s, blob, hadWork, err, detail);
+          return;
+        }
         // KHÔNG để ô về "đã lưu": bài này chưa tới server, và để nó xanh nghĩa
         // là học viên bấm Nộp rồi mất câu trả lời mà không biết.
         //
@@ -6064,10 +6100,19 @@
         s.retryBlob = blob;
         s.retryDuration = duration;
         s.retryHadWork = hadWork;
-        s.retryReason = null;   // a network failure replaces the mic-lost wording
-        s.error = hadWork
-          ? 'Lần ghi âm lại này chưa gửi được — bản ghi trước vẫn còn. Bạn có thể gửi lại bản mới.'
-          : 'Chưa gửi được câu này. Bản ghi vẫn còn trên thiết bị — hãy gửi lại.';
+        var clearReason = Boolean(err && err.code && _SHEET_CLEAR_REASON_CODES[err.code]);
+        // C3: session_expired keeps the local blob for replay while hiding "Gửi lại".
+        s.retryReason = (clearReason && err.code === 'session_expired') ? 'session_expired' : null;
+        if (clearReason) {
+          var reasonMsg = (typeof err.message === 'string' && err.message.trim()) || 'Chưa gửi được câu này.';
+          s.error = hadWork
+            ? 'Lần ghi âm lại này chưa gửi được, bản ghi trước vẫn còn. ' + reasonMsg
+            : reasonMsg;
+        } else {
+          s.error = hadWork
+            ? 'Lần ghi âm lại này chưa gửi được — bản ghi trước vẫn còn. Bạn có thể gửi lại bản mới.'
+            : 'Chưa gửi được câu này. Bản ghi vẫn còn trên thiết bị — hãy gửi lại.';
+        }
         _reportSpeakingUploadRetryKept(
           'sheet',
           typeof _sessionId !== 'undefined' ? _sessionId : null,
@@ -6111,6 +6156,32 @@
         code: code,
       }, { dedupeKey: 'speaking_upload_retry_kept:' + surface + ':' + key });
     } catch (_e) {}
+  }
+
+  var _SHEET_CLEAR_REASON_CODES = {
+    credits_exhausted: true,
+    no_entitlement: true,
+    class_archived: true,
+    access_lost: true,
+    submission_forbidden: true,
+    session_unavailable: true,
+    auth_required: true,
+    session_expired: true,
+    rate_limited: true,
+  };
+
+  function _sheetNoAnswer(s, blob, hadWork, err, detail) {
+    var msg = (detail && typeof detail.message === 'string' && detail.message.trim())
+      || (err && typeof err.message === 'string' && err.message.trim())
+      || 'Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.';
+    s.state = hadWork || 'idle';
+    // C4: clear all 4 retry fields so unsent count & submit dialog stay truthful.
+    s.retryBlob = null;
+    s.retryDuration = null;
+    s.retryHadWork = null;
+    s.retryReason = null;
+    s.error = msg + (hadWork ? ' Bản ghi trước vẫn còn.' : '');
+    if (_recordedBlob === blob) _resetRecorder();
   }
 
   function _sheetAudioTooShort(s, blob, hadWork, detail) {
