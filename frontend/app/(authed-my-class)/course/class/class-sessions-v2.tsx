@@ -164,7 +164,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
                   </span>
                 </div>
                 {label ? (
-                  <Button variant="secondary" size="sm" loading={opening === entry.row.itemId}
+                  <Button variant="secondary" size="sm" className={styles.action} loading={opening === entry.row.itemId}
                     loadingLabel="Đang mở…" onClick={() => onOpen(entry)}>{label}</Button>
                 ) : null}
               </li>

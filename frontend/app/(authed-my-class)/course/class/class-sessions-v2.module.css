@@ -202,12 +202,20 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
   padding: 0 var(--av2-space-3);
   border: var(--av2-rule-w) solid var(--av2-ink);
   color: var(--av2-ink);
   text-decoration: none;
   font-size: var(--av2-fs-14);
+}
+
+/* A 44px target; two classes so it wins over the small button's own height. */
+.row .action {
+  flex: none;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
 }
 
 .more {
