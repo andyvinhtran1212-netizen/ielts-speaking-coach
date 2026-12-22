@@ -36,6 +36,7 @@ import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
+import { keepSnapshotsOf } from '@/lib/learner-snapshot';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/lib/auth/learner-v2-hint.mjs';
 import {
@@ -175,6 +176,7 @@ export function AuthProvider({
     ++sessionReadRef.current; // A newer auth signal supersedes pending reads.
     const nextAccount = typeof session?.user?.id === 'string' ? session.user.id : null;
     setAuthMeAccount(nextAccount);
+    keepSnapshotsOf(nextAccount);
     const previousAccount = confirmedAccountRef.current;
     if (previousAccount && previousAccount !== nextAccount) clearLearnerTabDraftAccount(previousAccount);
     else if (!nextAccount) invalidateLearnerTabDraftOwner();

@@ -59,6 +59,7 @@ import {
   vnDateCopy,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -529,7 +530,8 @@ function CompletedCourse({ course }: { course: NonNullable<Today['completedCours
 
 export function TodayV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [phase, setPhase] = useState<Phase>(() => readSnapshot<Phase>(accountId, 'today') ?? { kind: 'loading' });
   const [opening, setOpening] = useState<string | null>(null);
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
@@ -541,15 +543,29 @@ export function TodayV2({ accountId }: { accountId: string }) {
   // its result is dropped instead of drawn under another account.
   // `loadRef` holds the read under way, so there is never a second one.
   const loadRef = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    loadRef.current?.abort();
-    loadRef.current = null;
+  useEffect(() => {
+    // The page and its state may be kept when a task opens from here (by Next
+    // on client navigation, by the browser's bfcache on the others): that task
+    // must not still be "opening" on the way back.
+    const clearOpening = () => {
+      openingRef.current = null;
+      setOpening(null);
+    };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) clearOpening(); };
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.removeEventListener('pageshow', onShow);
+      loadRef.current?.abort();
+      loadRef.current = null;
+      clearOpening();
+    };
   }, []);
   const readKey = `today:${accountId}`;
 
-  // `quiet` (item 615, the tab is shown again): what is on screen stays until
-  // an answer replaces it, and stays when the read fails.
-  const load = useCallback(async (quiet = false) => {
+  // `quiet` (item 615, the tab is shown again or the learner came back): what
+  // is on screen stays until an answer replaces it, and stays when the read
+  // fails. `entry`: the page was opened, not only its tab.
+  const load = useCallback(async (quiet = false, entry = !quiet) => {
     if (quiet && (loadRef.current || openingRef.current)) return;
     noteRead(readKey);
     loadRef.current?.abort();
@@ -571,7 +587,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
       if (!today) { fail(false); return; }
       setPhase((was) => ({ kind: 'ready', owner,
         today: quiet && was.kind === 'ready' && was.owner === owner ? mergeToday(was.today, today) : today }));
-      if (!quiet) {
+      if (entry) {
         // The read proved the session is signed in: settle any owed mock-exam
         // Speaking report, as the legacy Home does (home-behavior loadHome).
         // Fire and forget; a stuck sitting must never slow the page.
@@ -587,12 +603,18 @@ export function TodayV2({ accountId }: { accountId: string }) {
     }
   }, [accountId, readKey]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const kept = readSnapshot<Phase>(accountId, 'today');
+    if (kept) setPhase((was) => (was.kind === 'ready' ? was : kept));
+    void load(kept !== null, true);
+  }, [accountId, load]);
   useTabRefresh(readKey, useCallback(() => void load(true), [load]));
 
   // Data drawn and acted on only by the account that loaded it.
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase : null;
   const today = owned?.today ?? null;
+  useEffect(() => { if (owned) saveSnapshot(accountId, 'today', owned); }, [accountId, owned]);
   // New results come in above the ones already seen, so the row to reach is the
   // last one not seen yet, not the last of the block.
   const watch = today?.newResults.filter(({ key }) => today.unseenKeys.includes(key)).at(-1)?.key ?? null;

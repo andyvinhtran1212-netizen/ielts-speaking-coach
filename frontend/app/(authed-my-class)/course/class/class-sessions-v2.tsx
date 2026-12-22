@@ -42,6 +42,7 @@ import {
   vnDay,
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -216,12 +217,28 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
   );
 }
 
+type Selection = { classId: string | null; lessonId: string | null };
+
+/** The class and session to show: the address first, then the ones `kept`, then the default. */
+function selectionFor(data: ReturnType<typeof normalizeMyClassResponse>, kept: Selection | null, today: string | null): Selection {
+  const params = new URLSearchParams(window.location.search);
+  const classId = pickClassId(data?.classes, params.get('class') ?? kept?.classId);
+  const ofClass = lessonsOfClass((data?.lessons || []) as Lesson[], classId, data?.classes?.length || 0);
+  const asked = params.get('session');
+  const wanted = ofClass.some((lesson: Lesson) => lesson.id === asked) ? asked : kept?.lessonId;
+  return { classId, lessonId: defaultLessonId(ofClass, wanted, today) };
+}
+
 export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [classRead, setClassRead] = useState<ClassRead>({ kind: 'loading' });
-  const [work, setWork] = useState<WorkRead>({ kind: 'loading' });
-  const [selection, setSelection] = useState<{ classId: string | null; lessonId: string | null }>(
-    { classId: null, lessonId: null });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [classRead, setClassRead] = useState<ClassRead>(
+    () => readSnapshot<ClassRead>(accountId, 'class') ?? { kind: 'loading' });
+  const [work, setWork] = useState<WorkRead>(
+    () => readSnapshot<WorkRead>(accountId, 'class-work') ?? { kind: 'loading' });
+  const [selection, setSelection] = useState<Selection>(() => (classRead.kind === 'ready'
+    ? selectionFor(classRead.data, readSnapshot<Selection>(accountId, 'class-selection'), vnDay(new Date()))
+    : { classId: null, lessonId: null }));
   const [opening, setOpening] = useState<string | null>(null);
   // Phone only. `all`: every session is listed now. `left`: how the list was when
   // a session was picked from it, which "‹ Danh sách buổi" brings back.
@@ -288,8 +305,8 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   }, [jumps, list.all]);
 
   // Each `…Abort` ref holds the read under way, so there is never a second one.
-  // `quiet` (item 615, the tab is shown again): what is on screen stays until an
-  // answer replaces it, and stays when the read fails.
+  // `quiet` (item 615, the tab is shown again or the learner came back): what is
+  // on screen stays until an answer replaces it, and stays when the read fails.
   const classKey = `class:${accountId}`;
   const loadClass = useCallback(async (quiet = false) => {
     if (quiet && (classAbort.current || openingRef.current)) return;
@@ -314,15 +331,9 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       const degraded = Array.isArray(raw.degraded) ? raw.degraded as string[] : [];
       const meta = classMeta(raw.classes, degraded) as Meta;
       if (data.hasClass) {
-        const params = new URLSearchParams(window.location.search);
-        const pick = (wantedClass: string | null, wantedLesson: string | null) => {
-          const classId = pickClassId(data.classes, wantedClass);
-          const ofClass = lessonsOfClass((data.lessons || []) as Lesson[], classId, data.classes?.length || 0);
-          return { classId, lessonId: defaultLessonId(ofClass, wantedLesson, todayRef.current) };
-        };
-        // A quiet read keeps the open session, also one picked while it was on its way.
-        setSelection((was) => (quiet && was.classId ? pick(was.classId, was.lessonId)
-          : pick(params.get('class'), params.get('session'))));
+        // A quiet read keeps the open session, also one picked while it was on
+        // its way: picking one writes it to the address.
+        setSelection((was) => selectionFor(data, quiet ? was : null, todayRef.current));
       }
       setClassRead((was) => ({ kind: 'ready', owner, data, raw,
         meta: quiet && degraded.includes('class_meta') && was.kind === 'ready' && was.owner === owner ? was.meta : meta }));
@@ -365,7 +376,15 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     }
   }, [accountId, workKey]);
 
-  useEffect(() => { void loadClass(); void loadWork(); }, [loadClass, loadWork]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const keptClass = readSnapshot<ClassRead>(accountId, 'class');
+    const keptWork = readSnapshot<WorkRead>(accountId, 'class-work');
+    if (keptClass) setClassRead((was) => (was.kind === 'ready' ? was : keptClass));
+    if (keptWork) setWork((was) => (was.kind === 'ready' ? was : keptWork));
+    void loadClass(keptClass !== null);
+    void loadWork(keptWork !== null);
+  }, [accountId, loadClass, loadWork]);
   useTabRefresh(classKey, useCallback(() => void loadClass(true), [loadClass]));
   useTabRefresh(workKey, useCallback(() => void loadWork(true), [loadWork]));
   useEffect(() => {
@@ -400,6 +419,14 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   }, [accountId, clearOpening, router]);
 
   const owned = classRead.kind === 'ready' && classRead.owner === accountId ? classRead : null;
+  useEffect(() => {
+    if (!owned || (owned.data.hasClass && !owned.data.lessons)) return;
+    saveSnapshot(accountId, 'class', owned);
+    saveSnapshot(accountId, 'class-selection', selection);
+  }, [accountId, owned, selection]);
+  useEffect(() => {
+    if (work.kind === 'ready' && work.owner === accountId) saveSnapshot(accountId, 'class-work', work);
+  }, [accountId, work]);
   const ownedWork: WorkRead = work.kind === 'ready' && work.owner !== accountId ? { kind: 'loading' } : work;
 
   let body: React.ReactNode;
