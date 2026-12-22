@@ -134,6 +134,25 @@ try {
     if (url.pathname.endsWith('/exercise')) return json({ available: false });
     return json({});
   });
+  // CI sometimes fails at the Home key below for a reason not yet known. Record
+  // the key and focus events so a red run shows what the page did; no effect on
+  // the checks.
+  await context.addInitScript(() => {
+    window.__homeKeyEvents = [];
+    for (const type of ['keydown', 'focusin', 'focusout']) document.addEventListener(type, (event) => {
+      window.__homeKeyEvents.push(`${Math.round(performance.now())}ms ${type} ${event.key || ''} #${event.target.id || event.target.tagName} ${location.search}`);
+    }, true);
+  });
+  const homeKeyDiagnostics = async (target) => {
+    const state = await target.evaluate(() => ({
+      now: Math.round(performance.now()), url: location.href, scrollY: window.scrollY, hasFocus: document.hasFocus(), visibility: document.visibilityState,
+      active: document.activeElement?.outerHTML.slice(0, 300),
+      tabs: [...document.querySelectorAll('[id^="grammar-mode-"]')].map((tab) => ({ html: tab.outerHTML.slice(0, 400), visible: tab.checkVisibility(), hydrated: Object.keys(tab).some((key) => key.startsWith('__reactProps')) })),
+      events: window.__homeKeyEvents.slice(-40),
+    }));
+    console.error(`Home key diagnostics: ${JSON.stringify({ ...state, pageErrors: errors }, null, 2)}`);
+    await target.screenshot({ path: '/tmp/grammar-navigation-home-key.png' });
+  };
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(String(error)));
   const learning = () => page.getByRole('tab', { name: /Học & luyện/ });
@@ -153,10 +172,15 @@ try {
   await page.goto(`${BASE}/grammar?mode=learning`);
   await page.getByRole('link', { name: 'Học tiếp →', exact: true }).waitFor();
   check('Deep-link learning mode and dashboard article origin are aligned', await learning().getAttribute('aria-selected') === 'true' && await page.getByRole('link', { name: 'Học tiếp →', exact: true }).getAttribute('href') === articlePath);
-  await learning().focus(); await page.keyboard.press('Home');
-  await reference().waitFor();
-  await page.waitForFunction(() => document.getElementById('grammar-mode-reference')?.getAttribute('aria-selected') === 'true');
-  check('Home selects reference and moves keyboard focus immediately', page.url() === `${BASE}/grammar` && await reference().evaluate((el) => el === document.activeElement));
+  try {
+    await learning().focus(); await page.keyboard.press('Home');
+    await reference().waitFor();
+    await page.waitForFunction(() => document.getElementById('grammar-mode-reference')?.getAttribute('aria-selected') === 'true');
+    check('Home selects reference and moves keyboard focus immediately', page.url() === `${BASE}/grammar` && await reference().evaluate((el) => el === document.activeElement));
+  } catch (error) {
+    await homeKeyDiagnostics(page).catch((failure) => console.error(`Home key diagnostics failed: ${failure}`));
+    throw error;
+  }
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => document.getElementById('grammar-mode-learning')?.getAttribute('aria-selected') === 'true');
   check('ArrowRight selects learning through Next native-history subscription and focus', page.url() === `${BASE}/grammar?mode=learning` && await learning().evaluate((el) => el === document.activeElement));

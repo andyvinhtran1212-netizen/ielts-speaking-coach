@@ -1721,14 +1721,16 @@ jobs:
             /tmp/dictation-versioned-browser.json \
             /tmp/grammar-managed-quiz-browser.json \
             /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json
+            /tmp/admin-grammar-revision-browser.json \
+            /tmp/grammar-navigation-home-key.png
           node tooling/scan-artifact-secrets.mjs \
             /tmp/next-native-browser.log \
             /tmp/next-native-fixture-api.log \
             /tmp/dictation-versioned-browser.json \
             /tmp/grammar-managed-quiz-browser.json \
             /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json
+            /tmp/admin-grammar-revision-browser.json \
+            /tmp/grammar-navigation-home-key.png
 
       - name: Nộp log server khi lỗi
         if: ${{ failure() && steps.native_log_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
@@ -1742,6 +1744,7 @@ jobs:
             /tmp/grammar-managed-quiz-browser.json
             /tmp/grammar-quiz-history-browser.json
             /tmp/admin-grammar-revision-browser.json
+            /tmp/grammar-navigation-home-key.png
 
       - name: Dừng Next
         if: ${{ always() && env.RUN_BROWSER == 'true' }}
