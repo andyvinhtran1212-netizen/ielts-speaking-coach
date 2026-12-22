@@ -105,9 +105,10 @@
   var _ftCurrentPart    = null;   // current part being tested in Full Test (1 | 2 | 3)
   var _ftAllSessionIds  = [];     // all session IDs created during a Full Test (completed at the end)
   var _ftPartCache      = {};     // sessionId -> { sessionData, questions } for in-place re-recording (D-514)
-  var _ftReRecordActive = false;
-  var _ftReRecordQueue  = [];
-  var _ftReRecordReturn = null;
+  var _ftReRecordActive   = false;
+  var _ftReRecordChecking = false;
+  var _ftReRecordQueue    = [];
+  var _ftReRecordReturn   = null;
   var _sittingId        = null;   // set when this full-test is part of a 4-skill mock sitting
   // B1 (audit 2026-07-03): track eager-upload / session-complete failures during
   // a Full Test so a swallowed error (previously console.warn only) surfaces to
@@ -4672,7 +4673,16 @@
 
       for (var i = 0; i < sessionsToCheck.length; i++) {
         var sid = sessionsToCheck[i];
-        var sess = await window.api.get('/sessions/' + encodeURIComponent(sid));
+        var sess;
+        try {
+          sess = await window.api.get('/sessions/' + encodeURIComponent(sid));
+        } catch (err) {
+          if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
+          var getErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
+          getErr.code = 'response_lookup_failed';
+          getErr.cause = err;
+          throw getErr;
+        }
         if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
         // C4 (L1): skip any session that has left in_progress and clear stale rejected entries for it.
         var status = sess && sess.status ? String(sess.status).trim() : '';
@@ -4690,7 +4700,15 @@
         var cached = _ftPartCache[sid];
         var qs = cached && Array.isArray(cached.questions) && cached.questions.length ? cached.questions : null;
         if (!qs) {
-          qs = await window.api.get('/sessions/' + encodeURIComponent(sid) + '/questions');
+          try {
+            qs = await window.api.get('/sessions/' + encodeURIComponent(sid) + '/questions');
+          } catch (err) {
+            if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
+            var qGetErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
+            qGetErr.code = 'question_lookup_failed';
+            qGetErr.cause = err;
+            throw qGetErr;
+          }
           if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
           if (!Array.isArray(qs) || !qs.length) {
             var qErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
@@ -4795,6 +4813,7 @@
 
   async function reRecordRejectedAnswer() {
     if (_roomReadOnly()) return;
+    if (_ftReRecordChecking) return;
     var nativeFullTest = _getNativeFullTest();
     if (!nativeFullTest) return;
     var generation = _playerGeneration;
@@ -4811,6 +4830,7 @@
         uniqueSessions.push(rSid);
       }
     }
+    _ftReRecordChecking = true;
     try {
       for (var u = 0; u < uniqueSessions.length; u++) {
         var checkSid = uniqueSessions[u];
@@ -4838,6 +4858,8 @@
       showState('completion');
       _setFullTestCompletionPhase('error', err);
       return;
+    } finally {
+      if (generation === _playerGeneration) _ftReRecordChecking = false;
     }
     if (!_playerActive || generation !== _playerGeneration) return;
     var rejected = Array.isArray(nativeFullTest.getSnapshot().rejected)
@@ -6977,6 +6999,7 @@
     _ftAllSessionIds = [];
     _ftPartCache = {};
     _ftReRecordActive = false;
+    _ftReRecordChecking = false;
     _ftReRecordQueue = [];
     _ftReRecordReturn = null;
     _sittingId = null;
@@ -7114,6 +7137,7 @@
     _ftAllSessionIds = [];
     _ftPartCache = {};
     _ftReRecordActive = false;
+    _ftReRecordChecking = false;
     _ftReRecordQueue = [];
     _ftReRecordReturn = null;
     _sheet = null;

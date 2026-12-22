@@ -587,4 +587,56 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     h.app.__test.setCompletionPhase('error', new Error('answers_pending'));
     assert.equal(h.lastCompletion().statusText, 'Tài khoản chưa có quyền dùng bài thi này.');
   });
+
+  test('M-1: concurrent reRecordRejectedAnswer double-tap runs only one GET batch', async () => {
+    let getCount = 0;
+    let releaseFirst;
+    const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+    const q1 = makeQuestions(1, 2);
+    const sessions = {
+      p1: () => {
+        getCount += 1;
+        if (getCount === 1) {
+          return firstGate.then(() => makeSession('p1', 1, 'in_progress', ['p1-q1']));
+        }
+        return Promise.reject(Object.assign(new Error('network blip'), { status: 500 }));
+      },
+    };
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1 },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    h.controller.replaceChain(['p1']);
+    h.controller.replaceRejected([{ sessionId: 'p1', questionId: 'p1-q2', part: 1, code: 'missing_response' }]);
+    h.app.__test.setChain(['p1'], 1, makeSession('p1', 1, 'in_progress', ['p1-q1']), q1, 0);
+
+    const pA = h.app.reRecordRejectedAnswer();
+    const pB = h.app.reRecordRejectedAnswer();
+    releaseFirst();
+    await Promise.all([pA, pB]);
+
+    assert.equal(getCount, 1);
+    assert.equal(h.app.__test.getState().reRecordActive, true);
+    assert.equal(h.app.__test.getState().idx, 1);
+  });
+
+  test('L-1: ordinary GET 500 failure in completeness check uses neutral lookup error copy', async () => {
+    const q1 = makeQuestions(1, 1);
+    const h = createHarness({
+      sessions: {
+        p1: () => Promise.reject(Object.assign(new Error('Internal Server Error'), { status: 500 })),
+      },
+      questionsBySession: { p1: q1 },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    h.controller.replaceChain(['p1']);
+    h.app.__test.setChain(['p1'], 1, makeSession('p1', 1, 'in_progress', []), q1, 0);
+
+    await h.app.__test.finalize();
+    const snap = h.lastCompletion();
+    assert.equal(snap.eyebrowVisible, false);
+    assert.equal(snap.description, 'Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
+    assert.equal(snap.retryLabel, 'Thử kiểm tra lại');
+  });
 });
