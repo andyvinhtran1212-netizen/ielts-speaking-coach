@@ -95,6 +95,24 @@ describe('flag on', () => {
     }
   });
 
+  it('D-716: "Thử lại" stands above the way back, shows only when offered, and is locked in a read-only tab', () => {
+    const p = roomPlayer('error');
+    const retry = vi.fn();
+    (window as any).PracticeApp = { retryNextPart: retry };
+    const { container } = shell(p);
+    const error = within(container.querySelector('#state-error') as HTMLElement);
+    expect(error.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+    act(() => { p.updateView('frame', { retryNextPartVisible: true, writeLocked: true }); });
+    const button = error.getByRole('button', { name: 'Thử lại' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(retry).not.toHaveBeenCalled();
+    act(() => { p.updateView('frame', { writeLocked: false }); });
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(button.compareDocumentPosition(error.getByRole('link')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('offers a retry only when the resumed completion failed', () => {
     const p = roomPlayer('error');
     const retry = vi.fn();

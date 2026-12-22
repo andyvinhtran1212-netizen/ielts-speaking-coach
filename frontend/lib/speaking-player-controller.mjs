@@ -18,6 +18,8 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     loadingMessage: 'Đang tải...',
     errorMessage: '',
     retryResumeCompletionVisible: false,
+    retryNextPartVisible: false,
+    writeLocked: false,
     testModeBannerVisible: false,
     fullTestMode: false,
     sessionId: null,

@@ -61,6 +61,7 @@ type PracticeMethod =
   | 'resetRecording'
   | 'reRecordRejectedAnswer'
   | 'retryFullTestSubmissions'
+  | 'retryNextPart'
   | 'retryP2Submission'
   | 'retryResumeCompletion'
   | 'revealQuestionText'
@@ -1091,6 +1092,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <h2 className="text-lg font-bold">Đã xảy ra lỗi</h2>
           <p id="error-msg" className="practice-error-msg text-sm text-center max-w-xs">{view.frame.errorMessage}</p>
           {view.frame.retryResumeCompletionVisible && <button type="button" className="btn-primary px-5 py-2.5 text-sm font-semibold" onClick={() => callPractice('retryResumeCompletion')}>Thử hoàn tất lại</button>}
+          {view.frame.retryNextPartVisible && <button type="button" className="btn-primary px-5 py-2.5 text-sm font-semibold" disabled={view.frame.writeLocked} onClick={() => callPractice('retryNextPart')}>Thử lại</button>}
           <Link href={returnHref} className="btn-ghost px-5 py-2.5 text-sm font-semibold inline-block" onClick={guardUnsentRecording}>{returnLabel}</Link>
         </div>
 
