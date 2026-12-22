@@ -37,11 +37,12 @@ describe('/help', () => {
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(6);
   });
 
-  it('links only to live routes: /profile shows, planned /courses does not', () => {
+  it('links only to live routes: the login email answer links to /contact, planned /courses does not show', () => {
     render(<HelpPage />);
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'email' } });
-    const profile = screen.getByRole('link', { name: 'Mở Hồ sơ' });
-    expect(profile.getAttribute('href')).toBe('/profile');
+    const email = screen.getByRole('button', { name: /email đăng nhập/ }).closest('li')!;
+    expect(within(email).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    expect(screen.queryByRole('link', { name: 'Mở Hồ sơ' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'sao chép' } });
     const item = screen.getByRole('button', { name: /Đăng ký khoá online thế nào\?/ }).closest('li')!;
     expect(within(item).queryByRole('link')).toBeNull();
