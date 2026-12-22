@@ -1,13 +1,13 @@
 ---
 title: Task 1 Map Grammar — Ngữ pháp mô tả bản đồ trong Writing Task 1
 slug: task1-map-grammar
-category: ielts-grammar-lab
-summary: 'Dạng bài Map trong IELTS Writing Task 1 yêu cầu mô tả vị trí địa lý, sự thay đổi qua thời gian, hoặc so sánh hai khu vực. Bài này cung cấp đầy đủ ngôn ngữ vị trí (prepositions of place), cấu trúc thay đổi (was replaced by, has been built), cách viết Overview cho map, và ví dụ câu hoàn chỉnh.
+category: grammar-for-writing
+summary: 'Dạng bài Map trong IELTS Writing Task 1 yêu cầu mô tả vị trí địa lý, sự thay đổi qua thời gian, hoặc so sánh hai khu vực. Bài này cung cấp đầy đủ ngôn ngữ vị trí (prepositions of place), cấu trúc thay đổi (was replaced by, has been built, will be built), cách viết Overview cho map, và ví dụ câu hoàn chỉnh.
 
   '
 level: advanced
 tags:
-- ielts-grammar-lab
+- grammar-for-writing
 - task1
 - writing-task1
 - map
@@ -25,16 +25,15 @@ prerequisites:
 - present-perfect
 - discourse-markers
 related_pages:
-- task1-process-grammar
-- task1-comparison-grammar
-- prepositions
 - grammar-in-task1
+- task1-trend-grammar
+- prepositions
 - passive-voice
 compare_with:
-- task1-process-grammar
-order: 18
+- task1-trend-grammar
+order: 3
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-21
 difficulty: advanced
 band_relevance:
 - '7.0'
@@ -46,9 +45,7 @@ common_error_tags:
 speaking_relevance: medium
 writing_relevance: high
 next_articles:
-- task1-process-grammar
-- task1-comparison-grammar
-- prepositions
+- grammar-in-task1
 pathways:
 - grammar-for-ielts-writing
 ---
@@ -57,8 +54,10 @@ pathways:
 
 | Loại map | Thì chính | Đặc điểm |
 |---------|---------|---------|
-| **Map tại một thời điểm** | Present simple | Mô tả vị trí hiện tại |
-| **Map thay đổi (past → present)** | Past simple / Present perfect | Mô tả sự thay đổi theo thời gian |
+| **Map tại một thời điểm (không ghi mốc quá khứ / hiện tại)** | Present simple | Mô tả vị trí hiện tại |
+| **Map thay đổi (quá khứ → quá khứ)** | Past simple (bị động cho thay đổi) | Mô tả sự thay đổi giữa hai mốc quá khứ (vd. 1990 → 2010) |
+| **Map thay đổi (quá khứ → hiện tại / "now")** | Past simple / Present perfect | Mô tả thay đổi tính từ quá khứ tới nay |
+| **Map kế hoạch / tương lai** | `will be` / `is planned to be` / `is expected to be` | Mô tả thay đổi dự kiến trong tương lai |
 | **Two maps cùng thời điểm** | Present simple | So sánh vị trí, đặc điểm |
 
 ---
@@ -66,6 +65,7 @@ pathways:
 ## Tại sao quan trọng
 
 Map question khác các dạng Task 1 khác vì không có số liệu — bạn mô tả **vị trí, cấu trúc, và thay đổi**. Hai nhóm ngôn ngữ quan trọng nhất là:
+
 1. **Prepositions of location** — để mô tả chính xác vị trí
 2. **Change language** — để mô tả những gì đã thêm, bị xoá, hoặc được thay thế
 
@@ -106,15 +106,27 @@ Không có hai nhóm này, bài map sẽ rất nghèo nàn về từ vựng.
 ### Đã xây dựng thêm (new addition):
 
 ```
-A [building/road/area] was built / constructed / created / developed
-A [building/road/area] has been built / added / established
+A [building/road/area] was built / constructed / created / developed          (mốc quá khứ, vd. 1990 → 2010)
+A [building/road/area] has been built / added / established                   (chỉ dùng khi map sau là "now")
 A new [feature] appeared / was introduced
 ```
 
 - A new **shopping centre was constructed** to the north of the town.
-- A **car park has been built** adjacent to the railway station.
+- A **car park has been built** adjacent to the railway station. *(chỉ dùng khi bản đồ sau ghi "now" / hiện tại)*
 - **Several residential areas were developed** on what was previously farmland.
 - A **pedestrian zone was introduced** along the high street.
+
+### Kế hoạch trong tương lai (planned map):
+
+```
+A [building/road/area] will be built / constructed / expanded
+[Feature] is planned to be converted into / replaced by [new feature]
+[Feature] is expected to be demolished / relocated
+```
+
+- A new sports complex **will be built** to the east of the school.
+- The old car park **is planned to be converted into** a public garden.
+- The narrow footbridge **is expected to be replaced by** a wider road bridge.
 
 ### Đã bị phá bỏ / biến mất:
 
@@ -212,6 +224,7 @@ A new [feature] appeared / was introduced
 ## PHẦN 5: OVERVIEW CHO MAP QUESTION
 
 Overview cho map cần bao gồm:
+
 1. Loại thay đổi tổng thể (nhiều thay đổi hay ít?)
 2. Xu hướng chung (phát triển về hướng nào? Khu vực nào thay đổi nhiều nhất?)
 
@@ -254,11 +267,13 @@ While some features were retained, many new [buildings/roads/areas] were added/c
 - ❌ "They built a new hospital in 2005."
 - ✅ "A new hospital **was built** in 2005."
 
-### Lỗi 3: Không phân biệt thì khi mô tả map thay đổi
+### Lỗi 3: Không phân biệt thì theo mốc thời gian của từng bản đồ
 
-- Map 1990: dùng **past simple** — "was located", "occupied"
-- Map 2020: dùng **present simple** — "is located", "stands"
-- Thay đổi: **was built, was demolished, was replaced**
+- Map quá khứ (vd. 1990, 2010): dùng **past simple** — "was located", "occupied"
+- Map hiện tại / "now": dùng **present simple** — "is located", "stands"
+- Thay đổi giữa hai mốc quá khứ (vd. 1990 → 2010): dùng **past simple passive** — "was built, was demolished, was replaced"
+- Thay đổi từ quá khứ đến "now": dùng **present perfect passive** — "has been built, has been replaced"
+- Map kế hoạch / tương lai: dùng **`will be` / `is planned to be` / `is expected to be`** — "will be built, is planned to be converted into"
 
 ### Lỗi 4: Liệt kê mà không tổ chức theo khu vực
 
@@ -287,10 +302,12 @@ THAY ĐỔI:
   Chuyển đổi: was converted into / was transformed into
   Không đổi:  remained / was retained / continued to
 
-THÌ:
-  Map hiện tại: present simple
-  Map quá khứ: past simple
-  Thay đổi: was built, was demolished (past passive)
+THÌ (theo mốc thời gian của dữ liệu):
+  Map hiện tại / "now": present simple
+  Map quá khứ (vd. 1990, 2010): past simple
+  Thay đổi (past → past): was built, was demolished (past passive)
+  Thay đổi (past → "now"): has been built, has been replaced (present perfect passive)
+  Map kế hoạch / tương lai: will be / is planned to be / is expected to be
 
 OVERVIEW:
   [Place] underwent significant development between [year1] and [year2].
