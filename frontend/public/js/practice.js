@@ -1146,7 +1146,7 @@
 
   // Called by prep button "Bắt đầu ghi âm"
   function goToRecording() {
-    if (!_currentQ) return;
+    if (!_currentQ || _roomReadOnly()) return;
     _clearRecError();
     _resetRecorder();          // clean slate for this question
 
