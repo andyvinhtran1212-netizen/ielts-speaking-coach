@@ -68,7 +68,7 @@ beforeEach(() => {
         }
         const url = new URL(path, 'http://x');
         const reply = replies[url.pathname];
-        const value = typeof reply === 'function' ? (reply as (u: URL) => unknown)(url) : reply;
+        const value = typeof reply === 'function' ? await (reply as (u: URL) => unknown)(url) : reply;
         if (value instanceof Error) throw value;
         return value ?? {};
       }),
@@ -290,6 +290,40 @@ it('browse: one server page at a time, server filters, and honest words when no 
   expect(within(rowOf('Bài nghe 2')).getByText('Chưa đồng bộ được dạng luyện.')).toBeTruthy();
   expect(within(rowOf('Bài nghe 3')).getByRole('link', { name: 'Mở mini test: Bài nghe 3' }).getAttribute('href')).toContain('id=pt');
   expect(within(rowOf('Bài nghe 1')).getByText('Chưa có dạng luyện nào cho bài này.')).toBeTruthy();
+});
+
+it('browse: turning a page keeps the list, its count and the keyboard focus while the next page loads or fails', async () => {
+  let release = () => {};
+  replies['/api/listening/content'] = (url: URL) => {
+    const offset = Number(url.searchParams.get('offset'));
+    if (offset === 10) return new Promise((resolve) => { release = () => resolve(contentReply(url)); });
+    return offset === 20 ? new Error('offline') : contentReply(url);
+  };
+  open(ListeningBrowsePage, '/listening/browse');
+  const list = (await screen.findByRole('table', { name: 'Kho bài nghe' })).parentElement as HTMLElement;
+  fireEvent.click(screen.getByRole('link', { name: 'Trang sau' }));
+  expect(within(list).getByText('Đang tải kho bài nghe')).toBeTruthy();
+  expect(document.activeElement).toBe(list);
+  expect(screen.getByText('23 bài')).toBeTruthy();
+  await waitFor(() => expect(apiCalls().at(-1)).toContain('offset=10'));
+  release();
+  await within(list).findByRole('table', { name: 'Kho bài nghe' });
+  expect(document.activeElement).toBe(list);
+  fireEvent.click(screen.getByRole('link', { name: 'Trang sau' }));
+  expect(await within(list).findByText('Chưa tải được kho bài nghe.')).toBeTruthy();
+  expect(document.activeElement).toBe(list);
+});
+
+it('clearing the filters moves the focus to the filter bar, not to the top of the document', async () => {
+  replies['/api/listening/content'] = { items: [], total: 0 };
+  open(ListeningBrowsePage, '/listening/browse?cefr=B2');
+  await screen.findByText('Không có bài nghe nào khớp bộ lọc.');
+  const buttons = await screen.findAllByRole('button', { name: 'Xoá bộ lọc' });
+  expect(buttons.length).toBe(2);
+  buttons[1].focus();
+  fireEvent.click(buttons[1]);
+  await screen.findByText('Chưa có bài nghe nào');
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Bộ lọc' }));
 });
 
 it('browse: ?mode= counts the whole catalogue, not only the first page', async () => {
