@@ -149,7 +149,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         // (saved check, device copy, URL cleaned, no reload). Same id the legacy modal's X has.
         <Button id="modal-close" className={styles.closeInline} variant="secondary" size="sm" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng bài</Button>
       ) : null}
-      {timed ? <p className={styles.timer}>Thời gian làm bài {s.totalMinutes} phút, còn lại <span id="modal-timer-display">{formatLeft(s.remainingSeconds)}</span></p> : null}
+      {timed ? <p className={styles.timer}>Thời gian làm bài {s.totalMinutes} phút</p> : null}
       {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice> : null}
       <label className={styles.srOnly} htmlFor="modal-essay-textarea">Bài viết của bạn</label>
       <textarea
@@ -337,10 +337,4 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
       {dialogs}
     </div>
   );
-}
-
-function formatLeft(seconds: number | null) {
-  if (seconds == null) return '—';
-  if (seconds <= 0) return 'Hết giờ';
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }

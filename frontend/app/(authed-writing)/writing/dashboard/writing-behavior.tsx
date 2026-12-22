@@ -2633,7 +2633,9 @@ function restoreLegacyEditorIds() {
   const legacy = document.querySelector<HTMLElement>('[data-exam-room-retired]');
   if (!legacy) return;
   [legacy, ...legacy.querySelectorAll<HTMLElement>('[data-exam-room-id]')].forEach((el) => {
-    el.id = el.dataset.examRoomId || '';
+    // The page may have drawn a new editor meanwhile; an id stays on one element only.
+    const id = el.dataset.examRoomId;
+    if (id && !document.getElementById(id)) el.id = id;
     delete el.dataset.examRoomId;
   });
   delete legacy.dataset.examRoomRetired;
