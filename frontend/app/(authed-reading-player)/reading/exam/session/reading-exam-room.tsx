@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import styles from './reading-exam-room.module.css';
 // Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the session).
 
 export const READING_ROOM_SURFACE = 'reading' as const;
@@ -112,7 +113,7 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
     </>
   );
   return (
-    <div data-exam-room-surface={READING_ROOM_SURFACE}>
+    <div data-exam-room-surface={READING_ROOM_SURFACE} className={styles.room}>
       <ExamRoomShell
         mode="test"
         surface={READING_ROOM_SURFACE}

@@ -1,0 +1,15 @@
+/* READING-ROOM-OPTIONS-GAP-1 and ROOM-READING C6. The room sits inside .av2-root, whose
+   base.css sets 16px and the serif 40px h1 again, so the learner's Text size choice on
+   <body> (reading-exam-mockup.css) never reached the paper. Same steps as the old player:
+   16 / 17 / 19 px. Labels with a fixed size there keep it here. */
+.room {
+  --exam-font-sans: var(--av2-font-sans);
+}
+
+:global(body[data-text-size='medium']) .room :global(.reading-room-palette) { font-size: 17px; }
+:global(body[data-text-size='large']) .room :global(.reading-room-palette) { font-size: 19px; }
+
+/* The passage title is a heading of the paper, not of a page. */
+.room :global(.reading-room-palette .exam-passage__title) { font-size: var(--av2-fs-24); line-height: 1.25; margin-block-end: var(--av2-space-3); }
+
+.room :global(.reading-room-palette button) { font-family: inherit; }

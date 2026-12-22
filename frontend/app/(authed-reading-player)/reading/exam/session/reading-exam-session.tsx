@@ -1893,6 +1893,15 @@ export function ReadingExamSession() {
 
   secureCopyRef.current = secureCopy;
 
+  // FR-014: leaving the page (reload, closed tab) while an answer is not on the server yet,
+  // e.g. offline, keeps it on this device; "Continue" compares it with the server and sends it.
+  useEffect(() => {
+    if (!roomOn || phase === 'results' || phase === 'sealed') return undefined;
+    const keepCopy = () => { secureCopyRef.current?.(); };
+    window.addEventListener('pagehide', keepCopy);
+    return () => window.removeEventListener('pagehide', keepCopy);
+  }, [phase, roomOn]);
+
   // FR-015: answers that failed while this tab was read-only are retried once it is the writer again
   // (the frame reads the attempt from the server first, `reloadFromServer`).
   useEffect(() => {
@@ -2585,7 +2594,7 @@ export function ReadingExamSession() {
           flagsReady={flagReady}
           passage={<div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></div>}
           questionPane={<div ref={setQuestionScopeEl} id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
-            <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
+            <div className="exam-questions__part-heading"><strong>Passage {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
               run={run}
