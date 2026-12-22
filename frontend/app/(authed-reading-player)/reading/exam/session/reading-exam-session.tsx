@@ -25,7 +25,8 @@ import {
   reconcileReadingReload,
   readingReviewHref,
 } from '@/lib/reading-exam-controller.mjs';
-import { corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import { corePlayerRouteRetired, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
@@ -898,6 +899,8 @@ export function ReadingExamSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof readingExamParams> | null>(null);
   const [phase, setPhase] = useState<ExamPhase>('loading');
+  // D-442: attempt pinned to the removed legacy page; show the notice, never navigate there.
+  const [retiredAttempt, setRetiredAttempt] = useState(false);
   const [error, setError] = useState('');
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [test, setTest] = useState<ReadingTest | null>(null);
@@ -1112,6 +1115,11 @@ export function ReadingExamSession() {
       headers: params.share ? anonHeaders() : undefined,
     });
     if (canonical !== 'next') {
+      if (corePlayerRouteRetired('reading_exam', canonical)) {
+        reportRetiredCorePlayerAttempt('reading_exam', attemptId);
+        setRetiredAttempt(true);
+        return false;
+      }
       window.location.replace(corePlayerUrl('reading_exam', canonical, readingPlayerQuery(params)));
       return false;
     }
@@ -1188,6 +1196,7 @@ export function ReadingExamSession() {
 
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
+    setRetiredAttempt(false);
     setError('');
     setSubmitNotice(null);
     setPasswordNeeded(false);
@@ -2424,6 +2433,7 @@ export function ReadingExamSession() {
     else if (button.right > viewport.right - 4) strip.scrollLeft += button.right - viewport.right + 4;
   }, [currentQuestion, currentPart, phase]);
 
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={backHref} className="exam-state-shell reading-next-state" />;
   if (phase === 'results') return <ResultView
     result={result}
     title={test?.title || 'IELTS Reading Practice Test'}
