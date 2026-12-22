@@ -18,6 +18,7 @@ from services.class_assignment_service import (
 )
 from services.class_archive_service import cohort_archived_error
 
+from .grammar_labels import learner_item_labels
 from ._common import (
     logger,
     _AUDIO_TOKEN,
@@ -759,6 +760,18 @@ def get_bank_for_play(
     if isinstance(listening, dict):
         meta["short_listening"] = _course_listening_for_play(listening)
         bank = {**bank, "meta": meta}
+
+    # Quick Check Grammar: màn làm bài và màn kết quả gọi điểm ngữ pháp bằng
+    # nhãn tiếng Việt, không in key thô (EXAMDRILL-0073 FR-011). Chỉ thêm key
+    # còn thiếu, nhãn bài tự có luôn thắng; `meta` là bản sao nên cache dùng
+    # chung không đổi.
+    item_labels = learner_item_labels(bank, questions)
+    existing_labels = meta.get("item_labels")
+    if item_labels and (existing_labels is None or isinstance(existing_labels, dict)):
+        merged = {**item_labels, **(existing_labels or {})}
+        if merged != (existing_labels or {}):
+            meta["item_labels"] = merged
+            bank = {**bank, "meta": meta}
 
     word_cards = _word_cards_for(bank)
     _attach_article_urls(questions)

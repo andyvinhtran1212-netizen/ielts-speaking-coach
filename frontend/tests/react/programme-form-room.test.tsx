@@ -37,7 +37,7 @@ function setup({ answers = [] as Array<{ q_num: number; user_answer: string }>, 
     getWith: vi.fn(async (url: string) => {
       if (url.endsWith('/guided-state')) return { attempt_id: 'attempt-1', items: [] };
       // FR-012: the read under the write lock; `server` is what the database holds now.
-      if (url === '/api/listening/tests/attempts/attempt-1') return { attempt_id: 'attempt-1', answers: server.answers };
+      if (url === '/api/listening/tests/attempts/attempt-1') return { attempt_id: 'attempt-1', status: 'in_progress', answers: server.answers };
       return programmeTest(replay);
     }),
     patchWith: vi.fn(async () => ({})),
@@ -362,7 +362,7 @@ describe('flag on', () => {
     setup({ answers: [{ q_num: 3, user_answer: 'A' }] });
     api.getWith.mockImplementation(async (url: string) => {
       if (url.endsWith('/guided-state')) return { attempt_id: 'attempt-1', items: [] };
-      if (url === '/api/listening/tests/attempts/attempt-1') return { attempt_id: 'attempt-1', answers: server.answers };
+      if (url === '/api/listening/tests/attempts/attempt-1') return { attempt_id: 'attempt-1', status: 'in_progress', answers: server.answers };
       return { ...programmeTest(), sections: [{ exercises: [{ payload: { variant: 'programme_form_v1', questions: [...questions, written] } }] }] };
     });
     let landB: () => void = () => {};

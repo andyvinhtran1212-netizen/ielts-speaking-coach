@@ -115,19 +115,21 @@ def gaps_for_key(code: str, key: list[dict]) -> Iterator[list]:
 
 
 def _published_keys() -> Iterator[tuple[str, list[dict]]]:
-    # Same filter as the published_only submit path
-    # (routers/listening/attempts.py::_practice_exercise_payloads): archived or
-    # draft sections/exercises are not the key learners meet.
+    # Same rows the final submit grades with
+    # (routers/listening/attempts.py::submit and _listening_answer_key_for_attempt):
+    # every section and exercise of a published test, whatever their own
+    # status. A full-test import leaves its exercises 'draft' when the test is
+    # published, so filtering them by status read almost no real key (21/12).
     tests = (supabase_admin.table("listening_tests").select("id,test_id")
              .eq("status", "published").order("test_id").execute()).data or []
     for test in tests:
         sections = (supabase_admin.table("listening_content").select("id")
-                    .eq("test_id", test["id"]).eq("status", "published").execute()).data or []
+                    .eq("test_id", test["id"]).execute()).data or []
         ids = [r["id"] for r in sections]
         if not ids:
             continue
         rows = (supabase_admin.table("listening_exercises").select("payload")
-                .in_("content_id", ids).eq("status", "published").execute()).data or []
+                .in_("content_id", ids).execute()).data or []
         # Effective key = what submit grades with: reviewed scoring overrides
         # (routers/listening/attempts.py::_listening_answer_key_for_attempt).
         # Fail closed: a report must not silently drop the overrides.
@@ -146,14 +148,18 @@ def main() -> int:
     try:
         writer = csv.writer(handle)
         writer.writerow(["test_code", "q_num", "answer", "group", "suggested_variant"])
-        count = 0
+        count = tests = keys = 0
         for code, key in _published_keys():
+            tests += 1
+            keys += len(key)
             for row in gaps_for_key(code, key):
                 writer.writerow(row)
                 count += 1
     finally:
         if args.out:
             handle.close()
+    # The read volume makes "0 gaps" distinguishable from "read nothing".
+    print(f"đã đọc {tests} đề có section, {keys} khoá đáp án", file=sys.stderr)
     print(f"{count} gợi ý chưa được chấm khớp (chỉ đọc, không ghi gì)", file=sys.stderr)
     return 0
 

@@ -15,6 +15,7 @@ import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { getCurrentUser } from '@/lib/auth-api';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import type { SiteOperator } from '@/lib/site-info-model.mjs';
 
 type Profile = { accountId: string; displayName: string | null; isAdmin: boolean; isInstructor?: boolean; expired?: boolean };
 
@@ -25,7 +26,15 @@ export function learnerInitials(name: string | null, email: string): string {
   return letters.toLocaleUpperCase('vi');
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   const { status, user } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
@@ -64,7 +73,9 @@ function Frame({ children }: { children: ReactNode }) {
 
   // A profile read for another account (switch in another tab) is never shown.
   const own = accountId && profile?.accountId === accountId ? profile : null;
-  if (!accountId || !user || own?.expired) return <PublicShell active="library">{children}</PublicShell>;
+  if (!accountId || !user || own?.expired) {
+    return <PublicShell active="library" operator={operator} operatorSlot={operatorSlot}>{children}</PublicShell>;
+  }
 
   const email = user.email ?? '';
   const name = own?.displayName?.trim() || email;
@@ -76,10 +87,18 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
-export function LibraryFrame({ children }: { children: ReactNode }) {
+export function LibraryFrame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <AuthProvider>
-      <Frame>{children}</Frame>
+      <Frame operator={operator} operatorSlot={operatorSlot}>{children}</Frame>
     </AuthProvider>
   );
 }

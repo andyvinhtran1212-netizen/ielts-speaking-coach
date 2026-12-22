@@ -20,7 +20,7 @@ on:
 jobs:
   selftest:
     name: Offsite backup self-test
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     services:
       source:

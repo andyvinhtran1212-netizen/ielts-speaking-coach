@@ -17,7 +17,7 @@ concurrency:
 jobs:
   spec-governance:
     name: Spec and PR metadata
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7
