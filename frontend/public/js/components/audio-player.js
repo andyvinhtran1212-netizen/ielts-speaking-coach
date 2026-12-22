@@ -82,6 +82,7 @@ const STYLE = /* css */ `
 
 .av-btn {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 44px;
@@ -113,6 +114,7 @@ const STYLE = /* css */ `
 
 .av-scrub {
   flex: 1;
+  min-width: 0;
   -webkit-appearance: none;
   appearance: none;
   height: 6px;
