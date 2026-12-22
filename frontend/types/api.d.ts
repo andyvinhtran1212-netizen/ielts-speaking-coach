@@ -7407,7 +7407,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Article Saved State
+         * @description Whether the caller saved this article.
+         *
+         *     Like unsave, it does not ask whether the article is still in the wiki. A failed
+         *     read is a 500, never ``saved: false``.
+         */
+        get: operations["get_article_saved_state_api_grammar_articles__slug__save_get"];
         put?: never;
         /**
          * Save Article
@@ -17644,6 +17651,11 @@ export interface components {
         ArchiveProduct: {
             /** Confirm Title */
             confirm_title: string;
+        };
+        /** ArticleSavedState */
+        ArticleSavedState: {
+            /** Saved */
+            saved: boolean;
         };
         /** AssignRow */
         AssignRow: {
@@ -43341,6 +43353,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_article_saved_state_api_grammar_articles__slug__save_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArticleSavedState"];
                 };
             };
             /** @description Validation Error */

@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { Button } from '@/components/ui';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { grammarLoginHref, grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
@@ -151,19 +152,26 @@ function ArticleList({
   items,
   empty,
   limit = 4,
+  expandable = false,
 }: {
   id?: string;
   title: string;
   items?: DashboardArticle[];
   empty: string;
   limit?: number;
+  /** Offer the items past `limit` in place. */
+  expandable?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const more = expandable && (items?.length || 0) > limit;
   return (
     <section id={id} className={`gw-learning-card ${s.card}`}>
       <h3 className={s.cardTitle}>{title}</h3>
-      {items?.length ? <ul>{items.slice(0, limit).map((item) => (
+      {items?.length ? <ul id={listId}>{(more && open ? items : items.slice(0, limit)).map((item) => (
         <li key={item.slug}><Link href={articleUrl(item.category, item.slug, 'learning')}>{item.title}<span>→</span></Link></li>
       ))}</ul> : <p className={s.cardEmpty}>{empty}</p>}
+      {more ? <Button variant="text" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>{open ? 'Thu gọn' : `Xem cả ${items?.length} bài`}</Button> : null}
     </section>
   );
 }
@@ -248,7 +256,7 @@ export function GrammarLearningDashboard() {
       </section>
       <div className={`gw-learning-grid ${s.grid}`}>
         <ArticleList title="Vừa xem" items={dashboard.recently_viewed} empty="Chưa có lịch sử đọc." />
-        <ArticleList title="Đã lưu" items={dashboard.saved_articles} empty="Lưu bài để quay lại nhanh." />
+        <ArticleList title="Đã lưu" items={dashboard.saved_articles} empty="Lưu bài để quay lại nhanh." expandable />
         <ArticleList id={WEAK_AREAS_SECTION_ID} title="Điểm cần củng cố" items={normalizeWeakAreas(dashboard.weak_areas)} limit={5} empty="Chưa có lỗi lặp lại đủ để kết luận." />
       </div>
     </div>

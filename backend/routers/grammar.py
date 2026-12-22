@@ -233,6 +233,44 @@ async def track_article_view(
     return {"ok": True}
 
 
+class ArticleSavedState(BaseModel):
+    saved: bool
+
+
+@router.get("/articles/{slug}/save", response_model=ArticleSavedState)
+async def get_article_saved_state(
+    slug: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """Whether the caller saved this article.
+
+    Like unsave, it does not ask whether the article is still in the wiki. A failed
+    read is a 500, never ``saved: false``.
+    """
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+
+    def _read():
+        return (
+            supabase_admin.table("saved_articles")
+            .select("article_slug")
+            .eq("user_id", user_id)
+            .eq("article_slug", slug)
+            .limit(1)
+            .execute()
+        )
+
+    try:
+        result = await asyncio.to_thread(_read)
+    except Exception as e:
+        logger.error("[grammar] saved state read failed: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Lỗi truy vấn dữ liệu. Vui lòng thử lại.") from None
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return ArticleSavedState(saved=bool(result.data))
+
+
 @router.post("/articles/{slug}/save")
 async def save_article(
     slug: str,
