@@ -15,7 +15,7 @@ import { programmeLessonPath } from '@/lib/listening-programme-navigation.mjs';
 import type { ListeningSourceBlockWire, ListeningSourceResponseFieldWire } from '@/lib/listening-source-collection-api';
 import { readSourceGapAnswers, writeSourceGapAnswers, displaySourceAnswer, displaySourceReferenceAnswer } from '@/lib/listening-source-responses.mjs';
 import { listeningProgrammeLessonHref, listeningProgrammeResultHref } from '@/lib/listening-library-context.mjs';
-import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeSaveStatusTracker, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, programmeAnswerFlushEntries, resolveLegacyDraftChoice } from '@/lib/listening-programme-answer-queue.mjs';
+import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, PROGRAMME_RESAVE_DELAYS_MS, programmeAnswerFlushEntries, resolveLegacyDraftChoice } from '@/lib/listening-programme-answer-queue.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { clearForeignLocalCopies, clearLocalCopy, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
@@ -105,6 +105,17 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const baseRef = useRef<Record<number, string | null>>({});
   const saveStatusTracker = useRef(createProgrammeSaveStatusTracker());
   const submitLock = useRef(false);
+  // PROGRAMME-FORM-ONLINE-RESAVE-1: failed answers go again by themselves. The page
+  // without the room re-saves only when the network returns; it never says it is retrying.
+  const sessionLostRef = useRef(false);
+  const [resaveWaiting, setResaveWaiting] = useState(false);
+  const resendRef = useRef<() => void>(() => undefined);
+  const [resave] = useState(() => createProgrammeResaveSchedule({
+    delays: roomOn ? PROGRAMME_RESAVE_DELAYS_MS : [],
+    run: () => resendRef.current(),
+    isOnline: () => navigator.onLine !== false,
+    onWaiting: setResaveWaiting,
+  }));
   const revealPromises = useRef<Map<number, Promise<void>>>(new Map());
   const scopeRef = useRef<FormScope | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -128,9 +139,19 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   }
   // FR-010: in the exam room a 401 never redirects mid-lesson; the shell asks to sign in again.
   function apiOpts(scope: FormScope) { return roomOn ? { signal: scope.controller.signal, noRedirect: true } : { signal: scope.controller.signal }; }
-  function noteError(error: unknown) { if (roomOn && Number(row(error).status) === 401) setSession('expired'); }
+  function noteError(error: unknown) {
+    if (Number(row(error).status) !== 401) return;
+    sessionLostRef.current = true;
+    if (roomOn) setSession('expired');
+  }
+  function saveFailed(error: unknown, next: 'idle' | 'saving' | 'saved' | 'error') {
+    noteError(error);
+    setSaveState(next);
+    if (isTransientSaveError(error)) resave.failed();
+  }
   function savedState(next: 'idle' | 'saving' | 'saved' | 'error') {
-    if (next === 'saved') setLastSavedAt(new Date());
+    if (next === 'saved') { setLastSavedAt(new Date()); resave.stop(); }
+    else if (next === 'error') resave.progress();
     setSaveState(next);
   }
   const bindAudio = useCallback((element: HTMLAudioElement | null) => {
@@ -154,12 +175,13 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       scope.controller.abort();
       Object.values(pending.current).forEach(window.clearTimeout);
       pending.current = {};
+      resave.stop();
       saveQueue.current = null;
       draftStore.current = null;
       revealPromises.current.clear();
       bindAudio(null);
     };
-  }, [bindAudio, status, userId]);
+  }, [bindAudio, resave, status, userId]);
 
   useLayoutEffect(() => {
     mediaGeneration.current += 1;
@@ -264,7 +286,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         void queue.enqueue(qNum, value).then(() => {
           if (active && current(scope)) savedState(saveStatusTracker.current.succeed(operation.token));
         }).catch((error: unknown) => {
-          if (active && current(scope)) { noteError(error); setSaveState(saveStatusTracker.current.fail(operation.token)); }
+          if (active && current(scope)) saveFailed(error, saveStatusTracker.current.fail(operation.token));
         });
       }
       onceClaimId.current = crypto.randomUUID();
@@ -291,8 +313,8 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       setOnceState(attempt.playback_started_at || (replayPolicy === 'once' && !audioUrl) ? 'done' : 'ready');
       setState({ status: 'ready', attemptId, form: { title: String(test.title || 'Bài luyện nghe'), programmeId: String(test.programme_id || ''), lessonId: String(test.listening_lesson_id || ''), replayPolicy, audioUrl, audioVariants, questionClips, audioLoadError, questions, guidanceAvailable: guided !== null, sourceDay, sourceBlocks: Array.isArray(test.source_blocks) ? test.source_blocks as ListeningSourceBlockWire[] : [], audioGranularity: test.audio_granularity ? String(test.audio_granularity) : undefined } });
     })().catch((error: unknown) => { if (active && current(scope) && !(error instanceof DOMException && error.name === 'AbortError')) setState({ status: 'error', message: error instanceof Error ? error.message : 'Không tải được bài nghe.' }); });
-    return () => { active = false; scope.controller.abort(); Object.values(pending.current).forEach(window.clearTimeout); pending.current = {}; saveQueue.current = null; draftStore.current = null; submitLock.current = false; replayController.current?.dispose(); revealPromises.current.clear(); };
-  }, [status, testId, userId]);
+    return () => { active = false; scope.controller.abort(); Object.values(pending.current).forEach(window.clearTimeout); pending.current = {}; resave.stop(); saveQueue.current = null; draftStore.current = null; submitLock.current = false; replayController.current?.dispose(); revealPromises.current.clear(); };
+  }, [resave, status, testId, userId]);
 
   const answeredCount = useMemo(() => Object.values(answers).filter((value) => value.trim()).length, [answers]);
   const practiceQuestions = useMemo(() => {
@@ -331,8 +353,26 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     const operation = tracker.begin(qNum);
     setSaveState(operation.status);
     try { await queue.enqueue(qNum, value); if (current(scope)) savedState(tracker.succeed(operation.token)); }
-    catch (error) { if (current(scope)) { noteError(error); setSaveState(tracker.fail(operation.token)); } }
+    catch (error) { if (current(scope)) saveFailed(error, tracker.fail(operation.token)); }
   }
+  // Re-save what failed, once per question: an answer already in flight or still in its
+  // typing delay sends itself. Nothing goes while submitting, after submitting, without
+  // the write right or once signed out.
+  function resendFailed() {
+    if (state.status !== 'ready' || !current(scopeRef.current) || !canWriteRef.current || submitLock.current || sessionLostRef.current) return;
+    const tracker = saveStatusTracker.current;
+    const touched = programmeAnswerFlushEntries(state.form.questions, answers);
+    tracker.splitFlushFailure(touched.filter(({ qNum, value }) => !roomOn || baseRef.current[qNum] !== value).map(({ qNum }) => qNum));
+    const failed = new Set(tracker.retryable().filter((qNum) => !pending.current[qNum]));
+    for (const { qNum, value } of touched) if (failed.has(qNum)) void save(qNum, value);
+    if (!failed.size && saveState === 'error' && tracker.status() === 'saved') savedState('saved');
+  }
+  resendRef.current = resendFailed;
+  useEffect(() => {
+    const onOnline = () => resave.runNow();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [resave]);
   function update(qNum: number, value: string, immediate = false) {
     const scope = scopeRef.current;
     if (submitLock.current || !current(scope) || !canWriteRef.current) return;
@@ -476,7 +516,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       tracker.fail(operation.token);
       // In the exam room a refused submit after a good flush is not a save failure:
       // the box stays open with its own error (FR-004).
-      if (!flushed) setSaveState('error');
+      if (!flushed) { setSaveState('error'); if (isTransientSaveError(error)) resave.failed(); }
       else if (!roomOn) setSubmitFailed(true);
       submitLock.current = false;
       setSubmitting(false);
@@ -664,8 +704,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       ownerKey={userId || ''}
       exitHref={lessonHref}
       saveState={saveState}
+      resaveWaiting={resaveWaiting}
       lastSavedAt={lastSavedAt}
-      onRetrySave={() => { for (const { qNum, value } of programmeAnswerFlushEntries(form.questions, answers)) void save(qNum, value); }}
+      onRetrySave={() => resave.runNow()}
       sections={sections}
       questions={navQuestions}
       currentQ={currentQ}

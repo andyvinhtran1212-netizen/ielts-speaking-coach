@@ -102,6 +102,8 @@ export interface ProgrammeFormRoomProps {
   ownerKey: string;
   exitHref: string;
   saveState: 'idle' | 'saving' | 'saved' | 'error';
+  /** 545: a re-save of the failed answers is due by itself. */
+  resaveWaiting: boolean;
   lastSavedAt: Date | null;
   onRetrySave(): void;
   sections: ExamRoomSection[];
@@ -229,7 +231,7 @@ function AskPanel({ ask, onAskChoice }: Pick<ProgrammeFormRoomProps, 'ask' | 'on
 
 export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
   const {
-    active, embedded, title, attemptId, ownerKey, exitHref, saveState, lastSavedAt, onRetrySave, sections, questions,
+    active, embedded, title, attemptId, ownerKey, exitHref, saveState, resaveWaiting, lastSavedAt, onRetrySave, sections, questions,
     currentQ, onJump, revealing, onSubmit, flush, losesWork, secureCopy, session, reloadFromServer, onWriteRightChange,
     ask, onAskChoice, audio, audioExtras, progress, body,
   } = props;
@@ -247,10 +249,10 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
 
   const saveStatus = useMemo<ExamRoomSaveStatus>(() => {
     if (saveState === 'saving') return { state: 'saving', lastSavedAt: lastSavedAt ?? undefined };
-    if (saveState === 'error') return { state: 'failed', lastSavedAt: lastSavedAt ?? undefined, unsaved: 1, onRetry: onRetrySave };
+    if (saveState === 'error') return { state: 'failed', lastSavedAt: lastSavedAt ?? undefined, unsaved: 1, stopped: !resaveWaiting, onRetry: onRetrySave };
     if (saveState === 'saved' && lastSavedAt) return { state: 'saved', lastSavedAt };
     return { state: 'idle', lastSavedAt: lastSavedAt ?? undefined };
-  }, [saveState, lastSavedAt, onRetrySave]);
+  }, [saveState, resaveWaiting, lastSavedAt, onRetrySave]);
 
   // FR-011/FR-012: a runner without the lock may not write, even if nothing shows its inputs.
   const writeRightRef = useRef(onWriteRightChange);

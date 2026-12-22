@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeSaveStatusTracker, programmeAnswerFlushEntries } from '../lib/listening-programme-answer-queue.mjs';
+import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, programmeAnswerFlushEntries } from '../lib/listening-programme-answer-queue.mjs';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -130,4 +130,93 @@ test('a successful final flush clears earlier per-question failures', () => {
   const flush = tracker.beginFlush();
   assert.equal(flush.status, 'saving');
   assert.equal(tracker.finishFlush(flush.token), 'saved');
+});
+
+function scheduleHarness(t, { delays = [10, 20, 30], online = true } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const seen = { runs: 0, waiting: false, online };
+  const schedule = createProgrammeResaveSchedule({
+    delays, run: () => { seen.runs += 1; }, isOnline: () => seen.online, onWaiting: (waiting) => { seen.waiting = waiting; },
+  });
+  return { schedule, seen };
+}
+
+test('545: re-saves after growing waits and stops at the cap', (t) => {
+  const { schedule, seen } = scheduleHarness(t);
+  for (const [index, delay] of [10, 20, 30].entries()) {
+    schedule.failed();
+    assert.equal(seen.waiting, true);
+    t.mock.timers.tick(delay - 1);
+    assert.equal(seen.runs, index);
+    t.mock.timers.tick(1);
+    assert.equal(seen.runs, index + 1);
+  }
+  schedule.failed();
+  assert.equal(seen.waiting, false);
+  t.mock.timers.tick(100000);
+  assert.equal(seen.runs, 3);
+});
+
+test('545: several failures share one timer; the network returning runs at once and starts the count over', (t) => {
+  const { schedule, seen } = scheduleHarness(t, { delays: [10] });
+  schedule.failed();
+  schedule.failed();
+  schedule.runNow();
+  assert.equal(seen.runs, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(seen.runs, 1, 'the waiting timer went with the immediate run');
+  schedule.failed();
+  t.mock.timers.tick(10);
+  assert.equal(seen.runs, 2);
+});
+
+test('545: offline spends no try; stop() cancels what was waiting', (t) => {
+  const { schedule, seen } = scheduleHarness(t, { delays: [10], online: false });
+  schedule.failed();
+  t.mock.timers.tick(1000);
+  assert.deepEqual([seen.runs, seen.waiting], [0, false]);
+  seen.online = true;
+  schedule.failed();
+  schedule.stop();
+  t.mock.timers.tick(1000);
+  assert.deepEqual([seen.runs, seen.waiting], [0, false]);
+});
+
+test('545: another answer getting through reopens the count only for a failure that could work later', (t) => {
+  const { schedule, seen } = scheduleHarness(t, { delays: [10] });
+  schedule.progress();
+  t.mock.timers.tick(10);
+  assert.equal(seen.runs, 0);
+  schedule.failed();
+  t.mock.timers.tick(10);
+  schedule.failed();
+  schedule.progress();
+  t.mock.timers.tick(10);
+  assert.equal(seen.runs, 2);
+});
+
+test('545: a refusal the server would repeat is not transient', () => {
+  for (const status of [400, 401, 403, 404, 409, 422]) assert.equal(isTransientSaveError({ status }), false);
+  for (const error of [new TypeError('Failed to fetch'), { status: 408 }, { status: 429 }, { status: 503 }]) assert.equal(isTransientSaveError(error), true);
+});
+
+test('545: only failed questions without a newer write in flight are retryable, and a failed flush is split', () => {
+  const tracker = createProgrammeSaveStatusTracker();
+  const first = tracker.begin(1);
+  const second = tracker.begin(2);
+  tracker.fail(first.token);
+  assert.deepEqual(tracker.retryable(), [1]);
+  tracker.begin(1);
+  assert.deepEqual(tracker.retryable(), []);
+  tracker.fail(second.token);
+  assert.deepEqual(tracker.retryable(), [2]);
+
+  const flushed = createProgrammeSaveStatusTracker();
+  const flush = flushed.beginFlush();
+  assert.deepEqual(flushed.retryable(), []);
+  flushed.fail(flush.token);
+  flushed.splitFlushFailure([1, 2]);
+  assert.deepEqual(flushed.retryable(), [1, 2]);
+  flushed.succeed(flushed.begin(1).token);
+  assert.equal(flushed.succeed(flushed.begin(2).token), 'saved');
 });

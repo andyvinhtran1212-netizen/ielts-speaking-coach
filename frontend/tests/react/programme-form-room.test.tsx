@@ -79,6 +79,194 @@ async function ready() {
 
 const calls = (fn: ReturnType<typeof vi.fn>, suffix: string) => fn.mock.calls.filter(([url]) => String(url).endsWith(suffix));
 
+describe('failed answers go again by themselves (545)', () => {
+  const pick = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }));
+  const sent = () => api.patchWith.mock.calls.map(([, body]) => (body as { q_num: number }).q_num);
+  const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const goOnline = () => act(async () => { window.dispatchEvent(new Event('online')); });
+  let onLine: boolean;
+  const drop = () => { onLine = false; api.patchWith.mockRejectedValue(new TypeError('Failed to fetch')); act(() => { window.dispatchEvent(new Event('offline')); }); };
+  const back = () => { onLine = true; api.patchWith.mockResolvedValue({}); };
+
+  async function open(flag = true) {
+    setup({ flag });
+    onLine = true;
+    vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => onLine);
+    const view = render(<ProgrammeFormRunner testId="t1" />);
+    if (flag) await ready(); else await screen.findByText(questions[0].prompt);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    return view;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('offline: waits without sending; the network returning sends each unsaved answer exactly once', async () => {
+    await open();
+    drop();
+    pick(/Cả hai/);
+    pick(/Tiếng Anh/);
+    await settle();
+    expect(sent()).toEqual([1, 2]);
+    await settle(600000);
+    expect(sent()).toEqual([1, 2]);
+    back();
+    await goOnline();
+    await settle();
+    expect(sent()).toEqual([1, 2, 1, 2]);
+    expect(screen.getByText(/Đã lưu lúc/)).toBeTruthy();
+    await goOnline();
+    await settle(600000);
+    expect(sent()).toHaveLength(4);
+  });
+
+  it('a flapping network does not stack sends while one is in flight', async () => {
+    await open();
+    drop();
+    pick(/Cả hai/);
+    await settle();
+    let finish!: () => void;
+    onLine = true;
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    await goOnline();
+    await goOnline();
+    await goOnline();
+    expect(sent()).toEqual([1, 1]);
+    await act(async () => { finish(); });
+    await settle(600000);
+    expect(sent()).toEqual([1, 1]);
+    expect(screen.getByText(/Đã lưu lúc/)).toBeTruthy();
+  });
+
+  it('online but failing: re-saves between growing waits and stops asking once one gets through', async () => {
+    await open();
+    api.patchWith.mockRejectedValue(Object.assign(new Error('busy'), { status: 503 }));
+    pick(/Cả hai/);
+    await settle();
+    await settle(2000);
+    expect(sent()).toHaveLength(2);
+    await settle(4999);
+    expect(sent()).toHaveLength(2);
+    api.patchWith.mockResolvedValue({});
+    await settle(1);
+    expect(sent()).toHaveLength(3);
+    await settle(600000);
+    expect(sent()).toHaveLength(3);
+    expect(screen.getByText(/Đã lưu lúc/)).toBeTruthy();
+  });
+
+  it('out of tries: five re-saves, then only the button sends, and it starts a new round', async () => {
+    await open();
+    api.patchWith.mockRejectedValue(Object.assign(new Error('busy'), { status: 503 }));
+    pick(/Cả hai/);
+    await settle();
+    expect(screen.getByText('Chưa lưu được, đang thử lại')).toBeTruthy();
+    for (const wait of [2000, 5000, 15000, 30000, 60000]) await settle(wait);
+    expect(sent()).toHaveLength(6);
+    await settle(3600000);
+    expect(sent()).toHaveLength(6);
+    expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
+    expect(screen.getByText('Chưa lưu được')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await settle();
+    expect(sent()).toHaveLength(7);
+    api.patchWith.mockResolvedValue({});
+    await settle(2000);
+    expect(sent()).toHaveLength(8);
+    expect(screen.getByText(/Đã lưu lúc/)).toBeTruthy();
+  });
+
+  it('pressing the button while a re-save is waiting sends once and drops the waiting one', async () => {
+    await open();
+    api.patchWith.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }));
+    pick(/Cả hai/);
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await settle(600000);
+    expect(sent()).toHaveLength(2);
+    expect(screen.getByText(/Đã lưu lúc/)).toBeTruthy();
+  });
+
+  it('a refused answer (422) is not re-sent on a timer', async () => {
+    await open();
+    api.patchWith.mockRejectedValue(Object.assign(new Error('bad'), { status: 422 }));
+    pick(/Cả hai/);
+    await settle(600000);
+    expect(sent()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Thử lưu lại' })).toBeTruthy();
+  });
+
+  it('signed out: neither the timer nor the network returning sends', async () => {
+    await open();
+    api.patchWith.mockRejectedValue(Object.assign(new Error('401'), { status: 401 }));
+    pick(/Cả hai/);
+    await settle(600000);
+    await goOnline();
+    await settle(600000);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('leaving the page removes the listener and the waiting re-save', async () => {
+    const view = await open();
+    api.patchWith.mockRejectedValue(Object.assign(new Error('busy'), { status: 503 }));
+    pick(/Cả hai/);
+    await settle();
+    view.unmount();
+    await goOnline();
+    await settle(600000);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('page without the room: the network returning re-saves once; no timer, same words', async () => {
+    await open(false);
+    drop();
+    pick(/Cả hai/);
+    await settle();
+    expect(screen.getByText('Có câu chưa lưu được — hãy thử lại')).toBeTruthy();
+    back();
+    await settle(600000);
+    expect(sent()).toHaveLength(1);
+    await goOnline();
+    await goOnline();
+    await settle();
+    expect(sent()).toEqual([1, 1]);
+    expect(screen.getByText('Đã lưu')).toBeTruthy();
+  });
+
+  it('page without the room: after a submit stopped by a lost connection, the return saves every answer and says so', async () => {
+    await open(false);
+    pick(/Cả hai/);
+    await settle();
+    drop();
+    fireEvent.click(document.querySelector('footer.programme-submit button') as HTMLButtonElement);
+    await settle();
+    expect(calls(api.postWith, '/submit')).toHaveLength(0);
+    back();
+    await goOnline();
+    await settle();
+    expect(screen.getByText('Đã lưu')).toBeTruthy();
+    expect(calls(api.postWith, '/submit')).toHaveLength(0);
+  });
+
+  it('while a submit is running the network returning sends nothing', async () => {
+    await open(false);
+    drop();
+    pick(/Cả hai/);
+    await settle();
+    let finish!: () => void;
+    onLine = true;
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    fireEvent.click(document.querySelector('footer.programme-submit button') as HTMLButtonElement);
+    await settle();
+    await goOnline();
+    expect(sent()).toEqual([1, 1]);
+    await act(async () => { finish(); });
+    await settle();
+    expect(calls(api.postWith, '/submit')).toHaveLength(1);
+    await goOnline();
+    await settle(600000);
+    expect(sent()).toEqual([1, 1]);
+  });
+});
+
 describe('flag off (FR-001)', () => {
   it('keeps the current runner: native audio controls, own footer, no exam room', async () => {
     setup({ flag: false });

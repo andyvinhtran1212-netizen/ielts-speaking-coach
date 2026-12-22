@@ -176,7 +176,92 @@ export function createProgrammeSaveStatusTracker() {
     failures.clear();
   }
 
-  return { begin, beginFlush, succeed, fail, finishFlush, reset, status };
+  /**
+   * A failed final flush does not say which answer was refused. Before a
+   * re-save, blame the given questions one by one so each success clears its own.
+   * @param {number[]} qNums
+   */
+  function splitFlushFailure(qNums) {
+    if (failures.delete('flush')) for (const qNum of qNums) failures.add(qNum);
+  }
+
+  /** Failed questions with no newer write in flight. @returns {number[]} */
+  function retryable() {
+    const busy = new Set(pending.values());
+    return busy.has('flush') ? [] : /** @type {number[]} */ ([...failures].filter((key) => key !== 'flush' && !busy.has(key)));
+  }
+
+  return { begin, beginFlush, succeed, fail, finishFlush, reset, status, splitFlushFailure, retryable };
+}
+
+/** PROGRAMME-FORM-ONLINE-RESAVE-1: waits between automatic re-saves; the length is the cap. */
+export const PROGRAMME_RESAVE_DELAYS_MS = Object.freeze([2000, 5000, 15000, 30000, 60000]);
+
+/**
+ * A refusal the server will repeat (bad value, closed attempt, signed out) is
+ * not worth an automatic re-save; a lost connection or a busy server is.
+ * @param {unknown} error
+ */
+export function isTransientSaveError(error) {
+  const status = Number(/** @type {{ status?: unknown } | null} */ (error)?.status) || 0;
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+/**
+ * When to re-save failed answers without a click: at once when the network
+ * comes back, otherwise after growing waits, and never more than
+ * `delays.length` times until something succeeds, the network returns or the
+ * learner presses the button. One timer at most, so repeated failures and a
+ * flapping network cannot stack re-saves. Offline, it waits for the network
+ * instead of spending tries.
+ *
+ * @param {{ delays: readonly number[], run: () => void, isOnline: () => boolean, onWaiting: (waiting: boolean) => void }} options
+ */
+export function createProgrammeResaveSchedule({ delays, run, isOnline, onWaiting }) {
+  let used = 0;
+  /** A failure that could work later is still open. */
+  let owed = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+
+  function cancelTimer() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  /** A save failed and could work later. */
+  function failed() {
+    owed = true;
+    if (timer !== null) return;
+    if (!isOnline() || used >= delays.length) { onWaiting(false); return; }
+    timer = setTimeout(() => { timer = null; run(); }, delays[used]);
+    used += 1;
+    onWaiting(true);
+  }
+
+  /** Another answer got through while failures remain: the server answers again. */
+  function progress() {
+    if (!owed) return;
+    used = 0;
+    failed();
+  }
+
+  /** The network is back, or the learner pressed the button: start over, now. */
+  function runNow() {
+    cancelTimer();
+    used = 0;
+    run();
+  }
+
+  /** Nothing is left to re-save, or the page is going away. */
+  function stop() {
+    cancelTimer();
+    used = 0;
+    owed = false;
+    onWaiting(false);
+  }
+
+  return { failed, progress, runNow, stop };
 }
 
 /** @param {unknown} value */

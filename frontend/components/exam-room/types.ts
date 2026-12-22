@@ -15,7 +15,8 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; onRetry(): void };
+  /** `stopped`: nothing is being re-sent right now, so the text must not say it is. */
+  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry(): void };
 
 export type ExamRoomSubmitOutcome =
   | 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual' | 'closed_unconfirmed'
