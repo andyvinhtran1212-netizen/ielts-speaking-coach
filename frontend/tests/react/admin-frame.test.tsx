@@ -63,10 +63,17 @@ describe('AdminFrame', () => {
     // Item 161: the read is bound to the signed-in session (owner check), not to a signal.
     expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { assertSessionOwner: expect.any(Function) });
     expect(within(group).getByRole('link', { name: /Yêu cầu chấm lại/ }).textContent).not.toMatch(/\d/);
-    // "Speaking" grading has no page yet: dimmed, not a link, no number.
-    const speaking = within(group).getByText('Speaking').closest('[aria-disabled="true"]');
-    expect(speaking?.getAttribute('title')).toBe('Chưa mở');
-    expect(speaking?.textContent).not.toMatch(/\d/);
+    // Item 432: "Speaking" grading is a live page now; with no number in the
+    // attention payload it shows none.
+    const speaking = within(group).getByRole('link', { name: /Speaking/ });
+    expect(speaking.getAttribute('href')).toBe('/admin/speaking/grading');
+    expect(speaking.textContent).not.toMatch(/\d/);
+    // A page not built yet stays dimmed, not a link, no number.
+    fireEvent.click(within(sidebar()).getAllByRole('button', { name: /Học viên và quyền truy cập/ }).find((b) => b.getAttribute('aria-expanded') === 'false')!);
+    const learners = within(sidebar()).getByRole('group', { name: 'Học viên và quyền truy cập' });
+    const planned = within(learners).getByText('Gửi thông báo').closest('[aria-disabled="true"]');
+    expect(planned?.getAttribute('title')).toBe('Chưa mở');
+    expect(planned?.textContent).not.toMatch(/\d/);
   });
 
   it('keeps the frame and no numbers when /admin/attention fails', async () => {

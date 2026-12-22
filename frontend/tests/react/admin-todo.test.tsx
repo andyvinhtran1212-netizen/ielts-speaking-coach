@@ -70,7 +70,8 @@ describe('AdminTodo', () => {
     expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('Không có');
     expect(screen.queryByRole('rowheader', { name: /Kỳ thi hôm nay/ })).toBeNull();
     // Links only for live pages.
-    expect(within(row(/^Bài Speaking thi thử chờ chấm$/)).queryByRole('link')).toBeNull();
+    // Item 432: the Speaking queue page is live.
+    expect(within(row(/^Bài Speaking thi thử chờ chấm$/)).getByRole('link').getAttribute('href')).toBe('/admin/speaking/grading');
     expect(within(row(/^Đơn đăng ký$/)).getByRole('link').getAttribute('href')).toBe('/admin/enrollments');
     expect(screen.getByRole('rowheader', { name: 'Lớp IELTS 6.5 T3' }).closest('tr')?.textContent).toContain('Chưa có bài giao');
     expect(screen.getByRole('link', { name: 'Mở lớp' }).getAttribute('href')).toBe('/admin/classes/c1');
