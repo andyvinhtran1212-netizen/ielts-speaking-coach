@@ -6,7 +6,7 @@
   Plan 5.4 names this ``PUT``; the API's CORS allow-list (``main._CORS_METHODS``)
   has no PUT and every other update endpoint is PATCH (see routers/admin_flags),
   so a PUT would fail the browser preflight from the admin frontend.
-* ``GET  /admin/settings/learner-starters`` — admin, or a teacher read-only;
+* ``GET  /admin/settings/learner-starters`` — admin only (matches AdminAccessGate on /admin/settings);
   ``PATCH`` — admin. The starter paper per skill (LEARNERCORE-0063 FR-126,
   ``services/learner_starters``).
 * ``GET  /admin/settings/log`` — admin; newest first, ``cursor`` pages back.
@@ -165,8 +165,8 @@ async def _starter_items(values) -> list[dict[str, Any]]:
 
 @router.get("/admin/settings/learner-starters", response_model=StarterList)
 async def get_learner_starters(authorization: str | None = Header(default=None)):
-    """The starter paper of each skill (LEARNERCORE-0063 FR-126); a teacher reads only."""
-    await require_instructor(authorization)
+    """The starter paper of each skill (LEARNERCORE-0063 FR-126); admin only to match /admin/settings."""
+    await require_admin(authorization)
     try:
         values = await learner_starters.get()
     except learner_starters.StartersUnavailable:

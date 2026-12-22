@@ -85,6 +85,8 @@ def db(monkeypatch):
     fake.tables.update({
         "listening_public_practice_catalog": [_listening()],
         "reading_public_practice_catalog": [_reading()],
+        "listening_content": [],
+        "reading_passages": [],
         "topics": [{"id": ST, "title": "Hometown", "part": 1, "is_active": True}],
     })
     monkeypatch.setattr(learner_starters, "supabase_admin", fake)
@@ -132,8 +134,11 @@ def _stored(db):
 # ── read ─────────────────────────────────────────────────────────────────────
 
 
-def test_unset_reads_as_four_nulls_and_a_teacher_may_read(client):
+def test_unset_reads_as_four_nulls_for_admin_and_teacher_gets_403(client):
     client.who["role"] = "teacher"
+    assert client.get(URL).status_code == 403
+
+    client.who["role"] = "admin"
     res = client.get(URL)
     assert res.status_code == 200
     assert res.json()["items"] == [
@@ -413,3 +418,92 @@ def test_candidates_read_failure_returns_503(db, client):
     res = client.get(CANDIDATES_URL, params={"skill": "reading"})
     assert res.status_code == 503
     assert res.json()["detail"]["code"] == "starter_candidates_unavailable"
+
+
+@pytest.mark.parametrize("skill,table,row,child_table,child_row", [
+    (
+        "reading",
+        "reading_public_practice_catalog",
+        _reading(id=RT, test_id="R-SAFE", title="Innocent Reading", metadata={}),
+        "reading_passages",
+        {"test_id": RT, "slug": "cam-18-t1-p1", "metadata": {}},
+    ),
+    (
+        "listening",
+        "listening_public_practice_catalog",
+        _listening(id=LT, test_id="L-SAFE", title="Innocent Listening", metadata={}),
+        "listening_content",
+        {"test_id": LT, "metadata": {"source": "cambridge"}},
+    ),
+])
+def test_child_cambridge_rows_excluded_from_candidates_and_refused_on_patch(
+    db, client, skill, table, row, child_table, child_row,
+):
+    db.tables[table] = [row]
+    db.tables[child_table] = [child_row]
+
+    cand = client.get(CANDIDATES_URL, params={"skill": skill})
+    assert cand.status_code == 200
+    assert cand.json() == {"items": [], "truncated": False}
+
+    ident = RT if skill == "reading" else LT
+    res = _patch(client, [{"skill": skill, "value": {"test_uuid": ident}}])
+    assert res.status_code == 422
+    assert res.json()["detail"] == {
+        "code": "starter_paper_unavailable",
+        "message": learner_starters.UNAVAILABLE[1],
+        "skill": skill,
+    }
+
+
+@pytest.mark.parametrize("skill,child_table,ident", [
+    ("reading", "reading_passages", RT),
+    ("listening", "listening_content", LT),
+])
+def test_child_table_read_failure_fails_closed(db, client, skill, child_table, ident):
+    db.fail.add(child_table)
+
+    cand = client.get(CANDIDATES_URL, params={"skill": skill})
+    assert cand.status_code == 503
+    assert cand.json()["detail"]["code"] == "starter_candidates_unavailable"
+
+    patch_res = _patch(client, [{"skill": skill, "value": {"test_uuid": ident}}])
+    assert patch_res.status_code == 503
+    assert patch_res.json()["detail"]["code"] == "settings_write_failed"
+
+    out = learner_starters.items(db, {skill: {"test_uuid": ident}})
+    row = next(item for item in out if item["skill"] == skill)
+    assert row["available"] is None
+
+
+def test_candidates_searches_beyond_1000_rows_before_truncating(db, client):
+    rows = [
+        _reading(
+            id=f"r-{i:04d}",
+            test_id=f"R-{i:04d}",
+            title=f"Reading Paper {i:04d}",
+            created_at=f"2026-12-{(i // 50) + 1:02d}T{(i % 24):02d}:{(i % 60):02d}:00Z",
+        )
+        for i in range(1050)
+    ]
+    rows.append(
+        _reading(
+            id="r-old-target",
+            test_id="R-OLD",
+            title="Bài cũ vượt 1000",
+            created_at="2020-01-01T00:00:00Z",
+        )
+    )
+    db.tables["reading_public_practice_catalog"] = rows
+
+    found = client.get(CANDIDATES_URL, params={"skill": "reading", "q": "vượt 1000"})
+    assert found.status_code == 200
+    assert found.json() == {
+        "items": [{"id": "r-old-target", "title": "Bài cũ vượt 1000"}],
+        "truncated": False,
+    }
+
+    unfiltered = client.get(CANDIDATES_URL, params={"skill": "reading"})
+    assert unfiltered.status_code == 200
+    assert len(unfiltered.json()["items"]) == 200
+    assert unfiltered.json()["truncated"] is True
