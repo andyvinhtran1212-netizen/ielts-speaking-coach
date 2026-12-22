@@ -14,6 +14,13 @@ const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcom
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
 const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
+const RETURNING_SKILLS = new Set(['speaking', 'reading', 'listening', 'writing']);
+const SKILL_HUBS = {
+  speaking: '/speaking',
+  reading: '/reading',
+  listening: '/listening',
+  writing: '/writing',
+};
 
 function objectOf(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -119,6 +126,46 @@ function normalizeAccessItem(value) {
   };
 }
 
+function normalizeReturning(value) {
+  const row = objectOf(value);
+  const daysAway = countOf(row?.days_away);
+  const lastDay = textOf(row?.last_day);
+  if (!row || daysAway === null || daysAway < 7 || !lastDay) return null;
+  const rawLast = objectOf(row.last);
+  let last = null;
+  if (rawLast && RETURNING_SKILLS.has(rawLast.skill) && textOf(rawLast.title)) {
+    last = {
+      skill: rawLast.skill,
+      title: textOf(rawLast.title),
+      reviewHref: safePath(rawLast.review_href),
+    };
+  }
+  return { daysAway, lastDay, last };
+}
+
+/**
+ * Single next-step CTA for returning learners (TODAY-RETURNING-1 / D-235):
+ * assigned[0] -> resume[0] -> next_lesson -> skill hub of last.skill (or /practice).
+ */
+export function returningNextAction(today) {
+  const assigned = listOf(today?.assigned);
+  if (!today?.degraded?.has('assigned') && assigned.length > 0) {
+    return { kind: 'assigned', label: 'Làm bài được giao', item: assigned[0] };
+  }
+  const resume = listOf(today?.resume);
+  if (resume.length > 0 && resume[0]?.href) {
+    return { kind: 'link', label: 'Tiếp tục bài đang dở', href: resume[0].href };
+  }
+  if (today?.nextLesson?.href) {
+    return { kind: 'link', label: lessonActionCopy(today.nextLesson), href: today.nextLesson.href };
+  }
+  const skill = today?.returning?.last?.skill;
+  if (skill && SKILL_HUBS[skill]) {
+    return { kind: 'link', label: `Luyện ${skill[0].toUpperCase()}${skill.slice(1)}`, href: SKILL_HUBS[skill] };
+  }
+  return { kind: 'link', label: 'Luyện tập', href: '/practice' };
+}
+
 function normalizeRepeatError(value) {
   const row = objectOf(value);
   const label = textOf(row?.label);
@@ -200,6 +247,7 @@ export function normalizeToday(value) {
     seenCursor: textOf(cursor?.seen_until) && textOf(cursor?.seen_key)
       ? { seen_until: textOf(cursor.seen_until), seen_key: textOf(cursor.seen_key) } : null,
     repeatError: normalizeRepeatError(row.repeat_error),
+    returning: normalizeReturning(row.returning),
     trialTodayLeft: countOf(row.trial_today_left),
     mockExams: listOf(row.mock_exams).map(normalizeMockExam).filter(Boolean),
     degraded: new Set(degraded),

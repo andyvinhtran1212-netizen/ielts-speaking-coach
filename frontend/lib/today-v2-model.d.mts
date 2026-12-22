@@ -33,6 +33,19 @@ export type TodayAccessBannerView = {
   renewHref: string | null;
 };
 export type TodayRepeatError = { label: string; count: number; of: number; totalErrors: number; reviewHref: string | null };
+export type TodayReturningLast = {
+  skill: 'speaking' | 'reading' | 'listening' | 'writing';
+  title: string;
+  reviewHref: string | null;
+};
+export type TodayReturning = {
+  daysAway: number;
+  lastDay: string;
+  last: TodayReturningLast | null;
+};
+export type TodayReturningAction =
+  | { kind: 'assigned'; label: string; item: unknown }
+  | { kind: 'link'; label: string; href: string };
 export type TodayNextLesson = {
   courseName: string | null; stageNo: number | null; lessonNo: number | null; lessonCount: number | null;
   title: string; videoSeconds: number | null; practiceItems: number | null; resumeSeconds: number | null; href: string;
@@ -60,6 +73,7 @@ export type Today = {
   newResults: TodayResult[];
   seenCursor: { seen_until: string; seen_key: string } | null;
   repeatError: TodayRepeatError | null;
+  returning: TodayReturning | null;
   trialTodayLeft: number | null;
   mockExams: TodayMockExam[];
   degraded: Set<string>;
@@ -85,6 +99,7 @@ export function vnDayMonthCopy(value: unknown): string | null;
 export function creditsUpcomingCopy(credits: TodayCredits | null | undefined): string;
 export function accessBannerView(today: Today | null | undefined): TodayAccessBannerView | null;
 export function resumeKindCopy(kind: string): string;
+export function returningNextAction(today: Today | null | undefined): TodayReturningAction;
 export function assignedRows<R extends { isMissing?: boolean; assignment?: { dueAt?: string | null } }>(
   rows: Array<R | null>, now?: number,
 ): Array<{ row: R; overdue: boolean }>;
