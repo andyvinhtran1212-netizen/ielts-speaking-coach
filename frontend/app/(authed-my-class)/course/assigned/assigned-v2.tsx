@@ -23,6 +23,7 @@ import '@/styles/av2/base.css';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -334,21 +335,23 @@ export function AssignedV2({ accountId }: { accountId: string }) {
   }
 
   return (
-    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
-        <header className={styles.header}>
-          <h1 className={styles.heading}>Lộ trình</h1>
-          <p className={styles.lead}>
-            Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
-          </p>
-        </header>
-        <nav className={styles.cards} aria-label="Lộ trình">
-          <a className={styles.card} href="/course">Các khoá và bài học</a>
-          <a className={styles.card} href="/course/assigned" aria-current="page">{assignedCardLabel(count)}</a>
-          {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
-        </nav>
-        {body}
-      </main>
+    <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
+      <LearnerFrame>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+          <header className={styles.header}>
+            <h1 className={styles.heading}>Lộ trình</h1>
+            <p className={styles.lead}>
+              Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
+            </p>
+          </header>
+          <nav className={styles.cards} aria-label="Lộ trình">
+            <a className={styles.card} href="/course">Các khoá và bài học</a>
+            <a className={styles.card} href="/course/assigned" aria-current="page">{assignedCardLabel(count)}</a>
+            {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
+          </nav>
+          {body}
+        </div>
+      </LearnerFrame>
     </div>
   );
 }

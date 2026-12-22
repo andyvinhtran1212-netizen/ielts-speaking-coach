@@ -4,12 +4,6 @@
    is explicit. Desktop: sessions left, the open session right. Phone (sheet
    screen 4): the list first, then the open session with "‹ Danh sách buổi". */
 
-.page {
-  background: var(--av2-paper);
-  color: var(--av2-ink);
-  box-sizing: border-box;
-}
-
 .main {
   box-sizing: border-box;
   max-width: 1040px;
