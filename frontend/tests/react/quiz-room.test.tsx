@@ -107,6 +107,17 @@ describe('flag on: the practice room', () => {
     await screen.findByText(/Câu 2 · Đã thuộc/);
   });
 
+  it('on a phone the count is its own line, not the end of a title the bar cuts', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const view = render(<QuizPlayer />);
+    await screen.findByText(/Meaning of/);
+    expect(screen.getByText('Câu 1 · Đã thuộc 0/2').closest('header')).toBeNull();
+    expect(view.container.querySelector('header')!.textContent).not.toContain('Câu 1');
+    await answerShown();
+    fireEvent.click(screen.getByRole('button', { name: 'Câu tiếp theo' }));
+    expect(await screen.findByText(/^Câu 2 · Đã thuộc/)).toBeTruthy();
+  });
+
   it('asks before a reset in the page, Giữ tiến độ first, and only "Xoá và làm lại" calls reset', async () => {
     resume = MASTERED;
     const confirm = vi.fn(() => true);

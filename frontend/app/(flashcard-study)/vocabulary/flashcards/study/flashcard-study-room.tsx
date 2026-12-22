@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
 import { DUE_BATCH_SIZE, dueRemainingCount, nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
+import { useIsPhoneWidth } from '@/lib/use-phone-width';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 import styles from './flashcard-study-room.module.css';
@@ -152,6 +153,8 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   const { phase, cards, index, flipped, revealed, publicMode } = props;
   const card = cards[index] || null;
   const counter = phase === 'active' && cards.length ? `Thẻ ${index + 1} trên ${cards.length}` : undefined;
+  // FR-005: on a phone the bar cuts the title with "…" and would take the counter with it.
+  const phone = useIsPhoneWidth();
   const ratingLocked = !revealed || props.busy || props.hasPending;
   const stageRef = useFitStage(phase === 'active' && Boolean(card));
 
@@ -219,6 +222,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     const personalContent = !publicMode && Boolean(card.definitionVi || card.definitionEn || card.example);
     body = (
       <div ref={stageRef} className={styles.stage}>
+        {phone ? <p className={styles.counter}>{counter}</p> : null}
         {typeof props.totalDue === 'number' && props.totalDue > DUE_BATCH_SIZE ? (
           <p className={styles.muted}>Mẻ {DUE_BATCH_SIZE} thẻ trong tổng số {props.totalDue} thẻ đến hạn</p>
         ) : null}
@@ -303,7 +307,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
         surface="drill"
         attemptKey={props.attemptKey}
         title={props.title}
-        subtitle={counter}
+        subtitle={phone ? undefined : counter}
         saveStatus={saveStatus}
         layout={{ kind: 'single', body: <div className={styles.body}>{body}</div> }}
         exit={{ href: props.returnHref, flush: props.flush, losesWork: () => unsaved > 0 }}

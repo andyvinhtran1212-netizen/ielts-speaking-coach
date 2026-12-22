@@ -21,6 +21,7 @@
   /* height is set by useFitStage to what the window leaves under the bars */
   min-height: 360px;
 }
+.counter { margin: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); font-variant-numeric: tabular-nums; }
 .card {
   flex: 1 1 auto;
   min-height: 0;
