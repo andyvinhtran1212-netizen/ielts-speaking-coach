@@ -163,14 +163,18 @@
   color: var(--av-primary);
 }
 
+/* On a <table>: automatic layout ignores the 1px width and grows to the full
+   row, which widened the page on phones. Fixed layout and wrapping keep it
+   small while it stays a real table for screen readers. */
 .srOnly {
   position: absolute;
+  table-layout: fixed;
   width: 1px;
   height: 1px;
   padding: 0;
   margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+  white-space: normal;
   border: 0;
 }
