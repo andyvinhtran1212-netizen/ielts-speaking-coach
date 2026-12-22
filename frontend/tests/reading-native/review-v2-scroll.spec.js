@@ -19,7 +19,7 @@ const reading = {
   })),
 };
 const listening = {
-  attempt_id: ATTEMPT, test_id: 'LIS-LONG', title: 'Museum briefing', status: 'submitted', score: 7, max_score: 14, band_estimate: 6,
+  retry_allowed: true, attempt_id: ATTEMPT, test_id: 'LIS-LONG', title: 'Museum briefing', status: 'submitted', score: 7, max_score: 14, band_estimate: 6,
   audio_url: 'https://audio.test/long.mp3', audio_duration: 1800,
   sections: [1, 2].map((section) => ({
     section_num: section, theme: `Theme ${section}`,
@@ -49,7 +49,7 @@ async function open(page, skill, size, learnerV2 = true) {
     handleApi: async ({ route, url }) => {
       const json = url.pathname === '/auth/me' ? { ...me, learner_v2_enabled: learnerV2 }
         : url.pathname.endsWith(`/attempts/${ATTEMPT}/review`) ? (skill === 'reading' ? reading : listening)
-          : null;
+          : url.pathname === '/api/review-notes' ? { notes: [] } : null;
       if (!json) return false;
       await route.fulfill({ json, headers: cors });
       return true;
@@ -197,3 +197,49 @@ test('listening keeps one column at 820 and shows both at 821', async ({ page })
   await expect(page.locator('#listening-review-q-1')).toBeVisible();
   await expect(page.locator('.rv-panes')).toBeHidden();
 });
+
+// LIS-REVIEW-V2-PHONE-NAV-1 (D-627): the player used to lie over the phone's bottom menu.
+for (const size of [{ width: 390, height: 664 }, { width: 360, height: 640 }]) {
+  test(`listening ${size.width}: the menu and the player are both at hand, and step aside for a note`, async ({ page }) => {
+    await open(page, 'listening', size);
+    const reach = () => page.evaluate(() => {
+      const hit = (el) => { const box = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)); };
+      const bar = document.querySelector('.lr-bottombar'); const box = bar.getBoundingClientRect();
+      const menu = [...document.querySelectorAll('.av2-root nav')].find((nav) => { const at = nav.getBoundingClientRect(); return at.height && Math.abs(at.bottom - innerHeight) <= 1; });
+      return {
+        menu: [...menu.querySelectorAll('a, button')].filter((el) => !hit(el)).map((el) => el.outerHTML.slice(0, 90)), player: hit(bar.querySelector('audio-player')),
+        edges: [Math.round(box.left), Math.round(box.right)], share: (innerHeight - box.top) / innerHeight, overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    for (const retrying of [false, true]) {
+      if (retrying) await page.getByRole('button', { name: 'Thử lại câu sai trước' }).click();
+      await page.locator(SKILLS.listening.card(6)).evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
+      const seen = await reach();
+      expect(seen).toMatchObject({ menu: [], player: true, edges: [0, size.width] });
+      expect(seen.overflow).toBeLessThanOrEqual(0);
+      expect(seen.share).toBeLessThanOrEqual(0.4);
+    }
+    await page.getByRole('button', { name: 'Thử lại câu sai trước' }).click();
+
+    // The last button of the page is clear of the player.
+    await toPageEnd(page);
+    const last = await page.locator('.exam-questions').locator('a:visible, button:visible').last().boundingBox();
+    expect(last.y + last.height).toBeLessThanOrEqual((await settled(page, '.lr-bottombar')).top);
+
+    // Half the height is what a keyboard leaves.
+    await page.locator(`${SKILLS.listening.card(6)} .lr-card__top`).click();
+    const note = page.locator(SKILLS.listening.card(6)).getByLabel('Ghi chú của bạn');
+    await note.click();
+    await page.setViewportSize({ width: size.width, height: 340 });
+    await note.evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'nearest' }));
+    await note.pressSequentially('đổi ngày');
+    const covered = await note.evaluate((el) => {
+      const box = el.getBoundingClientRect(); const bar = document.querySelector('.lr-bottombar').getBoundingClientRect();
+      return bar.top < box.bottom && bar.bottom > box.top;
+    });
+    expect(covered).toBe(false);
+    await note.blur();
+    await page.setViewportSize(size);
+    expect((await reach()).player).toBe(true);
+  });
+}

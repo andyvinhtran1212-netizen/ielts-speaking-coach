@@ -700,7 +700,16 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
   .rv2-root .exam-split:has(> #lr-transcript-pane) { grid-template-columns: minmax(0, 1fr); }
   .rv2-root .exam-split[data-pane='questions'] > #lr-transcript-pane,
   .rv2-root .exam-split[data-pane='source']:has(> #lr-transcript-pane) > .exam-questions { display: none; }
-  .rv2-root #lr-transcript-pane { position: static; max-height: none; padding: 0; overflow: visible; }
+  .rv2-root #lr-transcript-pane { position: static; height: auto; max-height: none; padding: 0; overflow: visible; }
+  .rv2-root .lr-bottombar { width: auto; max-width: none; margin-inline: calc(-1 * var(--av2-space-10)); padding-inline: var(--av2-space-10); }
+}
+
+/* LIS-REVIEW-V2-PHONE-NAV-1: the hint line leaves its room to the questions. While
+ * a note is being typed the keyboard takes half the screen, so the strip steps
+ * back to its place in the page; it keeps its space, and the audio plays on. */
+@media (max-width: 820px) {
+  .rv2-root .lr-player-label { display: none; }
+  .rv2-root:has(.rv-note__input:focus) :is(.exam-palette, .lr-bottombar) { position: relative; bottom: auto; }
 }
 
 @media (max-width: 767px) {
@@ -718,7 +727,7 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 
   .rv2-root .exam-passage,
   .rv2-root #rr-passage-pane,
-  .rv2-root #lr-transcript-pane { position: static; max-height: none; padding: 0; overflow: visible; border: 0; }
+  .rv2-root #lr-transcript-pane { position: static; height: auto; max-height: none; padding: 0; overflow: visible; border: 0; }
 
   .rv2-root :is(.rr-card, .lr-card) { padding-left: var(--av2-space-5); }
   .rv2-root .rr-card__tag { flex-basis: 0; order: 0; }
@@ -733,7 +742,8 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
   /* The shell's five-item bar holds the bottom edge on a phone. The Listening
    * strip keeps only the player there: every question is in the list above. */
   .rv2-root :is(.exam-palette, .lr-bottombar) { bottom: calc(var(--av2-bottombar-h) + env(safe-area-inset-bottom)); }
-  .rv2-root :is(.lr-player-label, .lr-palette-strip) { display: none; }
+  .rv2-root .lr-palette-strip { display: none; }
+  .rv2-root :is(.exam-palette, .lr-bottombar) { width: auto; max-width: none; margin-inline: calc(-1 * var(--av2-space-7)); padding-inline: var(--av2-space-7); }
 }
 
 @media print {
