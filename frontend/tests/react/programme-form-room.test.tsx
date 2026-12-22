@@ -1,6 +1,6 @@
 // EXAMLISTENP-0069 T002: the exam-room branch of the Listening practice runner.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ProgrammeFormRunner } from '@/app/(authed-listening-player)/listening/programmes/form/[testId]/programme-form-runner';
 import { createProgrammeLocalCopyStore } from '@/app/(authed-listening-player)/listening/programmes/form/[testId]/programme-form-room-store';
@@ -558,6 +558,21 @@ describe('flag on', () => {
     render(<ProgrammeFormRunner testId="t1" />);
     await ready();
     expect(screen.getByRole('slider', { name: 'Vị trí trong bài nghe' }).getAttribute('aria-valuetext')).toContain('2:05');
+  });
+
+  it.each([['practice', 'allowed'], ['once-only', 'once']])('a %s recording refused before the room listened says so, and a reload that works clears it', async (_name, replay) => {
+    let failed: MediaError | null = { code: 4 } as MediaError;
+    setup({ replay });
+    // jsdom has no `error` on media elements.
+    Object.defineProperty(HTMLMediaElement.prototype, 'error', { configurable: true, get: () => failed });
+    onTestFinished(() => { Reflect.deleteProperty(HTMLMediaElement.prototype, 'error'); });
+    const { container } = render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    expect(screen.getByRole('alert').textContent).toContain('Chưa tải được bài nghe');
+    failed = null;
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Tải lại bài nghe' }));
+    fireEvent(container.querySelector('audio')!, new Event('loadedmetadata'));
+    expect(screen.queryByText('Chưa tải được bài nghe')).toBeNull();
   });
 
   it('keeps the height of a player lying above the questions clear when the window scrolls to one', async () => {

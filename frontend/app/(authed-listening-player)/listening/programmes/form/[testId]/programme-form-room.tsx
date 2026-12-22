@@ -62,8 +62,9 @@ function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: st
       ['error', () => read({ error: true, playing: false })],
     ];
     for (const [name, fn] of handlers) element.addEventListener(name, fn);
-    // A cached file can have its metadata before this effect runs; its event is already gone.
-    if (element.readyState >= 1) read();
+    // A cached file can have its metadata, and a refused one its error, before this effect runs: the event is already gone.
+    if (element.error) read({ error: true, playing: false });
+    else if (element.readyState >= 1) read();
     return () => { for (const [name, fn] of handlers) element.removeEventListener(name, fn); };
   }, [audioRef, version]);
   return { snapshot, loop, setLoop };
