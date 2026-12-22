@@ -4,12 +4,6 @@
    is explicit. Desktop: sessions left, the open session right. Phone (sheet
    screen 4): the list first, then the open session with "‹ Danh sách buổi". */
 
-.page {
-  background: var(--av2-paper);
-  color: var(--av2-ink);
-  box-sizing: border-box;
-}
-
 .main {
   box-sizing: border-box;
   max-width: 1040px;
@@ -29,9 +23,10 @@
   min-width: 0;
 }
 
-.heading,
-.className,
-.detailTitle {
+/* Heading sizes: the class is doubled because base.css's `.av2-root h1/h2/h3` beats one class. */
+.heading.heading,
+.className.className,
+.detailTitle.detailTitle {
   margin: 0;
   font-family: var(--av2-font-serif);
   line-height: var(--av2-lh-tight);
@@ -39,9 +34,9 @@
   color: var(--av2-ink);
 }
 
-.heading { font-size: var(--av2-fs-24); }
-.className,
-.detailTitle { font-size: var(--av2-fs-20); }
+.heading.heading { font-size: var(--av2-fs-40); }
+.className.className,
+.detailTitle.detailTitle { font-size: var(--av2-fs-20); }
 
 .lead,
 .meta,
@@ -187,7 +182,7 @@
   gap: var(--av2-space-2);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -208,12 +203,20 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
   padding: 0 var(--av2-space-3);
   border: var(--av2-rule-w) solid var(--av2-ink);
   color: var(--av2-ink);
   text-decoration: none;
   font-size: var(--av2-fs-14);
+}
+
+/* A 44px target; two classes so it wins over the small button's own height. */
+.row .action {
+  flex: none;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
 }
 
 .more {
@@ -244,6 +247,7 @@
     padding: var(--av2-space-4) var(--av2-space-4) calc(var(--av2-space-10) + var(--av2-bottombar-h));
   }
 
+  .heading.heading { font-size: var(--av2-fs-24); }
   .split { grid-template-columns: minmax(0, 1fr); }
   .back { display: inline; }
   .picker { min-width: 0; width: 100%; }
