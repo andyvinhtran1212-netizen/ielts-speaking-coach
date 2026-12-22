@@ -31,6 +31,10 @@ const PAGES = {
     title: 'Đang mở Kho bài nghe',
     View: dynamic(() => import('./listening-browse-v2').then((m) => m.ListeningBrowseV2), { ssr: false }),
   },
+  'listening-analytics': {
+    title: 'Đang mở Thống kê Listening',
+    View: dynamic(() => import('./listening-analytics-v2').then((m) => m.ListeningAnalyticsV2), { ssr: false }),
+  },
 } satisfies Record<string, { title: string; View: ComponentType<{ accountId: string }> }>;
 
 export type PracticeListPage = keyof typeof PAGES;
