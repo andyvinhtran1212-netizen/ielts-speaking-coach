@@ -955,6 +955,16 @@ def _audience_rows_for_user(user_id: str) -> dict:
     return out
 
 
+def audience_selected_exam_ids(user_id: str) -> set:
+    """Exam ids whose audience list names this learner as selected; empty while
+    the learner flag is off. Entry gates (window, room open) are not applied:
+    that is ``list_open_exams``."""
+    if not audiences_learner_enabled():
+        return set()
+    return {exam_id for exam_id, rows in _audience_rows_for_user(user_id).items()
+            if _pick_audience(rows)}
+
+
 def _audience_row(exam_id, user_id) -> Optional[dict]:
     rows = _audience_read(lambda: supabase_admin.table("mock_exam_audiences").select(_AUDIENCE_COLS).eq(
         "exam_id", str(exam_id),
