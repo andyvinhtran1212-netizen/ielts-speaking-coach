@@ -209,6 +209,47 @@ describe.each([['old page', false], ['exam room', true]])('early Writing collect
     expect(server.submits).toHaveLength(3);
   });
 
+  it.each([
+    ['this tab never typed', null],
+    ['everything typed here was saved', 'Saved from this tab'],
+  ])('leaves a newer text from another tab alone: %s', async (_case, typed) => {
+    const server = fakeServer();
+    const box = await openWriting(room);
+    if (typed) {
+      fireEvent.change(box, { target: { value: typed } });
+      await advance(15_500);
+      expect(server.kept.task1).toBe(typed);
+    }
+    server.kept = { task1: 'Newer text from another tab', task2: 'And its Task 2' };
+    server.collected = true;
+    await readState();
+    await advance(5_000);
+
+    expect(server.submits).toEqual([]);
+    expect(server.order).toEqual(['ack']);
+    expect(server.kept).toEqual({ task1: 'Newer text from another tab', task2: 'And its Task 2' });
+    expect(screen.queryByText(/Saving your final answers/)).toBeNull();
+  });
+
+  it('a submit that ran out of retries is still sent by the collection', async () => {
+    const server = fakeServer();
+    server.timeLeft = 1;
+    server.failSubmits = 5;
+    const box = await openWriting(room);
+    fireEvent.change(box, { target: { value: 'Time is up' } });
+    server.timeLeft = 0;
+    await advance(room ? 19_000 : 38_500);
+    server.failSubmits = 0;
+    server.order.length = 0;
+    server.collected = true;
+    await readStateNow();
+    await advance(1_500);
+    // The old page's own resend can get there first; the stamp then stands in for the ack.
+    expect(server.order[0]).toBe('submit');
+    expect(server.order.filter((step) => step === 'submit')).toHaveLength(1);
+    expect(server.kept.task1).toBe('Time is up');
+  });
+
   it('keeps the text on this device when the server closed the section with an older draft', async () => {
     const server = fakeServer();
     const box = await openWriting(room);
