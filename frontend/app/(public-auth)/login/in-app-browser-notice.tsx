@@ -9,6 +9,8 @@ import {
   loginShareUrl,
 } from '@/lib/in-app-browser.mjs';
 
+import styles from './login-v2.module.css';
+
 type Detected = { platform: 'ios' | 'android' | 'other'; shareUrl: string };
 
 // LOGIN-IN-APP-BROWSER-1 (D-329): shown above the Google button when /login is
@@ -44,29 +46,29 @@ export function InAppBrowserNotice() {
   }
 
   return (
-    <section className="lx-inapp" aria-labelledby="lx-inapp-title" data-testid="login-in-app-browser">
-      <h2 className="lx-inapp-title" id="lx-inapp-title">Mở bằng trình duyệt</h2>
-      <p className="lx-inapp-text">
+    <section className={styles.inApp} aria-labelledby="lx-inapp-title" data-testid="login-in-app-browser">
+      <h2 className={styles.inAppTitle} id="lx-inapp-title">Mở bằng trình duyệt</h2>
+      <p className={styles.inAppText}>
         Ứng dụng này có thể chặn đăng nhập Google. Hãy mở trang này bằng trình duyệt của máy để đăng nhập.
       </p>
       {detected.platform === 'ios' && (
-        <p className="lx-inapp-text">Bấm <strong>⋯</strong> → <strong>Mở trong trình duyệt</strong>.</p>
+        <p className={styles.inAppText}>Bấm <strong>⋯</strong> → <strong>Mở trong trình duyệt</strong>.</p>
       )}
       {detected.platform === 'android' && (
-        <a className="lx-inapp-open" href={androidChromeIntent(detected.shareUrl)}>Mở bằng Chrome</a>
+        <a className={styles.inAppOpen} href={androidChromeIntent(detected.shareUrl)}>Mở bằng Chrome</a>
       )}
-      <button className="lx-inapp-copy" type="button" onClick={() => void copyLink()}>
+      <button className={styles.inAppCopy} type="button" onClick={() => void copyLink()}>
         Chép link
       </button>
       {copyState === 'copied' && (
-        <p className="lx-inapp-status" role="status">Đã chép link. Dán vào trình duyệt để mở.</p>
+        <p className={styles.inAppStatus} role="status">Đã chép link. Dán vào trình duyệt để mở.</p>
       )}
       {copyState === 'failed' && (
-        <div className="lx-inapp-status" role="status">
+        <div className={styles.inAppStatus} role="status">
           <label htmlFor="lx-inapp-url">Không chép được. Hãy tự chép link này:</label>
           <input
             id="lx-inapp-url"
-            className="lx-inapp-url"
+            className={styles.inAppUrl}
             type="text"
             readOnly
             value={detected.shareUrl}

@@ -27,9 +27,11 @@ import { LOGIN_NEXT_STORAGE_KEY, resolveLoginNext, sanitizeLearnerNext } from '@
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { isInAppBrowser } from '@/lib/in-app-browser.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { InAppBrowserNotice } from './in-app-browser-notice';
+import styles from './login-v2.module.css';
 
 type Session = { access_token?: string };
 type SupabaseClient = {
@@ -71,6 +73,28 @@ function messageOf(error: unknown, fallback: string) {
 
 function loginErrorMessage(error: unknown, fallback: string) {
   return learnerErrorMessage(error, fallback, { fallbackUntranslatedWithoutStatus: true }) ?? fallback;
+}
+
+type GoogleErrorKind = 'closed' | 'blocked' | 'unreachable';
+
+const GOOGLE_ERROR_GUIDANCE: Record<GoogleErrorKind, string> = {
+  closed: 'Cửa sổ Google đã đóng trước khi xong. Chưa có gì thay đổi trên tài khoản; bạn có thể thử lại.',
+  blocked: 'Trình duyệt chặn cửa sổ Google. Cho phép cửa sổ bật lên cho trang này rồi bấm lại.',
+  unreachable: 'Google chưa phản hồi. Thường tự hết sau ít phút; thử lại sau.',
+};
+
+function classifyGoogleError(error: unknown): GoogleErrorKind {
+  const raw = error instanceof Error ? error.message : String((error as { message?: unknown })?.message ?? error ?? '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('popup') || lower.includes('blocked') || lower.includes('cửa sổ bật lên')) return 'blocked';
+  if (lower.includes('access_denied') || lower.includes('cancel') || lower.includes('closed') || lower.includes('đóng')) return 'closed';
+  return 'unreachable';
+}
+
+function enrollCourseSlug(next: string | null): string | null {
+  if (!next) return null;
+  const match = next.match(/^\/courses\/([a-z0-9][a-z0-9-]*)\/enroll(?:[/?#]|$)/i);
+  return match ? match[1] : null;
 }
 
 async function sharedClient() {
@@ -177,12 +201,6 @@ async function bootstrap(): Promise<BootResult> {
   return { kind: 'profile', client, profile: await canonicalProfile(session.access_token) };
 }
 
-function formatStat(value: unknown) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
-  if (value >= 1000) return `${(value / 1000).toFixed(1).replace('.0', '')}K+`;
-  return `${value}+`;
-}
-
 export function LoginBehavior({
   googleIcon,
   contact,
@@ -194,6 +212,9 @@ export function LoginBehavior({
 }) {
   const [busyMessage, setBusyMessage] = useState('Đang xác thực…');
   const [error, setError] = useState('');
+  const [googleErrorKind, setGoogleErrorKind] = useState<GoogleErrorKind | null>(null);
+  const [inApp, setInApp] = useState(false);
+  const [enrollCourseTitle, setEnrollCourseTitle] = useState<string | null>(null);
   const [activationOpen, setActivationOpen] = useState(false);
   const [accessCode, setAccessCode] = useState('');
   const [activateBusy, setActivateBusy] = useState(false);
@@ -245,11 +266,27 @@ export function LoginBehavior({
     // once per mount: a Strict Mode replay runs after the strip, would no longer
     // see the OAuth return and would overwrite the target from Google's referrer.
     if (rememberedNext.current === undefined) rememberedNext.current = rememberLoginNext();
-    setReturnTo(rememberedNext.current);
+    const initialNext = rememberedNext.current;
+    setReturnTo(initialNext);
+    setInApp(typeof navigator !== 'undefined' && isInAppBrowser(navigator.userAgent));
     if (displacedMemo.current === undefined) {
       displacedMemo.current = loginNotice(window.location.search) === 'displaced' ? takeDisplaced() : null;
     }
     setDisplaced(displacedMemo.current);
+    const courseSlug = enrollCourseSlug(initialNext);
+    if (courseSlug) {
+      const loadCourseTitle = async () => {
+        const ready = await whenGlobalReady(() => Boolean(window.api?.base), 'window.api (login course)');
+        if (!ready || disposed) return;
+        try {
+          const response = await fetch(`${window.api.base}/api/courses/${encodeURIComponent(courseSlug)}`);
+          const payload = response.ok ? await response.json() : null;
+          const title = typeof payload?.title === 'string' && payload.title.trim() ? payload.title.trim() : null;
+          if (!disposed && title) setEnrollCourseTitle(title);
+        } catch { /* course title is non-critical context */ }
+      };
+      void loadCourseTitle();
+    }
     if (!bootPromise) bootPromise = bootstrap();
     const pendingBoot = bootPromise;
     void pendingBoot.then((result) => {
@@ -260,7 +297,9 @@ export function LoginBehavior({
     }).catch((caught) => {
       if (disposed) return;
       setBusyMessage('');
-      setError(loginErrorMessage(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.'));
+      const msg = loginErrorMessage(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.');
+      setError(msg);
+      if (msg === 'Đăng nhập thất bại. Vui lòng thử lại.') setGoogleErrorKind(classifyGoogleError(caught));
     }).finally(() => {
       // Share an in-flight boot across Strict Mode mounts, never a stale profile.
       if (bootPromise === pendingBoot) bootPromise = null;
@@ -275,18 +314,6 @@ export function LoginBehavior({
     };
     themeButton?.addEventListener('click', toggleTheme);
 
-    const stat = document.getElementById('pitch-stat');
-    const loadStat = async () => {
-      const ready = await whenGlobalReady(() => Boolean(window.api?.base), 'window.api (login stats)');
-      if (!ready || disposed || !stat) return;
-      try {
-        const response = await fetch(`${window.api.base}/api/public-stats`);
-        const payload = response.ok ? await response.json() : null;
-        if (!disposed && payload) stat.textContent = formatStat(payload.sessions_completed);
-      } catch { /* social proof is non-critical */ }
-    };
-    void loadStat();
-
     return () => {
       disposed = true;
       themeButton?.removeEventListener('click', toggleTheme);
@@ -296,6 +323,7 @@ export function LoginBehavior({
 
   async function signInWithGoogle() {
     setError('');
+    setGoogleErrorKind(null);
     setBusyMessage('Đang chuyển đến Google…');
     try {
       const client = clientRef.current || await sharedClient();
@@ -308,6 +336,7 @@ export function LoginBehavior({
     } catch (caught) {
       setBusyMessage('');
       setError(loginErrorMessage(caught, 'Không thể mở Google Login. Vui lòng thử lại.'));
+      setGoogleErrorKind(classifyGoogleError(caught));
     }
   }
 
@@ -427,15 +456,18 @@ export function LoginBehavior({
   }
 
   const contactHref = liveHref({ href: '/contact', today: null });
+  const termsHref = liveHref({ href: '/terms', today: null });
+  const privacyHref = liveHref({ href: '/privacy', today: null });
   const coursesLink = coursesHref();
+  const isEnrollContext = Boolean(enrollCourseSlug(returnTo));
 
   return (
     <>
       {suspended && (
-        <div className="lx-suspended" role="alert" data-testid="login-suspended">
-          <p className="lx-error">{SUSPENDED_MESSAGE}</p>
+        <div className={styles.suspendedBox} role="alert" data-testid="login-suspended">
+          <p className={styles.errorText}>{SUSPENDED_MESSAGE}</p>
           <button
-            className="lx-dialog-signout"
+            className={styles.signoutButton}
             type="button"
             onClick={() => void signOutFromActivation()}
             disabled={signingOut}
@@ -448,45 +480,81 @@ export function LoginBehavior({
       {displaced && !suspended && <DisplacedNotice memo={displaced} />}
 
       {returnTo && !suspended && (
-        <p className="lx-return-note" role="status">Đăng nhập để tiếp tục tới trang bạn vừa mở.</p>
+        isEnrollContext ? (
+          <div className={styles.contextBanner} role="status" data-testid="login-enroll-context">
+            <p className={styles.contextTitle}>
+              {enrollCourseTitle ? `Bạn đang đăng ký ${enrollCourseTitle}` : 'Bạn đang đăng ký khoá học'}
+            </p>
+            <p className={styles.contextNote}>
+              Đăng nhập để tiếp tục; lần đầu đăng nhập là có tài khoản luôn. Xong sẽ quay về đúng đơn đăng ký.
+            </p>
+          </div>
+        ) : (
+          <p className={styles.contextBanner} role="status">Đăng nhập để tiếp tục tới trang bạn vừa mở.</p>
+        )
       )}
 
       {!busyMessage && !suspended && <InAppBrowserNotice />}
 
       {!busyMessage && !suspended && (
-        <button className="lx-action-google" type="button" onClick={signInWithGoogle}>
-          {googleIcon}
-          Đăng nhập bằng Google
-        </button>
+        <>
+          <button className={styles.googleButton} type="button" onClick={signInWithGoogle}>
+            {googleIcon}
+            Đăng nhập bằng Google
+          </button>
+          {inApp && (
+            <p className={styles.inAppHint}>có thể không mở được trong ứng dụng này</p>
+          )}
+        </>
       )}
 
       {busyMessage && (
-        <div className="lx-loading" role="status" aria-live="polite">
-          <div className="lx-loading-dots" aria-hidden="true"><span /><span /><span /></div>
+        <div className={styles.loading} role="status" aria-live="polite">
           <p>{busyMessage}</p>
         </div>
       )}
 
-      {error && <p className="lx-error" role="alert">{error}</p>}
+      {error && googleErrorKind ? (
+        <section className={styles.googleErrorCard} aria-labelledby="lx-google-error-title" data-testid="login-google-error">
+          <h2 className={styles.googleErrorTitle} id="lx-google-error-title">Chưa đăng nhập được bằng Google</h2>
+          <p className={styles.errorText} role="alert">{error}</p>
+          <p className={styles.contextNote}>{GOOGLE_ERROR_GUIDANCE[googleErrorKind]}</p>
+          <button className={styles.retryButton} type="button" onClick={signInWithGoogle}>
+            Thử lại với Google
+          </button>
+        </section>
+      ) : (
+        error && <p className={styles.errorText} role="alert">{error}</p>
+      )}
 
-      <div className="lx-access-hint">
-        <svg className="lx-access-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-        <span>Nhập <strong>mã kích hoạt</strong> từ lớp/trung tâm để mở các bài luyện được cấp quyền</span>
+      <div className={styles.accessHint}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+        <span>
+          Có <strong>mã kích hoạt của lớp</strong> (12 ký tự, giáo viên cấp)? Đăng nhập trước, rồi nhập mã kích hoạt để mở các bài luyện được cấp quyền.
+        </span>
       </div>
 
-      <p className="lx-fine-print">Quyền học phụ thuộc vào tài khoản hoặc mã kích hoạt từ lớp học.<br />Cần hỗ trợ kích hoạt? Liên hệ lớp học hoặc bộ phận hỗ trợ của Aver.</p>
+      {(termsHref || privacyHref) && (
+        <p className={styles.legalNote}>
+          Tiếp tục là bạn đồng ý với{' '}
+          {termsHref && <a href={termsHref}>Điều khoản sử dụng</a>}
+          {termsHref && privacyHref ? ' và ' : ''}
+          {privacyHref && <a href={privacyHref}>Quyền riêng tư</a>}
+          .
+        </p>
+      )}
 
       {(contactHref || coursesLink) && (
-        <nav className="lx-aux-links" aria-label="Hỗ trợ và khoá học">
-          {coursesLink && <a className="lx-aux-link" href={coursesLink}>Xem các khoá học</a>}
-          {contactHref && <a className="lx-aux-link" href={contactHref}>Liên hệ</a>}
+        <nav className={styles.auxLinks} aria-label="Hỗ trợ và khoá học">
+          {coursesLink && <a className={styles.auxLink} href={coursesLink}>Xem các khoá học</a>}
+          {contactHref && <a className={styles.auxLink} href={contactHref}>Liên hệ</a>}
         </nav>
       )}
 
       {activationOpen && (
-        <div className="lx-dialog-backdrop" role="presentation">
+        <div className={styles.backdrop} role="presentation">
           <section
-            className="lx-dialog"
+            className={styles.dialog}
             role="dialog"
             aria-modal="true"
             aria-labelledby="activate-title"
@@ -508,18 +576,13 @@ export function LoginBehavior({
               }
             }}
           >
-            <div className="lx-dialog-header">
-              <div className="lx-dialog-icon" aria-hidden="true">🔑</div>
-              <div>
-                <h2 className="lx-dialog-title" id="activate-title">Kích hoạt tài khoản</h2>
-                <p className="lx-dialog-desc" id="activate-description">Nhập mã để bắt đầu luyện tập</p>
-              </div>
-            </div>
-            <label className="lx-code-label" htmlFor="access-code-input">Mã kích hoạt</label>
+            <h2 className={styles.dialogTitle} id="activate-title">Kích hoạt tài khoản</h2>
+            <p className={styles.dialogDesc} id="activate-description">Nhập mã để bắt đầu luyện tập</p>
+            <label className={styles.codeLabel} htmlFor="access-code-input">Mã kích hoạt</label>
             <input
               autoFocus
               id="access-code-input"
-              className="lx-code-input"
+              className={styles.codeInput}
               type="text"
               placeholder="VD: IELTS-TEST-001"
               autoComplete="off"
@@ -531,26 +594,26 @@ export function LoginBehavior({
               }}
             />
             <button
-              className="lx-action-activate"
+              className={styles.activateButton}
               type="button"
               onClick={() => { if (!activateInFlight.current) void activate(); }}
               disabled={activateBusy || signingOut}
             >
               {activateBusy ? 'Đang kích hoạt…' : 'Kích hoạt'}
             </button>
-            {activateError && <p className="lx-activate-error" role="alert">{activateError}</p>}
-            {activateSuccess && <p className="lx-activate-success" role="status">{activateSuccess}</p>}
-            <div className="lx-dialog-hint">
+            {activateError && <p className={styles.errorText} role="alert">{activateError}</p>}
+            {activateSuccess && <p className={styles.activateSuccess} role="status">{activateSuccess}</p>}
+            <div className={styles.dialogHint}>
               <p style={{ margin: '0 0 0.5rem' }}>Chưa có mã? Liên hệ để nhận mã kích hoạt:</p>
               {contactSlot ?? <ContactChannels contact={contact} />}
               {coursesLink && (
                 <p style={{ margin: '0.5rem 0 0' }}>
-                  <a className="lx-aux-link" href={coursesLink}>Chưa có mã lớp? Xem các khoá học online</a>
+                  <a className={styles.auxLink} href={coursesLink}>Chưa có mã lớp? Xem các khoá học online</a>
                 </p>
               )}
             </div>
             <button
-              className="lx-dialog-signout"
+              className={styles.signoutButton}
               type="button"
               onClick={() => void signOutFromActivation()}
               disabled={activateBusy || signingOut}
@@ -568,8 +631,8 @@ function DisplacedNotice({ memo }: { memo: DisplacedMemo }) {
   const at = formatVnDateTime(memo.at);
   const account = memo.email ? `Tài khoản ${memo.email}` : 'Tài khoản của bạn';
   return (
-    <div className="lx-displaced" role="status" data-testid="login-displaced">
-      <p className="lx-displaced-title"><strong>Bạn đã được đăng xuất trên thiết bị này</strong></p>
+    <div className={styles.displacedBox} role="status" data-testid="login-displaced">
+      <p><strong>Bạn đã được đăng xuất trên thiết bị này</strong></p>
       <p>{`${account} vừa được chọn “Tiếp tục ở đây” trên thiết bị khác${at ? ` lúc ${at}` : ''}.`}</p>
       {memo.draftsSaved ? <p>Bài bạn đang viết dở đã được lưu nháp.</p> : null}
       <p>Đăng nhập lại trên thiết bị này để tiếp tục.</p>

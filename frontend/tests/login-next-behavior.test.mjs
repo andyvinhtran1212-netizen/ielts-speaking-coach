@@ -11,17 +11,17 @@ const BEHAVIOR = read('app', '(public-auth)', 'login', 'login-behavior.tsx');
 const LAYOUT = read('app', '(public-auth)', 'layout.tsx');
 const RUNTIME_BOUNDARY = read('components', 'supabase-runtime-boundary.tsx');
 const BROWSER_CLIENT = read('lib', 'supabase-browser.ts');
-const CSS = read('public', 'css', 'login-next.css');
+const CSS = read('app', '(public-auth)', 'login', 'login-v2.module.css');
 const LEGACY = read('tests', 'fixtures', 'legacy-html-retired', 'login.html');
 const PRACTICE = read('public', 'js', 'practice.js');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('/login native auth entry', () => {
-  test('owns a public noindex route with the established login design language', () => {
+  test('owns a public noindex route with the narrow single-column G03 login layout (ENROLL-0060 G05-T19 PR 2a)', () => {
     assert.match(PAGE, /robots: \{ index: false, follow: false \}/);
-    assert.match(PAGE, /<h1 className="lx-form-heading">Bắt đầu luyện tập<\/h1>/);
-    assert.match(PAGE, /skills\.map/);
-    assert.match(CSS, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+    assert.match(PAGE, /<h1 className=\{styles\.heading\}>Đăng nhập<\/h1>/);
+    assert.match(PAGE, /PublicFooter/);
+    assert.match(CSS, /max-width:\s*440px/);
     assert.match(CSS, /@media \(max-width: 767px\)/);
     assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)/);
   });

@@ -2,9 +2,15 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { ContactChannels } from '@/components/ui/contact-channels';
+import { PublicFooter } from '@/components/ui/shell/public-footer';
+import { PUBLIC_HREF } from '@/components/ui/shell/public-links';
+import { SiteOperatorFooterSlot } from '@/components/ui/shell/site-operator-footer-slot';
+import { ThemeMenu } from '@/components/ui/theme-menu';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 import { LoginBehavior } from './login-behavior';
+import styles from './login-v2.module.css';
 import { SiteContactChannels } from './site-contact-channels';
 
 export const instant = false;
@@ -14,15 +20,6 @@ export const metadata: Metadata = {
   description: 'Đăng nhập Aver Learning bằng Google và nhập mã kích hoạt tài khoản.',
   robots: { index: false, follow: false },
 };
-
-const skills = [
-  ['speaking', 'Speaking', 'Ghi âm & chấm band'],
-  ['writing', 'Writing', 'Phản hồi bài viết'],
-  ['reading', 'Reading', 'Đọc hiểu học thuật'],
-  ['listening', 'Listening', 'Luyện nghe theo đoạn'],
-  ['grammar', 'Grammar', 'Wiki & bài tập'],
-  ['vocabulary', 'Vocabulary', 'Thẻ từ theo chủ đề'],
-] as const;
 
 function GoogleIcon() {
   return (
@@ -36,51 +33,51 @@ function GoogleIcon() {
 }
 
 export default function LoginPage() {
+  const coursesLink = coursesHref();
   return (
-    <div className="lx-shell">
-      <aside className="lx-pitch" aria-label="Giới thiệu Aver Learning">
-        <a className="lx-logo" href="/">Aver<span>Learning</span></a>
-        <p className="lx-eyebrow">Nền tảng luyện IELTS cùng AI</p>
-        <h2 className="lx-headline">Luyện 4 kỹ năng IELTS cùng ngữ pháp và từ vựng</h2>
-        <div className="lx-skills">
-          {skills.map(([slug, name, tag], index) => (
-            <div className="lx-skill-row" key={slug}>
-              <span className={`lx-skill-dot is-${slug}`} style={{ animationDelay: `${index * 0.5}s` }} />
-              <span className="lx-skill-name">{name}</span>
-              <span className="lx-skill-tag">{tag}</span>
-            </div>
-          ))}
+    <div className={styles.shell}>
+      <header className={styles.topbar}>
+        <div className={styles.topbarInner}>
+          <a href={PUBLIC_HREF.home} className={styles.brand}>
+            <span className={styles.brandMark} aria-hidden="true">A</span>
+            Aver Learning
+          </a>
+          <nav className={styles.navGroup} aria-label="Điều hướng công khai">
+            <a href={PUBLIC_HREF.library} className={styles.navLink}>Thư viện</a>
+            {coursesLink && (
+              <a href={coursesLink} className={`${styles.navLink} ${styles.coursesDesktopOnly}`}>
+                Khoá học
+              </a>
+            )}
+            <ThemeMenu className={styles.themeWideOnly} />
+          </nav>
         </div>
-        <div className="lx-stat">
-          <span className="lx-stat-number" id="pitch-stat">—</span>
-          <span className="lx-stat-label">buổi Speaking đã hoàn thành<br />trên nền tảng</span>
+      </header>
+
+      <main className={styles.main} id="main-content" tabIndex={-1}>
+        <div className={styles.card}>
+          <h1 className={styles.heading}>Đăng nhập</h1>
+          <p className={styles.subheading}>
+            Thư viện đọc được không cần tài khoản. Lần đầu đăng nhập là có tài khoản luôn. Không cần mật khẩu.
+          </p>
+          <LoginBehavior
+            googleIcon={<GoogleIcon />}
+            contactSlot={(
+              <Suspense fallback={<ContactChannels contact={emptySiteInfo().contact} />}>
+                <SiteContactChannels />
+              </Suspense>
+            )}
+          />
         </div>
-      </aside>
+      </main>
 
-      <section className="lx-form-panel">
-        <nav className="lx-form-nav" aria-label="Tùy chọn giao diện">
-          <button className="lx-theme-toggle av-theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối">
-            <svg className="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v4m0 12v4M4.22 4.22l2.83 2.83m9.9 9.9 2.83 2.83M2 12h4m12 0h4M4.22 19.78l2.83-2.83m9.9-9.9 2.83-2.83" /></svg>
-            <svg className="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-            <span>Giao diện</span>
-          </button>
-        </nav>
-
-        <main className="lx-form-main">
-          <div className="lx-form-card">
-            <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
-            <p className="lx-form-subheading">Đăng nhập bằng Google để vào học hoặc nhập <strong>mã kích hoạt</strong> từ lớp học của bạn.</p>
-            <LoginBehavior
-              googleIcon={<GoogleIcon />}
-              contactSlot={(
-                <Suspense fallback={<ContactChannels contact={emptySiteInfo().contact} />}>
-                  <SiteContactChannels />
-                </Suspense>
-              )}
-            />
-          </div>
-        </main>
-      </section>
+      <PublicFooter
+        operatorSlot={(
+          <Suspense fallback={null}>
+            <SiteOperatorFooterSlot />
+          </Suspense>
+        )}
+      />
     </div>
   );
 }
