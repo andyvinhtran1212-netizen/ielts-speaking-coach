@@ -454,6 +454,19 @@ def row_rule_flags(row: dict[str, Any] | None) -> dict[str, int]:
     return {"number_forms": NUMBER_FORMS_RULE in rules, "answer_forms": 2 if ANSWER_FORMS_2_RULE in rules else int(ANSWER_FORMS_RULE in rules)}
 
 
+def accepted_by_extra_forms(row: dict[str, Any] | None) -> bool:
+    """True when a stored row is right only thanks to the extra written forms,
+    so the review can say why an answer that differs from the key counted.
+    Rows with their own matcher (policy, KEEP/CHANGE, grouped) are never
+    flagged by the caller's plain comparison."""
+    row = row or {}
+    if (row.get("correct") is not True or not row.get("rules") or row.get("self_check")
+            or row.get("group") or row.get("response_policy_ref")):
+        return False
+    return not answer_matches(row.get("user_answer"), str(row.get("expected") or ""),
+                              row.get("alternatives") or [])
+
+
 def check_answer(ak: dict[str, Any], user_answer: Any, *,
                  number_forms: bool = False,
                  answer_forms: int = 0) -> tuple[bool, list[Any]]:
