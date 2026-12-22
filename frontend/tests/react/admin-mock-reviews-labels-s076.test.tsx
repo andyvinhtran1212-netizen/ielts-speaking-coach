@@ -128,4 +128,37 @@ describe('K-D52-S076-MOCK-REVIEWS-LABELS — localized AdminMockReviews batch/re
     expect(await screen.findByText('đã nhận hoặc đang sửa')).toBeTruthy();
     expect(screen.queryByText(/Publish & gán lớp|Phòng live|Sweep & đối chiếu|Công bố canonical|backend xác nhận|Claim hồ sơ|đã claim hoặc đang sửa|Đang tải bảng lớp canonical|Đang tải hồ sơ canonical|có provenance|quyền claim/)).toBeNull();
   });
+
+  it('shows localized writing start-grading readback error without essay/job jargon (#138 M1)', async () => {
+    let statusCalls = 0;
+    const get = vi.fn(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [{ id: 'exam-1', code: 'M1', title: 'Mock 1', status: 'published' }] };
+      if (path.endsWith('/roster')) return { roster: [makeRow('1', 'claimed', true)] };
+      if (path.endsWith('/retest-summary')) return { total_sittings: 1, reviewed_sittings: 0, needs_retest_count: 0, per_skill: { listening: 0, reading: 0, writing: 0, speaking: 0 }, students: [] };
+      if (path === '/admin/mock-reviews/rev-1') {
+        return {
+          review: { id: 'rev-1', sitting_id: 'sit-1', status: 'claimed', claimed_by: 'admin-mrr-1', ai_draft: {}, final_bands: {}, per_skill_notes: {}, retest_flags: {}, examiner_comment_vi: '' },
+          sitting: { id: 'sit-1', student_name: 'Học viên 1', status: 'all_submitted', listening_attempt_id: null, reading_attempt_id: null, essay_task1_id: 'essay-1', essay_task2_id: null, speaking_session_ids: [], writing_submission: {} },
+          required_skills: ['listening', 'reading', 'writing', 'speaking'],
+          blankable_skills: [],
+        };
+      }
+      if (path === '/admin/writing/essays/essay-1/status') {
+        statusCalls += 1;
+        if (statusCalls === 1) return { status: 'pending' };
+        throw new Error('503');
+      }
+      return {};
+    });
+    const post = vi.fn(async () => ({ ok: true }));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminMockReviews examId="exam-1" embedded={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Học viên 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Writing' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bắt đầu chấm' }));
+
+    expect(await screen.findByText('Lệnh chấm có thể đã được nhận nhưng chưa đọc lại được trạng thái bài viết. Không bấm lại để tránh chấm hai lần.')).toBeTruthy();
+    expect(screen.queryByText(/trạng thái essay|hai job/)).toBeNull();
+  });
 });

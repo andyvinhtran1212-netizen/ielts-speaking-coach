@@ -222,7 +222,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       const essays = [['task1', normalized.sitting.essayTask1Id], ['task2', normalized.sitting.essayTask2Id]] as const;
       const attempts = [['listening', normalized.sitting.listeningAttemptId], ['reading', normalized.sitting.readingAttemptId]] as const;
       await Promise.all([
-        ...essays.filter(([, id]) => id).map(async ([task, id]) => { try { const value = normalizeEssayStatus(await window.api.get<unknown>(`/admin/writing/essays/${encodeURIComponent(id!)}/status`)) as EssayState | null; if (!value) throw new Error('status essay sai contract'); if (request === detailRequestRef.current) setEssayStates((old) => ({ ...old, [task]: value })); } catch (caught) { if (request === detailRequestRef.current) setEssayErrors((old) => ({ ...old, [task]: `Không tải được trạng thái Task ${task === 'task1' ? 1 : 2}: ${messageOf(caught)}` })); } }),
+        ...essays.filter(([, id]) => id).map(async ([task, id]) => { try { const value = normalizeEssayStatus(await window.api.get<unknown>(`/admin/writing/essays/${encodeURIComponent(id!)}/status`)) as EssayState | null; if (!value) throw new Error('trạng thái bài viết không đúng định dạng'); if (request === detailRequestRef.current) setEssayStates((old) => ({ ...old, [task]: value })); } catch (caught) { if (request === detailRequestRef.current) setEssayErrors((old) => ({ ...old, [task]: `Không tải được trạng thái Task ${task === 'task1' ? 1 : 2}: ${messageOf(caught)}` })); } }),
         ...attempts.filter(([, id]) => id).map(async ([skill, id]) => { const path = skill === 'reading' ? `/api/reading/test/attempts/${encodeURIComponent(id!)}/review` : `/api/listening/tests/attempts/${encodeURIComponent(id!)}/review`; try { const value = normalizeSkillReview(await window.api.get<unknown>(path)) as SkillReview | null; if (!value) throw new Error(`kết quả ${skill} sai contract`); if (request === detailRequestRef.current) setSkillResults((old) => ({ ...old, [skill]: value })); } catch (caught) { if (request === detailRequestRef.current) setSkillErrors((old) => ({ ...old, [skill]: `Không tải được kết quả ${LABEL[skill]}: ${messageOf(caught)}` })); } }),
       ]);
       return normalized;
@@ -285,8 +285,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       // backend's own UPDATE … RETURNING row. A row we did read back stays the truth.
       const canonicalRow = canonical?.find((item) => item.sittingId === row.sittingId);
       const saved = retestFlagConfirmed(canonicalRow ? canonicalRow.retestFlags : ack?.retest_flags, skill, value);
-      setNotice(saved ? { kind: 'success', message: value ? `Đã đánh dấu ${LABEL[skill]} cần test lại.` : `Đã bỏ đánh dấu ${LABEL[skill]}.` } : { kind: 'error', message: 'Backend không xác nhận cờ test lại vừa chọn.' });
-    } catch (caught) { await loadRoster(); await loadSummary(); setNotice({ kind: 'error', message: retestSkillRefusal(caught) ?? `Không cập nhật được: ${messageOf(caught)} Bảng đã được đọc lại từ backend.` }); }
+      setNotice(saved ? { kind: 'success', message: value ? `Đã đánh dấu ${LABEL[skill]} cần test lại.` : `Đã bỏ đánh dấu ${LABEL[skill]}.` } : { kind: 'error', message: 'Hệ thống không xác nhận cờ test lại vừa chọn.' });
+    } catch (caught) { await loadRoster(); await loadSummary(); setNotice({ kind: 'error', message: retestSkillRefusal(caught) ?? `Không cập nhật được: ${messageOf(caught)} Bảng đã được đọc lại từ hệ thống.` }); }
     finally { setBusy(''); }
   };
 
@@ -303,14 +303,14 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       setNaTarget(null); setNaReason('');
       setNotice(row?.writingNotApplicable && row.reviewId
         ? { kind: 'success', message: 'Đã chốt L/R, Writing không áp dụng. Hồ sơ đã vào hàng chờ nhận bài; kết quả chỉ được trả khi bạn bấm Trả kết quả.' }
-        : { kind: 'error', message: 'Backend không xác nhận lượt này đã được chốt. Bảng đã được đọc lại, hãy kiểm tra rồi thử lại.' });
+        : { kind: 'error', message: 'Hệ thống không xác nhận lượt này đã được chốt. Bảng đã được đọc lại, hãy kiểm tra rồi thử lại.' });
     } catch (caught) {
       const status = (caught as { status?: number } | null)?.status;
       if (status === 409 || status === 404) {
         // Eligibility changed under us: show the server's reason and the canonical row.
         setNaTarget(null); setNaReason('');
         await loadRoster(); await loadSummary();
-        setNotice({ kind: 'error', message: `Không chốt được: ${messageOf(caught)} Bảng đã được đọc lại từ backend.` });
+        setNotice({ kind: 'error', message: `Không chốt được: ${messageOf(caught)} Bảng đã được đọc lại từ hệ thống.` });
       } else {
         setNaError(`Không chốt được: ${messageOf(caught)} Bạn có thể thử lại, lý do đã nhập được giữ nguyên.`);
         await loadRoster(true);
@@ -325,9 +325,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     let operationError: unknown = null;
     try { try { await op(); } catch (caught) { operationError = caught; }
       const canonical = await openDetail(id, activeSkill);
-      if (!canonical) { setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được hồ sơ canonical. Không thao tác lại; tải lại hồ sơ.' }); return null; }
-      if (check(canonical)) { setNotice({ kind: 'success', message: operationError ? `${success} Backend đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success }); return canonical; }
-      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Backend không xác nhận thay đổi vừa yêu cầu.' }); return null;
+      if (!canonical) { setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được hồ sơ mới nhất. Không thao tác lại; tải lại hồ sơ.' }); return null; }
+      if (check(canonical)) { setNotice({ kind: 'success', message: operationError ? `${success} Hệ thống đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success }); return canonical; }
+      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Hệ thống không xác nhận thay đổi vừa yêu cầu.' }); return null;
     } finally { setBusy(''); }
   };
 
@@ -365,11 +365,11 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       let canonical: EssayState | null = null;
       try { canonical = normalizeEssayStatus(await window.api.get<unknown>(`/admin/writing/essays/${encodeURIComponent(essayId)}/status`)) as EssayState | null; } catch { canonical = null; }
       if (!canonical) {
-        setNotice({ kind: 'error', message: 'Lệnh chấm có thể đã được nhận nhưng chưa đọc lại được trạng thái essay. Không bấm lại để tránh tạo hai job.' });
+        setNotice({ kind: 'error', message: 'Lệnh chấm có thể đã được nhận nhưng chưa đọc lại được trạng thái bài viết. Không bấm lại để tránh chấm hai lần.' });
       } else if (['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)) {
         setEssayStates((old) => ({ ...old, [task]: canonical! }));
-        setNotice({ kind: 'success', message: operationError ? 'Backend xác nhận essay đã rời pending dù phản hồi ban đầu bị gián đoạn.' : `Đã đưa ${task === 'task1' ? 'Task 1' : 'Task 2'} vào hàng chấm.` });
-      } else setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : `Backend báo essay ở trạng thái ${canonical.status}; không coi lệnh chấm là thành công và không tự gửi lại.` });
+        setNotice({ kind: 'success', message: operationError ? 'Hệ thống xác nhận bài viết đã rời hàng chờ dù phản hồi ban đầu bị gián đoạn.' : `Đã đưa ${task === 'task1' ? 'Task 1' : 'Task 2'} vào hàng chấm.` });
+      } else setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : `Hệ thống báo bài viết ở trạng thái ${canonical.status}; không coi lệnh chấm là thành công và không tự gửi lại.` });
     } finally { setBusy(''); }
   };
 

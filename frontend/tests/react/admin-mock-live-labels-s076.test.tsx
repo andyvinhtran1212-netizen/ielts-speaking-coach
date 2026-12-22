@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MOCK_WORKFLOW_STEPS } from '@/components/admin/mock-workflow';
 
@@ -115,5 +115,28 @@ describe('K-D52-S076-MOCK-LIVE-LABELS — localized AdminMockLive copy', () => {
     view.rerender(<AdminMockLive initialExamId="exam-2" embedded={false} />);
     expect(await screen.findByText('Không tải được danh sách đề: Danh sách đề đã phát hành không đúng định dạng.')).toBeTruthy();
     expect(screen.queryByText(/sai contract/)).toBeNull();
+  });
+
+  it('shows localized stale-refresh notice without snapshot jargon (#138)', async () => {
+    let failLive = false;
+    const get = vi.fn(async (url: string) => {
+      if (url === '/admin/mock-exams') {
+        return { exams: [{ id: 'exam-1', code: 'LIVE-1', title: 'Lớp C1', status: 'published', exam_mode: 'sequential', is_open: true }] };
+      }
+      if (url === '/admin/mock-exams/exam-1/live') {
+        if (failLive) throw new Error('503');
+        return livePayload();
+      }
+      return {};
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+
+    render(<AdminMockLive initialExamId="exam-1" embedded={false} />);
+    expect(await screen.findByText('LIVE-1')).toBeTruthy();
+
+    failLive = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật ngay' }));
+    expect(await screen.findByText(/Không làm mới được; đang giữ dữ liệu đã tải\./)).toBeTruthy();
+    expect(screen.queryByText(/đang giữ snapshot cũ/)).toBeNull();
   });
 });

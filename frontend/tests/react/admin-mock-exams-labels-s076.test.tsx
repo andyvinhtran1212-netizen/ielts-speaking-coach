@@ -67,9 +67,9 @@ describe('K-D52-S076-MOCK-EXAMS-LABELS — localized AdminMockExams copy', () =>
 
     expect(screen.getByRole('button', { name: 'Publish & sẵn sàng giao' })).toBeTruthy();
     expect(screen.getAllByText('Đã publish').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('Không có snapshot tiến độ; thao tác chuyển phần đã bị khóa.')).toBeTruthy();
+    expect(screen.getByText('Không có dữ liệu tiến độ đã tải; thao tác chuyển phần đã bị khóa.')).toBeTruthy();
 
-    expect(screen.queryByText(/Correction performance|phòng thi live|Phòng live|Publish & gán lớp|Sweep & đối chiếu|Công bố canonical|Công bố kết quả chuẩn|danh sách canonical|danh sách chuẩn|Tạo, publish và quản lý|Publish & giao|backend xác nhận|Claim hồ sơ|sai contract|snapshot thiếu/)).toBeNull();
+    expect(screen.queryByText(/Correction performance|phòng thi live|Phòng live|Publish & gán lớp|Sweep & đối chiếu|Công bố canonical|Công bố kết quả chuẩn|danh sách canonical|danh sách chuẩn|Tạo, publish và quản lý|Publish & giao|Không có snapshot tiến độ|backend xác nhận|Claim hồ sơ|sai contract|snapshot thiếu/)).toBeNull();
   });
 
   it('shows localized contract and stale-refresh errors without English jargon', async () => {

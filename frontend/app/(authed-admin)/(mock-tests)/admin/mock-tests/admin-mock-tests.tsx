@@ -267,7 +267,7 @@ export function AdminMockTests() {
 
       <MockWorkflow current={tab} />
 
-      {error && <div className="mts-alert is-error" role="alert"><strong>{exams.length ? 'Không làm mới được; đang giữ snapshot cũ.' : 'Không tải được danh sách đề.'}</strong><span>{error}</span></div>}
+      {error && <div className="mts-alert is-error" role="alert"><strong>{exams.length ? 'Không làm mới được; đang giữ dữ liệu đã tải.' : 'Không tải được danh sách đề.'}</strong><span>{error}</span></div>}
       {notice && <div className="mts-alert is-warning" role="alert">{notice}</div>}
       {tab === 'review' && unknownReviewEligibility && <div className="mts-alert is-warning" role="status">Trạng thái bài cần duyệt của một số đề chưa xác định. Bạn vẫn có thể chọn đề trong danh sách; hãy tải lại sau khi hệ thống cập nhật.</div>}
 

@@ -34,7 +34,7 @@ describe('/admin/mock-reviews native ownership', () => {
   });
 
   test('reconciles every canonical mutation and names partial batch refusals', () => {
-    for (const token of ['loadRoster()', 'loadSummary()', 'openDetail(id, activeSkill)', 'normalizeBulkAck', 'Backend không xác nhận', 'Không tự gửi lại', 'setSkips(allSkips)', 'sittingId.slice(0, 8)', 'Dialog open={Boolean(releaseTarget)}', 'Xác nhận công bố', 'value.review.claimedBy === profile.id', "['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)"]) assert.ok(COMPONENT.includes(token), token);
+    for (const token of ['loadRoster()', 'loadSummary()', 'openDetail(id, activeSkill)', 'normalizeBulkAck', 'Hệ thống không xác nhận', 'Không tự gửi lại', 'setSkips(allSkips)', 'sittingId.slice(0, 8)', 'Dialog open={Boolean(releaseTarget)}', 'Xác nhận công bố', 'value.review.claimedBy === profile.id', "['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)"]) assert.ok(COMPONENT.includes(token), token);
   });
 
   test('PC-J146: disables retest boxes outside the sitting and shows the server refusal verbatim', () => {
@@ -44,7 +44,7 @@ describe('/admin/mock-reviews native ownership', () => {
     // A stale true flag on an ineligible skill stays untickable-off (false is always accepted).
     assert.match(COMPONENT, /disabled=\{!row\.reviewId \|\| Boolean\(busy\) \|\| \(!tickable && !checked\)\}/);
     // 422 skill_not_in_sitting → server message; any other failure keeps the #1849 readback notice.
-    assert.match(COMPONENT, /message: retestSkillRefusal\(caught\) \?\? `Không cập nhật được: \$\{messageOf\(caught\)\} Bảng đã được đọc lại từ backend\.`/);
+    assert.match(COMPONENT, /message: retestSkillRefusal\(caught\) \?\? `Không cập nhật được: \$\{messageOf\(caught\)\} Bảng đã được đọc lại từ hệ thống\.`/);
     assert.match(COMPONENT, /flags\[key\] = key === skill \? value : row\.retestFlags\[key\] === true && retestSkillTickable\(row, key\)/);
     assert.match(COMPONENT, /retestFlagConfirmed\(canonicalRow \? canonicalRow\.retestFlags : ack\?\.retest_flags, skill, value\)/);
   });
@@ -81,7 +81,7 @@ describe('MOCKLRONLY-0104: Writing not applicable action', () => {
 
   test('reconciles from canonical state, keeps the reason on retry and refetches on conflict', () => {
     assert.match(COMPONENT, /row\?\.writingNotApplicable && row\.reviewId/);
-    assert.ok(COMPONENT.includes('Backend không xác nhận lượt này đã được chốt'));
+    assert.ok(COMPONENT.includes('Hệ thống không xác nhận lượt này đã được chốt'));
     assert.match(COMPONENT, /status === 409 \|\| status === 404/);
     assert.ok(COMPONENT.includes('lý do đã nhập được giữ nguyên'));
     assert.ok(COMPONENT.includes("row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)"));

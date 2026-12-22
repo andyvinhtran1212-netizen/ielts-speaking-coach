@@ -114,7 +114,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       return normalized;
     } catch (caught) {
       if (request === requestRef.current && accountRef.current === account && selectedRef.current === wanted) {
-        setRefreshError(`${snapshotRef.current ? 'Không làm mới được; đang giữ snapshot cũ. ' : 'Không tải được phòng thi. '}${messageOf(caught)}`);
+        setRefreshError(`${snapshotRef.current ? 'Không làm mới được; đang giữ dữ liệu đã tải. ' : 'Không tải được phòng thi. '}${messageOf(caught)}`);
         setVoidTarget(null);
       }
       return null;
@@ -196,7 +196,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       try { await operation(); } catch (caught) { operationError = caught; }
       const canonical = await loadSnapshot(examId);
       if (!canonical) {
-        setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái backend. Không thao tác lại; tải lại để đối chiếu.' });
+        setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái hệ thống. Không thao tác lại; tải lại để đối chiếu.' });
         return false;
       }
       if (postcondition(canonical)) {
