@@ -131,7 +131,7 @@ def test_two_threads_on_one_key_read_once():
     assert len(got) == 2 and got[0] is got[1]
 
 
-def test_a_read_that_raises_is_not_kept():
+def test_a_read_that_raises_is_the_one_outcome_for_the_request():
     ctx = _ctx()
     calls = []
 
@@ -141,9 +141,53 @@ def test_a_read_that_raises_is_not_kept():
             raise RuntimeError("down")
         return "ok"
 
-    with pytest.raises(RuntimeError):
-        ctx.memo("people", read)
-    assert ctx.memo("people", read) == "ok" and len(calls) == 2
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="down"):
+            ctx.memo("people", read)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("workers, first, second", [
+    (1, "attention_learners", "inactive_learners"),   # one thread: always this order
+    (6, "attention_learners", "inactive_learners"),
+    (6, "inactive_learners", "attention_learners"),
+])
+def test_a_transient_directory_failure_blanks_the_same_panels_in_any_order(db, monkeypatch, workers, first, second):
+    """The first directory read fails and a second one would succeed. Both
+    panels that need it fail together, whichever asks first."""
+    reads = []
+    real_load = admin_learner_directory.load_people
+
+    def load(**kw):
+        reads.append(1)
+        if len(reads) == 1:
+            raise RuntimeError("blip")
+        return real_load(**kw)
+
+    arrived = []
+    first_done = threading.Event()
+    real_first, real_second = getattr(staff_attention, first), getattr(staff_attention, second)
+
+    def run_first(ctx):
+        arrived.append(first)
+        try:
+            return real_first(ctx)
+        finally:
+            first_done.set()
+
+    def run_second(ctx):
+        assert first_done.wait(5)
+        arrived.append(second)
+        return real_second(ctx)
+
+    monkeypatch.setattr(admin_learner_directory, "load_people", load)
+    monkeypatch.setattr(staff_attention, first, run_first)
+    monkeypatch.setattr(staff_attention, second, run_second)
+    out = _build_admin(workers)
+    assert arrived == [first, second] and len(reads) == 1
+    assert out["attention_learners"] is None and out["ops_week"]["inactive_learners"] is None
+    assert out["sources_failed"] == ["attention_learners", "ops_week.inactive_learners"]
+    assert out["queues"]["writing_review"]["count"] == 3 and out["ops_week"]["on_time_rate"] is not None
 
 
 def test_each_block_fails_into_its_own_list(db):

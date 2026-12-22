@@ -139,8 +139,9 @@ class _Ctx:
 
     Blocks run on several threads (item 440), so the memo is locked per key:
     the first caller reads, any other caller of the same key waits for that
-    read and gets the same value. A read that raises is not stored, exactly
-    as before, so the next caller reads again. Memoised reads nest only
+    read and gets the same outcome. A read that raises is kept too: every
+    block that needs it fails with the same error, so which panels go blank
+    never depends on which thread asked first. Memoised reads nest only
     one way (``attention`` → ``people``; ``past_due_work`` → ``past_due`` and
     ``past_due_writing``), never in a loop, so key locks cannot deadlock.
 
@@ -157,7 +158,7 @@ class _Ctx:
         self.hide_test = hide_test
         self._failed: list[str] = []
         self._local = threading.local()
-        self._memo: dict[str, Any] = {}
+        self._memo: dict[str, tuple[Any, Exception | None]] = {}
         self._memo_guard = threading.Lock()
         self._memo_locks: dict[str, threading.Lock] = {}
 
@@ -174,14 +175,18 @@ class _Ctx:
         return (self.thresholds or {}).get(key)
 
     def memo(self, key: str, fn: Callable[[], Any]) -> Any:
-        if key in self._memo:
-            return self._memo[key]
         with self._memo_guard:
             lock = self._memo_locks.setdefault(key, threading.Lock())
         with lock:
             if key not in self._memo:
-                self._memo[key] = fn()
-            return self._memo[key]
+                try:
+                    self._memo[key] = (fn(), None)
+                except Exception as exc:  # noqa: BLE001 - kept, then raised to every caller
+                    self._memo[key] = (None, exc)
+            value, error = self._memo[key]
+        if error is not None:
+            raise error
+        return value
 
 
 # ── Essays a person still has to look at ─────────────────────────────────
