@@ -25,7 +25,9 @@ const SkillHub = dynamic(() => import('./skill-hub').then((m) => m.SkillHub), { 
 type ScreenProps = { accountId: string };
 
 /** The v2 screens that exist besides the hub. Adding one here is what turns it on. */
-const SUB_SCREENS: Partial<Record<SkillSubScreen, ComponentType<ScreenProps>>> = {};
+const SUB_SCREENS: Partial<Record<SkillSubScreen, ComponentType<ScreenProps>>> = {
+  'writing-essays': dynamic(() => import('@/components/learner/writing-essays/writing-essays').then((m) => m.WritingEssays), { ssr: false }),
+};
 const BUILT = Object.keys(SUB_SCREENS) as SkillSubScreen[];
 
 export const HUB_HINT_WAIT_MS = LEARNER_V2_HINT_WAIT_MS;
