@@ -71,9 +71,8 @@
   .root[data-fit] { min-width: 0; }
   .root[data-fit] .banners { flex: 0 0 auto; }
   .root[data-fit] .split { grid-template-rows: minmax(0, 1fr); }
-  /* The scroll padding is for whole-pixel snapping, which can leave a fraction of a scrolled-to
-     line under the bar (same reason as in focus-shell.module.css). */
-  .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-rule-w); }
+  /* Safari scrolls a focused field right up to the bar: the padding keeps its focus ring clear. */
+  .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
 }
 
 /* ---- one screen, a pinned part above the body (Listening's player) ---- */
@@ -86,7 +85,7 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
 .head { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; max-height: 40dvh; overflow-y: auto; }
 .root[data-pinned] > .head > .banners { flex: 0 1 auto; min-height: 0; padding-bottom: var(--av2-space-3); overflow-y: auto; }
 .pinned { flex: 0 0 auto; min-width: 0; margin: 0; padding: 0; border: 0; }
-.root[data-pinned] .single { min-width: 0; overscroll-behavior: contain; scroll-padding-block: var(--av2-rule-w); }
+.root[data-pinned] .single { min-width: 0; overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
 .root[data-pinned] .single:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
 .root[data-pinned] .embedStrip { position: static; flex: 0 0 auto; }
 /* A result or a choice stands above the player: the room scrolls as one, from its top. */
