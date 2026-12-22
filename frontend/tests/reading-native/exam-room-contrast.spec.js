@@ -111,7 +111,11 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.locator('[data-exam-room]').first()).toBeVisible();
       const qTab = page.getByRole('tab', { name: 'Questions' });
-      if (await qTab.isVisible()) await qTab.click();
+      if (width === 390) await qTab.click(); else await expect(qTab).toBeHidden();
+      // The room shows up one step before this tab holds the write right; until then the fields are locked and the browser
+      // paints a disabled select grey (3.9:1). Measure the state the learner works in.
+      await expect(page.locator('.exam-q__select').first()).toBeEnabled();
+      await expect(page.locator('.exam-q__gap--inline').first()).toBeEditable();
       for (const [name, selector] of Object.entries({
         'completion box': '.exam-gap-box',
         'summary box': '.exam-gap-box--summary',
