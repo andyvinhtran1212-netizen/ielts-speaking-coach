@@ -22,7 +22,7 @@
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
@@ -154,6 +154,7 @@ function FirstDay({ lesson }: { lesson: NonNullable<Today['nextLesson']> }) {
 function Assigned({ today, opening, onOpen }: {
   today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
 }) {
+  const titles = useId();
   if (today.degraded.has('assigned')) {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
@@ -169,10 +170,15 @@ function Assigned({ today, opening, onOpen }: {
             return (
               <li key={row.itemId} className={styles.row}>
                 <div className={styles.rowText}>
-                  <span className={styles.itemTitle}>{row.assignment.title}</span>
+                  <span className={styles.itemTitle} id={`${titles}-${row.itemId}`}>{row.assignment.title}</span>
                   <span className={styles.meta}>
                     {overdue ? <StatusBadge set="work" value="overdue" /> : null}
                     {due ? <span>Hạn {due}</span> : null}
+                    {/* The button opens the task itself, so this is the only way to the note (item 609). */}
+                    {ASSIGNED && row.assignment.instructions?.trim() ? (
+                      <a className={`${styles.link} ${styles.standalone}`} href={ASSIGNED}
+                        aria-describedby={`${titles}-${row.itemId}`}>Có dặn dò của giáo viên</a>
+                    ) : null}
                   </span>
                 </div>
                 {action && action.kind !== 'closed' ? (
