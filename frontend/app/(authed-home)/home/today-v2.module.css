@@ -22,10 +22,10 @@
   gap: var(--av2-space-2);
 }
 
-.heading {
+.heading.heading {
   margin: 0;
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-24);
+  font-size: var(--av2-fs-40);
   line-height: var(--av2-lh-tight);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
@@ -38,7 +38,7 @@
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -145,6 +145,10 @@
 }
 
 @media (max-width: 767px) {
+  .heading.heading {
+    font-size: var(--av2-fs-24);
+  }
+
   .main {
     padding: 0;
   }
