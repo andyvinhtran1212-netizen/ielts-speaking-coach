@@ -12,7 +12,7 @@ import {
   type RecoveryDecision,
 } from '@/lib/writing-draft-recovery.mjs';
 import {
-  clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, removeWritingCopy,
+  clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, recoverableWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
@@ -77,6 +77,8 @@ export interface RoomHost {
   pageNotice(kind: 'success' | 'warning' | 'error', message: string): void;
   runSpellCheck(text: string): Promise<Any[]>;
   storage(): Storage | null;
+  /** Where the old editor kept its unsaved copy (this tab only). */
+  tabStorage?(): Storage | null;
   now?(): number;
 }
 
@@ -228,7 +230,10 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     const receipt = readOnly ? null : helper()?.read(host.accountId, assignmentId);
     const decision = decideRecovery({
       receipt, readOnly, serverText, serverSavedAt,
-      copy: readOnly ? null : readWritingCopy(host.storage(), scope), scope: { ...scope, now: now() },
+      copy: readOnly || receipt ? null : recoverableWritingCopy({
+        storage: host.storage(), tabStorage: host.tabStorage?.(), scope, serverText, serverUpdatedAt: serverSavedAt, now: now(),
+      }),
+      scope: { ...scope, now: now() },
     });
     let start = serverText;
     let upload = false;

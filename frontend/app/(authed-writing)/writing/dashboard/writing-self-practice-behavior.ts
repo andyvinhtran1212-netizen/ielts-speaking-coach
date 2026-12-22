@@ -193,6 +193,11 @@ export async function openSelfPracticeSession(
   const ps = ms.page;
   const elig: SelfPracticeEligibility | null = ps.selfPractice;
 
+  // An open exam room owns the editor; replacing it here would drop its unsaved text.
+  if (ms.room) {
+    showSubmissionNotice('warning', 'Bạn đang viết một bài khác. Hãy đóng bài đang mở trước khi mở bài này.');
+    return;
+  }
   if (!elig || !elig.enabled) {
     showSubmissionNotice('warning', 'Tính năng tự luyện Writing hiện chưa được bật.');
     return;
