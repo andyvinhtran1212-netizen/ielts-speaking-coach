@@ -155,6 +155,12 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 @media (max-width: 399px) {
   .topBar .fiveLeft { display: none; }
 }
+/* A 320px bar holds the exit, the room's tool, "Offline" and the clock only when they stand closer. */
+@media (max-width: 359px) {
+  div:has(> main > .root.root) > header { padding-inline: var(--av2-space-6); }
+  .topBar { gap: var(--av2-space-2); }
+  .barRight.topBar [role='timer'] { padding-inline: var(--av2-space-2); }
+}
 .srOnly {
   position: absolute;
   width: 1px;

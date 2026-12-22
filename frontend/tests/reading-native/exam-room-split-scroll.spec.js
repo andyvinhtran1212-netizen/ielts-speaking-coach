@@ -92,7 +92,7 @@ test('1280x720: the offline notice takes its own room and the bars stay', async 
 
 // D-709: the bar says "Offline" while disconnected. The clock is never cut and the page never scrolls sideways,
 // with five minutes left, disconnected, or both. "5 minutes left" gives way where the bar is too narrow for it.
-for (const [width, height, five, both] of [[360, 740, false, false], [390, 844, false, false], [400, 844, true, false], [667, 375, true, false], [844, 390, true, true], [1280, 720, true, true]]) {
+for (const [width, height, five, both] of [[320, 640, false, false], [360, 740, false, false], [390, 844, false, false], [400, 844, true, false], [667, 375, true, false], [844, 390, true, true], [1280, 720, true, true]]) {
   test(`${width}x${height}: the clock and "Offline" fit in the bar with five minutes left`, async ({ page, context }) => {
     await openRoom(page, { width, height }, { startedAt: Date.now() - 3600_000 + 290_000 });
     const bar = page.locator('header').filter({ has: page.getByRole('timer') });

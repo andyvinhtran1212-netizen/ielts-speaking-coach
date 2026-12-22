@@ -779,7 +779,7 @@ await onOffline.page.goto(`${BASE}/mock-exam?sitting=${SITTING_ID}`, { waitUntil
 await onOffline.page.getByLabel('Answer for Task 1').waitFor();
 const offlineBar = onOffline.page.locator('header').filter({ has: onOffline.page.getByRole('timer') });
 const barFits = [];
-for (const [width, height] of [[360, 740], [390, 844], [844, 390], [1280, 720], [667, 375]]) {
+for (const [width, height] of [[320, 640], [360, 740], [390, 844], [844, 390], [1280, 720], [667, 375]]) {
   await onOffline.page.setViewportSize({ width, height });
   await onOffline.page.getByLabel('Answer for Task 1').scrollIntoViewIfNeeded();
   for (const offline of [false, true]) {
@@ -795,7 +795,7 @@ for (const [width, height] of [[360, 740], [390, 844], [844, 390], [1280, 720], 
   await onOffline.context.setOffline(false);
 }
 check('flag on: "Offline" stays on the bar next to the clock while the page is scrolled to the answer, at every size',
-  barFits.length === 10 && barFits.every((item) => item.ok), barFits.filter((item) => !item.ok).map((item) => item.size).join(', '));
+  barFits.length === 12 && barFits.every((item) => item.ok), barFits.filter((item) => !item.ok).map((item) => item.size).join(', '));
 await onOffline.context.close();
 
 check('flag on: no window.confirm, alert or prompt (dialog events = 0)',
