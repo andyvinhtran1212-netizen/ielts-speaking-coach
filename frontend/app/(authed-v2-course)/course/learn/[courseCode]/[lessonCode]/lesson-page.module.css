@@ -21,6 +21,13 @@
 .body h2, .body h3 { font-family: var(--av2-font-serif); line-height: var(--av2-lh-tight); scroll-margin-top: var(--av2-space-8); }
 .body img, .body table { max-width: 100%; }
 .body pre { overflow-x: auto; }
+/* A Markdown table (`renderLessonBody`): only its frame scrolls. Cells break between words, and a
+   column aligned in the Markdown (`align`) keeps its alignment. */
+.body :global(.lesson-table) { overflow-x: auto; margin: var(--av2-space-4) 0; }
+.body :global(.lesson-table) table { border-collapse: collapse; min-width: 100%; max-width: none; }
+.body :global(.lesson-table) th, .body :global(.lesson-table) td { min-width: 96px; padding: var(--av2-space-2) var(--av2-space-3); border-bottom: var(--av2-rule-w) solid var(--av2-rule); vertical-align: top; overflow-wrap: normal; }
+.body :global(.lesson-table) th { font-weight: var(--av2-fw-strong); }
+.body :global(.lesson-table) th:not([align]) { text-align: left; }
 
 .markRead { display: flex; }
 
