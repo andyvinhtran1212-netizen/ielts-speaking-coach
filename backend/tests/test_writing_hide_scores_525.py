@@ -121,6 +121,86 @@ def test_strip_attained_band_sentences_keeps_pure_target_advice():
     assert strip_attained_band_sentences(mixed) == "Để lên band 7.0 cần mở rộng ví dụ."
     pure = "Mục tiêu tiếp theo là band 7.0."
     assert strip_attained_band_sentences(pure) == pure
+    goal_only = "Cần mở rộng ví dụ để lên band 7."
+    assert strip_attained_band_sentences(goal_only) == goal_only
+
+
+def test_strip_attained_band_sentences_catches_r2_forms_and_splits_newlines():
+    for leaked in (
+        "Bài viết của bạn được 6.5/9.",
+        "Band điểm tổng thể: 6.5.",
+        "Điểm tổng: 6,5.",
+        "Bài đạt khoảng 6.5.",
+    ):
+        assert strip_attained_band_sentences(leaked) == _HIDDEN_SCORE_SUMMARY_FALLBACK, leaked
+
+    assert strip_attained_band_sentences("Overall Band Score: 6.5\nBố cục rõ.") == "Bố cục rõ."
+    assert strip_attained_band_sentences("Điểm tổng: 6,5.\nCần mở rộng ví dụ.") == "Cần mở rộng ví dụ."
+    # Non-band counts stay intact even with "đạt" wording.
+    assert strip_attained_band_sentences("Em đạt 3 ý chính rõ ràng.") == "Em đạt 3 ý chính rõ ràng."
+
+
+def test_get_my_essay_and_word_export_redact_takeaways_and_criteria_prose(monkeypatch):
+    fb = _fb_row(summary="Overall Band Score: 6.5\nBố cục rõ.")
+    fb["feedback_json"]["keyTakeaways"] = {
+        "strengths": ["Bố cục rõ ràng.", "Bài viết của bạn được 6.5/9."],
+        "areasForImprovement": ["Band điểm tổng thể: 6.5. Mở rộng ví dụ để lên band 7."],
+    }
+    fb["feedback_json"]["criteriaFeedback"]["mainCriterion"]["explanation"] = (
+        "Điểm tổng: 6,5. Trả lời đúng trọng tâm."
+    )
+    fb["feedback_json"]["criteriaFeedback"]["mainCriterion"]["feedback"] = (
+        "Bài đạt khoảng 6.5."
+    )
+    before = copy.deepcopy(fb)
+
+    _patch(
+        monkeypatch,
+        students_data=[_student_row()],
+        essays_data=[_essay_row(hide_subbands=True)],
+        feedback_data=[fb],
+    )
+    student = _run(ws_module.get_current_student(authorization="Bearer x"))
+    out = _run(ws_module.get_my_essay(_ESSAY_ID, student=student))
+    fj = out["feedback"]["feedback_json"]
+    assert fj["overallBandScoreSummary"] == "Bố cục rõ."
+    assert fj["keyTakeaways"]["strengths"] == ["Bố cục rõ ràng."]
+    assert fj["keyTakeaways"]["areasForImprovement"] == ["Mở rộng ví dụ để lên band 7."]
+    assert fj["criteriaFeedback"]["mainCriterion"]["explanation"] == "Trả lời đúng trọng tâm."
+    assert fj["criteriaFeedback"]["mainCriterion"]["feedback"] == ""
+    assert "6.5" not in json.dumps(fj, ensure_ascii=False)
+    assert "6,5" not in json.dumps(fj, ensure_ascii=False)
+    assert {k: v for k, v in fb.items() if k != "band_source"} == before
+
+    # Word export redacts keyTakeaways for hidden student export, keeps for admin & visible.
+    word_fb = WritingFeedback(**fb["feedback_json"])
+    student_bytes, _ = render_essay_to_docx(
+        feedback=word_fb,
+        essay_text="My essay.",
+        prompt_text="Describe chart.",
+        task_type="task1_academic",
+        student_name="Test Student",
+        student_code="S001",
+        hide_scores=True,
+        audience="student",
+    )
+    student_text = _docx_text(student_bytes)
+    assert "6.5" not in student_text
+    assert "6,5" not in student_text
+    assert "Bố cục rõ ràng." in student_text
+    assert "Mở rộng ví dụ để lên band 7." in student_text
+
+    admin_bytes, _ = render_essay_to_docx(
+        feedback=word_fb,
+        essay_text="My essay.",
+        prompt_text="Describe chart.",
+        task_type="task1_academic",
+        student_name="Test Student",
+        student_code="S001",
+        hide_scores=True,
+        audience="admin",
+    )
+    assert "Bài viết của bạn được 6.5/9." in _docx_text(admin_bytes)
 
 
 # ── redact_hidden_scores_for_student (pure, non-mutating) ────────────

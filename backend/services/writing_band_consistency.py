@@ -52,6 +52,20 @@ _WARNING = "⚠️"
 _HIDDEN_SCORE_SUMMARY_FALLBACK = (
     "Hãy dựa vào nhận xét theo từng tiêu chí để chọn điểm cần cải thiện."
 )
+# Shared attained-band mention detector (used by both student hidden-score
+# redaction and mock blind grading so the two paths never drift apart).
+_BAND_MENTION_RE = re.compile(
+    r"(?:"
+    r"\b(?:ielts\s*)?(?:overall\s*)?(?:band(?:\s*điểm)?(?:\s*tổng(?:\s*thể)?)?|score|điểm(?:\s*số|\s*tổng(?:\s*thể)?)?)\s*(?:score\s*)?"
+    r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*(?P<num1>[0-9](?:[.,][05])?)"
+    r"|\b(?:bài(?:\s+(?:viết|làm))?(?:\s+(?:này|của\s+(?:em|bạn)))?|em|bạn)\s+(?:hiện\s+)?(?:đạt|được|ở(?:\s+mức)?)\s*(?:khoảng|tầm|band|điểm|mức|:|\s){0,3}\s*(?P<num2>[0-9](?:[.,][05])?)"
+    r"|\b(?P<num3>[0-9](?:[.,][05])?)\s*/\s*9(?:[.,]0)?"
+    r")"
+    r"(?!\w|[.,]\d|\s*(?:phút|câu|từ|đoạn|lần|ý|minutes?|words?|sentences?|paragraphs?|"
+    r"ideas?|reasons?|examples?|arguments?|issues?|errors?|mistakes?|"
+    r"ý\s+chính|luận\s+điểm|lỗi)\b)",
+    re.IGNORECASE,
+)
 _HIDDEN_SCORE_ROW_KEYS = (
     "overall_band_score",
     "band_main_criterion",
@@ -114,13 +128,34 @@ def _without_stale_claim(sentence: str, overall: float) -> str | None:
     return _as_sentence("; ".join(advice)) if advice else None
 
 
-def _without_attained_claim(sentence: str) -> str | None:
+def _band_mention_end(match: re.Match[str]) -> int:
+    for group in ("num1", "num2", "num3"):
+        if match.group(group) is not None:
+            return match.end(group)
+    return match.end()
+
+
+def _has_band_mention(sentence: str, *, keep_target_advice: bool) -> bool:
+    if keep_target_advice:
+        if _claims(sentence, 0.0):
+            return True
+        target_ends = _targets(sentence, 0.0)
+        return any(
+            _band_mention_end(m) not in target_ends
+            for m in _BAND_MENTION_RE.finditer(sentence)
+        )
+    return bool(_BAND_MENTION_RE.search(sentence))
+
+
+def _without_attained_claim(sentence: str, *, keep_target_advice: bool = True) -> str | None:
     """Drop any sentence claiming an attained band; keep pure ';' target advice."""
-    if not _claims(sentence, 0.0):
+    if not _has_band_mention(sentence, keep_target_advice=keep_target_advice):
         return sentence
+    if not keep_target_advice:
+        return None
     advice = [
         clause.strip() for clause in sentence.split(";")
-        if _targets(clause, 0.0) and not _claims(clause, 0.0)
+        if _targets(clause, 0.0) and not _has_band_mention(clause, keep_target_advice=True)
     ]
     return _as_sentence("; ".join(advice)) if advice else None
 
@@ -148,51 +183,136 @@ def _split_missing_image_caveat(summary: str) -> tuple[str, str]:
     return caveat, body
 
 
-def strip_attained_band_sentences(summary: str | None) -> str:
-    """Remove attained-band claims from ``overallBandScoreSummary`` at read time.
+def strip_band_claims_text(
+    text: object,
+    *,
+    empty_fallback: str = "",
+    keep_caveat: bool = False,
+    keep_target_advice: bool = False,
+) -> str:
+    """Unified band-claim stripper for both student redaction and blind grading.
 
-    Reuses the existing ``_BAND_CLAIM`` / ``_TARGET_BAND`` sentence detectors
-    and missing-image caveat splitter. Never mutates caller input.
+    Splits paragraphs on blank lines, lines on ``\\r?\\n``, and sentences on
+    sentence-ending punctuation so newline-separated advice is preserved.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return empty_fallback
+    caveat, body = _split_missing_image_caveat(text.strip())
+    kept_caveat = caveat if keep_caveat else ""
+
+    def _clean_line(line: str) -> str:
+        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
+        kept: list[str] = []
+        changed = False
+        for sentence in parts:
+            if keep_target_advice:
+                cleaned = _without_attained_claim(sentence, keep_target_advice=True)
+            else:
+                cleaned = _without_stale_claim(sentence, -1.0)
+                if cleaned is not None and _BAND_MENTION_RE.search(cleaned):
+                    cleaned = None
+            if cleaned is None or not cleaned.strip():
+                changed = True
+                continue
+            if cleaned.strip() != sentence.strip():
+                changed = True
+            kept.append(cleaned.strip())
+        if not changed:
+            return line
+        return " ".join(kept)
+
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body) if body else []
+    cleaned_paragraphs: list[str] = []
+    for paragraph in paragraphs:
+        lines = re.split(r"\r?\n", paragraph)
+        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
+        if cleaned_lines:
+            cleaned_paragraphs.append("\n".join(cleaned_lines))
+    qualitative = "\n\n".join(cleaned_paragraphs)
+    if not kept_caveat and qualitative == body and not caveat:
+        return text
+    return kept_caveat + (qualitative or empty_fallback)
+
+
+def strip_attained_band_sentences(
+    summary: str | None,
+    *,
+    empty_fallback: str | None = None,
+) -> str:
+    """Remove attained-band claims from student-facing feedback text at read time.
+
+    Reuses the shared ``strip_band_claims_text`` engine, keeping missing-image
+    caveats and pure target advice (e.g. ``"để lên band 7"``). Never mutates input.
     """
     if not summary or not isinstance(summary, str):
         return ""
-    caveat, body = _split_missing_image_caveat(summary)
-    sentences = re.split(r"(?<=[.!?])\s+", body) if body else []
-    kept = [
-        sentence for sentence in (_without_attained_claim(s) for s in sentences)
-        if sentence is not None
-    ]
-    removed_claim = any(bool(_claims(s, 0.0)) for s in sentences)
-    if not removed_claim and not caveat:
-        return summary
-    qualitative = " ".join(kept)
-    return caveat + (qualitative or _HIDDEN_SCORE_SUMMARY_FALLBACK)
+    fallback = _HIDDEN_SCORE_SUMMARY_FALLBACK if empty_fallback is None else empty_fallback
+    return strip_band_claims_text(
+        summary,
+        empty_fallback=fallback,
+        keep_caveat=True,
+        keep_target_advice=True,
+    )
+
+
+def strip_prose_tree(
+    value: object,
+    *,
+    strip_fn,
+    pop_keys: tuple[str, ...] = (),
+    null_keys: tuple[str, ...] = (),
+) -> object:
+    """Recursively copy nested prose structures while stripping band claims."""
+    if isinstance(value, str):
+        return strip_fn(value)
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            redacted = strip_prose_tree(
+                item, strip_fn=strip_fn, pop_keys=pop_keys, null_keys=null_keys,
+            )
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+        return out
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, val in value.items():
+            if key in pop_keys:
+                continue
+            if key in null_keys:
+                cleaned[key] = None
+            else:
+                cleaned[key] = strip_prose_tree(
+                    val, strip_fn=strip_fn, pop_keys=pop_keys, null_keys=null_keys,
+                )
+        return cleaned
+    return value
 
 
 def _strip_criteria_band_scores(criteria: object) -> object:
-    """Copy ``criteriaFeedback`` while dropping numeric band fields."""
+    """Copy ``criteriaFeedback`` dropping numeric band fields and prose claims."""
+    def _clean_entry(value: dict) -> dict:
+        entry = dict(value)
+        for score_key in _HIDDEN_CRITERION_SCORE_KEYS:
+            entry.pop(score_key, None)
+        for prose_key in ("explanation", "feedback"):
+            if isinstance(entry.get(prose_key), str):
+                entry[prose_key] = strip_attained_band_sentences(
+                    entry[prose_key], empty_fallback="",
+                )
+        return entry
+
     if isinstance(criteria, dict):
-        cleaned = {}
-        for key, value in criteria.items():
-            if isinstance(value, dict):
-                entry = dict(value)
-                for score_key in _HIDDEN_CRITERION_SCORE_KEYS:
-                    entry.pop(score_key, None)
-                cleaned[key] = entry
-            else:
-                cleaned[key] = value
-        return cleaned
+        return {
+            key: (_clean_entry(value) if isinstance(value, dict) else value)
+            for key, value in criteria.items()
+        }
     if isinstance(criteria, list):
-        cleaned_list = []
-        for item in criteria:
-            if isinstance(item, dict):
-                entry = dict(item)
-                for score_key in _HIDDEN_CRITERION_SCORE_KEYS:
-                    entry.pop(score_key, None)
-                cleaned_list.append(entry)
-            else:
-                cleaned_list.append(item)
-        return cleaned_list
+        return [
+            (_clean_entry(item) if isinstance(item, dict) else item)
+            for item in criteria
+        ]
     return criteria
 
 
@@ -228,6 +348,11 @@ def redact_hidden_scores_for_student(
     if parsed is not None:
         for key in _HIDDEN_SCORE_JSON_KEYS:
             parsed.pop(key, None)
+        if "keyTakeaways" in parsed and parsed["keyTakeaways"] is not None:
+            parsed["keyTakeaways"] = strip_prose_tree(
+                parsed["keyTakeaways"],
+                strip_fn=lambda s: strip_attained_band_sentences(s, empty_fallback=""),
+            )
         if "criteriaFeedback" in parsed:
             parsed["criteriaFeedback"] = _strip_criteria_band_scores(
                 parsed["criteriaFeedback"]

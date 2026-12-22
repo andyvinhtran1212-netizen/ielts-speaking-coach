@@ -22,7 +22,10 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from models.writing_feedback import WritingFeedback
-from services.writing_band_consistency import strip_attained_band_sentences
+from services.writing_band_consistency import (
+    strip_attained_band_sentences,
+    strip_prose_tree,
+)
 from services.writing_render import (
     COLOR_BLUE, COLOR_BODY, COLOR_BORDER, COLOR_GRAY_BG, COLOR_GREEN,
     COLOR_GREEN_BG, COLOR_MUTED, COLOR_RED, COLOR_RED_BG, COLOR_SUBHEADING,
@@ -185,7 +188,13 @@ def _build_document(
 
     # 2.2 Key Takeaways: 1×2
     doc.add_heading("Key Takeaways", level=2)
-    _build_takeaways_table(doc, _build_takeaways_ctx(_takeaways_dict(feedback)))
+    takeaways_raw = _takeaways_dict(feedback)
+    if hide_scores and audience == "student":
+        takeaways_raw = strip_prose_tree(
+            takeaways_raw,
+            strip_fn=lambda s: strip_attained_band_sentences(s, empty_fallback=""),
+        )
+    _build_takeaways_table(doc, _build_takeaways_ctx(takeaways_raw))
 
     # 2.3 Criteria Breakdown: 2×2 grid — the per-criterion band scores;
     # omit entirely when hidden (mirrors the FE hiding the 4 sub-band cards).
