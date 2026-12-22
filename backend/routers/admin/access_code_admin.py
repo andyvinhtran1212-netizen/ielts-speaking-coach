@@ -10,8 +10,10 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 from database import supabase_admin
+from services.class_archive_service import is_cohort_archived_error
+from services.class_assignment_service import safe_backfill_late_joiner
 from services.class_membership_service import active_memberships_for_students, add_student
-from services.student_service import student_archived_error
+from services.student_service import is_student_archived_error, student_archived_error
 from services.access_code_gen import (
     generate_access_code,
     insert_one_with_unique_code,
@@ -909,17 +911,37 @@ async def generate_and_assign_code(
 
     # A direct cohort-linked code adds that class membership without revoking
     # any class the learner already attends. Entitlement remains independent.
-    if body.cohort_id and bridge_student_id:
-        try:
-            add_student(
-                supabase_admin, student_id=bridge_student_id,
-                cohort_id=body.cohort_id, added_by=actor,
-            )
-        except Exception as e:
-            logger.warning(
-                "[admin] cohort bridge failed for user=%s code=%s: %s",
-                body.user_id, new_code.get("id"), e,
-            )
+    cohort_joined = False
+    cohort_join_reason: str | None = None
+    backfill = {"backfilled": 0, "backfill_failed": False, "backfill_partial": False}
+    if body.cohort_id:
+        if not bridge_student_id:
+            cohort_join_reason = "no_student_profile"
+        else:
+            try:
+                await asyncio.to_thread(
+                    add_student,
+                    supabase_admin,
+                    student_id=bridge_student_id,
+                    cohort_id=body.cohort_id,
+                    added_by=actor,
+                )
+                cohort_joined = True
+            except Exception as exc:  # noqa: BLE001
+                if is_student_archived_error(exc):
+                    cohort_join_reason = "student_archived"
+                elif is_cohort_archived_error(exc):
+                    cohort_join_reason = "cohort_archived"
+                else:
+                    cohort_join_reason = "join_failed"
+                logger.warning(
+                    "[admin] cohort bridge failed for user=%s code=%s reason=%s err=%s",
+                    body.user_id, new_code.get("id"), cohort_join_reason, exc.__class__.__name__,
+                )
+            if cohort_joined:
+                backfill = await safe_backfill_late_joiner(
+                    supabase_admin, body.cohort_id, [bridge_student_id],
+                )
 
     _audit_entitlement(
         actor, "create", new_code.get("id"), target_user_id=body.user_id,
@@ -932,8 +954,17 @@ async def generate_and_assign_code(
                "grant_credits": new_code.get("grant_credits"),
                "via":           "generate-and-assign"},
     )
-    return {"ok": True, "user_id": body.user_id,
-            "code": new_code.get("code"), "code_id": new_code.get("id")}
+    response = {"ok": True, "user_id": body.user_id,
+                "code": new_code.get("code"), "code_id": new_code.get("id")}
+    if body.cohort_id:
+        response.update({
+            "cohort_joined": cohort_joined,
+            "cohort_join_reason": cohort_join_reason,
+            "backfilled": int(backfill.get("backfilled") or 0),
+            "backfill_failed": bool(backfill.get("backfill_failed")),
+            "backfill_partial": bool(backfill.get("backfill_partial")),
+        })
+    return response
 
 
 # ── DELETE /admin/access-codes/{code_id}/remove (hard delete) ─────────────────
