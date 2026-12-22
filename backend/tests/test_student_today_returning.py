@@ -75,17 +75,31 @@ class _DB:
         return _Query(self, name)
 
 
-def test_regular_learner_6_days_ago_returns_none_in_at_most_3_queries():
+def test_regular_learner_6_days_ago_returns_none_in_at_most_3_queries(monkeypatch):
+    from services import mock_correction_service
+
+    called = False
+
+    def _boom(*_a, **_k):
+        nonlocal called
+        called = True
+        raise AssertionError("regular learner must not trigger capture check")
+
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", _boom)
     # 2026-11-16T23:30Z = 06:30 VN on 2026-11-17 (6 VN days ago; 7 UTC days ago!)
-    db = _DB({"sessions": [{"id": "s1", "user_id": "u1", "started_at": "2026-11-16T23:30:00+00:00", "sitting_id": None}]})
+    db = _DB({"sessions": [{"id": "s1", "user_id": "u1", "started_at": "2026-11-16T23:30:00+00:00", "sitting_id": None, "status": "completed"}]})
     assert st.build_returning(db, "u1", NOW) is None
     assert len(db.queries) <= 3
+    assert called is False
 
 
-def test_7_days_and_30_days_away_respect_vn_boundary_2330z():
+def test_7_days_and_30_days_away_respect_vn_boundary_2330z(monkeypatch):
+    from services import mock_correction_service
+
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: None)
     # 2026-11-15T23:30Z = 06:30 VN on 2026-11-16 -> 7 VN days before 2026-11-23.
     db7 = _DB({
-        "sessions": [{"id": "s7", "user_id": "u1", "started_at": "2026-11-15T23:30:00+00:00", "sitting_id": None, "part": 2}],
+        "sessions": [{"id": "s7", "user_id": "u1", "started_at": "2026-11-15T23:30:00+00:00", "sitting_id": None, "part": 2, "status": "completed"}],
     })
     assert st.build_returning(db7, "u1", NOW) == {
         "days_away": 7,
@@ -94,7 +108,7 @@ def test_7_days_and_30_days_away_respect_vn_boundary_2330z():
     }
 
     db30 = _DB({
-        "reading_test_attempts": [{"id": "r30", "user_id": "u1", "submitted_at": _iso(NOW - timedelta(days=30)), "sitting_id": None}],
+        "reading_test_attempts": [{"id": "r30", "user_id": "u1", "test_id": "rt-1", "submitted_at": _iso(NOW - timedelta(days=30)), "sitting_id": None, "status": "submitted"}],
     })
     res30 = st.build_returning(db30, "u1", NOW)
     assert res30 is not None
@@ -103,6 +117,64 @@ def test_7_days_and_30_days_away_respect_vn_boundary_2330z():
         "skill": "reading",
         "title": "Bài Reading",
         "review_href": "/reading/review?attempt_id=r30&from=full",
+    }
+
+
+def test_returning_last_hides_review_link_when_capture_required_or_incomplete(monkeypatch):
+    from services import mock_correction_service
+
+    # Reading: submitted + capture NOT required -> keeps review link.
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: None)
+    db_r_ok = _DB({
+        "reading_test_attempts": [{"id": "r-ok", "user_id": "u1", "test_id": "rt-1", "submitted_at": _iso(NOW - timedelta(days=10)), "sitting_id": None, "status": "submitted"}],
+    })
+    assert st.build_returning(db_r_ok, "u1", NOW)["last"]["review_href"] == "/reading/review?attempt_id=r-ok&from=full"
+
+    # Reading: submitted + capture required -> label kept, review_href omitted (no 409 link).
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: {"post_test_capture_required": True})
+    db_r_cap = _DB({
+        "reading_test_attempts": [{"id": "r-cap", "user_id": "u1", "test_id": "rt-1", "submitted_at": _iso(NOW - timedelta(days=10)), "sitting_id": None, "status": "submitted"}],
+    })
+    assert st.build_returning(db_r_cap, "u1", NOW)["last"] == {
+        "skill": "reading",
+        "title": "Bài Reading",
+        "review_href": None,
+    }
+
+    # Reading: capture check raises -> fails closed (review_href is None).
+    def _fail(*_a, **_k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", _fail)
+    assert st.build_returning(db_r_ok, "u1", NOW)["last"]["review_href"] is None
+
+    # Listening: submitted + capture required -> review_href omitted; capture clear -> link kept.
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: {"post_test_capture_required": True})
+    db_l_cap = _DB({
+        "listening_test_attempts": [{"id": "l-cap", "user_id": "u1", "test_id": "lt-1", "submitted_at": _iso(NOW - timedelta(days=10)), "sitting_id": None, "status": "submitted"}],
+    })
+    assert st.build_returning(db_l_cap, "u1", NOW)["last"] == {
+        "skill": "listening",
+        "title": "Bài Listening",
+        "review_href": None,
+    }
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: None)
+    assert st.build_returning(db_l_cap, "u1", NOW)["last"]["review_href"] == "/listening/review?attempt_id=l-cap"
+
+    # Reading/Listening not submitted -> no link.
+    db_r_ip = _DB({
+        "reading_test_attempts": [{"id": "r-ip", "user_id": "u1", "test_id": "rt-1", "submitted_at": _iso(NOW - timedelta(days=10)), "sitting_id": None, "status": "in_progress"}],
+    })
+    assert st.build_returning(db_r_ip, "u1", NOW)["last"]["review_href"] is None
+
+    # Speaking abandoned (in_progress) -> no /result link.
+    db_s_ip = _DB({
+        "sessions": [{"id": "s-ip", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=10)), "sitting_id": None, "part": 1, "status": "in_progress"}],
+    })
+    assert st.build_returning(db_s_ip, "u1", NOW)["last"] == {
+        "skill": "speaking",
+        "title": "Speaking Part 1",
+        "review_href": None,
     }
 
 
@@ -201,7 +273,7 @@ def test_route_includes_returning_and_resume_view_omits_it(monkeypatch):
     monkeypatch.setattr(session_gate, "ensure_current", _ok_session)
 
     db = _DB({
-        "sessions": [{"id": "s1", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=9)), "sitting_id": None, "part": 1}],
+        "sessions": [{"id": "s1", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=9)), "sitting_id": None, "part": 1, "status": "completed"}],
     })
     monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))

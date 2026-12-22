@@ -901,12 +901,27 @@ def _returning_sources() -> List[Tuple[str, str]]:
 
 def _returning_select_cols(table: str, ts_col: str) -> str:
     if table == "sessions":
-        return f"id, {ts_col}, sitting_id, part"
+        return f"id, {ts_col}, sitting_id, part, status"
     if table in ("reading_test_attempts", "listening_test_attempts"):
-        return f"id, {ts_col}, sitting_id"
+        return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
     if table == "writing_self_practice_sessions":
         return f"id, {ts_col}, essay_id"
     return ts_col
+
+
+def _capture_pending(skill: str, row: Dict[str, Any]) -> bool:
+    """True when viewing review would return 409 waiting for confidence capture.
+
+    Only called once after confirming the learner is returning (7..180d away),
+    so regular learners never run this check. Fails closed (omits link) on error.
+    """
+    from services import mock_correction_service
+
+    try:
+        return bool(mock_correction_service.capture_required_envelope(skill, row, []))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] returning %s capture check failed: %s", skill, exc.__class__.__name__)
+        return True
 
 
 def _returning_last(table: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -914,26 +929,41 @@ def _returning_last(table: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
         part = row.get("part")
+        link = (
+            f"/result?{urlencode({'id': str(row['id'])})}"
+            if row.get("status") == "completed"
+            else None
+        )
         return {
             "skill": "speaking",
             "title": f"Speaking Part {part}" if part else "Speaking",
-            "review_href": f"/result?{urlencode({'id': str(row['id'])})}",
+            "review_href": link,
         }
     if table == "reading_test_attempts":
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
+        link = (
+            review_href("reading", row["id"], None)
+            if row.get("status") == "submitted" and not _capture_pending("reading", row)
+            else None
+        )
         return {
             "skill": "reading",
             "title": "Bài Reading",
-            "review_href": review_href("reading", row["id"], None),
+            "review_href": link,
         }
     if table == "listening_test_attempts":
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
+        link = (
+            review_href("listening", row["id"], None)
+            if row.get("status") == "submitted" and not _capture_pending("listening", row)
+            else None
+        )
         return {
             "skill": "listening",
             "title": "Bài Listening",
-            "review_href": review_href("listening", row["id"], None),
+            "review_href": link,
         }
     if table == "writing_self_practice_sessions":
         essay_id = row.get("essay_id")

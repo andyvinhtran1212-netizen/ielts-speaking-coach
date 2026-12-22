@@ -149,7 +149,7 @@ function normalizeReturning(value) {
  */
 export function returningNextAction(today) {
   const assigned = listOf(today?.assigned);
-  if (assigned.length > 0) {
+  if (!today?.degraded?.has('assigned') && assigned.length > 0) {
     return { kind: 'assigned', label: 'Làm bài được giao', item: assigned[0] };
   }
   const resume = listOf(today?.resume);

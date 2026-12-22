@@ -139,3 +139,19 @@ it('falls through priority 2 resume -> 3 next_lesson -> 4 last.skill hub / pract
   const fallbackSection = await screen.findByRole('region', { name: 'Chào bạn quay lại sau 9 ngày' });
   expect(within(fallbackSection).getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/practice');
 });
+
+it('skips assigned[0] CTA when degraded includes assigned', async () => {
+  mockTodayApi(baseToday({
+    returning: { days_away: 12, last_day: '2026-11-11', last: null },
+    degraded: ['assigned'],
+    assigned: [{
+      item_id: 'i1', assignment_id: 'a1', skill: 'reading', title: 'Stale Assignment',
+      due_at: '2026-11-24T12:00:00Z', state: 'assigned',
+    }],
+    resume: [{ kind: 'speaking', title: 'Part 1', href: '/core-player/launch?session_id=s2' }],
+  }));
+  render(<TodayV2 />);
+  const section = await screen.findByRole('region', { name: 'Chào bạn quay lại sau 12 ngày' });
+  expect(within(section).queryByRole('button', { name: 'Làm bài được giao' })).toBeNull();
+  expect(within(section).getByRole('link', { name: 'Tiếp tục bài đang dở' }).getAttribute('href')).toBe('/core-player/launch?session_id=s2');
+});
