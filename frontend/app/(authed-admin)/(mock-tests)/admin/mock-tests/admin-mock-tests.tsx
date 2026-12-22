@@ -8,6 +8,7 @@ import { messageOf } from '@/components/admin-directory-ui';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
   filterMockExams,
+  filterMockTestsByQuery,
   mockReviewEligible,
   mockReviewEligibilityUnknown,
   mockSectionLabel,
@@ -138,8 +139,7 @@ export function AdminMockTests() {
 
   const shown = useMemo(() => {
     const staged = filterMockExams(exams, stage) as Exam[];
-    const needle = query.trim().toLocaleLowerCase('vi');
-    return needle ? staged.filter((exam) => `${exam.code} ${exam.title}`.toLocaleLowerCase('vi').includes(needle)) : staged;
+    return filterMockTestsByQuery(staged, query) as Exam[];
   }, [exams, query, stage]);
   const counts = useMemo(() => ({
     draft: exams.filter((exam) => mockExamStage(exam) === 'draft').length,
