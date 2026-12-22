@@ -20,6 +20,7 @@ import styles from './listening-analytics-v2.module.css';
 import { FilterChoices, ListError, ListLoading, PracticeListFrame } from './practice-list';
 import { useListLoad } from './use-list-load';
 import { useListQuery } from './use-list-query';
+import { usePhone } from './use-phone';
 
 const DEFAULT_RANGE = '30d';
 const MODES = Object.keys(MODE_LABELS) as ModeKey[];
@@ -37,12 +38,53 @@ function Section({ id, title, note, children }: { id?: string; title: string; no
   );
 }
 
+type Figures = { key: string; title: string; figures: string; remark?: React.ReactNode };
+
+/** A phone cannot show four columns, so there each table row is a list item with every figure in words. */
+function FigureList({ items }: { items: Figures[] }) {
+  return (
+    <ul className={styles.recent}>
+      {items.map((item) => (
+        <li key={item.key}>
+          <span className={styles.recentText}>
+            <span className={styles.recentTitle}>{item.title}</span>
+            <span className={styles.note}>{item.figures}</span>
+          </span>
+          {item.remark}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function typeRemark(item: QuestionTypeBlock['items'][number]) {
+  if (!item.enoughData) return <span className={styles.muted}>Chưa đủ bài</span>;
+  if (!item.weak) return <span className={styles.muted}>Không thuộc nhóm hay sai</span>;
+  return (
+    <span className={styles.weak}>
+      <strong>Hay sai</strong>
+      {item.practiceHref ? <a href={item.practiceHref} aria-label={`Luyện dạng câu ${item.label}`}>Luyện dạng câu này</a> : null}
+    </span>
+  );
+}
+
 function QuestionTypes({ block }: { block: QuestionTypeBlock }) {
+  const phone = usePhone();
   const window = block.windowDays > 0 ? `${block.windowDays} ngày gần nhất` : 'khoảng đang xem';
   return (
     <Section title="Theo dạng câu" note={`Tính theo điểm đã chấm ở lượt nộp đầu của mỗi đề, ${window}.`}>
       {!block.items.some((item) => item.enoughData) ? <p className={styles.text}>Làm thêm vài đề để thấy dạng câu hay sai.</p> : null}
-      {block.items.length ? (
+      {block.items.length && phone ? (
+        <FigureList
+          items={block.items.map((item) => ({
+            key: item.type,
+            title: item.label,
+            figures: `${item.questions} câu · ${item.accuracy === null ? 'chưa có tỷ lệ đúng' : `đúng ${percent(item.accuracy)}`}`,
+            remark: typeRemark(item),
+          }))}
+        />
+      ) : null}
+      {block.items.length && !phone ? (
         <DataTable
           caption="Kết quả theo dạng câu"
           captionHidden
@@ -55,16 +97,7 @@ function QuestionTypes({ block }: { block: QuestionTypeBlock }) {
             {
               key: 'weak',
               label: 'Nhận xét',
-              render: (item) => {
-                if (!item.enoughData) return 'Chưa đủ bài';
-                if (!item.weak) return <span className={styles.muted}>Không thuộc nhóm hay sai</span>;
-                return (
-                  <span className={styles.weak}>
-                    <strong>Hay sai</strong>
-                    {item.practiceHref ? <a href={item.practiceHref} aria-label={`Luyện dạng câu ${item.label}`}>Luyện dạng câu này</a> : null}
-                  </span>
-                );
-              },
+              render: typeRemark,
             },
           ]}
           emptyState={null}
@@ -122,6 +155,8 @@ function Days({ data }: { data: AnalyticsData }) {
 function Surface({ data }: { data: AnalyticsData }) {
   const summary = overall(data);
   const weakest = data.weakestMode;
+  const phone = usePhone();
+  const modes = MODES.map((mode) => ({ mode, ...data.byMode[mode] }));
 
   // The Cambridge notice links to `#recent-list`; the section exists only after the data arrives.
   useEffect(() => {
@@ -155,19 +190,33 @@ function Surface({ data }: { data: AnalyticsData }) {
       ) : null}
 
       <Section title="Theo loại bài">
-        <DataTable
-          caption="Kết quả theo loại bài"
-          captionHidden
-          rows={MODES.map((mode) => ({ mode, ...data.byMode[mode] }))}
-          rowKey={(row) => row.mode}
-          columns={[
-            { key: 'mode', label: 'Loại bài', render: (row) => MODE_LABELS[row.mode] },
-            { key: 'count', label: 'Số bài', align: 'end' },
-            { key: 'avgScore', label: 'Đúng trung bình', align: 'end', render: (row) => share(row.avgScore) },
-            { key: 'completion', label: 'Hoàn thành', align: 'end', render: (row) => share(row.completion) },
-          ]}
-          emptyState={null}
-        />
+        {phone ? (
+          <FigureList
+            items={modes.map((row) => ({
+              key: row.mode,
+              title: MODE_LABELS[row.mode],
+              figures: [
+                `${row.count} bài`,
+                row.avgScore === null ? 'chưa có điểm trung bình' : `đúng trung bình ${percent(row.avgScore)}`,
+                row.completion === null ? 'chưa có tỷ lệ hoàn thành' : `hoàn thành ${percent(row.completion)}`,
+              ].join(' · '),
+            }))}
+          />
+        ) : (
+          <DataTable
+            caption="Kết quả theo loại bài"
+            captionHidden
+            rows={modes}
+            rowKey={(row) => row.mode}
+            columns={[
+              { key: 'mode', label: 'Loại bài', render: (row) => MODE_LABELS[row.mode] },
+              { key: 'count', label: 'Số bài', align: 'end' },
+              { key: 'avgScore', label: 'Đúng trung bình', align: 'end', render: (row) => share(row.avgScore) },
+              { key: 'completion', label: 'Hoàn thành', align: 'end', render: (row) => share(row.completion) },
+            ]}
+            emptyState={null}
+          />
+        )}
       </Section>
 
       {data.byQuestionType ? <QuestionTypes block={data.byQuestionType} /> : null}
