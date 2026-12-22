@@ -117,27 +117,50 @@ describe('LOGIN-UI-V2 PR 2a (#277, #511, D-598)', () => {
     expect(within(banner).getByText(/Xong sẽ quay về đúng đơn đăng ký\./)).toBeTruthy();
   });
 
-  it('renders screen 9 Google error causes with retry button and no email-code button', async () => {
-    signInWithOAuth.mockResolvedValueOnce({ error: { message: 'User cancelled popup' } });
+  it('shows closed guidance, strips URL, and hides primary Google button on ?error=access_denied', async () => {
+    window.history.replaceState(null, '', '/login?error=access_denied&error_description=cancelled');
     render(<LoginBehavior googleIcon={null} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Đăng nhập bằng Google' }));
     const box = await screen.findByTestId('login-google-error');
+    expect(window.location.search).toBe('');
     expect(within(box).getByRole('heading', { name: 'Chưa đăng nhập được bằng Google' })).toBeTruthy();
-    expect(within(box).getByText(/Trình duyệt chặn cửa sổ Google/)).toBeTruthy();
+    expect(within(box).getByText(/Cửa sổ Google đã đóng trước khi xong/)).toBeTruthy();
     expect(within(box).getByRole('button', { name: 'Thử lại với Google' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Đăng nhập bằng Google' })).toBeNull();
     expect(within(box).queryByRole('button', { name: /Nhận mã/i })).toBeNull();
 
-    // Retry clears error card cleanly
+    // Retry clears error card cleanly and restores primary Google button
     signInWithOAuth.mockResolvedValueOnce({ error: null });
     fireEvent.click(within(box).getByRole('button', { name: 'Thử lại với Google' }));
     await waitFor(() => expect(screen.queryByTestId('login-google-error')).toBeNull());
+  });
+
+  it('shows neutral Google error guidance on non-cancel OAuth callback errors', async () => {
+    window.history.replaceState(null, '', '/login?error=server_error');
+    render(<LoginBehavior googleIcon={null} />);
+    const box = await screen.findByTestId('login-google-error');
+    expect(within(box).getByText(/Chưa hoàn tất đăng nhập với Google/)).toBeTruthy();
+    expect(within(box).queryByText(/đã đóng/i)).toBeNull();
+  });
+
+  it('does not show Google error card when getSession fails on initial page load', async () => {
+    getSession.mockResolvedValueOnce({ data: { session: null }, error: { message: 'session read error' } });
+    render(<LoginBehavior googleIcon={null} />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByTestId('login-google-error')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đăng nhập bằng Google' })).toBeTruthy();
+  });
+
+  it('omits unapproved legal consent line in PR 2a', async () => {
+    render(<LoginBehavior googleIcon={null} />);
+    await screen.findByRole('button', { name: 'Đăng nhập bằng Google' });
+    expect(screen.queryByText(/Tiếp tục là bạn đồng ý với/)).toBeNull();
   });
 
   it('shows the in-app warning copy directly under the Google button inside an in-app browser (#3377)', async () => {
     userAgent = IN_APP_UAS.zaloAndroid;
     render(<LoginBehavior googleIcon={null} />);
     const google = await screen.findByRole('button', { name: 'Đăng nhập bằng Google' });
-    const hint = await screen.findByText('có thể không mở được trong ứng dụng này');
+    const hint = await screen.findByText('Có thể không mở được trong ứng dụng này.');
     expect(google.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

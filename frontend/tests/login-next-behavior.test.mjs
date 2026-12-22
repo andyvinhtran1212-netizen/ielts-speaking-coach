@@ -45,7 +45,7 @@ describe('/login native auth entry', () => {
     assert.match(BEHAVIOR, /'error_description'/);
     assert.match(BEHAVIOR, /query\.get\('code'\)/);
     // Implicit-flow fragments are recognised only to be rejected and scrubbed.
-    assert.match(BEHAVIOR, /return \{ code: failed \|\| implicit \? null : code \}/);
+    assert.match(BEHAVIOR, /return \{ code: failed \|\| implicit \? null : code, oauthError, implicit \}/);
     const read = BEHAVIOR.indexOf('const callback = readAuthCallback()');
     const scrub = BEHAVIOR.indexOf("if (callback) window.history.replaceState(null, '', '/login')");
     const client = BEHAVIOR.indexOf('const client = await sharedClient()', read);

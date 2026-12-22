@@ -90,6 +90,7 @@ describe('permanent staging device matrix', () => {
             return { status: () => 200 };
           },
           locator: (selector) => ({ selector }),
+          getByRole: (role, opts) => ({ role, ...opts }),
           waitForURL: async () => {},
           evaluate: async (fn) => {
             globalThis.localStorage = {

@@ -49,7 +49,7 @@ export default function LoginPage() {
                 Khoá học
               </a>
             )}
-            <ThemeMenu className={styles.themeWideOnly} />
+            <ThemeMenu />
           </nav>
         </div>
       </header>

@@ -39,7 +39,7 @@ test.afterEach(async ({ page }) => {
 // seam are the always-public native `/login` page.
 test('Next → redirected legacy alias → Next seam keeps origin storage and never calls production', async ({ page }) => {
   await gotoWithTlsRetry(page, '/login');
-  await expect(page.locator('.lx-shell')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeVisible();
   await page.evaluate(() => localStorage.setItem('av-theme', 'dark'));
 
   await page.evaluate(() => {
@@ -54,7 +54,7 @@ test('Next → redirected legacy alias → Next seam keeps origin storage and ne
 
   await page.evaluate(() => window.location.assign('/login'));
   await page.waitForURL('**/login');
-  await expect(page.locator('.lx-shell')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('av-theme'))).toBe('dark');
 });
 

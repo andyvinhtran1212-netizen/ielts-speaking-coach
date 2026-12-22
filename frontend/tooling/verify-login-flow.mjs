@@ -144,9 +144,12 @@ const oauth = await signedOut.page.evaluate(() => window.__oauthInput);
 check('signed-out hiển thị Google và OAuth quay về owner /login',
   signedOut.reads.length === 0 && oauth?.provider === 'google' && oauth?.options?.redirectTo === `${BASE}/login`);
 await signedOut.page.setViewportSize({ width: 390, height: 844 });
-check('mobile giữ form trong viewport và ẩn pitch phụ',
-  await signedOut.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth
-    && getComputedStyle(document.querySelector('.lx-pitch')).display === 'none'));
+check('mobile giữ form trong viewport và ẩn liên kết Khoá học trên thanh đầu',
+  await signedOut.page.evaluate(() => {
+    const coursesLink = document.querySelector('header nav a[href="/courses"]');
+    return document.documentElement.scrollWidth <= innerWidth
+      && (!coursesLink || getComputedStyle(coursesLink).display === 'none');
+  }));
 await signedOut.context.close();
 
 // F06: the redirect carries only a PKCE `?code=`; it leaves the URL and the
@@ -161,7 +164,7 @@ check('callback PKCE được xóa trước khi exchange đang chờ hoàn tất
   delayedUrlBeforeSettle.pathname === '/login' && !delayedUrlBeforeSettle.search
     && JSON.stringify(await delayedCallback.page.evaluate(() => window.__exchangeCodes)) === '["delayed"]');
 await delayedCallback.page.evaluate(() => window.__settleSessions('resolve'));
-await delayedCallback.page.locator('.lx-error').waitFor();
+await delayedCallback.page.getByRole('alert').first().waitFor();
 check('exchange thất bại không đọc profile', delayedCallback.reads.length === 0);
 await delayedCallback.context.close();
 
@@ -172,7 +175,7 @@ await rejectedCallback.page.waitForFunction(() => location.pathname === '/login'
   && window.__sessionWaiters.length > 0);
 const rejectedUrlBeforeSettle = new URL(rejectedCallback.page.url());
 await rejectedCallback.page.evaluate(() => window.__settleSessions('reject'));
-await rejectedCallback.page.locator('.lx-error').waitFor();
+await rejectedCallback.page.getByRole('alert').first().waitFor();
 const rejectedUrlAfterSettle = new URL(rejectedCallback.page.url());
 check('callback PKCE vẫn sạch khi exchange reject',
   rejectedUrlBeforeSettle.pathname === '/login'
@@ -185,7 +188,7 @@ await rejectedCallback.context.close();
 // PKCE-only: scrub it and refuse it, even with a stored session present.
 const implicitFragment = await fixture({ session: true, profile: { id: 'user-1', is_active: true, onboarding_completed: true } });
 await implicitFragment.page.goto(`${BASE}/login#access_token=forged&refresh_token=r&expires_in=3600&token_type=bearer`, { waitUntil: 'domcontentloaded' });
-const implicitAlert = implicitFragment.page.locator('.lx-error');
+const implicitAlert = implicitFragment.page.getByRole('alert').first();
 await implicitAlert.waitFor();
 const implicitMessage = await implicitAlert.textContent();
 const implicitUrl = new URL(implicitFragment.page.url());
@@ -201,7 +204,7 @@ for (const [label, suffix] of [['fragment', '#error=access_denied&error_descript
   ['query PKCE', '?error=access_denied&error_code=bad_oauth_state&error_description=cancelled']]) {
   const denied = await fixture({ session: false, profile: {} });
   await denied.page.goto(`${BASE}/login${suffix}`, { waitUntil: 'domcontentloaded' });
-  await denied.page.locator('.lx-error').waitFor();
+  await denied.page.getByRole('alert').first().waitFor();
   const deniedUrl = new URL(denied.page.url());
   check(`callback OAuth bị từ chối (${label}) xóa toàn bộ error material khỏi URL`,
     deniedUrl.pathname === '/login' && !deniedUrl.search && !deniedUrl.hash && denied.reads.length === 0
@@ -221,8 +224,8 @@ try {
 } catch (error) {
   const state = await inactive.page.evaluate(() => ({
     url: location.href,
-    busy: document.querySelector('.lx-loading')?.textContent?.trim() || '',
-    error: document.querySelector('.lx-error')?.textContent?.trim() || '',
+    busy: document.querySelector('[role="status"][aria-live="polite"]')?.textContent?.trim() || '',
+    error: document.querySelector('[role="alert"]')?.textContent?.trim() || '',
   }));
   throw new Error(`Activation dialog did not open: ${JSON.stringify(state)}; js=${inactive.errors.join('|')}`, { cause: error });
 }
@@ -240,7 +243,7 @@ check('modal bắt focus trong mã, Kích hoạt và Đăng xuất', wrappedBack
 // PC-J25: Đăng xuất keeps a ≥44×44px touch target on desktop and mobile.
 const signOutBox = inactive.page.getByRole('button', { name: 'Đăng xuất' });
 // Measure the settled layout, not a frame of the scale-in entry animation.
-await inactive.page.evaluate(() => Promise.all(document.querySelector('.lx-dialog')
+await inactive.page.evaluate(() => Promise.all(document.querySelector('[role="dialog"]')
   .getAnimations().map((animation) => animation.finished)));
 const signOutSizes = [];
 for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {

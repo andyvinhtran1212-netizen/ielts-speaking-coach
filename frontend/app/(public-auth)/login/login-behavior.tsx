@@ -77,17 +77,27 @@ function loginErrorMessage(error: unknown, fallback: string) {
 
 type GoogleErrorKind = 'closed' | 'blocked' | 'unreachable';
 
+class OAuthCallbackError extends Error {
+  kind: GoogleErrorKind;
+
+  constructor(kind: GoogleErrorKind, message = 'Đăng nhập thất bại. Vui lòng thử lại.') {
+    super(message);
+    this.kind = kind;
+  }
+}
+
 const GOOGLE_ERROR_GUIDANCE: Record<GoogleErrorKind, string> = {
   closed: 'Cửa sổ Google đã đóng trước khi xong. Chưa có gì thay đổi trên tài khoản; bạn có thể thử lại.',
   blocked: 'Trình duyệt chặn cửa sổ Google. Cho phép cửa sổ bật lên cho trang này rồi bấm lại.',
-  unreachable: 'Google chưa phản hồi. Thường tự hết sau ít phút; thử lại sau.',
+  unreachable: 'Chưa hoàn tất đăng nhập với Google. Thường tự hết sau ít phút; bạn có thể thử lại.',
 };
 
 function classifyGoogleError(error: unknown): GoogleErrorKind {
+  if (error instanceof OAuthCallbackError) return error.kind;
   const raw = error instanceof Error ? error.message : String((error as { message?: unknown })?.message ?? error ?? '');
   const lower = raw.toLowerCase();
-  if (lower.includes('popup') || lower.includes('blocked') || lower.includes('cửa sổ bật lên')) return 'blocked';
   if (lower.includes('access_denied') || lower.includes('cancel') || lower.includes('closed') || lower.includes('đóng')) return 'closed';
+  if (lower.includes('popup') || lower.includes('blocked') || lower.includes('cửa sổ bật lên')) return 'blocked';
   return 'unreachable';
 }
 
@@ -126,16 +136,25 @@ async function canonicalProfile(token: string) {
 // The OAuth redirect lands here as `/login?code=` (PKCE) or with an error.
 // Implicit-flow material (`#access_token=`…) is never honored: the shared
 // client runs PKCE only, so such a fragment is stale or forged.
-function readAuthCallback(): { code: string | null } | null {
+type AuthCallback = {
+  code: string | null;
+  oauthError: string | null;
+  implicit: boolean;
+};
+
+function readAuthCallback(): AuthCallback | null {
   const query = new URLSearchParams(window.location.search);
   const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const errorKeys = ['error', 'error_code', 'error_description'];
   const failed = errorKeys.some((key) => query.has(key) || fragment.has(key));
+  const oauthError = failed
+    ? (query.get('error') || fragment.get('error') || query.get('error_code') || fragment.get('error_code') || 'oauth_error')
+    : null;
   const implicit = ['access_token', 'refresh_token', 'expires_in', 'token_type']
     .some((key) => fragment.has(key));
   const code = query.get('code');
   if (!failed && !implicit && !query.has('code')) return null;
-  return { code: failed || implicit ? null : code };
+  return { code: failed || implicit ? null : code, oauthError, implicit };
 }
 
 // G02-T15: remember where the visitor was going, before the OAuth round trip.
@@ -181,6 +200,10 @@ async function bootstrap(): Promise<BootResult> {
   if (callback) window.history.replaceState(null, '', '/login');
   const client = await sharedClient();
   if (callback) {
+    if (callback.oauthError) {
+      const kind: GoogleErrorKind = callback.oauthError.toLowerCase() === 'access_denied' ? 'closed' : 'unreachable';
+      throw new OAuthCallbackError(kind, 'Đăng nhập thất bại. Vui lòng thử lại.');
+    }
     if (!callback.code) throw new Error('Đăng nhập thất bại. Vui lòng thử lại.');
     // One explicit exchange (the client's URL detection is off): the verifier
     // stored by signInWithOAuth in this browser proves the code is ours.
@@ -299,24 +322,14 @@ export function LoginBehavior({
       setBusyMessage('');
       const msg = loginErrorMessage(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.');
       setError(msg);
-      if (msg === 'Đăng nhập thất bại. Vui lòng thử lại.') setGoogleErrorKind(classifyGoogleError(caught));
+      if (caught instanceof OAuthCallbackError) setGoogleErrorKind(caught.kind);
     }).finally(() => {
       // Share an in-flight boot across Strict Mode mounts, never a stale profile.
       if (bootPromise === pendingBoot) bootPromise = null;
     });
 
-    const themeButton = document.querySelector<HTMLButtonElement>('.av-theme-toggle');
-    const toggleTheme = () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'light';
-      const next = current === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      try { localStorage.setItem('av-theme', next); } catch { /* optional preference */ }
-    };
-    themeButton?.addEventListener('click', toggleTheme);
-
     return () => {
       disposed = true;
-      themeButton?.removeEventListener('click', toggleTheme);
       if (redirectTimer.current) clearTimeout(redirectTimer.current);
     };
   }, [applyProfile]);
@@ -456,10 +469,9 @@ export function LoginBehavior({
   }
 
   const contactHref = liveHref({ href: '/contact', today: null });
-  const termsHref = liveHref({ href: '/terms', today: null });
-  const privacyHref = liveHref({ href: '/privacy', today: null });
   const coursesLink = coursesHref();
   const isEnrollContext = Boolean(enrollCourseSlug(returnTo));
+  const showGoogleErrorCard = Boolean(error && googleErrorKind);
 
   return (
     <>
@@ -496,14 +508,14 @@ export function LoginBehavior({
 
       {!busyMessage && !suspended && <InAppBrowserNotice />}
 
-      {!busyMessage && !suspended && (
+      {!busyMessage && !suspended && !showGoogleErrorCard && (
         <>
           <button className={styles.googleButton} type="button" onClick={signInWithGoogle}>
             {googleIcon}
             Đăng nhập bằng Google
           </button>
           {inApp && (
-            <p className={styles.inAppHint}>có thể không mở được trong ứng dụng này</p>
+            <p className={styles.inAppHint}>Có thể không mở được trong ứng dụng này.</p>
           )}
         </>
       )}
@@ -514,7 +526,7 @@ export function LoginBehavior({
         </div>
       )}
 
-      {error && googleErrorKind ? (
+      {showGoogleErrorCard && googleErrorKind ? (
         <section className={styles.googleErrorCard} aria-labelledby="lx-google-error-title" data-testid="login-google-error">
           <h2 className={styles.googleErrorTitle} id="lx-google-error-title">Chưa đăng nhập được bằng Google</h2>
           <p className={styles.errorText} role="alert">{error}</p>
@@ -533,16 +545,6 @@ export function LoginBehavior({
           Có <strong>mã kích hoạt của lớp</strong> (12 ký tự, giáo viên cấp)? Đăng nhập trước, rồi nhập mã kích hoạt để mở các bài luyện được cấp quyền.
         </span>
       </div>
-
-      {(termsHref || privacyHref) && (
-        <p className={styles.legalNote}>
-          Tiếp tục là bạn đồng ý với{' '}
-          {termsHref && <a href={termsHref}>Điều khoản sử dụng</a>}
-          {termsHref && privacyHref ? ' và ' : ''}
-          {privacyHref && <a href={privacyHref}>Quyền riêng tư</a>}
-          .
-        </p>
-      )}
 
       {(contactHref || coursesLink) && (
         <nav className={styles.auxLinks} aria-label="Hỗ trợ và khoá học">
@@ -584,7 +586,7 @@ export function LoginBehavior({
               id="access-code-input"
               className={styles.codeInput}
               type="text"
-              placeholder="VD: IELTS-TEST-001"
+              placeholder="VD: K7QM-24RT-9XWD"
               autoComplete="off"
               value={accessCode}
               disabled={activateBusy || signingOut}

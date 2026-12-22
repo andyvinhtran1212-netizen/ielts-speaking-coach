@@ -8,7 +8,7 @@ test('pinned synthetic WebKit records its MediaRecorder capability', async ({ pa
   // Any always-public Next page works; `/next-probe` is a 404 in production
   // builds since U-03.
   await page.goto('/login');
-  await expect(page.locator('.lx-shell')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeVisible();
   const capability = await page.evaluate(() => typeof window.MediaRecorder);
   testInfo.annotations.push({ type: 'mediarecorder', description: capability });
 
