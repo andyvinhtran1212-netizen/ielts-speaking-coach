@@ -355,3 +355,34 @@ def test_start_second_lease_check_conflict_does_not_note_abandoned_c3(monkeypatc
         assert abandoned_notes == []
 
     asyncio.run(_run())
+
+
+def test_start_review_flag_state_error_still_notes_and_binds_in_order_f1(monkeypatch):
+    db = _FakeDb(_base_tables())
+    _patch_common(monkeypatch, db)
+    events = []
+
+    def _note(res, *, test_id, user_id):
+        events.append(("note_abandoned", threading.get_ident(), len(res.data), test_id, user_id))
+
+    def _bind(payload, *, started=False):
+        events.append(("bind_owned", threading.get_ident(), started))
+
+    def _boom_flags(*_a, **_kw):
+        raise RuntimeError("flag read failed")
+
+    from services import mock_attempt_flags
+    monkeypatch.setattr(mod, "note_abandoned_exam_attempts", _note)
+    monkeypatch.setattr(mod, "bind_owned_attempt", _bind)
+    monkeypatch.setattr(mock_attempt_flags, "review_flag_state", _boom_flags)
+
+    async def _run():
+        main_ident = threading.get_ident()
+        with pytest.raises(RuntimeError, match="flag read failed"):
+            await mod.start_listening_test_attempt(uuid.UUID(TEST_ID), authorization="Bearer t")
+        assert events == [
+            ("note_abandoned", main_ident, 1, TEST_ID, USER_ID),
+            ("bind_owned", main_ident, True),
+        ]
+
+    asyncio.run(_run())

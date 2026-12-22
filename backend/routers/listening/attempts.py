@@ -736,15 +736,17 @@ async def start_listening_test_attempt(
             # note_abandoned_exam_attempts before re-raising the INSERT error.
             return abandoned_result, None, insert_exc
         canonical = inserted.data[0] if inserted.data else new_payload
-        flags = review_flag_state(supabase_admin, "listening", canonical)
-        return abandoned_result, (new_payload, canonical, flags, new_attempt_id, new_started_at, new_expires_at), None
+        return abandoned_result, (new_payload, canonical, new_attempt_id, new_started_at, new_expires_at), None
 
     abandoned_result, created_bundle, insert_exc = await asyncio.to_thread(_abandon_and_insert_start)
     note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
     if insert_exc is not None:
         raise insert_exc
-    payload, canonical, flags, attempt_id, started_at, expires_at = created_bundle
+    payload, canonical, attempt_id, started_at, expires_at = created_bundle
     bind_owned_attempt(payload, started=True)
+    # Run review_flag_state AFTER bind_owned_attempt (F1 / C4 order): if it raises,
+    # both note_abandoned_exam_attempts and bind_owned_attempt have already fired.
+    flags = await asyncio.to_thread(review_flag_state, supabase_admin, "listening", canonical)
     return {
         **attempt_receipt(canonical),
         **flags,
@@ -1914,7 +1916,7 @@ async def submit_listening_test_attempt(
         guard_owned_attempt(supabase_admin, "listening", attempt, purpose="submit")
         marking_snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
         if marking_snapshot is not None:
-            ex_rows = marking_snapshot["marking_rows"]
+            ex_rows = marking_snapshot["marking_rows"] or []
         else:
             sec_res = (
                 supabase_admin.table("listening_content")
