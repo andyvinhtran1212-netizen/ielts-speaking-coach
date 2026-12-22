@@ -28,7 +28,7 @@ describe('tabs in the URL (FR-023)', () => {
     assert.equal(parseTab('?tab=khoa-va-quyen'), 'khoa-va-quyen');
     assert.equal(parseTab('?tab=xoa'), 'tong-quan');
     assert.equal(parseTab(''), 'tong-quan');
-    assert.ok(TAB_PENDING['khoa-va-quyen']);
+    assert.equal(TAB_PENDING['khoa-va-quyen'], undefined);
     assert.equal(TAB_PENDING['hoc-tap'], undefined);
     assert.equal(TAB_PENDING['ghi-chu'], undefined);
     assert.equal(TAB_PENDING['nhat-ky'], undefined);

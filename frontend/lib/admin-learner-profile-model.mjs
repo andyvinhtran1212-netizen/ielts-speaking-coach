@@ -19,12 +19,10 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
 
 /**
  * What a tab not built in this task waits on, in plain words.
+ * All five tabs are now built (AI cost shipped in mục 426 · D-463).
  * @type {Record<string, string>}
  */
-export const TAB_PENDING = {
-  // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
-  'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
-};
+export const TAB_PENDING = {};
 
 /** @returns {string} a tab id; an unknown or missing `?tab=` is Tổng quan. */
 export function parseTab(search = '') {

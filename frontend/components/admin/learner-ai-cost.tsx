@@ -99,6 +99,15 @@ export function LearnerAiCost({ learnerRef }: { learnerRef: string }) {
       try {
         const payload = await getLearnerAiCost(learnerRef, windowDays, controller.signal);
         if (disposed || controller.signal.aborted) return;
+        if (!payload || !Array.isArray(payload.by_feature)) {
+          setState({
+            kind: 'error',
+            ref: learnerRef,
+            windowDays,
+            message: 'Chưa đọc được chi phí AI.',
+          });
+          return;
+        }
         setState({ kind: 'ready', ref: learnerRef, windowDays, payload });
       } catch (caught) {
         if (disposed || controller.signal.aborted || isAbortError(caught)) return;
