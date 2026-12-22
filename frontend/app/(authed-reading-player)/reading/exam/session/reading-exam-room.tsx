@@ -131,7 +131,7 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
         onJump={onJump}
         onToggleFlag={onToggleFlag}
         flagsReady={flagsReady}
-        layout={{ kind: 'split', left: layoutLeft, right: questionPane, leftLabel: 'Reading passage', rightLabel: 'Questions' }}
+        layout={{ kind: 'split', left: layoutLeft, right: questionPane, leftLabel: 'Reading passage', rightLabel: 'Questions', leftKey: subtitle }}
         submit={preview || embedded ? undefined : submit}
         exit={{ href: exitHref, flush, losesWork }}
         ownerKey={ownerKey}
