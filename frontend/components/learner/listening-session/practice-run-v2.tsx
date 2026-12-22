@@ -92,6 +92,7 @@ function Question({ run, keep }: { run: Run; keep: (value: string) => void }) {
       <SessionPlayer
         attach={attach}
         src={test.audioUrl}
+        refetchUrl={`/api/listening/tests/${encodeURIComponent(test.id)}`}
         durationHint={test.audioDuration ?? undefined}
         segment={wholeClip ? null : activeWindow}
         loop={looping}

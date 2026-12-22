@@ -10,9 +10,11 @@ import { Notice } from '@/components/ui/notice';
 
 import styles from '../listening-drill/listening-drill-v2.module.css';
 
-export function SessionPlayer({ attach, src, durationHint, segment, loop, label, title, step }: {
+export function SessionPlayer({ attach, src, refetchUrl, durationHint, segment, loop, label, title, step }: {
   attach: (element: HTMLElement | null) => void;
   src: string;
+  /** Read again for a new `audio_url`: the signed address lasts two hours, a session may last longer. */
+  refetchUrl: string;
   durationHint?: number;
   segment: { start: number; end: number } | null;
   loop: boolean;
@@ -39,7 +41,7 @@ export function SessionPlayer({ attach, src, durationHint, segment, loop, label,
       player.removeEventListener('av-audio-play', onPlay);
     };
   }, [player, step]);
-  // Setting the same address again makes the player load it from the start.
+  // The same address again: the player tries it once more and, when it has expired, reads a new one.
   const reload = () => { setFailed(false); player?.setAttribute('src', src); };
   return (
     <>
@@ -51,6 +53,7 @@ export function SessionPlayer({ attach, src, durationHint, segment, loop, label,
         <audio-player
           ref={hold}
           src={src}
+          refetch-url={refetchUrl}
           duration-hint={durationHint}
           segment-start={segment?.start}
           segment-end={segment?.end}

@@ -289,7 +289,7 @@ it('dictation: a reload keeps the sentence being typed, and a graded sentence ke
   type(await box('Gõ lại câu 1'), 'Good morning.');
   await press('Kiểm tra câu này');
   await screen.findByText('Đúng 2 trên 2 từ.');
-  expect(sessionStorage.length).toBe(0);
+  await waitFor(() => expect(sessionStorage.length).toBe(0));
 });
 
 it('practice run: a reload on the second question keeps its text only for the same learner', async () => {
@@ -343,7 +343,7 @@ it('dictation: Ctrl+Enter checks and goes on, Alt+R replays the sentence, focus 
   expect(field.readOnly).toBe(true);
   fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
   const second = await box('Gõ lại câu 2');
-  expect(document.activeElement).toBe(second);
+  await waitFor(() => expect(document.activeElement).toBe(second));
   expect(player(container)).toBe(audio);
   expect(audio.getAttribute('segment-start')).toBe('4');
   expect(posts('/sentences/0')).toHaveLength(1);
@@ -441,7 +441,7 @@ it('practice run: a check without an answer from the server locks the box and se
   screen.getByRole('button', { name: 'Kiểm tra' }).focus();
   await press('Kiểm tra');
   const alert = await screen.findByRole('alert');
-  expect(alert.parentElement).toBe(document.activeElement);
+  await waitFor(() => expect(alert.parentElement).toBe(document.activeElement));
   expect((field as unknown as HTMLInputElement).readOnly).toBe(true);
   expect(screen.queryByRole('button', { name: 'Kiểm tra' })).toBeNull();
   failCheck = false;
@@ -504,4 +504,16 @@ it.each(NAMES)('%s: a Cambridge test outside the class is closed, not broken', a
   open(name);
   expect(await screen.findByText('Đề này chưa mở cho bạn')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});
+
+it.each<[Name, string, string]>([
+  ['dictation', PAGES.dictation.url, 'https://audio.test/d.mp3'],
+  ['dictation', `${PAGES.dictation.url}&class_item=${SESSION}`, 'https://audio.test/d.mp3'],
+  ['practice', PAGES.practice.url, 'https://audio.test/p.mp3'],
+])('%s %s: the player knows where to read a new audio address', async (name, url, address) => {
+  const { container } = open(name, url);
+  await waitFor(() => expect(player(container)).toBeTruthy());
+  const refetch = player(container).getAttribute('refetch-url')!;
+  expect(refetch.includes(`class_item=${SESSION}`)).toBe(url.includes('class_item'));
+  expect((await window.api.get<{ audio_url: string }>(refetch)).audio_url).toBe(address);
 });

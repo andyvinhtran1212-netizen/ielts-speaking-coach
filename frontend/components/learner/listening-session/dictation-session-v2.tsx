@@ -69,7 +69,7 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
   extra?: ReactNode;
   actions: ReactNode;
 }) {
-  const { bundle, section, isMac, attachAudio } = session;
+  const { bundle, section, isMac, attachAudio, params, classItem } = session;
   const field = useRef<HTMLDivElement>(null);
   // The next sentence, or the same one again: go on typing at once.
   const step = `${player.index}:${Boolean(graded)}`;
@@ -89,6 +89,7 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
       <SessionPlayer
         attach={attachAudio as (element: HTMLElement | null) => void}
         src={bundle.audio_url}
+        refetchUrl={`/api/listening/tests/${encodeURIComponent(params?.testId || bundle.id)}/dictation${classItem ? `?class_item=${encodeURIComponent(classItem)}` : ''}`}
         durationHint={bundle.audio_duration_seconds}
         segment={player.timing}
         loop={Boolean(player.timing)}

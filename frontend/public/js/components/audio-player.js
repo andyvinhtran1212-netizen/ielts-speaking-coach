@@ -579,6 +579,8 @@ export class AverAudioPlayer extends HTMLElement {
         const rate = Number(btn.dataset.speed);
         if (!Number.isFinite(rate)) return;
         this._audio.playbackRate = rate;
+        // Loading a new src puts playbackRate back to this one.
+        this._audio.defaultPlaybackRate = rate;
         this.shadowRoot.querySelectorAll('.av-speed-btn').forEach((b) => {
           b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
         });
