@@ -76,8 +76,8 @@ describe('standard runner', () => {
     expect(submitButton().disabled).toBe(true);
   });
 
-  it.each(['in_progress', 'abandoned'])('an attempt still %s keeps the old error and lets the learner submit again', async (status) => {
-    readBack = async () => ({ attempt_id: ATTEMPT, status, answers: [] });
+  it('an attempt still in_progress keeps the old error and lets the learner submit again', async () => {
+    readBack = async () => ({ attempt_id: ATTEMPT, status: 'in_progress', answers: [] });
     await openAndAnswer(); await clickSubmit();
     await waitFor(() => expect(screen.getByText(/Có câu chưa lưu được/)).toBeTruthy());
     expect(navigate).not.toHaveBeenCalled(); expect(reads()).toHaveLength(1);
@@ -88,12 +88,28 @@ describe('standard runner', () => {
     await waitFor(() => expect(posts('/submit')).toHaveLength(2));
   });
 
-  it('a submitted status for another attempt id is not taken as this submit', async () => {
-    readBack = async () => ({ attempt_id: 'attempt-someone-else', status: 'submitted', answers: [] });
+  it('an abandoned attempt is shown as closed: no retry, the draft stays', async () => {
+    readBack = async () => ({ attempt_id: ATTEMPT, status: 'abandoned', answers: [] });
     await openAndAnswer(); await clickSubmit();
-    await waitFor(() => expect(screen.getByText(/Có câu chưa lưu được/)).toBeTruthy());
-    expect(navigate).not.toHaveBeenCalled();
-    await waitFor(() => expect(submitButton().disabled).toBe(false));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Lượt làm này đã đóng');
+    expect(within(alert).getByRole('link', { name: 'Về bài học' })).toBeTruthy();
+    expect(submitButton().disabled).toBe(true); expect(navigate).not.toHaveBeenCalled();
+    expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
+    fireEvent.click(submitButton()); await settle(); expect(posts('/submit')).toHaveLength(1);
+  });
+
+  it.each([
+    ['another attempt id', { attempt_id: 'attempt-someone-else', status: 'submitted' }],
+    ['no attempt id', { status: 'in_progress' }],
+    ['no status', { attempt_id: ATTEMPT }],
+    ['an unknown status', { attempt_id: ATTEMPT, status: 'graded' }],
+  ])('a read-back with %s confirms nothing: unknown outcome, locked, draft kept', async (_label, reply) => {
+    readBack = async () => reply;
+    await openAndAnswer(); await clickSubmit();
+    expect((await screen.findByRole('alert')).textContent).toContain(UNCERTAIN);
+    expect(submitButton().disabled).toBe(true); expect(navigate).not.toHaveBeenCalled();
+    expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
   });
 
   it.each([['network', submitError()], ['403', Object.assign(new Error('sealed'), { status: 403 })], ['404', Object.assign(new Error('missing'), { status: 404 })]])('a failed read-back (%s) says the outcome is unknown, keeps the button locked and the draft', async (_label, failure) => {
@@ -142,6 +158,29 @@ describe('standard runner', () => {
     expect(creates()).toHaveLength(1); expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
     await clickSubmit();
     await waitFor(() => expect(posts('/submit')).toHaveLength(2));
+  });
+
+  it.each([
+    ['another attempt id', { attempt_id: 'attempt-someone-else', status: 'in_progress' }],
+    ['no attempt id', { status: 'in_progress' }],
+    ['no status', { attempt_id: ATTEMPT }],
+  ])('a re-check answered with %s stays unconfirmed and never unlocks a retry', async (_label, reply) => {
+    const answer = await uncertain();
+    answer(reply);
+    await recheck();
+    expect((await screen.findByRole('alert')).textContent).toContain('Vẫn chưa kiểm tra được');
+    expect(submitButton().disabled).toBe(true); expect(posts('/submit')).toHaveLength(1);
+    expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me'); expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('a re-check that finds the attempt abandoned shows it as closed and keeps the draft', async () => {
+    const answer = await uncertain();
+    answer({ attempt_id: ATTEMPT, status: 'abandoned' });
+    await recheck();
+    expect((await screen.findByRole('alert')).textContent).toContain('Lượt làm này đã đóng');
+    expect(screen.queryByRole('button', { name: 'Kiểm tra lại lần nộp' })).toBeNull();
+    expect(submitButton().disabled).toBe(true); expect(posts('/submit')).toHaveLength(1); expect(creates()).toHaveLength(1);
+    expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
   });
 
   it('a re-check that still cannot read says so and keeps the lock and the draft', async () => {
@@ -229,6 +268,26 @@ describe('exam room', () => {
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     expect(String(assign.mock.calls[0][0])).toContain(`/listening/programmes/result/${ATTEMPT}`);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a re-check that finds the submit landed drops the device copy and opens the result', async () => {
+    let reply: unknown = null;
+    readBack = async () => { if (reply === 'fail') throw submitError(); return reply ?? { attempt_id: ATTEMPT, status: 'in_progress', answers: [] }; };
+    render(<ProgrammeFormRunner testId="OLD" />);
+    await screen.findByText('OLD_PROMPT');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const copy = localCopyKey({ surface: 'listening-practice', ownerKey: 'account-a', attemptKey: ATTEMPT });
+    writeLocalCopy(localStorage, { surface: 'listening-practice', ownerKey: 'account-a', attemptKey: ATTEMPT, expiresAt: Date.now() + 60_000, answers: { 9: { value: 'keep-me', baseValue: null } } });
+    reply = 'fail';
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn thành và xem lại' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn thành và xem lại' })); }); await settle();
+    await screen.findByRole('button', { name: 'Kiểm tra lại lần nộp' });
+    expect(localStorage.getItem(copy)).not.toBeNull();
+    reply = { attempt_id: ATTEMPT, status: 'submitted', answers: [] };
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại lần nộp' })); }); await settle();
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(localStorage.getItem(copy)).toBeNull();
   });
 
   it('an unknown outcome offers a re-check of the same attempt and sends no second submit', async () => {

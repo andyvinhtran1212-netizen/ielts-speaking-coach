@@ -78,7 +78,10 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   // read back. Keyed by attempt so another form or account never shows it.
   const [submitUncertainFor, setSubmitUncertainFor] = useState<string | null>(null);
   const [submitRecheck, setSubmitRecheck] = useState<'idle' | 'checking' | 'failed'>('idle');
-  const submitUncertainRef = useRef<string | null>(null);
+  // The attempt closed (abandoned) under a refused submit: no retry, the draft stays.
+  const [submitClosedFor, setSubmitClosedFor] = useState<string | null>(null);
+  // The attempt whose submit is held (unknown outcome or closed): the room box closes quietly.
+  const submitHeldRef = useRef<string | null>(null);
   const pending = useRef<Record<number, number>>({});
   const saveQueue = useRef<ReturnType<typeof createProgrammeAnswerWriteQueue> | null>(null);
   const draftStore = useRef<ProgrammeDraftStore | null>(null);
@@ -374,7 +377,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     finally { if (revealPromises.current.get(qNum) === operation) revealPromises.current.delete(qNum); }
   }
   // LIS-PROGRAMME-SUBMIT-RECONCILE-1: one read of this attempt (never the create POST).
-  async function readSubmitOutcome(scope: FormScope): Promise<'submitted' | 'open' | 'unknown' | 'stale'> {
+  // Only a reply for this exact attempt counts: submitted, in_progress (open) or abandoned
+  // (closed). A reply without the id or a known status confirms nothing ('unknown').
+  async function readSubmitOutcome(scope: FormScope): Promise<'submitted' | 'open' | 'closed' | 'unknown' | 'stale'> {
     if (state.status !== 'ready') return 'stale';
     let attempt: Record<string, unknown>;
     try {
@@ -383,11 +388,13 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       return current(scope) ? 'unknown' : 'stale';
     }
     if (!current(scope)) return 'stale';
-    return String(attempt.attempt_id || '') === state.attemptId && attempt.status === 'submitted' ? 'submitted' : 'open';
+    if (String(attempt.attempt_id || '') !== state.attemptId) return 'unknown';
+    return attempt.status === 'submitted' ? 'submitted' : attempt.status === 'in_progress' ? 'open' : attempt.status === 'abandoned' ? 'closed' : 'unknown';
   }
   function openSubmittedResult() {
     if (state.status !== 'ready') return;
     draftStore.current?.clear();
+    // In the room this store is the exam-room device copy: clear() drops it too.
     window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
   }
   async function recheckSubmit() {
@@ -398,8 +405,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     if (outcome === 'stale') return;
     if (outcome === 'submitted') { openSubmittedResult(); return; }
     if (outcome === 'unknown') { setSubmitRecheck('failed'); return; }
+    if (outcome === 'closed') { setSubmitUncertainFor(null); setSubmitRecheck('idle'); setSubmitClosedFor(state.attemptId); return; }
     // Still open on the server: the earlier submit did not land, so it may be sent again.
-    submitUncertainRef.current = null;
+    submitHeldRef.current = null;
     setSubmitUncertainFor(null);
     setSubmitRecheck('idle');
     if (!roomOn) setSaveState('error');
@@ -444,8 +452,16 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
           noteError(error);
           tracker.fail(operation.token);
           setSubmitRecheck('idle');
-          submitUncertainRef.current = state.attemptId;
+          submitHeldRef.current = state.attemptId;
           setSubmitUncertainFor(state.attemptId);
+          return false;
+        }
+        if (outcome === 'closed') {
+          // The attempt was closed on the server: another submit can only be refused.
+          noteError(error);
+          tracker.fail(operation.token);
+          submitHeldRef.current = state.attemptId;
+          setSubmitClosedFor(state.attemptId);
           return false;
         }
       }
@@ -603,7 +619,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
 </section>;
   const submitUncertain = submitUncertainFor === state.attemptId
     ? <div className="programme-submit-uncertain" role="alert"><p>Chưa xác nhận được bài đã nộp hay chưa. Câu trả lời của bạn vẫn được giữ trên máy này.{submitRecheck === 'failed' ? ' Vẫn chưa kiểm tra được, hãy thử lại sau ít phút.' : ''}</p><button type="button" disabled={submitRecheck === 'checking'} onClick={() => void recheckSubmit()}>{submitRecheck === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra lại lần nộp'}</button></div>
-    : null;
+    : submitClosedFor === state.attemptId
+      ? <div className="programme-submit-uncertain" role="alert"><p>Lượt làm này đã đóng nên không nộp được nữa. Câu trả lời của bạn vẫn được giữ trên máy này.</p><a href={lessonHref}>Về bài học</a></div>
+      : null;
   if (roomOn) {
     // EXAMLISTENP-0069 FR-001: the one branch point, after every hook.
     const form = state.form;
@@ -651,7 +669,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         if (!(await submit())) {
           // An unknown outcome closes the box so its own advice and re-check button show;
           // the local copy stays because the submit is not confirmed.
-          if (submitUncertainRef.current === attemptId) return;
+          if (submitHeldRef.current === attemptId) return;
           throw new Error('Chưa hoàn thành được. Câu trả lời của bạn vẫn còn.');
         }
         clearLocalCopy(safeLocalStorage(), { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId || '', attemptKey: attemptId });
