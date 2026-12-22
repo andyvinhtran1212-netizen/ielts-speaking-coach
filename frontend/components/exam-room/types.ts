@@ -91,6 +91,11 @@ export interface ExamRoomShellProps {
   surface: ExamRoomSurface;
   embedded?: boolean;
   /**
+   * Embedded only: keeps the question strip at the bottom of the frame. For a surface that
+   * shows one section at a time and draws no strip of its own (Listening).
+   */
+  embeddedNavigator?: boolean;
+  /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,
    * save status, navigator, submit box, session box and the tab guard stay.

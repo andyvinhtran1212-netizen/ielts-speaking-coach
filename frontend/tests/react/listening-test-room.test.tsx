@@ -183,6 +183,24 @@ describe('ListeningTestRoom', () => {
     expect(screen.getByText('Paper for part 2')).toBeTruthy();
   });
 
+  it('FR-016: embedded in a mock test, a learner can open every Part and flag a question', () => {
+    const onJump = vi.fn();
+    const onToggleFlag = vi.fn();
+    render(<ListeningTestRoom {...props({ embedded: true, onJump, onToggleFlag })} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Part 3/ }));
+    expect(onJump).toHaveBeenCalledWith(5);
+    fireEvent.click(screen.getByRole('button', { name: /^Part 4/ }));
+    expect(onJump).toHaveBeenLastCalledWith(6);
+    fireEvent.click(screen.getByRole('button', { name: 'Flag for review' }));
+    expect(onToggleFlag).toHaveBeenCalledWith(3);
+  });
+
+  it('a room that is not embedded keeps one question strip, the one of the frame', () => {
+    const { container } = render(<ListeningTestRoom {...props()} />);
+    expect(container.querySelector('[data-embedded-navigator]')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Part 3/ })).toHaveLength(1);
+  });
+
   it('FR-017: admin preview is labelled and cannot submit', () => {
     render(<ListeningTestRoom {...props({ adminPreview: true, attemptId: null })} />);
     expect(screen.getAllByText(/Admin preview/).length).toBeGreaterThan(0);
@@ -192,6 +210,23 @@ describe('ListeningTestRoom', () => {
   it('FR-006: practice audio shows its own words', () => {
     render(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio: { ...props().audio, policy: 'practice', playing: false } })} />);
     expect(screen.getAllByText(/Practice audio ready/).length).toBeGreaterThan(0);
+  });
+
+  it('practice audio: speed and A–B buttons work and are in English; a test recording has none', () => {
+    const audio = { ...props().audio, policy: 'practice' as const, speed: 1, loop: {}, onSpeed: vi.fn(), onSetA: vi.fn(), onSetB: vi.fn(), onClearLoop: vi.fn() };
+    const { rerender } = render(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio })} />);
+    fireEvent.click(screen.getByRole('button', { name: /1[.,]25/ }));
+    expect(audio.onSpeed).toHaveBeenCalledWith(1.25);
+    fireEvent.click(screen.getByRole('button', { name: 'Set A' }));
+    expect(audio.onSetA).toHaveBeenCalledTimes(1);
+    rerender(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio: { ...audio, loop: { a: 10 } } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Set B' }));
+    expect(audio.onSetB).toHaveBeenCalledTimes(1);
+    rerender(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio: { ...audio, loop: { a: 10, b: 20 } } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear loop' }));
+    expect(audio.onClearLoop).toHaveBeenCalledTimes(1);
+    rerender(<ListeningTestRoom {...props()} />);
+    expect(screen.queryByRole('button', { name: /1[.,]25|Set A|Set B/ })).toBeNull();
   });
 
   it('shows the load error with Retry', () => {

@@ -51,6 +51,11 @@ const state = {
 // path; the `?exam_room=` override is ignored in production).
 let examRoomOn = false;
 let roomDialogs = 0;
+// ROOM-LISTENING C7: every API call fails like a dropped connection.
+let networkDown = false;
+// The mock sitting of the "mock off, listening on" run; null outside it.
+let mock = null;
+const SITTING_ID = '22222222-2222-4222-8222-222222222222';
 let audioReady = false;
 function silentWav() {
   const sampleRate = 8000;
@@ -116,7 +121,9 @@ let onNextWriteLease = null;
 let holdCleanQ1Patch = null;
 let holdQ2Patch422 = null;
 page.on('pageerror', (error) => pageErrors.push(String(error)));
-page.on('dialog', async (dialog) => { if (examRoomOn) roomDialogs += 1; await dialog.accept(); });
+// FR-018 is about window.confirm/alert/prompt; the browser's own "leave this
+// page?" warning while an answer is unsaved is wanted.
+page.on('dialog', async (dialog) => { if (examRoomOn && dialog.type() !== 'beforeunload') roomDialogs += 1; await dialog.accept(); });
 
 // Override only Listening in both runs. Keep the build's API base for CSP
 // and preserve any other enabled exam rooms.
@@ -130,7 +137,7 @@ function listeningRoomConfigSuffix(enabled) {
   })();\n`;
 }
 
-await page.route('**/*', async (route) => {
+const fixtureRoute = async (route) => {
   const request = route.request();
   const url = new URL(request.url());
   if (url.origin === 'https://audio.fixture') {
@@ -183,7 +190,22 @@ await page.route('**/*', async (route) => {
     return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body>abandoned</body></html>' });
   }
   if (request.url().startsWith(BASE) || request.url().startsWith('data:')) return route.continue();
+  if (networkDown) return route.abort('internetdisconnected');
   if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+  if (mock && url.pathname.startsWith(`/api/mock-exams/sittings/${SITTING_ID}`)) {
+    interceptedApiRequests += 1;
+    const action = url.pathname.slice(`/api/mock-exams/sittings/${SITTING_ID}`.length);
+    if (request.method() === 'POST' && action.startsWith('/sections/')) mock.calls.push(action);
+    if (request.method() === 'POST' && action === '/sections/listening/submit') {
+      mock.current.sitting.listening_submitted_at = '2026-08-17T02:00:00Z';
+      mock.current.collected_section = 'listening';
+      mock.current.section_time_left_seconds = 0;
+    }
+    return route.fulfill({
+      status: 200, contentType: 'application/json', headers: cors,
+      body: JSON.stringify(request.method() === 'GET' && action === '' ? mock.current : { ok: true }),
+    });
+  }
   if (/unpkg\.com|jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(request.url())) return route.continue();
   // Shared chrome emits read-only page telemetry during boot. Stub the exact
   // endpoint so the fixture remains hermetic; every other production-shaped
@@ -235,7 +257,7 @@ await page.route('**/*', async (route) => {
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts`) {
     interceptedApiRequests += 1;
-    state.starts += 1; state.status = 'in_progress'; state.answers.clear(); state.rendererAffinity = null; state.leaseToken = null; state.leaseRenewals.length = 0;
+    state.starts += 1; state.status = 'in_progress'; if (mock) mock.current.sitting.listening_attempt_id = ATTEMPT_ID; state.answers.clear(); state.rendererAffinity = null; state.leaseToken = null; state.leaseRenewals.length = 0;
     state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt_id: ATTEMPT_ID, status: 'in_progress' }), headers: cors });
   }
@@ -308,6 +330,21 @@ await page.route('**/*', async (route) => {
       body: JSON.stringify({ attempt_id: ATTEMPT_ID, answer_count: state.answers.size }),
       headers: heldQ1Tag ? { ...cors, 'x-fixture-held-q1': '1' } : cors,
     });
+  }
+  if (mock && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/review-flags`) {
+    interceptedApiRequests += 1;
+    const row = (q) => mock.flags.get(q) || { q_num: q, question_id: `question-${q}`, flagged: false, revision: 0, updated_at: null };
+    if (request.method() === 'GET') {
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({
+        attempt_id: ATTEMPT_ID, protocol: 'question-cas-v1', review_flags: [1, 2, 3, 4, 5].map(row),
+      }) });
+    }
+    const body = request.postDataJSON();
+    const next = { ...row(body.q_num), flagged: !!body.flagged, revision: row(body.q_num).revision + 1, updated_at: new Date().toISOString() };
+    mock.flags.set(body.q_num, next);
+    return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({
+      protocol: 'question-cas-v1', attempt_id: ATTEMPT_ID, accepted: true, operation_id: body.operation_id, ...next, review_flag: next,
+    }) });
   }
   if (request.method() === 'GET' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/review-flags`) {
     interceptedApiRequests += 1;
@@ -384,7 +421,8 @@ await page.route('**/*', async (route) => {
           body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
         });
       }
-      if (!state.leaseRenewals.includes(state.leaseToken)) {
+      // In a mock test the runner submits with the token its frame just reported.
+      if (!mock && !state.leaseRenewals.includes(state.leaseToken)) {
         leaseMismatchErrors.push(`submit: no valid /write-lease/renew recorded for active lease_token ${JSON.stringify(state.leaseToken)}`);
       }
     }
@@ -413,7 +451,8 @@ await page.route('**/*', async (route) => {
     return route.abort('blockedbyclient');
   }
   return route.fulfill({ status: 200, contentType: 'application/json', body: '{}', headers: cors });
-});
+};
+await page.route('**/*', fixtureRoute);
 
 await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Native Listening fixture' }).waitFor();
@@ -1001,6 +1040,229 @@ check('exam room (mock_embed=1): mock-flush reports unsaved > 0 to parent after 
     && state.patches.some((patch) => patch.q_num === 2 && patch.user_answer === 'stuck')
     && !state.answers.has(2));
 state.rejectQ2 = false;
+
+// ---- ROOM-LISTENING C7: lost connection, reload, second tab --------------
+const until = async (test, label, ms = 10000) => {
+  const deadline = Date.now() + ms;
+  while (!(await test())) {
+    if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+const resetAttempt = () => {
+  Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
+  state.answers.clear(); state.patches.length = 0; state.coreWrites.length = 0;
+  // A device copy expires with its attempt, so this attempt starts now.
+  state.startedAt = new Date().toISOString();
+};
+const roomReady = (target) => until(async () => (
+  await target.locator('[data-exam-room-listening]').count() === 1
+  && await target.locator('[data-exam-room] [aria-busy="true"]').count() === 0
+  && await target.locator('#listening-paper input').first().isEnabled()
+), 'exam room ready to type');
+const goOffline = async () => { networkDown = true; await context.setOffline(true); };
+const goOnline = async () => { networkDown = false; await context.setOffline(false); };
+
+resetAttempt();
+await page.goto(roomUrl, { waitUntil: 'domcontentloaded' });
+await page.getByRole('button', { name: 'Start test' }).click();
+await roomReady(page);
+await page.getByLabel('Answer 1').fill('library');
+await until(() => state.answers.get(1) === 'library', 'answer saved before the connection drops');
+check('exam room: the frame and its buttons use the new UI font, not the system one',
+  await page.locator('[data-exam-room]').evaluate((room) => Boolean(room.closest('.av2-root'))
+    && [room, room.querySelector('button')].every((el) => /Source Sans 3/.test(getComputedStyle(el).fontFamily))));
+await goOffline();
+await page.getByLabel('Answer 2').fill('blue');
+await page.getByText(/Connection lost\./).first().waitFor();
+check('exam room offline: the learner is told, keeps typing, and nothing is sent',
+  await page.getByLabel('Answer 2').inputValue() === 'blue' && !state.answers.has(2));
+await goOnline();
+await until(() => state.answers.get(2) === 'blue', 'offline answer saved after reconnect', 20000);
+await page.getByText('Back online. Your work has been saved.').first().waitFor();
+check('exam room offline: the offline answer is saved without a click once the connection returns',
+  state.answers.get(1) === 'library' && state.answers.get(2) === 'blue' && state.starts === 1);
+
+// The connection drops, the learner types, then reloads: only this device has the answer.
+await goOffline();
+await page.getByLabel('Answer 2').fill('dark blue');
+await context.setOffline(false); // the page itself must load; the API is still down
+page.once('load', () => { networkDown = false; });
+await page.reload({ waitUntil: 'load' });
+networkDown = false;
+await page.getByRole('button', { name: 'Resume test' }).click();
+await roomReady(page);
+await until(() => state.answers.get(2) === 'dark blue', 'unsent answer replayed after reload', 20000);
+check('exam room reload: an answer that never reached the server comes back and is saved',
+  await page.getByLabel('Answer 1').inputValue() === 'library'
+    && await page.getByLabel('Answer 2').inputValue() === 'dark blue' && state.starts === 1);
+
+const secondTab = await context.newPage();
+secondTab.on('pageerror', (error) => pageErrors.push(String(error)));
+secondTab.on('dialog', async (dialog) => { if (dialog.type() !== 'beforeunload') roomDialogs += 1; await dialog.accept(); });
+await secondTab.route('**/*', fixtureRoute);
+await secondTab.goto(roomUrl, { waitUntil: 'domcontentloaded' });
+await secondTab.getByRole('button', { name: 'Resume test' }).click();
+await secondTab.getByText('This test is open in another tab.').first().waitFor();
+const patchesBeforeTakeover = state.patches.length;
+check('exam room second tab: read-only while the first tab is writing',
+  await secondTab.getByLabel('Answer 1').isDisabled() && await page.getByLabel('Answer 1').isEnabled());
+// Typed in the first tab right before the switch, inside the save delay.
+await page.getByLabel('Answer 1').fill('main library');
+await secondTab.getByRole('button', { name: 'Use this tab' }).first().click();
+await roomReady(secondTab);
+await until(async () => await secondTab.getByLabel('Answer 1').inputValue() === 'main library', 'second tab shows the last answer');
+await page.getByText('This test is open in another tab.').first().waitFor();
+check('exam room second tab: taking over keeps the last answer typed in the first tab',
+  state.answers.get(1) === 'main library' && state.patches.length > patchesBeforeTakeover
+    && await secondTab.getByLabel('Answer 2').inputValue() === 'dark blue'
+    && await page.getByLabel('Answer 1').isDisabled());
+await secondTab.getByLabel('Answer 2').fill('navy');
+await until(() => state.answers.get(2) === 'navy', 'second tab saves');
+check('exam room second tab: the new writer saves and the attempt stays the same', state.starts === 1 && state.submits === 0);
+await secondTab.close();
+
+// ---- ROOM-LISTENING C7: mock room off, Listening room on -----------------
+// The real runner and the real embedded player: turning on Listening alone
+// also changes what a mock test shows inside its frame.
+// A real full test has four Parts and may carry no `section_start` cue point.
+for (const n of [2, 3, 4]) {
+  testPayload.sections.push({
+    section_num: n, title: `Part ${n}`, exercises: [{
+      id: `ex-${n}`, exercise_type: 'dictation',
+      payload: {
+        template_kind: 'form_completion', instruction: 'Write ONE WORD for each answer.',
+        questions: [{ q_num: n + 1, prompt: 'Room ____' }],
+        template: { heading: `Form ${n}`, rows: [{ label: 'Room', q_num: n + 1, prefix: 'Room' }] },
+      },
+    }],
+  });
+}
+const mockSitting = () => ({ calls: [], flags: new Map(), current: {
+  sitting: {
+    id: SITTING_ID, mock_exam_id: 'exam-1', user_id: FAKE_USER_ID, status: 'registered', sealed: true,
+    listening_attempt_id: null, reading_attempt_id: null,
+    listening_submitted_at: null, reading_submitted_at: null, writing_submitted_at: null, writing_submission: {},
+  },
+  exam: {
+    listening_test_id: TEST_ID, reading_test_code: 'READ-1', reading_title: 'Mock fixture',
+    writing_task1: null, writing_task2: null, speaking_topic_set: { part1: ['Work'] },
+    total_minutes: 150, reading_minutes: 60, writing_minutes: 60, review_sla_days: 3,
+  },
+  exam_mode: 'sequential', assigned_skills: null, active_section: 'listening', collected_section: null,
+  section_time_left_seconds: 600, section_duration_seconds: 600,
+} });
+const paper = page.frameLocator('iframe');
+const wide = page.viewportSize();
+const inFrame = (read, arg) => page.frames().find((frame) => frame !== page.mainFrame() && frame.url().includes('mock_embed')).evaluate(read, arg);
+/** Scrolled to the end: nothing sideways, and the last answer box is above the question strip. */
+const layoutFits = async (width) => {
+  await page.setViewportSize({ width, height: 844 });
+  await page.waitForTimeout(250);
+  return inFrame(async () => {
+    const root = document.documentElement;
+    window.scrollTo(0, root.scrollHeight);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const last = [...document.querySelectorAll('#listening-paper input')].at(-1).getBoundingClientRect();
+    const strip = document.querySelector('[data-embedded-navigator]').getBoundingClientRect();
+    return root.scrollWidth <= root.clientWidth && last.bottom <= strip.top && strip.bottom <= window.innerHeight + 1;
+  });
+};
+const audioAt = () => inFrame(() => { const audio = document.querySelector('audio'); return `${audio.currentTime}|${audio.paused}|${audio.src}`; });
+
+// Imported tests mark a Part with a `section` cue, which opens nothing by itself.
+resetAttempt();
+testPayload.cue_points = [1, 2, 3, 4].map((n) => ({ type: 'section', section_num: n, timestamp_seconds: 0 }));
+mock = mockSitting();
+await page.goto(`${BASE}/mock-exam?sitting=${SITTING_ID}`, { waitUntil: 'domcontentloaded' });
+await roomReady(paper);
+check('mock off, listening on: the old runner shows the new Listening room without its own bars or submit',
+  await page.locator('[data-exam-room][data-surface="mock"]').count() === 0
+    && await paper.locator('[data-exam-room-listening]').count() === 1
+    && await paper.locator('header, [data-exam-room-bare]').count() === 0
+    && await paper.getByRole('button', { name: /^(Submit answers|Leave test|Abandon test)$/ }).count() === 0);
+await paper.getByLabel('Answer 1').fill('library');
+await until(() => state.answers.get(1) === 'library', 'mock answer saved');
+await goOffline();
+await paper.getByLabel('Answer 2').fill('blue');
+await page.waitForTimeout(700);
+const heldBack = !state.answers.has(2);
+await goOnline();
+await until(() => state.answers.get(2) === 'blue', 'mock offline answer saved after reconnect', 20000);
+check('mock off, listening on: an answer typed offline is saved after the connection returns',
+  heldBack && await paper.getByLabel('Answer 2').inputValue() === 'blue' && state.starts === 1);
+const audioBefore = await audioAt();
+await paper.getByRole('button', { name: 'Flag for review' }).click();
+await until(() => mock.flags.get(2)?.flagged === true, 'flag saved');
+await paper.getByRole('button', { name: /^Part 4/ }).click();
+await paper.getByLabel('Answer 5').fill('north');
+await until(() => state.answers.get(5) === 'north', 'Part 4 answer saved');
+await paper.getByRole('button', { name: /^Part 1/ }).click();
+await paper.getByLabel('Answer 2').waitFor();
+check('mock off, listening on (`section` cues): Part 4 and back to Part 1 keeps the answers, the flag and the audio position',
+  await paper.getByLabel('Answer 1').inputValue() === 'library' && await paper.getByLabel('Answer 2').inputValue() === 'blue'
+    && await paper.locator('[data-q="2"][data-flagged]').count() === 1 && await audioAt() === audioBefore);
+for (const width of [1280, 1024, 390]) {
+  check(`mock off, listening on (${width}px): nothing scrolls sideways and the strip never covers the last answer`, await layoutFits(width));
+}
+await paper.getByRole('button', { name: 'Review', exact: true }).click();
+await paper.getByRole('dialog').locator('[data-q="5"]').click();
+await paper.getByLabel('Answer 5').waitFor();
+check('mock off, listening on (390px): the Review sheet opens another Part', await paper.getByLabel('Answer 5').inputValue() === 'north');
+// Time runs out with an edit still inside the save delay and the Review sheet open.
+mock.current.section_time_left_seconds = 3;
+await page.evaluate(() => window.dispatchEvent(new Event('online')));
+await page.waitForTimeout(800);
+await paper.getByLabel('Answer 5').fill('south');
+await paper.getByRole('button', { name: 'Review', exact: true }).click();
+await page.getByText(/Section submitted/).waitFor({ timeout: 15000 });
+check('mock off, listening on (390px): time up with the Review sheet open saves the last answer, submits once, then stamps the section',
+  state.answers.get(5) === 'south' && state.submits === 1
+    && mock.calls.filter((call) => call === '/sections/listening/submit').length === 1
+    && await page.locator('iframe').count() === 0 && await page.getByText(/Section submitted/).isVisible());
+await page.setViewportSize(wide);
+Object.assign(mock.current, { active_section: 'reading', collected_section: null, section_time_left_seconds: 600, section_duration_seconds: 600 });
+await page.evaluate(() => window.dispatchEvent(new Event('online')));
+await page.locator('iframe').waitFor();
+check('mock off, listening on: the next section opens in a new frame',
+  ((await page.locator('iframe').getAttribute('src')) || '').includes('reading_exam'));
+
+// Tests joined in admin carry `section_start`: here the recording is already past Part 2.
+resetAttempt();
+testPayload.cue_points = [[2, 0], [3, 90], [4, 110]].map(([n, at]) => ({ type: 'section_start', section_num: n, timestamp_seconds: at }));
+mock = mockSitting();
+await page.setViewportSize({ width: 1024, height: 844 });
+await page.goto(`${BASE}/mock-exam?sitting=${SITTING_ID}`, { waitUntil: 'domcontentloaded' });
+await roomReady(paper);
+await paper.getByLabel('Answer 3').waitFor();
+/** Below 1024px of frame width the strip is the compact bar, with every question in the Review sheet. */
+const openQuestion = async (q, part) => {
+  const review = paper.getByRole('button', { name: 'Review', exact: true });
+  if (await review.count()) {
+    await review.click();
+    await paper.getByRole('dialog').locator(`[data-q="${q}"]`).click();
+  } else await paper.getByRole('button', { name: new RegExp(`^Part ${part}`) }).click();
+  await paper.getByLabel(`Answer ${q}`, { exact: true }).waitFor();
+};
+await openQuestion(5, 4);
+await paper.getByLabel('Answer 5').fill('north');
+await openQuestion(1, 1);
+await paper.getByLabel('Answer 1').fill('library');
+await until(() => state.answers.get(1) === 'library' && state.answers.get(5) === 'north', 'answers of two Parts saved');
+check('mock off, listening on (1024px, `section_start` cues): a learner goes to Part 4, back to Part 1, and stays there',
+  await paper.getByLabel('Answer 1').isVisible() && await paper.getByLabel('Answer 3').count() === 0);
+mock.current.section_time_left_seconds = 3;
+await page.evaluate(() => window.dispatchEvent(new Event('online')));
+await page.waitForTimeout(800);
+await paper.getByLabel('Answer 2').fill('navy');
+if (await paper.getByRole('button', { name: 'Review', exact: true }).count()) await paper.getByRole('button', { name: 'Review', exact: true }).click();
+await page.getByText(/Section submitted/).waitFor({ timeout: 15000 });
+check('mock off, listening on (1024px): time up saves the last answer and submits once',
+  state.answers.get(2) === 'navy' && state.submits === 1 && await page.locator('iframe').count() === 0);
+await page.setViewportSize(wide);
+mock = null;
+testPayload.cue_points = [];
+testPayload.sections.length = 1;
 
 check('exam room: no window.confirm, alert or prompt (dialog events = 0)', roomDialogs === 0, String(roomDialogs));
 check('exam room: guarded PATCH requests carried valid lease_token and matching base_value',

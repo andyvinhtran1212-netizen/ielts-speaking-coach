@@ -13,8 +13,9 @@ import type {
   ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome,
 } from '@/components/exam-room/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import type { AudioPlayerState } from '@/components/ui/audio-player';
+import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
+import styles from './listening-test-room.module.css';
 
 type SaveState = 'pending' | 'retrying' | 'failed';
 
@@ -39,6 +40,13 @@ export type ListeningRoomAudio = {
   /** FR-007: the learner's own volume, 0..1; never touches the recording or its position. */
   volume: number;
   onVolume(volume: number): void;
+  /** Practice policy only: speed and A–B loop. A test recording never gets them. */
+  speed?: number;
+  loop?: AudioPlayerProps['loop'];
+  onSpeed?(speed: number): void;
+  onSetA?(): void;
+  onSetB?(): void;
+  onClearLoop?(): void;
 };
 
 /** LISTENLEASE-0105 FR-004/FR-005: the guarded save's read-only notice and the chooser. */
@@ -219,7 +227,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
-  const body = <div className="listening-next-shell listening-next-room" data-exam-room-listening>
+  const body = <div className={`listening-next-shell listening-next-room ${styles.room}`} data-exam-room-listening>
     {adminPreview ? <aside className="listening-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span></aside> : null}
     {closedElsewhere ? (
       <section className="error-banner" role="alert" data-closed-elsewhere>
@@ -244,6 +252,13 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         onPause={audio.onPause}
         onSeek={audio.onSeek}
         onRetry={audio.onRetry}
+        lang="en"
+        speed={audio.speed}
+        loop={audio.loop}
+        onSpeed={audio.onSpeed}
+        onSetA={audio.onSetA}
+        onSetB={audio.onSetB}
+        onClearLoop={audio.onClearLoop}
       />
       {audio.needsGesture ? <p className="listening-next-audio-hint">When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
       {audio.error ? <div className="ft-audio-error" role="alert"><span>{audio.error}</span><button className="ft-control-btn ghost" type="button" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
@@ -302,6 +317,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     mode="test"
     surface="listening"
     embedded={embedded}
+    // The paper shows one Part at a time, so a mock test needs the strip to move between them.
+    embeddedNavigator={!terminal}
     isFullTest={isFullTest}
     attemptKey={attemptId || 'admin-preview'}
     title={`Listening · ${title}`}

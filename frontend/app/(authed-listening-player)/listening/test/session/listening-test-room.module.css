@@ -1,0 +1,18 @@
+/* The audio panel stays white in the dark theme, like the paper under it, so
+   its own text must not take the frame's light ink. */
+.room :global(.ft-audio-controls),
+.room :global(.listening-next-audio-hint) { color: var(--exam-text-primary); }
+
+/* The question paper inside the exam room. On a phone the frame already pads
+   the work area, so the paper takes the full width of it, and an answer box
+   (whose default width is wider than what is left) shrinks to its line. */
+@media (max-width: 767.98px) {
+  .room:global(.listening-next-room) { width: 100%; }
+  .room :global(.listening-next-gap),
+  .room :global(.ielts-gap-prompt) { max-width: 100%; }
+  .room :global(.ielts-test-paper) :global(input.ielts-gap-input) {
+    box-sizing: border-box;
+    max-width: 100%;
+    margin-inline: 0;
+  }
+}
