@@ -229,8 +229,7 @@
   /* The button keeps its words on one line; the status takes what is left. */
   .page .sheetButton { padding-inline: var(--av2-space-3); font-size: var(--av2-fs-15); white-space: nowrap; }
   .sheetRow > .select { width: 100%; min-width: 0; padding-inline: var(--av2-space-3) 0; font-size: var(--av2-fs-16); }
-  /* The drawer is only as wide as its content: short selects alone would leave part of the page showing. */
-  .sheet { display: grid; gap: var(--av2-space-7); width: 100vw; max-width: 100%; }
+  .sheet { display: grid; gap: var(--av2-space-7); }
   .sheet .filter:has(> .select) { grid-template-columns: minmax(0, 1fr); }
   .page .sheetNone { margin: 0; color: var(--av2-muted); }
   .sheetDone { flex: 1; }
