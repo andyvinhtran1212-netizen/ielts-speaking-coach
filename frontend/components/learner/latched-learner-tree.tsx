@@ -17,17 +17,24 @@
 //   shows after sign-out stays the page's own job (`useAuth()`).
 // - Another account signing in decides again and remounts, so nothing of the
 //   previous account is carried over.
+//   That also clears refs inside the page. A page that opens a session id from
+//   the URL and must know it belonged to the previous account keeps the last
+//   account in a ref ABOVE this component, passed down by context (example:
+//   grammar-checkup-switch.tsx). This applies to the old tree too.
+// - A link to `?view=all` must be a plain <a>: a client navigation changes the
+//   query string, which never swaps a latched tree.
 // - No profile (error, empty answer, or LEARNER_TREE_WAIT_MS) → old tree.
-// - 401/403 keep the loading state: api.js already redirects or shows the
-//   session notice.
+// - 401/403 are asked once more with the current token (it may have just been
+//   refreshed). Refused again: the loading state stays, and api.js redirects or
+//   shows the session notice.
 //
 // `v2` should be a lazy component (`next/dynamic`, `ssr: false`); give that
 // `dynamic()` a `loading` too, or the page is blank while its code loads.
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 
 import { useLearnerV2, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
-import { getCurrentUser } from '@/lib/auth-api';
 import { sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
+import { getBrowserJson } from '@/lib/browser-api';
 import { wantsClassicView } from '@/lib/skill-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -43,24 +50,18 @@ function rejectedStatus(value: unknown): boolean {
   return status === 401 || status === 403;
 }
 
-/** `/auth/me` through the shared single flight, sent by api.js so its 401/403 handling runs. */
-async function readProfile(signal: AbortSignal): Promise<{ status: number; ok: boolean; payload: any } | null> {
-  const ready = await whenGlobalReady(
-    () => Boolean((window as { api?: { getWith?: unknown } }).api?.getWith && typeof window.getSupabase === 'function'),
-    'learner tree /auth/me',
-    { signal },
-  );
-  if (!ready || signal.aborted) return null;
-  const sb = window.getSupabase?.() as
-    | { auth?: { getSession?: () => Promise<{ data?: { session?: { access_token?: string } } }> } }
-    | undefined;
-  const token = (await sb?.auth?.getSession?.())?.data?.session?.access_token;
-  if (!token || signal.aborted) return null;
+type ProfileRecord = { status: number; ok: boolean; payload: any };
+
+/** One `/auth/me` through the shared single flight, kept raw like the chrome's so any reader can reuse it. */
+function readProfileWith(token: string, signal: AbortSignal, noRedirect: boolean): Promise<ProfileRecord> {
   return sharedAuthMe(
     token,
     async (flightSignal) => {
       try {
-        const body = JSON.stringify(await getCurrentUser(flightSignal));
+        const raw = await getBrowserJson('/auth/me', undefined, flightSignal, { noRedirect });
+        // api.js resolves to null once it has handled a 401 itself.
+        if (raw === null) return { ok: false, status: 401, text: async () => '' } as unknown as Response;
+        const body = JSON.stringify(raw);
         return { ok: true, status: 200, text: async () => body } as unknown as Response;
       } catch (error) {
         if (!rejectedStatus(error)) throw error;
@@ -69,6 +70,36 @@ async function readProfile(signal: AbortSignal): Promise<{ status: number; ok: b
     },
     { signal },
   );
+}
+
+/**
+ * The profile of `accountId`. A 401 can answer a token that was refreshed while
+ * the request was out, so the first refusal is silent: the session is read again
+ * and `/auth/me` is asked once more, this time with api.js showing its session
+ * notice (or the 403 one) if it is refused again.
+ */
+async function readProfile(accountId: string, signal: AbortSignal): Promise<ProfileRecord | null> {
+  const ready = await whenGlobalReady(
+    () => Boolean((window as { api?: { getWith?: unknown } }).api?.getWith && typeof window.getSupabase === 'function'),
+    'learner tree /auth/me',
+    { signal },
+  );
+  if (!ready || signal.aborted) return null;
+  const readSession = async () => {
+    const sb = window.getSupabase?.() as
+      | { auth?: { getSession?: () => Promise<{ data?: { session?: { access_token?: string; user?: { id?: string } } } }> } }
+      | undefined;
+    return (await sb?.auth?.getSession?.())?.data?.session;
+  };
+  const token = (await readSession())?.access_token;
+  if (!token || signal.aborted) return null;
+  const first = await readProfileWith(token, signal, true);
+  if (!rejectedStatus(first) || signal.aborted) return first;
+  const session = await readSession();
+  // Another account signed in meanwhile: this refusal is not about it. The auth
+  // provider reports the new account and the page decides again.
+  if (signal.aborted || (session?.user?.id && session.user.id !== accountId)) return first;
+  return readProfileWith(session?.access_token ?? token, signal, false);
 }
 
 /**
@@ -100,7 +131,7 @@ export function useLatchedLearnerTree(): { tree: LearnerTree; accountKey: number
       setStored((prev) => (prev.owner === waitingFor && !prev.tree ? { ...prev, tree: 'classic' } : prev));
     };
     const timer = window.setTimeout(useClassic, LEARNER_TREE_WAIT_MS);
-    readProfile(abort.signal).then(
+    readProfile(waitingFor, abort.signal).then(
       (record) => {
         if (rejectedStatus(record)) window.clearTimeout(timer);
         // A good profile reaches `state` through the shared snapshot.
