@@ -1654,13 +1654,14 @@ export function ListeningTestSession() {
     }
     if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
-    if (practice && audio.ended) reachedPartRef.current = 0; // Play after the end starts from 0:00.
+    const startsOver = practice && audio.ended; // Play after the end starts from 0:00.
     if (!bufferStatsRef.current.startCaptured) {
       bufferStatsRef.current.startCaptured = true;
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
     }
     try {
       await audio.play();
+      if (startsOver) { reachedPartRef.current = 0; setCurrentTime(audio.currentTime); }
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
       setAudioPromptOpen(false); applyAudioError('');
     }
@@ -2306,7 +2307,10 @@ export function ListeningTestSession() {
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
         // Practice audio loads again from its start.
-        if (practice) reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData.cue_points, audio.currentTime));
+        if (practice) {
+          reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData.cue_points, audio.currentTime));
+          setCurrentTime(audio.currentTime);
+        }
         applyAudioError(''); setAudioRetrying(false);
       }}
       onTimeUpdate={(event) => {

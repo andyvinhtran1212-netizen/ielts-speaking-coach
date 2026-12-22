@@ -227,6 +227,47 @@ describe.each([['the old player', false], ['the exam room', true]])('Listening P
     playsTo(100);
     await shows(2);
   });
+
+  it('practice: after the audio is reloaded from its start, a Part opened by hand holds and Part 2 opens at its cue', async () => {
+    testType = 'practice';
+    openAttempt(0, { attempt_purpose: 'practice' });
+    await open();
+    playsTo(230);
+    await shows(3);
+    const before = currentTag();
+    fireEvent.error(before);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload audio' }));
+    await waitFor(() => expect(currentTag()).not.toBe(before));
+    expect(loads().currentTime).toBe(0);
+    pick(1);
+    await staysOn(1);
+    playsTo(100);
+    await shows(2);
+  });
+
+  it('practice: Play after the end starts over, and Part 2 opens at its cue again', async () => {
+    testType = 'practice';
+    openAttempt(0, { attempt_purpose: 'practice' });
+    const audio = await open();
+    playsTo(DURATION);
+    await shows(4);
+    Object.defineProperty(audio, 'ended', { configurable: true, writable: true, value: true });
+    fireEvent.ended(audio);
+    pick(1);
+    await staysOn(1);
+    // What a browser does when Play is pressed on a recording that has ended.
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(async () => {
+      Object.defineProperty(audio, 'ended', { configurable: true, value: false });
+      audio.currentTime = 0;
+    });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /^(▶ )?(Play|Phát)$/ })[0]); });
+    pick(2);
+    await staysOn(2);
+    pick(1);
+    await staysOn(1);
+    playsTo(100);
+    await shows(2);
+  });
 });
 
 it('embedded in a mock test (old player): going back to Part 1 holds', async () => {
