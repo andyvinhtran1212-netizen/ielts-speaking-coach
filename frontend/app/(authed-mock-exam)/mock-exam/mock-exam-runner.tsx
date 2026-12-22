@@ -31,6 +31,7 @@ import {
   formatMockTime,
   holdBlockedMockSubmit,
   isMockSubmitSettled,
+  keptFinalWriting,
   mockExamParams,
   mockExamView,
   mockFrameQuestions,
@@ -1136,6 +1137,61 @@ export function MockExamRunner() {
     );
   }, []);
 
+  // The one request that hands Writing in, for the timer, the learner and an
+  // invigilator collection. The boxes are read once: every retry sends the same
+  // text until the section settles.
+  const postFinalWriting = useCallback(async (sittingId: string) => {
+    if (!finalWritingBodyRef.current) {
+      finalWritingBodyRef.current = await writingBridgeRef.current?.finalize()
+        || { task1_text: '', task2_text: '' };
+    }
+    const body = finalWritingBodyRef.current;
+    const reply = await apiRef.current.post(
+      `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/writing/submit`,
+      body,
+    );
+    // The server keeps the first text it closed the section with and answers a
+    // later submit with that paper: a success, but not proof this text is in.
+    if (!keptFinalWriting(reply, body)) return;
+    // FR-007 (2): the exact text reached the server. A lost reply leaves this
+    // unset, so the outcome stays closed_unconfirmed instead of "submitted".
+    if (examRoomRef.current) flushSecuredRef.current.add('writing');
+    clearLocalDrafts(sittingId);
+  }, []);
+
+  /**
+   * Hands Writing in while the invigilator collects it, sharing the submit latch
+   * so the text is never on its way twice. Resolves only once the server took a
+   * submit; otherwise it throws and the caller tries again.
+   */
+  const submitCollectedWriting = useCallback(async () => {
+    const sittingId = currentSittingRef.current;
+    if (!sittingId) throw new Error('missing-mock-sitting');
+    if (isMockSubmitSettled(stateRef.current, 'writing')) return;
+    if (submittingRef.current) {
+      // A request is out: wait for its answer. Between two retries nothing is,
+      // and the invigilator waits 15 seconds at most, so send now instead.
+      if (!submitTimersRef.current.size) throw new Error('mock-submit-in-flight');
+      for (const timer of submitTimersRef.current) window.clearTimeout(timer);
+      submitTimersRef.current.clear();
+    }
+    // Without the boxes there is no text to send; never submit blanks for them.
+    if (!finalWritingBodyRef.current && !writingBridgeRef.current) throw new Error('missing-writing-bridge');
+    submittingRef.current = true;
+    owedSubmitRef.current = null;
+    manualRetryRef.current = null;
+    if (examRoomRef.current) setSubmitTrack({ section: 'writing', retries: 0, error: null });
+    try {
+      await postFinalWriting(sittingId);
+      setConnection(null);
+    } catch (caught) {
+      noteAuthError(caught);
+      throw caught;
+    } finally {
+      submittingRef.current = false;
+    }
+  }, [noteAuthError, postFinalWriting]);
+
   const requestPostTestCapture = useCallback((section: 'reading' | 'listening', envelope: CaptureEnvelope) => (
     new Promise<void>((resolve) => {
       captureResolveRef.current = resolve;
@@ -1165,19 +1221,21 @@ export function MockExamRunner() {
     // collection read `confirmed`: only this collection's flush counts.
     flushSecuredRef.current.delete(pendingCollectionSection);
     if (examRoomRef.current) setSubmitTrack({ section: pendingCollectionSection, retries: 0, error: null });
+    let writingSubmitted = false;
     const drain = async () => {
       try {
         if (pendingCollectionSection === 'writing') {
-          const bridge = writingBridgeRef.current;
-          if (!bridge) throw new Error('missing-writing-bridge');
-          await bridge.flush();
+          // The server refuses Writing drafts from the moment it is collected, so
+          // the submit carries the text. No acknowledgement before it succeeds.
+          if (!writingSubmitted) await submitCollectedWriting();
+          writingSubmitted = true;
         } else {
           await flushEmbed(pendingCollectionSection);
         }
-        // Writing: bridge.flush resolved with the boxes saved (it throws while dirty).
-        if (pendingCollectionSection === 'writing') flushSecuredRef.current.add('writing');
         await acknowledgeCollectionFlush(pendingCollectionSection);
-        if (!disposed) setFlushedCollectionKey(collectionKey);
+        if (disposed) return;
+        setFlushedCollectionKey(collectionKey);
+        if (pendingCollectionSection === 'writing') await loadState().catch(() => {});
       } catch {
         if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, 1_000);
       }
@@ -1187,7 +1245,7 @@ export function MockExamRunner() {
       disposed = true;
       if (retryTimer != null) window.clearTimeout(retryTimer);
     };
-  }, [acknowledgeCollectionFlush, awaitingCollectionFlush, canWrite, collectionKey, examRoom, flushEmbed, pendingCollectionSection]);
+  }, [acknowledgeCollectionFlush, awaitingCollectionFlush, canWrite, collectionKey, examRoom, flushEmbed, loadState, pendingCollectionSection, submitCollectedWriting]);
 
   useEffect(() => {
     if (!collectionKey && flushedCollectionKey) setFlushedCollectionKey(null);
@@ -1198,18 +1256,7 @@ export function MockExamRunner() {
     if (!current) throw new Error('missing-mock-state');
     const sittingId = current.sitting.id;
     if (section === 'writing') {
-      if (!finalWritingBodyRef.current) {
-        finalWritingBodyRef.current = await writingBridgeRef.current?.finalize()
-          || { task1_text: '', task2_text: '' };
-      }
-      await apiRef.current.post(
-        `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/writing/submit`,
-        finalWritingBodyRef.current,
-      );
-      // FR-007 (2): the exact text reached the server. A lost reply leaves this
-      // unset, so the outcome stays closed_unconfirmed instead of "submitted".
-      if (examRoomRef.current) flushSecuredRef.current.add('writing');
-      clearLocalDrafts(sittingId);
+      await postFinalWriting(sittingId);
       return;
     }
 
@@ -1242,7 +1289,7 @@ export function MockExamRunner() {
       );
       return domainResponse;
     });
-  }, [flushEmbed, loadState, requestPostTestCapture, user?.id]);
+  }, [flushEmbed, loadState, postFinalWriting, requestPostTestCapture, user?.id]);
 
   const submitSection = useCallback(async (section: Section, attempt = 0) => {
     if (submittingRef.current && attempt === 0) return;
