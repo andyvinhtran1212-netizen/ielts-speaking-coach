@@ -99,6 +99,16 @@ export function getLearnerOverview(ref: string, signal?: AbortSignal) {
   return getBrowserJsonAt('/admin/learners/{ref}/overview', `${refPath(ref)}/overview`, signal);
 }
 
+export type LearnerSpeakingProgress4wWire = ApiGetJson<'/admin/learners/{ref}/speaking-progress-4w'>;
+
+export function getLearnerSpeakingProgress4w(ref: string, signal?: AbortSignal) {
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/speaking-progress-4w',
+    `${refPath(ref)}/speaking-progress-4w`,
+    signal,
+  );
+}
+
 export type LearnerLogWire = ApiGetJson<'/admin/learners/{ref}/log'>;
 export type LearnerLogItemWire = LearnerLogWire['items'][number];
 export type LearnerLogSourceWire = LearnerLogItemWire['source'];
