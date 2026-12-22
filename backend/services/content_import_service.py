@@ -538,6 +538,12 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                 (isinstance(ans, list) and not ans):
             ans_missing_or_nested = True
             err(f"{label}: thiếu 'answer'.")
+        elif qtype == "mcq_multi" and isinstance(ans, str):
+            # READING-MCQ-MULTI-STRING-1 (#164 / D-465): string answers like
+            # "A, C" bypass set-equality grading in reading_test_grader.
+            ans_missing_or_nested = True
+            err(f"{label}: câu Choose TWO/THREE (mcq_multi) cần 'answer:' dạng danh sách, "
+                'vd answer: [A, C] — không viết "A, C".')
 
         # `alternatives:` (when present) must be a list. The builder silently
         # coerces non-list values to []; the validator now flags this so the
@@ -643,7 +649,7 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         #    one of the authored option `label`s under `normalize_answer` (the
         #    exact normaliser `reading_test_grader` uses). List-valued `answer`
         #    (`mcq_multi`) checks each element; string-valued `mcq_multi` is
-        #    left to READING-MCQ-MULTI-STRING-1.
+        #    already rejected above in F1 (READING-MCQ-MULTI-STRING-1).
         # 2. T/F/NG and Y/N/NG: only the primary `answer` must belong to the
         #    canonical trio (suggesting full "NOT GIVEN"); `alternatives` may
         #    retain shorthand aliases such as "F", "NG", "Y".
