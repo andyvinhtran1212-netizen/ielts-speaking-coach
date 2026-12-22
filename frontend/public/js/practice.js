@@ -1800,6 +1800,8 @@
           || err.code === 'runtime_unavailable'
           || err.code === 'credits_exhausted'
           || err.code === 'no_entitlement'
+          || err.code === 'class_archived'
+          || err.code === 'access_lost'
         );
         var retryMessage = explicitStop
           ? err.message
@@ -1808,6 +1810,8 @@
                : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
+        } else if (err && (err.code === 'class_archived' || err.code === 'access_lost')) {
+          _handlePersistFailure({ message: retryMessage }, { final: true });
         } else {
           _handlePersistFailure({ message: retryMessage });
         }
@@ -1851,11 +1855,12 @@
   // route back to the recorded sub-state so the existing "Gửi" button re-submits
   // (the retry), with a loud error banner. Never enter feedback (no silent loss).
   // Mirrors _handleAudioTooShort's recovery shape.
-  function _handlePersistFailure(detail) {
+  function _handlePersistFailure(detail, options) {
     if (_processingTimer) { _clearManagedEffect('processing-copy', _processingTimer, 'interval'); _processingTimer = null; }
+    var isFinal = Boolean((options && options.final) || (detail && detail.skipRetryHint));
     var msg = (detail && detail.message)
       || 'Lỗi lưu kết quả chấm — kết quả CHƯA được lưu.';
-    if (!(detail && detail.skipRetryHint)) msg += ' Hãy bấm “Gửi” để thử lại.';
+    if (!isFinal) msg += ' Hãy bấm “Gửi” để thử lại.';
     var part = _sessionData ? _sessionData.part : null;
     if (part === 2) {
       // Keep the only local copy. Part 2 has no generic "recorded" sub-state,
