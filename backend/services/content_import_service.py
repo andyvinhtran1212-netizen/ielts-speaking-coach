@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 import yaml
 
-from services import reading_solution
+from services import reading_explanation_lint, reading_solution
 from services.listening_test_grader import normalize_answer
 from services.mock_response_policy import ResponsePolicyError, policy_answer_matches, validate_response_policy
 
@@ -691,6 +691,23 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         if q.get("solution") is not None:
             for msg in reading_solution.validate_solution_structure(q["solution"], label):
                 err(msg)
+
+        # READING-CONTENT-VALIDATE-INTERNAL-TAGS-1 (#423 / D-459): reject
+        # internal authoring tags and doubled single-quote artifacts in new
+        # explanations and any string field inside payload.solution.
+        q_label = (
+            f"Câu {qn}"
+            if isinstance(qn, int) and not isinstance(qn, bool) and qn > 0
+            else label
+        )
+        explanation_hits = reading_explanation_lint.find_internal_markup(q.get("explanation"))
+        if explanation_hits:
+            joined = ", ".join(explanation_hits)
+            err(f"{q_label}: trường 'explanation' còn nhãn nội bộ ({joined}), sửa trước khi nhập.")
+        if isinstance(q.get("solution"), dict):
+            for field_path, hits in reading_explanation_lint.lint_solution_fields(q["solution"]):
+                joined = ", ".join(hits)
+                err(f"{q_label}: trường '{field_path}' còn nhãn nội bộ ({joined}), sửa trước khi nhập.")
 
     return errors
 
