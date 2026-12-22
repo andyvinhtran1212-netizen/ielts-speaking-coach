@@ -16,7 +16,9 @@
 .main { min-width: 0; }
 
 .intro { max-width: 680px; }
-.intro h1 { margin: 0 0 var(--av2-space-3); font-family: var(--av2-font-serif); }
+/* Doubled class: base.css `.av2-root h1` is as strong as a single one. */
+.intro.intro h1 { margin: 0 0 var(--av2-space-3); font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); }
+@media (max-width: 767px) { .intro.intro h1 { font-size: var(--av2-fs-24); } }
 
 .eyebrow {
   margin: 0 0 var(--av2-space-2);
