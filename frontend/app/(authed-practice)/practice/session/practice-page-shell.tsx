@@ -58,6 +58,7 @@ type PracticeMethod =
   | 'playQuestion'
   | 'replayAudio'
   | 'requestFollowup'
+  | 'skipFollowup'
   | 'resetRecording'
   | 'retryFullTestSubmissions'
   | 'retryP2Submission'
@@ -1164,6 +1165,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
               </div>
             </div>
           </div>
+          <button id="btn-skip-followup" type="button" className="btn-ghost practice-icon-btn w-full py-3 mt-3 text-sm font-semibold" style={{ display: view.prep.skipFollowupVisible ? '' : 'none' }} onClick={() => callPractice('skipFollowup')}>Bỏ qua, xem kết quả</button>
         </div>
 
         <div id="state-sheet" className={stateClass('sheet', 'state block-state flex-1 av-w-read py-8')}>

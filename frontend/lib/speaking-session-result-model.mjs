@@ -676,16 +676,29 @@ function inspectResponseContribution(response) {
   return { hasCrit, hasRowOverall, uncertain };
 }
 
+function isFollowupQuestion(question) {
+  return String(question?.question_type || '') === 'followup';
+}
+
 function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall, isContentPurged = false }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
-  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  const followupIds = new Set(
+    questions
+      .filter(isFollowupQuestion)
+      .map((question) => String(question?.id || ''))
+      .filter(Boolean),
+  );
+  const coreQuestions = questions.filter((question) => !isFollowupQuestion(question));
+  if (coreQuestions.length === 0) return null;
+  const coreResponses = responses.filter((response) => !followupIds.has(String(response?.question_id || '')));
+  const byQuestion = new Map(coreResponses.map((response) => [String(response?.question_id || ''), response]));
   const countedRows = [];
-  for (const question of questions) {
+  for (const question of coreQuestions) {
     const response = byQuestion.get(String(question?.id || '')) || null;
     if (isScoredGradedResponse(response, isContentPurged)) countedRows.push(response);
   }
   const graded = countedRows.length;
-  const total = questions.length;
+  const total = coreQuestions.length;
   if (graded <= 0 || graded >= total) return null;
 
   if (isContentPurged) {
@@ -696,7 +709,7 @@ function partialGradingSummary(questions, responses, { isSealed, isCompleted, ov
     };
   }
 
-  const inspected = responses.map((response) => ({
+  const inspected = coreResponses.map((response) => ({
     response,
     ...inspectResponseContribution(response),
   }));

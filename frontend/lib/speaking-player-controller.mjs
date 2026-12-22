@@ -54,6 +54,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     cueReflection: '',
     inlineRecordingVisible: false,
     startButtonVisible: true,
+    skipFollowupVisible: false,
   }),
   recording: Object.freeze({
     substate: 'idle',

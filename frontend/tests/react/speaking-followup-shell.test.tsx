@@ -70,4 +70,46 @@ describe('SPK-FOLLOWUP-1 PracticePageShell follow-up buttons (Mục 37)', () => 
     });
     expect(screen.getByRole('alert').textContent).toContain('Chưa tạo được câu hỏi nối tiếp');
   });
+
+  it('shows "Bỏ qua, xem kết quả" during follow-up prep and recording and calls skipFollowup', () => {
+    const skipFollowup = vi.fn();
+    (window as any).PracticeApp = { skipFollowup };
+
+    const controller = new SpeakingPlayerController({ document });
+    controller.currentState = 'prep';
+    const { container } = render(<PracticePageShell player={controller as any} />);
+
+    const skipBtn = container.querySelector('#btn-skip-followup') as HTMLButtonElement;
+    expect(skipBtn).not.toBeNull();
+    expect(skipBtn.style.display).toBe('none');
+
+    // Prep step of follow-up question
+    act(() => {
+      controller.updateView('prep', {
+        counter: 'Câu hỏi nối tiếp',
+        questionText: 'Could that trend reverse in rural areas?',
+        inlineRecordingVisible: false,
+        startButtonVisible: true,
+        skipFollowupVisible: true,
+      });
+    });
+    expect(skipBtn.style.display).toBe('');
+    expect(skipBtn.textContent).toBe('Bỏ qua, xem kết quả');
+    expect(container.querySelector('#prep-q-counter')?.textContent).toBe('Câu hỏi nối tiếp');
+    fireEvent.click(skipBtn);
+    expect(skipFollowup).toHaveBeenCalledTimes(1);
+
+    // Active recording step of follow-up question — exit hatch remains visible
+    act(() => {
+      controller.updateView('prep', {
+        inlineRecordingVisible: true,
+        startButtonVisible: false,
+        skipFollowupVisible: true,
+      });
+      controller.updateView('recording', { substate: 'recording' });
+    });
+    expect(skipBtn.style.display).toBe('');
+    fireEvent.click(skipBtn);
+    expect(skipFollowup).toHaveBeenCalledTimes(2);
+  });
 });
