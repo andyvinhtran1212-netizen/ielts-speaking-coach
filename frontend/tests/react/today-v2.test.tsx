@@ -2,7 +2,7 @@
 // switch. Cases from plan.md "T14": the four states, the three banners, one
 // broken block, N = 0, overdue first, legacy class code without credits, goal
 // without an exam date, every null source hides its block, and the seen call
-// only after "Vừa có kết quả" rendered.
+// only after the last row of "Vừa có kết quả" was on screen.
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -59,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   push.mockReset();
   // /home now remembers the learner_v2 hint (HOME-V2-NO-FLASH-1); start each test without one.
   window.localStorage.clear();
@@ -76,6 +77,28 @@ it('N = 0 says there is nothing due, never "0 việc" (FR-020)', async () => {
   mount(payload());
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/0 việc/);
+});
+
+const LESSON = { title: 'Bài 3: Mở bài Task 2', href: '/course/lesson?id=l3', course_name: 'IELTS 6.5',
+  stage_no: 1, lesson_no: 3, lesson_count: 24, video_seconds: 720, practice_items: 8, resume_seconds: null };
+
+// TODAY-V2-DEGRADED-HEADING-1 (D-631): work that failed to load is never "nothing due" or a short count.
+it.each([
+  ['assigned failed, nothing counted', { degraded: ['assigned'] }],
+  ['assigned failed, a next lesson known', { degraded: ['assigned'], next_lesson: LESSON }],
+  ['course read failed, no next lesson', { degraded: ['course_state'] }],
+  ['course read failed, no next lesson, work due', { degraded: ['course_state'], assigned_due_soon: 2 }],
+])('the heading only greets when %s', async (_label, over) => {
+  mount(payload(over));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh.');
+});
+
+it('a failed course read with a known next lesson, or another failed part, keeps the usual heading', async () => {
+  mount(payload({ degraded: ['course_state', 'credits'], next_lesson: LESSON }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh. Hôm nay bạn có 1 việc.');
+  cleanup();
+  mount(payload({ degraded: ['credits'] }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Hôm nay không có bài đến hạn.');
 });
 
 it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)', async () => {
@@ -220,17 +243,73 @@ it('every null source hides its block (FR-026, FR-077)', async () => {
   expect(document.body.textContent).not.toMatch(/(^|\s)—(\s|$)/);
 });
 
-it('sends the seen cursor once, only after "Vừa có kết quả" rendered (FR-078)', async () => {
-  mount(payload({
-    new_results: [{ kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z',
-      key: 'writing:e2', href: '/writing/result?essay_id=e2' }],
-    new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
-  }));
-  const block = await screen.findByRole('region', { name: 'Vừa có kết quả' });
-  expect(within(block).getByRole('link', { name: 'Mở phiếu' }).getAttribute('href')).toBe('/writing/result?essay_id=e2');
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+// Scenario 5 (D-633): a stand-in for the browser's viewport watcher.
+class FakeObserver {
+  static live: FakeObserver[] = [];
+  watched: Element[] = [];
+  off = false;
+  constructor(private readonly notify: (entries: unknown[], self: unknown) => void) { FakeObserver.live.push(this); }
+  observe(target: Element) { this.watched.push(target); }
+  unobserve() {}
+  disconnect() { this.off = true; }
+  show(target: Element, intersectionRatio: number) {
+    if (this.off || !this.watched.includes(target)) return;
+    act(() => this.notify([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio }], this));
+  }
+}
+/** `row` is on screen by `ratio`: every live observer that watches it is told. */
+const scrollTo = (row: Element, ratio = 1) => FakeObserver.live.forEach((observer) => observer.show(row, ratio));
+function watchViewport() {
+  FakeObserver.live = [];
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+}
+
+const TWO_RESULTS = payload({
+  new_results: [
+    { kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z', key: 'writing:e2', href: '/writing/result?essay_id=e2' },
+    { kind: 'writing', title: 'Writing Task 1', returned_at: '2026-11-22T01:00:00Z', key: 'writing:e1', href: '/writing/result?essay_id=e1' },
+  ],
+  new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
+});
+const resultRows = async () => within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+
+it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [first, last] = await resultRows();
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(first);
+  scrollTo(last, 0.3);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last, 0.5);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith('/api/student/today/seen',
     { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' });
+});
+
+it('a browser that cannot watch the viewport marks the results seen at once', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  mount(TWO_RESULTS);
+  await resultRows();
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+});
+
+it('a row of the account that left never marks its results seen, and the next account marks its own', async () => {
+  watchViewport();
+  const view = mount(TWO_RESULTS);
+  const [, oldLast] = await resultRows();
+  get.mockResolvedValue(payload({
+    new_results: [{ kind: 'speaking', title: 'Speaking Part 2', returned_at: '2026-11-23T02:00:00Z', key: 'speaking:s9', href: '/result?id=s9' }],
+    new_results_cursor: { seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' },
+  }));
+  view.rerender(<TodayV2 accountId="learner-2" />);
+  scrollTo(oldLast);
+  await screen.findByText('Speaking Part 2');
+  scrollTo(oldLast);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo((await resultRows())[0]);
+  expect(post.mock.calls.map((call) => call[1])).toEqual([{ seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' }]);
 });
 
 it('no new results: no seen call', async () => {

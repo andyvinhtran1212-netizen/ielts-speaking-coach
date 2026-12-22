@@ -10,9 +10,9 @@
 //   part fails only its block; a source that does not exist yet is simply empty
 //   and its block is hidden.
 // - Links go only to live routes (`liveHref`), so no block points at a 404.
-// - The only write is `POST /api/student/today/seen`, after the "Vừa có kết quả"
-//   block has rendered (FR-078); a failure is logged and the same results come
-//   back next time.
+// - The only write is `POST /api/student/today/seen`, once the learner has
+//   scrolled to the last row of "Vừa có kết quả" (FR-078, Scenario 5); a failure
+//   is logged and the same results come back next time.
 // - Assigned rows open their exact item through `openClassAssignment`, the same
 //   code `/my-class` uses (FR-022), so there is no second URL builder.
 //
@@ -44,16 +44,17 @@ import {
   emptyDay,
   emptyDayOnlineOnly,
   goalCopy,
+  greetingCopy,
   hasAssignedWork,
   hasClassCredits,
-  headingCopy,
   lessonActionCopy,
   minutesCopy,
   noCourseLead,
   normalizeToday,
   orderStatusCopy,
   resumeKindCopy,
-  todayCount,
+  returningNextAction,
+  todayHeading,
   vnDateCopy,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
@@ -269,11 +270,29 @@ function Credits({ today }: { today: Today }) {
   );
 }
 
-function NewResults({ today, onRendered }: { today: Today; onRendered: () => void }) {
+/** Height of the sticky phone bar, which covers the end of the viewport. */
+function bottomBarHeight(at: Element): number {
+  if (!window.matchMedia?.('(max-width: 767px)').matches) return 0;
+  return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
+}
+
+function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
+  const lastRow = useRef<HTMLLIElement>(null);
+  // Seen means the last row was on screen: below the first screen, results the
+  // learner never scrolled to must come back next time.
   useEffect(() => {
-    if (shown) onRendered();
-  }, [shown, onRendered]);
+    const row = lastRow.current;
+    if (!shown || !row) return undefined;
+    if (typeof IntersectionObserver !== 'function') { onSeen(); return undefined; }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) return;
+      observer.disconnect();
+      onSeen();
+    }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row)}px 0px` });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [shown, onSeen]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
@@ -281,8 +300,8 @@ function NewResults({ today, onRendered }: { today: Today; onRendered: () => voi
   return (
     <Section title="Vừa có kết quả">
       <ul className={styles.list}>
-        {today.newResults.map((result) => (
-          <li key={result.key} className={styles.row}>
+        {today.newResults.map((result, index) => (
+          <li key={result.key} ref={index === today.newResults.length - 1 ? lastRow : undefined} className={styles.row}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{result.title}</span>
               {vnDateCopy(result.returnedAt) ? <span className={styles.meta}>Trả {vnDateCopy(result.returnedAt)}</span> : null}
@@ -305,6 +324,42 @@ function RepeatError({ today }: { today: Today }) {
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary">Ôn 10 phút</Button> : null}
         {GRAMMAR_ERRORS ? <a className={`${styles.link} ${styles.standalone}`} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
+      </div>
+    </Section>
+  );
+}
+
+function Returning({ today, opening, onOpen }: {
+  today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
+}) {
+  const returning = today.returning;
+  if (!returning) return null;
+  const action = returningNextAction(today);
+  const assignedRow = action.kind === 'assigned' ? normalizeClassAssignment(action.item) : null;
+  const href = action.kind === 'link' ? action.href : null;
+  return (
+    <Section title={`Chào bạn quay lại sau ${returning.daysAway} ngày`}>
+      {returning.last ? (
+        <p className={styles.meta}>
+          Lần trước:{' '}
+          {returning.last.reviewHref
+            ? <a className={styles.link} href={returning.last.reviewHref}>{returning.last.title}</a>
+            : returning.last.title}
+        </p>
+      ) : null}
+      <div className={styles.actions}>
+        {assignedRow ? (
+          <Button
+            variant="primary"
+            loading={opening === assignedRow.itemId}
+            loadingLabel="Đang mở…"
+            onClick={() => onOpen(assignedRow as ClassRow)}
+          >
+            {action.label}
+          </Button>
+        ) : href ? (
+          <Button href={href} variant="primary">{action.label}</Button>
+        ) : null}
       </div>
     </Section>
   );
@@ -555,13 +610,14 @@ export function TodayV2({ accountId }: { accountId: string }) {
     body = (
       <>
         <header className={styles.header}>
-          <h1 className={styles.heading}>{inCourse ? headingCopy(t.name, todayCount(t)) : `Chào ${t.name || 'bạn'}.`}</h1>
+          <h1 className={styles.heading}>{inCourse ? todayHeading(t) : greetingCopy(t.name)}</h1>
           {goal ? (
             PROGRESS ? <a className={`${styles.link} ${styles.standalone}`} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
           ) : null}
         </header>
         {inCourse ? (
           <>
+            <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
             {t.nextLesson ? (
               firstDay ? <FirstDay lesson={t.nextLesson} /> : <NextLesson lesson={t.nextLesson} />
@@ -572,13 +628,14 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {!t.nextLesson && !firstDay && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
-            <NewResults today={t} onRendered={markSeen} />
+            <NewResults today={t} onSeen={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />
             <Credits today={t} />
           </>
         ) : (
           <>
+            <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
             {/* A failed class read falls back to an empty class on the server, so
                 the state can read no_course for a class learner: the block's own
