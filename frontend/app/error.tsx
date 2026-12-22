@@ -53,7 +53,7 @@ export default function RouteError({ error, reset }: { error: Error & { digest?:
 
   const code = referenceCode(error);
   const reportHref = buildErrorReportHref(homeHref === '/home' ? '/help' : '/contact', code, errorPath);
-  return <main className={styles.page}>
+  return <><link rel="stylesheet" href="/css/aver-design/tokens.css" /><main className={styles.page}>
     <section className={styles.card} aria-labelledby="route-error-title">
       <p className={styles.eyebrow}>Aver Learning · Khôi phục an toàn</p>
       <h1 className={styles.title} id="route-error-title">{chunkError ? CHUNK_ERROR_TITLE : 'Trang này vừa gặp sự cố'}</h1>
@@ -66,5 +66,5 @@ export default function RouteError({ error, reset }: { error: Error & { digest?:
         <Link className={styles.secondary} href={reportHref}>Báo lỗi này</Link>
       </div>
     </section>
-  </main>;
+  </main></>;
 }
