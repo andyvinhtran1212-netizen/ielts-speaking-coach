@@ -23,7 +23,8 @@
 .avv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--av-border-default); border-left: 1px solid var(--av-border-default); }
 .avv-card { min-height: 250px; display: flex; flex-direction: column; justify-content: space-between; gap: 30px; padding: 25px; border-right: 1px solid var(--av-border-default); border-bottom: 1px solid var(--av-border-default); color: inherit; text-decoration: none; background: var(--av-surface-card); transition: background .16s ease; }
 .avv-card:hover { background: var(--av-surface-sunken); }
-.avv-card--featured { background: color-mix(in srgb, var(--av-brand-teal-50) 72%, var(--av-surface-card)); }
+.avv-card--featured { background: color-mix(in srgb, var(--av-primary-soft) 72%, var(--av-surface-card)); }
+.avv-card--featured .avv-card__eyebrow { color: var(--av-primary); }
 .avv-card__top, .avv-card footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .avv-card__top > span:first-child { color: var(--av-text-muted); font-family: var(--av-font-mono); font-size: .78rem; }
 .avv-card__eyebrow { margin: 0 0 7px; color: var(--av-brand-teal-700); font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
