@@ -1,5 +1,5 @@
 // Item 550: the Writing prompt bank of the new UI, opened by ?tab=prompt-bank or ?prompt=.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('client-only', () => ({}));
@@ -223,4 +223,75 @@ it('a failed bank can be retried; a closed or empty bank says so', async () => {
     open('?tab=prompt-bank');
     expect(await screen.findByText(title)).toBeTruthy();
   }
+});
+
+// ── phone: Task, Chủ đề and Độ khó behind "Bộ lọc" ────────────────────────────
+
+/** `turn(false)` is the phone rotated to 768px or more. */
+function phone() {
+  let matches = true;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() { return query === '(max-width: 767px)' && matches; },
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  }));
+  return (value: boolean) => act(() => { matches = value; listeners.forEach((fn) => fn()); });
+}
+const filterButton = (name = /^Bộ lọc/) => screen.getByRole('button', { name });
+const sheet = () => screen.getByRole('dialog', { name: 'Bộ lọc' });
+
+it('phone: choices apply at once, are counted without the status, and survive every way of closing', async () => {
+  phone();
+  open('?tab=prompt-bank&status=todo');
+  await table();
+  expect(screen.queryByRole('group', { name: 'Task' })).toBeNull();
+  expect(filterButton().textContent).toBe('Bộ lọc');
+  expect((screen.getByLabelText('Trạng thái') as HTMLSelectElement).value).toBe('todo');
+  const waysOut: Array<() => void> = [
+    () => fireEvent.click(within(sheet()).getByRole('button', { name: /^Xem \d+ đề$/ })),
+    () => fireEvent.click(within(sheet()).getByRole('button', { name: 'Đóng bộ lọc' })),
+    () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' }),
+  ];
+  for (const [index, close] of waysOut.entries()) {
+    fireEvent.click(filterButton());
+    if (index === 0) {
+      fireEvent.click(within(sheet()).getByRole('button', { name: 'Task 1 Academic' }));
+      expect(within(sheet()).getByRole('button', { name: 'Xem 1 đề' })).toBeTruthy();
+      fireEvent.change(within(sheet()).getByLabelText('Chủ đề'), { target: { value: 'environment' } });
+    }
+    close();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(filterButton());
+    expect(filterButton().textContent).toBe('Bộ lọc · 2 đang chọn');
+    expect(titles()).toEqual(['River Towns']);
+  }
+  expect(screen.getByText(/· Task 1 Academic · Môi trường/)).toBeTruthy();
+});
+
+it('phone: clearing inside the sheet keeps it open and keeps the status', async () => {
+  phone();
+  open('?tab=prompt-bank&task=task2&status=todo');
+  await screen.findByText('Không có đề nào khớp bộ lọc.');
+  fireEvent.click(filterButton());
+  expect(within(sheet()).getByText('Không có đề nào khớp.')).toBeTruthy();
+  expect(within(sheet()).getByRole('button', { name: 'Đóng' })).toBeTruthy();
+  fireEvent.click(within(sheet()).getByRole('button', { name: 'Xoá bộ lọc' }));
+  expect(within(sheet()).getByRole('button', { name: 'Xem 2 đề' })).toBeTruthy();
+  const params = new URLSearchParams(window.location.search);
+  expect([params.get('task'), params.get('status')]).toEqual([null, 'todo']);
+});
+
+it('phone: no status when the history is unknown; turning to a wider screen puts the filters back', async () => {
+  const turn = phone();
+  replies['/api/writing/my-essays'] = new Error('down');
+  open('?tab=prompt-bank');
+  await table();
+  expect(screen.queryByLabelText('Trạng thái')).toBeNull();
+  fireEvent.click(filterButton());
+  expect(sheet()).toBeTruthy();
+  turn(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(group('Task').getByRole('button', { name: 'Task 2' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Bộ lọc' })).toBeNull();
 });

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
-import { PRACTICE_PAGE_SIZE, PRACTICE_STATUSES, pageOf, readPage, readStatus, selectRows } from '@/lib/practice-list-model.mjs';
+import { PRACTICE_PAGE_SIZE, pageOf, readPage, readStatus, selectRows } from '@/lib/practice-list-model.mjs';
 import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { creditsLine, normalizeSkillHub } from '@/lib/skill-hub-model.mjs';
 import {
@@ -153,6 +153,11 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
     const current = pageOf(matches, page);
     const facetOn = topic !== 'all' || difficulty !== 'all';
     const filtered = facetOn || taskType !== 'all' || Boolean(status);
+    const chosenLabels = [
+      TASK_LABELS[taskType],
+      topics.find((item) => item.key === topic)?.label,
+      difficulties.find((item) => item.key === difficulty)?.label,
+    ].filter((label): label is string => Boolean(label));
     const note = practiceNote(eligibility);
     const creditNote = eligibility?.enabled && eligibility.eligible && credits.status === 'ready' ? credits.data : null;
     const chosen = openId ? prompts.find((p) => p.id === openId) : undefined;
@@ -189,6 +194,8 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
           query={query}
           count={filtered ? `${matches.length} đề khớp` : `${prompts.length} đề`}
           filtered={filtered}
+          status={all.statusKnown ? { value: status, onChange: (value) => query.update({ status: value }) } : null}
+          sheet={{ activeLabels: chosenLabels, matches: matches.length, noun: 'đề' }}
           clearPatch={{ task: null, topic: null, difficulty: null, status: null }}
         >
           <FilterChoices
@@ -202,9 +209,6 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
           ) : null}
           {difficulties.length ? (
             <FilterSelect label="Độ khó" value={valueOf(difficulty)} options={options(difficulties, facets.difficulties)} onChange={chip('difficulty')} />
-          ) : null}
-          {all.statusKnown ? (
-            <FilterChoices joined label="Trạng thái" value={status} options={PRACTICE_STATUSES} onChange={(value) => query.update({ status: value })} />
           ) : null}
         </FilterBar>
         {matches.length ? (

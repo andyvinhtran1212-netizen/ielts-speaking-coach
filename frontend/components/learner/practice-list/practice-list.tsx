@@ -5,23 +5,26 @@
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
-import { useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { cx } from '@/components/ui/cx';
+import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchField } from '@/components/ui/search-field';
 import { liveHref } from '@/components/ui/shell/learner-sections';
-import type { PracticeStatus } from '@/lib/practice-list-model.mjs';
+import { PRACTICE_STATUSES, type PracticeStatus } from '@/lib/practice-list-model.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './practice-list.module.css';
 import type { ListQuery } from './use-list-query';
 
+/** Below the tablet breakpoint, as in the stylesheet. */
+const PHONE = '(max-width: 767px)';
 const PRACTICE_HREF = liveHref({ href: '/practice', today: null });
 
 export interface PracticeListFrameProps {
@@ -138,7 +141,64 @@ export function FilterSelect({ label, value, options, onChange }: {
   );
 }
 
-export function FilterBar({ query, search, count, filtered, clearPatch, children }: {
+function subscribePhone(onChange: () => void) {
+  const media = window.matchMedia?.(PHONE);
+  media?.addEventListener?.('change', onChange);
+  return () => media?.removeEventListener?.('change', onChange);
+}
+const isPhone = () => window.matchMedia?.(PHONE).matches === true;
+
+export interface FilterSheet {
+  /** Names of what is chosen inside the sheet: counted on the button, listed beside the count. */
+  activeLabels: readonly string[];
+  matches: number;
+  /** What the list holds: "đề", "bài". */
+  noun: string;
+}
+
+/** Phone: the filters behind one button, so the list starts on the first screen. */
+function FilterSheetButton({ sheet, onClear, children }: { sheet: FilterSheet; onClear: () => void; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const chosen = sheet.activeLabels.length;
+  return (
+    <>
+      <Button
+        ref={button}
+        variant="secondary"
+        className={styles.sheetButton}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        // Safari does not focus a tapped button, and the dialog hands focus back to what had it.
+        onClick={() => { button.current?.focus(); setOpen(true); }}
+      >
+        {chosen ? `Bộ lọc · ${chosen} đang chọn` : 'Bộ lọc'}
+      </Button>
+      <Dialog
+        open={open}
+        variant="drawer"
+        title="Bộ lọc"
+        closeLabel="Đóng bộ lọc"
+        onClose={() => setOpen(false)}
+        actions={(
+          <>
+            <Button variant="secondary" onClick={onClear}>Xoá bộ lọc</Button>
+            <Button className={styles.sheetDone} onClick={() => setOpen(false)}>
+              {sheet.matches ? `Xem ${sheet.matches} ${sheet.noun}` : 'Đóng'}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.sheet}>
+          {children}
+          <p role="status" className={styles.sheetNone}>{sheet.matches ? '' : `Không có ${sheet.noun} nào khớp.`}</p>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+export function FilterBar({ query, search, count, filtered, clearPatch, status, sheet, children }: {
   query: ListQuery;
   /** Adds the search box (`q` on the URL). */
   search?: { label: string; placeholder: string };
@@ -147,8 +207,14 @@ export function FilterBar({ query, search, count, filtered, clearPatch, children
   filtered: boolean;
   /** Parameters "Xoá bộ lọc" removes. */
   clearPatch: Record<string, null>;
+  /** The status filter; beside the button when `sheet` folds the others away. */
+  status?: { value: string; onChange: (value: string) => void } | null;
+  /** Below 768px, puts `children` behind a "Bộ lọc" button. For lists with two filters or more. */
+  sheet?: FilterSheet;
   children?: ReactNode;
 }) {
+  const phone = useSyncExternalStore(subscribePhone, isPhone, () => false);
+  const folded = phone && sheet ? sheet : null;
   // Both "Xoá bộ lọc" buttons leave the page once nothing is filtered; without
   // this the keyboard would start again from the top of the document.
   const bar = useRef<HTMLElement>(null);
@@ -160,7 +226,10 @@ export function FilterBar({ query, search, count, filtered, clearPatch, children
   }, [filtered]);
   return (
     <section ref={bar} tabIndex={-1} aria-label="Bộ lọc" className={styles.filters}>
-      {children}
+      {folded ? null : children}
+      {status && !folded ? (
+        <FilterChoices joined label="Trạng thái" value={status.value} options={PRACTICE_STATUSES} onChange={status.onChange} />
+      ) : null}
       {search ? (
         <SearchField
           key={query.revision}
@@ -171,8 +240,28 @@ export function FilterBar({ query, search, count, filtered, clearPatch, children
           onSearch={(q) => query.update({ q })}
         />
       ) : null}
+      {folded ? (
+        <div className={styles.sheetRow}>
+          <FilterSheetButton
+            sheet={folded}
+            onClear={() => query.update(Object.fromEntries(Object.entries(clearPatch).filter(([key]) => key !== 'status' && key !== 'q')))}
+          >
+            {children}
+          </FilterSheetButton>
+          {status ? (
+            <select aria-label="Trạng thái" className={styles.select} value={status.value} onChange={(event) => status.onChange(event.target.value)}>
+              {PRACTICE_STATUSES.map((option) => (
+                <option key={option.value} value={option.value}>{option.value ? option.label : 'Mọi trạng thái'}</option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+      ) : null}
       <div className={styles.count}>
-        <strong role="status">{count}</strong>
+        <span>
+          <strong role="status">{count}</strong>
+          {folded?.activeLabels.length ? <span className={styles.chosen}> · {folded.activeLabels.join(' · ')}</span> : null}
+        </span>
         {filtered ? (
           <Button variant="text" onClick={() => query.update(clearPatch, { reset: true })}>Xoá bộ lọc</Button>
         ) : null}

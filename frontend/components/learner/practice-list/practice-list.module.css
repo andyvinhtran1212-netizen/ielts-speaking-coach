@@ -225,5 +225,14 @@
   .strip { width: 100%; }
   .segment { flex: 1 1 auto; padding: 0 var(--av2-space-4); }
   .search { flex: 1 1 100%; }
+  .sheetRow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: var(--av2-space-4); width: 100%; }
+  /* The button keeps its words on one line; the status takes what is left. */
+  .page .sheetButton { padding-inline: var(--av2-space-3); font-size: var(--av2-fs-15); white-space: nowrap; }
+  .sheetRow > .select { width: 100%; min-width: 0; padding-inline: var(--av2-space-3) 0; font-size: var(--av2-fs-16); }
+  .sheet { display: grid; gap: var(--av2-space-7); }
+  .sheet .filter:has(> .select) { grid-template-columns: minmax(0, 1fr); }
+  .page .sheetNone { margin: 0; color: var(--av2-muted); }
+  .sheetDone { flex: 1; }
+  .chosen { color: var(--av2-muted); }
   .count { width: 100%; justify-content: space-between; margin-left: 0; }
 }
