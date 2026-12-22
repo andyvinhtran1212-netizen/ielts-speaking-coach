@@ -89,6 +89,12 @@ export const PUSH_DELAY_MS = 1500;
 /** Chưa đọc được nháp trên máy chủ thì bao lâu thử đọc lại. */
 export const REREAD_DELAY_MS = 15000;
 
+/**
+ * Quá chừng này từ lần cuối nói chuyện được với máy chủ thì phải đọc lại trước
+ * khi gửi: thẻ để mở qua đêm không biết máy khác đã viết tiếp.
+ */
+export const FRESH_MS = 60000;
+
 /** Khoá bản nháp — theo BANK, để hai bài khác nhau không đè nhau. */
 /**
  * Khoá bản nháp — theo BANK **và** NGƯỜI DÙNG.
@@ -109,9 +115,11 @@ export const backupKey = (key) => 'cwbak:' + key.slice(3);
 /**
  * `onMerge(qids)`: nháp của các câu này vừa đổi vì đọc lại máy chủ — trang vẽ
  * lại chúng. `focusedQid()`: câu đang có con trỏ — không ghi vào đó.
+ * `onStale('submitted' | 'attempt', { unsent })`: phần này đã nộp, hoặc đã sang lượt khác, ở
+ * nơi khác — trang gọi lại `load()`.
  */
 export function createWriting({
-  api, storage, userId, now = () => Date.now(), onMerge = null, focusedQid = () => null,
+  api, storage, userId, now = () => Date.now(), onMerge = null, onStale = null, focusedQid = () => null,
 }) {
   let bankId = null;
   let questions = [];
@@ -141,6 +149,10 @@ export function createWriting({
   // khác mà không ai biết. Chữ vẫn lưu trong máy, và vẫn nộp được.
   let unread = false;
   let rereadTimer = null;
+  // Lần cuối biết chắc máy chủ đang giữ gì. 0 = phải đọc lại trước khi gửi.
+  let contactAt = 0;
+  // Đã nộp hoặc sang lượt khác ở nơi khác: thôi gửi cho tới lượt nạp sau.
+  let stale = false;
   let submitting = false;
   // Số lượt gửi nháp đang bay, và lượt nạp hiện hành.
   let inFlight = 0;
@@ -253,19 +265,37 @@ export function createWriting({
     rereadTimer = setTimeout(() => { rereadTimer = null; pushDraft(); }, REREAD_DELAY_MS);
   }
 
-  /** Đọc lại nháp trên máy chủ và ghép. `true` = được phép gửi. */
+  /** Đồng hồ máy bị chỉnh lùi cũng coi là đã lâu. */
+  const mustReread = () => unread || !contactAt || Math.abs(now() - contactAt) > FRESH_MS;
+
+  /**
+   * Đọc lại nháp trên máy chủ và ghép.
+   * 'same' | 'merged' = được phép gửi; 'clash' = chờ chọn bản; 'stale' = đã nộp
+   * hoặc sang lượt khác; 'later' = chưa đọc được, hoãn và tự thử lại.
+   */
   async function reread() {
     const seen = epoch;
+    const askedAt = now();
     let r = null;
     try { r = await api.get(statePath(itemId)); } catch (e) { /* thử lại sau */ }
-    if (disposed || submitted || submitting || seen !== epoch) return false;
+    if (disposed || submitted || seen !== epoch) return 'stale';
     // Đã nộp hoặc sang lượt khác ở nơi khác: máy chủ cũng từ chối nháp này.
-    if (r && (r.submitted || (Number(r.attempt_no) || 1) !== attemptNo)) return false;
+    if (r && (r.submitted || (Number(r.attempt_no) || 1) !== attemptNo)) {
+      stale = true;
+      armed = false;
+      // Chữ ở máy này mà máy chủ chưa từng nhận: trang phải nói ra, đừng để mất im lặng.
+      const mine = wireDraft(qids(), draft);
+      const unsent = Object.keys(mine).some((qid) => mine[qid] && mine[qid] !== wireText(acked?.[qid]));
+      if (onStale) onStale(r.submitted ? 'submitted' : 'attempt', { unsent });
+      return 'stale';
+    }
     const changed = r && !r.draft_unavailable
       ? absorb((r.draft && r.draft.answers) || {}) : null;
-    if (!changed) { scheduleReread(); return false; }
+    if (!changed) { scheduleReread(); return 'later'; }
+    contactAt = askedAt;
     if (changed.length && onMerge) onMerge(changed);
-    return !conflictQids().length;
+    if (conflictQids().length) return 'clash';
+    return changed.length ? 'merged' : 'same';
   }
 
   /**
@@ -285,9 +315,14 @@ export function createWriting({
       // Một lượt đã xếp hàng có thể chỉ chạy sau khi đổi tài khoản. Keepalive
       // lúc rời trang vẫn bắn ngay, trước dispose, để giữ đoạn vừa gõ.
       if (disposed && !keepalive) return null;
-      if (submitted || submitting || conflictQids().length) return null;
-      // Rời trang thì không kịp đọc rồi ghép: để chữ ở máy này, lần sau hỏi.
-      if (unread && (keepalive || !(await reread()))) return null;
+      if (submitted || submitting || stale || conflictQids().length) return null;
+      if (JSON.stringify(wireDraft(qids(), draft)) === lastPushed && !unread) return null;
+      if (mustReread()) {
+        // Rời trang thì không kịp đọc rồi ghép: để chữ ở máy này, lần mở sau ghép.
+        if (keepalive || !['same', 'merged'].includes(await reread())) return null;
+        // Bấm Nộp trong lúc đang đọc lại: lượt nộp đã mang đủ chữ.
+        if (submitting) return null;
+      }
       // Chụp nội dung Ở THỜI ĐIỂM GỬI: gõ thêm trong lúc xếp hàng thì lượt này
       // phải mang bản mới nhất, không phải bản lúc nó được xếp vào hàng.
       const answers = wireDraft(qids(), draft);
@@ -302,6 +337,7 @@ export function createWriting({
       const certain = !inFlight;
       const seen = epoch;
       const savedAs = key();
+      const sentAt = now();
       inFlight += 1;
       try {
         // `keepalive` THẬT của fetch: rời trang thì request thường bị huỷ giữa
@@ -309,10 +345,12 @@ export function createWriting({
         const result = await ((keepalive && api.postWith)
           ? api.postWith(path, payload, null, { keepalive: true })
           : api.post(path, payload));
-        if (certain && seen === epoch && !submitted) markAcked(answers, savedAs);
+        if (certain && seen === epoch && !submitted) { markAcked(answers, savedAs); contactAt = sentAt; }
         return result;
       } catch (e) {
         lastPushed = '';                                // hỏng thì lần sau gửi lại
+        // Máy chủ từ chối vì đã nộp hoặc đã sang lượt khác: đọc lại để báo.
+        if (e && e.status === 409 && seen === epoch) { contactAt = 0; scheduleReread(); }
         return undefined;
       } finally { inFlight -= 1; }
     };
@@ -635,12 +673,15 @@ export function createWriting({
       bankId = id;
       armed = false;
       revision = {};
+      const askedAt = now();
       const r = await api.get(statePath(assignmentItemId));
       // Lượt cũ còn đang bay không được đánh dấu gì cho lượt vừa nạp.
       epoch += 1;
       acked = null;
       conflicts = {};
       unread = false;
+      stale = false;
+      contactAt = askedAt;
       lastSaved = null;
       if (rereadTimer) { clearTimeout(rereadTimer); rereadTimer = null; }
       itemId = (r && r.item_id) || null;
@@ -745,6 +786,16 @@ export function createWriting({
       if (miss.length) return { missing: miss };
       if (conflictQids().length) return { conflicts: conflictQids() };
       if (!armed) return { needsConfirm: true };
+      // Lượt nộp chỉ có một: đừng tiêu nó cho bản cũ khi máy khác đã viết tiếp.
+      // Không đọc được thì vẫn cho nộp — học viên đang nhìn đúng bài mình nộp.
+      if (mustReread() && !unread) {
+        const found = await reread();
+        if (submitted || found === 'stale') return { stale: true };
+        if (found === 'clash') return { conflicts: conflictQids() };
+        if (submitting) return { already: true };       // bấm hai lần lúc đang đọc lại
+        if (found === 'merged') return { changed: true };
+        if (!armed) return { needsConfirm: true };      // vừa sửa bài, phải xác nhận lại
+      }
       const answers = {};
       questions.forEach((q) => { answers[q.qid] = String(draft[q.qid] || '').trim(); });
       submitting = true;

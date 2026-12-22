@@ -369,6 +369,9 @@ export function CourseBehavior() {
         focusedQid: () => (document.activeElement as HTMLElement | null)
           ?.closest?.<HTMLElement>('.cw-write')?.dataset.qid ?? null,
         onMerge: (changed: string[]) => { if (!disposed) redrawWritingCards(changed); },
+        onStale: (reason: string, { unsent }: { unsent: boolean }) => {
+          if (!disposed) void reloadStaleWriting(reason, unsent);
+        },
       });
       let writingReady = false;
       // Giữ LỜI HỨA, không chỉ một cờ. Màn kết luận có thể vẽ TRƯỚC khi lượt
@@ -1288,6 +1291,33 @@ export function CourseBehavior() {
         syncWritingNote();
       }
 
+      /** Phần tự luận đã nộp, hoặc đã sang lượt khác, ở nơi khác: báo và tải lại phần này. */
+      async function reloadStaleWriting(reason: string, unsent: boolean) {
+        const said = reason === 'submitted'
+          ? 'Phần tự luận này đã được nộp ở nơi khác.'
+          : 'Bài này đã chuyển sang lượt làm mới ở nơi khác.';
+        const onScreen = () => Boolean($('cw-bar'));
+        const tell = (text: string) => {
+          $('cw-stale')?.remove();
+          const box = $('cx-done');
+          if (!box) return;
+          box.insertAdjacentHTML('afterbegin',
+            `<p class="cw-clash" id="cw-stale" role="alert" tabindex="-1">${esc(text)}</p>`);
+          $('cw-stale')?.focus();
+        };
+        try {
+          await writing.load(bankId, sectionAssignmentItem);
+        } catch {
+          if (!disposed && onScreen()) tell(`${said} Hãy tải lại trang để xem.`);
+          return;
+        }
+        if (disposed || !onScreen()) return;
+        renderWriting();
+        tell(reason === 'submitted' ? `${said} Đây là kết quả của lượt nộp đó.${
+          unsent ? ' Chữ viết thêm trên máy này không nằm trong bài đã nộp.' : ''}` : `${said} Đây là lượt hiện tại.${
+          unsent ? ' Chữ vừa viết trên máy này thuộc lượt cũ.' : ''}`);
+      }
+
       /** Giữ một trong hai bản của một câu, rồi đưa con trỏ về ô vừa trở lại. */
       function onWritingChoose(qid: string, side: string) {
         if (!writing.choose(qid, side)) return;
@@ -1320,7 +1350,19 @@ export function CourseBehavior() {
         if (!writing.armed) return onWritingArm();
         if (btn) { btn.disabled = true; btn.textContent = 'Đang chấm…'; }
         try {
-          await writing.submit();
+          const outcome = await writing.submit();
+          if (disposed) return;
+          if (outcome?.stale) return;                 // `onStale` đang báo và tải lại
+          if (outcome?.already && !writing.submitted) return;
+          if (outcome?.changed || outcome?.conflicts || outcome?.needsConfirm) {
+            // Máy khác vừa viết tiếp: thẻ câu đã vẽ lại, trả thanh nộp về bước một.
+            syncWritingNote();
+            if (outcome.changed) {
+              $('cw-note')?.insertAdjacentHTML('afterbegin',
+                '<strong role="alert">Bài vừa được cập nhật từ máy khác. Đọc lại rồi nộp.</strong> ');
+            }
+            return;
+          }
         } catch (err: any) {
           if (disposed) return;
           if (btn) { btn.disabled = false; btn.textContent = 'Nộp luôn'; }

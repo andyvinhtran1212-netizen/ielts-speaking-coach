@@ -10,7 +10,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 
 import { CourseBehavior } from '@/app/(authed)/course/exercises/course-behavior';
 import { CourseShell } from '@/app/(authed)/course/exercises/page-shell';
-import { draftKey, PUSH_DELAY_MS } from '@/public/js/course-writing.js';
+import { draftKey, FRESH_MS, PUSH_DELAY_MS } from '@/public/js/course-writing.js';
 
 const questions = ['E1', 'E2'].map((qid) => ({ qid, type: 'writing', prompt: `Prompt ${qid}`, subtype: 'E1' }));
 const draftPath = '/api/quiz/course/writing/draft';
@@ -86,4 +86,48 @@ it('a server draft that could not be read at first fills only the boxes nobody i
   expect(document.activeElement).toBe(typing);
   expect(typing.value).toBe('typed here');
   expect(drafts().map(([, body]) => body.answers)).toEqual([{ E1: 'from the phone', E2: 'typed here' }]);
+});
+
+/** A tab left open past the freshness limit, then typed in. */
+async function typeInStaleTab(text: string) {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + FRESH_MS + 1000);
+  fireEvent.input(box(1), { target: { value: text } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(PUSH_DELAY_MS); });
+}
+
+it('says the work was submitted elsewhere, shows that result and sends nothing', async () => {
+  await openPage();
+  const items = questions.map((q) => ({ ...q, answer: 'Sent by phone.', corrected: 'Sent by phone.', issues: [] }));
+  Object.assign(writing, { submitted: true, submission: { items, total: 2, clean: 2 } });
+  await typeInStaleTab('typed too late');
+  const notice = screen.getByRole('alert');
+  expect(notice.textContent).toBe('Phần tự luận này đã được nộp ở nơi khác. Đây là kết quả của lượt nộp đó. Chữ viết thêm trên máy này không nằm trong bài đã nộp.');
+  expect(document.activeElement).toBe(notice);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(drafts()).toEqual([]);
+});
+
+it('reloads the section when another attempt has started elsewhere', async () => {
+  await openPage();
+  Object.assign(writing, { attempt_no: 2, item_id: 'item-2', draft: { answers: { E2: 'second attempt' } } });
+  await typeInStaleTab('old attempt');
+  expect(screen.getByRole('alert').textContent).toBe('Bài này đã chuyển sang lượt làm mới ở nơi khác. Đây là lượt hiện tại. Chữ vừa viết trên máy này thuộc lượt cũ.');
+  expect(box(1).value).toBe('');
+  expect(box(2).value).toBe('second attempt');
+  expect(drafts()).toEqual([]);
+});
+
+it('does not submit over newer text from another device; it asks to read it again', async () => {
+  writing.draft = { answers: { E1: 'one', E2: 'two' } };
+  await openPage();
+  fireEvent.click(screen.getByRole('button', { name: 'Nộp phần tự luận' }));
+  writing.draft = { answers: { E1: 'one', E2: 'two, revised' } };
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + FRESH_MS + 1000);
+  await act(async () => { fireEvent.click(document.getElementById('cw-confirm')!); await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByRole('alert').textContent).toBe('Bài vừa được cập nhật từ máy khác. Đọc lại rồi nộp.');
+  expect(box(2).value).toBe('two, revised');
+  expect(screen.getByRole('button', { name: 'Nộp phần tự luận' })).toBeTruthy();
+  expect(api.post.mock.calls.filter(([path]) => path === '/api/quiz/course/writing')).toEqual([]);
 });
