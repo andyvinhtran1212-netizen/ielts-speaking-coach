@@ -128,22 +128,69 @@ describe('Reading standard submit recovers a stored submission (mục 439)', () 
     expect(reviewCalls(getWith)).toHaveLength(0);
   });
 
-  it('(d) 422 past grace + review 409 + attempt in progress with deadline passed keeps the expired message', async () => {
-    let bootCount = 0;
-    const old = makeAttempt({ started_at: new Date(Date.now() - 30 * 60_000).toISOString() });
-    const { getWith } = install({
-      submitError: Object.assign(new Error('HTTP 422'), { status: 422 }),
+  it('(d) manual submit, one POST answered 422 after the grace ended, review 409, deadline passed → expired message', async () => {
+    let deadlinePassed = false;
+    const realNow = Date.now.bind(Date);
+    let shiftMs = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + shiftMs);
+    const { getWith, postWith } = install({
+      submitError: null,
       review: conflict,
-      boot: () => {
-        bootCount += 1;
-        return { test: makeTest(), in_progress: bootCount === 1 ? old : { ...old, submit_deadline_passed: true } };
-      },
+      boot: () => ({ test: makeTest(), in_progress: makeAttempt({ submit_deadline_passed: deadlinePassed }) }),
+    });
+    // The single submit POST is slow: by the time it is answered the 20-minute limit and the 5-minute grace are over.
+    postWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      if (url.endsWith('/submit')) {
+        shiftMs = 30 * 60_000;
+        deadlinePassed = true;
+        throw Object.assign(new Error('HTTP 422'), { status: 422 });
+      }
+      return {};
     });
     render(<ReadingExamSession />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await resumeAndSubmit();
 
     expect(await screen.findByText(EXPIRED)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Làm lượt mới' })).toBeTruthy();
+    expect(submitCalls(postWith)).toHaveLength(1);
+    expect(reviewCalls(getWith)).toHaveLength(1);
+  });
+
+  it('(f) a generic 503 (no re-import code) + review submitted for this attempt shows the stored result', async () => {
+    const { getWith, postWith } = install({
+      submitError: Object.assign(new Error('HTTP 503'), { status: 503 }),
+      review: () => storedReview,
+    });
+    render(<ReadingExamSession />);
+    await resumeAndSubmit();
+
+    expect(await screen.findByText('READING · HOÀN THÀNH')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Nộp lại' })).toBeNull();
+    expect(reviewCalls(getWith)).toHaveLength(1);
+    expect(submitCalls(postWith)).toHaveLength(1);
+  });
+
+  it('(g) a generic 503 + review 409 keeps the existing 503 notice and Nộp lại', async () => {
+    const { getWith } = install({ submitError: Object.assign(new Error('HTTP 503'), { status: 503 }), review: conflict });
+    render(<ReadingExamSession />);
+    await resumeAndSubmit();
+
+    expect(await screen.findByRole('button', { name: 'Nộp lại' })).toBeTruthy();
+    expect(reviewCalls(getWith)).toHaveLength(1);
+    expect(screen.queryByText('READING · HOÀN THÀNH')).toBeNull();
+  });
+
+  it('(h) a submitted review for another attempt is not taken as this result', async () => {
+    const { getWith } = install({
+      submitError: new TypeError('Failed to fetch'),
+      review: () => ({ ...storedReview, attempt_id: 'attempt-other' }),
+    });
+    render(<ReadingExamSession />);
+    await resumeAndSubmit();
+
+    expect(await screen.findByText(FAILED)).toBeTruthy();
+    expect(screen.queryByText('READING · HOÀN THÀNH')).toBeNull();
     expect(reviewCalls(getWith)).toHaveLength(1);
   });
 
