@@ -27,7 +27,7 @@ function write(key: string, value: Unsent) {
   } catch { /* Storage blocked or full: the page still works, a reload loses the draft. */ }
 }
 
-export function useUnsentAnswers({ authStatus, userId, itemId, lesson, drafts, choices, setDrafts, setChoices }: Work) {
+export function useUnsentAnswers({ authStatus, userId, itemId, lesson, loadedFor, drafts, choices, setDrafts, setChoices }: Work) {
   const key = userId && itemId ? `${PREFIX}${userId}:${itemId}` : '';
   const restored = useRef('');
   const lastKey = useRef('');
@@ -41,7 +41,8 @@ export function useUnsentAnswers({ authStatus, userId, itemId, lesson, drafts, c
   }, [authStatus, key]);
 
   useEffect(() => {
-    if (!key || !lesson) return;
+    // Right after an account change `lesson` and `drafts` are still the previous learner's.
+    if (!key || !lesson || loadedFor !== `${userId}:${itemId}`) return;
     const open = new Map(lesson.questions
       .filter((question) => question.answer_text == null && question.selected_index == null)
       .map((question) => [question.id, question]));
@@ -61,5 +62,5 @@ export function useUnsentAnswers({ authStatus, userId, itemId, lesson, drafts, c
       drafts: Object.fromEntries(Object.entries(drafts).filter(([id, text]) => open.has(id) && text)),
       choices: Object.fromEntries(Object.entries(choices).filter(([id]) => open.has(id))),
     });
-  }, [key, lesson, drafts, choices, setDrafts, setChoices]);
+  }, [key, userId, itemId, lesson, loadedFor, drafts, choices, setDrafts, setChoices]);
 }
