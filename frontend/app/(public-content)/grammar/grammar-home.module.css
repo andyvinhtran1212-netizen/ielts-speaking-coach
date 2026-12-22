@@ -184,7 +184,8 @@
   .views a { min-height: var(--av2-control-md); }
   .letters a,
   .letterOff { min-width: var(--av2-control-md); min-height: var(--av2-control-md); }
-  .errorList a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
+  .errorList a,
+  .fullResults a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
   .featuredList a,
   .rows .articleEn { display: block; min-height: var(--av2-control-md); align-content: center; }
 }
