@@ -721,7 +721,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
             </button>
           </p>
           {!members.length ? <EmptyState title="Lớp chưa có học viên" text="Thêm hồ sơ học viên đã có để bắt đầu vận hành lớp." /> : !visibleMembers.length ? <EmptyState title="Không có học viên khớp bộ lọc" text="Thử đổi từ khoá hoặc trạng thái tài khoản." /> : (
-            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói (xong / mở)</th><th>Hoạt động gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
+            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói (xong / mở)</th><th title="Tính lúc bắt đầu phiên, kể cả phiên chưa xong">Phiên nói gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
               {visibleMembers.map((member) => <tr key={member.student_id}>
                 <td><div className="acx-person"><strong>{member.name}</strong><span className={member.user_id ? 'is-active' : 'is-warning'}>{member.user_id ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</span></div></td>
                 <td><code>{member.student_code || '—'}</code></td>
