@@ -13,7 +13,7 @@ import type {
   ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome,
 } from '@/components/exam-room/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import type { AudioPlayerState } from '@/components/ui/audio-player';
+import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 
 type SaveState = 'pending' | 'retrying' | 'failed';
@@ -39,6 +39,13 @@ export type ListeningRoomAudio = {
   /** FR-007: the learner's own volume, 0..1; never touches the recording or its position. */
   volume: number;
   onVolume(volume: number): void;
+  /** Practice policy only: speed and A–B loop. A test recording never gets them. */
+  speed?: number;
+  loop?: AudioPlayerProps['loop'];
+  onSpeed?(speed: number): void;
+  onSetA?(): void;
+  onSetB?(): void;
+  onClearLoop?(): void;
 };
 
 /** LISTENLEASE-0105 FR-004/FR-005: the guarded save's read-only notice and the chooser. */
@@ -244,6 +251,13 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         onPause={audio.onPause}
         onSeek={audio.onSeek}
         onRetry={audio.onRetry}
+        lang="en"
+        speed={audio.speed}
+        loop={audio.loop}
+        onSpeed={audio.onSpeed}
+        onSetA={audio.onSetA}
+        onSetB={audio.onSetB}
+        onClearLoop={audio.onClearLoop}
       />
       {audio.needsGesture ? <p className="listening-next-audio-hint">When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
       {audio.error ? <div className="ft-audio-error" role="alert"><span>{audio.error}</span><button className="ft-control-btn ghost" type="button" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}

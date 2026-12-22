@@ -212,6 +212,23 @@ describe('ListeningTestRoom', () => {
     expect(screen.getAllByText(/Practice audio ready/).length).toBeGreaterThan(0);
   });
 
+  it('practice audio: speed and A–B buttons work and are in English; a test recording has none', () => {
+    const audio = { ...props().audio, policy: 'practice' as const, speed: 1, loop: {}, onSpeed: vi.fn(), onSetA: vi.fn(), onSetB: vi.fn(), onClearLoop: vi.fn() };
+    const { rerender } = render(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio })} />);
+    fireEvent.click(screen.getByRole('button', { name: /1[.,]25/ }));
+    expect(audio.onSpeed).toHaveBeenCalledWith(1.25);
+    fireEvent.click(screen.getByRole('button', { name: 'Set A' }));
+    expect(audio.onSetA).toHaveBeenCalledTimes(1);
+    rerender(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio: { ...audio, loop: { a: 10 } } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Set B' }));
+    expect(audio.onSetB).toHaveBeenCalledTimes(1);
+    rerender(<ListeningTestRoom {...props({ practice: true, isFullTest: false, audio: { ...audio, loop: { a: 10, b: 20 } } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear loop' }));
+    expect(audio.onClearLoop).toHaveBeenCalledTimes(1);
+    rerender(<ListeningTestRoom {...props()} />);
+    expect(screen.queryByRole('button', { name: /1[.,]25|Set A|Set B/ })).toBeNull();
+  });
+
   it('shows the load error with Retry', () => {
     const onReload = vi.fn();
     render(<ListeningTestRoom {...props({ phase: 'error', error: 'Không tải được bài Listening.', onReload })} />);

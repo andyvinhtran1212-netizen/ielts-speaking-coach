@@ -196,4 +196,15 @@ describe('LISTENING-UNSAVED-LEAVE-GUARD-1 exam room', () => {
     expect(guardRequests.length).toBeGreaterThan(0);
     expect(guardRequests.every((active) => active === false)).toBe(true);
   });
+
+  it('the browser asks before leaving only while an answer is unsaved', async () => {
+    const { input } = await openAndResume(true);
+    expect(beforeUnloadBlocked()).toBe(false);
+    await typeAndSave(input, 'library');
+    expect(saves).toHaveLength(1);
+    expect(beforeUnloadBlocked()).toBe(true);
+    await act(async () => { saves[0].resolve({ ok: true }); });
+    await flush();
+    expect(beforeUnloadBlocked()).toBe(false);
+  });
 });

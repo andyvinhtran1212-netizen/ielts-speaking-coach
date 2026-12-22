@@ -92,6 +92,8 @@ function partAtTime(cuePoints: any[] | undefined, seconds: number) {
 }
 
 type AnswerMap = Map<number, string>;
+/** The A–B points of the practice player, in seconds. */
+type PracticeLoop = { a?: number; b?: number };
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
 type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
 type Divergence = { q: number; stored: string | null; pending: string };
@@ -763,6 +765,12 @@ export function ListeningTestSession() {
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const [textSize, setTextSize] = useState<ListeningTextSize>('medium');
+  // Exam room, practice audio only: the speed and A–B loop buttons of the shared player.
+  const [practiceSpeed, setPracticeSpeed] = useState(1);
+  const practiceSpeedRef = useRef(1);
+  const [practiceLoop, setPracticeLoop] = useState<PracticeLoop>({});
+  const practiceLoopRef = useRef<PracticeLoop>({});
+  const changePracticeLoop = useCallback((next: PracticeLoop) => { practiceLoopRef.current = next; setPracticeLoop(next); }, []);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
     testData?.skill_drill_homework ? attempt?.attempt_id : undefined,
@@ -883,6 +891,7 @@ export function ListeningTestSession() {
     const firstQuestion = Number(listeningQuestions(normalizedTest)[0]?.question?.q_num || 0);
     setTestData(normalizedTest);
     reachedPartRef.current = 0;
+    changePracticeLoop({});
     setActiveSection(firstSection);
     setCurrentQuestion(firstQuestion || null);
     if (params.adminPreview) {
@@ -1427,6 +1436,7 @@ export function ListeningTestSession() {
     const firstQuestion = Number(listeningQuestions(nextTest)[0]?.question?.q_num || 0);
     setCurrentQuestion(firstQuestion || null);
     reachedPartRef.current = 0;
+    changePracticeLoop({});
     setActiveSection(Number((nextTest?.sections || [])[0]?.section_num || 1));
     // Embedded mock sections still need an explicit user gesture before a
     // browser may start media. Suppressing this prompt leaves full-test audio
@@ -2323,6 +2333,7 @@ export function ListeningTestSession() {
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
         audio.volume = Math.min(1, Math.max(0, volume));
+        audio.playbackRate = practiceSpeedRef.current;
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
         // Practice audio loads again from its start.
@@ -2339,6 +2350,8 @@ export function ListeningTestSession() {
             ? audio.currentTime
             : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
         }
+        const { a, b } = practiceLoopRef.current;
+        if (a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
         setCurrentTime(audio.currentTime);
       }}
       onWaiting={(event) => {
@@ -2458,6 +2471,22 @@ export function ListeningTestSession() {
         onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current) void startAudio(); },
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
         onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) seekPracticeAudio(seconds); },
+        ...(policy === 'practice' ? {
+          speed: practiceSpeed,
+          loop: practiceLoop,
+          onSpeed: (speed: number) => {
+            practiceSpeedRef.current = speed; setPracticeSpeed(speed);
+            if (audioRef.current) audioRef.current.playbackRate = speed;
+          },
+          onSetA: () => changePracticeLoop({ a: audioRef.current?.currentTime ?? 0 }),
+          onSetB: () => {
+            const now = audioRef.current?.currentTime ?? 0;
+            const start = practiceLoopRef.current.a;
+            // A point at or before A gives no stretch to repeat.
+            if (start != null && now > start) changePracticeLoop({ a: start, b: now });
+          },
+          onClearLoop: () => changePracticeLoop({}),
+        } : {}),
         onRetry: () => { void retryAudio(); },
         volume,
         onVolume: setVolume,
