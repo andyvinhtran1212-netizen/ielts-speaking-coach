@@ -24,7 +24,7 @@ aver-admin-chrome[data-collapsed="1"] > .el-shell {
 .el-header .subtitle { margin: var(--av-space-1) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
 .el-header__actions { display: flex; gap: var(--av-space-2); flex-wrap: wrap; }
 .el-header__actions button:disabled, .el-measure:disabled, .el-detail button:disabled { opacity: .58; cursor: progress; }
-.el-eyebrow { margin: 0 0 var(--av-space-1); color: var(--av-brand-teal-700); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-widest); text-transform: uppercase; }
+.el-eyebrow { margin: 0 0 var(--av-space-1); color: var(--av-primary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-widest); text-transform: uppercase; }
 
 .el-banner, .el-inline-error {
   padding: var(--av-space-3) var(--av-space-4);
