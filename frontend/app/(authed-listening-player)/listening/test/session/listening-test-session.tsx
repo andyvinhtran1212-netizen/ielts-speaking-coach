@@ -1,7 +1,7 @@
 'use client';
 
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
@@ -62,7 +62,8 @@ import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted,
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
-import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-room';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import type { ListeningRoomSubmit, ListeningTestRoomProps } from './listening-test-room';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import {
   ListeningTabNotice,
@@ -70,6 +71,15 @@ import {
   hasListeningTabNotice,
   useListeningTabGuard,
 } from './listening-tab-guard';
+
+// EXAMROOM-0070: loaded on first use, like the Reading room, so the page with the flag off never
+// downloads the frame or the fonts. LegacyRoomRoot brings av2-root, the font classes and base.css.
+// The room already draws the loading phase, so its code arrives before an attempt can start.
+const LazyListeningTestRoom = lazyLegacyRoom<ListeningTestRoomProps>(
+  () => import('./listening-test-room').then((m) => m.ListeningTestRoom));
+function ListeningTestRoom(props: ListeningTestRoomProps) {
+  return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningTestRoom {...props} /></Suspense>;
+}
 
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
 type AnswerMap = Map<number, string>;
@@ -2122,6 +2132,15 @@ export function ListeningTestSession() {
   useEffect(() => {
     if (divergences.length || leaseLost) saveRoomLocalCopy();
   }, [divergences, leaseLost, saveRoomLocalCopy]);
+
+  // FR-014: leaving the page (reload, closed tab) while an answer is not on the
+  // server yet, e.g. offline, keeps it on this device; "Resume test" sends it again.
+  useEffect(() => {
+    if (!examRoom || phase !== 'inprogress') return undefined;
+    const keepCopy = () => { saveRoomLocalCopy(); };
+    window.addEventListener('pagehide', keepCopy);
+    return () => window.removeEventListener('pagehide', keepCopy);
+  }, [examRoom, phase, saveRoomLocalCopy]);
   const onRoomWriteRight = useCallback((canWrite: boolean) => {
     if (closedElsewhereRef.current) return;
     canWriteRef.current = canWrite;

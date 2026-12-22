@@ -8,6 +8,7 @@ import { navigationGuardBlocks } from '@/lib/navigation-guard';
 // surface asks before leaving while answers are unsaved, and never once the
 // attempt is submitting or finished.
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner1@aver.test' } }),
 }));
