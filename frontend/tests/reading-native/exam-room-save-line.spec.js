@@ -58,8 +58,9 @@ for (const [width, height, theme] of [[320, 640, 'light'], [390, 844, 'dark'], [
     const retry = line.locator('xpath=..').getByRole('button', { name: 'Retry' });
     await expect(retry).toBeInViewport({ ratio: 1 });
     await expect(line).toBeInViewport({ ratio: 1 });
-    expect(await contrast(line)).toBeGreaterThanOrEqual(4.5);
-    expect(await contrast(retry)).toBeGreaterThanOrEqual(4.5);
+    // 7, not 4.5: on a phone the quiet "Saving…" is a readable grey, and this line must stand out from it.
+    expect(await contrast(line)).toBeGreaterThanOrEqual(7);
+    expect(await contrast(retry)).toBeGreaterThanOrEqual(7);
     // The whole 44px target takes the tap: its corners are its own.
     const target = await retry.evaluate((node) => {
       const box = node.getBoundingClientRect();

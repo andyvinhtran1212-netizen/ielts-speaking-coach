@@ -134,8 +134,12 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 /* ---- top bar bits (FR-013, FR-018) -------------------------------- */
 .barRight { display: inline-flex; align-items: center; gap: var(--av2-space-6); }
 .saveStatus { display: inline-flex; align-items: center; gap: var(--av2-space-3); }
-/* The bar is ink and the phone's line is paper: the warning takes the colour of where it stands. */
+/* The warning takes the bar's colour. On a phone it stands on the muted line under the bar and must not look like
+   the quiet "Saving…" there, so it takes the page's own ink. */
 .saveStatus[data-tone='warning'] > span { color: inherit; font-weight: var(--av2-fw-strong); }
+@media (max-width: 767px) {
+  .saveStatus[data-tone='warning'] { color: var(--av2-ink); }
+}
 .saveIcon { flex-shrink: 0; }
 /* A 44px target that takes less room than its height, so the line around it stays low. */
 .textButton {
