@@ -616,9 +616,15 @@ while (pausedRetry.state.writingFinals.length < 1 && Date.now() < pausedRetryDea
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 await pausedRetry.page.evaluate(() => window.dispatchEvent(new Event('online')));
-await pausedRetry.page.getByText(/Section submitted/).waitFor();
+// The collection itself sends the retry, so the closed test shows without waiting
+// for the backoff; running past the backoff proves it is not sent a second time.
+const pausedCollected = pausedRetry.page.getByRole('heading', { name: 'Test collected' });
+for (let step = 0; step < 100 && !await pausedCollected.isVisible(); step += 1) {
+  await pausedRetry.page.clock.runFor(100);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+await pausedCollected.waitFor();
 await pausedRetry.page.clock.runFor(2_001);
-await pausedRetry.page.getByRole('heading', { name: 'Test collected' }).waitFor();
 check('Writing retry retains the immutable final payload after collect closes the workspace',
   pausedRetry.state.writingFinals.length === 2
     && JSON.stringify(pausedRetry.state.writingFinals[0]) === JSON.stringify(pausedRetry.state.writingFinals[1])

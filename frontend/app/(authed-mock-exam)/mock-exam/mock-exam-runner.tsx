@@ -1233,9 +1233,10 @@ export function MockExamRunner() {
           await flushEmbed(pendingCollectionSection);
         }
         await acknowledgeCollectionFlush(pendingCollectionSection);
-        if (disposed) return;
-        setFlushedCollectionKey(collectionKey);
+        // Read the state first: the next screen then comes from the server's word,
+        // with no passing "section submitted" before it.
         if (pendingCollectionSection === 'writing') await loadState().catch(() => {});
+        if (!disposed) setFlushedCollectionKey(collectionKey);
       } catch {
         if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, 1_000);
       }
