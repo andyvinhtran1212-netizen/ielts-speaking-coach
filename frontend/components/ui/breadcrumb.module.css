@@ -1,7 +1,10 @@
 /* UIBASE-0056 Breadcrumb + BackLink (ThanhPhan §6, KhungTrang §5). Only var(--av2-*). */
 .trail { font-size: var(--av2-fs-14); color: var(--av2-muted); }
-.list { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; list-style: none; }
-.item { display: inline-flex; align-items: center; }
+/* 44 px to press; the margin takes the extra height back, so the trail keeps its place on the page.
+   `relative` puts the link above the heading or sticky list under it, or those would take the last few pixels. */
+.list { display: flex; flex-wrap: wrap; align-items: center; margin: calc((1lh - var(--av2-control-md)) / 2) 0; padding: 0; list-style: none; }
+.item { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
+.item > a { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
 .sep { padding: 0 var(--av2-space-3); }
 
 .back {
