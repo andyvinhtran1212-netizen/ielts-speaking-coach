@@ -189,7 +189,11 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
 
   const retryExtra = retryHref && (showEmpty || creditLine?.kind === 'count') ? (
     <>
-      <RetryCreditLine units={RETRY_CREDIT_UNITS.writing} balance={credits!.total} />
+      <RetryCreditLine
+        units={RETRY_CREDIT_UNITS.writing}
+        balance={creditLine?.total}
+        skillLabel={Number.isInteger(credits?.skillTotal) ? 'Writing' : null}
+      />
       {showEmpty ? (
         <CreditsEmptyNotice
           source={source}

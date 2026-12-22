@@ -13,6 +13,8 @@ import { notFound } from 'next/navigation';
 
 import { getCourse, getPreviewLesson } from '@/lib/commerce-api';
 import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
+import { getSiteInfo } from '@/lib/site-info';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 import { PreviewPage } from './preview-page';
 
@@ -38,9 +40,18 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 export default async function PreviewLessonPage({ params }: Params) {
   const { slug } = await params;
-  const [{ lessonCode, lesson }, course] = await Promise.all([
+  const [{ lessonCode, lesson }, course, site] = await Promise.all([
     lessonOr404(params),
     publicCommerceEnabled() ? getCourse(slug).catch(() => null) : Promise.resolve(null),
+    getSiteInfo().catch(() => emptySiteInfo()),
   ]);
-  return <PreviewPage slug={slug} lessonCode={lessonCode} lesson={lesson} course={course} />;
+  return (
+    <PreviewPage
+      slug={slug}
+      lessonCode={lessonCode}
+      lesson={lesson}
+      course={course}
+      ordersOpen={(site ?? emptySiteInfo()).orders_open}
+    />
+  );
 }
