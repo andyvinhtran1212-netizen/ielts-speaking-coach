@@ -196,6 +196,8 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.reading_deadline import drop_expired_reading
+
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
         q = (
@@ -207,11 +209,16 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        # Fetch extra Reading candidates before dropping past-deadline attempts so
+        # newer expired rows do not crowd out an older still-open attempt (#433).
+        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
-            .limit(RESUME_LIMIT)
+            .limit(fetch_limit)
             .execute()
         ).data or []
+        if kind == "reading":
+            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
