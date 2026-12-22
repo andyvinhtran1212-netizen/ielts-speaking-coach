@@ -124,10 +124,13 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     submitting: false,
   }),
   completion: Object.freeze({
+    eyebrowVisible: true,
     title: 'Bạn đã hoàn thành Full Test!',
     description: 'Bài thi đang được phân tích chuyên sâu để tổng hợp band score và nhận xét chi tiết.',
     statusTone: 'pending',
     statusText: 'Đang kiểm tra và gửi nốt các câu trả lời…',
+    rejectedItems: Object.freeze([]),
+    reRecordVisible: false,
     retryVisible: false,
     retryDisabled: false,
     retryLabel: 'Gửi lại và chốt bài',

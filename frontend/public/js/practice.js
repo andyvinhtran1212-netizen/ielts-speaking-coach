@@ -104,6 +104,10 @@
   var _ftP2Topic        = null;   // stored Part 2 topic for Full Test chaining
   var _ftCurrentPart    = null;   // current part being tested in Full Test (1 | 2 | 3)
   var _ftAllSessionIds  = [];     // all session IDs created during a Full Test (completed at the end)
+  var _ftPartCache      = {};     // sessionId -> { sessionData, questions } for in-place re-recording (D-514)
+  var _ftReRecordActive = false;
+  var _ftReRecordQueue  = [];
+  var _ftReRecordReturn = null;
   var _sittingId        = null;   // set when this full-test is part of a 4-skill mock sitting
   // B1 (audit 2026-07-03): track eager-upload / session-complete failures during
   // a Full Test so a swallowed error (previously console.warn only) surfaces to
@@ -4466,6 +4470,27 @@
   }
 
   function _advanceTestMode() {
+    if (_ftReRecordActive) {
+      if (_ftReRecordQueue.length > 0) {
+        _openNextReRecordTarget();
+        return;
+      }
+      var back = _ftReRecordReturn;
+      _ftReRecordActive = false;
+      _ftReRecordReturn = null;
+      _ftReRecordQueue = [];
+      if (back) {
+        _sessionId = back.sessionId;
+        _sessionData = back.sessionData;
+        _questions = back.questions;
+        _currentIdx = back.currentIdx;
+        _currentQ = back.currentQ;
+        _ftCurrentPart = back.ftCurrentPart;
+      }
+      _fireAndForgetFullTestGrading();
+      return;
+    }
+
     var isLastQ = (_currentIdx >= _questions.length - 1);
 
     if (!isLastQ) {
@@ -4520,6 +4545,264 @@
     if (window.SpeakingDebt) window.SpeakingDebt.retryAll();
   }
 
+  var FT_ACCEPTED_STATUSES = { submitted: true, completed: true, analysis_failed: true };
+  var FT_DEFINITIVE_RETRY_CODES = {
+    credits_exhausted: true,
+    access_denied: true,
+    cohort_archived: true,
+    session_expired: true,
+    rate_limited: true,
+    auth_required: true,
+    forbidden: true,
+  };
+  var FT_COMPLETENESS_DELAYS_MS = [5000, 10000, 15000, 15000, 15000];
+
+  function _cacheFtPart(sessionId, sessionData, questions) {
+    if (!sessionId || !sessionData || !Array.isArray(questions)) return;
+    var saved = Object.assign({}, sessionData);
+    if (!saved.mode) saved.mode = 'test_full';
+    _ftPartCache[sessionId] = { sessionData: saved, questions: questions.slice() };
+  }
+
+  function _questionIdOf(q) {
+    return q ? String(q.id || q.question_id || '').trim() : '';
+  }
+
+  function _confirmedIdsFromSession(sessionData) {
+    var ids = {};
+    var rows = ((sessionData && sessionData.responses) || []).concat(
+      (sessionData && sessionData.response_receipts) || []
+    );
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (r && r.id && r.question_id) ids[String(r.question_id).trim()] = true;
+    }
+    return ids;
+  }
+
+  function _rejectedReasonText(code) {
+    if (code === 'no_answer') return 'không nghe được tiếng nói';
+    if (code === 'audio_too_short') return 'bản ghi quá ngắn';
+    if (code === 'missing_response') return 'chưa có bản ghi';
+    return 'cần ghi lại';
+  }
+
+  function _formatRejectedItem(item) {
+    var cached = _ftPartCache[item.sessionId];
+    var part = item.part != null ? item.part : (cached && cached.sessionData ? cached.sessionData.part : null);
+    var qNum = null;
+    if (cached && Array.isArray(cached.questions)) {
+      for (var i = 0; i < cached.questions.length; i++) {
+        if (_questionIdOf(cached.questions[i]) === String(item.questionId || '').trim()) {
+          qNum = i + 1;
+          break;
+        }
+      }
+    }
+    var prefix = part != null
+      ? (qNum != null ? 'Part ' + part + ', câu ' + qNum : 'Part ' + part)
+      : (qNum != null ? 'Câu ' + qNum : 'Câu trả lời');
+    return prefix + ': ' + _rejectedReasonText(item.code);
+  }
+
+  function _waitMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function _completenessDelays() {
+    var override = (typeof window !== 'undefined' && window.__FT_COMPLETENESS_DELAYS_MS);
+    return Array.isArray(override) ? override : FT_COMPLETENESS_DELAYS_MS;
+  }
+
+  function _reportMockReRecordBeacon(sessionId, questionId, part) {
+    if (!_sittingId) return;
+    try {
+      var aver = window.aver;
+      if (!aver || typeof aver.reportError !== 'function') return;
+      aver.reportError('speaking_fulltest_rerecord', {
+        type: 'speaking_fulltest_rerecord',
+        part: part != null ? part : null,
+        sitting: true,
+      }, {
+        dedupeKey: 'speaking_fulltest_rerecord:' + String(sessionId) + ':' + String(questionId),
+      });
+    } catch (e) { /* telemetry must never break re-recording */ }
+  }
+
+  async function _drainControllerPending(nativeFullTest) {
+    while (nativeFullTest && nativeFullTest.pending && nativeFullTest.pending.size) {
+      var inflight = [];
+      nativeFullTest.pending.forEach(function (entry) { inflight.push(entry.promise); });
+      await Promise.allSettled(inflight);
+    }
+  }
+
+  function _trackedKeysFromController(nativeFullTest) {
+    var map = {};
+    var snap = nativeFullTest.getSnapshot();
+    (snap.failures || []).forEach(function (f) { map[f.sessionId + '\u0000' + f.questionId] = 'retryable'; });
+    (snap.rejected || []).forEach(function (r) { map[r.sessionId + '\u0000' + r.questionId] = 'rejected'; });
+    if (nativeFullTest.pending && typeof nativeFullTest.pending.forEach === 'function') {
+      nativeFullTest.pending.forEach(function (_v, k) { map[k] = 'pending'; });
+    }
+    return map;
+  }
+
+  async function _checkFullTestCompleteness(sessionIds, nativeFullTest, generation) {
+    var ids = (sessionIds || []).filter(Boolean);
+    if (!ids.length) return;
+    var delays = _completenessDelays();
+    var sessionsToCheck = ids.slice();
+
+    for (var attempt = 0; attempt <= delays.length; attempt++) {
+      if (!_playerActive || generation !== _playerGeneration) return;
+      var missing = [];
+      var nextToCheck = [];
+
+      for (var i = 0; i < sessionsToCheck.length; i++) {
+        var sid = sessionsToCheck[i];
+        var sess = await window.api.get('/sessions/' + encodeURIComponent(sid));
+        if (!_playerActive || generation !== _playerGeneration) return;
+        // C4: skip sessions that already left in_progress (submitted/completed/analysis_failed).
+        var status = sess && sess.status ? String(sess.status).trim() : '';
+        if (FT_ACCEPTED_STATUSES[status]) continue;
+        if (sess && sess.response_lookup_failed === true) {
+          var lookupErr = new Error('Không thể đọc tiến độ bài thi. Hãy thử chốt bài lại.');
+          lookupErr.code = 'response_lookup_failed';
+          throw lookupErr;
+        }
+        var cached = _ftPartCache[sid];
+        var qs = cached && Array.isArray(cached.questions) && cached.questions.length ? cached.questions : null;
+        if (!qs) {
+          qs = await window.api.get('/sessions/' + encodeURIComponent(sid) + '/questions');
+          if (!_playerActive || generation !== _playerGeneration) return;
+          if (!Array.isArray(qs) || !qs.length) {
+            var qErr = new Error('Không thể đọc danh sách câu hỏi. Hãy thử chốt bài lại.');
+            qErr.code = 'question_lookup_failed';
+            throw qErr;
+          }
+          var partMax = FULL_TEST_Q_COUNT[sess && sess.part] || qs.length;
+          qs = qs.slice(0, partMax);
+        }
+        _cacheFtPart(sid, sess || (cached && cached.sessionData) || {}, qs);
+
+        var confirmed = _confirmedIdsFromSession(sess);
+        var localConfirmed = nativeFullTest.confirmedQuestionIds(sid);
+        for (var c = 0; c < localConfirmed.length; c++) confirmed[localConfirmed[c]] = true;
+        var tracked = _trackedKeysFromController(nativeFullTest);
+
+        var sessMissing = false;
+        for (var q = 0; q < qs.length; q++) {
+          var qid = _questionIdOf(qs[q]);
+          if (!qid || confirmed[qid]) continue;
+          if (tracked[sid + '\u0000' + qid]) continue;
+          sessMissing = true;
+          missing.push({
+            sessionId: sid,
+            questionId: qid,
+            part: (sess && sess.part != null) ? sess.part : (cached && cached.sessionData ? cached.sessionData.part : null),
+            code: 'missing_response',
+          });
+        }
+        if (sessMissing) nextToCheck.push(sid);
+      }
+
+      if (!missing.length) return;
+      if (attempt >= delays.length) {
+        if (typeof nativeFullTest.replaceRejected === 'function') {
+          nativeFullTest.replaceRejected(missing);
+        }
+        var snapAfter = nativeFullTest.getSnapshot();
+        var rejErr = new Error('Còn câu cần ghi lại trước khi chốt bài.');
+        rejErr.code = 'answers_rejected';
+        rejErr.rejected = snapAfter.rejected || missing;
+        throw rejErr;
+      }
+      sessionsToCheck = nextToCheck;
+      _setFullTestCompletionPhase('sending');
+      await _waitMs(delays[attempt]);
+    }
+  }
+
+  async function _openNextReRecordTarget() {
+    var generation = _playerGeneration;
+    var target = _ftReRecordQueue.shift();
+    if (!target) {
+      var back = _ftReRecordReturn;
+      _ftReRecordActive = false;
+      _ftReRecordReturn = null;
+      if (back) {
+        _sessionId = back.sessionId;
+        _sessionData = back.sessionData;
+        _questions = back.questions;
+        _currentIdx = back.currentIdx;
+        _currentQ = back.currentQ;
+        _ftCurrentPart = back.ftCurrentPart;
+      }
+      _fireAndForgetFullTestGrading();
+      return;
+    }
+    try {
+      var cached = _ftPartCache[target.sessionId];
+      if (!cached || !Array.isArray(cached.questions) || !cached.questions.length) {
+        showState('loading');
+        var sess = await window.api.get('/sessions/' + encodeURIComponent(target.sessionId));
+        if (!_playerActive || generation !== _playerGeneration) return;
+        var qs = await window.api.get('/sessions/' + encodeURIComponent(target.sessionId) + '/questions');
+        if (!_playerActive || generation !== _playerGeneration) return;
+        var partMax = FULL_TEST_Q_COUNT[sess && sess.part] || (qs ? qs.length : 0);
+        _cacheFtPart(target.sessionId, sess, (qs || []).slice(0, partMax));
+        cached = _ftPartCache[target.sessionId];
+      }
+      var idx = -1;
+      for (var i = 0; i < cached.questions.length; i++) {
+        if (_questionIdOf(cached.questions[i]) === String(target.questionId || '').trim()) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx === -1) idx = 0;
+      // C5: swap all 6 fields together without cutting _ftAllSessionIds or changing the URL.
+      _sessionId = target.sessionId;
+      _sessionData = cached.sessionData;
+      _questions = cached.questions;
+      _currentIdx = idx;
+      _currentQ = cached.questions[idx];
+      _ftCurrentPart = target.part != null ? target.part : cached.sessionData.part;
+      _reportMockReRecordBeacon(_sessionId, _questionIdOf(_currentQ), _ftCurrentPart);
+      _showPrep();
+    } catch (err) {
+      if (!_playerActive || generation !== _playerGeneration) return;
+      _ftReRecordActive = false;
+      _ftReRecordQueue = [];
+      _ftReRecordReturn = null;
+      showState('completion');
+      _setFullTestCompletionPhase('error', err);
+    }
+  }
+
+  function reRecordRejectedAnswer() {
+    if (_roomReadOnly()) return;
+    var nativeFullTest = _getNativeFullTest();
+    if (!nativeFullTest) return;
+    var snap = nativeFullTest.getSnapshot();
+    var rejected = Array.isArray(snap.rejected) ? snap.rejected : [];
+    if (!rejected.length) return;
+    if (!_ftReRecordActive) {
+      _ftReRecordReturn = {
+        sessionId: _sessionId,
+        sessionData: _sessionData,
+        questions: _questions,
+        currentIdx: _currentIdx,
+        currentQ: _currentQ,
+        ftCurrentPart: _ftCurrentPart,
+      };
+    }
+    _ftReRecordActive = true;
+    _ftReRecordQueue = rejected.slice();
+    return _openNextReRecordTarget();
+  }
+
   // Called when the last Part 3 question is submitted in test_full mode.
   // Calls the backend finalize endpoint — server handles all aggregation.
   // Browser is free to close immediately after this returns.
@@ -4543,9 +4826,16 @@
 
     var nativeFullTest = _getNativeFullTest();
     if (nativeFullTest) {
-      nativeFullTest.replaceChain([p1, p2, p3].filter(Boolean));
+      var chainIds = [p1, p2, p3].filter(Boolean);
+      nativeFullTest.replaceChain(chainIds);
       _setFullTestCompletionPhase('sending');
-      return nativeFullTest.finalizeFullTest()
+      return _drainControllerPending(nativeFullTest)
+        .then(function () {
+          return _checkFullTestCompleteness(chainIds, nativeFullTest, generation);
+        })
+        .then(function () {
+          return nativeFullTest.finalizeFullTest();
+        })
         .then(function () {
           return _onFullTestFinalizeAccepted(
             p1, p2, p3, sittingId,
@@ -4626,10 +4916,13 @@
     if (phase === 'accepted') {
       var acceptedResultUrl = resultUrl || '';
       if (_updateNativeView('completion', {
+        eyebrowVisible: true,
         title: 'Bạn đã nộp bài nói!',
         description: 'Hệ thống đã nhận đủ bản ghi và đang tổng hợp band score cùng nhận xét chi tiết.',
         statusTone: 'success',
         statusText: 'Đã xác nhận toàn bộ bản ghi trên máy chủ.',
+        rejectedItems: [],
+        reRecordVisible: false,
         retryVisible: false,
         retryDisabled: false,
         retryLabel: 'Gửi lại và chốt bài',
@@ -4693,20 +4986,78 @@
     }
 
     if (phase === 'error') {
+      var rejected = (snapshot && Array.isArray(snapshot.rejected) && snapshot.rejected.length)
+        ? snapshot.rejected
+        : ((error && Array.isArray(error.rejected)) ? error.rejected : []);
+      if (rejected.length > 0) {
+        var rejectedItems = rejected.map(function (item) {
+          return {
+            sessionId: item.sessionId,
+            questionId: item.questionId,
+            label: _formatRejectedItem(item),
+          };
+        });
+        var rejTitle = 'Còn ' + rejectedItems.length + ' câu cần ghi lại';
+        var rejDesc = 'Bài chưa được chốt. Hãy kiểm tra micro rồi ghi lại các câu dưới đây.';
+        if (_updateNativeView('completion', {
+          eyebrowVisible: false,
+          title: rejTitle,
+          description: rejDesc,
+          statusTone: 'error',
+          statusText: '',
+          rejectedItems: rejectedItems,
+          reRecordVisible: true,
+          retryVisible: false,
+          retryDisabled: false,
+          retryLabel: 'Gửi lại và chốt bài',
+          infoVisible: false,
+          ctasVisible: false,
+        })) return;
+        var title = $('completion-title');
+        var desc = $('completion-desc');
+        var status = $('completion-submit-status');
+        var retry = $('completion-retry-btn');
+        var ctas = $('completion-ctas');
+        var info = $('completion-info');
+        if (title) title.textContent = rejTitle;
+        if (desc) desc.textContent = rejDesc;
+        if (status) {
+          status.className = 'practice-completion-submit-status is-error';
+          status.textContent = rejectedItems.map(function (x) { return x.label; }).join(' · ');
+        }
+        if (retry) retry.style.display = 'none';
+        if (ctas) ctas.style.display = 'none';
+        if (info) info.style.display = 'none';
+        return;
+      }
+
       var retryCount = snapshot ? snapshot.retryCount : 0;
+      var definitiveMsg = '';
+      if (retryCount && snapshot && Array.isArray(snapshot.failures)) {
+        for (var fi = 0; fi < snapshot.failures.length; fi++) {
+          var fail = snapshot.failures[fi];
+          if (fail && FT_DEFINITIVE_RETRY_CODES[fail.code] && fail.message) {
+            definitiveMsg = fail.message;
+            break;
+          }
+        }
+      }
       var errorTitle = retryCount ? 'Còn bản ghi chưa gửi được' : 'Chưa chốt được bài thi';
       var errorDescription = retryCount
         ? 'Bản ghi vẫn còn trên thiết bị này. Đừng đóng trang; hãy gửi lại để bài thi đủ câu.'
         : 'Các bản ghi đã gửi, nhưng máy chủ chưa xác nhận chốt bài. Hãy thử lại.';
       var errorStatus = retryCount
-        ? retryCount + ' bản ghi cần gửi lại.'
+        ? (definitiveMsg || (retryCount + ' bản ghi cần gửi lại.'))
         : ((error && error.message) || 'Chưa thể xác nhận yêu cầu chốt bài.');
       var retryLabel = retryCount ? 'Gửi lại và chốt bài' : 'Thử chốt bài lại';
       if (_updateNativeView('completion', {
+        eyebrowVisible: true,
         title: errorTitle,
         description: errorDescription,
         statusTone: 'error',
         statusText: errorStatus,
+        rejectedItems: [],
+        reRecordVisible: false,
         retryVisible: true,
         retryDisabled: false,
         retryLabel: retryLabel,
@@ -4736,10 +5087,13 @@
     }
 
     if (_updateNativeView('completion', {
+      eyebrowVisible: true,
       title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',
       statusTone: 'pending',
       statusText: 'Đang kiểm tra và gửi nốt các câu trả lời…',
+      rejectedItems: [],
+      reRecordVisible: false,
       retryVisible: false,
       retryDisabled: false,
       retryLabel: 'Gửi lại và chốt bài',
@@ -4786,6 +5140,10 @@
       }
     }
     return nativeFullTest.retryFailed()
+      .then(function () {
+        var ids = nativeFullTest.getSnapshot().sessionIds;
+        return _checkFullTestCompleteness(ids, nativeFullTest, generation);
+      })
       .then(function () { return nativeFullTest.finalizeFullTest(); })
       .then(function () {
         if (_playerActive && generation === _playerGeneration) {
@@ -4972,6 +5330,7 @@
       // Update question state for the already-committed new part.
       _questions   = questions;
       _currentIdx  = 0;
+      _cacheFtPart(_sessionId, _sessionData, _questions);
 
       _showPrep();
 
@@ -6545,6 +6904,10 @@
     _testMode = null;
     _testResults = [];
     _ftAllSessionIds = [];
+    _ftPartCache = {};
+    _ftReRecordActive = false;
+    _ftReRecordQueue = [];
+    _ftReRecordReturn = null;
     _sittingId = null;
     _sheet = null;
     _sheetSubmitting = false;
@@ -6678,6 +7041,10 @@
     _roomResumeCompletionPending = false;
     _sittingId = null;
     _ftAllSessionIds = [];
+    _ftPartCache = {};
+    _ftReRecordActive = false;
+    _ftReRecordQueue = [];
+    _ftReRecordReturn = null;
     _sheet = null;
     _sheetSubmitting = false;
     _fullTestRetryInFlight = false;
@@ -6876,6 +7243,9 @@
 
       _questions  = questions;
       _currentIdx = 0;
+      if (_testMode === 'test_full') {
+        _cacheFtPart(_sessionId, _sessionData, _questions);
+      }
 
       // Native Full Test persists confirmed question ids as they upload. This
       // works even for sealed mock sittings where GET /sessions intentionally
@@ -7084,6 +7454,7 @@
     confirmP2EarlyStop:   confirmP2EarlyStop,
     retryP2Submission:    retryP2Submission,
     discardP2SubmissionRetry: discardP2SubmissionRetry,
+    reRecordRejectedAnswer:   reRecordRejectedAnswer,
     retryFullTestSubmissions: retryFullTestSubmissions,
     // Question mode (Part 1 & 3)
     setQMode:             _setQMode,

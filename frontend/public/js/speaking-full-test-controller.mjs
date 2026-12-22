@@ -14,6 +14,7 @@ export class SpeakingFullTestError extends Error {
     this.code = code;
     this.cause_detail = context.cause || null;
     this.failures = context.failures || [];
+    this.rejected = context.rejected || [];
   }
 }
 
@@ -65,6 +66,15 @@ function acceptedFinalizePayload(payload, sessionIds) {
   if (!payload || payload.accepted !== true) return false;
   const returned = uniqueIds(payload.session_ids);
   return sessionIds.every((id) => returned.includes(id));
+}
+
+const REJECTED_ANSWER_CODES = new Set(['no_answer', 'audio_too_short']);
+
+function rejectedAnswerCode(error) {
+  if (!error) return null;
+  const raw = error.code || (error.detail && error.detail.code);
+  const code = typeof raw === 'string' ? raw.trim() : '';
+  return REJECTED_ANSWER_CODES.has(code) ? code : null;
 }
 
 function isAudioTooShortError(error) {
@@ -154,6 +164,7 @@ export class SpeakingFullTestController {
     this.confirmed = new Map();
     this.pending = new Map();
     this.retryable = new Map();
+    this.rejected = new Map();
     this.finalizing = null;
     this.disposed = false;
   }
@@ -310,13 +321,27 @@ export class SpeakingFullTestController {
         set.add(qid);
         this.confirmed.set(sid, set);
         this.retryable.delete(key);
+        this.rejected.delete(key);
         this.#persist();
         return result;
       })
       .catch((error) => {
         if (!this.disposed) {
-          this.retryable.set(key, { ...item, part: entryPart, error });
-          if (!isAudioTooShortError(error)) {
+          const rejCode = rejectedAnswerCode(error);
+          if (rejCode) {
+            // C3: rejected answers discard the blob and move exclusively to `rejected`.
+            this.retryable.delete(key);
+            this.rejected.set(key, {
+              sessionId: sid,
+              questionId: qid,
+              part: entryPart,
+              code: rejCode,
+              error,
+            });
+          } else {
+            // C3: transient/other errors move exclusively to `retryable`.
+            this.rejected.delete(key);
+            this.retryable.set(key, { ...item, part: entryPart, error });
             try {
               this.onRetryKept?.({
                 sessionId: sid,
@@ -344,12 +369,49 @@ export class SpeakingFullTestController {
     return operation;
   }
 
+  replaceRejected(items) {
+    for (const raw of Array.isArray(items) ? items : []) {
+      const sid = cleanId(raw?.sessionId);
+      const qid = cleanId(raw?.questionId);
+      if (!sid || !qid) continue;
+      const key = `${sid}\u0000${qid}`;
+      if (this.confirmed.get(sid)?.has(qid)) continue;
+      if (this.pending.has(key) || this.retryable.has(key)) continue;
+      if (!this.rejected.has(key)) {
+        this.rejected.set(key, {
+          sessionId: sid,
+          questionId: qid,
+          part: raw?.part ?? null,
+          code: typeof raw?.code === 'string' && raw.code.trim() ? raw.code.trim() : 'missing_response',
+          error: raw?.error || null,
+        });
+      }
+    }
+    return this.#rejectedSnapshot();
+  }
+
   async retryFailed() {
     if (this.disposed) throw this.#disposedError();
     const items = Array.from(this.retryable.values());
-    if (!items.length) return this.getSnapshot();
+    if (!items.length) {
+      if (this.rejected.size) {
+        throw new SpeakingFullTestError(
+          'answers_rejected',
+          'Còn câu cần ghi lại trước khi chốt bài.',
+          { failures: this.#failureSnapshot(), rejected: this.#rejectedSnapshot() },
+        );
+      }
+      return this.getSnapshot();
+    }
     const settled = await Promise.allSettled(items.map((item) => this.submitAnswer(item)));
     const failures = settled.filter((result) => result.status === 'rejected');
+    if (this.rejected.size) {
+      throw new SpeakingFullTestError(
+        'answers_rejected',
+        'Còn câu cần ghi lại trước khi chốt bài.',
+        { failures: this.#failureSnapshot(), rejected: this.#rejectedSnapshot() },
+      );
+    }
     if (failures.length) {
       throw new SpeakingFullTestError(
         'answers_pending',
@@ -379,6 +441,13 @@ export class SpeakingFullTestController {
       await Promise.allSettled(pending);
     }
     if (this.disposed) throw this.#disposedError();
+    if (this.rejected.size) {
+      throw new SpeakingFullTestError(
+        'answers_rejected',
+        'Còn câu cần ghi lại trước khi chốt bài.',
+        { failures: this.#failureSnapshot(), rejected: this.#rejectedSnapshot() },
+      );
+    }
     if (this.retryable.size) {
       throw new SpeakingFullTestError(
         'answers_pending',
@@ -478,7 +547,9 @@ export class SpeakingFullTestController {
       ))),
       pendingCount: this.pending.size,
       retryCount: this.retryable.size,
+      rejectedCount: this.rejected.size,
       failures: this.#failureSnapshot(),
+      rejected: this.#rejectedSnapshot(),
       finalizing: !!this.finalizing,
     };
   }
@@ -501,6 +572,7 @@ export class SpeakingFullTestController {
     // Release queued audio. Requests that were already sent can still settle.
     this.pending.clear();
     this.retryable.clear();
+    this.rejected.clear();
   }
 
   #disposedError() {
@@ -511,7 +583,18 @@ export class SpeakingFullTestController {
     return Array.from(this.retryable.values(), (item) => ({
       sessionId: item.sessionId,
       questionId: item.questionId,
+      part: item.part ?? null,
       code: item.error?.code || 'submission_failed',
+      message: item.error?.message || '',
+    }));
+  }
+
+  #rejectedSnapshot() {
+    return Array.from(this.rejected.values(), (item) => ({
+      sessionId: item.sessionId,
+      questionId: item.questionId,
+      part: item.part ?? null,
+      code: item.code || 'no_answer',
     }));
   }
 

@@ -1,0 +1,417 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import vm from 'node:vm';
+
+import { SpeakingFullTestController } from '../public/js/speaking-full-test-controller.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PRACTICE_SRC = readFileSync(path.join(__dirname, '..', 'public', 'js', 'practice.js'), 'utf8');
+
+function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl, sittingId = null, delays = [0, 0] }) {
+  const storageMap = new Map();
+  const storage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+    removeItem: (k) => { storageMap.delete(k); },
+  };
+  const viewSnapshots = [];
+  const beacons = [];
+  const apiCalls = [];
+  const replacedUrls = [];
+
+  const controller = new SpeakingFullTestController({
+    storage,
+    submit: submitImpl || (async () => ({ ok: true })),
+    finalize: finalizeImpl || (async (body) => ({
+      accepted: true,
+      session_ids: [body.p1_id, body.p2_id, body.p3_id].filter(Boolean),
+    })),
+    getSession: async (sid) => {
+      const s = sessions[sid];
+      return typeof s === 'function' ? s() : s;
+    },
+  });
+
+  const makeEl = () => ({
+    style: {},
+    className: '',
+    textContent: '',
+    disabled: false,
+    value: '',
+    innerHTML: '',
+    dataset: {},
+    hidden: false,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    getAttribute() { return null; },
+    removeAttribute() {},
+    appendChild() {},
+    insertBefore() {},
+    removeChild() {},
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    closest() { return null; },
+    focus() {},
+  });
+
+  const elements = new Map();
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, makeEl());
+      return elements.get(id);
+    },
+    createElement: () => makeEl(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+    body: makeEl(),
+    documentElement: makeEl(),
+  };
+
+  const windowObj = {
+    __FT_COMPLETENESS_DELAYS_MS: delays,
+    PracticeFullTest: controller,
+    PracticeSubmission: { ownerId: 'u1', submit: (req) => controller.submitAnswer(req) },
+    __aver_view: null,
+    location: {
+      href: 'https://app.invalid/practice/session?session_id=p3',
+      pathname: '/practice/session',
+      search: '?session_id=p3',
+      replace(url) { replacedUrls.push(url); },
+    },
+    history: {
+      replaceState(_s, _t, url) { replacedUrls.push(url); },
+    },
+    sessionStorage: storage,
+    localStorage: storage,
+    navigator: { mediaDevices: null, onLine: true },
+    aver: {
+      reportError(msg, extra, opts) {
+        beacons.push({ msg, extra, opts });
+      },
+    },
+    SpeakingDebt: {
+      report: async () => {},
+      retryAll: () => {},
+    },
+    api: {
+      async get(url) {
+        apiCalls.push({ method: 'GET', url });
+        const qMatch = /^\/sessions\/([^/]+)\/questions$/.exec(url);
+        if (qMatch) {
+          const sid = decodeURIComponent(qMatch[1]);
+          const q = questionsBySession[sid];
+          return typeof q === 'function' ? q() : q;
+        }
+        const sMatch = /^\/sessions\/([^/]+)$/.exec(url);
+        if (sMatch) {
+          const sid = decodeURIComponent(sMatch[1]);
+          const s = sessions[sid];
+          return typeof s === 'function' ? s() : s;
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
+      async post(url, body) {
+        apiCalls.push({ method: 'POST', url, body });
+        throw new Error(`Unexpected POST ${url}`);
+      },
+      async postWith(url, body) {
+        apiCalls.push({ method: 'POST', url, body });
+        if (url === '/sessions/finalize-full-test') {
+          return controller.finalize(body);
+        }
+        throw new Error(`Unexpected postWith ${url}`);
+      },
+    },
+    PracticePlayer: {
+      showState(state) {
+        viewSnapshots.push({ section: 'state', patch: { state } });
+        return true;
+      },
+      clearEffect() {},
+      startInterval() {},
+      startTimeout() {},
+      startCountdown() {},
+      listen() {},
+      createObjectUrl() { return 'blob:fake'; },
+      revokeObjectUrl() {},
+      cancelSpeech() {},
+      updateView(section, patch) {
+        viewSnapshots.push({ section, patch });
+        return true;
+      },
+      getViewSnapshot() { return {}; },
+    },
+  };
+  windowObj.window = windowObj;
+  windowObj.globalThis = windowObj;
+
+  if (sittingId) {
+    for (const sid of Object.keys(sessions)) {
+      if (typeof sessions[sid] === 'object' && sessions[sid]) {
+        sessions[sid].sitting_id = sittingId;
+      }
+    }
+  }
+
+  const context = vm.createContext({
+    window: windowObj,
+    document,
+    sessionStorage: storage,
+    localStorage: storage,
+    history: windowObj.history,
+    location: windowObj.location,
+    navigator: windowObj.navigator,
+    console,
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    Promise,
+    JSON,
+    Object,
+    Array,
+    Map,
+    Set,
+    Error,
+    Math,
+    Date,
+    Number,
+    String,
+    Boolean,
+    RegExp,
+    encodeURIComponent,
+    decodeURIComponent,
+    isFinite,
+    parseInt,
+    parseFloat,
+    URLSearchParams,
+  });
+
+  // Expose minimal state hook at end of IIFE only inside the sandbox copy to inspect completion deterministically.
+  const injected = PRACTICE_SRC.replace(
+    '    submitRecording:      submitRecording,',
+    `    __test: {
+      setChain(ids, part, sData, qs, idx) {
+        _ftAllSessionIds = ids.slice();
+        _ftCurrentPart = part;
+        _testMode = 'test_full';
+        _playerActive = true;
+        _sessionId = sData.id;
+        _sessionData = sData;
+        _questions = qs;
+        _currentIdx = idx;
+        _currentQ = qs[idx];
+        _sittingId = sData.sitting_id || null;
+        _cacheFtPart(sData.id, sData, qs);
+      },
+      setCachedPart(sid, sData, qs) { _cacheFtPart(sid, sData, qs); },
+      getState() {
+        return {
+          sessionId: _sessionId,
+          part: _ftCurrentPart,
+          idx: _currentIdx,
+          chain: _ftAllSessionIds.slice(),
+          reRecordActive: _ftReRecordActive,
+          remainingQueue: _ftReRecordQueue.length,
+        };
+      },
+      finalize: _fireAndForgetFullTestGrading,
+      advance: _advanceTestMode,
+      setCompletionPhase: _setFullTestCompletionPhase,
+    },
+    submitRecording:      submitRecording,`,
+  );
+  vm.runInContext(injected, context);
+
+  return {
+    app: windowObj.PracticeApp,
+    controller,
+    storage,
+    viewSnapshots,
+    beacons,
+    apiCalls,
+    replacedUrls,
+    elements,
+    lastCompletion: () => [...viewSnapshots].reverse().find((v) => v.section === 'completion')?.patch || null,
+  };
+}
+
+const makeQuestions = (part, count) => Array.from({ length: count }, (_, i) => ({
+  id: `p${part}-q${i + 1}`,
+  question_text: `Question ${part}.${i + 1}`,
+}));
+
+const makeSession = (id, part, status, receipts = [], extra = {}) => ({
+  id,
+  part,
+  mode: 'test_full',
+  status,
+  topic: 'Travel',
+  responses: [],
+  response_receipts: receipts.map((qid, i) => ({ id: `rec-${id}-${i}`, question_id: qid })),
+  ...extra,
+});
+
+describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
+  test('missing Part 1 answer after reload triggers completeness check, shows Còn 1 câu cần ghi lại, and re-records in place without touching chain or URL', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 2);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1', 'p3-q2']),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 1);
+
+    await h.app.__test.finalize();
+
+    assert.equal(finalized.length, 0);
+    const snap = h.lastCompletion();
+    assert.equal(snap.title, 'Còn 1 câu cần ghi lại');
+    assert.equal(snap.eyebrowVisible, false);
+    assert.equal(snap.reRecordVisible, true);
+    assert.equal(snap.retryVisible, false);
+    assert.equal(snap.rejectedItems[0].label, 'Part 1, câu 2: chưa có bản ghi');
+    assert.equal(snap.description.includes('Đừng đóng trang'), false);
+
+    // Re-record in place: swaps all 6 fields to p1-q2 without cutting _ftAllSessionIds or touching URL.
+    await h.app.reRecordRejectedAnswer();
+    const mid = h.app.__test.getState();
+    assert.equal(mid.sessionId, 'p1');
+    assert.equal(mid.part, 1);
+    assert.equal(mid.idx, 1);
+    assert.deepEqual(mid.chain, ['p1', 'p2', 'p3']);
+    assert.equal(mid.reRecordActive, true);
+    assert.equal(h.replacedUrls.length, 0);
+
+    // Simulate successful upload of re-recorded answer, then advance -> restores Part 3 & finalizes once.
+    sessions.p1.response_receipts.push({ id: 'rec-new', question_id: 'p1-q2' });
+    await h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q2', blob: { ok: 1 }, part: 1 });
+    h.app.__test.advance();
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(finalized.length, 1);
+    assert.deepEqual(finalized[0], { p1_id: 'p1', p2_id: 'p2', p3_id: 'p3' });
+    assert.equal(h.app.__test.getState().sessionId, 'p3');
+    assert.equal(h.app.__test.getState().reRecordActive, false);
+  });
+
+  test('late receipt arriving on second poll finalizes straight through without inviting re-record (C2)', async () => {
+    let p1Reads = 0;
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: () => {
+        p1Reads += 1;
+        return makeSession('p1', 1, 'in_progress', p1Reads >= 2 ? ['p1-q1', 'p1-q2'] : ['p1-q1']);
+      },
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1']),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    await h.app.__test.finalize();
+
+    assert.ok(p1Reads >= 2);
+    assert.equal(finalized.length, 1);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 0);
+  });
+
+  test('all three non-in_progress sessions skip completeness check and call finalize (C4)', async () => {
+    const sessions = {
+      p1: makeSession('p1', 1, 'submitted', []),
+      p2: makeSession('p2', 2, 'completed', []),
+      p3: makeSession('p3', 3, 'analysis_failed', []),
+    };
+    const finalized = [];
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: [], p2: [], p3: [] },
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, makeQuestions(3, 1), 0);
+
+    await h.app.__test.finalize();
+
+    assert.equal(finalized.length, 1);
+    assert.equal(h.apiCalls.some((c) => c.url.endsWith('/questions')), false);
+  });
+
+  test('sealed mock sitting passes via response_receipts and fires rerecord beacon once per rejected question (C7)', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1'], { sitting_id: 'sit-1' }),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1'], { sitting_id: 'sit-1' }),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1'], { sitting_id: 'sit-1' }),
+    };
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      sittingId: 'sit-1',
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(h.lastCompletion().title, 'Còn 1 câu cần ghi lại');
+
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(h.beacons.length, 1);
+    assert.equal(h.beacons[0].msg, 'speaking_fulltest_rerecord');
+    assert.equal(h.beacons[0].extra.sitting, true);
+  });
+
+  test('definitive retryable error shows controller message instead of N bản ghi cần gửi lại (C6)', async () => {
+    const h = createHarness({
+      sessions: { p1: makeSession('p1', 1, 'in_progress', []) },
+      questionsBySession: { p1: makeQuestions(1, 1) },
+      submitImpl: async () => {
+        throw Object.assign(new Error('Bạn đã hết lượt chấm hôm nay.'), {
+          status: 402,
+          code: 'credits_exhausted',
+        });
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    await assert.rejects(h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q1', blob: {}, part: 1 }));
+    h.app.__test.setCompletionPhase('error', new Error('answers_pending'));
+    assert.equal(h.lastCompletion().statusText, 'Bạn đã hết lượt chấm hôm nay.');
+  });
+});
