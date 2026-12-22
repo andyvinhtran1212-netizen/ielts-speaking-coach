@@ -72,6 +72,9 @@ def test_level_2_still_rejects(user, key):
 @pytest.mark.parametrize("user,word_limit,correct", [
     ("15th of January", 2, True), ("15th of January", 1, False), ("15th of January", None, False),
     ("January the 15th", 2, True), ("the 15th of January", 3, True), ("the 15th of January", 2, False),
+    # Only where English puts them, even with room to spare.
+    ("15 of of January", 5, False), ("January 15 of", 5, False),
+    ("the January 15", 5, False), ("January of 15", 5, False),
 ])
 def test_of_and_the_in_a_date_need_a_known_word_limit_with_room(user, word_limit, correct):
     assert _match(user, "15 January", word_limit=word_limit) is correct

@@ -200,7 +200,12 @@ def _clock(m: re.Match) -> str:
 def _full_date(s: str, word_limit: int | None, *, learner: bool) -> tuple | None:
     """``(weekday, day, month, year)`` when the whole answer is a date."""
     toks = [t for t in (tok.strip(",") for tok in s.split(" ")) if t]
-    core = [t for t in toks if t not in ("of", "the")]
+    # "the" only right before the day, "of" only between the day and the month;
+    # anywhere else ("15 of of January") the word stays and the date fails.
+    core = [t for i, t in enumerate(toks) if not (
+        (t == "the" and i + 1 < len(toks) and _DAY_RE.match(toks[i + 1]))
+        or (t == "of" and 0 < i < len(toks) - 1 and _DAY_RE.match(toks[i - 1])
+            and toks[i + 1].rstrip(".") in _MONTHS))]
     if learner and len(core) != len(toks):
         words = sum(1 for t in toks if not t[0].isdigit())
         if word_limit is None or words > word_limit:
