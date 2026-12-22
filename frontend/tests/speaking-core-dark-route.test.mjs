@@ -56,6 +56,7 @@ describe('/practice/session stable Next implementation route', () => {
     }
     const legacyIds = new Set([...LEGACY.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
     const nativeIds = new Set([...SHELL.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
+    for (const nextOnlyId of ['btn-followup', 'followup-error']) nativeIds.delete(nextOnlyId);
     legacyIds.delete('');
     assert.deepEqual(nativeIds, legacyIds);
     const legacyIcons = [...LEGACY.matchAll(/data-lucide="([^"]+)"/g)].map((match) => match[1]);
@@ -69,7 +70,7 @@ describe('/practice/session stable Next implementation route', () => {
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',
       'sheetReview', 'submitSheet',
     ]);
-    const nativeOnlyActions = new Set([...nativeSheetActions, 'trackGrammarResource', 'retryResumeCompletion']);
+    const nativeOnlyActions = new Set([...nativeSheetActions, 'trackGrammarResource', 'retryResumeCompletion', 'requestFollowup']);
     assert.deepEqual(nativeActions.filter((action) => !nativeOnlyActions.has(action)), legacyActions);
     assert.deepEqual(nativeActions.filter((action) => nativeSheetActions.has(action)), [
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',

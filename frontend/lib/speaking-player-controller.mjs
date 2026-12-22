@@ -159,6 +159,9 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     nextVisible: false,
     finishVisible: false,
     finishLabel: 'Hoàn thành phiên luyện',
+    followupVisible: false,
+    followupLoading: false,
+    followupError: '',
   }),
   testResults: Object.freeze({
     overallBand: '—',

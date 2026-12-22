@@ -347,10 +347,18 @@ def _load_full_test_responses(session_ids: list[str]) -> list[dict]:
         raise
 
 
-def _expected_session_bands(session_rows: list[dict]) -> dict[str, Optional[float]]:
+def _expected_session_bands(
+    session_rows: list[dict],
+    followup_question_ids: set[str] | None = None,
+) -> dict[str, Optional[float]]:
     """Mirror sessions._compute_session_bands using in-memory rows to detect stale aggregates."""
+    excluded = {str(qid) for qid in (followup_question_ids or ())}
     fc_vals, lr_vals, gra_vals, p_vals, r_bands = [], [], [], [], []
     for row in session_rows:
+        if row.get("question_type") == "followup":
+            continue
+        if excluded and str(row.get("question_id") or "") in excluded:
+            continue
         final_ob = row.get("final_overall_band")
         ob = final_ob if final_ob is not None else row.get("overall_band")
         if ob is not None:
@@ -487,16 +495,21 @@ async def assess_full_test_pronunciation(
     # Fetch questions to get part numbers
     question_ids = list({r["question_id"] for r in all_responses if r.get("question_id")})
     part_by_qid: dict[str, int] = {}
+    followup_question_ids: set[str] = set()
 
     if question_ids:
         try:
             q_res = (
                 supabase_admin.table("questions")
-                .select("id, part")
+                .select("id, part, question_type")
                 .in_("id", question_ids)
                 .execute()
             )
-            part_by_qid = {q["id"]: q["part"] for q in (q_res.data or [])}
+            for q in (q_res.data or []):
+                if q.get("question_type") == "followup":
+                    followup_question_ids.add(str(q["id"]))
+                else:
+                    part_by_qid[q["id"]] = q["part"]
         except Exception as e:
             logger.warning("[pronunciation/full] Failed to load questions: %s", e)
 
@@ -762,7 +775,8 @@ async def assess_full_test_pronunciation(
                             _s_data = (_s_check.data or [{}])[0]
                             if _s_data.get("status") == "completed":
                                 _expected = _expected_session_bands(
-                                    [r for r in all_responses if r.get("session_id") == _sid]
+                                    [r for r in all_responses if r.get("session_id") == _sid],
+                                    followup_question_ids=followup_question_ids,
                                 )
                                 _bands_stale = (
                                     (

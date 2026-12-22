@@ -162,6 +162,7 @@ class SessionDetailResponse(SessionRow):
     results_sealed: bool
     class_task: SessionClassTask | None = None
     previous_same_topic: SessionPreviousSameTopic | None = None
+    followup_enabled: bool = False
 
 
 class SessionAudioUrl(BaseModel):

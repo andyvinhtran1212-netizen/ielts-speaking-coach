@@ -26,6 +26,7 @@ from services.core_attempt_observation import (
 )
 from services.core_attempt_outcomes import observe_speaking_background
 from services import activation_gate
+from services import speaking_followup
 from services import speaking_progress
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
@@ -110,11 +111,13 @@ def _compute_session_bands(session_id: str) -> dict:
     """
     r_res = (
         supabase_admin.table("responses")
-        .select("overall_band, final_band_p, final_overall_band, feedback")
+        .select("question_id, overall_band, final_band_p, final_overall_band, feedback")
         .eq("session_id", session_id)
         .execute()
     )
-    responses = r_res.data or []
+    responses = speaking_followup.filter_followup_responses(
+        supabase_admin, r_res.data or []
+    )
 
     fc_vals, lr_vals, gra_vals, p_vals, r_bands = [], [], [], [], []
     for r in responses:
@@ -1312,6 +1315,10 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "followup_enabled": (
+            bool(settings.SPEAKING_FOLLOWUP_ENABLED)
+            and speaking_followup.is_followup_eligible_session(session)
+        ),
         "previous_same_topic": (
             await run_in_threadpool(_previous_same_topic, session, owner_id, window)
             if _eligible_for_previous_same_topic(session)
@@ -2366,29 +2373,43 @@ async def complete_session(
     # một sự thật đọc được; một lệnh nộp không bao giờ thành công thì không.
     all_band_vals = [overall_band] + list(criteria_bands.values())
     if all(v is None for v in all_band_vals):
+        followup_ids: set[str] = set()
+        # ĐỦ CÂU mới cho qua. Chỉ hỏi "có bài nào không" thì một client cũ hoặc
+        # một lần thử lại tay gọi /complete sớm sẽ chốt cả bài 12 câu bằng đúng
+        # MỘT dòng hỏng — và sổ của giáo viên ghi "đã nộp" cho một bài làm dở
+        # (codex #942). Câu hỏi nối tiếp (SPK-FOLLOWUP-1) không bắt buộc nên
+        # bị loại khỏi cả asked lẫn saved để bỏ qua hoặc chấm lỗi không chặn hoàn tất.
         try:
-            saved = (
-                supabase_admin.table("responses").select("id", count="exact")
-                .eq("session_id", session_id).limit(1).execute()
-            ).count or 0
+            q_rows = (
+                supabase_admin.table("questions").select("id, question_type")
+                .eq("session_id", session_id).execute()
+            ).data or []
+            followup_ids = {
+                str(q["id"]) for q in q_rows
+                if q.get("id") and q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+            }
+            asked = sum(
+                1 for q in q_rows
+                if q.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[complete_session] đếm questions hỏng session=%s: %s",
+                           session_id, exc)
+            asked = 0
+        try:
+            r_rows = (
+                supabase_admin.table("responses").select("id, question_id")
+                .eq("session_id", session_id).execute()
+            ).data or []
+            saved = sum(
+                1 for r in r_rows
+                if str(r.get("question_id") or "") not in followup_ids
+            )
         except Exception as exc:  # noqa: BLE001
             # Đọc hỏng thì giữ nguyên hành vi cũ — chặt hơn là an toàn hơn.
             logger.warning("[complete_session] đếm responses hỏng session=%s: %s",
                            session_id, exc)
             saved = 0
-        # ĐỦ CÂU mới cho qua. Chỉ hỏi "có bài nào không" thì một client cũ hoặc
-        # một lần thử lại tay gọi /complete sớm sẽ chốt cả bài 12 câu bằng đúng
-        # MỘT dòng hỏng — và sổ của giáo viên ghi "đã nộp" cho một bài làm dở
-        # (codex #942).
-        try:
-            asked = (
-                supabase_admin.table("questions").select("id", count="exact")
-                .eq("session_id", session_id).limit(1).execute()
-            ).count or 0
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[complete_session] đếm questions hỏng session=%s: %s",
-                           session_id, exc)
-            asked = 0
         if not saved or (asked and saved < asked):
             raise HTTPException(
                 status_code=422,

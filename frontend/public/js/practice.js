@@ -53,6 +53,8 @@
   var _questions    = [];
   var _currentIdx   = 0;
   var _currentQ     = null;
+  var _followupLoading = false;
+  var _followupError = '';
   var _currentState = null;   // top-level state name
   var _playerGeneration = 0;  // suppress stale async UI after soft navigation
   var _playerActive = false;
@@ -996,7 +998,8 @@
       return;
     }
 
-    var counterText = 'Câu ' + (_currentIdx + 1) + ' / ' + _questions.length;
+    var isFollowupQ = !!(_currentQ && _currentQ.question_type === 'followup');
+    var counterText = isFollowupQ ? 'Câu hỏi nối tiếp' : ('Câu ' + (_currentIdx + 1) + ' / ' + _questions.length);
     var partBadge = 'Part ' + (_sessionData ? _sessionData.part : '');
 
     // Full Test Part 1 — show subtopic group header
@@ -2316,6 +2319,7 @@
     var overallNumber = _nativeFiniteNumber(payload.overall_band);
     var isLast = _currentIdx >= _questions.length - 1;
     var reviewingSheet = _sheetReviewIdx >= 0;
+    var showFollowup = _canOfferFollowup();
     var pronunciation = _nativePronunciationView(payload.pronunciation, _currentResponseId);
     var weakWords = pronunciation.status === 'completed' ? pronunciation.weakWords : [];
     window.__pronSessionId = _sessionId;
@@ -2339,7 +2343,10 @@
       backToSheetVisible: reviewingSheet,
       nextVisible: !reviewingSheet && !isLast,
       finishVisible: !reviewingSheet && isLast,
-      finishLabel: isLast ? 'Xem kết quả toàn session →' : 'Hoàn thành phiên luyện',
+      finishLabel: showFollowup ? 'Xong phiên' : (isLast ? 'Xem kết quả toàn session →' : 'Hoàn thành phiên luyện'),
+      followupVisible: showFollowup,
+      followupLoading: _followupLoading,
+      followupError: _followupError,
     }));
     if (!updated) return false;
     showState('feedback');
@@ -2516,13 +2523,20 @@
 
     // ── Next / Finish buttons ────────────────────────────────────────────────
     var isLast    = (_currentIdx >= _questions.length - 1);
+    var showFollowup = _canOfferFollowup();
     var btnNext   = $('btn-next-q');
     var btnFinish = $('btn-finish');
+    var btnFollowup = $('btn-followup');
     if (btnNext)   { btnNext.style.display   = isLast ? 'none' : ''; }
+    if (btnFollowup) {
+      btnFollowup.style.display = showFollowup ? '' : 'none';
+      btnFollowup.disabled = _followupLoading;
+      btnFollowup.textContent = _followupLoading ? 'Đang tạo câu hỏi…' : 'Trả lời câu hỏi nối tiếp';
+    }
     if (btnFinish) {
       btnFinish.style.display = isLast ? '' : 'none';
       if (isLast) {
-        btnFinish.textContent = 'Xem kết quả toàn session →';
+        btnFinish.textContent = showFollowup ? 'Xong phiên' : 'Xem kết quả toàn session →';
       }
     }
 
@@ -6311,6 +6325,70 @@
     return 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.';
   }
 
+  function _canOfferFollowup() {
+    if (!_sessionData || _sessionData.followup_enabled !== true) return false;
+    if (_sessionData.part !== 3) return false;
+    if (_testMode || _sessionData.mode !== 'practice') return false;
+    if (_sessionData.sitting_id || _sessionData.class_assignment_item_id) return false;
+    if (_sheetReviewIdx >= 0) return false;
+    if (_currentIdx < _questions.length - 1) return false;
+    return !_questions.some(function (q) { return q && q.question_type === 'followup'; });
+  }
+
+  async function requestFollowup() {
+    if (_followupLoading || !_canOfferFollowup()) return;
+    var generation = _playerGeneration;
+    var sessionId = _sessionId;
+    _followupLoading = true;
+    _followupError = '';
+    _updateNativeView('feedback', {
+      followupVisible: true,
+      followupLoading: true,
+      followupError: '',
+    });
+    var btnFollowup = $('btn-followup');
+    if (btnFollowup) {
+      btnFollowup.disabled = true;
+      btnFollowup.textContent = 'Đang tạo câu hỏi…';
+    }
+    try {
+      var res = await window.api.post('/sessions/' + sessionId + '/questions/followup', {});
+      if (generation !== _playerGeneration || sessionId !== _sessionId) return;
+      var q = res && res.question;
+      if (!q || !q.id) {
+        throw new Error('Phản hồi câu hỏi nối tiếp không hợp lệ.');
+      }
+      var existingIdx = _questions.findIndex(function (item) { return item && item.id === q.id; });
+      if (existingIdx === -1) {
+        _questions.push(q);
+        _currentIdx = _questions.length - 1;
+      } else {
+        _currentIdx = existingIdx;
+      }
+      _followupLoading = false;
+      _followupError = '';
+      _updateNativeView('feedback', {
+        followupVisible: false,
+        followupLoading: false,
+        followupError: '',
+      });
+      _showPrep();
+    } catch (err) {
+      if (generation !== _playerGeneration || sessionId !== _sessionId) return;
+      _followupLoading = false;
+      _followupError = 'Chưa tạo được câu hỏi nối tiếp. Bạn có thể chọn "Xong phiên" để xem kết quả.';
+      _updateNativeView('feedback', {
+        followupVisible: _canOfferFollowup(),
+        followupLoading: false,
+        followupError: _followupError,
+      });
+      if (btnFollowup) {
+        btnFollowup.disabled = false;
+        btnFollowup.textContent = 'Trả lời câu hỏi nối tiếp';
+      }
+    }
+  }
+
   function nextQuestion() {
     if (_recSubState === 'recording') {
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi sang câu tiếp theo.');
@@ -6460,6 +6538,8 @@
     _questions = [];
     _currentQ = null;
     _currentIdx = 0;
+    _followupLoading = false;
+    _followupError = '';
     _testMode = null;
     _testResults = [];
     _ftAllSessionIds = [];
@@ -6988,6 +7068,7 @@
     resetRecording:       resetRecording,
     submitRecording:      submitRecording,
     nextQuestion:         nextQuestion,
+    requestFollowup:      requestFollowup,
     finishSession:        finishSession,
     backToSheet:          _backToSheet,
     sheetListen:          _sheetListen,

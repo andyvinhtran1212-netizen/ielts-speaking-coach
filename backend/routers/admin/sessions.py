@@ -22,7 +22,7 @@ from database import supabase_admin
 from services.class_assignment_service import sync_class_item_score
 from services.errors import clip_user_value, clip_user_values, new_ref, safe_error
 from services.core_attempt_observation import bind_owned_attempt, note_operation_failure, observe_operation
-from services import admin_dashboard, ai_usage_logger, class_archive_service, test_data_visibility
+from services import admin_dashboard, ai_usage_logger, class_archive_service, speaking_followup, test_data_visibility
 from services.recording_audio import attach_playback_urls, recording_path
 from services.claude_grader import grade_response as _claude_grade
 from services.grading_telemetry import log_fallback_events
@@ -469,11 +469,13 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
     """
     r_res = (
         supabase_admin.table("responses")
-        .select("overall_band, final_band_p, feedback")
+        .select("question_id, overall_band, final_band_p, feedback")
         .eq("session_id", session_id)
         .execute()
     )
-    responses = r_res.data or []
+    responses = speaking_followup.filter_followup_responses(
+        supabase_admin, r_res.data or []
+    )
     fc_v, lr_v, gra_v, p_v, r_bands = [], [], [], [], []
     for r in responses:
         ob = r.get("overall_band")
@@ -522,7 +524,7 @@ def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
     """Return persisted or missing responses that prevent canonical completion."""
     question_result = (
         supabase_admin.table("questions")
-        .select("id")
+        .select("id, question_type")
         .eq("session_id", session_id)
         .execute()
     )
@@ -532,8 +534,21 @@ def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
         .eq("session_id", session_id)
         .execute()
     )
-    responses = response_result.data or []
-    question_ids = {row.get("id") for row in (question_result.data or []) if row.get("id")}
+    all_questions = question_result.data or []
+    followup_ids = {
+        row.get("id")
+        for row in all_questions
+        if row.get("id") and row.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+    }
+    regular_questions = [
+        row for row in all_questions
+        if row.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
+    ]
+    responses = [
+        row for row in (response_result.data or [])
+        if row.get("question_id") not in followup_ids
+    ]
+    question_ids = {row.get("id") for row in regular_questions if row.get("id")}
     incomplete = [
         row.get("id") or "unknown"
         for row in responses
@@ -542,7 +557,7 @@ def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
     answered_question_ids = {row.get("question_id") for row in responses if row.get("question_id")}
     incomplete.extend(
         f"question:{question_id}:missing_response"
-        for question_id in (row.get("id") for row in (question_result.data or []))
+        for question_id in (row.get("id") for row in regular_questions)
         if question_id and question_id not in answered_question_ids
     )
     incomplete.extend(
