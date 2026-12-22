@@ -2358,6 +2358,11 @@ function openScratchpadComposer(ms: ModalState) {
   $('modal-archived')?.classList.add('hidden');
   $('modal-prompt-image')?.classList.add('hidden');
   $('modal-prompt-image-failed')?.classList.add('hidden');
+  const learnScratchEl = $('modal-task1-learn');
+  if (learnScratchEl) {
+    learnScratchEl.hidden = true;
+    learnScratchEl.classList.add('hidden');
+  }
 
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
@@ -2478,6 +2483,11 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   if (promtTitleEl) promtTitleEl.textContent = prompt.title || '';
   const promptTextEl = $('modal-prompt-text');
   if (promptTextEl) promptTextEl.textContent = prompt.prompt_text || '';
+  const learnAssignEl = $('modal-task1-learn');
+  if (learnAssignEl) {
+    learnAssignEl.hidden = true;
+    learnAssignEl.classList.add('hidden');
+  }
 
   applyModalPromptImage(prompt, ms, String(assignment.id || ms.assignmentId || ''));
 
@@ -2611,9 +2621,31 @@ function retireLegacyEditorIds() {
   const legacy = $('submit-modal');
   if (!legacy || legacy.dataset.examRoomRetired) return;
   legacy.dataset.examRoomRetired = '1';
-  // Keep the ids test and write flows know (FR-002) for the room alone.
-  legacy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
-  legacy.removeAttribute('id');
+  // Keep the ids test and write flows know (FR-002) for the room alone while it is open.
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[id]')].forEach((el) => {
+    el.dataset.examRoomId = el.id;
+    el.removeAttribute('id');
+  });
+}
+
+/** Self practice still writes in the old editor, so it gets its ids back once the room is gone. */
+function restoreLegacyEditorIds() {
+  const legacy = document.querySelector<HTMLElement>('[data-exam-room-retired]');
+  if (!legacy) return;
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[data-exam-room-id]')].forEach((el) => {
+    el.id = el.dataset.examRoomId || '';
+    delete el.dataset.examRoomId;
+  });
+  delete legacy.dataset.examRoomRetired;
+}
+
+/** The room covers the page: the list under it takes no scroll, focus or screen-reader reading meanwhile. */
+function setPageBehindRoom(covered: boolean) {
+  document.documentElement.style.overflow = covered ? 'hidden' : '';
+  document.querySelectorAll<HTMLElement>('main.shell, aver-chrome').forEach((el) => {
+    if (covered) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  });
 }
 
 function closeExamRoom(ms: ModalState) {
@@ -2628,6 +2660,8 @@ function closeExamRoom(ms: ModalState) {
   try { room.controller.dispose(); } catch { /* already closed */ }
   room.root.unmount();
   room.host.remove();
+  restoreLegacyEditorIds();
+  setPageBehindRoom(false);
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
   if (returnFocus?.isConnected) returnFocus.focus();
@@ -2662,6 +2696,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
     reconcile: (receipt) => reconcileSubmission(receipt, api, { noRedirect: true }),
     runSpellCheck,
     storage: () => { try { return window.localStorage; } catch { return null; } },
+    tabStorage: draftStorage,
     preflight: async (id) => {
       try {
         const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
@@ -2740,6 +2775,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   };
 
   retireLegacyEditorIds();
+  setPageBehindRoom(true);
   const mount = document.createElement('div');
   mount.dataset.writingExamRoomRoot = '';
   document.body.appendChild(mount);

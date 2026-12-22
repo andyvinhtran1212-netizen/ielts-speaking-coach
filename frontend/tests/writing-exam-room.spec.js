@@ -128,6 +128,19 @@ test('reload while the save is failing: the copy on this machine comes back and 
   expect(state.dialogs).toEqual([]);
 });
 
+test('a draft left by the old editor in this tab opens in the room and is uploaded', async ({ page, context }) => {
+  const state = await setup(context, page, { draft: 'server text' });
+  await page.goto('/writing/dashboard');
+  await expect(page.locator(card)).toBeVisible();
+  const key = `aver:writing-local-draft:v1:${USER}:${A}`;
+  await page.evaluate(([k, value]) => sessionStorage.setItem(k, value), [key, JSON.stringify({ text: 'typed in the old editor', base: '2026-11-30T08:00:00Z', savedAt: Date.now() })]);
+  await page.locator(card).click();
+  await expect(page.locator('#modal-essay-textarea')).toHaveValue('typed in the old editor');
+  await expect.poll(() => state.draft, { timeout: 15_000 }).toBe('typed in the old editor');
+  expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
+  expect(state.dialogs).toEqual([]);
+});
+
 test('close with an unsaved essay: keeps the copy only when it was read back; URL loses the assignment', async ({ page, context }) => {
   const state = await setup(context, page);
   state.patchFails = true;
@@ -140,7 +153,8 @@ test('close with an unsaved essay: keeps the copy only when it was read back; UR
   await expect(area).toHaveValue(words(40));
   await page.locator('#modal-close').click();
   await page.getByRole('button', { name: 'Đóng, giữ bản trên máy này' }).click({ timeout: 40_000 });
-  await expect(page.locator('#submit-modal')).toHaveCount(0);
+  await expect(page.locator('[data-writing-exam-room-root]')).toHaveCount(0);
+  await expect(page.locator('#submit-modal')).toBeHidden();
   expect(new URL(page.url()).searchParams.has('assignment_id')).toBe(false);
 });
 
@@ -166,6 +180,10 @@ test('timed: 410 on save submits the last text once, by status, with no question
   const state = await setup(context, page, { timed: true });
   state.patchStatus = 410;
   const area = await openRoom(page);
+  // The room covers the assignment list instead of being drawn under it.
+  const top = await page.locator('#submit-modal').boundingBox();
+  expect(top?.y).toBe(0);
+  await expect(page.locator('main.shell')).toHaveAttribute('inert', '');
   await area.fill(words(60));
   await page.locator('#modal-btn-save').click();
   await expect.poll(() => state.submits.length, { timeout: 15_000 }).toBe(1);

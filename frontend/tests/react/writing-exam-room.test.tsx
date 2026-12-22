@@ -11,6 +11,7 @@ import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { resetDraftSavers, saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
 import { takeDisplaced } from '@/lib/auth/session-claim.mjs';
 import { readWritingCopy, writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
 
 const A = 'asg-1';
 const ACCOUNT = 'user-1';
@@ -33,6 +34,7 @@ function setup(opts: { server?: string; storage?: Storage | null; data?: any; ga
     pageNotice: (_k, m) => { notices.push(m); },
     runSpellCheck: opts.runSpellCheck ?? (async () => []),
     storage: () => (opts.storage === undefined ? window.localStorage : opts.storage),
+    tabStorage: () => window.sessionStorage,
   };
   const controller = createWritingRoomController(host, A, () => {});
   render(<WritingExamRoom controller={controller} />);
@@ -293,6 +295,48 @@ it('FR-009: server unchanged since the copy → copy is used without asking and 
   await waitFor(() => expect(area().value).toBe('typed offline'));
   expect(screen.queryByText('Viết tiếp bản nháp còn trên máy này?')).toBeNull();
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+});
+
+const tabDraft = (text: string, base: string | null, now = Date.now()) =>
+  keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: A, text, base, now });
+const tabCopy = () => readLocalDraft(window.sessionStorage, ACCOUNT, A);
+const roomCopy = () => readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A });
+
+it('a draft the old editor kept in this tab opens in the room and is uploaded', async () => {
+  tabDraft('typed in the old editor', '2026-11-30T08:00:00Z');
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } });
+  setup({ server: 'base' });
+  await waitFor(() => expect(area().value).toBe('typed in the old editor'));
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'typed in the old editor' });
+  await waitFor(() => expect(roomCopy()).toBeNull());
+  expect(tabCopy()).toBeNull();
+});
+
+it('an old-editor draft typed on another server version asks, and nothing is sent before the choice', async () => {
+  tabDraft('typed in the old editor', '2026-11-29T08:00:00Z');
+  setup({ server: 'newer on the server' });
+  await screen.findByRole('dialog', { name: 'Viết tiếp bản nháp còn trên máy này?' });
+  expect(area().value).toBe('newer on the server');
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(roomCopy()?.text).toBe('typed in the old editor');
+});
+
+it('when both editors left a copy, the newer is used and the other is not deleted', async () => {
+  const now = Date.now();
+  writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older room text', baseText: 'base', now: now - 60_000 });
+  tabDraft('newer old-editor text', '2026-11-30T08:00:00Z', now - 1000);
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } });
+  setup({ server: 'base' });
+  await waitFor(() => expect(area().value).toBe('newer old-editor text'));
+  expect(tabCopy()?.text).toBe('older room text');
+});
+
+it('an old-editor draft stays where it is when this device cannot keep the room copy', async () => {
+  tabDraft('typed in the old editor', null);
+  setup({ server: 'base', storage: null });
+  await screen.findByRole('dialog', { name: 'Viết tiếp bản nháp còn trên máy này?' });
+  expect(tabCopy()?.text).toBe('typed in the old editor');
 });
 
 it('FR-010: saved → closes at once; unsaved with a readable copy → keep button; unwritable copy → only stay', async () => {
@@ -559,6 +603,48 @@ it('D-125 paired fixtures: Task 1 Academic & Task 2 treat essays with and withou
     fireEvent.click(document.querySelector('[data-exam-room-submit-confirm]')!);
     await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
     api.postWith.mockClear();
+    cleanup();
+    rooms.splice(0).forEach((room) => room.dispose());
+  }
+});
+
+it('WR-T1-MAP-WIKI-1 (#157): shows Task 1 grammar links only for untimed task1_academic assignments', async () => {
+  const cases = [
+    { taskType: 'task1_academic', isTimed: false, visible: true },
+    { taskType: 'task1_academic', isTimed: true, visible: false },
+    { taskType: 'task2', isTimed: false, visible: false },
+    { taskType: 'task1_general', isTimed: false, visible: false },
+  ];
+  for (const c of cases) {
+    setup({
+      data: {
+        assignment: {
+          id: A,
+          name: 'Bài thử',
+          writing_prompts: { task_type: c.taskType, title: 'Đề', prompt_text: 'Viết.' },
+        },
+        draft: { draft_text: '', updated_at: '2026-11-30T08:00:00Z' },
+        timer: c.isTimed
+          ? { is_timed: true, time_limit_minutes: 20, time_remaining_seconds: 900, is_expired: false }
+          : { is_timed: false },
+      },
+    });
+    await writable();
+    const block = screen.queryByLabelText('Ngôn ngữ cho Task 1');
+    if (c.visible) {
+      expect(block).toBeTruthy();
+      const hrefs = Array.from(block!.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+      expect(hrefs).toEqual([
+        '/grammar/grammar-for-writing/grammar-in-task1',
+        '/grammar/grammar-for-writing/task1-trend-grammar',
+        '/grammar/grammar-for-writing/task1-map-grammar',
+      ]);
+      for (const a of Array.from(block!.querySelectorAll('a'))) {
+        expect(a.getAttribute('target')).toBe('_blank');
+      }
+    } else {
+      expect(block).toBeNull();
+    }
     cleanup();
     rooms.splice(0).forEach((room) => room.dispose());
   }
