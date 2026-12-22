@@ -1127,6 +1127,20 @@ async def get_session_stats(
         include_student_assignments=True,
     )
 
+    # Canonical Speaking attempt count + latest band (SPK-FULLTEST-ONE-NUMBER-1 / D-518).
+    from services.speaking_session_links import learner_speaking_summary
+
+    try:
+        speaking_summary = await asyncio.to_thread(
+            learner_speaking_summary, supabase_admin, user_id,
+        )
+        attempts_count = speaking_summary["attempts_count"]
+        latest_band = speaking_summary["latest_band"]
+    except Exception as exc:  # noqa: BLE001 — C3: keep route healthy with nulls
+        logger.warning("[sessions] speaking summary failed: %s", type(exc).__name__)
+        attempts_count = None
+        latest_band = None
+
     last_session = sessions[0] if sessions else None
 
     return {
@@ -1139,6 +1153,8 @@ async def get_session_stats(
             "last_part":      last_session.get("part") if last_session else None,
             "last_mode":      last_session.get("mode") if last_session else None,
             "last_session_at": last_session.get("started_at") if last_session else None,
+            "attempts_count": attempts_count,
+            "latest_band":    latest_band,
         },
     }
 

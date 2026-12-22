@@ -26978,6 +26978,10 @@ export interface components {
             last_mode: string | null;
             /** Last Session At */
             last_session_at: string | null;
+            /** Attempts Count */
+            attempts_count?: number | null;
+            /** Latest Band */
+            latest_band?: number | null;
         };
         /** SessionStatusOut */
         SessionStatusOut: {
