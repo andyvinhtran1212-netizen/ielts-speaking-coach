@@ -128,18 +128,21 @@ function Player({ audioRef, content, label, listenCount, segment }: {
     audioRef.current?.setAttribute('src', content.audioUrl);
   };
   return (
-    <section aria-label={label} className={styles.player}>
-      <p className={styles.playerHead}>
-        <span>{label} · <span lang="en" className={styles.playerTitle}>{content.title}</span></span>
-        <span className={styles.playerCount}>Đã nghe {listenCount} lần</span>
-      </p>
-      <audio-player
-        ref={(node) => { audioRef.current = node; }}
-        src={content.audioUrl}
-        duration-hint={content.durationSeconds}
-        {...(segment ? { 'segment-start': segment.start, 'segment-end': segment.end, 'auto-loop': 'true' } : {})}
-        refetch-url={`/api/listening/content/${encodeURIComponent(content.id)}`}
-      />
+    <>
+      <section aria-label={label} className={styles.player}>
+        <p className={styles.playerHead}>
+          <span>{label} · <span lang="en" className={styles.playerTitle}>{content.title}</span></span>
+          <span className={styles.playerCount}>Đã nghe {listenCount} lần</span>
+        </p>
+        <audio-player
+          ref={(node) => { audioRef.current = node; }}
+          src={content.audioUrl}
+          duration-hint={content.durationSeconds}
+          {...(segment ? { 'segment-start': segment.start, 'segment-end': segment.end, 'auto-loop': 'true' } : {})}
+          refetch-url={`/api/listening/content/${encodeURIComponent(content.id)}`}
+        />
+      </section>
+      {/* Outside the sticky player: with the phone keyboard open it would cover the answer. */}
       {failed ? (
         <Notice
           kind="error"
@@ -150,7 +153,7 @@ function Player({ audioRef, content, label, listenCount, segment }: {
           Câu trả lời bạn đã nhập vẫn còn.
         </Notice>
       ) : null}
-    </section>
+    </>
   );
 }
 
