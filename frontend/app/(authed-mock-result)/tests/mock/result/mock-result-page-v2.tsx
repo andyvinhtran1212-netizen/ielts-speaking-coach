@@ -12,6 +12,7 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
 import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
+import { vnDateTime } from '@/lib/mock-exam-org-model.mjs';
 
 import {
   ResultContent, SKILL_LABELS, fmtBand, lrGapText, lrGaps, mockResultSummary, reviewCards, textOf,
@@ -89,13 +90,11 @@ function Sheet({ data, sittingId, sittings }: { data: MockResultPayload; sitting
           {displayed.map((skill) => {
             const correct = correctLine(lrSkills, skill.key);
             return (
-              <li key={skill.key} className={page.row} data-skill={skill.key}>
-                <div className={page.rowText}>
-                  <p className={page.itemTitle}>{skill.label}</p>
-                  {correct ? <p className={page.meta}>{correct}</p> : null}
-                  <SheetLinks cards={cards.filter((card) => card.skill === skill.key)} />
-                </div>
+              <li key={skill.key} className={styles.skill} data-skill={skill.key}>
+                <p className={page.itemTitle}>{skill.label}</p>
                 <p className={sheet.band}><span className={page.meta}>Band </span>{fmtBand(finalBands[skill.key])}</p>
+                {correct ? <p className={page.meta}>{correct}</p> : null}
+                <SheetLinks cards={cards.filter((card) => card.skill === skill.key)} />
               </li>
             );
           })}
@@ -174,7 +173,9 @@ export function MockResultPageV2() {
       </LearnerPage>
     );
   }
-  const { releasedAt } = mockResultSummary({ data: result, sittingId, v2: true });
+  // Vietnam time, no seconds. The printed sheet keeps the line it shares with the old page.
+  const released = vnDateTime(result.released_at);
+  const releasedAt = released ? `Công bố lúc ${released}` : '';
   return (
     <>
       <div className={styles.screen}>
