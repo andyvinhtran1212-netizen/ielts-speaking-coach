@@ -186,8 +186,11 @@
   font-weight: var(--av2-fw-strong);
 }
 
-.action {
+/* A 44px target; two classes so it wins over the small button's own height. */
+.row .action {
   flex: none;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
 }
 
 @media (max-width: 767px) {
