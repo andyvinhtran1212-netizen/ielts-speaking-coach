@@ -227,7 +227,9 @@ async function fixturePage(browser, initialState, {
     }
     if (request.method() === 'POST' && url.pathname === `/api/mock-exams/sittings/${SITTING_ID}/writing`) {
       state.writingDrafts.push(request.postDataJSON());
-      if (writingDraftAlwaysFails || state.current.sitting.writing_submitted_at) {
+      // Same rule as the server: no draft once Writing is submitted or being collected.
+      if (writingDraftAlwaysFails || state.current.sitting.writing_submitted_at
+          || state.current.collected_section === 'writing') {
         return route.fulfill(json({ detail: 'writing already collected' }, 409));
       }
       state.collectionOrder.push('writing-save');
@@ -264,6 +266,14 @@ async function fixturePage(browser, initialState, {
         return route.abort('failed');
       }
       if (finalWritingLostAck) return route.fulfill(json({ detail: 'already submitted' }, 409));
+      if (state.current.collected_section === 'writing') {
+        state.collectionOrder.push('writing-submit');
+        state.current.sitting.writing_submission = {
+          task1: { text: body.task1_text, submitted_at: '2026-08-17T02:00:00Z' },
+          task2: { text: body.task2_text, submitted_at: '2026-08-17T02:00:00Z' },
+        };
+        return route.fulfill(json(state.current.sitting));
+      }
       return route.fulfill(json({ ok: true }));
     }
     if (request.method() === 'POST' && url.pathname === '/api/listening/tests/attempts/listening-attempt-1/submit') {
@@ -480,10 +490,11 @@ check('Writing becomes read-only before its server ACK returns',
   !(await collectedWriting.page.getByLabel('Answer for Task 1').isEditable()));
 collectedWriting.state.releaseFlushAck();
 await collectedWriting.page.getByText(/Section submitted/).waitFor();
-check('Writing collection persists the latest draft before its server ACK',
-  collectedWriting.state.writingDrafts.at(-1)?.task1_text === 'Latest Writing text before collection.'
+check('Writing collection submits the latest text once before its server ACK',
+  collectedWriting.state.writingFinals.length === 1
+    && collectedWriting.state.writingFinals[0]?.task1_text === 'Latest Writing text before collection.'
     && collectedWriting.state.flushAcks.join(',') === 'writing'
-    && collectedWriting.state.collectionOrder.slice(-2).join(',') === 'writing-save,flush-ack:writing');
+    && collectedWriting.state.collectionOrder.slice(-2).join(',') === 'writing-submit,flush-ack:writing');
 await collectedWriting.context.close();
 
 const noLocalBackup = await fixturePage(browser, mockState({

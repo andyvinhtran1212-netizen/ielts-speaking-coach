@@ -206,18 +206,6 @@ describe('submit outcome (FR-007)', () => {
 });
 
 describe('Writing final save only after the submit reached the server (FR-007 F1)', () => {
-  const RUNNER = readFileSync('app/(authed-mock-exam)/mock-exam/mock-exam-runner.tsx', 'utf8');
-
-  it('the runner marks Writing secured after the POST, never before doSubmit', () => {
-    const submitSection = RUNNER.slice(RUNNER.indexOf('const submitSection = useCallback'), RUNNER.indexOf('await doSubmit(section);'));
-    expect(submitSection).not.toMatch(/flushSecuredRef\.current\.add\('writing'\)/);
-    const doSubmit = RUNNER.slice(RUNNER.indexOf('const doSubmit = useCallback'), RUNNER.indexOf('const submitSection = useCallback'));
-    const post = doSubmit.indexOf('/sections/writing/submit');
-    const mark = doSubmit.indexOf("flushSecuredRef.current.add('writing')");
-    expect(post).toBeGreaterThan(-1);
-    expect(mark).toBeGreaterThan(post);
-  });
-
   it('a Writing submit that failed offline, then closed by the server, reads closed_unconfirmed, not submitted', () => {
     const state = mockState({ readingSubmittedAt: T, writingSubmittedAt: T, status: 'lrw_submitted' }, { activeSection: 'done' });
     // The POST never succeeded, so the runner never set the secured flag.

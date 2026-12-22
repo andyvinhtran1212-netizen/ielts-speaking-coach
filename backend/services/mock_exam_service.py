@@ -2262,8 +2262,20 @@ def submit_section(
         # section's own clock hitting 0 — but it's a plain authenticated API
         # call, so enforce that server-side too (a small grace absorbs
         # client/server timing skew, not enough to game "who submits first").
+        #
+        # EXCEPT while the invigilator is collecting the section. Only Writing
+        # gets past the guard above in that state, and the pause refuses its
+        # drafts, so with time left on the clock this check also refused the one
+        # request still carrying the newest text (item 568). Once the sweep has
+        # completed there is nothing left to wait for and the check applies again.
+        being_collected = (
+            exam.get("collected_section") == section
+            and exam.get("collection_sweep_completed_section") != section
+        )
         remaining = section_time_remaining_seconds(exam, section)
-        if remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS:
+        if not being_collected and (
+            remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS
+        ):
             raise SittingConflictError(
                 f"Chưa hết giờ phần {section} — không thể nộp sớm."
             )
