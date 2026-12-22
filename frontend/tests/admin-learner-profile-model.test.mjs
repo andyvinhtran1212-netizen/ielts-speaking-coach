@@ -399,4 +399,13 @@ describe('Ghi chú chăm sóc model (#425)', () => {
     assert.equal(val.kind, 'validation');
     assert.ok(val.fieldErrors.body);
   });
+
+  it('reloads on create when the error has no HTTP status (network/timeout)', () => {
+    for (const err of [new Error('Network down'), { message: 'Request timed out' }, { status: 0 }, { status: null }]) {
+      const classified = classifyCareNoteError(err, 'create');
+      assert.equal(classified.kind, 'reload');
+      assert.match(classified.text, /Kiểm tra danh sách ghi chú trước khi gửi lại\./);
+    }
+    assert.equal(classifyCareNoteError(new Error('Network down'), 'read').kind, 'error');
+  });
 });

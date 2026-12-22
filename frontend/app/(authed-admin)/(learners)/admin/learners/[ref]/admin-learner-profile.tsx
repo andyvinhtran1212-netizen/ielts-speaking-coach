@@ -266,7 +266,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       ) : tab === 'hoc-tap' ? (
         <LearnerAttemptsTab learnerRef={learnerRef} />
       ) : tab === 'ghi-chu' ? (
-        <LearnerCareNotesTab learnerRef={learnerRef} focusSignal={careNoteFocus} />
+        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} />
       ) : tab === 'nhat-ky' ? (
         <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (

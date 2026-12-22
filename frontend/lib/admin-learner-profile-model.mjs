@@ -614,7 +614,9 @@ export function normalizeCareNotes(raw, now = new Date()) {
  */
 export function classifyCareNoteError(caught, action) {
   const err = /** @type {any} */ (caught && typeof caught === 'object' ? caught : {});
-  const status = Number(err.status);
+  const rawStatus = err.status;
+  const status = rawStatus === null || rawStatus === undefined || rawStatus === '' ? NaN : Number(rawStatus);
+  const hasHttpStatus = Number.isInteger(status) && status >= 100 && status <= 599;
   const detail = err.detail;
   const detailObj = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : null;
   const code = typeof err.code === 'string'
@@ -678,6 +680,18 @@ export function classifyCareNoteError(caught, action) {
       kind: 'validation',
       text: Object.keys(fieldErrors).length ? '' : (serverMessage || 'Dữ liệu ghi chú chưa hợp lệ.'),
       fieldErrors,
+    };
+  }
+
+  if (action === 'create' && !hasHttpStatus) {
+    // A network/timeout failure has no HTTP status, so the first POST may have
+    // committed on the server: reload the list without locking or clearing the draft.
+    return {
+      kind: 'reload',
+      text: serverMessage
+        ? `${serverMessage} Kiểm tra danh sách ghi chú trước khi gửi lại.`
+        : 'Không thực hiện được thao tác. Kiểm tra danh sách ghi chú trước khi gửi lại.',
+      fieldErrors: /** @type {Record<string, string>} */ ({}),
     };
   }
 

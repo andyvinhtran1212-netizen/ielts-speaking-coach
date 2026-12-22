@@ -678,5 +678,43 @@ describe('AdminLearnerProfile', () => {
       fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
       expect(await within(tab).findByText('Nội dung ghi chú không hợp lệ (1–4.000 ký tự).')).toBeTruthy();
     });
+
+    it('resets draft inputs when switching learnerRef so notes cannot be saved to the wrong profile', async () => {
+      const U2 = 'u-10000000-0000-0000-0000-0000000000b2';
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) => {
+        if (path.endsWith('/care-notes')) return Promise.resolve({ items: [] });
+        if (path.includes(U2)) return Promise.resolve({ ...detail(U2), summary: { ...summary, name: 'Trần Bảo Ngọc' } });
+        return Promise.resolve(detail());
+      });
+      const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+      const tabA = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tabA).findByText('Chưa có ghi chú chăm sóc nào.');
+      fireEvent.change(within(tabA).getByLabelText('Nội dung ghi chú'), { target: { value: 'Ghi chú nháp của A' } });
+      fireEvent.change(within(tabA).getByLabelText('Việc tiếp theo (tuỳ chọn)'), { target: { value: 'Gọi A' } });
+      fireEvent.change(within(tabA).getByLabelText('Ngày hẹn (tuỳ chọn)'), { target: { value: '2026-12-30' } });
+
+      rerender(<AdminLearnerProfile learnerRef={U2} />);
+      await screen.findByText(/Trần Bảo Ngọc/, { selector: '.lp-crumb' });
+      const tabB = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tabB).findByText('Chưa có ghi chú chăm sóc nào.');
+      expect((within(tabB).getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('');
+      expect((within(tabB).getByLabelText('Việc tiếp theo (tuỳ chọn)') as HTMLInputElement).value).toBe('');
+      expect((within(tabB).getByLabelText('Ngày hẹn (tuỳ chọn)') as HTMLInputElement).value).toBe('');
+    });
+
+    it('reloads the notes list when "Lưu" hits a network error without an HTTP status', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
+      api.postWith.mockRejectedValueOnce(new Error('Failed to fetch'));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tab).findByText('Chưa có ghi chú chăm sóc nào.');
+      fireEvent.change(within(tab).getByLabelText('Nội dung ghi chú'), { target: { value: 'Ghi chú bị timeout' } });
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+      expect(await within(tab).findByText(/Kiểm tra danh sách ghi chú trước khi gửi lại\./)).toBeTruthy();
+      await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(2));
+    });
   });
 });
