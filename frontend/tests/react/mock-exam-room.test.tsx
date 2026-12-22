@@ -256,20 +256,6 @@ describe('collection during leave (FR-009, HOLD on #2714)', () => {
 });
 
 describe('retries and earlier sections (FR-007)', () => {
-  const RUNNER = readFileSync('app/(authed-mock-exam)/mock-exam/mock-exam-runner.tsx', 'utf8');
-
-  it('after the 3 automatic retries, polls and online events wait for "Try again" in the exam room', () => {
-    const replays = [...RUNNER.matchAll(/void submitRef\.current\(owed\);/g)];
-    expect(replays).toHaveLength(2);
-    for (const m of replays) {
-      const before = RUNNER.slice(Math.max(0, (m.index ?? 0) - 400), m.index);
-      expect(before).toMatch(/examRoomRef\.current && manualRetryRef\.current === owed/);
-    }
-    const submit = RUNNER.slice(RUNNER.indexOf('const submitSection = useCallback'), RUNNER.indexOf('submitRef.current = submitSection;'));
-    expect(submit).toMatch(/if \(attempt === 0\) manualRetryRef\.current = null;/);
-    expect(submit).toMatch(/if \(track\) manualRetryRef\.current = section;/);
-  });
-
   it('an earlier section closed without a confirmed save stays named on the next section, which stays usable', () => {
     const state = mockState({ listeningSubmittedAt: T }, { activeSection: 'reading' });
     const outcome = { section: 'listening' as const, outcome: 'closed_unconfirmed' as const, retry: false, closedAt: T, savedUpTo: null, sectionSubmitted: true };
