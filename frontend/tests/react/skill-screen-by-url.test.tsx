@@ -78,11 +78,23 @@ const open = (skill: Skill, url: string) => {
 it.each<[Skill, string]>([
   ['writing', '/writing/dashboard?self_practice_prompt_id=p1'],
   ['writing', '/writing/dashboard?compose=1&sample=s'],
-  ['speaking', '/speaking?tab=fulltest'],
 ])('flag on, %s: %s reaches the page that can open it, not the hub', (skill, url) => {
   open(skill, url);
   expect(screen.getByText('existing page')).toBeTruthy();
   expect(screen.queryByText(/^hub/)).toBeNull();
+});
+
+it.each<[Skill, string]>([
+  ['speaking', '/speaking?tab=fulltest'],
+])('flag on, %s: %s opens its v2 screen; flag off, the existing page', (skill, url) => {
+  open(skill, url);
+  expect(screen.queryByText('existing page')).toBeNull();
+  expect(screen.queryByText(new RegExp(`^hub ${skill}`))).toBeNull();
+  expect(screen.getByText(/for a$/)).toBeTruthy();
+  cleanup();
+  flag.on = false;
+  open(skill, url);
+  expect(screen.getByText('existing page')).toBeTruthy();
 });
 
 it('the existing page rewriting its own address never swaps the tree', () => {
