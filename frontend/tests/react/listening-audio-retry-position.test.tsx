@@ -232,3 +232,38 @@ describe('reloading failed Listening audio', () => {
     expect(loads().currentTime).toBe(0); // practice never seeks on load; the learner does
   });
 });
+
+describe('audio failure wording', () => {
+  const alertText = () => container.querySelector('.ft-audio-error span')?.textContent;
+
+  async function openPlayer(search: string) {
+    if (!search.includes('mock_embed')) return enter(/Resume test/, search);
+    window.history.replaceState(null, '', `/listening/test/session${search}`);
+    ({ container } = render(<ListeningTestSession />)); // an embedded section enters by itself
+    await waitFor(() => expect(container.querySelector('.listening-next-player')).not.toBeNull());
+  }
+
+  it.each([
+    ['an ordinary test', '?id=paper-a', {}, ''],
+    ['a mock sitting', '?id=paper-a&sitting_id=sit-1', { attempt_purpose: 'mock_delivery', mock_sitting_id: 'sit-1' }, 'timer'],
+    ['an embedded mock section', '?id=paper-a&mock_embed=1', {}, 'timer'],
+  ])('mentions the timer only in a mock: %s', async (_name, search, extra, timer) => {
+    Object.defineProperty(window, 'MockHook', { configurable: true, value: {
+      active: () => true, attach: vi.fn(async () => {}), sectionElapsedSeconds: vi.fn(async () => 0),
+    } });
+    openAttempt(0, extra);
+    await openPlayer(search);
+    failsBeforeMetadata();
+    await waitFor(() => expect(alertText()).toBe(timer
+      ? 'Unable to load audio. Reload the audio; the test timer continues.'
+      : 'Unable to load audio. Reload the audio to continue.'));
+
+    await pressReload();
+    loads();
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('blocked'));
+    fireEvent.click(await screen.findByRole('button', { name: '▶ Play' }));
+    await waitFor(() => expect(alertText()).toBe(timer
+      ? 'Audio could not start. Reload the audio and select Play. The test timer continues.'
+      : 'Audio could not start. Reload the audio and select Play.'));
+  });
+});

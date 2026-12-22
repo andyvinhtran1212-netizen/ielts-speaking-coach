@@ -589,6 +589,8 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
 export function ListeningTestSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof listeningTestParams> | null>(null);
+  // Only a mock sitting is timed; the copy of an ordinary test must not mention a timer.
+  const timedByMock = Boolean(params?.sittingId || params?.mockEmbed);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
   // D-442: the attempt is pinned to the removed legacy page; show the notice, never navigate there.
   const [retiredAttempt, setRetiredAttempt] = useState(false);
@@ -683,12 +685,12 @@ export function ListeningTestSession() {
 
   const prepareAudioError = useCallback(() => {
     const msg = navigator.onLine
-      ? 'Unable to load audio. Reload the audio; the test timer continues.'
+      ? (timedByMock ? 'Unable to load audio. Reload the audio; the test timer continues.' : 'Unable to load audio. Reload the audio to continue.')
       : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
     audioErrorRef.current = msg;
     stopBuffering();
     return msg;
-  }, [stopBuffering]);
+  }, [stopBuffering, timedByMock]);
   // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
   // request and the DOM of the existing player.
   const [examRoom, setExamRoom] = useState(false);
@@ -1651,13 +1653,13 @@ export function ListeningTestSession() {
       setPlaying(false);
       setAudioPromptOpen(false);
       applyAudioError(navigator.onLine
-        ? 'Audio could not start. Reload the audio and select Play. The test timer continues.'
+        ? `Audio could not start. Reload the audio and select Play.${timedByMock ? ' The test timer continues.' : ''}`
         : 'You are offline and audio could not start. Keep this tab open; audio will reload when the connection returns.');
       // A rejected first play may be retried. A rejected RESUME must retain the
       // single-shot latch so it can never become a restart-from-zero affordance.
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
-  }, [audioEnded, playbackStarted, playing, practice]);
+  }, [audioEnded, playbackStarted, playing, practice, timedByMock]);
   const toggleAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -2316,7 +2318,7 @@ export function ListeningTestSession() {
     <section className="ft-rules" aria-labelledby="listening-sound-check-title">
       <h2 id="listening-sound-check-title">Sound check</h2>
       <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
-      <p>The sample is not part of the test.{!resumeAvailable ? ' The timer has not started.' : ''}</p>
+      <p>The sample is not part of the test.{!resumeAvailable ? (timedByMock ? ' The timer has not started.' : ' The test has not started.') : ''}</p>
       <div className="ft-audio-controls">
         <button
           className="ft-control-btn ghost"
