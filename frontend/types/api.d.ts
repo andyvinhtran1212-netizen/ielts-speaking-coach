@@ -457,6 +457,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/questions/followup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Followup Question
+         * @description SPK-FOLLOWUP-1 (D-085 / D-475): generate one follow-up question after
+         *     the last graded Part 3 question of a self-selected practice session.
+         *
+         *     Flag ``SPEAKING_FOLLOWUP_ENABLED`` defaults to False (404 when off).
+         *     Idempotent: at most one ``question_type='followup'`` row per session.
+         */
+        post: operations["create_followup_question_sessions__session_id__questions_followup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/responses": {
         parameters: {
             query?: never;
@@ -26745,6 +26769,11 @@ export interface components {
             results_sealed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
+            /**
+             * Followup Enabled
+             * @default false
+             */
+            followup_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -30716,6 +30745,39 @@ export interface operations {
         };
     };
     list_questions_sessions__session_id__questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_followup_question_sessions__session_id__questions_followup_post: {
         parameters: {
             query?: never;
             header?: {
