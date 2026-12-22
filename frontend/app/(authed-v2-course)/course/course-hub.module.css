@@ -237,6 +237,15 @@ a.meta {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Rows run to several lines here; a rule keeps two courses apart. */
+  .row {
+    padding: var(--av2-space-5) 0;
+  }
+
+  .row + .row {
+    border-top: var(--av2-rule-w) solid var(--av2-rule);
+  }
+
   /* Mục 354 (D-374): on a phone a long title shows two lines then "…"
      instead of one cut line. ≥768 keeps the one-line rule above. */
   .itemTitle {
