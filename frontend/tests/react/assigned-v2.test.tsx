@@ -254,6 +254,31 @@ it('re-practice block hidden when empty, shown with the sheet sentence; grading 
   expect(within(block).getByText(/không phải bài được giao/)).toBeTruthy();
 });
 
+const GRANTS = [{ code: 'RP 1/a', title: 'Luyện lại 6.5' }];
+const REPRACTICE = 'Khoá được cấp quyền luyện lại';
+
+it.each([
+  ['with assigned work', [item('x', 'todo', 'start')], true],
+  ['without assigned work', [], true],
+  ['without a class', [], false],
+])('D-681 %s: each re-practice course has a link to its lessons', async (_label, items, hasClass) => {
+  mount(payload(items as ReturnType<typeof item>[], { has_class: hasClass, repractice: GRANTS }));
+  const block = await screen.findByRole('region', { name: REPRACTICE });
+  expect(within(block).getByRole('link', { name: /^Xem bài học/ }).getAttribute('href')).toBe('/course?course=RP%201%2Fa');
+});
+
+it.each([true, false])('D-681: a failed grant read is said with a retry, the rest stays (class: %s)', async (hasClass) => {
+  mount(payload(hasClass ? [item('x', 'todo', 'start')] : [], { has_class: hasClass, degraded: ['repractice'] }));
+  expect(await screen.findByText('Chưa tải được khoá luyện lại.')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: REPRACTICE })).toBeNull();
+  if (hasClass) expect(screen.getByRole('region', { name: 'Cần làm' })).toBeTruthy();
+  else expect(screen.getByText(/Bạn chưa vào lớp nào\./)).toBeTruthy();
+  get.mockResolvedValue(payload([], { has_class: hasClass, repractice: GRANTS }));
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  expect(await screen.findByRole('region', { name: REPRACTICE })).toBeTruthy();
+  expect(screen.queryByText('Chưa tải được khoá luyện lại.')).toBeNull();
+});
+
 // ── "Tự luyện bài này" (T30b, FR-100) ─────────────────────────────────────────
 
 it('self-practice: Listening opens the public launch without the class item', async () => {

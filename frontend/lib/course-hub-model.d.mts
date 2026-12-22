@@ -6,12 +6,12 @@ export type CourseOnlineRow = {
 export type CourseOther = { slug: string; title: string; comingSoon: boolean };
 export type CourseClass = {
   name: string | null; teacher: string | null; courseTitle: string | null;
-  repractice: Array<{ code: string; title: string }>;
 };
 export type CourseHub = {
   online: CourseOnlineRow[];
   others: CourseOther[];
   klass: CourseClass | null;
+  granted: Array<{ code: string; title: string }>;
   assignedOpen: number;
   hasClass: boolean;
   selected: string | null;
@@ -24,7 +24,7 @@ export type CourseLessons = {
 };
 
 export function normalizeCourse(value: unknown): CourseHub | null;
-export function shouldRedirectToAssigned(course: CourseHub): boolean;
+export function shouldRedirectToAssigned(course: CourseHub, requested?: string | null): boolean;
 export function assignedCardLabel(count: number): string;
 export function onlineMeta(row: CourseOnlineRow): string;
 export function classMeta(klass: CourseClass): string;

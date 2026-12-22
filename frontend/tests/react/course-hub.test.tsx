@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CourseHubPage } from '@/app/(authed-v2-course)/course/course-hub';
 import CoursePage from '@/app/(authed-v2-course)/course/page';
-import { normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
+import { classMeta, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'loading', me: null } as { status: string; me: Record<string, unknown> | null } }));
@@ -242,19 +242,21 @@ it('no course, no class: empty online state exposes live library and account lin
   expect(docReplace).not.toHaveBeenCalled();
 });
 
-it('exposes live shortcuts to Grammar Wiki, Từ vựng, Luyện tập, and Tiến độ on /course (K-D52-S060)', async () => {
+it('exposes live shortcuts to Grammar Wiki, Từ vựng, Từ vựng của bạn, Luyện tập, and Tiến độ on /course (K-D52-S060)', async () => {
   mount(payload({ online: [online('G1')], has_online: true, selected: 'G1' }));
   const resources = await screen.findByRole('region', { name: 'Tài nguyên và luyện tập bổ trợ' });
   const links = within(resources).getAllByRole('link');
   expect(links.map((link) => link.querySelector('span')?.textContent)).toEqual([
     'Grammar Wiki',
     'Từ vựng',
+    'Từ vựng của bạn',
     'Luyện tập',
     'Tiến độ',
   ]);
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
     '/grammar',
     '/vocabulary',
+    '/vocabulary/hub',
     '/practice',
     '/progress',
   ]);
@@ -315,6 +317,93 @@ it('an account switch drops the previous account\'s pending answer', async () =>
   await act(async () => { releaseA(payload({ online: [online('A-ONLY')], has_online: true })); });
   await screen.findByRole('region', { name: 'Khoá online của bạn' });
   expect(screen.queryByText('Khoá A-ONLY')).toBeNull();
+});
+
+// ── courses granted without an online purchase (D-681) ───────────────────────
+
+const RP = { course_code: 'RP 1', title: 'Luyện lại 6.5' };
+const RP2 = { course_code: 'RP2', title: 'Luyện lại 7.0' };
+const KLASS = { name: 'Lớp 7.0', teacher_name: null, course_title: null, repractice: [RP, RP2] };
+
+it('?course= of a granted course: a class learner is not sent away and that course opens', async () => {
+  search.value = 'course=RP2';
+  mount(payload({ has_class: true, class: KLASS, repractice: [RP, RP2] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Luyện lại 7.0').closest('li')?.getAttribute('aria-current')).toBe('true');
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP2/lessons', undefined, expect.anything()));
+  expect(await screen.findByRole('heading', { level: 2, name: 'Luyện lại 7.0' })).toBeTruthy();
+  expect(docReplace).not.toHaveBeenCalled();
+});
+
+it.each(['', 'course=NOPE'])('a class learner with granted courses and "%s" still goes to the assigned work (FR-035)', async (query) => {
+  search.value = query;
+  mount(payload({ has_class: true, class: KLASS, repractice: [RP, RP2] }));
+  await waitFor(() => expect(docReplace).toHaveBeenCalledWith('/course/assigned'));
+  expect(screen.queryByRole('region', { name: 'Khoá của lớp' })).toBeNull();
+});
+
+it('picking another granted course changes the lessons without loading the page again', async () => {
+  search.value = 'course=RP2';
+  const body = payload({ has_class: true, class: KLASS, repractice: [RP, RP2] });
+  const view = mount(body);
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=RP%201');
+  search.value = 'course=RP+1';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP%201/lessons', undefined, expect.anything()));
+  expect(getWith.mock.calls.filter(([path]) => path === '/api/student/course')).toHaveLength(1);
+});
+
+it.each([
+  ['no online course', []],
+  ['an online course too', [online('G1')]],
+])('no class but granted courses, %s: the group is open, lists them and drops the invitation', async (_label, rows) => {
+  mount(payload({ online: rows, has_online: rows.length > 0, repractice: [RP] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Bạn chưa vào lớp nào. Đây là các khoá bạn được cấp quyền học.')).toBeTruthy();
+  expect(within(group).getByText('Luyện lại 6.5')).toBeTruthy();
+  expect(within(group).queryByRole('button', { name: 'Khoá của lớp' })).toBeNull();
+  expect(within(group).queryByRole('link')).toBeNull();
+  expect(docReplace).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['with a class', { has_class: true, class: { ...KLASS, repractice: [] } }],
+  ['without a class', {}],
+])('a failed grant read %s says the course list did not load, never "no courses"', async (_label, over) => {
+  mount(payload({ ...over, degraded: ['online'] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Chưa tải được danh sách khoá.')).toBeTruthy();
+  expect(group.textContent).not.toContain('Đây là các khoá');
+  expect(within(group).queryByRole('link')).toBeNull();
+});
+
+it('a failed class read keeps the granted courses usable', async () => {
+  mount(payload({ repractice: [RP], degraded: ['class'] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Luyện lại 6.5')).toBeTruthy();
+  expect(within(group).getByText(/Phần này chưa tải được/)).toBeTruthy();
+});
+
+it('an expired online purchase does not close the same course granted for re-practice', async () => {
+  search.value = 'course=G1';
+  mount(payload({ online: [online('G1', { state: 'expired', days_left: null })], has_online: true,
+    repractice: [{ course_code: 'G1', title: 'Luyện lại G1' }] }));
+  expect(await screen.findByText('Bài 2. Thì quá khứ')).toBeTruthy();
+  expect(screen.queryByText('Khoá đã hết hạn.')).toBeNull();
+});
+
+it('a payload from the server before D-681 still lists the class courses', () => {
+  const course = normalizeCourse(payload({ has_class: true, class: KLASS }));
+  expect(course?.granted.map((row) => row.code)).toEqual(['RP 1', 'RP2']);
+});
+
+it.each([
+  ['Lớp 7.0', 'Lớp 7.0'], ['lớp tối', 'lớp tối'], ['Lớp 7.0'.normalize('NFD'), 'Lớp 7.0'.normalize('NFD')],
+  ['A1', 'Lớp A1'], ['Lớpx', 'Lớp Lớpx'],
+])('the class line never says "Lớp Lớp": %s', (name, line) => {
+  expect(classMeta({ name, teacher: null, courseTitle: null })).toBe(line);
 });
 
 // ── page gate (flag) ──────────────────────────────────────────────────────────
