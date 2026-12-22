@@ -134,9 +134,15 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 /* ---- top bar bits (FR-013, FR-018) -------------------------------- */
 .barRight { display: inline-flex; align-items: center; gap: var(--av2-space-6); }
 .saveStatus { display: inline-flex; align-items: center; gap: var(--av2-space-3); }
-.saveStatus[data-tone='warning'] { color: var(--av2-danger); }
+/* The bar is ink and the phone's line is paper: the warning takes the colour of where it stands. */
+.saveStatus[data-tone='warning'] > span { color: inherit; font-weight: var(--av2-fw-strong); }
+.saveIcon { flex-shrink: 0; }
+/* A 44px target that takes less room than its height, so the line around it stays low. */
 .textButton {
-  padding: 0;
+  min-width: var(--av2-control-md);
+  min-height: var(--av2-control-md);
+  margin-block: calc(-1 * var(--av2-space-3));
+  padding: 0 var(--av2-space-2);
   border: 0;
   background: none;
   color: inherit;
@@ -145,12 +151,16 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
   text-decoration: underline;
   cursor: pointer;
 }
-.textButton:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.textButton:focus-visible { outline: var(--av2-focus); outline-color: currentColor; outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
 .fiveLeft, .offlineLabel { font-weight: var(--av2-fw-strong); }
 /* The top bar on a phone has no room for every label: the clock always stays, "Offline" goes before
    "5 minutes left", and that one, which the live region has said, leaves the narrowest bars. */
 @media (max-width: 767px) {
   .topBar[data-offline] .fiveLeft { display: none; }
+}
+/* A tablet held upright: disconnected with an answer not saved is the fullest bar; the icon goes, the words stay. */
+@media (max-width: 843px) {
+  .topBar[data-offline] .saveIcon { display: none; }
 }
 @media (max-width: 399px) {
   .topBar .fiveLeft { display: none; }
