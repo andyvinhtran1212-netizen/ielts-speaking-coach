@@ -229,12 +229,18 @@ export function createProgrammeResaveSchedule({ delays, run, isOnline, onWaiting
     timer = null;
   }
 
+  /** Nothing waits any more once a run starts; `failed` says so again if it books the next one. */
+  function start() {
+    onWaiting(false);
+    run();
+  }
+
   /** A save failed and could work later. */
   function failed() {
     owed = true;
     if (timer !== null) return;
     if (!isOnline() || used >= delays.length) { onWaiting(false); return; }
-    timer = setTimeout(() => { timer = null; run(); }, delays[used]);
+    timer = setTimeout(() => { timer = null; start(); }, delays[used]);
     used += 1;
     onWaiting(true);
   }
@@ -250,7 +256,7 @@ export function createProgrammeResaveSchedule({ delays, run, isOnline, onWaiting
   function runNow() {
     cancelTimer();
     used = 0;
-    run();
+    start();
   }
 
   /** Nothing is left to re-save, or the page is going away. */

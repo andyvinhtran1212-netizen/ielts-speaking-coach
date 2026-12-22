@@ -170,6 +170,17 @@ test('545: several failures share one timer; the network returning runs at once 
   assert.equal(seen.runs, 2);
 });
 
+test('545: a run that starts is no longer waiting, by timer or at once', (t) => {
+  const { schedule, seen } = scheduleHarness(t, { delays: [10, 20] });
+  schedule.failed();
+  t.mock.timers.tick(10);
+  assert.deepEqual([seen.runs, seen.waiting], [1, false]);
+  schedule.failed();
+  assert.equal(seen.waiting, true);
+  schedule.runNow();
+  assert.deepEqual([seen.runs, seen.waiting], [2, false]);
+});
+
 test('545: offline spends no try; stop() cancels what was waiting', (t) => {
   const { schedule, seen } = scheduleHarness(t, { delays: [10], online: false });
   schedule.failed();

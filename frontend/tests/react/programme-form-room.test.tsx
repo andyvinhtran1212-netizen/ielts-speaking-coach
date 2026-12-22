@@ -194,6 +194,21 @@ describe('failed answers go again by themselves (545)', () => {
     expect(screen.getByRole('button', { name: 'Thử lưu lại' })).toBeTruthy();
   });
 
+  it.each([409, 422, 401])('a busy server that then refuses for good (%i) stops the text from promising a re-save', async (status) => {
+    await open();
+    api.patchWith.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }));
+    api.patchWith.mockRejectedValue(Object.assign(new Error('refused'), { status }));
+    pick(/Cả hai/);
+    await settle();
+    expect(screen.getByText('Chưa lưu được, đang thử lại')).toBeTruthy();
+    await settle(2000);
+    expect(sent()).toHaveLength(2);
+    expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
+    expect(screen.getByText('Chưa lưu được')).toBeTruthy();
+    await settle(600000);
+    expect(sent()).toHaveLength(2);
+  });
+
   it('signed out: neither the timer nor the network returning sends', async () => {
     await open();
     api.patchWith.mockRejectedValue(Object.assign(new Error('401'), { status: 401 }));
