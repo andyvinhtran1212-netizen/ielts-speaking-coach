@@ -172,6 +172,19 @@
   }
 }
 
+/* The window scrolls a focused link clear of the fixed bar (and of the tab bar under it), so keyboard users see where they are.
+   `.bar.bar`: outranks the shell's own scroll padding, which counts only the tab bar. */
+@media (max-width: 1023px) {
+  html:has(.bar.bar) { scroll-padding-bottom: calc(var(--av2-control-lg) + var(--av2-space-7)); }
+  /* Room under the learner footer, or its links stay behind the bar at the end of the page. */
+  body:has(.bar):has(nav[aria-label='Thanh mục chính']:not([hidden])) footer { padding-bottom: calc(var(--av2-control-lg) + var(--av2-space-7)); }
+}
+@media (max-width: 767px) {
+  html:has(.bar.bar):has(nav[aria-label='Thanh mục chính']:not([hidden])) {
+    scroll-padding-bottom: calc(var(--av2-control-lg) + var(--av2-space-7) + var(--av2-bottombar-h) + env(safe-area-inset-bottom));
+  }
+}
+
 /* The bar must not cover the keyboard while the alert email is being typed. */
 .page:has(form[data-open-alert] input:focus) .bar { display: none; }
 
@@ -181,3 +194,6 @@
   .panel { position: sticky; top: calc(var(--av2-topbar-h) + var(--av2-space-4)); }
   .bar { display: none; }
 }
+
+/* A fixed bar would repeat on every printed page. */
+@media print { .bar { display: none; } }
