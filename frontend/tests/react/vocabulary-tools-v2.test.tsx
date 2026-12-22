@@ -124,6 +124,7 @@ beforeAll(async () => {
 beforeEach(() => {
   learnerV2 = true;
   account = {};
+  auth.user = { id: 'learner-1', email: 'a@example.test' };
   holdProfile = null;
   writes = [];
   writeReply = fillInReply;
@@ -164,7 +165,7 @@ beforeEach(() => {
         : await read(path);
       return new Response(JSON.stringify(payload), { status: 200 });
     } catch (error) {
-      return new Response(JSON.stringify({ detail: (error as Error).message }), { status: 500 });
+      return new Response(JSON.stringify({ detail: (error as Error).message }), { status: (error as { status?: number }).status ?? 500 });
     }
   }));
 });
@@ -185,6 +186,15 @@ function open(url: string) {
   const path = url.split('?')[0];
   return render(path === '/vocabulary/flashcards' ? <FlashcardsPage /> : path === '/vocabulary/fill-in' ? <D1ExercisePage /> : <AdvancedVocabularyPage />);
 }
+/** Another learner signs in on the same page, with the URL left as it was. */
+function signInAs(id: string) {
+  auth.user = { id, email: 'b@example.test' };
+  account = { id };
+  setAuthMeAccount(id);
+  const session = { access_token: `tok-${id}`, user: { id } };
+  (window as { getSupabase?: unknown }).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session } }) } });
+}
+
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const press = (name: string | RegExp) => fireEvent.click(button(name));
 
@@ -274,6 +284,36 @@ it('fill-in: a failed save keeps the answer, blocks the next question and retrie
   expect(await screen.findByText('Đã lưu bài.')).toBeTruthy();
   const ids = writes.filter((write) => write.path.endsWith('/attempt')).map((write) => write.body.client_attempt_id);
   expect(new Set(ids).size).toBe(1);
+});
+
+it.each([true, false])('fill-in, another account signs in (learner_v2 %s): the ?session= of the first is refused, dropped and not shown', async (on) => {
+  learnerV2 = on;
+  const resume = `/api/exercises/d1/sessions/${SESSION}`;
+  replies[resume] = { session: { id: SESSION, status: 'active', total_count: 2, exercise_ids: EX, exercise_snapshot: exercises }, attempts: [] };
+  const view = open(`/vocabulary/fill-in?session=${SESSION}`);
+  await screen.findByRole('button', { name: 'right0' });
+
+  replies[resume] = Object.assign(new Error('Session not found'), { status: 404 });
+  signInAs('learner-2');
+  view.rerender(<D1ExercisePage />);
+  expect(await screen.findByRole('button', { name: 'Bắt đầu phiên mới' })).toBeTruthy();
+  expect(screen.queryByText(/Sentence 1/)).toBeNull();
+  expect(window.location.search).toBe('');
+  expect(writes).toHaveLength(0);
+});
+
+it.each([true, false])('lesson, another account signs in (learner_v2 %s): the lesson is read again and nothing typed is carried over', async (on) => {
+  learnerV2 = on;
+  replies['/api/advanced-vocab/lessons/bank-1'] = lesson(STEPS.slice(0, 4));
+  const view = open(LESSON_URL);
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'private to A' } });
+
+  signInAs('learner-2');
+  view.rerender(<AdvancedVocabularyPage />);
+  await waitFor(() => expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe(''));
+  const reads = [...vi.mocked(window.api.get).mock.calls].filter(([path]) => String(path).startsWith('/api/advanced-vocab/lessons/'));
+  expect(reads).toHaveLength(2);
+  expect(writes).toHaveLength(0);
 });
 
 it('fill-in: an account without the feature sees why and a way back', async () => {
