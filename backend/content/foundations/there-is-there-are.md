@@ -36,7 +36,6 @@ next_articles:
 - singular-vs-plural
 - countable-vs-uncountable
 - sentence-elements
-- there-is-vs-it-is
 pathways:
 - grammar-for-beginners
 anchors:
