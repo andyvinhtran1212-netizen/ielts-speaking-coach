@@ -278,6 +278,8 @@
       var session = sessionResult && sessionResult.data && sessionResult.data.session;
       opts.assertSessionOwner(session && session.access_token && session.user ? session.user.id : null);
       token = session.access_token;
+      // Lượt `keepalive` sau đó phải mang token mới này, không phải token lúc mở trang.
+      _lastToken = token;
     } else {
       token = (opts && opts.keepalive && _lastToken !== null)
         ? _lastToken
