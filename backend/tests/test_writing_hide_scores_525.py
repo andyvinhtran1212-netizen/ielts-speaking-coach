@@ -126,18 +126,34 @@ def test_strip_attained_band_sentences_keeps_pure_target_advice():
 
 
 def test_strip_attained_band_sentences_catches_r2_forms_and_splits_newlines():
+    from services import essay_service
+
     for leaked in (
         "Bài viết của bạn được 6.5/9.",
         "Band điểm tổng thể: 6.5.",
         "Điểm tổng: 6,5.",
         "Bài đạt khoảng 6.5.",
+        "Band 6.5 từ giám khảo AI.",
+        "Bài nằm ở band 6 từ góc nhìn giám khảo.",
+        "6.5/9 từ giám khảo",
+        "Band 6 lỗi ngữ pháp nhiều.",
+        "Band 6 errors remain.",
+        "Bài đạt 6.5 từ giám khảo.",
     ):
         assert strip_attained_band_sentences(leaked) == _HIDDEN_SCORE_SUMMARY_FALLBACK, leaked
+        assert essay_service._strip_band_claims(leaked, empty_fallback="EMPTY") == "EMPTY", leaked
 
     assert strip_attained_band_sentences("Overall Band Score: 6.5\nBố cục rõ.") == "Bố cục rõ."
     assert strip_attained_band_sentences("Điểm tổng: 6,5.\nCần mở rộng ví dụ.") == "Cần mở rộng ví dụ."
-    # Non-band counts stay intact even with "đạt" wording.
-    assert strip_attained_band_sentences("Em đạt 3 ý chính rõ ràng.") == "Em đạt 3 ý chính rõ ràng."
+    # Non-band integer counts in num2 stay intact.
+    for kept in (
+        "Em đạt 3 ý chính rõ ràng.",
+        "Bài được 4 đoạn",
+        "Bạn đạt 2 ý chính",
+        "Bài được 5 ví dụ tốt",
+    ):
+        assert strip_attained_band_sentences(kept) == kept, kept
+        assert essay_service._strip_band_claims(kept, empty_fallback="EMPTY") == kept, kept
 
 
 def test_get_my_essay_and_word_export_redact_takeaways_and_criteria_prose(monkeypatch):

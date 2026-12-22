@@ -54,16 +54,19 @@ _HIDDEN_SCORE_SUMMARY_FALLBACK = (
 )
 # Shared attained-band mention detector (used by both student hidden-score
 # redaction and mock blind grading so the two paths never drift apart).
+# Unit exclusions apply ONLY to bare integer matches in the num2 branch
+# ("bài được 4 đoạn"); explicit band/score/điểm (num1), x/9 (num3), and
+# any .5/,5 decimal score always match regardless of following words.
 _BAND_MENTION_RE = re.compile(
     r"(?:"
     r"\b(?:ielts\s*)?(?:overall\s*)?(?:band(?:\s*điểm)?(?:\s*tổng(?:\s*thể)?)?|score|điểm(?:\s*số|\s*tổng(?:\s*thể)?)?)\s*(?:score\s*)?"
-    r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*(?P<num1>[0-9](?:[.,][05])?)"
-    r"|\b(?:bài(?:\s+(?:viết|làm))?(?:\s+(?:này|của\s+(?:em|bạn)))?|em|bạn)\s+(?:hiện\s+)?(?:đạt|được|ở(?:\s+mức)?)\s*(?:khoảng|tầm|band|điểm|mức|:|\s){0,3}\s*(?P<num2>[0-9](?:[.,][05])?)"
-    r"|\b(?P<num3>[0-9](?:[.,][05])?)\s*/\s*9(?:[.,]0)?"
-    r")"
-    r"(?!\w|[.,]\d|\s*(?:phút|câu|từ|đoạn|lần|ý|minutes?|words?|sentences?|paragraphs?|"
+    r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*(?P<num1>[0-9](?:[.,][05])?)(?!\w|[.,]\d)"
+    r"|\b(?:bài(?:\s+(?:viết|làm))?(?:\s+(?:này|của\s+(?:em|bạn)))?|em|bạn)\s+(?:hiện\s+)?(?:đạt|được|ở(?:\s+mức)?)\s*(?:khoảng|tầm|band|điểm|mức|:|\s){0,3}\s*"
+    r"(?P<num2>[0-9][.,][05](?!\w|[.,]\d)|[0-9](?!\w|[.,]\d|\s*(?:phút|câu|từ|đoạn|lần|ý|ví\s+dụ|minutes?|words?|sentences?|paragraphs?|"
     r"ideas?|reasons?|examples?|arguments?|issues?|errors?|mistakes?|"
-    r"ý\s+chính|luận\s+điểm|lỗi)\b)",
+    r"ý\s+chính|luận\s+điểm|lỗi)\b))"
+    r"|\b(?P<num3>[0-9](?:[.,][05])?)\s*/\s*9(?:[.,]0)?(?!\w|[.,]\d)"
+    r")",
     re.IGNORECASE,
 )
 _HIDDEN_SCORE_ROW_KEYS = (
