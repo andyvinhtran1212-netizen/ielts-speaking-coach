@@ -78,7 +78,7 @@ export function PracticeExamRoom({
 }) {
   useHideSiteChrome();
   const strings = speakingRoomStrings(mode);
-  const elapsed = useElapsed(activeState !== 'loading' && activeState !== 'error');
+  const elapsed = useElapsed(!['loading', 'error', 'completion', 'test-results'].includes(activeState));
   const title = typeof view.frame?.contextLabel === 'string' && view.frame.contextLabel ? view.frame.contextLabel : 'Speaking';
   // practice.js writes "Part 1 · <topic>"; with no topic it leaves "Part 1 · ",
   // which the bar would print as "Speaking · Part 1 ·".

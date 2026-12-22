@@ -1724,6 +1724,10 @@
     if (_testMode === 'test_full') {
       // Eager upload — fire and forget; backend finalize handles aggregation
       _submitGradingEager(_sessionId, questionId, _recordedBlob);
+      // The upload queue holds this take now and guards it until the server
+      // confirms it. Left dirty, the completion screen warned about recordings
+      // the server already had.
+      if (_getNativeFullTest()) _recordingDirty = false;
       _advanceTestMode();
       return;
     }
