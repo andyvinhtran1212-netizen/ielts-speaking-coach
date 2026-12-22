@@ -6,11 +6,11 @@
 .header { margin-bottom: var(--av2-space-8); }
 .eyebrow { margin: 0 0 var(--av2-space-4); font-size: var(--av2-fs-14); color: var(--av2-muted); }
 .title.title { margin: 0 0 var(--av2-space-6); font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); font-weight: var(--av2-fw-strong); line-height: var(--av2-lh-tight); color: var(--av2-ink); overflow-wrap: anywhere; }
-.lead { margin: 0; font-size: var(--av2-fs-18); color: var(--av2-ink); line-height: var(--av2-lh-body); }
+.lead { margin: 0; font-size: var(--av2-fs-18); color: var(--av2-ink); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
 .hold { margin: 0 0 var(--av2-space-8); padding: var(--av2-space-6) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); border-bottom: var(--av2-rule-w) solid var(--av2-rule); line-height: var(--av2-lh-body); color: var(--av2-ink); }
 
 .block { margin: 0 0 var(--av2-space-8); padding-top: var(--av2-space-6); border-top: var(--av2-rule-strong-w) solid var(--av2-ink); line-height: var(--av2-lh-body); color: var(--av2-ink); }
-.block p { margin: 0 0 var(--av2-space-4); }
+.block p { margin: 0 0 var(--av2-space-4); overflow-wrap: anywhere; }
 .blockTitle { margin: 0 0 var(--av2-space-6); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 
 .copyList { margin: 0 0 var(--av2-space-7); padding: 0; }
@@ -42,7 +42,7 @@
 .facts { margin: 0 0 var(--av2-space-8); padding: 0; }
 .facts > div { display: grid; grid-template-columns: 9rem 1fr; gap: var(--av2-space-6); padding: var(--av2-space-5) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
 .facts dt { color: var(--av2-muted); font-size: var(--av2-fs-14); }
-.facts dd { margin: 0; color: var(--av2-ink); line-height: var(--av2-lh-body); }
+.facts dd { margin: 0; color: var(--av2-ink); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
 .carry { display: block; margin-top: var(--av2-space-3); }
 
 .contactRows { margin: var(--av2-space-4) 0 var(--av2-space-6); padding: 0; }
