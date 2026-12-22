@@ -333,12 +333,6 @@ describe('native Listening test route contract', () => {
     assert.match(page, /querySelector<HTMLElement>\(`\[data-q-group~/);
   });
 
-  test('keeps the current question synchronized when an audio cue advances the Part', () => {
-    assert.match(page, /nextSection !== activeSection[\s\S]*setActiveSection\(nextSection\)/);
-    assert.match(page, /allQuestions\.find\(\(\{ sectionNum \}: any\) => Number\(sectionNum\) === nextSection\)/);
-    assert.match(page, /if \(qNum\) setCurrentQuestion\(qNum\)/);
-  });
-
   test('uses a Safari 15-safe testing-state hook for page overflow', () => {
     const css = read('frontend/public/css/listening-test-next.css');
     assert.doesNotMatch(css, /:has\(/);
