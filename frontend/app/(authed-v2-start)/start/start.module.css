@@ -41,7 +41,7 @@
 
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-9) var(--av2-space-7) var(--av2-space-11); }
-  .title { font-size: var(--av2-fs-24); }
+  .title.title { font-size: var(--av2-fs-24); }
   .facts > div { grid-template-columns: 1fr; gap: var(--av2-space-2); }
   .actions { flex-direction: column; align-items: stretch; }
 }
