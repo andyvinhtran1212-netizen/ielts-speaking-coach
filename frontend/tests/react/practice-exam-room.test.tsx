@@ -70,6 +70,31 @@ describe('flag on', () => {
     return p;
   }
 
+  it('UIBASE-0056 FR-025: a Full Test is light for a learner on dark, practice follows the site, the choice comes back', async () => {
+    const root = document.documentElement;
+    localStorage.setItem('av-theme', 'dark');
+    root.setAttribute('data-theme', 'dark');
+    try {
+      const practice = shell(roomPlayer());
+      expect(root.getAttribute('data-theme')).toBe('dark');
+      practice.unmount();
+
+      const p = roomPlayer();
+      p.updateView('frame', { examRoomSessionMode: 'test_full' });
+      const full = shell(p);
+      expect(root.getAttribute('data-theme')).toBe('light');
+      // Another part of the site applying the stored theme mid-test.
+      root.setAttribute('data-theme', 'dark');
+      await waitFor(() => expect(root.getAttribute('data-theme')).toBe('light'));
+      expect(localStorage.getItem('av-theme')).toBe('dark');
+      full.unmount();
+      expect(root.getAttribute('data-theme')).toBe('dark');
+    } finally {
+      localStorage.removeItem('av-theme');
+      root.removeAttribute('data-theme');
+    }
+  });
+
   it('offers a retry only when the resumed completion failed', () => {
     const p = roomPlayer('error');
     const retry = vi.fn();

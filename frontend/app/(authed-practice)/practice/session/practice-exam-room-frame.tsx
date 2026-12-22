@@ -18,6 +18,7 @@ import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import { FocusShell, FocusStatus, FocusTimer } from '@/components/ui/shell/focus-shell';
 import { speakingRoomStrings, type SpeakingRoomMode } from '@/lib/exam-room/strings-speaking.mjs';
+import { getEffectiveTheme } from '@/lib/theme-toggle.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -56,6 +57,30 @@ function useHideSiteChrome() {
   }, []);
 }
 
+/**
+ * UIBASE-0056 FR-025: a full-test room is always light. FocusShell keeps its own
+ * colours light; the legacy body inside takes the site's colours from <html>,
+ * which left light-theme ink on dark cards and the reverse. The learner's stored
+ * choice is not touched and comes back with the room gone.
+ */
+function useLightSiteTheme(active: boolean) {
+  useLayoutEffect(() => {
+    if (!active) return undefined;
+    const root = document.documentElement;
+    const keepLight = () => {
+      if (root.getAttribute('data-theme') !== 'light') root.setAttribute('data-theme', 'light');
+    };
+    keepLight();
+    // The device switching to dark mid-test is applied by theme-toggle.js.
+    const observer = new MutationObserver(keepLight);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => {
+      observer.disconnect();
+      root.setAttribute('data-theme', getEffectiveTheme());
+    };
+  }, [active]);
+}
+
 // tokens.css declares the font stacks on `.av2-root` only; the room root sets
 // the same two stacks, so FocusShell finds them without base.css on the body.
 const FONT_STACKS = {
@@ -77,6 +102,7 @@ export function PracticeExamRoom({
   children: ReactNode;
 }) {
   useHideSiteChrome();
+  useLightSiteTheme(mode === 'test');
   const strings = speakingRoomStrings(mode);
   const elapsed = useElapsed(!['loading', 'error', 'completion', 'test-results'].includes(activeState));
   const title = typeof view.frame?.contextLabel === 'string' && view.frame.contextLabel ? view.frame.contextLabel : 'Speaking';
