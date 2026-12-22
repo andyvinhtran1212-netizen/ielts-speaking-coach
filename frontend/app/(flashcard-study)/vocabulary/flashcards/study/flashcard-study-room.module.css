@@ -29,6 +29,9 @@
   border: var(--av2-rule-w) solid var(--av2-ink);
   background: var(--av2-surface);
 }
+/* The front does not scroll inside: on a short window the page scrolls rather
+   than letting the listen button slide under the flip button. */
+.card:not([data-flipped]) { flex-shrink: 0; min-height: min-content; }
 .frontSide { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .frontAudio { flex: 0 0 auto; display: flex; justify-content: center; padding: 0 var(--av2-space-6) var(--av2-space-7); text-align: center; }
 .front, .back { flex: 1 1 auto; min-width: 0; animation: face-in 160ms ease-out; }
@@ -103,6 +106,12 @@
   .rate kbd { display: none; }
   .stage { gap: var(--av2-space-4); }
   .rate { padding: var(--av2-space-3) var(--av2-space-4); }
+}
+/* A phone on its side: the listen button moves next to the word. */
+@media (max-height: 500px) {
+  .front { gap: var(--av2-space-4); padding: var(--av2-space-6); }
+  .frontSide { flex-direction: row; align-items: stretch; }
+  .frontAudio { align-items: center; padding: 0 var(--av2-space-8) 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .front, .back { animation: none; }

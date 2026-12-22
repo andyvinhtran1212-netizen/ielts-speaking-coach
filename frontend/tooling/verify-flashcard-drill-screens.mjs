@@ -109,6 +109,23 @@ for (const [label, viewport] of [['1280x800', { width: 1280, height: 800 }], ['3
     await run.context.close();
   }
 }
+// A phone on its side: the listen button on the front stays inside the card,
+// clear of the flip button, and takes a click at its centre and its lower edge.
+{
+  const run = await open({ width: 844, height: 390 }, 'light');
+  await run.page.waitForTimeout(300);
+  if (OUT) await run.page.screenshot({ path: `${OUT}/flashcard-drill-844x390-light-front.png` });
+  const front = await run.page.evaluate(() => {
+    const listen = document.querySelector('button[aria-label^="Nghe phát âm"]');
+    const flip = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Lật thẻ');
+    listen.scrollIntoView({ block: 'center' });
+    const l = listen.getBoundingClientRect(); const f = flip.getBoundingClientRect(); const x = l.left + l.width / 2;
+    const hits = (y) => listen.contains(document.elementFromPoint(x, y));
+    return { gap: Math.round(f.top - l.bottom), hits: hits(l.top + l.height / 2) && hits(l.bottom - 3), wide: document.documentElement.scrollWidth - innerWidth };
+  });
+  check('844x390 front: the listen button is above the flip button and fully clickable', front.gap > 0 && front.hits && front.wide <= 1, JSON.stringify(front));
+  await run.context.close();
+}
 // Codex P1/P2 on #2597, personal stack with a signed-in synthetic account:
 // a review the server keeps refusing with 401 must not loop while the account
 // still reads as signed in, and a pending rating (failed or sending) guards reload.
