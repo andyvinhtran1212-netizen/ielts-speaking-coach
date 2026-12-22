@@ -243,3 +243,35 @@ for (const size of [{ width: 390, height: 664 }, { width: 360, height: 640 }]) {
     expect((await reach()).player).toBe(true);
   });
 }
+
+for (const skill of ['reading', 'listening']) {
+  test(`${skill} 390x844: Tab and Shift+Tab never leave a control behind the bottom bars or cut at the side`, async ({ page }) => {
+    await open(page, skill, { width: 390, height: 844 });
+    await page.addStyleTag({ content: '*{scroll-behavior:auto!important}' });
+    const at = () => page.evaluate(() => {
+      const el = document.activeElement; if (!el || el === document.body) return null;
+      const r = el.getBoundingClientRect(); const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      return { name: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40), seen: Boolean(hit && (el.contains(hit) || hit.contains(el))) };
+    });
+    await page.locator(`${SKILLS[skill].card(1)} [aria-expanded]`).first().focus();
+    const behind = []; let stops = 0;
+    for (const key of ['Tab', 'Shift+Tab']) {
+      for (let n = 0; n < 60; n += 1) {
+        await page.keyboard.press(key);
+        const now = await at();
+        if (now) { stops += 1; if (!now.seen) behind.push(`${key} ${now.name}`); }
+      }
+    }
+    expect(stops).toBeGreaterThan(80);
+    expect(behind).toEqual([]);
+  });
+}
+
+test('the survey buttons show which one has the keyboard', async ({ page }) => {
+  await open(page, 'reading', { width: 1280, height: 800 });
+  const star = page.getByRole('radio', { name: '2 sao' }).first();
+  await page.getByRole('radio', { name: '1 sao' }).first().focus();
+  await page.keyboard.press('Tab');
+  await expect(star).toBeFocused();
+  expect(await star.evaluate((el) => { const s = getComputedStyle(el); return [s.outlineStyle, s.outlineWidth]; })).toEqual(['solid', '3px']);
+});

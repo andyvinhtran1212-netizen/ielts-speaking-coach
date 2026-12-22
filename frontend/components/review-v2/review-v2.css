@@ -178,6 +178,8 @@ body.exam-chrome:has(.rv2-root) .av-fb {
 
 /* White text on the light dark-mode red is 2.09:1. */
 body.exam-chrome:has(.rv2-root) .av-fb :is(.fb-btn--flag, .fb-qnum.is-on, .fb-qnum[aria-pressed='true']) { color: var(--av2-on-accent); }
+/* feedback.css draws focus with a shadow, and the v2 tokens turn shadows off. */
+body.exam-chrome:has(.rv2-root) .av-fb :is(button, textarea):focus-visible { outline: var(--av2-focus); outline-offset: 2px; }
 body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-modal__x) { min-width: 44px; min-height: 44px; }
 
 /* Head */
@@ -563,6 +565,9 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 .rv2-root .exam-palette__q.rr-nav-q:focus-visible,
 .rv2-root .lr-bottombar .lr-nav-q:focus-visible { outline: var(--av2-focus); outline-offset: -4px; }
 
+/* The row scrolls sideways: Tab never leaves a number half cut at its edge. */
+.rv2-root .exam-palette__grid { scroll-padding-inline: 44px; }
+
 /* /listening/programmes/result: the result band of the sheet PhieuKetQua. */
 .rv2-root .programme-result { width: auto; margin: 0; padding: 0; color: var(--av2-ink); font-family: var(--av2-font-sans); }
 
@@ -675,7 +680,7 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 .rv2-root .exam-state-msg { margin: 0; text-align: left; }
 
 /* What the page scrolls to (a question number, Tab) stops clear of the strip.
- * On a phone the cards keep their own scroll-margin. */
+ * A phone also has the shell's bar at the bottom: see its own rule below. */
 @media (min-width: 768px) {
   html:has(.rv2-root) {
     scroll-padding-top: var(--av2-space-7);
@@ -743,6 +748,11 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
    * strip keeps only the player there: every question is in the list above. */
   .rv2-root :is(.exam-palette, .lr-bottombar) { bottom: calc(var(--av2-bottombar-h) + env(safe-area-inset-bottom)); }
   .rv2-root .lr-palette-strip { display: none; }
+
+  /* Tab and jumps stop above the strip and the bar under it. !important: the shell reserves the bar alone, for every page. */
+  html:has(.rv2-root) { scroll-padding-bottom: calc(var(--rv2-strip-h, 0px) + var(--av2-bottombar-h) + env(safe-area-inset-bottom) + var(--av2-space-4)) !important; }
+  .rv2-root :is(.rr-card, .lr-card) { scroll-margin-bottom: 0; }
+  .rv2-root :is(.exam-palette, .lr-bottombar) :is(button, audio-player) { scroll-margin-bottom: -50vh; }
   .rv2-root :is(.exam-palette, .lr-bottombar) { width: auto; max-width: none; margin-inline: calc(-1 * var(--av2-space-7)); padding-inline: var(--av2-space-7); }
 }
 
