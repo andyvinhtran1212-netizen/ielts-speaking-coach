@@ -724,7 +724,7 @@ def test_writing_history_class_essay_is_teacher_review(wire):
     t = _base_tables()
     t["writing_essays"] = [
         {"id": "e1", "student_id": "s1", "task_type": "task2", "status": "delivered",
-         "review_mode": None, "created_at": _ts(days=1)},
+         "review_mode": None, "hide_subbands": False, "created_at": _ts(days=1)},
         {"id": "e2", "student_id": "s1", "task_type": "task2", "status": "grading",
          "review_mode": "ai_instant", "created_at": _ts()},
     ]

@@ -491,7 +491,7 @@ def test_my_essays_includes_band_score_for_delivered_essays(monkeypatch):
         essays_data=[
             {"id": "e1", "task_type": "task2", "prompt_text": "Q1",
              "status": "delivered", "created_at": "2026-05-05T10:00:00Z",
-             "delivered_at": "2026-05-05T11:00:00Z"},
+             "delivered_at": "2026-05-05T11:00:00Z", "hide_subbands": False},
             {"id": "e2", "task_type": "task2", "prompt_text": "Q2",
              "status": "grading", "created_at": "2026-05-04T10:00:00Z",
              "delivered_at": None},
@@ -544,7 +544,7 @@ def test_my_essays_band_batch_failure_degrades_gracefully(monkeypatch):
         essays_data=[
             {"id": "e1", "task_type": "task2", "prompt_text": "Q1",
              "status": "delivered", "created_at": "2026-05-05T10:00:00Z",
-             "delivered_at": "2026-05-05T11:00:00Z"},
+             "delivered_at": "2026-05-05T11:00:00Z", "hide_subbands": False},
         ],
     )
     async def _fake_user(_authz): return {"id": _USER_ID}
