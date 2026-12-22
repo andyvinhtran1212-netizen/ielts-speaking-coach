@@ -67,10 +67,14 @@ import {
 } from '@/lib/reading-review-multi-weak.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
+import pickStyles from './evidence-pick.module.css';
+
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type PassageMode = 'original' | 'translation';
 type ReviewFilter = 'wrong' | 'blank' | 'all' | 'correct';
 type EvidenceTarget = { questionNumber: number; passageOrder: number };
+/** What the current text selection is worth as evidence. */
+type PickRead = { kind: 'ok'; selection: EvidenceSelection } | { kind: 'long' | 'invalid' | 'none' };
 type DiagnosticState =
   | { ownerKey: string; status: 'loading' }
   | { ownerKey: string; status: 'ready'; payload: unknown }
@@ -477,25 +481,39 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   </article>;
 }
 
+const TOO_LONG = 'Đoạn này dài quá. Chỉ chọn 1–3 câu.';
+
+/** One column: the passage and the questions are not on screen together. The
+ * old sheet (reading-review-next.css) and the new one (review-v2.css) stack at
+ * different widths. */
+function isStacked(v2: boolean): boolean {
+  return window.matchMedia?.(v2 ? '(max-width: 767px)' : '(max-width: 760px)')?.matches ?? false;
+}
+
 const MiniReviewSource = memo(function MiniReviewSource({ html }: { html: string }) {
   return <div dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanationAccess, onMode, onEvidenceSelection, practiceReview, onReturn }: {
+function PassagePane({ passage, mode, highlight, highlightScrolls, evidenceQuestion, webExplanationAccess, onMode, onEvidenceSelection, practiceReview, onReturn }: {
   passage: any;
   practiceReview: boolean;
   onReturn(): void;
   mode: PassageMode;
   highlight: string | null;
+  /** False when the learner has just marked this text and is back at the question. */
+  highlightScrolls: boolean;
   evidenceQuestion: number | null;
   webExplanationAccess?: unknown;
   onMode(mode: PassageMode): void;
-  onEvidenceSelection(selection: EvidenceSelection): void;
+  /** `fromButton`: saved with "Dùng đoạn này", not by letting go of the mouse. */
+  onEvidenceSelection(selection: EvidenceSelection, fromButton: boolean): void;
 }) {
   const v2 = useReviewV2().enabled;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [exactLocated, setExactLocated] = useState(false);
   const html = useMarkdown(passage?.body_markdown || '');
+  // One object per text: a new one makes React write the passage again, which drops the learner's selection.
+  const inner = useMemo(() => ({ __html: html }), [html]);
 
   // Before the highlight effect: a located quote then scrolls from the top.
   useEffect(() => { if (v2) sourceToTop(bodyRef.current); }, [passage?.passage_order, v2]);
@@ -511,7 +529,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
       const quote = String(highlight).replace(/^["'“”\s]+|["'“”\s]+$/g, '').replace(/\s+/g, ' ');
       const matched = markQuote(body, quote, { class: 'rr-practice-quote' });
       setExactLocated(matched);
-      scrollToSource(body.querySelector<HTMLElement>('.rr-practice-quote'), { v2, behavior: 'instant' });
+      if (highlightScrolls) scrollToSource(body.querySelector<HTMLElement>('.rr-practice-quote'), { v2, behavior: 'instant' });
       return;
     }
     const normalized = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -525,37 +543,99 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
         if (!first) first = element;
       }
     }
-    scrollToSource(first, { v2, behavior: 'smooth' });
-  }, [highlight, html, mode, passage?.passage_order, practiceReview, v2]);
+    if (highlightScrolls) scrollToSource(first, { v2, behavior: 'smooth' });
+  }, [highlight, highlightScrolls, html, mode, passage?.passage_order, practiceReview, v2]);
 
-  const captureSelection = () => {
-    if (evidenceQuestion === null || mode !== 'original' || !bodyRef.current) return;
+  const readSelection = (): PickRead => {
+    const body = bodyRef.current;
     const selection = window.getSelection();
     const selectedText = String(selection?.toString() || '').replace(/\s+/g, ' ').trim();
+    if (!body || !selectedText) return { kind: 'none' };
     const anchor = selection?.anchorNode instanceof Element
       ? selection.anchorNode : selection?.anchorNode?.parentElement;
     const focus = selection?.focusNode instanceof Element
       ? selection.focusNode : selection?.focusNode?.parentElement;
-    if (!selectedText || selectedText.length < 8 || selectedText.length > 800
-        || !anchor || !focus || !bodyRef.current.contains(anchor) || !bodyRef.current.contains(focus)) return;
+    if (selectedText.length < 8 || !anchor || !focus || !body.contains(anchor) || !body.contains(focus)) return { kind: 'invalid' };
+    if (selectedText.length > 800) return { kind: 'long' };
     const block = anchor.closest('p, li, td, h1, h2, h3, h4');
-    const blocks = [...bodyRef.current.querySelectorAll('p, li, td, h1, h2, h3, h4')];
+    const blocks = [...body.querySelectorAll('p, li, td, h1, h2, h3, h4')];
     const blockIndex = block ? blocks.indexOf(block) : -1;
     const paragraph = blockIndex >= 0 ? blockIndex + 1 : null;
-    onEvidenceSelection({
+    return { kind: 'ok', selection: {
       kind: 'reading_text',
       response: `Passage ${passage?.passage_order || 1}${paragraph ? `, đoạn ${paragraph}` : ''}: “${selectedText}”`,
       locator: {
         kind: 'reading_text', passage_order: passage?.passage_order || 1,
         paragraph_index: paragraph, selected_text: selectedText,
       },
-    });
+    } };
+  };
+  const readSelectionRef = useRef(readSelection);
+  useEffect(() => { readSelectionRef.current = readSelection; });
+
+  // READING-EVIDENCE-TOUCH-1. Phones send no mouseup for a selection made with
+  // a finger, and the keyboard never does, so a valid selection offers "Dùng
+  // đoạn này". The last valid one is kept: tapping the button can drop the
+  // browser's selection first. A mouse still saves by letting go.
+  const waiting = evidenceQuestion !== null && mode === 'original';
+  const passageOrder = passage?.passage_order;
+  const [picked, setPicked] = useState<EvidenceSelection | null>(null);
+  const [tooLong, setTooLong] = useState(false);
+  const pointerRef = useRef('mouse');
+
+  useEffect(() => {
+    if (!waiting) return undefined;
+    // Text selected for something else, such as the question before, is no answer to this one.
+    window.getSelection()?.removeAllRanges();
+    let dragging = false;
+    const read = () => {
+      const result = readSelectionRef.current();
+      setTooLong(result.kind === 'long');
+      if (result.kind === 'ok') setPicked(result.selection);
+      else if (result.kind !== 'none') setPicked(null);
+    };
+    const onChange = () => { if (!dragging) read(); };
+    const onDown = (event: PointerEvent) => {
+      pointerRef.current = event.pointerType || 'mouse';
+      dragging = pointerRef.current === 'mouse';
+    };
+    // Let go anywhere, also outside the passage, where nothing was saved.
+    const onRelease = () => {
+      if (!dragging) return;
+      dragging = false;
+      read();
+    };
+    document.addEventListener('selectionchange', onChange);
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('mouseup', onRelease);
+    document.addEventListener('pointercancel', onRelease);
+    return () => {
+      document.removeEventListener('selectionchange', onChange);
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('mouseup', onRelease);
+      document.removeEventListener('pointercancel', onRelease);
+      setPicked(null);
+      setTooLong(false);
+    };
+  }, [evidenceQuestion, passageOrder, waiting]);
+
+  const save = (selection: EvidenceSelection, fromButton: boolean) => {
+    window.getSelection()?.removeAllRanges();
+    onEvidenceSelection(selection, fromButton);
+  };
+  const captureSelection = () => {
+    // A tap can send a made-up mouseup: it would save one word before the learner widens the selection.
+    if (!waiting || pointerRef.current !== 'mouse') return;
+    const result = readSelection();
+    if (result.kind === 'ok') save(result.selection, false);
   };
 
   const accessReason = (webExplanationAccess as { reason?: string } | null)?.reason;
   const hasTranslation = Boolean(String(passage?.translation_vi || '').trim());
   const showTranslationTab = hasTranslation || accessReason === 'cohort_membership_required';
   const effectiveMode: PassageMode = mode === 'translation' && !showTranslationTab ? 'original' : mode;
+
+  const askForEvidence = `Câu ${evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng.`;
 
   return <section className={`exam-passage${evidenceQuestion !== null ? ' rr-evidence-mode' : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
     <div className="rr-passage-toggle" role="group" aria-label="Hiển thị đoạn văn">
@@ -566,7 +646,17 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
     </div>
     {practiceReview && highlight && <div className="rr-evidence-instruction" role="status"><p>{exactLocated ? 'Đã làm sáng đúng phần trích dẫn.' : 'Trích dẫn chưa khớp chính xác với bài gốc; xem lại trích đoạn trong lời giải.'}</p><button type="button" className="rr-locate-btn" onClick={onReturn}>Trở lại câu hỏi</button></div>}
     <h2 className="rr-passage__title">{passage?.title || `Phần ${passage?.passage_order || 1}`}</h2>
-    {evidenceQuestion !== null ? <div className="rr-evidence-instruction" role="status">Câu {evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng. Thả chuột để lưu lựa chọn.</div> : null}
+    {evidenceQuestion !== null ? <div className={`rr-evidence-instruction${v2 ? ` ${pickStyles.inset}` : ''}`}>
+      <div className={pickStyles.line}>
+        <p role="status">{tooLong ? TOO_LONG : askForEvidence}</p>
+        <span className={pickStyles.room} aria-hidden="true">{askForEvidence}</span>
+        <span className={pickStyles.room} aria-hidden="true">{TOO_LONG}</span>
+      </div>
+      {waiting ? <div className={pickStyles.pick}>
+        <span id="rr-evidence-excerpt" className={pickStyles.excerpt}>{picked ? `“${String(picked.locator.selected_text)}”` : 'Chưa chọn đoạn nào.'}</span>
+        <button type="button" className={pickStyles.use} aria-describedby="rr-evidence-excerpt" disabled={!picked} onClick={() => { if (picked) save(picked, true); }}>Dùng đoạn này</button>
+      </div> : null}
+    </div> : null}
     {effectiveMode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
       {hasTranslation
         ? String(passage.translation_vi).split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph}`}>{paragraph.trim()}</p>)
@@ -576,7 +666,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
     </div> : html
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>
-        : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection} dangerouslySetInnerHTML={{ __html: html }} />
+        : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection} dangerouslySetInnerHTML={inner} />
       : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}>{passage?.body_markdown || ''}</div>}
   </section>;
 }
@@ -591,7 +681,9 @@ export function ReadingReviewWorkspace() {
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
   const [mode, setMode] = useState<PassageMode>('original');
   const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlightScrolls, setHighlightScrolls] = useState(true);
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceTarget | null>(null);
+  const [savedEvidence, setSavedEvidence] = useState<{ questionNumber: number; stacked: boolean; fromButton: boolean } | null>(null);
   const [evidenceSelections, setEvidenceSelections] = useState<Record<number, EvidenceSelection>>({});
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<ReviewFilter>('all');
@@ -889,9 +981,36 @@ export function ReadingReviewWorkspace() {
   const locate = useCallback((excerpt: string) => {
     setMode('original');
     setHighlight(null);
+    setHighlightScrolls(true);
     setPane('source');
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
+  // One column: "Bôi chọn trong bài đọc" shows the start of the passage...
+  useEffect(() => {
+    if (!evidenceTarget || !isStacked(v2)) return;
+    const source = document.getElementById('rr-passage-pane');
+    // The old page keeps its top bar in view, over the page.
+    const bar = v2 ? 0 : document.querySelector('.rr-topbar')?.getBoundingClientRect().height ?? 0;
+    if (source) window.scrollBy({ top: source.getBoundingClientRect().top - bar, behavior: 'instant' });
+  }, [evidenceTarget, v2]);
+  // ...and saving goes back to the step that now holds the evidence.
+  useEffect(() => {
+    if (!savedEvidence) return undefined;
+    const step = document.querySelector<HTMLElement>(`#reading-review-q-${savedEvidence.questionNumber} .wex-stage.is-current`);
+    // The button just used is gone: focus returns to the one that opened the passage.
+    if (savedEvidence.fromButton) step?.querySelector<HTMLElement>('.wex-evidence-actions button')?.focus({ preventScroll: true });
+    if (!savedEvidence.stacked) return undefined;
+    // The panel shows the evidence one render later.
+    let frame = 0;
+    let framesLeft = 30;
+    const reveal = () => {
+      const evidence = step?.querySelector('.wex-selection');
+      if (evidence) evidence.scrollIntoView({ behavior: 'instant', block: 'center' });
+      else if (framesLeft-- > 0) frame = requestAnimationFrame(reveal);
+    };
+    frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [savedEvidence]);
   const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
   const showClassNextActions = Boolean(
     phase === 'ready'
@@ -1034,19 +1153,23 @@ export function ReadingReviewWorkspace() {
           }}
           mode={mode}
           highlight={highlight}
+          highlightScrolls={highlightScrolls}
           evidenceQuestion={evidenceTarget?.passageOrder === currentPart
             ? evidenceTarget.questionNumber : null}
           webExplanationAccess={data.webExplanationAccess}
           onMode={(next) => { setMode(next); setHighlight(null); }}
-          onEvidenceSelection={(selection) => {
+          onEvidenceSelection={(selection, fromButton) => {
             const target = evidenceTarget;
             if (!target || !readingEvidenceMatchesTarget(target, currentPart, selection)) {
               setEvidenceTarget(null);
               return;
             }
             setEvidenceSelections((previous) => ({ ...previous, [target.questionNumber]: selection }));
+            const stacked = isStacked(v2);
+            setHighlightScrolls(!stacked);
             setHighlight(selection.response.replace(/^.*?:\s*[“"]|[”"]$/g, ''));
             setEvidenceTarget(null);
+            setSavedEvidence({ questionNumber: target.questionNumber, stacked, fromButton });
             setPane('questions');
           }}
         />
