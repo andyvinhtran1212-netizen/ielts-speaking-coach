@@ -172,7 +172,8 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             continue
         tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles = today._titles(sb, tests_table, test_ids)
+        titles, form_ids = (today._listening_titles_and_forms(sb, test_ids) if kind == "listening"
+                            else (today._titles(sb, tests_table, test_ids), frozenset()))
         codes = today._reading_codes(sb, test_ids) if kind == "reading" else {}
         for r in rows:
             test_id = str(r.get("test_id") or "")
@@ -188,7 +189,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                     continue  # no live paper to resume into: never a 404 link
                 href = today._launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = today._listening_resume_href(r, test_id, scope)
+                href = today._listening_resume_href(r, test_id, scope, form_ids)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):

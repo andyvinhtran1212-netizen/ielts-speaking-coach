@@ -1,5 +1,6 @@
 """RESUME-PROGRAMME-WRONG-PLAYER-1: "Làm tiếp" on Today and on the Listening hub opens a programme form
-(`scoring_policy = report_only`) in the programme runner; every other Listening attempt keeps the launcher."""
+(a `report_only` attempt on a test of a Listening programme) in the programme runner; every other
+Listening attempt keeps the launcher."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -23,8 +24,13 @@ def _tables(listening, dictation=()):
         "sessions": [], "reading_test_attempts": [], "reading_tests": [],
         "listening_test_attempts": list(listening), "dictation_attempts": list(dictation),
         "listening_tests": [
-            {"id": "form-1", "title": "Day 1 — Part 1"},
-            {"id": "full-1", "title": "Test 2"},
+            {"id": "form-1", "title": "Day 1 — Part 1", "programme_id": "ielts-80-days-listening"},
+            {"id": "form-2", "title": "Lesson 2", "programme_id": "general-listening-practice"},
+            {"id": "form-3", "title": "Lesson 3", "programme_id": "ielts-listening-practice"},
+            {"id": "full-1", "title": "Test 2", "programme_id": "ielts"},
+            {"id": "blackeye-1", "title": "Unit 1", "programme_id": "blackeye-v5-upper-listening"},
+            {"id": "unknown-1", "title": "New", "programme_id": "some-new-programme"},
+            {"id": "unclassified-1", "title": "Paper"},
         ],
     }
 
@@ -66,6 +72,26 @@ def test_mixed_list_sends_only_programme_attempts_to_the_programme_form(resume):
 ])
 def test_href_by_scoring_policy_and_class_scope(resume, extra, href):
     assert [i["href"] for i in resume(_tables([_attempt("a1", "form-1", 1, **extra)]))] == [href]
+
+
+@pytest.mark.parametrize("test_id,is_form", [
+    ("form-1", True), ("form-2", True), ("form-3", True),  # one per Listening programme
+    ("blackeye-1", False),  # `report_only` too, but not on the form page
+    ("full-1", False), ("unknown-1", False),
+    ("unclassified-1", False),  # no programme_id
+    ("deleted-1", False),  # no such test row
+])
+def test_report_only_attempt_opens_the_form_only_for_a_listening_programme(resume, test_id, is_form):
+    items = resume(_tables([_attempt("a1", test_id, 1, **PROGRAMME)]))
+    assert [i["href"] for i in items] == [
+        f"/listening/programmes/form/{test_id}" if is_form
+        else f"/core-player/launch?surface=listening_test&id={test_id}"]
+
+
+def test_form_programmes_are_the_ones_the_listening_library_lists():
+    from routers.listening import student_fulltest
+
+    assert student_today._FORM_PROGRAMMES == set(student_fulltest._PROGRAMME_COPY)
 
 
 def test_dictation_reads_no_scoring_policy_and_keeps_its_link(resume, monkeypatch):
