@@ -20,6 +20,9 @@ class CourseOnlineRow(BaseModel):
     days_left: Optional[int] = None
     expires_at: Optional[str] = None
     can_renew: bool = False
+    # Code of this course's open renewal order (/me/access), so the page can
+    # link to /enroll/{code} instead of offering a second purchase.
+    renew_order_code: Optional[str] = None
     progress: Optional[CourseProgress] = None
     credits_left: Optional[int] = None
 

@@ -13,6 +13,7 @@ import {
 } from '@/lib/advanced-vocabulary-model.mjs';
 import type { ApiPostJson } from '@/lib/openapi-contract';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Json = Record<string, any>;
@@ -161,7 +162,8 @@ function QuestionInput({ question, value, onChange, disabled, fixedChoiceMode = 
     return <label key={`${identity.answer}-${identity.label}`}><input type="radio" name={groupName} disabled={disabled} checked={String(value) === String(identity.answer)} onChange={() => onChange(identity.answer)} /> <span>{identity.label}</span></label>;
   })}</fieldset>;
   if (question.input === 'boolean' || question.type === 'boolean') return <fieldset className="avx-options avx-options--inline"><legend className="sr-only">{legend}</legend>{[[true, 'Đúng'], [false, 'Sai']].map(([answer, label]) => <label key={String(answer)}><input type="radio" name={groupName} disabled={disabled} checked={value === answer} onChange={() => onChange(answer)} /> <span>{label as string}</span></label>)}</fieldset>;
-  return <input className="av-input" aria-label={legend || 'Câu trả lời'} disabled={disabled} value={value ?? ''} onChange={(event) => onChange(event.target.value)} placeholder="Nhập câu trả lời" />;
+  if (acceptsVietnameseAnswer(question.accept)) return <input {...VIETNAMESE_ANSWER_INPUT_PROPS} className="av-input" aria-label={legend || 'Câu trả lời'} disabled={disabled} value={value ?? ''} onChange={(event) => onChange(event.target.value)} placeholder="Nhập câu trả lời" />;
+  return <><input {...EXAM_TEXT_INPUT_PROPS} className="av-input" aria-label={legend || 'Câu trả lời'} disabled={disabled} value={value ?? ''} onChange={(event) => onChange(event.target.value)} placeholder="Nhập câu trả lời" /><p className="lr-telex-hint" role="status">{hasVietnameseLetters(String(value ?? '')) ? TELEX_WARNING_TEXT : ''}</p></>;
 }
 
 function PracticeStage({ stage, data, onAnswer, onDone }: { stage: 'practice_1' | 'practice_2'; data: Json; onAnswer: (qid: string, answer: any, responseTimeMs: number) => Promise<Json>; onDone: () => void }) {

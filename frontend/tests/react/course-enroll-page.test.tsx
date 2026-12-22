@@ -425,3 +425,19 @@ it('error, blocked and orders-paused states each have exactly one h1 with the cu
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
+it('SITE-OPERATOR-INFO-1: renders Đơn vị cung cấp in Summary only when operatorName is non-empty', async () => {
+  const withoutOperator = render(<EnrollPage course={OPEN} />);
+  await screen.findByRole('complementary', { name: 'Bạn đang đăng ký' });
+  expect(screen.queryByText(/Đơn vị cung cấp:/)).toBeNull();
+  withoutOperator.unmount();
+
+  const blankOperator = render(<EnrollPage course={OPEN} operatorName="   " />);
+  await screen.findByRole('complementary', { name: 'Bạn đang đăng ký' });
+  expect(screen.queryByText(/Đơn vị cung cấp:/)).toBeNull();
+  blankOperator.unmount();
+
+  render(<EnrollPage course={OPEN} operatorName="  Hộ kinh doanh Aver Example  " />);
+  const summary = within(await screen.findByRole('complementary', { name: 'Bạn đang đăng ký' }));
+  expect(summary.getByText('Đơn vị cung cấp: Hộ kinh doanh Aver Example')).toBeTruthy();
+});
+

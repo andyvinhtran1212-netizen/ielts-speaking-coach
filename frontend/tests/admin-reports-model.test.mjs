@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  activityReport, aiCostReport, csvFileName, footTrafficQuery, formatCell, liveAdminHref,
+  NO_ATTEMPTS, NO_SCORE, activityReport, aiCostReport, cellKind, csvFileName, footTrafficQuery, formatCell, liveAdminHref,
   parseReportsQuery, rangeDays, rangeText, reportCsv, reportsHref, trafficReport,
 } from '../lib/admin-reports-model.mjs';
 import { ADMIN_NAV_GROUPS, adminNavMatch } from '../lib/admin-nav-registry.mjs';
@@ -245,5 +245,106 @@ describe('formatting and CSV', () => {
       { title: 'Hình 3', columns: [{ label: 'Ngày', kind: 'text' }, { label: 'Lượt xem', kind: 'count' }], rows: [['17/11/2026', 0]] },
     ]);
     assert.equal(csv, 'Hình 7 · Chi phí AI theo dịch vụ\r\nDịch vụ,Chi phí US$\r\nClaude,1.20\r\n"Gemini, Flash",\r\n\r\nHình 3\r\nNgày,Lượt xem\r\n17/11/2026,0\r\n');
+  });
+});
+
+// ADMIN-REPORTS-AVG-ACTIVITY-1 (D-435): Bảng 3 averages and Bảng 4 feed data.
+describe('Hoạt động học viên · điểm trung bình và hoạt động gần đây', () => {
+  const withSkills = (skills, extra = {}) => overview({ skills: { ...overview().skills, ...skills }, ...extra });
+  const avgs = (raw) => activityReport(raw, 30).averages;
+  const shown = (table) => table.rows.map((row, r) => formatCell(row[1], cellKind(table, r, 1)));
+  const csvRows = (table) => reportCsv([table]).split('\r\n').slice(2, 5);
+
+  it('band 6.25 → "6.3", fraction 0.734 → "73,4%", no attempt → "—" on screen and in the CSV', () => {
+    const table = avgs(withSkills({
+      speaking: { ...overview().skills.speaking, avg_band_7d: 6.25 },
+      reading: { ...overview().skills.reading, avg_score_7d: 0.734 },
+      listening: { ...overview().skills.listening, avg_score_7d: null },
+    }));
+    assert.equal(table.title, 'Bảng 3 · Điểm trung bình 7 ngày');
+    assert.match(table.caption, /— = 7 ngày qua chưa có lượt/);
+    assert.deepEqual(shown(table), ['6.3', '73,4%', '—']);
+    assert.deepEqual(csvRows(table), [
+      'Speaking · band trung bình,6.3,band IELTS',
+      'Reading · tỉ lệ đúng trung bình,73.4,% câu đúng',
+      'Listening · tỉ lệ đúng trung bình,—,% câu đúng',
+    ]);
+  });
+
+  it('a failed block breaks only its own row: "chưa có" on screen, an empty CSV cell, never "—"', () => {
+    for (const [block, index] of [['sessions_recent', 0], ['reading_recent', 1], ['listening_recent', 2]]) {
+      const table = avgs(withSkills({
+        speaking: { ...overview().skills.speaking, avg_band_7d: 6.5 },
+        reading: { ...overview().skills.reading, avg_score_7d: 0.5 },
+        listening: { ...overview().skills.listening, avg_score_7d: null },
+      }, { partial_failures: [block] }));
+      const expected = ['6.5', '50%', '—'];
+      expected[index] = 'chưa có';
+      assert.deepEqual(shown(table), expected, block);
+      assert.equal(table.missingText, 'chưa có');
+      assert.equal(csvRows(table)[index].split(',')[1], '', block);
+    }
+  });
+
+  it('attempts but no usable score is "chưa có điểm", not "chưa có lượt" (screen and CSV)', () => {
+    // Backend: a submitted Listening attempt without auto-scored questions
+    // counts in attempts_7d but gives avg_score_7d = null.
+    const table = avgs(withSkills({
+      speaking: { ...overview().skills.speaking, sessions_7d: 2, avg_band_7d: null },
+      reading: { ...overview().skills.reading, attempts_7d: 0, avg_score_7d: null },
+      listening: { ...overview().skills.listening, attempts_7d: 1, avg_score_7d: null },
+    }));
+    assert.deepEqual(table.rows.map((r) => r[1]), [NO_SCORE, NO_ATTEMPTS, NO_SCORE]);
+    assert.deepEqual(shown(table), ['chưa có điểm', '—', 'chưa có điểm']);
+    assert.deepEqual(csvRows(table).map((line) => line.split(',')[1]), ['chưa có điểm', '—', 'chưa có điểm']);
+    assert.match(table.caption, /"chưa có điểm" = có lượt nhưng chưa lượt nào có điểm đủ điều kiện/);
+    // An unreadable count claims neither "no attempt" nor "attempts": 'chưa có'.
+    const unknown = avgs(withSkills({ listening: { ...overview().skills.listening, attempts_7d: undefined, avg_score_7d: null } }));
+    assert.equal(unknown.rows[2][1], null);
+    // A failed source still wins over both.
+    const failed = avgs(withSkills({ listening: { ...overview().skills.listening, attempts_7d: 1, avg_score_7d: null } }, { partial_failures: ['listening_recent'] }));
+    assert.equal(failed.rows[2][1], null);
+    assert.equal(csvRows(failed)[2].split(',')[1], '');
+  });
+
+  it('an average outside its scale is not shown as a number', () => {
+    const table = avgs(withSkills({
+      speaking: { ...overview().skills.speaking, avg_band_7d: 12 },
+      reading: { ...overview().skills.reading, avg_score_7d: 1.5 },
+      listening: { ...overview().skills.listening, avg_score_7d: 'x' },
+    }));
+    assert.deepEqual(table.rows.map((r) => r[1]), [null, null, null]);
+  });
+
+  it('feed: rows kept as the overview sends them; unavailable on the same blocks as V1', () => {
+    const rows = [
+      { timestamp: '2026-11-23T02:00:00Z', user_id: 'u1', user_email: 'a@x.test', skill: 'speaking', action: 'Hoàn thành buổi Speaking', score: 6.5, link: '/result?session_id=s1' },
+      { user_id: 'u2', skill: 'reading' },
+    ];
+    const ok = activityReport(overview({ recent_activity: rows }), 30).activity;
+    assert.equal(ok.unavailable, false);
+    assert.deepEqual(ok.rows, [rows[0]]);
+    for (const block of ['students', 'sessions_recent', 'essays_recent', 'reading_recent', 'listening_recent', 'dictation_recent', 'activity_emails']) {
+      const out = activityReport(overview({ recent_activity: rows, partial_failures: [block] }), 30).activity;
+      assert.equal(out.unavailable, true, block);
+      assert.equal(out.rows.length, 1, block);
+    }
+    assert.equal(activityReport(overview({ partial_failures: ['cohorts', 'errors_24h'] }), 30).activity.unavailable, false);
+    const partial = activityReport(overview({ recent_activity: rows, partial_failures: ['essays_recent'] }), 30).activity;
+    assert.deepEqual([partial.rowsFailed, partial.emailsFailed], [true, false]);
+    const emails = activityReport(overview({ recent_activity: rows, partial_failures: ['activity_emails'] }), 30).activity;
+    assert.deepEqual([emails.rowsFailed, emails.emailsFailed], [false, true]);
+    const clean = activityReport(overview({ recent_activity: rows }), 30).activity;
+    assert.deepEqual([clean.rowsFailed, clean.emailsFailed], [false, false]);
+  });
+
+  it('the tab CSV has no learner email: Bảng 4 is not a table', () => {
+    const out = activityReport(overview({ recent_activity: [
+      { timestamp: '2026-11-23T02:00:00Z', user_id: 'u1', user_email: 'learner@x.test', skill: 'speaking', action: 'A', score: 6 },
+    ] }), 30);
+    const csv = reportCsv([...out.tables, out.averages]);
+    assert.ok(!csv.includes('@'));
+    assert.ok(!csv.includes('user_email'));
+    assert.match(csv, /Bảng 3 · Điểm trung bình 7 ngày/);
   });
 });

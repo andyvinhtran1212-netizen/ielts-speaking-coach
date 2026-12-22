@@ -11,6 +11,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { quizHistoryBankDisplay } from '@/lib/quiz-history-display-model.mjs';
+import { formatVnDate } from '@/lib/account-model.mjs';
 import {
   quizProgressCopy,
   quizProgressMasteredPrefix,
@@ -484,7 +485,7 @@ function ProgressContent({ progress, children, skill, copy }: {
                     <td data-label={copy.masteredColumn}>{session.words_mastered || 0}</td>
                     <td data-label="Thời gian">{session.duration_sec ? formatDuration(session.duration_sec) : '—'}</td>
                     <td data-label="Kết thúc">
-                      {(session.ended_at || '').slice(0, 10) || '—'}
+                      {formatVnDate(session.ended_at) ?? '—'}
                       {session.ended_by === 'paused' ? <>{' '}<span className="av-badge av-badge-warning">tạm dừng</span></> : null}
                     </td>
                   </tr>

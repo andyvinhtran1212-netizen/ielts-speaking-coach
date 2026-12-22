@@ -8,6 +8,9 @@ import { AdminAccessGate } from '@/components/admin-access-gate';
 import { QUEUE_ROWS } from '@/lib/admin-todo-model.mjs';
 
 vi.mock('client-only', () => ({}));
+// Item 396: the 5xx card reads /admin/error-logs/stats on its own (tested in
+// admin-todo-backend-5xx-396); keep it off the /admin/attention transport mock here.
+vi.mock('@/lib/admin-error-logs-api', () => ({ getAdminErrorLogStats: vi.fn(async () => null) }));
 const auth = vi.hoisted(() => ({ id: 'admin-a' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: auth.id } }),
