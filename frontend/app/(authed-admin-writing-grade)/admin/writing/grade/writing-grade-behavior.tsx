@@ -992,7 +992,7 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
         <div id="gr-stars" aria-label="Chất lượng chấm (1–5 sao)">
           {[1, 2, 3, 4, 5].map((value) => <button key={value} className="gr-star" type="button" aria-label={`${value} sao`} aria-pressed={rating === value} onClick={() => setRating(value)}>{value <= rating ? '★' : '☆'}</button>)}
         </div>
-        <textarea id="gr-note" rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Ghi chú ngắn (tuỳ chọn): band lệch, lỗi bỏ sót, nhận xét hay…" />
+        <textarea id="gr-note" aria-label="Ghi chú đánh giá" rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Ghi chú ngắn (tuỳ chọn): band lệch, lỗi bỏ sót, nhận xét hay…" />
         <div className="edit-actions"><button id="gr-save" className="btn btn-primary" type="button" disabled={saving} onClick={() => void save()}>💾 Lưu đánh giá</button><span id="gr-status" className="meta-line" role="status">{status}</span></div>
       </div>
     </section>
