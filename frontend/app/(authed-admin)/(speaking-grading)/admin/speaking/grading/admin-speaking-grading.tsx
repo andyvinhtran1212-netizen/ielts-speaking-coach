@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { getBrowserJson } from '@/lib/browser-api';
 import { examOptions, normalizeMockQueue, queueRows, type MockQueue } from '@/lib/admin-speaking-queue-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 
@@ -30,8 +31,8 @@ export function AdminSpeakingGrading() {
     controllerRef.current = controller;
     setLoad({ kind: 'loading' });
     try {
-      const query = exam ? `?${new URLSearchParams({ exam_id: exam }).toString()}` : '';
-      const payload = await window.api.getWith<unknown>(`/admin/speaking/mock-queue${query}`, undefined, { signal: controller.signal });
+      const query = exam ? new URLSearchParams({ exam_id: exam }) : undefined;
+      const payload: unknown = await getBrowserJson('/admin/speaking/mock-queue', query, controller.signal);
       if (controller.signal.aborted) return;
       const queue = normalizeMockQueue(payload);
       if (!queue) { console.warn('[admin-speaking-grading] foreign shape'); setLoad({ kind: 'error', message: 'Hàng chờ trả về dữ liệu không đúng dạng.' }); return; }

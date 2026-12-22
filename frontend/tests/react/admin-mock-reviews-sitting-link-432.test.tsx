@@ -95,6 +95,36 @@ describe('mock-reviews sitting_id deep link', () => {
     expect(detailReads()).toEqual([]);
   });
 
+  it('switching from a loaded exam A to a link into exam B waits for B\'s roster, then opens B\'s review once', async () => {
+    const EXAM_B = 'exam-2';
+    const TUAN = '55555555-5555-4555-8555-555555555555';
+    let releaseB: () => void = () => {};
+    const rosterB = new Promise<void>((resolve) => { releaseB = resolve; });
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => {
+      if (path === `/admin/mock-exams/${EXAM_B}/roster`) { await rosterB; return { roster: [rosterRow(TUAN, 'rev-tuan', 'Tuấn')] }; }
+      if (path === `/admin/mock-exams/${EXAM_B}/retest-summary`) return base(`/admin/mock-exams/${EXAM}/retest-summary`);
+      if (path === '/admin/mock-reviews/rev-tuan') return detail('rev-tuan', TUAN, 'Tuấn');
+      return base(path);
+    });
+    const view = render(<AdminMockReviews examId={EXAM} embedded={false} />);
+    expect(await screen.findByRole('button', { name: 'Lan' })).toBeTruthy();
+    await settle();
+
+    view.rerender(<AdminMockReviews examId={EXAM_B} embedded={false} sittingId={TUAN} />);
+    await settle();
+    // Exam A's loaded rows must not decide B's link while B's roster is in flight.
+    expect(screen.queryByText(/Không tìm thấy lượt thi này/)).toBeNull();
+    expect(detailReads()).toEqual([]);
+
+    await act(async () => { releaseB(); });
+    await waitFor(() => expect(detailReads()).toEqual(['/admin/mock-reviews/rev-tuan']));
+    expect(await screen.findByRole('heading', { name: 'Tuấn', level: 2 })).toBeTruthy();
+    expect(screen.queryByText(/Không tìm thấy lượt thi này/)).toBeNull();
+    await settle();
+    expect(detailReads()).toEqual(['/admin/mock-reviews/rev-tuan']);
+  });
+
   it('without sitting_id the desk behaves as before: no review opens by itself', async () => {
     render(<AdminMockReviews examId={EXAM} embedded={false} />);
     expect(await screen.findByRole('button', { name: 'Lan' })).toBeTruthy();
