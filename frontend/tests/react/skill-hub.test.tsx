@@ -327,7 +327,7 @@ it('flag off or profile not loaded: the page as it is today', async () => {
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps the old page with aver-chrome', async () => {
+it('flag on: the hub replaces the page without aver-chrome, and an address without a new screen keeps the old page with aver-chrome', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   const view = render(
@@ -341,7 +341,7 @@ it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps 
   expect(screen.queryByText('old writing')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   view.unmount();
-  window.history.replaceState(null, '', '/writing/dashboard?view=all');
+  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=tips');
   const classicView = render(
     <SkillHubSwitch skill="writing">
       {/* @ts-ignore */}
