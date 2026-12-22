@@ -15,7 +15,9 @@ import {
   itemLabel,
 } from '@/lib/exercise-book/model';
 
-import { LEARNER_LIST_HREF } from './exercise-book-runner';
+import { LEARNER_LIST_HREF } from './exercise-book-links';
+import { ReviewV2 } from './exercise-book-review-v2';
+import { BackToListV2, ErrorV2, LoadingV2, SignInV2 } from './exercise-book-states-v2';
 import styles from './exercise-book-v2.module.css';
 
 type ItemLabels = Map<number, string>;
@@ -26,20 +28,20 @@ type ItemLabels = Map<number, string>;
  * score (Q-1). Any other mode (AUTO is reserved for later books, contract §5)
  * has no verdict field in v1, so it fails closed: nothing is inferred locally.
  */
-function ReviewItemCard({ item, label, embedded }: { item: ReviewItem; label: string; embedded?: boolean }) {
+function ReviewItemCard({ item, label }: { item: ReviewItem; label: string }) {
   const mode: string = item.scoring_mode;
   if (mode !== 'SELF-CHECK') {
     return (
-      <article className={embedded ? styles.reviewCard : 'programme-review-item'}>
-        <h2 className={embedded ? styles.reviewCardTitle : undefined}>{label}</h2>
+      <article className="programme-review-item">
+        <h2>{label}</h2>
         <p>Câu trả lời của bạn: {displayValue(item.saved_response)}</p>
         <p role="status">Chế độ chấm của câu này chưa được hỗ trợ trên trang này; không có kết quả chấm.</p>
       </article>
     );
   }
   return (
-    <article className={embedded ? styles.reviewCard : 'programme-review-item'}>
-      <h2 className={embedded ? styles.reviewCardTitle : undefined}>{label} · Tự đối chiếu</h2>
+    <article className="programme-review-item">
+      <h2>{label} · Tự đối chiếu</h2>
       <p>Câu trả lời của bạn: {item.blank ? 'để trống' : displayValue(item.saved_response)}</p>
       <p>Đáp án tham chiếu: {displayValue(item.reference)}</p>
       <p>Nguồn đáp án: {PROVENANCE_LABEL[item.reference_provenance] || 'chưa có'}</p>
@@ -55,41 +57,29 @@ export function ExerciseBookReview({
   review,
   labels,
   heading = 'Tự đối chiếu',
-  embedded = false,
 }: {
   review: ActivityReview;
   labels?: ItemLabels;
   heading?: string;
-  embedded?: boolean;
 }) {
   const summary = review.attempt.result_summary;
   return (
-    <section className={embedded ? styles.reviewSection : 'programme-result'} aria-label="Tự đối chiếu sau khi nộp">
-      {embedded ? (
-        <header className={styles.header}>
-          <p className={styles.eyebrow}>Tự đối chiếu</p>
-          <h1 className={styles.title}>{heading} · {review.attempt.binding.activity_id}</h1>
-          <p className={styles.subtitle}>Không chấm điểm tự động. Hãy so câu trả lời của bạn với đáp án tham chiếu và lời giải thích.</p>
-        </header>
-      ) : (
-        <>
-          <h1>{heading} · {review.attempt.binding.activity_id}</h1>
-          <p>Không chấm điểm tự động. Hãy so câu trả lời của bạn với đáp án tham chiếu và lời giải thích.</p>
-        </>
-      )}
-      <div className={embedded ? styles.noticeBox : undefined}>
-        <p className={embedded ? styles.metaText : undefined}>Nộp lúc: {formatVnTime(review.attempt.submitted_at)}</p>
-        {summary && <p className={embedded ? styles.metaText : undefined}>{summary.item_count} câu · {summary.blank_count} ô để trống</p>}
+    <section className="programme-result" aria-label="Tự đối chiếu sau khi nộp">
+      <h1>{heading} · {review.attempt.binding.activity_id}</h1>
+      <p>Không chấm điểm tự động. Hãy so câu trả lời của bạn với đáp án tham chiếu và lời giải thích.</p>
+      <div>
+        <p>Nộp lúc: {formatVnTime(review.attempt.submitted_at)}</p>
+        {summary && <p>{summary.item_count} câu · {summary.blank_count} ô để trống</p>}
       </div>
       {review.audio.url && (
-        <div className={embedded ? styles.audioPanel : undefined}>
-          <audio className={embedded ? styles.audioElement : undefined} controls preload="none" src={review.audio.url} aria-label="Audio của bài tập đã nộp" />
+        <div>
+          <audio controls preload="none" src={review.audio.url} aria-label="Audio của bài tập đã nộp" />
         </div>
       )}
       {review.items.map((item) => (
-        <ReviewItemCard key={item.source_item_id} item={item} label={labels?.get(item.q_num) || `Câu ${item.q_num}`} embedded={embedded} />
+        <ReviewItemCard key={item.source_item_id} item={item} label={labels?.get(item.q_num) || `Câu ${item.q_num}`} />
       ))}
-      <details className={embedded ? styles.transcriptBox : undefined}>
+      <details>
         <summary>Transcript của bài tập đã nộp</summary>
         {review.transcript.length ? review.transcript.map((line, index) => <p key={index}>{line.text}</p>) : <p>Chưa có</p>}
       </details>
@@ -103,20 +93,20 @@ export function labelsFor(items: PublicItem[]): ItemLabels {
 
 export function LearnerReview({ attemptId, embedded = false }: { attemptId: string; embedded?: boolean }) {
   const { status, user } = useAuth();
-  const ShellTag = embedded ? 'div' : 'main';
-  const shellClass = embedded ? styles.surface : 'programme-runner';
+  if (embedded && status === 'signed-out') return <SignInV2 title="Đăng nhập để xem bài" />;
+  if (embedded && status !== 'signed-in') return <LoadingV2 title="Đang kiểm tra đăng nhập" />;
   if (status === 'signed-out') {
     return (
-      <ShellTag className={shellClass}>
-        <a className={embedded ? styles.primaryBtn : undefined} href="/login">Đăng nhập để xem bài</a>
-      </ShellTag>
+      <main className="programme-runner">
+        <a href="/login">Đăng nhập để xem bài</a>
+      </main>
     );
   }
   if (status !== 'signed-in') {
     return (
-      <ShellTag className={shellClass}>
-        <p className={embedded ? styles.noticeBox : undefined} role="status">Đang kiểm tra đăng nhập…</p>
-      </ShellTag>
+      <main className="programme-runner">
+        <p role="status">Đang kiểm tra đăng nhập…</p>
+      </main>
     );
   }
   return <LearnerReviewSession key={`${user?.id || ''}:${attemptId}`} attemptId={attemptId} embedded={embedded} />;
@@ -126,6 +116,7 @@ function LearnerReviewSession({ attemptId, embedded = false }: { attemptId: stri
   const api = useExerciseBookApi();
   const [review, setReview] = useState<ActivityReview | null>(null);
   const [labels, setLabels] = useState<ItemLabels | undefined>();
+  const [title, setTitle] = useState('');
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
 
@@ -141,25 +132,32 @@ function LearnerReviewSession({ attemptId, embedded = false }: { attemptId: stri
       const classItem = value.attempt.context.class_assignment_item_id;
       if (!classItem) return;
       const player = await api.getPlayer(value.attempt.test_id, classItem).catch(() => null);
-      if (active && player) setLabels(labelsFor(player.activity.items));
+      if (!active || !player) return;
+      setLabels(labelsFor(player.activity.items));
+      setTitle(player.activity.title);
     })().catch((caught) => { if (active) setError(errorText(caught)); });
     return () => { active = false; };
   }, [api, attemptId, reload]);
 
-  const ShellTag = embedded ? 'div' : 'main';
+  if (embedded) {
+    const retry = () => setReload((value) => value + 1);
+    if (error) return <ErrorV2 title="Không mở được phần tự đối chiếu" body={error} onRetry={retry}><BackToListV2 /></ErrorV2>;
+    if (!review) return <LoadingV2 title="Đang tải phần tự đối chiếu" />;
+    return <><ReviewV2 review={review} title={title} labels={labels} onReload={retry} /><p className={styles.footerNav}><BackToListV2 /></p></>;
+  }
   return (
-    <ShellTag className={embedded ? styles.surface : 'programme-runner'}>
+    <main className="programme-runner">
       {error && (
-        <div className={embedded ? styles.alertBox : undefined}>
+        <div>
           <p role="alert">{error}</p>
-          <div className={embedded ? styles.actionRow : undefined}>
-            <button type="button" className={embedded ? styles.secondaryBtn : undefined} onClick={() => setReload((value) => value + 1)}>Thử lại</button>
+          <div>
+            <button type="button" onClick={() => setReload((value) => value + 1)}>Thử lại</button>
           </div>
         </div>
       )}
-      {!error && !review && <p className={embedded ? styles.noticeBox : undefined} role="status">Đang tải phần tự đối chiếu…</p>}
-      {review && <ExerciseBookReview review={review} labels={labels} embedded={embedded} />}
-      <p className={embedded ? styles.footerNav : undefined}><a className={embedded ? styles.textAction : undefined} href={LEARNER_LIST_HREF}>Về danh sách bài</a></p>
-    </ShellTag>
+      {!error && !review && <p role="status">Đang tải phần tự đối chiếu…</p>}
+      {review && <ExerciseBookReview review={review} labels={labels} />}
+      <p><a href={LEARNER_LIST_HREF}>Về danh sách bài</a></p>
+    </main>
   );
 }

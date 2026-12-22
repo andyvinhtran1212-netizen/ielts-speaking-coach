@@ -218,7 +218,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
         </ExerciseBookApiProvider>,
       );
     });
-    expect(await screen.findByText('Đã nộp 1/6 bài tập')).toBeTruthy();
+    expect(await screen.findByText(/^Đã nộp 1 trên 6 bài/)).toBeTruthy();
     expect(document.querySelectorAll('main').length).toBe(1);
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(document.querySelectorAll('.av2-root').length).toBe(1);
@@ -227,7 +227,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     expect(root && nav && root.contains(nav)).toBe(true);
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toBe('/listening/exercise-book?view=all');
     expect(screen.getByRole('link', { name: 'Lớp học' }).getAttribute('href')).toBe('/course/assigned');
-    const resumeLink = screen.getByRole('link', { name: 'Làm tiếp' });
+    const resumeLink = screen.getByRole('link', { name: 'Làm tiếp Bài 2' });
     expect(resumeLink.className).not.toContain('programme-submit');
   });
 
@@ -250,11 +250,11 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     );
 
     fireEvent.change(box, { target: { value: 'Tuesday' } });
-    await screen.findByText('Đã lưu', {}, { timeout: 2000 });
+    await screen.findByText(/^Đã lưu lúc \d\d:\d\d$/, {}, { timeout: 2000 });
     expect(api.saveAnswer).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Nộp bài' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText(/Các câu còn trống: 02, 03/)).toBeTruthy();
   });
 
@@ -268,7 +268,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
         </ExerciseBookApiProvider>,
       );
     });
-    expect(await screen.findByText('Câu 01 · table · r1 · c2 · Tự đối chiếu')).toBeTruthy();
+    expect(await screen.findByText(/^Câu 01/)).toBeTruthy();
     expect(document.querySelectorAll('main').length).toBe(1);
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toBe(
