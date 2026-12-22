@@ -35,6 +35,8 @@ export function useAssignedGrammarLesson() {
   const itemId = useSearchParams()?.get('assignment_item') || '';
   const requestSequence = useRef(0);
   const [lesson, setLesson] = useState<Lesson | null>(null);
+  // The account and assignment `lesson` was loaded for: they change one render before `lesson` does.
+  const [loadedFor, setLoadedFor] = useState('');
   const [choices, setChoices] = useState<Record<string, number>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftContext = useRef('');
@@ -51,7 +53,7 @@ export function useAssignedGrammarLesson() {
     setLoading(true); setLesson(null); setBusy(false); setError('');
     try {
       const value = await window.api.get<Lesson>(`/api/grammar/lessons/items/${encodeURIComponent(itemId)}`);
-      if (requestId === requestSequence.current) setLesson(value);
+      if (requestId === requestSequence.current) { setLoadedFor(`${user?.id}:${itemId}`); setLesson(value); }
     } catch (caught) { if (requestId === requestSequence.current) setError(errorText(caught)); }
     finally { if (requestId === requestSequence.current) setLoading(false); }
   }, [authStatus, user?.id, itemId]);
@@ -103,7 +105,7 @@ export function useAssignedGrammarLesson() {
   };
 
   return {
-    authStatus, userId: user?.id || '', itemId, lesson, choices, setChoices, drafts, setDrafts, loading, busy, error, reload, start, answer,
+    authStatus, userId: user?.id || '', itemId, lesson, loadedFor, choices, setChoices, drafts, setDrafts, loading, busy, error, reload, start, answer,
   };
 }
 

@@ -215,6 +215,33 @@ it('lesson: another account never sees the draft, and signing out removes it', a
   expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
 });
 
+it('lesson: a draft is not kept for the next account while its lesson is still loading', async () => {
+  nav.search = 'assignment_item=item-1';
+  const mine = 'av-grammar-lesson-unsent:learner-2:item-1';
+  sessionStorage.setItem(mine, JSON.stringify({ drafts: { w1: 'Second learner' }, choices: {} }));
+  get.mockResolvedValueOnce(LESSON).mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(LESSON);
+  const view = render(lesson());
+  fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
+  auth.user = { id: 'learner-2' };
+  view.rerender(lesson());
+  await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
+  expect(sessionStorage.getItem(mine)).not.toContain('Private');
+  view.unmount();
+  render(lesson());
+  await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Second learner'));
+});
+
+it('lesson: a draft never lands in an empty store of the next account', async () => {
+  nav.search = 'assignment_item=item-1';
+  get.mockResolvedValueOnce(LESSON).mockReturnValue(new Promise(() => {}));
+  const view = render(lesson());
+  fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
+  auth.user = { id: 'learner-2' };
+  view.rerender(lesson());
+  await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
+  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+});
+
 it('lesson: finished lesson shows the count and the corrections, a paused one cannot be sent', async () => {
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValue({ ...LESSON, status: 'completed', can_submit: false, answered_count: 1, question_count: 1, correct_count: 0, writing_count: 0,
