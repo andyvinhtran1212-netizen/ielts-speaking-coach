@@ -56,4 +56,5 @@ export function createProgressReporter(options: {
 }): ProgressReporter;
 export function tableOfContents(markdown: unknown): { level: 2 | 3; text: string; id: string }[];
 export function headingIds(markdown: unknown): string[];
+export const LESSON_TAB_TITLE: string;
 export function lessonHref(courseCode: string, lessonCode: string): string;

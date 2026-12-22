@@ -17,6 +17,7 @@ import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import {
+  LESSON_TAB_TITLE,
   lessonFailure,
   lessonHref,
   normalizeLesson,
@@ -120,6 +121,17 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   }, [courseCode, lessonCode, attempt, loadOutline]);
 
   const lesson = phase.kind === 'ready' ? phase.lesson : null;
+  const lessonTitle = lesson?.title;
+  useEffect(() => {
+    if (!lessonTitle) return undefined;
+    document.title = `${lessonTitle} — Aver Learning`;
+    const mine = document.title; // as the browser stores it (spaces collapsed)
+    return () => {
+      // Leaving this lesson: the next one may be refused, so its tab must not keep this name.
+      // A page that has already set its own title keeps it.
+      if (document.title === mine) document.title = LESSON_TAB_TITLE;
+    };
+  }, [lessonTitle]);
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
   const courseProgress = useMemo(() => {
