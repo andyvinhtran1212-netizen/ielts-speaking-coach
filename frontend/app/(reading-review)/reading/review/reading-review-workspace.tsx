@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import { markQuote } from '@/lib/reading-practice-dom.mjs';
 
@@ -47,6 +48,8 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
 import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import { scrollToSource } from '@/components/review-v2/scroll-to-source';
+import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
 import {
   ReviewAnswerChoiceText,
   ReviewContextNotice,
@@ -315,6 +318,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   vocabUnits?: Record<string, string>;
   vocabBank?: ReviewVocabBankController | null;
 }) {
+  const v2 = useReviewV2().enabled;
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
   const flagRef = useRef<HTMLDivElement | null>(null);
@@ -400,7 +404,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
           <span className="rr-card__chevron" aria-hidden="true">▸</span>
         </span> : null}
       </div>
-      <div ref={flagRef} className="rr-card__flag" />
+      {v2 ? null : <div ref={flagRef} className="rr-card__flag" />}
     </div>
     {prompt ? <p className="rr-card__prompt">{prompt}</p> : null}
     {/* A card without a solution cannot expand, so its options/context are always shown (RV-02). */}
@@ -467,6 +471,8 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
       /> : null}
       {note}
     </div> : note}
+    {/* The new tree puts "Báo lỗi" after the answer, as the sheet draws it. */}
+    {v2 ? <div ref={flagRef} className="rr-card__flag" /> : null}
   </article>;
 }
 
@@ -485,6 +491,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
   onMode(mode: PassageMode): void;
   onEvidenceSelection(selection: EvidenceSelection): void;
 }) {
+  const v2 = useReviewV2().enabled;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [exactLocated, setExactLocated] = useState(false);
   const html = useMarkdown(passage?.body_markdown || '');
@@ -500,7 +507,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
       const quote = String(highlight).replace(/^["'“”\s]+|["'“”\s]+$/g, '').replace(/\s+/g, ' ');
       const matched = markQuote(body, quote, { class: 'rr-practice-quote' });
       setExactLocated(matched);
-      body.querySelector('.rr-practice-quote')?.scrollIntoView({ behavior: 'instant', block: 'center' });
+      scrollToSource(body.querySelector<HTMLElement>('.rr-practice-quote'), { v2, behavior: 'instant' });
       return;
     }
     const normalized = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -514,8 +521,8 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
         if (!first) first = element;
       }
     }
-    first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [highlight, html, mode, passage?.passage_order, practiceReview]);
+    scrollToSource(first, { v2, behavior: 'smooth' });
+  }, [highlight, html, mode, passage?.passage_order, practiceReview, v2]);
 
   const captureSelection = () => {
     if (evidenceQuestion === null || mode !== 'original' || !bodyRef.current) return;
@@ -587,6 +594,9 @@ export function ReadingReviewWorkspace() {
   const [diagnostic, setDiagnostic] = useState<DiagnosticState | null>(null);
   const [multiWeakOpen, setMultiWeakOpen] = useState(false);
   const v2 = useReviewV2().enabled;
+  // New tree, phone only: which column shows (CSS ignores it from 768px).
+  const [pane, setPane] = useState<ReviewPane>('questions');
+  const [reloadToken, setReloadToken] = useState(0);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const reviewHeaderRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef(0);
@@ -704,7 +714,7 @@ export function ReadingReviewWorkspace() {
     return () => controller.abort();
     // v2 is fixed for the workspace's life (the frame mounts it once, in its final tree).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ownerKey, params, status, user?.id]);
+  }, [ownerKey, params, reloadToken, status, user?.id]);
 
   useEffect(() => {
     document.body.classList.toggle('is-exam-preview', Boolean(data?.preview));
@@ -867,6 +877,7 @@ export function ReadingReviewWorkspace() {
     setCurrentPart(item.passage_order);
     setCurrentQuestion(item.q_num);
     setHighlight(null);
+    setPane('questions');
     setExpanded((previous) => new Set(previous).add(item.q_num));
     requestAnimationFrame(() => document.getElementById(`reading-review-q-${item.q_num}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, [filter]);
@@ -874,6 +885,7 @@ export function ReadingReviewWorkspace() {
   const locate = useCallback((excerpt: string) => {
     setMode('original');
     setHighlight(null);
+    setPane('source');
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
   const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
@@ -895,15 +907,35 @@ export function ReadingReviewWorkspace() {
     ownerKey: ownerKey || '',
   });
 
+  const filterGroup = data && !data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
+              ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
+            ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null;
+  const questionTotal = data ? data.review.length : 0;
+
   return <>
+    {v2 ? <ReviewV2Head
+      skill="Reading"
+      skillHref="/reading"
+      page="Xem lại từng câu"
+      title={data?.title || null}
+      titleLang="en"
+      score={data && !data.preview ? `Đúng ${data.score ?? totals.correct} trên ${data.maxScore || questionTotal} câu` : null}
+      detail={!data ? null : data.preview
+        ? `${questionTotal} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
+        : `sai ${totals.incorrect} · bỏ trống ${totals.blank}`}
+      caption={!data || data.preview ? null
+        : data.bandEstimate != null ? `Band ước lượng ${data.bandEstimate}`
+          : data.module === 'general_training' ? 'General Training: chỉ có điểm thô, chưa quy ra band.' : 'Bài này không quy ra band.'}
+      back={back}
+    /> : null}
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
-      <div className="rr-topbar__left">
+      {v2 ? null : <div className="rr-topbar__left">
         <a className="rr-back" href={back.href}>{back.label}</a>
         <span className="rr-test-label">{data?.title || 'Chữa bài'}</span>
-      </div>
+      </div>}
       <div className="rr-topbar__right">
         {data?.preview ? <p className="rr-preview-banner" role="status">XEM TRƯỚC — chưa ai làm bài này. Ô trả lời để trống và không có điểm; đáp án + giải thích là thật.</p> : null}
-        {data && !data.preview ? <div className="rr-topbar-summary" aria-live="polite">
+        {!v2 && data && !data.preview ? <div className="rr-topbar-summary" aria-live="polite">
           {data.module === 'general_training' && data.bandEstimate == null ? (
             <span className="rr-topbar-summary__band"><small>General Training</small>Điểm thô {data.score ?? '—'}/{data.maxScore}</span>
           ) : (
@@ -976,14 +1008,26 @@ export function ReadingReviewWorkspace() {
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
     {phase === 'empty' ? <MainTag className="exam-state-shell"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p></MainTag> : null}
-    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p><a href={back.href}>{back.label}</a></div></MainTag> : null}
+    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>{v2
+      ? <button type="button" className="rr-next__btn2" onClick={() => setReloadToken((token) => token + 1)}>Thử lại</button>
+      : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
-      <MainTag className="exam-split">
+      {v2 ? <>
+        <div className="rv-filters">{filterGroup}</div>
+        <ReviewPaneSwitch pane={pane} sourceLabel="Bài đọc" onPane={setPane} />
+      </> : null}
+      <MainTag className="exam-split" data-pane={v2 ? pane : undefined}>
         <PassagePane
           passage={passage}
           practiceReview={data.practiceReview}
-          onReturn={() => { const card = document.getElementById(`reading-review-q-${currentQuestion}`); card?.scrollIntoView({ behavior: 'instant', block: 'center' }); card?.querySelector<HTMLElement>('button')?.focus(); }}
+          onReturn={() => {
+            // The column must be on screen before the browser can scroll or focus in it.
+            flushSync(() => setPane('questions'));
+            const card = document.getElementById(`reading-review-q-${currentQuestion}`);
+            card?.scrollIntoView({ behavior: 'instant', block: 'center' });
+            card?.querySelector<HTMLElement>('button')?.focus();
+          }}
           mode={mode}
           highlight={highlight}
           evidenceQuestion={evidenceTarget?.passageOrder === currentPart
@@ -999,19 +1043,18 @@ export function ReadingReviewWorkspace() {
             setEvidenceSelections((previous) => ({ ...previous, [target.questionNumber]: selection }));
             setHighlight(selection.response.replace(/^.*?:\s*[“"]|[”"]$/g, ''));
             setEvidenceTarget(null);
+            setPane('questions');
           }}
         />
         <div className="exam-divider" aria-hidden="true" />
         <section className="exam-questions rr-review" aria-label="Chữa từng câu">
           {!data.preview ? <ReviewContextNotice value={data.contextSource} /> : null}
-          <header className="rr-review-header" ref={reviewHeaderRef}>
+          {v2 ? null : <header className="rr-review-header" ref={reviewHeaderRef}>
             <div><p className="rr-review-header__eyebrow">BÀN CHỮA BÀI</p><h1>Hiểu lỗi, sửa đúng cách</h1><p className="rr-review-header__copy">{data.preview
               ? `${data.review.length} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
-            {!data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
-              ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
-            ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null}
-          </header>
+            {filterGroup}
+          </header>}
           <div className="rr-review-tools">
             <span>Passage {currentPart} · {currentItems.length} câu đang hiển thị</span>
             <button type="button" className="rr-expand-all" aria-pressed={currentItems.length > 0 && currentItems.every((item: any) => expanded.has(item.q_num))} disabled={!currentItems.length} onClick={() => {
@@ -1024,7 +1067,7 @@ export function ReadingReviewWorkspace() {
               if (allOpen) setHighlight(null);
             }}>{currentItems.length > 0 && currentItems.every((item: any) => expanded.has(item.q_num)) ? 'Thu gọn tất cả' : 'Mở tất cả'}</button>
           </div>
-          {!data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Quan sát</small>Tự tìm bằng chứng</span></span><span><b>2</b><span><small>Đối chiếu</small>So đáp án</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Phân tích bẫy</span></span></div> : null}
+          {!v2 && !data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Quan sát</small>Tự tìm bằng chứng</span></span><span><b>2</b><span><small>Đối chiếu</small>So đáp án</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Phân tích bẫy</span></span></div> : null}
           <div className="rr-cards">{currentItems.length ? currentItems.map((item: any) => <QuestionCard
             item={item}
             expanded={expanded.has(item.q_num)}
@@ -1054,6 +1097,7 @@ export function ReadingReviewWorkspace() {
               setCurrentPart(item.passage_order);
               setMode('original');
               setHighlight(null);
+              setPane('source');
               setEvidenceTarget({
                 questionNumber: Number(item.q_num),
                 passageOrder: Number(item.passage_order),
