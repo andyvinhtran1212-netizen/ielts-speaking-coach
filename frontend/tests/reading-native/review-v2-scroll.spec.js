@@ -251,7 +251,9 @@ for (const skill of ['reading', 'listening']) {
     const at = () => page.evaluate(() => {
       const el = document.activeElement; if (!el || el === document.body) return null;
       const r = el.getBoundingClientRect(); const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-      return { name: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40), seen: Boolean(hit && (el.contains(hit) || hit.contains(el))) };
+      const row = el.closest('.exam-palette__grid')?.getBoundingClientRect();
+      const cut = Boolean(row && (r.left < row.left - 1 || r.right > row.right + 1));
+      return { name: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40), seen: !cut && Boolean(hit && (el.contains(hit) || hit.contains(el))) };
     });
     await page.locator(`${SKILLS[skill].card(1)} [aria-expanded]`).first().focus();
     const behind = []; let stops = 0;

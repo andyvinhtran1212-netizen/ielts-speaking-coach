@@ -19,3 +19,18 @@ export function measureStrip(strip: HTMLElement | null): (() => void) | undefine
     root.style.removeProperty('--rv2-strip-h');
   };
 }
+
+/** Bring the question number the keyboard just reached fully into the sideways-scrolling row.
+ *
+ * Browsers leave a control that is already partly visible where it is, so Tab
+ * could stop on a number half cut by the edge of the row. Only the row moves,
+ * never the page, and a mouse press is left alone. */
+export function revealInRow(event: { currentTarget: HTMLElement; target: EventTarget }): void {
+  const row = event.currentTarget;
+  const button = event.target as HTMLElement;
+  if (!button.matches(':focus-visible')) return;
+  const edge = row.getBoundingClientRect();
+  const box = button.getBoundingClientRect();
+  if (box.left < edge.left) row.scrollLeft -= edge.left - box.left;
+  else if (box.right > edge.right) row.scrollLeft += box.right - edge.right;
+}

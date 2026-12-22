@@ -565,9 +565,6 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 .rv2-root .exam-palette__q.rr-nav-q:focus-visible,
 .rv2-root .lr-bottombar .lr-nav-q:focus-visible { outline: var(--av2-focus); outline-offset: -4px; }
 
-/* The row scrolls sideways: Tab never leaves a number half cut at its edge. */
-.rv2-root .exam-palette__grid { scroll-padding-inline: 44px; }
-
 /* /listening/programmes/result: the result band of the sheet PhieuKetQua. */
 .rv2-root .programme-result { width: auto; margin: 0; padding: 0; color: var(--av2-ink); font-family: var(--av2-font-sans); }
 
