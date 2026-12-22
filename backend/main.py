@@ -1000,9 +1000,13 @@ async def startup_event():
     # AIOPS-0024 — admin AI model overrides. Request paths read an in-process
     # snapshot; this loop refreshes it every AI_MODEL_OVERRIDE_TTL_SECONDS
     # (30–60 s). A failed read leaves env/code-default routing in force.
-    import asyncio as _asyncio_overrides
-    from services import ai_model_overrides
-    _asyncio_overrides.create_task(ai_model_overrides.run_refresher())
+    from services import ai_model_overrides, background_loops
+    background_loops.start_loop(
+        "ai_model_overrides",
+        ai_model_overrides.run_refresher(),
+        interval_s=ai_model_overrides.ttl_seconds(),
+        initial_delay_s=0.0,
+    )
 
     # Sprint W-MM — writing grading reaper. A grading BG task runs in-process; a
     # Railway restart/OOM/timeout mid-grade orphans the essay in 'grading' with
@@ -1018,16 +1022,32 @@ async def startup_event():
                 await _asyncio_reaper.sleep(settings.WRITING_REAPER_INTERVAL_SECONDS)
                 try:
                     res = await essay_service.reap_stuck_grading_jobs()
+                    background_loops.record_ok("writing_reaper")
                     if res.get("requeued") or res.get("failed"):
                         logger.info("[writing-reaper] sweep %s", res)
-                except Exception:
+                except _asyncio_reaper.CancelledError:
+                    raise
+                except Exception as exc:
+                    background_loops.record_error("writing_reaper", type(exc).__name__)
                     logger.exception("[writing-reaper] sweep failed")
 
-        _asyncio_reaper.create_task(_writing_reaper_loop())
+        background_loops.start_loop(
+            "writing_reaper",
+            _writing_reaper_loop(),
+            interval_s=settings.WRITING_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.WRITING_REAPER_INTERVAL_SECONDS,
+        )
         logger.info(
             "[writing-reaper] started (interval=%ss, std-timeout=%ss)",
             settings.WRITING_REAPER_INTERVAL_SECONDS,
             settings.WRITING_STUCK_JOB_TIMEOUT_SECONDS,
+        )
+    else:
+        background_loops.register(
+            "writing_reaper",
+            interval_s=settings.WRITING_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.WRITING_REAPER_INTERVAL_SECONDS,
+            enabled=False,
         )
 
     # Retake self-timing backstop — collect a retaker's expired section / finalise
@@ -1046,16 +1066,32 @@ async def startup_event():
                         _mock_svc.reap_expired_retake_sittings,
                         settings.RETAKE_REAPER_GRACE_SECONDS,
                     )
+                    background_loops.record_ok("retake_reaper")
                     if res.get("collected"):
                         logger.info("[retake-reaper] sweep %s", res)
-                except Exception:
+                except _asyncio_retake.CancelledError:
+                    raise
+                except Exception as exc:
+                    background_loops.record_error("retake_reaper", type(exc).__name__)
                     logger.exception("[retake-reaper] sweep failed")
 
-        _asyncio_retake.create_task(_retake_reaper_loop())
+        background_loops.start_loop(
+            "retake_reaper",
+            _retake_reaper_loop(),
+            interval_s=settings.RETAKE_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.RETAKE_REAPER_INTERVAL_SECONDS,
+        )
         logger.info(
             "[retake-reaper] started (interval=%ss, grace=%ss)",
             settings.RETAKE_REAPER_INTERVAL_SECONDS,
             settings.RETAKE_REAPER_GRACE_SECONDS,
+        )
+    else:
+        background_loops.register(
+            "retake_reaper",
+            interval_s=settings.RETAKE_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.RETAKE_REAPER_INTERVAL_SECONDS,
+            enabled=False,
         )
 
     # Timed Course assessment backstop. The browser submits at zero for a
@@ -1076,16 +1112,32 @@ async def startup_event():
                         _quiz_svc.reap_expired_course_assessments,
                         settings.COURSE_TIMER_REAPER_GRACE_SECONDS,
                     )
+                    background_loops.record_ok("course_timer_reaper")
                     if res.get("finalized") or res.get("failed"):
                         logger.info("[course-timer-reaper] sweep %s", res)
-                except Exception:
+                except _asyncio_course_timer.CancelledError:
+                    raise
+                except Exception as exc:
+                    background_loops.record_error("course_timer_reaper", type(exc).__name__)
                     logger.exception("[course-timer-reaper] sweep failed")
 
-        _asyncio_course_timer.create_task(_course_timer_reaper_loop())
+        background_loops.start_loop(
+            "course_timer_reaper",
+            _course_timer_reaper_loop(),
+            interval_s=settings.COURSE_TIMER_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.COURSE_TIMER_REAPER_INTERVAL_SECONDS,
+        )
         logger.info(
             "[course-timer-reaper] started (interval=%ss, grace=%ss)",
             settings.COURSE_TIMER_REAPER_INTERVAL_SECONDS,
             settings.COURSE_TIMER_REAPER_GRACE_SECONDS,
+        )
+    else:
+        background_loops.register(
+            "course_timer_reaper",
+            interval_s=settings.COURSE_TIMER_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.COURSE_TIMER_REAPER_INTERVAL_SECONDS,
+            enabled=False,
         )
 
     # INACTIVEWRITE-0035 follow-up — daily row-growth alert. Learners write
@@ -1105,16 +1157,32 @@ async def startup_event():
                         _row_growth.run_row_growth_check,
                         threshold=settings.ROW_GROWTH_ALERT_THRESHOLD,
                     )
+                    background_loops.record_ok("row_growth_alert")
                     logger.info("[row-growth] check %s", res)
-                except Exception:
+                except _asyncio_row_growth.CancelledError:
+                    raise
+                except Exception as exc:
+                    background_loops.record_error("row_growth_alert", type(exc).__name__)
                     logger.exception("[row-growth] check failed")
                 await _asyncio_row_growth.sleep(settings.ROW_GROWTH_ALERT_INTERVAL_SECONDS)
 
-        _asyncio_row_growth.create_task(_row_growth_alert_loop())
+        background_loops.start_loop(
+            "row_growth_alert",
+            _row_growth_alert_loop(),
+            interval_s=settings.ROW_GROWTH_ALERT_INTERVAL_SECONDS,
+            initial_delay_s=settings.ROW_GROWTH_ALERT_STARTUP_DELAY_SECONDS,
+        )
         logger.info(
             "[row-growth] started (interval=%ss, threshold=%s)",
             settings.ROW_GROWTH_ALERT_INTERVAL_SECONDS,
             settings.ROW_GROWTH_ALERT_THRESHOLD,
+        )
+    else:
+        background_loops.register(
+            "row_growth_alert",
+            interval_s=settings.ROW_GROWTH_ALERT_INTERVAL_SECONDS,
+            initial_delay_s=settings.ROW_GROWTH_ALERT_STARTUP_DELAY_SECONDS,
+            enabled=False,
         )
 
 
