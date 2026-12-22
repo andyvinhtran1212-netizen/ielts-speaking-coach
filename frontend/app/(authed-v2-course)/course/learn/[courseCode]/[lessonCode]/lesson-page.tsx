@@ -5,7 +5,7 @@
 // "Bài trước"/"Bài sau" as real links. The server decides access and whether the
 // video plays; the page saves the position (every 15 s while playing, on pause and
 // on leaving) and tells the server once that the lesson was drawn (`opened`).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 
 import { AccessDenied } from '@/components/ui/access-denied';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
@@ -28,6 +28,8 @@ import {
 import { renderLessonBody } from '@/lib/lesson-body';
 
 import styles from './lesson-page.module.css';
+import { MarkDone } from './mark-done';
+import { useMarkDone } from './use-mark-done';
 
 type Phase =
   | { kind: 'loading' }
@@ -224,26 +226,22 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
     }
   }, [lesson, loadOutline]);
 
-  const markRead = useCallback(async () => {
-    if (!lesson || refusedRef.current) return;
-    try {
-      const saved = await saveProgress(lesson.id, { completed: true });
-      setSaveFailed(false);
-      if (saved.completed && !doneRef.current) {
-        doneRef.current = true;
-        setDone(true);
-        void loadOutline();
-      }
-    } catch (caught) {
-      const failure = lessonFailure(caught);
-      if (failure.kind === 'expired' || failure.kind === 'required' || failure.kind === 'missing') {
-        refusedRef.current = true;
-        setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
-      } else {
-        setSaveFailed(true);
-      }
-    }
-  }, [lesson, loadOutline]);
+  // The "Đánh dấu…" buttons: their own state, so a position save of the video never speaks for them.
+  const mark = useMarkDone({
+    done,
+    refused: saveRefused !== null,
+    onSaved: () => {
+      if (doneRef.current) return;
+      doneRef.current = true;
+      setDone(true);
+      void loadOutline();
+    },
+    onRefused: (failure) => {
+      if (failure.kind !== 'expired' && failure.kind !== 'required' && failure.kind !== 'missing') return;
+      refusedRef.current = true;
+      setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
+    },
+  });
 
   if (phase.kind === 'loading') return <PageState kind="loading" title="Đang tải bài giảng" />;
   if (phase.kind === 'failed') {
@@ -274,6 +272,13 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
 
   const l = phase.lesson;
   const video = l.video;
+  // Pressed on this visit: "Đã hoàn thành" stands where the button was, not at the top as well.
+  const markedHere = done && mark.state === 'saved';
+  const markDone = (props: Pick<ComponentProps<typeof MarkDone>, 'label' | 'variant' | 'size' | 'centered'>) => (
+    saveRefused || (done && !markedHere)
+      ? null
+      : <MarkDone {...props} done={done} state={mark.state} onPress={() => mark.press(l.id)} />
+  );
   const crumbs = [
     { label: 'Lộ trình', href: '/course' },
     { label: courseTitle ?? courseCode, href: `/course?course=${encodeURIComponent(courseCode)}` },
@@ -289,7 +294,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       <header className={styles.header}>
         <p className={styles.kicker}>{l.stage.title}</p>
         <h1 className={styles.heading}>{l.title}</h1>
-        {done ? <p className={styles.done} role="status">Đã hoàn thành</p> : null}
+        {done && !markedHere ? <p className={styles.done} role="status">Đã hoàn thành</p> : null}
       </header>
 
       {saveRefused ? (
@@ -319,9 +324,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           startAt={l.position}
           onSave={onSave}
           saveReady={sessionOpen}
-          unavailableAction={
-            done || saveRefused ? null : <Button variant="secondary" size="sm" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
-          }
+          unavailableAction={markDone({ label: 'Đánh dấu đã đọc', variant: 'secondary', size: 'sm', centered: true })}
         />
       ) : null}
 
@@ -341,17 +344,8 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         <article className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />
       </div>
 
-      {video?.available && !video.seconds && !done && !saveRefused ? (
-        <div className={styles.markRead}>
-          <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã học xong</Button>
-        </div>
-      ) : null}
-
-      {!video && !done && !saveRefused ? (
-        <div className={styles.markRead}>
-          <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
-        </div>
-      ) : null}
+      {video?.available && !video.seconds ? markDone({ label: 'Đánh dấu đã học xong', variant: 'primary' }) : null}
+      {!video ? markDone({ label: 'Đánh dấu đã đọc', variant: 'primary' }) : null}
 
       {l.practice ? (
         <section className={styles.practice} aria-labelledby="lesson-practice-title">

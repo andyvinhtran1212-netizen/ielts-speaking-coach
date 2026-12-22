@@ -30,11 +30,19 @@ export function fetchLesson(courseCode: string, lessonCode: string, signal?: Abo
  * travels with `position_epoch` (issued by the server on `opened`) and `position_seq` (a
  * counter of this page session), which lets the server drop a late older write without
  * trusting any device clock.
+ *
+ * `assertSessionOwner` is run by the transport on the session it is about to send with; it
+ * throws to stop a write that would go out for another account. It needs `signal`.
  */
 export function saveProgress(
   lessonId: string,
   body: { video_position_seconds?: number; position_epoch?: number; position_seq?: number; completed?: boolean; opened?: boolean },
-  options: { keepalive?: boolean; signal?: AbortSignal } = {},
+  options: {
+    keepalive?: boolean;
+    signal?: AbortSignal;
+    noRedirect?: boolean;
+    assertSessionOwner?: (owner: string | null) => void;
+  } = {},
 ): Promise<ProgressSaved> {
   return patchBrowserJsonAt(
     '/api/course/lessons/{lesson_id}/progress',

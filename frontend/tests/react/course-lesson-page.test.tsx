@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LessonPage from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
 import styles from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page.module.css';
+import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import { LESSON_TAB_TITLE } from '@/lib/course-learner-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
@@ -51,7 +52,7 @@ function install(lesson: unknown = LESSON, saved: unknown = { video_position_sec
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
 }
 
-beforeEach(() => { replace.mockClear(); chunkLoaded.mockClear(); params.value = { courseCode: 'C1', lessonCode: 'B02' };
+beforeEach(() => { setAuthMeAccount('u1'); replace.mockClear(); chunkLoaded.mockClear(); params.value = { courseCode: 'C1', lessonCode: 'B02' };
   learnerMe.current = { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } }; });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
@@ -143,7 +144,7 @@ it('a lesson without a playable video offers "Đánh dấu đã đọc" and show
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
   await screen.findByText('Đã hoàn thành');
-  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
+  expect(patchWith.mock.lastCall?.slice(0, 2)).toEqual(['/api/course/lessons/l2/progress', { completed: true }]);
 });
 
 it('a YouTube lesson with no recorded duration can be marked done by hand without sending a position', async () => {
@@ -155,7 +156,7 @@ it('a YouTube lesson with no recorded duration can be marked done by hand withou
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   fireEvent.click(markBtn);
   await screen.findByText('Đã hoàn thành');
-  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
+  expect(patchWith.mock.lastCall?.slice(0, 2)).toEqual(['/api/course/lessons/l2/progress', { completed: true }]);
 });
 
 it('a YouTube lesson with a known duration has no manual button (the server completes it)', async () => {
@@ -312,8 +313,8 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc' })).toBeNull();
 });
 
-// H102: the three "mark as done" buttons, one per lesson shape. Each is the same `markRead` path, so a refusal
-// or a server error must read the same from any of them.
+// H102: the three "mark as done" buttons, one per lesson shape. Each is the same write, so a refusal
+// must read the same from any of them. Retries, other errors, leaving and account changes: course-lesson-mark-done.test.tsx.
 const MARK_CASES = [
   ['a video the API does not release', { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } }, 'Đánh dấu đã đọc'],
   ['a YouTube video with no recorded duration', { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } }, 'Đánh dấu đã học xong'],
@@ -350,23 +351,6 @@ describe.each(MARK_CASES)('%s: the mark button', (_name, lesson, label) => {
     expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
     expect(screen.queryByRole('button', { name: label })).toBeNull();
     expect(completedCalls().length).toBe(1);
-  });
-
-  it('a server error says so, keeps the button, and pressing it again writes once more and clears the notice', async () => {
-    let calls = 0;
-    installMark(lesson, () => {
-      calls += 1;
-      if (calls === 1) throw httpError(503, 'course_access_unavailable');
-      return { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true };
-    });
-    await mountAndSettle();
-    fireEvent.click(await screen.findByRole('button', { name: label }));
-    expect(await screen.findByText('Chưa lưu được tiến độ.')).toBeTruthy();
-    expect(completedCalls().length).toBe(1);                         // not retried by itself
-    fireEvent.click(screen.getByRole('button', { name: label }));
-    await screen.findByText('Đã hoàn thành');
-    expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
-    expect(completedCalls().length).toBe(2);                         // one write per press
   });
 });
 
