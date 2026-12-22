@@ -139,7 +139,7 @@ export function SkillProgram80Days() {
           <p className={styles.subtitle}>
             Mỗi ngày một buổi nghe khoảng 20–30 phút, đi qua bốn chặng: bài nghe ngắn, luyện kỹ năng, từ vựng theo chủ đề, rồi đề mô phỏng. Ngày nào cũng mở sẵn; bạn đi theo thứ tự hoặc chọn ngày mình cần.
           </p>
-          <p className={styles.note}>Chấm tự động ngay khi nộp, không tính lượt chấm AI, không quy ra band.</p>
+          <p className={styles.note}>Nộp xong bạn xem ngay đáp án tham khảo và lời giải để tự đối chiếu. Trang không tự chấm đúng/sai, không tính lượt chấm AI, không quy ra band.</p>
         </div>
         {model.todayCard ? (
           <aside className={styles.todayCard} aria-label="Bài gợi ý hôm nay">
@@ -321,7 +321,7 @@ export function SkillProgram80Days() {
           <div>
             <h2 className={styles.explainTitle}>Một ngày được tính là xong khi nào?</h2>
             <p className={styles.subtitle}>
-              Khi bạn nộp đủ các phần có câu hỏi của ngày đó. Câu chưa có đáp án xác nhận chỉ để tự đối chiếu, không tính vào số câu đúng.
+              Khi bạn nộp đủ các phần có câu hỏi của ngày đó. Bạn tự đối chiếu với đáp án, nên không cần đúng hết để được tính là xong.
             </p>
           </div>
         </div>

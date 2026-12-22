@@ -119,7 +119,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'nop-nham',
         q: 'Nộp nhầm bài thì sao?',
-        a: 'Bài đã nộp không sửa được. Với khoá online, bạn làm lại bài từ phiếu kết quả (dùng thêm 1 lượt). Với bài được giao của lớp, báo giáo viên lớp.',
+        a: 'Bài đã nộp không sửa được. Nếu phiếu Writing có nút “Viết lại bài này”, bạn viết lại được cùng đề; đó là một bài mới và dùng thêm 1 lượt nếu khoá tính lượt. Với Speaking, bạn mở một phiên luyện mới. Với bài được giao của lớp, hãy báo giáo viên lớp.',
       },
       {
         id: 'thi-thu',
@@ -147,7 +147,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'yeu-cau-cham-lai',
         q: 'Gửi yêu cầu chấm lại thế nào?',
-        a: 'Trên phiếu kết quả, chọn “Yêu cầu chấm lại”, chọn lý do và ghi chú thêm nếu cần. Bạn nhận kết quả xem xét qua email và trên phiếu.',
+        a: 'Bài Writing gửi được, sau khi bài đã được trả. Trên phiếu kết quả, bấm “Yêu cầu chấm lại” (bài của lớp) hoặc “Gửi thắc mắc về điểm cho Aver” (bài khoá online) rồi ghi lý do (từ 50 ký tự). Mỗi bài gửi được 1 lần; kết quả xem xét hiện trên phiếu. Bài Speaking hiện chưa có nút này.',
       },
     ],
   },
@@ -168,9 +168,9 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'doi-email',
         q: 'Đổi email đăng nhập được không?',
-        a: 'Được. Ở trang Hồ sơ, chọn “Đổi email đăng nhập”, nhập mã 6 số gửi tới email mới; đổi xong có thư báo về email cũ.',
-        link: 'Mở Hồ sơ',
-        href: '/profile',
+        a: 'Hiện bạn chưa tự đổi được email đăng nhập trên web. Nếu không đăng nhập được, hãy liên hệ chúng tôi.',
+        link: 'Liên hệ',
+        href: '/contact',
       },
     ],
   },

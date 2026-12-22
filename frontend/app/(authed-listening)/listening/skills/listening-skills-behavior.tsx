@@ -8,6 +8,7 @@ import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 import { ListeningSkillsShell } from './page-shell';
 
 const PAGE_LIMIT = 100;
@@ -58,7 +59,7 @@ interface Drill {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; drills: Drill[] }
+  | { status: 'ready'; drills: Drill[]; historyUnavailable: boolean }
   | { status: 'error' };
 
 function textValue(value: unknown): string {
@@ -131,6 +132,8 @@ async function fetchAllDrills(signal: AbortSignal): Promise<unknown[]> {
       : null;
     const pageItems = Array.isArray(items) ? items : [];
     all.push(...pageItems);
+    // One page without history makes the whole list unknown until the page is reloaded.
+    noteAttemptsLookup(signal, payload);
     if (pageItems.length < PAGE_LIMIT) return all;
     offset += PAGE_LIMIT;
   }
@@ -228,8 +231,9 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
 
       try {
         const items = await fetchAllDrills(controller.signal);
+        const historyUnavailable = attemptsLookupFailedFor(controller.signal);
         if (disposed) return;
-        const drills = normalizeDrills(items);
+        const drills = normalizeDrills(withoutAttemptHistory(items, historyUnavailable));
         const requestedSkill = typeof window !== 'undefined'
           ? new URLSearchParams(window.location.search).get('skill')?.trim().toLowerCase() || ''
           : '';
@@ -245,7 +249,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
         const opened = (matchedRequested || firstIncomplete || firstAvailable || SKILLS[0]).key;
         setActiveSkill(opened);
         setUnmatchedOpenedSkill(requestedSkill && !matchedRequested ? opened : '');
-        setState({ status: 'ready', drills });
+        setState({ status: 'ready', drills, historyUnavailable });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         setState({ status: 'error' });
@@ -259,6 +263,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
   }, [accountKey, retryToken]);
 
   const drills = state.status === 'ready' ? state.drills : [];
+  const historyUnavailable = state.status === 'ready' && state.historyUnavailable;
   const doneCount = drills.filter((drill) => drill.submittedAttemptCount > 0).length;
   const typeCount = SKILLS.filter((skill) => drills.some(
     (drill) => drill.drillType === skill.key,
@@ -267,6 +272,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
   const selectedDrills = drills
     .filter((drill) => drill.drillType === selectedSkill.key)
     .filter((drill) => {
+      if (historyUnavailable) return true;
       const submitted = drill.submittedAttemptCount > 0;
       if (filter === 'done') return submitted;
       if (filter === 'new') return !submitted;
@@ -279,7 +285,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
 
   return (
     <ListeningSkillsShell
-      doneCount={ready ? doneCount : null}
+      doneCount={ready && !historyUnavailable ? doneCount : null}
       totalCount={ready ? drills.length : null}
       typeCount={ready ? typeCount : null}
       embedded={embedded}
@@ -340,7 +346,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
             <p className="ls-visible-count" id="ls-visible-count" aria-live="polite">
               {selectedDrills.length}/{selectedTotal} bài · {selectedSkill.label}
             </p>
-            <div className="ls-filter" role="group" aria-label="Lọc bài luyện theo trạng thái">
+            {historyUnavailable ? null : <div className="ls-filter" role="group" aria-label="Lọc bài luyện theo trạng thái">
               {([
                 ['all', 'Tất cả'],
                 ['new', 'Chưa làm'],
@@ -357,8 +363,9 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                   {label}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
+          {historyUnavailable ? <AttemptsHistoryNotice /> : null}
           <section id="ls-groups">
             {selectedDrills.length ? (
               <section className="ls-group">
@@ -394,15 +401,17 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                               {drill.level}{drill.task ? <>·{drill.task}</> : null}
                             </span>
                           ) : <span />}
-                          <span className={`ls-drill-status${!resumable && attempted ? ' is-done' : ''}`}>
-                            {cardCopy.statusLabel}
-                          </span>
+                          {historyUnavailable ? null : (
+                            <span className={`ls-drill-status${!resumable && attempted ? ' is-done' : ''}`}>
+                              {cardCopy.statusLabel}
+                            </span>
+                          )}
                         </div>
                         <h3 className="ls-drill-title">{displayDrillTitle(drill)}</h3>
                         <div className="ls-drill-stat">
                           {drill.bestScore != null ? (
                             <span>Điểm tốt nhất <strong>{drill.bestScore} điểm</strong></span>
-                          ) : !cardCopy.resumeHint ? (attempted ? <span>Đã có lượt làm</span> : <span>Chưa làm</span>) : null}
+                          ) : !cardCopy.resumeHint && !historyUnavailable ? (attempted ? <span>Đã có lượt làm</span> : <span>Chưa làm</span>) : null}
                           {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
                         </div>
                         <div className="ls-drill-actions">
@@ -410,7 +419,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                             className={attempted && !resumable ? 'ls-drill-cta secondary' : 'ls-drill-cta'}
                             href={admitCorePlayer('listening_test', { id: drill.id })}
                           >
-                            {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu'}</>} <span aria-hidden="true">→</span>
+                            {historyUnavailable ? LISTENING_HISTORY_UNAVAILABLE_CTA : resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu'}</>} <span aria-hidden="true">→</span>
                           </a>
                           <a
                             className="ls-drill-cta secondary"
@@ -418,7 +427,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                           >
                             Chép chính tả
                           </a>
-                          {attempted && drill.latestAttemptId ? (
+                          {!historyUnavailable && attempted && drill.latestAttemptId ? (
                             <a
                               className="ls-drill-cta secondary ls-drill-cta--review"
                               href={`/listening/review?attempt_id=${encodeURIComponent(drill.latestAttemptId)}`}

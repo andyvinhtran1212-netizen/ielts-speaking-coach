@@ -20,6 +20,7 @@ related_pages:
 - parts-of-speech
 - singular-vs-plural
 - phrase-vs-clause
+- many-much-a-lot-of
 compare_with:
 - singular-vs-plural
 - articles

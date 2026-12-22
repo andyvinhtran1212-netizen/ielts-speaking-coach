@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Header, Request
@@ -42,8 +43,13 @@ async def _thresholds() -> Optional[dict[str, Optional[int]]]:
 
 async def _build(**kw) -> dict:
     thresholds = await _thresholds()
-    out = await asyncio.to_thread(functools.partial(staff_attention.build, thresholds=thresholds, **kw))
-    logger.info("staff_attention admin=%s failed=%s", kw.get("cohort_ids") is None, out["sources_failed"])
+    timings: dict[str, int] = {}
+    started = time.perf_counter()
+    out = await asyncio.to_thread(functools.partial(staff_attention.build, thresholds=thresholds,
+                                                    timings=timings, **kw))
+    # Item 440: block names and ms only, no ids or emails.
+    logger.info("staff_attention admin=%s failed=%s total_ms=%d ms=%s", kw.get("cohort_ids") is None,
+                out["sources_failed"], round((time.perf_counter() - started) * 1000), timings)
     return out
 
 

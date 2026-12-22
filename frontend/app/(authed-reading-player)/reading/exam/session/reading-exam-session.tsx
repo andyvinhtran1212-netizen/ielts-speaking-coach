@@ -1678,9 +1678,20 @@ export function ReadingExamSession() {
       setResult(response);
       setPhase('results');
     } catch (caught: any) {
+      const isReimportCode = caught?.detail?.error_code === READING_REIMPORT_IN_PROGRESS_CODE;
       const isReimport503 =
         caught?.status === 503
-        || caught?.detail?.error_code === READING_REIMPORT_IN_PROGRESS_CODE;
+        || isReimportCode;
+      // READING-MANUAL-SUBMIT-RECOVER-1: unless the server said the paper is being re-imported (it did not take the
+      // submit), a lost or failed reply may hide a stored submit. One GET; only this attempt's stored result counts.
+      const stored = isReimportCode ? null : await recoverSubmitted();
+      if (stored && stored.attempt_id === attempt.attempt_id) {
+        setSubmitNotice(null);
+        setExpiredError(false);
+        setResult(stored);
+        setPhase('results');
+        return;
+      }
       if (isReimport503) {
         if (readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes) === 0) {
           autoSubmittedRef.current = true;
@@ -1709,7 +1720,7 @@ export function ReadingExamSession() {
     } finally {
       submittingRef.current = false;
     }
-  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, user?.id]);
+  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
 
   // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
 

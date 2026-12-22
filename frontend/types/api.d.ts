@@ -5014,14 +5014,12 @@ export interface paths {
         post?: never;
         /**
          * Soft Delete Prompt
-         * @description Soft delete — flips `is_active` to false rather than removing
-         *     the row, so old assignments / submissions referencing this prompt
-         *     keep their context.  PATCH with is_active=true to restore.
+         * @description Soft delete — flips `is_active` to false rather than removing the row.
          *
-         *     The prompt's image columns and analysis are cleared, but a published
-         *     Storage object is retained as immutable evidence for historical essays
-         *     and in-flight submissions that snapshot its public URL. If restored,
-         *     the admin can attach a new image.
+         *     Archiving only hides the prompt from the assignment library; its chart
+         *     image and reviewed answer key remain intact so in-flight assignments and
+         *     mock exam sittings keep working. PATCH with is_active=true to restore for
+         *     immediate reuse.
          */
         delete: operations["soft_delete_prompt_admin_writing_prompts__prompt_id__delete"];
         options?: never;
@@ -23990,6 +23988,11 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /**
+             * Attempts Lookup Failed
+             * @default false
+             */
+            attempts_lookup_failed: boolean;
         };
         /**
          * ListeningTestPatchRequest

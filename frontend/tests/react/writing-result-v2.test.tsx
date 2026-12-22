@@ -292,6 +292,20 @@ it('HUB-CREDITS-METERING-1: retry credit line and empty notice obey skill-hub me
   }
 });
 
+it.each([
+  ['a Writing course only', { total: 10, skill_total: 10 }, 'Bạn còn 10 lượt chấm Writing.', false],
+  ['credits of a Speaking course only', { total: 120, skill_total: 0 }, 'Bạn còn 0 lượt chấm Writing.', true],
+  ['two separate courses', { total: 15, skill_total: 10 }, 'Bạn còn 10 lượt chấm Writing.', false],
+  ['no per-skill count from the server', { total: 15 }, 'Bạn còn 15 lượt.', false],
+])('SALES-CROSS-PR-LEFTOVERS-1: the retry line counts Writing credits: %s', async (_name, count, sentence, empty) => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', retry_eligible: true, retry_prompt_id: 'prompt-99' }),
+    <WritingResultBehavior />, undefined, {}, { skill: 'writing', credits: { ...count, metering: 'metered' }, degraded: [] });
+  expect(await screen.findByText(`Làm lại sẽ dùng 1 lượt chấm AI. ${sentence}`)).toBeTruthy();
+  expect(Boolean(screen.queryByText('Bạn đã hết lượt chấm AI.'))).toBe(empty);
+  expect(document.body.textContent).not.toContain('dùng chung');
+});
+
 it('CREDIT-ERROR-COPY-1: passes essay.credit_source="class" to CreditsEmptyNotice', async () => {
   learnerV2.state = 'on';
   const classRetryEssay = delivered({
