@@ -108,6 +108,23 @@ test('counter, short-essay box, submit box: one submit and no native dialog', as
   expect(state.dialogs).toEqual([]);
 });
 
+test('99 words: one box says it will not be graded, and "Vẫn nộp" submits without another box', async ({ page, context }) => {
+  const state = await setup(context, page);
+  const area = await openRoom(page);
+  await area.fill(words(99));
+  await page.locator('#modal-btn-submit').click();
+  const box = page.getByRole('dialog', { name: 'Bài mới có 99 từ' });
+  await expect(box).toContainText('Bài dưới 100 từ sẽ không được chấm, và nộp rồi thì không sửa được.');
+  await box.getByRole('button', { name: 'Viết tiếp' }).click();
+  expect(state.submits).toHaveLength(0);
+  await expect(area).toBeFocused();
+  await page.locator('#modal-btn-submit').click();
+  await box.getByRole('button', { name: 'Vẫn nộp' }).click();
+  await expect.poll(() => state.submits.length).toBe(1);
+  await expect(page.getByText('Sau khi nộp bạn không sửa được bài.')).toHaveCount(0);
+  expect(state.dialogs).toEqual([]);
+});
+
 test('offline: strip, locked submit, work kept; back online saves the rest', async ({ page, context }) => {
   const state = await setup(context, page);
   const area = await openRoom(page);
