@@ -35,6 +35,18 @@ const PAGES = {
     title: 'Đang mở Thống kê Listening',
     View: dynamic(() => import('./listening-analytics-v2').then((m) => m.ListeningAnalyticsV2), { ssr: false }),
   },
+  'reading-tests': {
+    title: 'Đang mở đề Reading đầy đủ',
+    View: dynamic(() => import('./reading-test-list-v2').then((m) => m.ReadingFullTestsV2), { ssr: false }),
+  },
+  'reading-mini-test': {
+    title: 'Đang mở đề Reading ngắn',
+    View: dynamic(() => import('./reading-test-list-v2').then((m) => m.ReadingMiniTestsV2), { ssr: false }),
+  },
+  'reading-vocab': {
+    title: 'Đang mở Đọc theo từ vựng',
+    View: dynamic(() => import('./reading-vocab-list-v2').then((m) => m.ReadingVocabListV2), { ssr: false }),
+  },
 } satisfies Record<string, { title: string; View: ComponentType<{ accountId: string }> }>;
 
 export type PracticeListPage = keyof typeof PAGES;
