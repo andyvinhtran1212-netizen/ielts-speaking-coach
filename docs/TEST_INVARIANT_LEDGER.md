@@ -1385,3 +1385,26 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Admin mock-exam pages on the v2 admin UI — 2026-12-23 (item 679 / D-799)
+
+`/admin/mock-tests` no longer loads `admin-components.css`, `admin-buttons.css`, `admin-status.css` or `admin-mock-tests-next.css`; its rules live in `admin-mock-tests.module.css`. Per `TESTPOLICY-0057`, the source checks that pinned those files were retired and replaced by measured checks:
+
+| Retired source check (`admin-mock-tests-next-behavior.test.mjs`, "uses governed accessible responsive layout…") | Replacement |
+|---|---|
+| `LAYOUT.includes(…)` for the four stylesheets | `verify-admin-route-group-flow.mjs`: `/admin/mock-tests` carries no page stylesheet of its own |
+| `CSS.includes('min-height:44px')`, `':focus-visible'`, `'@media(prefers-reduced-motion:reduce)'` | `verify-admin-mock-tests-flow.mjs`: every visible control is 44 px tall at 390 px, Tab shows a focus ring, no transition or animation under reduced motion |
+| `CSS.includes('@media(max-width:900px)')`, `'@media(max-width:560px)'` | `verify-admin-mock-tests-flow.mjs`: one column on a tablet and no sideways scroll at 1440, 1024, 768 and 390 px (existing checks) |
+
+`/admin/mock-live`, `/admin/mock-pacing`, `/admin/mock-exams` and `/admin/mock-exams/corrections` moved in the same item. Replacements marked R are in `frontend/tests/react/admin-mock-v2-pages.test.tsx`:
+
+| Retired source check | Replacement |
+|---|---|
+| `admin-mock-live-next-model.test.mjs`: `import { Dialog }`, `<Dialog` in `void-sitting-dialog.tsx`; `.acd-dialog*` rules in `admin-mock-live-next.css` | R "voids a sitting only with a reason…"; `verify-admin-mock-live-flow.mjs` measures the open dialog: modal and centred on a desktop, inside the screen with 44 px buttons at 390 px |
+| `admin-mock-live-next-model.test.mjs`: `.mlv-clock.is-stale` in the stylesheet | `verify-admin-mock-live-flow.mjs`: the clock text stays frozen and the risky buttons are disabled on a stale snapshot (existing check) |
+| `admin-mock-exams-next-model.test.mjs`: `min-height:44px`, `@media(max-width:600px)`, `:focus-visible`, reduced motion in `admin-mock-exams-next.css` | `verify-admin-mock-exams-flow.mjs`: controls 44 px tall, focus ring, no sideways scroll at 390 px, measured on the page |
+| `mock-live-console-boot.test.mjs`: "Collect is offered while a section runs, and not during the break" | R, same name |
+| `mock-admin-done-exam-toggle.test.mjs`: the two "drops the toggle" checks | R "has no reopen control on a finished exam, but still closes one left open", for the live room and for the exam list |
+| `mock-cockpit-consolidation.test.mjs`: `{!embedded && <>` for `mock-exams` and `mock-live` | R "drops the page header and the steps only inside the console frame", for both pages |
+| `mock-reassign-warning.test.mjs`: "a persistent warning in the dialog" | R "names the students kept on the old assignment and those not refreshed, in one lasting warning" |
+| `mock-pacing-unknown-order.test.mjs`: "cleared saves get their own marker" | R, same name; `verify-admin-mock-live-flow.mjs` counts the marker in a browser |

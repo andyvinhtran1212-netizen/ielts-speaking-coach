@@ -153,9 +153,8 @@ test('pacing keeps clears as activity, derives long gaps and requires backend ca
   assert.equal(gapBarHeight(600), 80);
 });
 
-test('native routes own auth, exact identities, irreversible guards and accessible void dialog', () => {
+test('native routes own auth, exact identities, and irreversible guards', () => {
   const live = read('app', '(authed-admin)/(mock-live)', 'admin', 'mock-live', 'admin-mock-live.tsx');
-  const dialog = read('app', '(authed-admin)/(mock-live)', 'admin', 'mock-live', 'void-sitting-dialog.tsx');
   const pacing = read('app', '(authed-admin)/(mock-live)', 'admin', 'mock-pacing', 'admin-mock-pacing.tsx');
   const livePage = read('app', '(authed-admin)/(mock-live)', 'admin', 'mock-live', 'page.tsx');
   const pacingPage = read('app', '(authed-admin)/(mock-live)', 'admin', 'mock-pacing', 'page.tsx');
@@ -163,20 +162,13 @@ test('native routes own auth, exact identities, irreversible guards and accessib
   for (const path of [
     ['app', '(authed-admin)/(mock-live)', 'admin', 'mock-live', 'page.tsx'],
     ['app', '(authed-admin)/(mock-live)', 'admin', 'mock-pacing', 'page.tsx'],
-    ['public', 'css', 'admin-mock-live-next.css'],
   ]) assert.ok(existsSync(join(ROOT, ...path)), path.join('/'));
   assert.match(livePage, /AdminAccessGate/);
   assert.match(pacingPage, /AdminAccessGate/);
   for (const token of ['normalizePublishedExams', 'normalizeLiveSnapshot', 'accountRef.current', 'requestRef.current', 'selectedRef.current', 'from_section', 'collectedSection', 'collectionSweepCompletedSection', 'collecting', 'readyToAdvance', 'Đang thu bài…', 'Thu bài trước', 'loadSnapshot(examId)', 'refreshNow', 'Không thao tác lại', '5_000']) assert.ok(live.includes(token), token);
   assert.match(live, /const refreshNow = async \(\) => \{[\s\S]*if \(canonical\) setNotice\(null\)/);
   assert.doesNotMatch(live, /prompt\s*\(/);
-  assert.match(dialog, /import \{ Dialog \}/);
-  assert.match(dialog, /<Dialog/);
   assert.match(live, /target=\{embedded \? '_top' : undefined\}/);
-  const liveCss = read('public', 'css', 'admin-mock-live-next.css');
-  assert.match(liveCss, /\.acd-dialog-backdrop\s*\{/);
-  assert.match(liveCss, /\.acd-dialog__body\s*\{/);
-  assert.match(liveCss, /@media \(max-width: 720px\)[\s\S]*\.acd-dialog-backdrop\s*\{ align-items: end;/);
   assert.match(pacing, /normalizePacing/);
   assert.match(pacing, /lần sửa cuối cùng/);
   assert.match(cockpitModel, /return `\/admin\/mock-live\?exam_id=/);
@@ -185,7 +177,6 @@ test('native routes own auth, exact identities, irreversible guards and accessib
 
 test('a stale canonical snapshot freezes the clock, blocks risky mutations and preserves emergency close', () => {
   const live = read('app', '(authed-admin)/(mock-live)', 'admin', 'mock-live', 'admin-mock-live.tsx');
-  const css = read('public', 'css', 'admin-mock-live-next.css');
   assert.match(live, /const snapshotStale = Boolean\(refreshError\)/);
   assert.match(live, /snapshotStale \? 'Snapshot cũ · đồng hồ đã đóng băng'/);
   assert.match(live, /refreshError && !forceClose/);
@@ -194,5 +185,4 @@ test('a stale canonical snapshot freezes the clock, blocks risky mutations and p
   assert.match(live, /disabled=\{Boolean\(busyKey\) \|\| snapshotStale\}/);
   assert.match(live, /Cập nhật snapshot trước/);
   assert.match(live, /setVoidTarget\(null\)/);
-  assert.match(css, /\.mlv-clock\.is-stale/);
 });

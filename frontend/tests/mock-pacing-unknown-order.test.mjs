@@ -43,13 +43,6 @@ describe('pacing — an empty timeline asserts nothing', () => {
 });
 
 describe('pacing — a cleared field is activity, not an answer', () => {
-  test('cleared saves get their own marker instead of an answer bar', () => {
-    // The backend deliberately keeps timestamped clears in the timeline (they
-    // move the last-touch time, close a gap and shorten the idle tail), but
-    // drawing them as answer bars claimed an answer landed.
-    assert.match(PAGE, /\$\{!row\.isAnswered \? 'is-cleared' : ''\}/);
-  });
-
   test('the tooltip says which one it was', () => {
     assert.match(PAGE, /row\.isAnswered \? 'lưu đáp án' : 'xóa ô'/);
   });

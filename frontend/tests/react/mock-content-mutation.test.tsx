@@ -1,8 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExamContentLibrary } from '@/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library';
 import { getAdminExamContentPage } from '@/lib/admin-exam-content-api';
+
+// jsdom has no showModal/close; the v2 dialogs are native <dialog> elements.
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 vi.mock('@/lib/admin-exam-content-api', () => ({ getAdminExamContentPage: vi.fn() }));
 const page = (status = 'published') => ({ items: [{ id: 'paper-1', kind: 'reading', code: 'PAPER-1', title: 'Fixture paper', status, publish_ready: true, cohort_ids: ['class-1'], mock_exams: [], is_public: false }], total: 1, total_complete: true, levels: [], levels_complete: true, failed_level_kinds: [], failed_kinds: [] });

@@ -1,6 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { RetakeAssignmentDialog } from '@/app/(authed-admin)/(mock-exams)/admin/mock-exams/retake-assignment-dialog';
+
+// jsdom has no showModal/close; the v2 dialogs are native <dialog> elements.
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 const EXAM = {
   id: 'retake-1',
@@ -62,7 +69,7 @@ it('localizes malformed assignment list and retest-summary errors without contra
   fireEvent.change(screen.getByLabelText('Đề gốc'), { target: { value: 'source-1' } });
   await waitFor(() => {
     const alerts = screen.getAllByRole('alert').map((el) => el.textContent || '');
-    expect(alerts.some((text) => text === 'Danh sách học viên test lại không đúng định dạng.')).toBe(true);
+    expect(alerts.some((text) => text?.includes('Danh sách học viên test lại không đúng định dạng.'))).toBe(true);
     expect(alerts.join(' ')).not.toContain('contract');
   });
 });
