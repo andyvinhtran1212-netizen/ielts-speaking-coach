@@ -14,9 +14,6 @@
 //   per-class block is drawn at all (HOLD patch).
 // - No teacher comments, uploads/players or course test report (FR-125).
 // - Data is owned by the account that loaded it (same rule as Today).
-import '@/styles/av2/tokens.css';
-import '@/styles/av2/base.css';
-
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
@@ -46,7 +43,6 @@ import {
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { av2FontClass } from '@/styles/av2/fonts';
 
 import {
   ACTION_LABELS,
@@ -81,8 +77,31 @@ type WorkRead =
   | { kind: 'error' }
   | { kind: 'ready'; owner: string; items: AssignedItem[]; links: Map<string, string>; linksDown: boolean; stale: boolean };
 
+/**
+ * Sanitised Markdown as nodes, each table in its own scrolling, named frame.
+ * The frame is added after DOMPurify, so nothing more is allowed through, and
+ * the nodes go on the page as they are: the HTML is not written out and parsed
+ * again.
+ */
+function framedContent(html: string): DocumentFragment {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const tables = [...template.content.querySelectorAll('table')].filter((table) => !table.parentElement?.closest('table'));
+  tables.forEach((table, index) => {
+    const frame = document.createElement('div');
+    frame.className = styles.tableFrame;
+    frame.setAttribute('role', 'region');
+    frame.setAttribute('aria-label', `Bảng ${index + 1}, cuộn ngang để xem hết`);
+    frame.tabIndex = 0;
+    table.replaceWith(frame);
+    frame.append(table);
+  });
+  return document.importNode(template.content, true);
+}
+
 function Markdown({ value }: { value: string }) {
   const [html, setHtml] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let disposed = false;
     setHtml(null);
@@ -92,8 +111,11 @@ function Markdown({ value }: { value: string }) {
       });
     return () => { disposed = true; };
   }, [value]);
-  if (html == null) return <p className={styles.body}>{value}</p>;
-  return <div className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />;
+  useLayoutEffect(() => {
+    if (html != null) bodyRef.current?.replaceChildren(framedContent(html));
+  }, [html]);
+  if (html == null) return <p className={`${styles.body} ${styles.plain}`}>{value}</p>;
+  return <div ref={bodyRef} className={styles.body} />;
 }
 
 function Materials({ lesson }: { lesson: Lesson }) {
@@ -168,7 +190,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
                   </span>
                 </div>
                 {label ? (
-                  <Button variant="secondary" size="sm" loading={opening === entry.row.itemId}
+                  <Button variant="secondary" size="sm" className={styles.action} loading={opening === entry.row.itemId}
                     loadingLabel="Đang mở…" onClick={() => onOpen(entry)}>{label}</Button>
                 ) : null}
               </li>
@@ -409,21 +431,19 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const hasClass = Boolean(owned?.data.hasClass);
   const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
   return (
-    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
-        <header className={styles.header}>
-          <h1 className={styles.heading}>Lộ trình</h1>
-          <p className={styles.lead}>
-            Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
-          </p>
-        </header>
-        <nav className={styles.cards} aria-label="Lộ trình">
-          <a className={styles.card} href="/course">Các khoá và bài học</a>
-          <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
-          {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
-        </nav>
-        {body}
-      </main>
+    <div className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
+      <header className={styles.header}>
+        <h1 className={styles.heading}>Lộ trình</h1>
+        <p className={styles.lead}>
+          Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
+        </p>
+      </header>
+      <nav className={styles.cards} aria-label="Lộ trình">
+        <a className={styles.card} href="/course">Các khoá và bài học</a>
+        <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
+        {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
+      </nav>
+      {body}
     </div>
   );
 }

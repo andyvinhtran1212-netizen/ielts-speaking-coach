@@ -238,7 +238,7 @@ try {
       const response = await page.goto(`${BASE}${route}`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(500);
       const titles = await page.evaluate(() => [...document.querySelectorAll('title')].map((node) => node.textContent));
-      check(`${route} is a 404 with the site 404 title`, response?.status() === 404 && titles.length === 1 && titles[0] === 'Aver Learning',
+      check(`${route} is a 404 with the site 404 title`, response?.status() === 404 && titles.length === 1 && titles[0] === 'Không tìm thấy trang · Aver Learning',
         `HTTP ${response?.status()} titles ${JSON.stringify(titles)}`);
     }
     await page.context().close();

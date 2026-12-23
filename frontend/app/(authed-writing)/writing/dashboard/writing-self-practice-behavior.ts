@@ -270,6 +270,12 @@ export async function openSelfPracticeSession(
     if (pTitleEl) pTitleEl.textContent = prompt.title || '';
     const pTextEl = $('modal-prompt-text');
     if (pTextEl) pTextEl.textContent = prompt.prompt_text || '';
+    const learnEl = $('modal-task1-learn');
+    if (learnEl) {
+      const showLearn = taskType === 'task1_academic' && !sp.examOnly;
+      learnEl.hidden = !showLearn;
+      learnEl.classList.toggle('hidden', !showLearn);
+    }
     applyModalPromptImage(prompt, ms, '');
 
     $('modal-instructions')?.classList.add('hidden');
@@ -464,10 +470,10 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
     sp.pendingText = null;
     hooks.clearOutlineOnSubmit?.(ms, sp);
     hideDraftSaveError();
-    if (noticeText) {
-      showSubmissionNotice('success', noticeText);
-    } else if (rec.is_flagged) {
+    if (rec.is_flagged) {
       showSubmissionNotice('warning', rec.message || 'Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung.');
+    } else if (noticeText) {
+      showSubmissionNotice('success', noticeText);
     } else {
       showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm và sẽ tự trả kết quả ở mục Bài đã viết.');
     }
