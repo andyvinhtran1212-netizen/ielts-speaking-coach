@@ -116,6 +116,7 @@ from routers.listening import (
 from routers.listening_source_collection import router as listening_source_collection_router
 from routers.health import router as health_router
 from routers.dashboard import router as dashboard_router
+from routers.notifications import router as notifications_router
 from routers.student_home import router as student_home_router
 from routers.admin_reading import router as admin_reading_content_router
 from routers.admin_reading import questions_router as admin_reading_questions_router
@@ -403,6 +404,7 @@ app.include_router(mock_corrections_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_mock_corrections_router)
 app.include_router(health_router)
 app.include_router(dashboard_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(notifications_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(student_home_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(speaking_insights_router, dependencies=_ACTIVE_LEARNER)
 

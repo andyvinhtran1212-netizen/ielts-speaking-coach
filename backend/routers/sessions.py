@@ -2340,7 +2340,7 @@ def _record_class_submission(session: dict, *, archive_gated: bool = False) -> b
     # long after the fact, and stamping the repair time would report work
     # finished before the deadline as late.
     try:
-        return mark_item_submitted(
+        marked = mark_item_submitted(
             supabase_admin,
             item_id=item_id,
             artifact_kind="session",
@@ -2348,6 +2348,10 @@ def _record_class_submission(session: dict, *, archive_gated: bool = False) -> b
             score=session.get("overall_band"),
             now=completed_at,
         )
+        if marked:
+            from services import learner_overdue
+            learner_overdue.invalidate_for_user(session.get("user_id"))
+        return marked
     except Exception as e:
         logger.warning(
             "[complete_session] class item not recorded session=%s item=%s: %s",

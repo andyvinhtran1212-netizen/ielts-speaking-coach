@@ -175,6 +175,15 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/reading/test/attempts/{attempt_id}/review"): "share-link attempt review (anon capability, own attempt or admin console)",
     ("GET", "/api/reading/test/attempts/{attempt_id}/review-flags"): "share-link attempt (anon capability or own attempt)",
     ("PATCH", "/api/reading/test/attempts/{attempt_id}/review-flags"): "share-link attempt (anon capability or own attempt)",
+    # ── Learner notifications (NOTIFY-0079 FR-010) ───────────────────────
+    # Inactive accounts (pending online order, free-trial users) still read
+    # and mark only their own notifications and email preferences.
+    ("GET", "/api/notifications"): "FR-010: caller's own notifications only (read-only)",
+    ("GET", "/api/notifications/summary"): "FR-010: caller's own unread/overdue summary only (read-only)",
+    ("POST", "/api/notifications/{notification_id}/read"): "FR-010: mark caller's own notification read only",
+    ("POST", "/api/notifications/read-all"): "FR-010: mark caller's own notifications read only",
+    ("GET", "/api/me/notification-settings"): "FR-010: caller's own optional notification email prefs (read-only)",
+    ("PATCH", "/api/me/notification-settings"): "FR-010: update caller's own optional notification email prefs",
 }
 
 

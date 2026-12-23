@@ -1914,6 +1914,8 @@ async def submit_listening_test_attempt(
                 if legacy_bound:
                     _raise_if_became_guarded(fresh)
             raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
+        from services import learner_overdue
+        learner_overdue.invalidate_for_user(user["id"])
         return {
             "attempt_id": attempt_id,
             "scoring_policy": "report_only",
@@ -1960,6 +1962,8 @@ async def submit_listening_test_attempt(
         raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
 
     note_persisted_exam_result(finalized.data[0], expected_questions=answer_key)
+    from services import learner_overdue
+    learner_overdue.invalidate_for_user(user["id"])
     submitted_attempt = {
         **attempt,
         "status": "submitted",

@@ -651,6 +651,14 @@ def mark_item_submitted(
         # return value that also means "nothing to do".
         logger.warning("[class] mark_item_submitted failed item=%s: %s", item_id, exc)
         raise LedgerWriteError(str(exc)) from exc
+    if r.data:
+        from services import learner_overdue
+        row_sid = (
+            r.data[0].get("student_id")
+            if isinstance(r.data, list) and isinstance(r.data[0], dict)
+            else None
+        )
+        learner_overdue.invalidate_for_student(str(row_sid or student_id) if (row_sid or student_id) else None)
     return bool(r.data)
 
 

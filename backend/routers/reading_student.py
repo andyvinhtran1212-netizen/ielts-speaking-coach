@@ -1637,10 +1637,14 @@ async def submit_reading_test_attempt(
     absorbs clock skew + network latency between the client countdown
     hitting zero and the POST arriving."""
     user = await _optional_auth(authorization)
-    return await _learner_write(
+    result = await _learner_write(
         await _attempt_write_keys(attempt_id, user, x_reading_anon), _submit_reading_test_attempt_sync,
         attempt_id, body, user, x_reading_anon,
     )
+    if user and user.get("id"):
+        from services import learner_overdue
+        learner_overdue.invalidate_for_user(user["id"])
+    return result
 
 
 _REIMPORT_IN_PROGRESS_CODE = "reading_reimport_in_progress"

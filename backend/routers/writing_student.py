@@ -1494,6 +1494,8 @@ def _persist_flagged_submission(
         "essay=%s flags=%s",
         assignment_id, student_id, essay_id, flags,
     )
+    from services import learner_overdue
+    learner_overdue.invalidate_for_student(student_id)
 
     # Student rollup: increment counter + maybe flip is_under_review.
     # Read-modify-write because Supabase's Python client doesn't
@@ -2527,6 +2529,10 @@ async def submit_my_assignment(
             "[writing-student] draft cleanup failed assignment=%s: %s",
             assignment_id, exc,
         )
+
+    from services import learner_overdue
+    learner_overdue.invalidate_for_user(student.get("user_id"))
+    learner_overdue.invalidate_for_student(student_id)
 
     return {
         "essay_id":      essay_id,
