@@ -1,9 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import {
+  AdminV2Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  Button,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   EXERCISE_STATUSES,
   normalizeBulkAck,
@@ -13,6 +20,8 @@ import {
   parseTargetWords,
   targetStatus,
 } from '@/lib/admin-vocab-exercises-model.mjs';
+
+import styles from './admin-vocab-exercises.module.css';
 
 type Status = 'draft' | 'published' | 'rejected';
 type Action = 'publish' | 'reject' | 'unpublish';
@@ -56,6 +65,11 @@ export function AdminVocabExercises() {
   const [wordsInput, setWordsInput] = useState('');
   const [generateCount, setGenerateCount] = useState('10');
   const [generateError, setGenerateError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const confirmBodyId = useId();
+  const generateBodyId = useId();
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  const generateCancelRef = useRef<HTMLButtonElement>(null);
   const sequence = useRef(0);
   const accountRef = useRef(profile.id);
   const mutationLock = useRef(false);
@@ -82,7 +96,7 @@ export function AdminVocabExercises() {
 
   const loadSnapshot = useCallback(async (clearNotice = true) => {
     const requestId = ++sequence.current; const account = profile.id;
-    setLoading(true); if (clearNotice) setNotice(null);
+    setLoading(true); setLoadFailed(false); if (clearNotice) setNotice(null);
     try {
       const next = await fetchSnapshot();
       if (requestId !== sequence.current || account !== accountRef.current) return null;
@@ -90,7 +104,7 @@ export function AdminVocabExercises() {
       return next;
     } catch (caught) {
       if (requestId === sequence.current && account === accountRef.current) {
-        setSnapshot(EMPTY_SNAPSHOT); setSelected(new Set());
+        setSnapshot(EMPTY_SNAPSHOT); setSelected(new Set()); setLoadFailed(true);
         setNotice({ kind: 'error', message: `Không tải được exercise queues: ${messageOf(caught)}` });
       }
       return null;
@@ -105,19 +119,10 @@ export function AdminVocabExercises() {
     mutationLock.current = false; setBusy(false); setStatus(admitted); setSnapshot(EMPTY_SNAPSHOT);
     setSelected(new Set()); setNotice(null); setConfirmState(null); setConfirmError('');
     setGenerateOpen(false); setWordsInput(''); setGenerateCount('10'); setGenerateError('');
+    setLoadFailed(false);
     void loadSnapshot();
     return () => { sequence.current += 1; };
   }, [profile.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!confirmState && !generateOpen) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || busy) return;
-      setConfirmState(null); setConfirmError(''); setGenerateOpen(false); setGenerateError('');
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, confirmState, generateOpen]);
 
   const rows = snapshot[status];
   const selectedRows = useMemo(() => rows.filter((row) => selected.has(row.id)), [rows, selected]);
@@ -230,31 +235,92 @@ export function AdminVocabExercises() {
     }
   };
 
-  return <main className="avv-shell avv-console-shell avv-exercises-console">
-    <header className="avv-stats-hero">
-      <div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Kho bài tập chung · D1</p><h1>Kho bài tập Từ vựng</h1><p>Duyệt bản nháp trước khi phát hành. Đây là kho chung, tách biệt với câu D1 cá nhân hoá trong phần Curation.</p></div>
-      <div className="avv-exercises-hero-actions"><button className="btn-secondary" type="button" disabled={busy || loading} onClick={() => void loadSnapshot()}>↻ Làm mới</button><button className="btn-primary" type="button" disabled={busy || loading} onClick={openGenerate}>+ Generate batch</button></div>
-    </header>
+  return <AdminV2Page className={cx('avv-exercises-console', styles.shell)}>
+    <AdminV2Header
+      backHref="/admin/vocab"
+      backLabel="← Không gian Từ vựng"
+      eyebrow="Kho bài tập chung · D1"
+      title="Kho bài tập Từ vựng"
+      subtitle="Duyệt bản nháp trước khi phát hành. Đây là kho chung, tách biệt với câu D1 cá nhân hoá trong phần Curation."
+      actions={
+        <div className={styles.heroActions}>
+          <Button variant="secondary" disabled={busy || loading} onClick={() => void loadSnapshot()}>↻ Làm mới</Button>
+          <Button variant="primary" disabled={busy || loading} onClick={openGenerate}>+ Generate batch</Button>
+        </div>
+      }
+    />
 
-    {notice ? <p className={`avv-banner is-${notice.kind}`} role={notice.kind === 'success' ? 'status' : 'alert'}>{notice.message}</p> : null}
+    {notice ? <p className={cx(styles.banner, notice.kind === 'error' ? styles.bannerError : notice.kind === 'warning' ? styles.bannerWarning : styles.bannerSuccess)} role={notice.kind === 'success' ? 'status' : 'alert'}>{notice.message}</p> : null}
 
-    <section className="avv-exercises-board">
-      <div className="avv-exercises-tabs" role="tablist" aria-label="Lọc exercise theo trạng thái">
-        {EXERCISE_STATUSES.map((item) => <button id={`avv-exercises-tab-${item}`} key={item} role="tab" aria-selected={status === item} tabIndex={status === item ? 0 : -1} className={status === item ? 'is-active' : ''} type="button" disabled={loading || busy} onClick={() => chooseStatus(item as Status)} onKeyDown={(event) => onTabKeyDown(event, item as Status)}><span>{STATUS_LABELS[item as Status]}</span><b>{countLabel(item as Status)}</b></button>)}
+    <section className={styles.board}>
+      <div className={styles.tabs} role="tablist" aria-label="Lọc exercise theo trạng thái">
+        {EXERCISE_STATUSES.map((item) => <button id={`avv-exercises-tab-${item}`} key={item} role="tab" aria-selected={status === item} tabIndex={status === item ? 0 : -1} className={cx(styles.tabBtn, status === item && styles.tabBtnActive)} type="button" disabled={loading || busy} onClick={() => chooseStatus(item as Status)} onKeyDown={(event) => onTabKeyDown(event, item as Status)}><span>{STATUS_LABELS[item as Status]}</span><b>{countLabel(item as Status)}</b></button>)}
       </div>
 
-      <div className="avv-exercises-bulk">
-        <label className="avv-check"><input type="checkbox" checked={rows.length > 0 && selected.size === rows.length} ref={(node) => { if (node) node.indeterminate = selected.size > 0 && selected.size < rows.length; }} disabled={loading || busy || !rows.length} onChange={toggleAll} />Chọn toàn bộ queue đang hiển thị</label>
+      <div className={styles.bulkBar}>
+        <label className={styles.checkLabel}><input type="checkbox" checked={rows.length > 0 && selected.size === rows.length} ref={(node) => { if (node) node.indeterminate = selected.size > 0 && selected.size < rows.length; }} disabled={loading || busy || !rows.length} onChange={toggleAll} />Chọn toàn bộ queue đang hiển thị</label>
         <span>{selected.size ? `${selected.size} exercise đã chọn` : 'Chưa chọn exercise'}</span>
-        <div><button className="btn-secondary" type="button" disabled={loading || busy || !selectedRows.length} onClick={() => requestAction('publish', selectedRows)}>Phát hành bài ({selectedRows.length})</button><button className="btn-danger" type="button" disabled={loading || busy || !selectedRows.length} onClick={() => requestAction('reject', selectedRows)}>Từ chối bài ({selectedRows.length})</button></div>
+        <div className={styles.bulkActions}><Button variant="secondary" size="sm" disabled={loading || busy || !selectedRows.length} onClick={() => requestAction('publish', selectedRows)}>Phát hành bài ({selectedRows.length})</Button><Button variant="danger" size="sm" disabled={loading || busy || !selectedRows.length} onClick={() => requestAction('reject', selectedRows)}>Từ chối bài ({selectedRows.length})</Button></div>
       </div>
 
-      <p className="avv-exercises-cap">Chọn tab để xem bài theo trạng thái; thao tác phát hành chỉ thực hiện qua nút “Phát hành bài” và bước xác nhận. Mỗi nhóm hiển thị tối đa {LIMIT} bài mới nhất; “{LIMIT}+” nghĩa là có thể còn bài ngoài danh sách hiện tại.</p>
-      {loading ? <div className="avv-state">Đang tải đồng thời ba queue chuẩn…</div> : rows.length === 0 ? <div className="avv-state">Không có exercise trong queue {STATUS_LABELS[status]}.</div> : <div className="avv-table-wrap"><table className="avv-table avv-exercises-table"><thead><tr><th><span className="sr-only">Chọn</span></th><th>Câu hỏi</th><th>Đáp án</th><th>Duyệt bài</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td data-label="Chọn"><input aria-label={`Chọn exercise ${row.id}`} type="checkbox" checked={selected.has(row.id)} disabled={loading || busy} onChange={() => toggleRow(row.id)} /></td><td data-label="Câu hỏi"><strong>{row.sentence || '(thiếu câu hỏi)'}</strong><small>{row.id}</small>{!row.payloadComplete ? <span className="avv-chip is-warning">dữ liệu câu hỏi chưa đầy đủ</span> : null}</td><td data-label="Đáp án"><strong>{row.answer || '(thiếu đáp án/từ vựng)'}</strong><small>{row.distractors.length ? `Phương án nhiễu: ${row.distractors.join(', ')}` : 'Thiếu phương án nhiễu'}</small></td><td data-label="Duyệt bài"><span className={`avv-chip is-${row.status === 'published' ? 'teal' : row.status === 'rejected' ? 'warning' : 'muted'}`}>{STATUS_LABELS[row.status]}</span><small>{row.reviewedAt ? `Đã duyệt ${formatDate(row.reviewedAt)}` : `Tạo ${formatDate(row.createdAt)}`}</small></td><td className="avv-row-actions">{row.status === 'published' ? <button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => requestAction('unpublish', [row])}>Rút bài đã phát hành</button> : <><button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => requestAction('publish', [row])}>Phát hành bài</button>{row.status === 'draft' ? <button className="btn-danger" type="button" disabled={loading || busy} onClick={() => requestAction('reject', [row])}>Từ chối bài</button> : null}</>}</td></tr>)}</tbody></table></div>}
+      <p className={styles.cap}>Chọn tab để xem bài theo trạng thái; thao tác phát hành chỉ thực hiện qua nút “Phát hành bài” và bước xác nhận. Mỗi nhóm hiển thị tối đa {LIMIT} bài mới nhất; “{LIMIT}+” nghĩa là có thể còn bài ngoài danh sách hiện tại.</p>
+      {loading ? <div className={styles.state}>Đang tải đồng thời ba queue chuẩn…</div> : loadFailed ? (
+        <div className={styles.state}>
+          <strong>Chưa tải được ba queue chuẩn</strong>
+          <p>Dữ liệu tạm bị xoá để tránh thao tác trên snapshot cũ. Hãy thử tải lại.</p>
+          <Button variant="secondary" disabled={busy || loading} onClick={() => void loadSnapshot()}>Thử lại</Button>
+        </div>
+      ) : rows.length === 0 ? <div className={styles.state}>Không có exercise trong queue {STATUS_LABELS[status]}.</div> : <div className={styles.tableWrap}><table className={cx('avv-exercises-table', styles.table)}><thead><tr><th><span className="sr-only">Chọn</span></th><th>Câu hỏi</th><th>Đáp án</th><th>Duyệt bài</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td data-label="Chọn"><input aria-label={`Chọn exercise ${row.id}`} type="checkbox" checked={selected.has(row.id)} disabled={loading || busy} onChange={() => toggleRow(row.id)} /></td><td data-label="Câu hỏi"><strong>{row.sentence || '(thiếu câu hỏi)'}</strong><small>{row.id}</small>{!row.payloadComplete ? <span className={cx(styles.chip, styles.chipWarn)}>dữ liệu câu hỏi chưa đầy đủ</span> : null}</td><td data-label="Đáp án"><strong>{row.answer || '(thiếu đáp án/từ vựng)'}</strong><small>{row.distractors.length ? `Phương án nhiễu: ${row.distractors.join(', ')}` : 'Thiếu phương án nhiễu'}</small></td><td data-label="Duyệt bài"><span className={cx(styles.chip, row.status === 'published' ? styles.chipOk : row.status === 'rejected' ? styles.chipWarn : undefined)}>{STATUS_LABELS[row.status]}</span><small>{row.reviewedAt ? `Đã duyệt ${formatDate(row.reviewedAt)}` : `Tạo ${formatDate(row.createdAt)}`}</small></td><td className={styles.rowActions}>{row.status === 'published' ? <Button variant="secondary" size="sm" disabled={loading || busy} onClick={() => requestAction('unpublish', [row])}>Rút bài đã phát hành</Button> : <><Button variant="secondary" size="sm" disabled={loading || busy} onClick={() => requestAction('publish', [row])}>Phát hành bài</Button>{row.status === 'draft' ? <Button variant="danger" size="sm" disabled={loading || busy} onClick={() => requestAction('reject', [row])}>Từ chối bài</Button> : null}</>}</td></tr>)}</tbody></table></div>}
     </section>
 
-    {confirmState ? <div className="av-modal-backdrop avv-dialog" role="dialog" aria-modal="true" aria-labelledby="avv-exercises-confirm-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !loading && !busy) setConfirmState(null); }}><div className="av-modal avv-dialog-card"><p className="avv-eyebrow">Thay đổi trạng thái bài</p><h2 id="avv-exercises-confirm-title" className="av-modal-title">{ACTION_LABELS[confirmState.action]} {confirmState.items.length} exercise?</h2><p>Backend sẽ chuyển selection sang <strong>{STATUS_LABELS[targetStatus(confirmState.action) as Status]}</strong>. Sau khi máy chủ xác nhận, cả ba nhóm sẽ được tải lại trước khi báo hoàn tất.</p><div className="avv-confirm-list">{confirmState.items.slice(0, 8).map((item) => <span key={item.id}>{item.answer || item.id}</span>)}{confirmState.items.length > 8 ? <span>+{confirmState.items.length - 8} exercise khác</span> : null}</div>{confirmError ? <p className="avv-banner is-error" role="alert">{confirmError}</p> : null}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => { setConfirmState(null); setConfirmError(''); }}>Hủy</button><button className={confirmState.action === 'reject' ? 'btn-danger' : 'btn-primary'} type="button" disabled={loading || busy} onClick={() => void runAction()}>{busy ? 'Đang xác minh…' : 'Xác nhận'}</button></div></div></div> : null}
+    <AdminV2Dialog
+      open={confirmState !== null}
+      tone={confirmState?.action === 'reject' ? 'warning' : 'default'}
+      eyebrow="Thay đổi trạng thái bài"
+      title={confirmState ? `${ACTION_LABELS[confirmState.action]} ${confirmState.items.length} exercise?` : 'Xác nhận thao tác'}
+      describedBy={confirmBodyId}
+      initialFocusRef={confirmCancelRef}
+      busy={busy}
+      onClose={() => { if (!loading && !busy) { setConfirmState(null); setConfirmError(''); } }}
+      actions={
+        <>
+          <Button ref={confirmCancelRef} variant="secondary" disabled={loading || busy} onClick={() => { setConfirmState(null); setConfirmError(''); }}>Hủy</Button>
+          <Button variant={confirmState?.action === 'reject' ? 'danger' : 'primary'} disabled={loading} loading={busy} loadingLabel="Đang xác minh…" onClick={() => void runAction()}>Xác nhận</Button>
+        </>
+      }
+    >
+      {confirmState ? (
+        <div className={styles.dialogStack}>
+          <p id={confirmBodyId} className={styles.dialogBody}>Backend sẽ chuyển selection sang <strong>{STATUS_LABELS[targetStatus(confirmState.action) as Status]}</strong>. Sau khi máy chủ xác nhận, cả ba nhóm sẽ được tải lại trước khi báo hoàn tất.</p>
+          <div className={styles.confirmList}>{confirmState.items.slice(0, 8).map((item) => <span key={item.id}>{item.answer || item.id}</span>)}{confirmState.items.length > 8 ? <span>+{confirmState.items.length - 8} exercise khác</span> : null}</div>
+          {confirmError ? <p className={cx(styles.banner, styles.bannerError)} role="alert">{confirmError}</p> : null}
+        </div>
+      ) : null}
+    </AdminV2Dialog>
 
-    {generateOpen ? <div className="av-modal-backdrop avv-dialog" role="dialog" aria-modal="true" aria-labelledby="avv-exercises-generate-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setGenerateOpen(false); }}><div className="av-modal avv-dialog-card avv-exercises-generate"><p className="avv-eyebrow">Gemini · synchronous chunks</p><h2 id="avv-exercises-generate-title" className="av-modal-title">Generate D1 drafts</h2><p>Request chạy đồng bộ theo chunk 10 từ và có thể mất gần 120 giây. Giữ tab mở; hệ thống có thể trả về kết quả <strong>partial</strong>. Không tự động retry vì đây là thao tác có chi phí.</p><label>Target words<textarea value={wordsInput} disabled={busy} placeholder="mitigate, sustainable, leverage" onChange={(event) => setWordsInput(event.target.value)} /></label><div className="avv-exercises-generate-meta"><label>Số draft<input type="number" min="1" max="100" value={generateCount} disabled={busy} onChange={(event) => setGenerateCount(event.target.value)} /></label><div><span>Target duy nhất</span><strong>{parsedWords.length}</strong></div><div><span>Chi phí ước tính</span><strong>${(Math.max(0, Number(generateCount) || 0) * 0.0005).toFixed(4)}</strong></div></div>{busy ? <p className="avv-banner is-warning" role="status">Gemini đang tạo và ghi từng chunk. Không đóng tab hoặc gửi lại request.</p> : null}{generateError ? <p className="avv-banner is-error" role="alert">{generateError}</p> : null}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => { setGenerateOpen(false); setGenerateError(''); }}>Hủy</button><button className="btn-primary" type="button" disabled={busy} onClick={() => void runGenerate()}>{busy ? 'Đang chờ Gemini…' : 'Generate và chờ kết quả'}</button></div></div></div> : null}
-  </main>;
+    <AdminV2Dialog
+      open={generateOpen}
+      size="md"
+      eyebrow="Gemini · synchronous chunks"
+      title="Generate D1 drafts"
+      describedBy={generateBodyId}
+      initialFocusRef={generateCancelRef}
+      busy={busy}
+      onClose={() => { if (!busy) { setGenerateOpen(false); setGenerateError(''); } }}
+      actions={
+        <>
+          <Button ref={generateCancelRef} variant="secondary" disabled={busy} onClick={() => { setGenerateOpen(false); setGenerateError(''); }}>Hủy</Button>
+          <Button variant="primary" loading={busy} loadingLabel="Đang chờ Gemini…" onClick={() => void runGenerate()}>Generate và chờ kết quả</Button>
+        </>
+      }
+    >
+      <div className={styles.dialogStack}>
+        <p id={generateBodyId} className={styles.dialogBody}>Request chạy đồng bộ theo chunk 10 từ và có thể mất gần 120 giây. Giữ tab mở; hệ thống có thể trả về kết quả <strong>partial</strong>. Không tự động retry vì đây là thao tác có chi phí.</p>
+        <label className={styles.field}>Target words<textarea value={wordsInput} disabled={busy} placeholder="mitigate, sustainable, leverage" onChange={(event) => setWordsInput(event.target.value)} /></label>
+        <div className={styles.generateMeta}><label className={styles.field}>Số draft<input type="number" min="1" max="100" value={generateCount} disabled={busy} onChange={(event) => setGenerateCount(event.target.value)} /></label><div><span>Target duy nhất</span><strong>{parsedWords.length}</strong></div><div><span>Chi phí ước tính</span><strong>${(Math.max(0, Number(generateCount) || 0) * 0.0005).toFixed(4)}</strong></div></div>
+        {busy ? <p className={cx(styles.banner, styles.bannerWarning)} role="status">Gemini đang tạo và ghi từng chunk. Không đóng tab hoặc gửi lại request.</p> : null}
+        {generateError ? <p className={cx(styles.banner, styles.bannerError)} role="alert">{generateError}</p> : null}
+      </div>
+    </AdminV2Dialog>
+  </AdminV2Page>;
 }

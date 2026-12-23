@@ -1,5 +1,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 const nav = vi.hoisted(() => ({
   search: 'status=draft',
