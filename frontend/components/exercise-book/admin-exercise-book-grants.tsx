@@ -2,11 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Dialog, Field, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  Button,
+} from '@/components/admin/v2';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useExerciseBookApi } from '@/lib/exercise-book/api-context';
 import type { ErrorCode, Grant, GrantAction, GrantEventCreate, GrantList, GrantLogEntry, GrantRole } from '@/lib/exercise-book/contract';
 import { COOLOFF_TEXT, codeText, errorCode, errorText, formatVnTime, isCooloff, isUuid } from '@/lib/exercise-book/model';
+
+import styles from './admin-exercise-book.module.css';
 
 const ROLE_LABEL: Record<GrantRole, string> = { assigner: 'Giao bài', teacher: 'Xem và chữa bài' };
 const ACTION_LABEL: Record<GrantAction, string> = { grant: 'Cấp quyền', revoke: 'Thu quyền' };
@@ -40,7 +48,7 @@ function StepUpPrompt({ refusal, onRetry }: { refusal: Refusal; onRetry: () => v
   return (
     <>
       <span>{STEP_UP_TEXT}</span>
-      <button className="adm-btn-secondary" type="button" onClick={onRetry}>Xác thực MFA và tải lại</button>
+      <Button variant="secondary" type="button" onClick={onRetry}>Xác thực MFA và tải lại</Button>
     </>
   );
 }
@@ -101,7 +109,7 @@ function GrantsSession({ cohortId, actorId }: { cohortId: string; actorId: strin
 
   if (gate) {
     return (
-      <section className="acd-state is-error" role="alert">
+      <section className={styles.stateError} role="alert">
         <strong>Không mở được trang cấp quyền</strong>
         {gate.code === 'step_up_required'
           ? <StepUpPrompt refusal={gate} onRetry={() => void loadGrants()} />
@@ -109,7 +117,7 @@ function GrantsSession({ cohortId, actorId }: { cohortId: string; actorId: strin
       </section>
     );
   }
-  if (!list) return <div className="acd-state" role="status">Đang kiểm tra quyền…</div>;
+  if (!list) return <div className={styles.stateBox} role="status">Đang kiểm tra quyền…</div>;
 
   const refresh = async (text: string, kind: 'success' | 'error') => {
     setBanner({ kind, text });
@@ -117,20 +125,15 @@ function GrantsSession({ cohortId, actorId }: { cohortId: string; actorId: strin
   };
 
   return (
-    <div className="ach-workspace">
-      <StatusBanner banner={banner} />
-      <section aria-labelledby="exercise-book-grants-title">
-        <div className="acx-section-head">
-          <div>
-            <h2 id="exercise-book-grants-title">Quyền sách bài tập của lớp</h2>
-            <p>“Giao bài” cho phép tạo bài sách bài tập; “Xem và chữa bài” cho phép xem tiến độ và chữa bài. Mỗi thao tác được ghi vào nhật ký.</p>
-          </div>
-        </div>
-        {!list.grants.length && <p>Chưa cấp quyền cho ai trong lớp này.</p>}
+    <div className={styles.workspace}>
+      <AdminV2StatusBanner banner={banner} className={styles.notice} />
+      <AdminV2Section id="exercise-book-grants-title" title="Quyền sách bài tập của lớp">
+        <p className={styles.lead}>“Giao bài” cho phép tạo bài sách bài tập; “Xem và chữa bài” cho phép xem tiến độ và chữa bài. Mỗi thao tác được ghi vào nhật ký.</p>
+        {!list.grants.length && <p className={styles.emptyText}>Chưa cấp quyền cho ai trong lớp này.</p>}
         {list.grants.length > 0 && (
-          <div className="acd-table-scroll" role="region" tabIndex={0} aria-label="Danh sách quyền">
-            <table className="acd-table">
-              <thead><tr><th scope="col">Nhân sự</th><th scope="col">Quyền</th><th scope="col">Trạng thái</th><th scope="col">Lần đổi gần nhất</th><th scope="col"><span className="sr-only">Thao tác</span></th></tr></thead>
+          <div className={styles.tableWrap} role="region" tabIndex={0} aria-label="Danh sách quyền">
+            <table className={styles.table}>
+              <thead><tr><th scope="col">Nhân sự</th><th scope="col">Quyền</th><th scope="col">Trạng thái</th><th scope="col">Lần đổi gần nhất</th><th scope="col"><span className={styles.srOnly}>Thao tác</span></th></tr></thead>
               <tbody>
                 {list.grants.map((grant: Grant) => (
                   <tr key={`${grant.grantee_id}|${grant.role}`}>
@@ -139,10 +142,10 @@ function GrantsSession({ cohortId, actorId }: { cohortId: string; actorId: strin
                     <td>{grant.state === 'granted' ? 'Đang có quyền' : 'Đã thu quyền'}</td>
                     <td>#{grant.last_event_seq} · {formatVnTime(grant.last_event_at)}</td>
                     <td>
-                      <button className="adm-btn-secondary adm-btn-sm" type="button"
+                      <Button variant="secondary" size="sm" type="button"
                         onClick={() => setDraft({ grantee_id: grant.grantee_id, role: grant.role, action: grant.state === 'granted' ? 'revoke' : 'grant', reason: '' })}>
                         {grant.state === 'granted' ? 'Thu quyền' : 'Cấp lại'}
-                      </button>
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -151,26 +154,25 @@ function GrantsSession({ cohortId, actorId }: { cohortId: string; actorId: strin
           </div>
         )}
         <NewGrantForm actorId={actorId} onReady={setDraft} />
-      </section>
-      <section aria-labelledby="exercise-book-grant-log-title">
-        <div className="acx-section-head"><h2 id="exercise-book-grant-log-title">Nhật ký cấp/thu quyền</h2></div>
+      </AdminV2Section>
+      <AdminV2Section id="exercise-book-grant-log-title" title="Nhật ký cấp/thu quyền">
         {logError && (
-          <div className="acd-warning" role="alert">
+          <div className={styles.warningBox} role="alert">
             {logError.code === 'step_up_required'
               ? <StepUpPrompt refusal={logError} onRetry={() => void loadLog(null)} />
               : (
                 <>
                   <span>{codeText(logError.code)}</span>
-                  <button className="adm-btn-secondary" type="button" onClick={() => void loadLog(null)}>Thử lại</button>
+                  <Button variant="secondary" type="button" onClick={() => void loadLog(null)}>Thử lại</Button>
                 </>
               )}
           </div>
         )}
-        {log && !log.length && <p>Nhật ký chưa có sự kiện nào.</p>}
+        {log && !log.length && <p className={styles.emptyText}>Nhật ký chưa có sự kiện nào.</p>}
         {log && log.length > 0 && (
-          <ol className="ach-log">
+          <ol className={styles.logList}>
             {log.map((entry) => (
-              <li className="ach-log-row" key={entry.event_id}>
+              <li className={styles.logRow} key={entry.event_id}>
                 <strong>#{entry.seq} · {ACTION_LABEL[entry.action]} “{ROLE_LABEL[entry.role]}”</strong>
                 <span> cho {names.get(entry.grantee_id) || 'nhân sự khác'} · bởi {entry.actor_id === actorId ? 'bạn' : 'tài khoản khác'} · {formatVnTime(entry.occurred_at)}</span>
                 <p>Lý do: {entry.reason}</p>
@@ -178,8 +180,8 @@ function GrantsSession({ cohortId, actorId }: { cohortId: string; actorId: strin
             ))}
           </ol>
         )}
-        {cursor && <button className="adm-btn-secondary" type="button" onClick={() => void loadLog(cursor)}>Xem thêm</button>}
-      </section>
+        {cursor && <div className={styles.formActions}><Button variant="secondary" type="button" onClick={() => void loadLog(cursor)}>Xem thêm</Button></div>}
+      </AdminV2Section>
       {draft && (
         <ConfirmGrant key={`${draft.grantee_id}|${draft.role}|${draft.action}`} cohortId={cohortId} draft={draft}
           name={names.get(draft.grantee_id) || null}
@@ -202,18 +204,18 @@ function NewGrantForm({ actorId, onReady }: { actorId: string | null; onReady: (
     onReady({ grantee_id: id, role, action: 'grant', reason: '' });
   }
   return (
-    <form className="ach-form" onSubmit={(event) => { event.preventDefault(); next(); }} aria-label="Cấp quyền mới">
-      <Field label="Mã tài khoản nhân sự (UUID)" hint="Lấy ở trang Người dùng của admin.">
-        <input value={granteeId} autoComplete="off" spellCheck={false} onChange={(event) => setGranteeId(event.target.value)} />
-      </Field>
-      <Field label="Quyền">
-        <select value={role} onChange={(event) => setRole(event.target.value as GrantRole)}>
+    <form className={styles.grantForm} onSubmit={(event) => { event.preventDefault(); next(); }} aria-label="Cấp quyền mới">
+      <AdminV2Field label="Mã tài khoản nhân sự (UUID)" hint="Lấy ở trang Người dùng của admin.">
+        <input className={styles.control} value={granteeId} autoComplete="off" spellCheck={false} onChange={(event) => setGranteeId(event.target.value)} />
+      </AdminV2Field>
+      <AdminV2Field label="Quyền">
+        <select className={styles.control} value={role} onChange={(event) => setRole(event.target.value as GrantRole)}>
           <option value="assigner">{ROLE_LABEL.assigner}</option>
           <option value="teacher">{ROLE_LABEL.teacher}</option>
         </select>
-      </Field>
-      {problem && <p role="alert">{problem}</p>}
-      <button className="adm-btn-primary" type="submit">Tiếp tục</button>
+      </AdminV2Field>
+      {problem && <p className={styles.inlineError} role="alert">{problem}</p>}
+      <Button variant="primary" type="submit">Tiếp tục</Button>
     </form>
   );
 }
@@ -257,18 +259,18 @@ function ConfirmGrant({ cohortId, draft, name, onClose, onDone }: {
   }
 
   return (
-    <Dialog open title={`${ACTION_LABEL[draft.action]} “${ROLE_LABEL[draft.role]}”`} busy={busy} onClose={onClose}
-      description={<>Cho {name || 'tài khoản mới nhập'}. Thao tác cần xác thực MFA gần đây và được ghi vào nhật ký.</>}
+    <AdminV2Dialog open title={`${ACTION_LABEL[draft.action]} “${ROLE_LABEL[draft.role]}”`} size="md" busy={busy} onClose={onClose}
       actions={(
         <>
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={onClose}>Huỷ</button>
-          <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void confirm()}>{busy ? 'Đang ghi…' : 'Xác nhận'}</button>
+          <Button variant="secondary" type="button" disabled={busy} onClick={onClose}>Huỷ</Button>
+          <Button variant="primary" type="button" disabled={busy} onClick={() => void confirm()}>{busy ? 'Đang ghi…' : 'Xác nhận'}</Button>
         </>
       )}>
-      <Field label={`Lý do (bắt buộc, tối đa ${MAX_REASON} ký tự)`}>
-        <textarea value={reason} maxLength={MAX_REASON} onChange={(event) => setReason(event.target.value)} />
-      </Field>
-      {error && <p role="alert">{error}</p>}
-    </Dialog>
+      <p className={styles.dialogLead}>Cho {name || 'tài khoản mới nhập'}. Thao tác cần xác thực MFA gần đây và được ghi vào nhật ký.</p>
+      <AdminV2Field label={`Lý do (bắt buộc, tối đa ${MAX_REASON} ký tự)`}>
+        <textarea className={styles.textarea} value={reason} maxLength={MAX_REASON} onChange={(event) => setReason(event.target.value)} />
+      </AdminV2Field>
+      {error && <p className={styles.inlineError} role="alert">{error}</p>}
+    </AdminV2Dialog>
   );
 }
