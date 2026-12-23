@@ -147,6 +147,11 @@ function ReportView({ report }: { report: Report }) {
             })}
           </ol>
         ) : <p className={page.meta}>Chưa có nhóm nào cần ôn gấp.</p>}
+        {typeof report.hidden_review_count === 'number' && report.hidden_review_count > 0 ? (
+          <p className={page.meta}>
+            Còn {report.hidden_review_count} nhóm khác cũng nên ôn. Bắt đầu từ nhóm nền này trước.
+          </p>
+        ) : null}
       </PageBlock>
 
       <PageBlock id="groups" title="Các nhóm khác">
