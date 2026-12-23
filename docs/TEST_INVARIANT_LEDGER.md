@@ -1385,3 +1385,11 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Listening programme submit (2026-12-23, PROGRAMME-STALE-TAB-SUBMIT-1)
+
+A submit on the page without the exam room now sends only answers the server has not confirmed.
+
+| Retired source check (`listening-programmes-next-behavior.test.mjs`, "programme runner autosaves and routes to self-review") | Replacement (`frontend/tests/react/programme-form-room.test.tsx`, renders `ProgrammeFormRunner`) |
+|---|---|
+| `queue.flush(programmeAnswerFlushEntries(state.form.questions, answers))` | "page without the room: a submit sends only what the server has not confirmed (654)": a newer answer from another tab is kept; unsaved, failed, cleared and changed-back answers are sent before the submit |

@@ -246,11 +246,13 @@ describe('failed answers go again by themselves (545)', () => {
     expect(screen.getByText('Đã lưu')).toBeTruthy();
   });
 
-  it('page without the room: after a submit stopped by a lost connection, the return saves every answer and says so', async () => {
+  it('page without the room: after a submit stopped by a lost connection, the return saves the unsaved answer and says so', async () => {
     await open(false);
     pick(/Cả hai/);
     await settle();
     drop();
+    pick(/Tiếng Anh/);
+    await settle();
     fireEvent.click(document.querySelector('footer.programme-submit button') as HTMLButtonElement);
     await settle();
     expect(calls(api.postWith, '/submit')).toHaveLength(0);
@@ -258,6 +260,8 @@ describe('failed answers go again by themselves (545)', () => {
     await goOnline();
     await settle();
     expect(screen.getByText('Đã lưu')).toBeTruthy();
+    // Answer 1 was confirmed before the connection dropped, so only answer 2 goes (654).
+    expect(sent()).toEqual([1, 2, 2, 2]);
     expect(calls(api.postWith, '/submit')).toHaveLength(0);
   });
 
@@ -279,6 +283,186 @@ describe('failed answers go again by themselves (545)', () => {
     await goOnline();
     await settle(600000);
     expect(sent()).toEqual([1, 1]);
+  });
+});
+
+describe('page without the room: a submit sends only what the server has not confirmed (654)', () => {
+  type Patch = { q_num: number; user_answer: string };
+  const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const goOnline = () => act(async () => { window.dispatchEvent(new Event('online')); });
+  const sentFrom = (view: { api: Api }) => view.api.patchWith.mock.calls.map(([, body]) => [(body as Patch).q_num, (body as Patch).user_answer]);
+  const written = [1, 2, 3].map((q_num) => ({ q_num, source_item_id: `item-${q_num}`, prompt: `Câu hỏi ${q_num}`, response_type: 'short_answer', options: {} }));
+
+  /** What the database holds; every open tab reads and writes the same one. */
+  let db: Map<number, string>;
+  const land = ({ q_num, user_answer }: Patch) => { db.set(q_num, user_answer); return {}; };
+
+  async function openTab() {
+    setup({ flag: false, answers: [...db].map(([q_num, user_answer]) => ({ q_num, user_answer })) });
+    const own = api;
+    own.getWith.mockImplementation(async (url: string) => (url.endsWith('/guided-state') ? { attempt_id: 'attempt-1', items: [] }
+      : url === '/api/listening/tests/attempts/attempt-1' ? { attempt_id: 'attempt-1', status: 'in_progress', answers: [] }
+        : { ...programmeTest(), sections: [{ exercises: [{ payload: { variant: 'programme_form_v1', questions: written } }] }] }));
+    own.patchWith.mockImplementation(async (_url: string, body: Patch) => land(body));
+    const { container } = render(<ProgrammeFormRunner testId="t1" />);
+    await within(container).findByText('Câu hỏi 1');
+    const boxes = () => within(container).getAllByRole('textbox') as HTMLInputElement[];
+    return {
+      api: own,
+      use: () => { Object.assign(window, { api: own }); },
+      box: (qNum: number) => boxes()[qNum - 1],
+      type: (qNum: number, value: string) => fireEvent.change(boxes()[qNum - 1], { target: { value } }),
+      submit: () => fireEvent.click(container.querySelector('footer.programme-submit button') as HTMLButtonElement),
+      submitted: () => calls(own.postWith, '/submit').length,
+    };
+  }
+  const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  beforeEach(() => { db = new Map([[1, 'nine'], [2, 'Monday']]); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a tab opened earlier keeps the newer answer saved from another tab', async () => {
+    const older = await openTab();
+    const newer = await openTab();
+    fake();
+    newer.type(2, 'Tuesday');
+    await settle(700);
+    expect(db.get(2)).toBe('Tuesday');
+    older.use();
+    older.type(3, 'library');
+    older.submit();
+    await settle();
+    expect(older.submitted()).toBe(1);
+    expect(Object.fromEntries(db)).toEqual({ 1: 'nine', 2: 'Tuesday', 3: 'library' });
+    expect(sentFrom(older)).toEqual([[3, 'library']]);
+  });
+
+  it('everything confirmed: no answer goes again and the submit still does', async () => {
+    const tab = await openTab();
+    fake();
+    tab.type(3, 'library');
+    await settle(700);
+    tab.submit();
+    await settle();
+    expect(sentFrom(tab)).toEqual([[3, 'library']]);
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('a cleared answer is sent as empty', async () => {
+    const tab = await openTab();
+    fake();
+    tab.type(1, '');
+    tab.submit();
+    await settle();
+    expect(sentFrom(tab)).toEqual([[1, '']]);
+    expect(db.get(1)).toBe('');
+  });
+
+  it('changed and changed back while the first change is still on its way: the last one wins', async () => {
+    const tab = await openTab();
+    fake();
+    let arrive!: () => void;
+    tab.api.patchWith.mockImplementationOnce((_url: string, body: Patch) => new Promise((resolve) => { arrive = () => resolve(land(body)); }));
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    tab.type(2, 'Monday');
+    tab.submit();
+    await settle();
+    expect(tab.submitted()).toBe(0);
+    await act(async () => { arrive(); });
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('one save on its way and the next already waiting when the submit is pressed: the last one wins', async () => {
+    const tab = await openTab();
+    fake();
+    let arrive!: () => void;
+    tab.api.patchWith.mockImplementationOnce((_url: string, body: Patch) => new Promise((resolve) => { arrive = () => resolve(land(body)); }));
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    tab.type(2, 'Monday');
+    await settle(700);
+    tab.submit();
+    await act(async () => { arrive(); });
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('a save that landed but lost its reply does not outlive the answer changed back', async () => {
+    const tab = await openTab();
+    fake();
+    tab.api.patchWith.mockImplementationOnce(async (_url: string, body: Patch) => { land(body); throw new TypeError('Failed to fetch'); });
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    expect(db.get(2)).toBe('Tuesday');
+    tab.type(2, 'Monday');
+    tab.submit();
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+  });
+
+  it('a save without a reply that lands after the next one is still covered by the submit', async () => {
+    const tab = await openTab();
+    fake();
+    let late!: Patch;
+    tab.api.patchWith.mockImplementationOnce(async (_url: string, body: Patch) => { late = body; throw new TypeError('Failed to fetch'); });
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    tab.type(2, 'Monday');
+    await settle(700);
+    land(late);
+    expect(db.get(2)).toBe('Tuesday');
+    tab.submit();
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+  });
+
+  it('a failed answer goes again with the submit', async () => {
+    const tab = await openTab();
+    fake();
+    tab.api.patchWith.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }));
+    tab.type(3, 'library');
+    await settle(700);
+    expect(db.has(3)).toBe(false);
+    tab.submit();
+    await settle();
+    expect(db.get(3)).toBe('library');
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('a submit stopped by a lost connection: the return sends the unsaved answer and leaves the untouched ones', async () => {
+    const older = await openTab();
+    const newer = await openTab();
+    fake();
+    newer.type(2, 'Tuesday');
+    await settle(700);
+    older.use();
+    older.type(3, 'library');
+    older.api.patchWith.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    older.submit();
+    await settle();
+    expect(older.submitted()).toBe(0);
+    await goOnline();
+    await settle();
+    expect(sentFrom(older)).toEqual([[3, 'library'], [3, 'library']]);
+    expect(Object.fromEntries(db)).toEqual({ 1: 'nine', 2: 'Tuesday', 3: 'library' });
+  });
+
+  it('"Đối chiếu" saving a failed answer does not leave the page saying it is unsaved', async () => {
+    const tab = await openTab();
+    fake();
+    tab.api.patchWith.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    tab.type(1, 'ten');
+    await settle(700);
+    expect(screen.getByText('Có câu chưa lưu được — hãy thử lại')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /[Đđ]ối chiếu/ })[0]);
+    await settle();
+    await goOnline();
+    await settle();
+    expect(db.get(1)).toBe('ten');
+    expect(screen.getByText(/^Đã lưu/)).toBeTruthy();
   });
 });
 

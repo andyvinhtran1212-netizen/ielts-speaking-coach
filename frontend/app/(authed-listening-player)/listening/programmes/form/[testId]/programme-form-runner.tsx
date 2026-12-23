@@ -15,7 +15,7 @@ import { programmeLessonPath } from '@/lib/listening-programme-navigation.mjs';
 import type { ListeningSourceBlockWire, ListeningSourceResponseFieldWire } from '@/lib/listening-source-collection-api';
 import { readSourceGapAnswers, writeSourceGapAnswers, displaySourceAnswer, displaySourceReferenceAnswer } from '@/lib/listening-source-responses.mjs';
 import { listeningProgrammeLessonHref, listeningProgrammeResultHref } from '@/lib/listening-library-context.mjs';
-import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, PROGRAMME_RESAVE_DELAYS_MS, programmeAnswerFlushEntries, resolveLegacyDraftChoice } from '@/lib/listening-programme-answer-queue.mjs';
+import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, PROGRAMME_RESAVE_DELAYS_MS, programmeAnswerFlushEntries, programmeUnconfirmedEntries, resolveLegacyDraftChoice } from '@/lib/listening-programme-answer-queue.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { clearForeignLocalCopies, clearLocalCopy, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
@@ -103,6 +103,10 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const replayRef = useRef<Record<number, string>>({});
   // FR-009: the value the server last acked per question (or read on open).
   const baseRef = useRef<Record<number, string | null>>({});
+  // PROGRAMME-STALE-TAB-SUBMIT-1, page without the room: what the server is known to hold
+  // per question, and the questions whose save failed at least once since the page opened.
+  const confirmedRef = useRef<Map<number, string>>(new Map());
+  const everFailedRef = useRef<Set<number>>(new Set());
   const saveStatusTracker = useRef(createProgrammeSaveStatusTracker());
   const submitLock = useRef(false);
   // PROGRAMME-FORM-ONLINE-RESAVE-1: failed answers go again by themselves. The page
@@ -267,9 +271,21 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         store = createProgrammeAnswerDraftStore(localStorage, attemptId);
         recovered = store.load();
       }
+      const confirmed = new Map(Object.entries(restored).map(([qNum, value]) => [Number(qNum), value]));
+      const everFailed = new Set<number>();
+      confirmedRef.current = confirmed;
+      everFailedRef.current = everFailed;
       const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
         if (!current(scope)) throw new DOMException('Programme scope ended', 'AbortError');
-        await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
+        // Here, not when queued: an earlier write of this question may confirm in between.
+        confirmed.delete(qNum);
+        try {
+          await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
+        } catch (error) {
+          everFailed.add(qNum);
+          throw error;
+        }
+        confirmed.set(qNum, value);
         if (roomOn) baseRef.current[qNum] = value;
         if (current(scope)) store.clearIfCurrent(qNum, value);
       });
@@ -355,13 +371,18 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     try { await queue.enqueue(qNum, value); if (current(scope)) savedState(tracker.succeed(operation.token)); }
     catch (error) { if (current(scope)) saveFailed(error, tracker.fail(operation.token)); }
   }
+  // What a submit, or a re-save after a refused one, has to send. The room holds the write
+  // lock and keeps sending every touched answer.
+  function unsavedEntries(questions: Question[]) {
+    return roomOn ? programmeAnswerFlushEntries(questions, answers) : programmeUnconfirmedEntries(questions, answers, confirmedRef.current, everFailedRef.current);
+  }
   // Re-save what failed, once per question: an answer already in flight or still in its
   // typing delay sends itself. Nothing goes while submitting, after submitting, without
   // the write right or once signed out.
   function resendFailed() {
     if (state.status !== 'ready' || !current(scopeRef.current) || !canWriteRef.current || submitLock.current || sessionLostRef.current) return;
     const tracker = saveStatusTracker.current;
-    const touched = programmeAnswerFlushEntries(state.form.questions, answers);
+    const touched = unsavedEntries(state.form.questions);
     tracker.splitFlushFailure(touched.filter(({ qNum, value }) => !roomOn || baseRef.current[qNum] !== value).map(({ qNum }) => qNum));
     const failed = new Set(tracker.retryable().filter((qNum) => !pending.current[qNum]));
     for (const { qNum, value } of touched) if (failed.has(qNum)) void save(qNum, value);
@@ -475,7 +496,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     try {
       Object.values(pending.current).forEach(window.clearTimeout);
       pending.current = {};
-      await queue.flush(programmeAnswerFlushEntries(state.form.questions, answers));
+      await queue.flush(unsavedEntries(state.form.questions));
       if (!current(scope)) return false;
       savedState(tracker.finishFlush(operation.token));
       flushed = true;
