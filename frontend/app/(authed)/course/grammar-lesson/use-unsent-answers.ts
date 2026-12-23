@@ -37,7 +37,7 @@ export function useUnsentAnswers({ authStatus, userId, itemId, lesson, loadedFor
   // keystroke may have written after it.
   useEffect(() => {
     if (authStatus === 'signed-out' || (userId && lastUser.current && lastUser.current !== userId)) {
-      try { clearUnsentGrammarAnswers(window.sessionStorage, userId || null); } catch { /* storage blocked: nothing stored */ }
+      clearUnsentGrammarAnswers(userId || null);
     }
     if (userId) lastUser.current = userId;
   }, [authStatus, userId]);

@@ -185,7 +185,7 @@ export function AuthProvider({
       setInactiveOpenAccount(null);
     }
     try { clearCoreOperationIntents(window.sessionStorage, session?.user?.id || null); } catch { /* auth must proceed */ }
-    try { clearUnsentGrammarAnswers(window.sessionStorage, nextAccount); } catch { /* auth must proceed */ }
+    clearUnsentGrammarAnswers(nextAccount);
     // EXAMROOM-0066 FR-035 (Scenario 6a): an account signing in drops every
     // exam-room local copy of another owner, decided from the key alone,
     // without reading it. A null session (expired, refresh failed) clears

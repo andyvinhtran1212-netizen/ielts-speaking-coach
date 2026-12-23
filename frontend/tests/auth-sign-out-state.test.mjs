@@ -10,6 +10,7 @@ import {
   clearPersistedAuthSession,
   clearWritingLocalDrafts,
   forgetSignedOutSession,
+  hasPersistedAuthSession,
   isSignedOutSession,
   rememberSignedOutSession,
   sessionIdOf,
@@ -55,6 +56,11 @@ test('purges every supabase-js session key and nothing else', () => {
   assert.deepEqual(store.keys(), ['av-theme', 'sb-unrelated', 'awa-pending-receipt:A']);
 });
 
+test('hasPersistedAuthSession: only a stored session counts, not a leftover login verifier', () => {
+  assert.equal(hasPersistedAuthSession(memoryStorage({ 'sb-proj-auth-token': '{}' })), true);
+  assert.equal(hasPersistedAuthSession(memoryStorage({ 'sb-proj-auth-token-code-verifier': 'v', 'av-theme': 'dark' })), false);
+});
+
 test('clearWritingLocalDrafts purges Writing drafts and unsent grammar answers and keeps others', () => {
   const tab = memoryStorage({
     'aver:writing-local-draft:v1:u1:a1': '{"text":"secret"}',
@@ -86,6 +92,7 @@ test('storage denied by privacy settings: helpers degrade instead of throwing fr
     assert.doesNotThrow(() => forgetSignedOutSession());
     assert.doesNotThrow(() => clearPersistedAuthSession());
     assert.doesNotThrow(() => clearWritingLocalDrafts());
+    assert.equal(hasPersistedAuthSession(), false);
   } finally {
     if (hadWindow) globalThis.window = previous; else delete globalThis.window;
   }

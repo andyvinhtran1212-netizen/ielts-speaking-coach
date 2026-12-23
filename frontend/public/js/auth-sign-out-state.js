@@ -17,6 +17,7 @@ export const SIGNED_OUT_SESSION_KEY = 'aver-signed-out-session';
 
 // supabase-js default storage keys: sb-<project-ref>-auth-token[-suffix].
 const SUPABASE_AUTH_STORAGE_KEY = /^sb-.+-auth-token(?:-code-verifier|-user)?$/;
+const SUPABASE_SESSION_KEY = /^sb-.+-auth-token$/;
 
 // When privacy settings deny Web Storage, the window.sessionStorage /
 // window.localStorage getters themselves throw SecurityError. Every helper
@@ -72,6 +73,21 @@ export function clearPersistedAuthSession(storage) {
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: nothing persisted to clear */ }
+}
+
+/**
+ * True while a supabase-js session is still stored: a null session then means
+ * the network or the auth library failed, not a sign-out. Unreadable storage
+ * counts as no session.
+ */
+export function hasPersistedAuthSession(storage) {
+  try {
+    const store = persistentStorage(storage);
+    for (let i = 0; i < store.length; i += 1) {
+      if (SUPABASE_SESSION_KEY.test(store.key(i) || '')) return true;
+    }
+  } catch (e) { /* storage unavailable */ }
+  return false;
 }
 
 const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
