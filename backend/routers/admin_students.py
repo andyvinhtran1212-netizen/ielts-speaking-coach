@@ -10,6 +10,7 @@ inline, matching routers/admin.py.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 from uuid import UUID
 
@@ -74,11 +75,13 @@ async def import_students_csv(
 
     raw = await file.read()
     try:
-        csv_content = raw.decode("utf-8")
+        csv_content = raw.decode("utf-8-sig")  # Excel starts the file with a BOM
     except UnicodeDecodeError:
-        raise HTTPException(400, "CSV must be UTF-8 encoded")
+        raise HTTPException(
+            400, "Tệp chưa đúng bảng mã. Trong Excel chọn Lưu thành, kiểu CSV UTF-8.")
 
-    return student_service.bulk_import_students(
+    return await asyncio.to_thread(
+        student_service.bulk_import_students,
         csv_content=csv_content,
         admin_id=admin["id"],
     )

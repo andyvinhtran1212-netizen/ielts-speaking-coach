@@ -167,7 +167,7 @@ describe('AdminLearners', () => {
   );
 
   it('lets the same CSV be selected again after losing the receipt and displays a valid partial import', async () => {
-    api.upload.mockResolvedValueOnce(null).mockResolvedValueOnce({ imported: 1, errors: [{ row: 3, error: 'Already exists' }] });
+    api.upload.mockResolvedValueOnce(null).mockResolvedValueOnce({ imported: 1, errors: [{ row: 3, code: 'HV012', error: 'Mã học viên này đã có.' }, { row: 5, code: '', error: 'Thiếu mã học viên (student_code).' }] });
     render(<AdminLearners />);
     await screen.findByText('Người u-1');
     const file = new File(['student_code,full_name\nHV-1,Một học viên'], 'learners.csv', { type: 'text/csv' });
@@ -179,8 +179,9 @@ describe('AdminLearners', () => {
     expect(input.value).toBe('');
     await act(async () => { fireEvent.change(input, { target: { files: [file] } }); });
     expect(api.upload).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText('Đã import 1 học viên; 1 dòng cần kiểm tra.')).toBeTruthy();
-    expect(screen.getByText(/Already exists/)).toBeTruthy();
+    expect(await screen.findByText('Đã import 1 học viên; 2 dòng cần kiểm tra.')).toBeTruthy();
+    expect(screen.getByText('Dòng 3 · HV012: Mã học viên này đã có.')).toBeTruthy();
+    expect(screen.getByText('Dòng 5: Thiếu mã học viên (student_code).')).toBeTruthy();
   });
 
   it('hides reminder actions in the bulk bar and quick drawer until /admin/notifications is live (K-D52-S027)', async () => {

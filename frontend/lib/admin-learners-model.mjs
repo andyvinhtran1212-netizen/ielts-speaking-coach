@@ -185,6 +185,15 @@ export function directoryCsv(rows) {
  * @param {{ live?: boolean }} [options]
  * @returns {string | null}
  */
+/** One refused row of a CSV import as a sentence: "Dòng 3 · HV012: lý do". */
+export function importErrorText(item) {
+  if (typeof item === 'string') return item;
+  const row = Number.isInteger(item?.row) ? `Dòng ${item.row}` : 'Một dòng';
+  const code = typeof item?.code === 'string' && item.code ? ` · ${item.code}` : '';
+  const reason = typeof item?.error === 'string' && item.error ? item.error : 'chưa nhập được.';
+  return `${row}${code}: ${reason}`;
+}
+
 export const NOTIFY_HANDOFF_KEY = 'av-notify-from-learners';
 export function notifyHref(rows, { live = routeFor('/admin/notifications')?.status === 'live' } = {}) {
   if (!live || !Array.isArray(rows) || !rows.length) return null;

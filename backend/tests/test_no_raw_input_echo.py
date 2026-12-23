@@ -237,7 +237,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("services/rate_limit.py", "enforce_exercise_rate_limit", "daily_limit; exercise_type"): (1, SERVER_NUMBER + "; exercise_type is a literal at every caller"),
     ("services/rate_limit.py", "enforce_flashcard_rate_limit", "daily_limit"): (1, SERVER_NUMBER),
     ("services/rate_limit.py", "enforce_grading_rate_limit", "daily_limit"): (1, SERVER_NUMBER),
-    ("services/student_service.py", "bulk_import_students", "sorted(missing)"): (1, "subset of the constant _CSV_REQUIRED_COLS"),
+    ("services/student_service.py", "_read_csv_rows", "', '.join(missing)"): (1, "subset of the constant _CSV_REQUIRED_COLS"),
     ("services/topic_service.py", "create_topic", "skill_area"): (1, VALIDATED + " (in VALID_SKILL_AREAS; the refusing branch clips)"),
     ("services/topic_service.py", "delete_topic", "n_cards; n_banks"): (1, SERVER_NUMBER),
     ("services/writing_self_practice.py", "submit_session", "limit"): (1, SERVER_NUMBER),
