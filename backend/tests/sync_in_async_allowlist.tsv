@@ -443,7 +443,7 @@ routers/flashcards.py::get_stack::routers.flashcards._count_struggling_vocab	1	G
 routers/flashcards.py::get_stack::routers.flashcards._count_user_vocab	2	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::get_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::get_stats::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_stats::routers.flashcards.get_stats._count	4	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
+routers/flashcards.py::get_stats::routers.flashcards.get_stats._count	3	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::list_cards_in_stack::db.execute	5	G3	Existing inline sync DB execution; offload in G3.
 routers/flashcards.py::list_cards_in_stack::routers.flashcards._fetch_reviews_by_vocab	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::list_cards_in_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.

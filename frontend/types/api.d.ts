@@ -237,6 +237,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/full-test-credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Full Test Credits
+         * @description Preflight Speaking Full Test credit balance for the logged-in learner.
+         */
+        get: operations["get_full_test_credits_sessions_full_test_credits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -21163,6 +21183,17 @@ export interface components {
              */
             extra_session_ids: string[];
         };
+        /** FullTestCreditsResponse */
+        FullTestCreditsResponse: {
+            /** Metered */
+            metered: boolean;
+            /** Required */
+            required?: number | null;
+            /** Balance */
+            balance?: number | null;
+            /** Credit Source */
+            credit_source?: ("online" | "class") | null;
+        };
         /** GenerateAndAssignRequest */
         GenerateAndAssignRequest: {
             /** User Id */
@@ -26992,6 +27023,10 @@ export interface components {
             last_mode: string | null;
             /** Last Session At */
             last_session_at: string | null;
+            /** Attempts Count */
+            attempts_count?: number | null;
+            /** Latest Band */
+            latest_band?: number | null;
         };
         /** SessionStatusOut */
         SessionStatusOut: {
@@ -30439,6 +30474,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_full_test_credits_sessions_full_test_credits_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullTestCreditsResponse"];
                 };
             };
             /** @description Validation Error */

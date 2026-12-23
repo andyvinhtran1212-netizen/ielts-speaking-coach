@@ -210,6 +210,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/sessions.py", "_require_permission", "required"): (1, CONSTANT_B + " (_MODE_SCOPE)"),
     ("routers/sessions.py", "_validate_full_test_chain", "sid; expected_part"): (1, "sid equals the id of a session row the owner query returned; part = position"),
     ("routers/sessions.py", "create_session", "quota['limit']"): (1, SERVER_NUMBER),
+    ("routers/sessions.py", "create_session", "required; balance"): (1, SERVER_NUMBER),
     ("routers/sessions.py", "create_session", "settings.MAX_SESSIONS_PER_USER_PER_DAY"): (1, SERVER_NUMBER),
     ("routers/sessions.py", "finalize_full_test", "status"): (1, DB_VALUE),
     ("routers/tts.py", "_enforce_daily_quota", "daily_limit"): (1, SERVER_NUMBER),

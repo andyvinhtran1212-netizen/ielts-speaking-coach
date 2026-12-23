@@ -365,6 +365,9 @@ def _pre_320() -> str:
             CONSTRAINT listening_content_packages_programme_id_check CHECK (programme_id IN ('general-listening-practice','ielts-listening-practice','ielts-80-days-listening')));
         CREATE TABLE listening_lessons (id uuid PRIMARY KEY, programme_id text,
             CONSTRAINT listening_lessons_programme_id_check CHECK (programme_id IN ('general-listening-practice','ielts-listening-practice','ielts-80-days-listening')));
+        ALTER TABLE reading_tests ADD COLUMN metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb, ADD COLUMN test_id text, ADD COLUMN status text NOT NULL DEFAULT 'draft', ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
+        ALTER TABLE listening_tests ADD COLUMN metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb, ADD COLUMN test_id text, ADD COLUMN status text NOT NULL DEFAULT 'draft', ADD COLUMN created_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN content_package_id uuid;
+        CREATE TABLE mock_correction_release_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scope_type text, scope_id text, action text, previous_state jsonb, new_state jsonb, actor_id uuid, reason text, created_at timestamptz NOT NULL DEFAULT now());
         ALTER TABLE listening_tests ADD COLUMN programme_id text,
             ADD CONSTRAINT listening_tests_programme_id_check CHECK (programme_id IN ('ielts','general-listening-practice','ielts-listening-practice','ielts-80-days-listening'));
         {drill_schema}
