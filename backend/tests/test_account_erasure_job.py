@@ -34,6 +34,7 @@ SQL_513 = (MIG / "513_account_erasure_contact_messages.sql").read_text(encoding=
 DOWN_513 = (MIG / "rollback" / "513_account_erasure_contact_messages.sql").read_text(encoding="utf-8")
 SQL_514 = (MIG / "514_account_erasure_contact_ip_hash.sql").read_text(encoding="utf-8")
 DOWN_514 = (MIG / "rollback" / "514_account_erasure_contact_ip_hash.sql").read_text(encoding="utf-8")
+SQL_470 = (MIG / "470_learner_notifications.sql").read_text(encoding="utf-8")
 
 U1 = "00000000-0000-0000-0000-0000000040a1"
 U2 = "00000000-0000-0000-0000-0000000040a2"
@@ -1243,3 +1244,44 @@ def test_sweep_is_dry_run_until_the_flag_is_on(env, monkeypatch):
                                       send=env.send))
     assert out["erasure"] == ["erased"]
     assert out["cleanup"] == {"expired": 0, "removed": 0}
+
+
+def test_erasure_deletes_learner_notifications_and_email_prefs(env):
+    """Mục 750 PR 1: _erase anonymizes users (no DELETE CASCADE); confirm it
+    deletes U1's regular notifications, broadcast notifications, and email prefs
+    while leaving U2's rows and the staff broadcast audit row intact."""
+    staff_id = "00000000-0000-0000-0000-0000000040f1"
+    env.run(SQL_470)
+    env.run(
+        f"INSERT INTO public.users (id, email, display_name, role) "
+        f"VALUES ('{staff_id}', 'staff@example.test', 'Staff', 'admin');"
+    )
+    bid = env.run(
+        f"INSERT INTO public.notification_broadcasts "
+        f"(created_by, created_role, kind, title, body, audience, channels, request_key, status) "
+        f"VALUES ('{staff_id}', 'admin', 'center_notice', 'Notice', 'Body', "
+        f"'{{\"ids\": [\"{U1}\", \"{U2}\"]}}'::jsonb, ARRAY['in_app'], 'req-key-erase-1', 'sent') "
+        f"RETURNING id;"
+    )
+    for uid in (U1, U2):
+        env.run(
+            f"INSERT INTO public.learner_notifications (user_id, kind, target, params) "
+            f"VALUES ('{uid}', 'assignment_new', '{{\"type\":\"class_item\",\"id\":\"i1\"}}'::jsonb, '{{}}'::jsonb);"
+        )
+        env.run(
+            f"INSERT INTO public.learner_notifications (user_id, kind, target, params, broadcast_id) "
+            f"VALUES ('{uid}', 'center_notice', '{{\"type\":\"notice\",\"id\":\"{bid}\"}}'::jsonb, '{{}}'::jsonb, '{bid}');"
+        )
+        env.run(
+            f"INSERT INTO public.notification_email_prefs (user_id, result_ready, course_expiring, staff_notice) "
+            f"VALUES ('{uid}', false, true, false);"
+        )
+
+    req = _request(env, U1)
+    assert _erase(env, req) == "erased"
+
+    assert env.run(f"SELECT count(*) FROM public.learner_notifications WHERE user_id = '{U1}'") == "0"
+    assert env.run(f"SELECT count(*) FROM public.notification_email_prefs WHERE user_id = '{U1}'") == "0"
+    assert env.run(f"SELECT count(*) FROM public.learner_notifications WHERE user_id = '{U2}'") == "2"
+    assert env.run(f"SELECT count(*) FROM public.notification_email_prefs WHERE user_id = '{U2}'") == "1"
+    assert env.run(f"SELECT count(*) FROM public.notification_broadcasts WHERE id = '{bid}'") == "1"

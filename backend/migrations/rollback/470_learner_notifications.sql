@@ -1,6 +1,7 @@
 -- Rollback for 470_learner_notifications.sql (G11-T08 / NOTIFY-0079).
 -- Refuses once any broadcast row has status = 'sent' unless the operator
--- explicitly sets aver.allow_notify_rollback = 'on' inside the transaction.
+-- runs SET aver.allow_notify_rollback = 'on' at session level BEFORE running
+-- this file (the file opens its own BEGIN).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;

@@ -23,7 +23,8 @@
 -- lock runner after reviewer QUA; production requires separate approval.
 -- Rollback: backend/migrations/rollback/470_learner_notifications.sql
 -- (refuses once any notification_broadcasts row has status = 'sent' unless
--- SET LOCAL aver.allow_notify_rollback = 'on').
+-- SET aver.allow_notify_rollback = 'on' is run at session level BEFORE
+-- running the rollback file, because the file opens its own BEGIN).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -292,7 +293,10 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'notify_batch_too_large';
     END IF;
 
-    FOR v_item IN SELECT value FROM pg_catalog.jsonb_array_elements(p_items)
+    FOR v_item IN
+        SELECT value
+        FROM pg_catalog.jsonb_array_elements(p_items)
+        ORDER BY value->>'user_id', value->>'kind', value->>'group_key', value->>'dedupe_key'
     LOOP
         v_res := public.fn_notify(
             (v_item->>'user_id')::uuid,

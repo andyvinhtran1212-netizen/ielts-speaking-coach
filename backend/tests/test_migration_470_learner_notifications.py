@@ -102,6 +102,8 @@ def test_functions_are_pinned_definer_with_pg_temp_last_and_service_only():
     # 'public' is not a role name in has_function_privilege(); must use aclexplode grantee = 0.
     assert "has_function_privilege('public'" not in CODE
     assert "a.grantee = 0" in CODE
+    # Deterministic lock order in fn_notify_batch prevents deadlocks under concurrent batches.
+    assert "ORDER BY value->>'user_id', value->>'kind', value->>'group_key', value->>'dedupe_key'" in CODE
 
 
 def test_postconditions_and_rollback_safety():
@@ -228,6 +230,7 @@ def pg_db():
                 email text NOT NULL,
                 created_at timestamptz NOT NULL DEFAULT now()
             );
+            ALTER TABLE public.users OWNER TO {OWNER};
             """,
         )
         # Apply twice to verify idempotency.
@@ -328,3 +331,46 @@ def test_pg_fn_notify_dedupe_grouping_read_warning_concurrency_purge_and_erasure
         _apply_file(pg_db, ROLLBACK_SQL)
     _apply_file(pg_db, f"SET aver.allow_notify_rollback = 'on';\n{ROLLBACK_SQL}")
     assert _sql(pg_db, "SELECT pg_catalog.to_regclass('public.learner_notifications') IS NULL;") == "t"
+
+
+def test_pg_fn_notify_batch_concurrent_reversed_order_no_deadlock(pg_db: str):
+    user_ids = [
+        _sql(pg_db, f"INSERT INTO public.users(email) VALUES ('u{i}@example.test') RETURNING id;")
+        for i in range(4)
+    ]
+
+    def _build_batch(tag: str, reverse: bool) -> list[dict]:
+        items = [
+            {
+                "user_id": uid,
+                "kind": "assignment_new",
+                "severity": "normal",
+                "target": {"type": "class_item", "id": f"item-{g}"},
+                "params": {"assignment_title": f"Bài {g}"},
+                "group_key": f"grp-{g}",
+                "dedupe_key": f"dk-{tag}-{ui}-{g}",
+            }
+            for ui, uid in enumerate(user_ids)
+            for g in range(5)
+        ]
+        return list(reversed(items)) if reverse else items
+
+    def _run_batch(args: tuple[str, bool]) -> dict:
+        tag, reverse = args
+        payload = json.dumps(_build_batch(tag, reverse)).replace("'", "''")
+        out = _sql(pg_db, f"SET ROLE service_role; SELECT public.fn_notify_batch('{payload}'::jsonb);")
+        return json.loads(out)
+
+    # Run two overlapping batches in opposite order concurrently (repeated rounds).
+    for rnd in range(5):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            res = list(pool.map(_run_batch, [(f"fwd-{rnd}", False), (f"rev-{rnd}", True)]))
+        for r in res:
+            assert r["created"] + r["grouped"] == 20
+            assert r["duplicate"] == 0
+
+    assert _sql(
+        pg_db,
+        "SELECT count(*) || ':' || sum(event_count) FROM public.learner_notifications "
+        "WHERE kind = 'assignment_new';",
+    ) == "20:200"
