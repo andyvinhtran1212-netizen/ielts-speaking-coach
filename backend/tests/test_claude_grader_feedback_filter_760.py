@@ -30,6 +30,13 @@ KEEP_PAIRS = [
     ("study", "studied"),
     ("colour", "colourful"),
     ("happy", "happier"),
+    # Conditional-pass additions (Xưởng 0001):
+    ("don't", "doesn't"),
+    ("isn't", "aren't"),
+    ("who", "which"),
+    ("some", "any"),
+    ("going", "to go"),
+    ("use", "using"),
 ]
 
 DROP_PAIRS = [
@@ -61,6 +68,9 @@ DROP_PAIRS = [
     ("the", "an"),
     ("a", "the"),
     ("an", "the"),
+    # Conditional-pass additions (Xưởng 0001):
+    ("can", "could"),
+    ("will", "would"),
     # Empty boundaries.
     ("", "went"),
     ("goed", ""),
@@ -122,6 +132,11 @@ def test_narrow_grammar_term_indicators(explanation, should_keep):
         ("Bạn không lặp lại nhiều, có thể dùng 'remarkable'.", False),
         ("Từ 'big' quá đơn giản, có thể dùng 'enormous'.", False),
         ("Bạn có thể dùng 'fascinating' thay cho 'interesting'.", False),
+        # Conditional-pass additions (Xưởng 0001):
+        ("Từ này không dùng sai, nhưng có thể dùng 'enjoyable' để hay hơn.", False),
+        ("Bạn không có lỗi lặp từ, có thể dùng 'remarkable'.", False),
+        ("Not wrong — alternatively say 'pleasant'.", False),
+        ("Dùng từ sai, có thể dùng 'job'.", True),
     ],
 )
 def test_vocab_style_filter_with_genuine_flags_and_negation(issue, should_keep):

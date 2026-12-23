@@ -1321,12 +1321,12 @@ _CORRECTION_KEEP_INDICATORS = frozenset({
 # Markers that a vocabulary issue containing a style-only suggestion phrase
 # (e.g. "có thể dùng") is still a genuine weakness (Bản 1.1, Mục 760 / D-942).
 _VOCAB_GENUINE_FLAGS = (
-    "lặp", "quá nhiều lần", "dùng sai",
+    "lặp", "quá nhiều lần", "dùng sai", "từ sai",
     "sai từ", "sai nghĩa", "sai cách dùng", "sai dạng",
     "không phù hợp", "overuse", "repetiti", "wrong",
 )
 _VOCAB_NEGATED_FLAG_RE = re.compile(
-    r"\bkhông(?:\s+bị)?\s+(?:sai|lặp(?:\s+lại)?)\b"
+    r"\bkhông(?:\s+(?:bị|dùng|hề|quá|có\s+lỗi))*\s+(?:sai|lặp(?:\s+lại)?)(?:\s+(?:từ|nghĩa|dạng|cách\s+dùng))?\b|\bnot\s+wrong\b"
 )
 # Pure synonym-preference framing — drop unless paired with a genuine marker.
 _VOCAB_STYLE_ONLY_FLAGS = (
@@ -1347,7 +1347,9 @@ _FILTER_FUNCTION_WORDS = frozenset(
     "am is are was were be been being have has had do does did "
     "a an the he she it they we i you him her them us me "
     "his its their our my your this that these those "
-    "in on at to of for with from by about into".split()
+    "in on at to of for with from by about into "
+    "doing done dont doesnt didnt isnt arent wasnt werent hasnt havent hadnt "
+    "who which whom whose some any".split()
 )
 _UK_US_PAIRS = frozenset(
     frozenset(pair.split())
@@ -1367,7 +1369,7 @@ _SPELLING_RULES = (
 )
 _IRREGULAR_FORMS: dict[str, set[str]] = {}
 for _group in (
-    "go went gone goed|eat ate eaten eated|buy bought buyed|teach taught teached|"
+    "go goes going went gone goed|use uses used using|eat ate eaten eated|buy bought buyed|teach taught teached|"
     "think thought thinked|run ran runned runed|sing sang sung|see saw seen seed|"
     "say said sayed|make made maked|take took taken taked|give gave given gived|"
     "come came comed|get got gotten getted|find found finded|feel felt feeled|"
