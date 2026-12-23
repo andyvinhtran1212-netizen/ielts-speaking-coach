@@ -3,13 +3,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog as Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  Button,
+  PageState,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   LISTENING_EXERCISE_LABEL, LISTENING_STATUS_LABEL, formatListeningContentDate,
   formatListeningDuration, listeningAudioState, normalizeListeningContentDetail,
   normalizeListeningExerciseCoverage, normalizeListeningStatusReadback,
   normalizeListeningTestAudio,
 } from '@/lib/admin-listening-content-model.mjs';
+
+import styles from './admin-listening-content-detail.module.css';
 
 type Status = 'draft' | 'published' | 'archived';
 type Content = { id: string; title: string; status: Status; sourceType: string | null; testId: string | null; accent: string | null; cefr: string | null; ieltsSection: number | null; sectionNum: number | null; durationSeconds: number | null; audioStoragePath: string | null; audioSignedUrl: string | null; topicTags: string[]; isPremium: boolean; createdAt: string | null; updatedAt: string | null; transcript: string | null; externalLicense: string | null; externalSourceUrl: string | null };
@@ -26,6 +38,7 @@ const STATUS_PILL_COPY: Record<string, string> = {
   mixed: 'Nhiều trạng thái',
 };
 const statusClass = (status: string | null) => status === 'published' ? 'is-live' : status === 'archived' ? 'is-failed' : status === 'mixed' ? 'is-mixed' : status ? 'is-new' : 'is-missing';
+const pillToneClass = (status: string | null) => status === 'published' ? adminV2Styles.pillOk : status === 'archived' || status === 'mixed' ? adminV2Styles.pillWarn : '';
 
 export function AdminListeningContentDetail({ contentId }: { contentId: string }) {
   const profile = useAdminProfile();
@@ -141,30 +154,189 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
     }
   };
 
-  if (!current && !banner) return <main className="ald-shell"><div className="ald-state" role="status">Đang đọc nội dung canonical…</div></main>;
-  if (!current) return <main className="ald-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được nội dung.</strong><span>{banner?.text}</span></div><button className="adm-btn-secondary" type="button" onClick={() => void loadAll()}>Thử lại</button></main>;
+  if (!current && !banner) {
+    return (
+      <AdminV2Page className={cx('ald-shell', styles.shell)}>
+        <PageState kind="loading" title="Đang đọc nội dung canonical…" />
+      </AdminV2Page>
+    );
+  }
+  if (!current) {
+    return (
+      <AdminV2Page className={cx('ald-shell', styles.shell)}>
+        <PageState
+          kind="error"
+          title="Không mở được nội dung."
+          body={banner?.text}
+          action={<Button variant="secondary" type="button" onClick={() => void loadAll()}>Thử lại</Button>}
+        />
+      </AdminV2Page>
+    );
+  }
 
   const parent = parentAudio?.phase === 'ready' ? parentAudio.value : parentAudio?.phase === 'error' ? null : undefined;
   const audio = listeningAudioState(current, parent);
   const audioCopy = audio === 'ready' ? `Audio riêng · ${formatListeningDuration(current.durationSeconds)}` : audio === 'test_ready' ? 'Audio nằm ở test bundle' : audio === 'checking' ? 'Đang kiểm tra audio đề gốc' : audio === 'unknown' ? 'Không đọc được trạng thái audio đề gốc' : audio === 'rendering' ? 'ElevenLabs đang tạo âm thanh' : audio === 'failed' ? 'Tạo âm thanh thất bại' : 'Chưa có nguồn audio dùng được';
+  const audioTone = audio === 'ready' || audio === 'test_ready' ? styles.audioReady : audio === 'failed' || audio === 'unknown' ? styles.audioError : audio === 'rendering' || audio === 'checking' ? styles.audioWarn : '';
 
-  return <main className="ald-shell">
-    <nav className="ald-breadcrumb" aria-label="Điều hướng phân cấp"><a href="/admin/listening">Kho nội dung Listening</a><span aria-hidden="true">/</span><span>{current.id}</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.kind === 'error' ? 'Cần kiểm tra' : 'Đã lưu'}</strong><span>{banner.text}</span></div>}
-    <header className="ald-hero"><div><p className="alc-eyebrow">Listening · Chi tiết nội dung</p><h1>{current.title}</h1><code>{current.id}</code></div><div className="ald-hero__side"><span className={`adm-status-pill ${statusClass(current.status)}`}>{LISTENING_STATUS_LABEL[current.status]}</span><small>Cập nhật {formatListeningContentDate(current.updatedAt || current.createdAt)}</small></div></header>
-    <div className="ald-grid">
-      <section className="ald-card ald-card--meta" aria-labelledby="ald-meta"><div className="ald-card__head"><div><p className="alc-eyebrow">Thông tin chuẩn hóa</p><h2 id="ald-meta">Thông tin nội dung</h2></div><a className="adm-btn-secondary" href={`/admin/listening/content/${encodeURIComponent(current.id)}/edit`}>Sửa metadata</a></div><dl className="ald-meta"><div><dt>Accent / CEFR</dt><dd>{[current.accent, current.cefr].filter(Boolean).join(' · ') || 'Chưa phân loại'}</dd></div><div><dt>Phần IELTS</dt><dd>{current.ieltsSection || current.sectionNum || '—'}</dd></div><div><dt>Thẻ chủ đề</dt><dd>{current.topicTags.join(' · ') || '—'}</dd></div><div><dt>Nội dung trả phí</dt><dd>{current.isPremium ? 'Có' : 'Không'}</dd></div><div><dt>Nguồn</dt><dd>{current.sourceType || '—'}</dd></div><div><dt>Giấy phép</dt><dd>{current.externalLicense || '—'}</dd></div><div><dt>Liên kết nguồn</dt><dd>{current.externalSourceUrl || '—'}</dd></div></dl></section>
-      <section className="ald-card ald-card--audio" aria-labelledby="ald-audio"><p className="alc-eyebrow">Nguồn âm thanh</p><h2 id="ald-audio">Nguồn phát</h2><span className={`alc-audio is-${audio}`}>{audioCopy}</span>{current.testId && <code>test {current.testId}</code>}{current.audioSignedUrl && <audio controls preload="metadata" src={current.audioSignedUrl}>Trình duyệt không hỗ trợ audio.</audio>}{parentAudio?.phase === 'error' && <p className="ald-error">{parentAudio.message}</p>}{pollExhausted && <p className="ald-error">Đã dừng tự kiểm tra sau 60 giây. Trạng thái trên vẫn là dữ liệu backend gần nhất; dùng “Đọc lại tất cả” để kiểm tra tiếp.</p>}</section>
-      <section className="ald-card ald-card--status" aria-labelledby="ald-status"><p className="alc-eyebrow">Xuất bản</p><h2 id="ald-status">Trạng thái học viên nhìn thấy</h2><p>Đã phát hành mở nội dung cho học viên; Bản nháp và Đã lưu trữ ẩn khỏi thư viện. Lịch sử làm bài không bị xóa.</p><div className="ald-status-actions">{(['published', 'draft', 'archived'] as Status[]).map((status) => <button key={status} type="button" className={status === 'archived' ? 'adm-btn-danger' : status === 'published' ? 'adm-btn-primary' : 'adm-btn-secondary'} disabled={busy || current.status === status} onClick={() => setConfirmStatus(status)}>{LISTENING_STATUS_LABEL[status]}</button>)}</div></section>
-    </div>
-    <section className="ald-card ald-exercises" aria-labelledby="ald-exercises"><div className="ald-card__head"><div><p className="alc-eyebrow">Độ phủ bài tập</p><h2 id="ald-exercises">Bốn loại bài tập</h2></div><button className="adm-btn-secondary" type="button" onClick={() => void loadAll()} disabled={busy}>Đọc lại tất cả</button></div><ExerciseMatrix state={exercises} contentId={current.id} /></section>
-    <section className="ald-card" aria-labelledby="ald-transcript"><p className="alc-eyebrow">Bản chép lời</p><h2 id="ald-transcript">Bản đọc</h2><pre className="ald-transcript">{current.transcript || 'Chưa có bản chép lời.'}</pre></section>
-    <Dialog open={Boolean(confirmStatus)} title={`Chuyển sang ${confirmStatus ? LISTENING_STATUS_LABEL[confirmStatus] : ''}?`} description={confirmStatus === 'published' ? 'Học viên sẽ thấy nội dung sau khi backend xác nhận.' : 'Nội dung sẽ bị ẩn khỏi thư viện học viên; lịch sử làm bài vẫn được giữ.'} busy={busy} onClose={() => setConfirmStatus(null)} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirmStatus(null)}>Hủy</button><button className={confirmStatus === 'archived' ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" disabled={busy} onClick={() => void changeStatus()}>{busy ? 'Đang đối chiếu…' : 'Xác nhận trạng thái'}</button></>} />
-  </main>;
+  return (
+    <AdminV2Page className={cx('ald-shell', styles.shell)}>
+      <nav className={cx('ald-breadcrumb', styles.breadcrumb)} aria-label="Điều hướng phân cấp">
+        <a href="/admin/listening">Kho nội dung Listening</a>
+        <span aria-hidden="true">/</span>
+        <span>{current.id}</span>
+      </nav>
+      <AdminV2StatusBanner banner={banner} />
+      <AdminV2Header
+        eyebrow="Listening · Chi tiết nội dung"
+        title={current.title}
+        subtitle={<code className={adminV2Styles.code}>{current.id}</code>}
+        actions={
+          <div className={styles.heroSide}>
+            <span className={cx('adm-status-pill', statusClass(current.status), adminV2Styles.pill, pillToneClass(current.status))}>
+              {LISTENING_STATUS_LABEL[current.status]}
+            </span>
+            <small className={styles.updatedMeta}>Cập nhật {formatListeningContentDate(current.updatedAt || current.createdAt)}</small>
+          </div>
+        }
+      />
+      <div className={styles.grid}>
+        <AdminV2Section
+          id="ald-meta"
+          eyebrow="Thông tin chuẩn hóa"
+          title="Thông tin nội dung"
+          className={styles.metaCard}
+          aside={
+            <a className={adminV2Styles.actionLink} href={`/admin/listening/content/${encodeURIComponent(current.id)}/edit`}>
+              Sửa metadata
+            </a>
+          }
+        >
+          <dl className={styles.metaList}>
+            <div className={styles.metaItem}><dt>Accent / CEFR</dt><dd>{[current.accent, current.cefr].filter(Boolean).join(' · ') || 'Chưa phân loại'}</dd></div>
+            <div className={styles.metaItem}><dt>Phần IELTS</dt><dd>{current.ieltsSection || current.sectionNum || '—'}</dd></div>
+            <div className={styles.metaItem}><dt>Thẻ chủ đề</dt><dd>{current.topicTags.join(' · ') || '—'}</dd></div>
+            <div className={styles.metaItem}><dt>Nội dung trả phí</dt><dd>{current.isPremium ? 'Có' : 'Không'}</dd></div>
+            <div className={styles.metaItem}><dt>Nguồn</dt><dd>{current.sourceType || '—'}</dd></div>
+            <div className={styles.metaItem}><dt>Giấy phép</dt><dd>{current.externalLicense || '—'}</dd></div>
+            <div className={styles.metaItem}><dt>Liên kết nguồn</dt><dd>{current.externalSourceUrl || '—'}</dd></div>
+          </dl>
+        </AdminV2Section>
+
+        <AdminV2Section id="ald-audio" eyebrow="Nguồn âm thanh" title="Nguồn phát">
+          <span className={cx(`alc-audio is-${audio}`, styles.audioChip, audioTone)}>{audioCopy}</span>
+          {current.testId ? <code className={adminV2Styles.code}>test {current.testId}</code> : null}
+          {current.audioSignedUrl ? (
+            <audio className={styles.audioPlayer} controls preload="metadata" src={current.audioSignedUrl}>
+              Trình duyệt không hỗ trợ audio.
+            </audio>
+          ) : null}
+          {parentAudio?.phase === 'error' ? <p className={styles.errorText}>{parentAudio.message}</p> : null}
+          {pollExhausted ? (
+            <p className={styles.errorText}>
+              Đã dừng tự kiểm tra sau 60 giây. Trạng thái trên vẫn là dữ liệu backend gần nhất; dùng “Đọc lại tất cả” để kiểm tra tiếp.
+            </p>
+          ) : null}
+        </AdminV2Section>
+
+        <AdminV2Section id="ald-status" eyebrow="Xuất bản" title="Trạng thái học viên nhìn thấy">
+          <p className={styles.statusCopy}>
+            Đã phát hành mở nội dung cho học viên; Bản nháp và Đã lưu trữ ẩn khỏi thư viện. Lịch sử làm bài không bị xóa.
+          </p>
+          <div className={styles.statusActions}>
+            {(['published', 'draft', 'archived'] as Status[]).map((status) => (
+              <Button
+                key={status}
+                type="button"
+                variant={status === 'archived' ? 'danger' : status === 'published' ? 'primary' : 'secondary'}
+                disabled={busy || current.status === status}
+                onClick={() => setConfirmStatus(status)}
+              >
+                {LISTENING_STATUS_LABEL[status]}
+              </Button>
+            ))}
+          </div>
+        </AdminV2Section>
+      </div>
+
+      <AdminV2Section
+        id="ald-exercises"
+        eyebrow="Độ phủ bài tập"
+        title="Bốn loại bài tập"
+        aside={
+          <Button variant="secondary" type="button" onClick={() => void loadAll()} disabled={busy}>
+            Đọc lại tất cả
+          </Button>
+        }
+      >
+        <ExerciseMatrix state={exercises} contentId={current.id} />
+      </AdminV2Section>
+
+      <AdminV2Section id="ald-transcript" eyebrow="Bản chép lời" title="Bản đọc">
+        <pre className={styles.transcript}>{current.transcript || 'Chưa có bản chép lời.'}</pre>
+      </AdminV2Section>
+
+      <Dialog open={Boolean(confirmStatus)}
+        title={`Chuyển sang ${confirmStatus ? LISTENING_STATUS_LABEL[confirmStatus] : ''}?`}
+        busy={busy}
+        onClose={() => { if (!busy) setConfirmStatus(null); }}
+        actions={
+          <div className={styles.dialogActions}>
+            <Button variant="secondary" type="button" disabled={busy} onClick={() => setConfirmStatus(null)}>Hủy</Button>
+            <Button
+              variant={confirmStatus === 'archived' ? 'danger' : 'primary'}
+              type="button"
+              disabled={busy}
+              onClick={() => void changeStatus()}
+            >
+              {busy ? 'Đang đối chiếu…' : 'Xác nhận trạng thái'}
+            </Button>
+          </div>
+        }
+      >
+        <p className={styles.statusCopy}>
+          {confirmStatus === 'published' ? 'Học viên sẽ thấy nội dung sau khi backend xác nhận.' : 'Nội dung sẽ bị ẩn khỏi thư viện học viên; lịch sử làm bài vẫn được giữ.'}
+        </p>
+      </Dialog>
+    </AdminV2Page>
+  );
 }
 
 function ExerciseMatrix({ state, contentId }: { state: ReadState<Coverage>; contentId: string }) {
-  if (state.phase === 'loading') return <div className="ald-state" role="status">Đang đọc exercise độc lập…</div>;
-  if (state.phase === 'error') return <div className="alc-banner is-error" role="alert"><strong>Không đọc được exercise.</strong><span>{state.message}. Metadata phía trên vẫn là dữ liệu thật; lỗi này không có nghĩa “chưa có bài”.</span></div>;
-  return <div className="ald-exercise-grid">{state.value.items.map((item) => { const editor = item.type === 'dictation' ? `/admin/listening/segments?content_id=${encodeURIComponent(contentId)}` : item.type === 'gist' ? `/admin/listening/gist?content_id=${encodeURIComponent(contentId)}` : item.type === 'true_false' ? `/admin/listening/tf?content_id=${encodeURIComponent(contentId)}` : `/admin/listening/mcq?content_id=${encodeURIComponent(contentId)}`; return <article key={item.type}><div><strong>{LISTENING_EXERCISE_LABEL[item.type]}</strong><span className={`adm-status-pill ${statusClass(item.status)}`}>{item.status ? (STATUS_PILL_COPY[item.status] || item.status) : 'Chưa có'}</span></div><p>{item.blockCount} khối · {item.status ? (STATUS_PILL_COPY[item.status] || item.status).toLocaleLowerCase('vi-VN') : 'chưa soạn'}</p><a className="adm-btn-secondary" href={editor}>{item.blockCount ? 'Mở trình sửa' : 'Tạo bài'} ↗</a></article>; })}<p className="ald-exercise-summary">{state.value.presentCount}/4 loại · {state.value.blockCount} khối · {state.value.readyCount}/4 đã phát hành{state.value.supplementalCount ? ` · ${state.value.supplementalCount} mini-test` : ''}{state.value.malformedCount ? ` · ${state.value.malformedCount} dòng sai contract` : ''}</p></div>;
+  if (state.phase === 'loading') return <PageState kind="loading" title="Đang đọc exercise độc lập…" />;
+  if (state.phase === 'error') {
+    return (
+      <PageState
+        kind="error"
+        title="Không đọc được exercise."
+        body={`${state.message}. Metadata phía trên vẫn là dữ liệu thật; lỗi này không có nghĩa “chưa có bài”.`}
+      />
+    );
+  }
+  return (
+    <div className={styles.exerciseGrid}>
+      {state.value.items.map((item) => {
+        const editor = item.type === 'dictation' ? `/admin/listening/segments?content_id=${encodeURIComponent(contentId)}` : item.type === 'gist' ? `/admin/listening/gist?content_id=${encodeURIComponent(contentId)}` : item.type === 'true_false' ? `/admin/listening/tf?content_id=${encodeURIComponent(contentId)}` : `/admin/listening/mcq?content_id=${encodeURIComponent(contentId)}`;
+        return (
+          <article key={item.type} className={styles.exerciseCard}>
+            <div className={styles.exerciseHead}>
+              <strong>{LISTENING_EXERCISE_LABEL[item.type]}</strong>
+              <span className={cx('adm-status-pill', statusClass(item.status), adminV2Styles.pill, pillToneClass(item.status))}>
+                {item.status ? (STATUS_PILL_COPY[item.status] || item.status) : 'Chưa có'}
+              </span>
+            </div>
+            <p className={styles.exerciseMeta}>
+              {item.blockCount} khối · {item.status ? (STATUS_PILL_COPY[item.status] || item.status).toLocaleLowerCase('vi-VN') : 'chưa soạn'}
+            </p>
+            <a className={adminV2Styles.actionLink} href={editor}>{item.blockCount ? 'Mở trình sửa' : 'Tạo bài'} ↗</a>
+          </article>
+        );
+      })}
+      <p className={styles.exerciseSummary}>
+        {state.value.presentCount}/4 loại · {state.value.blockCount} khối · {state.value.readyCount}/4 đã phát hành
+        {state.value.supplementalCount ? ` · ${state.value.supplementalCount} mini-test` : ''}
+        {state.value.malformedCount ? ` · ${state.value.malformedCount} dòng sai contract` : ''}
+      </p>
+    </div>
+  );
 }

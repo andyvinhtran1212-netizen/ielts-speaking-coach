@@ -1,0 +1,232 @@
+/*
+ * Mục 666 · D-799 — /admin/listening/content/[contentId] v2 styles.
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ */
+
+.shell.shell {
+  gap: var(--av2-space-7);
+}
+
+.breadcrumb.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.breadcrumb.breadcrumb a {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+}
+
+.breadcrumb.breadcrumb a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.heroSide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--av2-space-3);
+}
+
+.updatedMeta {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-6);
+  align-items: start;
+}
+
+.metaCard {
+  grid-row: span 2;
+}
+
+.metaList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-5) var(--av2-space-6);
+  margin: 0;
+}
+
+.metaItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+}
+
+.metaItem dt {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.metaItem dd {
+  margin: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  overflow-wrap: anywhere;
+}
+
+.audioChip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 26px;
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.audioReady {
+  background: var(--av2-ok-bg);
+  border-color: var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.audioWarn {
+  background: var(--av2-warn-bg);
+  border-color: var(--av2-mark);
+  color: var(--av2-mark);
+}
+
+.audioError {
+  background: var(--av2-err-bg);
+  border-color: var(--av2-err);
+  color: var(--av2-err);
+}
+
+.audioPlayer {
+  width: 100%;
+  max-width: 100%;
+}
+
+.errorText {
+  margin: 0;
+  color: var(--av2-err);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+}
+
+.statusCopy {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.statusActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+}
+
+.exerciseGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.exerciseCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  padding: var(--av2-space-6);
+  background: var(--av2-paper);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+}
+
+.exerciseHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+}
+
+.exerciseHead strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+
+.exerciseMeta {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.exerciseSummary {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.transcript.transcript {
+  margin: 0;
+  padding: var(--av2-space-6);
+  background: var(--av2-paper);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--av2-space-4);
+}
+
+@media (max-width: 1024px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metaCard {
+    grid-row: auto;
+  }
+
+  .exerciseGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .heroSide {
+    align-items: flex-start;
+  }
+
+  .metaList {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .exerciseGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
