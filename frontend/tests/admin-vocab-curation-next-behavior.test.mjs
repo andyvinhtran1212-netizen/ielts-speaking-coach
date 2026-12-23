@@ -22,7 +22,7 @@ describe('Admin Vocabulary D1 + Lemma native ownership', () => {
     assert.match(HUB, /href: '\/admin\/vocab\/lemmas'/);
     assert.match(CHROME, /slug: 'd1-curation'[^\n]*href: '\/admin\/vocab\/d1-curation'/);
     assert.match(CHROME, /slug: 'lemmas'[^\n]*href: '\/admin\/vocab\/lemmas'/);
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'd1-curation.html')));
+    assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'd1-curation', 'layout.tsx')));
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'lemmas.html')));
   });
 

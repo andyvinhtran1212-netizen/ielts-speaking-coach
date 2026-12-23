@@ -16,7 +16,7 @@ describe('Admin Topics + Quick-Check native ownership', () => {
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'topics', 'page.tsx')));
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'quiz', 'page.tsx')));
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'topics.html')));
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'quiz.html')));
+    assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'quiz', 'layout.tsx')));
     assert.match(HUB, /href: '\/admin\/vocab\/topics'/);
     assert.match(HUB, /href: '\/admin\/vocab\/quiz'/);
     assert.match(CHROME, /slug: 'topics'[^\n]*href: '\/admin\/vocab\/topics'/);

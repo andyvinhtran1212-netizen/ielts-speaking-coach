@@ -12,9 +12,9 @@ const HUB = read('app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'page.tsx');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 
 describe('Admin Vocabulary Exercises native ownership', () => {
-  test('owns the clean route and retains rollback HTML', () => {
+  test('owns the clean route and v2 layout boundary', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'exercises.html')));
+    assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'exercises', 'layout.tsx')));
     assert.match(HUB, /href: '\/admin\/vocab\/exercises'/);
     assert.match(CHROME, /slug: 'exercises'[^\n]*href: '\/admin\/vocab\/exercises'/);
   });

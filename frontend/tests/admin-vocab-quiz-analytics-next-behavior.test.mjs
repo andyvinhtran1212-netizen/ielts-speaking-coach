@@ -13,12 +13,12 @@ const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('Admin Vocabulary quiz analytics native ownership', () => {
-  test('owns the clean route and retains rollback HTML', () => {
+  test('owns the clean route and v2 layout boundary', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(PAGE, /subsection="quiz-analytics"/);
     assert.match(HUB, /href: '\/admin\/vocab\/quiz-analytics'/);
     assert.match(CHROME, /slug: 'quiz-analytics'[^\n]*href: '\/admin\/vocab\/quiz-analytics'/);
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'quiz-analytics.html')));
+    assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'quiz-analytics', 'layout.tsx')));
   });
 
   test('uses all four canonical read contracts without business writes', () => {
