@@ -9,7 +9,7 @@ import asyncio
 import json
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from models.admin_speaking import (
     AdminResponseRegradeResponse,
@@ -685,6 +685,190 @@ async def _run_regrade_response(
     return {"overall_band": grading["overall_band"], "re_transcribed": re_transcribed}
 
 
+_REPAIR_FULL_TEST_READY_STATUSES = frozenset({
+    "submitted",
+    "completed",
+    "analysis_failed",
+    "grading_failed",
+})
+_REPAIR_MAX_PERSIST_DELAY = timedelta(hours=25)
+
+
+_FULL_TEST_ACTIVE_DETAIL = (
+    "Học viên đang làm bài Full Test này. Hãy chấm lại sau khi học viên nộp bài."
+)
+_FULL_TEST_STATUS_LOOKUP_DETAIL = (
+    "Chưa kiểm tra được trạng thái các Part của bài Full Test. Vui lòng thử lại."
+)
+
+
+def _assert_full_test_not_active(session: dict) -> None:
+    """Block admin repair while any Part of the same Full Test is still active."""
+    if session.get("mode") != "test_full":
+        return
+    attempt_id = session.get("full_test_attempt_id")
+    if not attempt_id:
+        return
+    try:
+        sib_query = (
+            supabase_admin.table("sessions")
+            .select("id, status, resume_expires_at")
+            .eq("full_test_attempt_id", attempt_id)
+            .eq("mode", "test_full")
+        )
+        user_id = session.get("user_id")
+        if user_id:
+            sib_query = sib_query.eq("user_id", user_id)
+        sib_rows = sib_query.execute().data or []
+    except Exception as exc:
+        logger.warning(
+            "[admin/repair] full-test active check failed attempt=%s session=%s: %s",
+            attempt_id, session.get("id"), exc,
+        )
+        raise HTTPException(503, _FULL_TEST_STATUS_LOOKUP_DETAIL) from exc
+
+    if any(is_resume_active(row) for row in sib_rows):
+        raise HTTPException(409, _FULL_TEST_ACTIVE_DETAIL)
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _resolve_repair_completed_at(session: dict) -> str | None:
+    """Resolve canonical submission timestamp for a repaired speaking session.
+
+    Preserves an existing ``completed_at``. Otherwise derives the latest
+    ``responses.persisted_at`` across the session (or all 3 canonical Full Test
+    parts when every part is finished/failed). Returns ``None`` on lookup error,
+    missing timestamp, incomplete Full Test, or implausible (>25h after
+    ``started_at``) backfill timestamps so callers never stamp ``now``.
+    """
+    existing = session.get("completed_at")
+    if existing:
+        return existing
+
+    session_id = session.get("id")
+    if not session_id:
+        return None
+
+    try:
+        target_sids = [session_id]
+        started_candidates = [session.get("started_at")]
+
+        if session.get("mode") == "test_full" and session.get("full_test_attempt_id"):
+            attempt_id = session.get("full_test_attempt_id")
+            user_id = session.get("user_id")
+            sib_query = (
+                supabase_admin.table("sessions")
+                .select("id, part, status, started_at")
+                .eq("full_test_attempt_id", attempt_id)
+                .eq("mode", "test_full")
+            )
+            if user_id:
+                sib_query = sib_query.eq("user_id", user_id)
+            sib_rows = sib_query.execute().data or []
+            parts_seen = set()
+            for row in sib_rows:
+                part = row.get("part")
+                status = row.get("status")
+                if part in (1, 2, 3) and status in _REPAIR_FULL_TEST_READY_STATUSES:
+                    parts_seen.add(part)
+                elif status not in _REPAIR_FULL_TEST_READY_STATUSES:
+                    logger.warning(
+                        "[admin/repair] full-test attempt=%s session=%s part=%s status=%s not ready; skipping completed_at",
+                        attempt_id, session_id, part, status,
+                    )
+                    return None
+            if parts_seen != {1, 2, 3}:
+                logger.warning(
+                    "[admin/repair] full-test attempt=%s session=%s missing parts (seen=%s); skipping completed_at",
+                    attempt_id, session_id, sorted(parts_seen),
+                )
+                return None
+            target_sids = [row["id"] for row in sib_rows if row.get("id")]
+            started_candidates = [row.get("started_at") for row in sib_rows] or started_candidates
+
+        resp_rows = (
+            supabase_admin.table("responses")
+            .select("persisted_at")
+            .in_("session_id", target_sids)
+            .execute().data
+        ) or []
+        latest_dt: datetime | None = None
+        latest_raw: str | None = None
+        for row in resp_rows:
+            raw = row.get("persisted_at")
+            dt = _parse_iso_utc(raw)
+            if dt is not None and (latest_dt is None or dt > latest_dt):
+                latest_dt = dt
+                latest_raw = raw
+
+        if latest_dt is None or latest_raw is None:
+            logger.warning(
+                "[admin/repair] no valid responses.persisted_at session=%s targets=%s",
+                session_id, target_sids,
+            )
+            return None
+
+        started_dts = [dt for raw in started_candidates if (dt := _parse_iso_utc(raw)) is not None]
+        if started_dts:
+            earliest_started = min(started_dts)
+            if latest_dt - earliest_started > _REPAIR_MAX_PERSIST_DELAY:
+                logger.warning(
+                    "[admin/repair] persisted_at=%s exceeds 25h after started_at=%s session=%s; skipping completed_at",
+                    latest_raw, earliest_started.isoformat(), session_id,
+                )
+                return None
+
+        return latest_raw
+    except Exception as exc:
+        logger.warning(
+            "[admin/repair] failed to resolve completed_at session=%s: %s",
+            session_id, exc,
+        )
+        return None
+
+
+def _record_repaired_class_handin(
+    session: dict,
+    overall_band: float | None,
+    completed_at: str | None,
+) -> bool:
+    """Best-effort class hand-in recording after a session repair completes.
+
+    Never calls ``_record_class_submission`` when ``completed_at`` is missing,
+    because that helper would otherwise substitute the current wall clock.
+    """
+    if not completed_at or not session.get("class_assignment_item_id"):
+        return False
+    try:
+        from routers.sessions import _record_class_submission
+
+        return _record_class_submission(
+            {
+                **session,
+                "completed_at": completed_at,
+                "overall_band": overall_band,
+            },
+            archive_gated=False,
+        )
+    except Exception as exc:
+        logger.warning(
+            "[admin/repair] class hand-in recording failed session=%s: %s",
+            session.get("id"), exc,
+        )
+        return False
+
+
 # ── POST /admin/responses/{response_id}/regrade ───────────────────────────────
 
 @router.post("/responses/{response_id}/regrade", response_model=AdminResponseRegradeResponse)
@@ -715,7 +899,7 @@ async def admin_regrade_response(
     # Load session
     s_res = (
         supabase_admin.table("sessions")
-        .select("id, part, mode, user_id, full_test_attempt_id, renderer_affinity")
+        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at")
         .eq("id", resp["session_id"])
         .limit(1)
         .execute()
@@ -736,6 +920,7 @@ async def admin_regrade_response(
         raise HTTPException(404, "Câu hỏi không tồn tại")
     question_text = q_res.data[0]["question_text"]
     bind_owned_attempt(session)
+    await asyncio.to_thread(_assert_full_test_not_active, session)
 
     session_id = resp["session_id"]
     logger.info("[admin/regrade-response] response=%s session=%s by=%s", response_id, session_id, admin_email)
@@ -753,7 +938,15 @@ async def admin_regrade_response(
     if not all(v is None for v in all_band_vals):
         now = datetime.now(timezone.utc).isoformat()
         sess_update: dict = {**bands}
+        repaired_completed_at: str | None = None
+        skip_session_write = False
         if incomplete_ids:
+            if session.get("mode") != "test_full" and is_resume_active(session):
+                skip_session_write = True
+                logger.info(
+                    "[admin/regrade-response] keeping active session in_progress session=%s remaining_failed=%d",
+                    session_id, len(incomplete_ids),
+                )
             sess_update.update({
                 "status": "grading_failed",
                 "error_code": "grading_failed",
@@ -762,6 +955,7 @@ async def admin_regrade_response(
                 "last_error_at": now,
             })
         else:
+            repaired_completed_at = await asyncio.to_thread(_resolve_repair_completed_at, session)
             sess_update.update({
                 "status": "completed",
                 "error_code": None,
@@ -769,19 +963,28 @@ async def admin_regrade_response(
                 "failed_step": None,
                 "last_error_at": None,
             })
-        try:
-            supabase_admin.table("sessions").update({
-                **sess_update,
-                "last_regraded_at": now,
-                "last_regraded_by": admin_email,
-            }).eq("id", session_id).execute()
-        except Exception:
-            supabase_admin.table("sessions").update(sess_update).eq("id", session_id).execute()
-        session_updated = not incomplete_ids
-        logger.info("[admin/regrade-response] session bands updated session=%s overall_band=%s", session_id, bands["overall_band"])
-        # Only a canonical-complete result may replace the class ledger score.
-        if session_updated:
-            sync_class_item_score(supabase_admin, session_id)
+            if not session.get("completed_at") and repaired_completed_at:
+                sess_update["completed_at"] = repaired_completed_at
+        if not skip_session_write:
+            try:
+                supabase_admin.table("sessions").update({
+                    **sess_update,
+                    "last_regraded_at": now,
+                    "last_regraded_by": admin_email,
+                }).eq("id", session_id).execute()
+            except Exception:
+                supabase_admin.table("sessions").update(sess_update).eq("id", session_id).execute()
+            session_updated = not incomplete_ids
+            logger.info("[admin/regrade-response] session bands updated session=%s overall_band=%s", session_id, bands["overall_band"])
+            # Only a canonical-complete result may record/replace the class ledger entry.
+            if session_updated:
+                await asyncio.to_thread(
+                    _record_repaired_class_handin,
+                    session,
+                    bands.get("overall_band"),
+                    repaired_completed_at,
+                )
+                await asyncio.to_thread(sync_class_item_score, supabase_admin, session_id)
 
     return {
         "ok":              True,
@@ -822,7 +1025,7 @@ async def admin_regrade_session(
     # Load session
     s_res = (
         supabase_admin.table("sessions")
-        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity")
+        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at")
         .eq("id", session_id)
         .limit(1)
         .execute()
@@ -831,6 +1034,7 @@ async def admin_regrade_session(
         raise HTTPException(404, "Session không tồn tại")
     session = s_res.data[0]
     bind_owned_attempt(session)
+    await asyncio.to_thread(_assert_full_test_not_active, session)
 
     # Load questions
     q_res = (
@@ -903,7 +1107,15 @@ async def admin_regrade_session(
     bands = _regrade_compute_session_bands(session_id)
     now = datetime.now(timezone.utc).isoformat()
 
+    repaired_completed_at: str | None = None
+    skip_session_write = False
     if partial_failure:
+        if session.get("mode") != "test_full" and is_resume_active(session):
+            skip_session_write = True
+            logger.info(
+                "[admin/regrade-session] keeping active session in_progress session=%s failed=%d",
+                session_id, len(failed_ids),
+            )
         # Mark session as degraded so the admin knows it needs attention.
         # Do NOT restore status="completed" — the band scores are untrustworthy
         # because some responses kept their old scores.
@@ -919,6 +1131,7 @@ async def admin_regrade_session(
             "last_error_at": now,
         }
     else:
+        repaired_completed_at = await asyncio.to_thread(_resolve_repair_completed_at, session)
         session_update = {
             **bands,
             "status": "completed",
@@ -927,20 +1140,30 @@ async def admin_regrade_session(
             "failed_step": None,
             "last_error_at": None,
         }
+        if not session.get("completed_at") and repaired_completed_at:
+            session_update["completed_at"] = repaired_completed_at
 
-    try:
-        full_sess_update = {
-            **session_update,
-            "last_regraded_at": now,
-            "last_regraded_by": admin_email,
-            "regrade_count":    ((supabase_admin.table("sessions").select("regrade_count").eq("id", session_id).limit(1).execute().data or [{}])[0].get("regrade_count") or 0) + 1,
-        }
-        supabase_admin.table("sessions").update(full_sess_update).eq("id", session_id).execute()
-        # Only a canonical-complete result may replace the class ledger score.
-        if not partial_failure:
-            sync_class_item_score(supabase_admin, session_id)
-    except Exception:
-        supabase_admin.table("sessions").update(session_update).eq("id", session_id).execute()
+    if not skip_session_write:
+        try:
+            full_sess_update = {
+                **session_update,
+                "last_regraded_at": now,
+                "last_regraded_by": admin_email,
+                "regrade_count":    ((supabase_admin.table("sessions").select("regrade_count").eq("id", session_id).limit(1).execute().data or [{}])[0].get("regrade_count") or 0) + 1,
+            }
+            supabase_admin.table("sessions").update(full_sess_update).eq("id", session_id).execute()
+        except Exception:
+            supabase_admin.table("sessions").update(session_update).eq("id", session_id).execute()
+
+    # Only a canonical-complete result may record/replace the class ledger entry.
+    if not partial_failure:
+        await asyncio.to_thread(
+            _record_repaired_class_handin,
+            session,
+            bands.get("overall_band"),
+            repaired_completed_at,
+        )
+        await asyncio.to_thread(sync_class_item_score, supabase_admin, session_id)
 
     if partial_failure:
         note_operation_failure()
@@ -984,11 +1207,12 @@ async def admin_rebuild_summary(
     # Verify sessions exist
     s_res = (
         supabase_admin.table("sessions")
-        .select("id, user_id, mode, part, status, full_test_attempt_id, renderer_affinity")
+        .select("id, user_id, mode, part, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at")
         .in_("id", all_ids)
         .execute()
     )
     found_rows = s_res.data or []
+    rows_by_id = {row.get("id"): row for row in found_rows}
     found_ids = {s["id"] for s in found_rows}
     missing = [sid for sid in all_ids if sid not in found_ids]
     if missing:
@@ -1017,7 +1241,9 @@ async def admin_rebuild_summary(
             raise HTTPException(409, "Ba session không thuộc cùng một Full Test canonical")
 
     logger.info("[admin/rebuild-summary] sessions=%s by=%s", all_ids, admin_email)
-    bind_owned_attempt(next(row for row in found_rows if row["id"] == session_id))
+    primary_row = next(row for row in found_rows if row["id"] == session_id)
+    bind_owned_attempt(primary_row)
+    await asyncio.to_thread(_assert_full_test_not_active, primary_row)
 
     now = datetime.now(timezone.utc).isoformat()
     results = []
@@ -1028,20 +1254,27 @@ async def admin_rebuild_summary(
             results.append({"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"})
             continue
 
+        session_row = rows_by_id.get(sid) or {"id": sid}
         incomplete_ids = _regrade_incomplete_response_ids(sid)
         if incomplete_ids:
-            # Rebuild does not call AI, so it cannot repair failed/missing rows.
-            # Persist the recalculated partial bands but keep the session visibly
-            # degraded instead of laundering it into a completed result.
-            now = datetime.now(timezone.utc).isoformat()
-            supabase_admin.table("sessions").update({
-                **bands,
-                "status": "grading_failed",
-                "error_code": "grading_failed",
-                "error_message": f"Tổng hợp còn {len(incomplete_ids)} response lỗi hoặc thiếu band.",
-                "failed_step": "admin_rebuild_summary",
-                "last_error_at": now,
-            }).eq("id", sid).execute()
+            if session_row.get("mode") != "test_full" and is_resume_active(session_row):
+                logger.info(
+                    "[admin/rebuild-summary] keeping active session in_progress session=%s remaining_failed=%d",
+                    sid, len(incomplete_ids),
+                )
+            else:
+                # Rebuild does not call AI, so it cannot repair failed/missing rows.
+                # Persist the recalculated partial bands but keep the session visibly
+                # degraded instead of laundering it into a completed result.
+                now = datetime.now(timezone.utc).isoformat()
+                supabase_admin.table("sessions").update({
+                    **bands,
+                    "status": "grading_failed",
+                    "error_code": "grading_failed",
+                    "error_message": f"Tổng hợp còn {len(incomplete_ids)} response lỗi hoặc thiếu band.",
+                    "failed_step": "admin_rebuild_summary",
+                    "last_error_at": now,
+                }).eq("id", sid).execute()
             results.append({
                 "session_id": sid,
                 "ok": False,
@@ -1049,7 +1282,7 @@ async def admin_rebuild_summary(
                 **bands,
             })
             continue
-
+        repaired_completed_at = await asyncio.to_thread(_resolve_repair_completed_at, session_row)
         sess_update: dict = {
             **bands,
             "status": "completed",
@@ -1058,6 +1291,8 @@ async def admin_rebuild_summary(
             "failed_step": None,
             "last_error_at": None,
         }
+        if not session_row.get("completed_at") and repaired_completed_at:
+            sess_update["completed_at"] = repaired_completed_at
         try:
             full_update = {
                 **sess_update,
@@ -1068,9 +1303,15 @@ async def admin_rebuild_summary(
         except Exception:
             supabase_admin.table("sessions").update(sess_update).eq("id", sid).execute()
 
-        # Rebuild is another canonical score write-path. Keep a linked class
-        # assignment in step just like response/session regrade does.
-        sync_class_item_score(supabase_admin, sid)
+        # Rebuild is another canonical score write-path. Record/keep a linked
+        # class assignment in step just like response/session regrade does.
+        await asyncio.to_thread(
+            _record_repaired_class_handin,
+            session_row,
+            bands.get("overall_band"),
+            repaired_completed_at,
+        )
+        await asyncio.to_thread(sync_class_item_score, supabase_admin, sid)
 
         results.append({"session_id": sid, "ok": True, **bands})
 

@@ -177,6 +177,8 @@ def test_actual_grade_routes_never_observe_before_authorization(monkeypatch, cap
 @pytest.mark.parametrize("failed", [False, True])
 def test_real_admin_grade_routes_observe_after_canonical_updates(monkeypatch, capture, route, failed):
     session, question, response = data(full=True)
+    # Admin repair routes reject an active in_progress Full Test (Mục 743 Bản 1.2).
+    session["status"] = "grading_failed"
     db = _DB(sessions=[session], questions=[question], responses=[response])
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "require_admin", AsyncMock(return_value={"email": "admin@example.test"}))
