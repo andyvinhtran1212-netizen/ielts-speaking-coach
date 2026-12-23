@@ -3,6 +3,10 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 
+import { AdminV2Header, AdminV2Page, AdminV2Section, Button, Notice } from '@/components/admin/v2';
+
+import styles from './admin-qa-tools.module.css';
+
 // ADMINIA-0074 FR-073: "Tạo lỗi thử" lives here, not in the error inbox, and
 // only outside Production. The server refuses it on Production too
 // (POST /admin/error-logs/test → 403), so this check only hides the button.
@@ -91,52 +95,52 @@ export function AdminQaTools() {
   };
 
   return (
-    <main className="aqa-shell">
-      <header className="aqa-header">
-        <p className="aqa-eyebrow">Hệ thống</p>
-        <h1>Công cụ QA</h1>
-        <p className="aqa-subtitle">Công cụ nội bộ để kiểm tra hệ thống. Học viên không thấy trang này.</p>
-      </header>
+    <AdminV2Page as="main" className={styles.shell}>
+      <AdminV2Header
+        eyebrow="Hệ thống"
+        title="Công cụ QA"
+        subtitle="Công cụ nội bộ để kiểm tra hệ thống. Học viên không thấy trang này."
+      />
 
-      <section className="aqa-section" aria-labelledby="aqa-tools-title">
-        <h2 id="aqa-tools-title">Công cụ kiểm tra</h2>
-        <ul className="aqa-list">
+      <AdminV2Section id="aqa-tools-title" title="Công cụ kiểm tra">
+        <ul className={styles.list}>
           {TOOLS.map((tool) => (
             <li key={tool.href}>
-              <Link href={tool.href} className="aqa-card">
+              <Link href={tool.href} className={styles.card}>
                 <strong>{tool.title}</strong>
                 <span>{tool.text}</span>
               </Link>
             </li>
           ))}
         </ul>
-      </section>
+      </AdminV2Section>
 
-      <section className="aqa-section" aria-labelledby="aqa-test-error-title">
-        <h2 id="aqa-test-error-title">Tạo lỗi thử</h2>
-        <p className="aqa-text">
+      <AdminV2Section id="aqa-test-error-title" title="Tạo lỗi thử">
+        <p className={styles.text}>
           Gửi một lỗi giả lên máy chủ để kiểm tra đường ghi lỗi. Lỗi hiện trong <Link href="/admin/error-logs">Báo lỗi</Link> với nhãn &ldquo;Thử nghiệm&rdquo;.
         </p>
         {environment === undefined ? null : allowed ? (
-          <div className="aqa-actions">
-            <button type="button" className="btn-secondary" disabled={state.kind === 'sending'} onClick={() => void sendTestError()}>
+          <div className={styles.actions}>
+            <Button variant="secondary" size="sm" type="button" disabled={state.kind === 'sending'} onClick={() => void sendTestError()}>
               {state.kind === 'sending' ? 'Đang tạo…' : 'Tạo lỗi thử'}
-            </button>
+            </Button>
           </div>
         ) : (
-          <p className="aqa-note" role="note">
+          <p className={styles.note} role="note">
             {typeof environment === 'string' && environment.trim().toLowerCase() === 'production'
               ? 'Không có trên Production.'
               : 'Chưa xác định được môi trường của bản này nên nút được ẩn.'}
           </p>
         )}
         {state.kind === 'received' && (
-          <p className="aqa-status" role="status">
+          <Notice kind="info" live="status" className={styles.notice}>
             Máy chủ trả lỗi {state.status} như dự kiến. Mở <Link href="/admin/error-logs">Báo lỗi</Link> sau vài giây và kiểm tra có dòng &ldquo;Thử nghiệm&rdquo; mới. Không thấy dòng nào nghĩa là đường ghi lỗi chưa chạy.
-          </p>
+          </Notice>
         )}
-        {state.kind === 'failed' && <p className="aqa-status is-error" role="alert">{state.text}</p>}
-      </section>
-    </main>
+        {state.kind === 'failed' && (
+          <Notice kind="error" className={styles.notice}>{state.text}</Notice>
+        )}
+      </AdminV2Section>
+    </AdminV2Page>
   );
 }
