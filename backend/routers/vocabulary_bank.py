@@ -1115,7 +1115,14 @@ def _upsert_duplicate_manual_vocab(
 
     Preserves the newly supplied `context_sentence` (D-053) instead of
     rejecting with 409, unhides pending/skipped rows on explicit save, and
-    backfills blank definition/category/lemma fields. Returns `(row, already_saved)`.
+    backfills blank definition/category/lemma fields. When the existing row was
+    AI-flagged ``needs_review`` (mục 601 / D-711), promotes it to ``manual``
+    and clears stale wrong-usage metadata (``reason``, ``suggestion``,
+    ``evidence_substring``) in the same update, setting ``context_sentence`` to
+    the newly supplied sentence (even if equal) or ``None`` when omitted so the
+    learner's wrong sentence is never left on study cards. ``example_sentence``
+    and other source types keep their existing behavior. Returns
+    `(row, already_saved)`.
     """
     existing = _find_existing_non_archived_vocab(sb, user_id, headword)
     if existing is None:
@@ -1124,7 +1131,13 @@ def _upsert_duplicate_manual_vocab(
 
     patch: dict = {}
     existing_context = (existing.get("context_sentence") or "").strip() or None
-    if clean_context and clean_context != existing_context:
+    if existing.get("source_type") == "needs_review":
+        patch["source_type"] = "manual"
+        patch["reason"] = None
+        patch["suggestion"] = None
+        patch["evidence_substring"] = None
+        patch["context_sentence"] = clean_context
+    elif clean_context and clean_context != existing_context:
         patch["context_sentence"] = clean_context
     if clean_definition and not (existing.get("definition_vi") or "").strip():
         patch["definition_vi"] = clean_definition
