@@ -388,22 +388,15 @@ def _hidden_passage_ids(user: dict) -> list[str]:
     return test_data_visibility.hidden_title_ids("reading_passages")
 
 
-@router.get("/vocab")
-async def list_vocab_passages(
-    difficulty: str | None = Query(default=None),
-    tag: str | None = Query(default=None),
-    search: str | None = Query(default=None, alias="q", max_length=100),
-    limit: int = Query(default=30, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """List published L1 vocab-reading passages for the browse page. Returns
-    card metadata + a derived excerpt (not the full body)."""
-    user = await _require_auth(authorization)
-
-    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
-        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
-
+def _list_vocab_passages_sync(
+    user: dict,
+    difficulty: str | None,
+    tag: str | None,
+    search: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Read-only body of list_vocab_passages; runs in a worker thread."""
     q = (
         supabase_admin.table("reading_passages")
         .select(
@@ -418,8 +411,7 @@ async def list_vocab_passages(
         .range(offset, offset + limit - 1)
     )
     hidden_ids = _hidden_passage_ids(user)
-    cam_hidden = await asyncio.to_thread(
-        hidden_cambridge_ids,
+    cam_hidden = hidden_cambridge_ids(
         supabase_admin,
         "reading_passages",
         user["id"],
@@ -458,6 +450,27 @@ async def list_vocab_passages(
         "limit":  limit,
         "offset": offset,
     }
+
+
+@router.get("/vocab")
+async def list_vocab_passages(
+    difficulty: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    search: str | None = Query(default=None, alias="q", max_length=100),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """List published L1 vocab-reading passages for the browse page. Returns
+    card metadata + a derived excerpt (not the full body)."""
+    user = await _require_auth(authorization)
+
+    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
+        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
+
+    return await asyncio.to_thread(
+        _list_vocab_passages_sync, user, difficulty, tag, search, limit, offset
+    )
 
 
 # ── Detail ────────────────────────────────────────────────────────────
@@ -499,24 +512,16 @@ def _fetch_published_passage(slug: str, library: str, *, include_support_metadat
     return row
 
 
-async def _require_passage_cohort_if_cambridge(passage: dict, user_id: str) -> None:
+def _require_passage_cohort_if_cambridge_sync(passage: dict, user_id: str) -> None:
     cam_paper = passage.pop("_cambridge_paper", None) or passage
     if is_cambridge_paper(cam_paper):
-        await asyncio.to_thread(
-            require_active_cohort_for_cambridge, supabase_admin, cam_paper, user_id
-        )
+        require_active_cohort_for_cambridge(supabase_admin, cam_paper, user_id)
 
 
-@router.get("/vocab/{slug}", response_model=ReadingPracticeDetail)
-async def get_vocab_passage(
-    slug: str,
-    authorization: str | None = Header(default=None),
-):
-    """One published L1 passage + its glossary + light comprehension Qs with
-    the answer key STRIPPED (answer + explanation withheld until /check)."""
-    user = await _require_auth(authorization)
-    passage = _fetch_published_passage(slug, "l1_vocab")
-    await _require_passage_cohort_if_cambridge(passage, user["id"])
+def _get_published_passage_detail_sync(slug: str, library: str, user_id: str) -> dict:
+    """Shared read-only loader for L1/L2 detail routes; runs in a worker thread."""
+    passage = _fetch_published_passage(slug, library)
+    _require_passage_cohort_if_cambridge_sync(passage, user_id)
 
     q = (
         supabase_admin.table("reading_questions")
@@ -527,9 +532,25 @@ async def get_vocab_passage(
     )
     passage["questions"] = q.data or []
     # The optional stepper solution reveals the answer (its steps end in the
-    # answer); L1 has no post-check reveal path, so it must never ship pre-check.
+    # answer); L1/L2 have no post-check reveal path, so it must never ship pre-check.
     _strip_solution_from_payload(passage["questions"])
     return passage
+
+
+def _get_vocab_passage_sync(slug: str, user_id: str) -> dict:
+    """Read-only body of get_vocab_passage; runs in a worker thread."""
+    return _get_published_passage_detail_sync(slug, "l1_vocab", user_id)
+
+
+@router.get("/vocab/{slug}", response_model=ReadingPracticeDetail)
+async def get_vocab_passage(
+    slug: str,
+    authorization: str | None = Header(default=None),
+):
+    """One published L1 passage + its glossary + light comprehension Qs with
+    the answer key STRIPPED (answer + explanation withheld until /check)."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
 
 
 # ── Check (instant feedback, server-side) ─────────────────────────────
@@ -619,27 +640,15 @@ async def check_vocab_answers(
 # ── Sprint 20.3 — L2 Skill Practice ────────────────────────────────────
 
 
-@router.get("/skill")
-async def list_skill_exercises(
-    difficulty: str | None = Query(default=None),
-    skill: str | None = Query(default=None),
-    search: str | None = Query(default=None, alias="q", max_length=100),
-    limit: int = Query(default=30, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """List published L2 skill-practice exercises. The L2-specific filter is
-    `skill` (`reading_passages.skill_focus`) — the primary IELTS reading skill
-    the exercise targets, one of the D2 enum (skimming, scanning, detail,
-    main_idea, inference, vocabulary_in_context, reference_cohesion,
-    writer_view_TFNG). Returns card metadata + a derived excerpt; not the body."""
-    user = await _require_auth(authorization)
-
-    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
-        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
-    if skill is not None and skill not in _SKILL_TAG_VALUES:
-        raise HTTPException(422, f"skill must be one of {sorted(_SKILL_TAG_VALUES)}")
-
+def _list_skill_exercises_sync(
+    user: dict,
+    difficulty: str | None,
+    skill: str | None,
+    search: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Read-only body of list_skill_exercises; runs in a worker thread."""
     q = (
         supabase_admin.table("reading_passages")
         .select(
@@ -654,8 +663,7 @@ async def list_skill_exercises(
         .range(offset, offset + limit - 1)
     )
     hidden_ids = _hidden_passage_ids(user)
-    cam_hidden = await asyncio.to_thread(
-        hidden_cambridge_ids,
+    cam_hidden = hidden_cambridge_ids(
         supabase_admin,
         "reading_passages",
         user["id"],
@@ -697,6 +705,37 @@ async def list_skill_exercises(
     }
 
 
+@router.get("/skill")
+async def list_skill_exercises(
+    difficulty: str | None = Query(default=None),
+    skill: str | None = Query(default=None),
+    search: str | None = Query(default=None, alias="q", max_length=100),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """List published L2 skill-practice exercises. The L2-specific filter is
+    `skill` (`reading_passages.skill_focus`) — the primary IELTS reading skill
+    the exercise targets, one of the D2 enum (skimming, scanning, detail,
+    main_idea, inference, vocabulary_in_context, reference_cohesion,
+    writer_view_TFNG). Returns card metadata + a derived excerpt; not the body."""
+    user = await _require_auth(authorization)
+
+    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
+        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
+    if skill is not None and skill not in _SKILL_TAG_VALUES:
+        raise HTTPException(422, f"skill must be one of {sorted(_SKILL_TAG_VALUES)}")
+
+    return await asyncio.to_thread(
+        _list_skill_exercises_sync, user, difficulty, skill, search, limit, offset
+    )
+
+
+def _get_skill_exercise_sync(slug: str, user_id: str) -> dict:
+    """Read-only body of get_skill_exercise; runs in a worker thread."""
+    return _get_published_passage_detail_sync(slug, "l2_skill", user_id)
+
+
 @router.get("/skill/{slug}", response_model=ReadingPracticeDetail)
 async def get_skill_exercise(
     slug: str,
@@ -705,20 +744,7 @@ async def get_skill_exercise(
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
     user = await _require_auth(authorization)
-    passage = _fetch_published_passage(slug, "l2_skill")
-    await _require_passage_cohort_if_cambridge(passage, user["id"])
-
-    q = (
-        supabase_admin.table("reading_questions")
-        .select("q_num,question_type,prompt,payload,skill_tag,sub_skill,order_num")
-        .eq("passage_id", passage["id"])
-        .order("order_num")
-        .execute()
-    )
-    passage["questions"] = q.data or []
-    # Same as L1: strip the answer-revealing stepper solution from the pre-check fetch.
-    _strip_solution_from_payload(passage["questions"])
-    return passage
+    return await asyncio.to_thread(_get_skill_exercise_sync, slug, user["id"])
 
 
 @router.post("/skill/{slug}/check", response_model=ReadingPracticeCheck)
@@ -1085,36 +1111,20 @@ def _fetch_in_progress_payload(
     }
 
 
-@router.get("/test")
-async def list_reading_tests(
-    module: str | None = Query(default=None),
-    test_type: str | None = Query(default=None),
-    limit: int = Query(default=30, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """List published L3 tests for the browse page. Returns card-shaped metadata
-    only — passage bodies + questions live behind GET .../{test_id}.
-
-    test_type segregates the FULL-test and MINI-test libraries (Reading mini
-    test), reading the real ``test_type`` column (mig 158 — NOT NULL, CHECK
-    full|mini; legacy NULL-metadata rows were backfilled to 'full'):
-      - "mini" → ONLY mini tests.
-      - "full" or omitted (default) → ONLY full tests.
-    A mini is just a full test the admin flagged at import; the rest of the
-    pipeline (passages/questions/grader) is identical."""
-    user = await _require_auth(authorization)
-    if module is not None and module not in _READING_MODULES:
-        raise HTTPException(422, f"module must be one of {sorted(_READING_MODULES)}")
-    if test_type is not None and test_type not in ("mini", "full"):
-        raise HTTPException(422, "test_type must be 'mini' or 'full'")
+def _list_reading_tests_sync(
+    user: dict,
+    module: str | None,
+    test_type: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Read-only body of list_reading_tests; runs in a worker thread."""
     hidden_ids = (
         test_data_visibility.hidden_title_ids("reading_public_practice_catalog")
         if test_data_visibility.hide_for(email=user.get("email"), user_id=user.get("id"))
         else []
     )
-    cam_hidden = await asyncio.to_thread(
-        hidden_cambridge_ids,
+    cam_hidden = hidden_cambridge_ids(
         supabase_admin,
         "reading_public_practice_catalog",
         user["id"],
@@ -1154,6 +1164,34 @@ async def list_reading_tests(
     }
 
 
+@router.get("/test")
+async def list_reading_tests(
+    module: str | None = Query(default=None),
+    test_type: str | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """List published L3 tests for the browse page. Returns card-shaped metadata
+    only — passage bodies + questions live behind GET .../{test_id}.
+
+    test_type segregates the FULL-test and MINI-test libraries (Reading mini
+    test), reading the real ``test_type`` column (mig 158 — NOT NULL, CHECK
+    full|mini; legacy NULL-metadata rows were backfilled to 'full'):
+      - "mini" → ONLY mini tests.
+      - "full" or omitted (default) → ONLY full tests.
+    A mini is just a full test the admin flagged at import; the rest of the
+    pipeline (passages/questions/grader) is identical."""
+    user = await _require_auth(authorization)
+    if module is not None and module not in _READING_MODULES:
+        raise HTTPException(422, f"module must be one of {sorted(_READING_MODULES)}")
+    if test_type is not None and test_type not in ("mini", "full"):
+        raise HTTPException(422, "test_type must be 'mini' or 'full'")
+    return await asyncio.to_thread(
+        _list_reading_tests_sync, user, module, test_type, limit, offset
+    )
+
+
 @router.get("/test/{test_id}")
 async def get_reading_test(
     test_id: str,
@@ -1170,7 +1208,9 @@ async def get_reading_test(
     three parts. The exam UI scrolls between them; the backend doesn't
     enforce a per-part lock here — that's a UX call in 20.6."""
     user = await _require_auth(authorization)
-    return _build_reading_test_detail(test_id, x_reading_password, user["id"])
+    return await asyncio.to_thread(
+        _build_reading_test_detail, test_id, x_reading_password, user["id"]
+    )
 
 
 @router.get("/test/{test_id}/boot")
