@@ -600,6 +600,19 @@ def _dictation_section_units_snapshot(test_id: str, section_num: int) -> list[di
     ]
 
 
+def _get_in_progress_dictation_attempt_sync(
+    user_id: str,
+    test_id: str,
+    section_num: int,
+    class_item: str | None,
+) -> dict:
+    _published_test_for_dictation(test_id, user_id, class_item)
+    if class_item:
+        _validate_class_dictation_section(user_id, class_item, test_id, section_num)
+    row = _find_in_progress_dictation_attempt(user_id, test_id, section_num, class_item)
+    return {"attempt": _dictation_attempt_response(row) if row else None}
+
+
 @user_router.get("/tests/{test_id}/dictation/attempts/in-progress", response_model=DictationResumeResponse,
                  response_model_exclude_unset=True, responses=_DICTATION_POLICY_ERRORS)
 async def get_in_progress_dictation_attempt(
@@ -610,11 +623,13 @@ async def get_in_progress_dictation_attempt(
 ):
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
-    _published_test_for_dictation(test_id, user.get("id"), class_item)
-    if class_item:
-        await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item, test_id, section_num)
-    row = _find_in_progress_dictation_attempt(user["id"], test_id, section_num, class_item)
-    return {"attempt": _dictation_attempt_response(row) if row else None}
+    return await run_in_threadpool(
+        _get_in_progress_dictation_attempt_sync,
+        user["id"],
+        test_id,
+        section_num,
+        class_item,
+    )
 
 
 @user_router.post("/tests/{test_id}/dictation/attempts", response_model=DictationAttemptStartResponse,
@@ -754,6 +769,67 @@ async def claim_dictation_attempt_renderer_affinity(
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
 
 
+def _grade_and_save_dictation_attempt_sentence_sync(
+    attempt: dict,
+    user_id: str,
+    attempt_id: str,
+    sentence_idx: int,
+    body: DictationAttemptAnswerRequest,
+) -> dict:
+    if class_item := attempt.get("class_assignment_item_id"):
+        _validate_class_dictation_section(
+            user_id, class_item, attempt["test_id"], attempt["section_num"],
+        )
+    _published_test_for_dictation(
+        attempt["test_id"], user_id, attempt.get("class_assignment_item_id"),
+    )
+    units = attempt.get("units_snapshot") or []
+    if not units:
+        raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
+    if sentence_idx >= len(units):
+        raise HTTPException(422, f"sentence_idx {sentence_idx} ngoài phạm vi.")
+    grade = _dictation_policy(
+        grade_frozen_sentence, attempt, sentence_idx, body.user_transcript,
+        grading_version=body.grading_version, acknowledged_reference_sha256=body.reference_sha256,
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    row = {
+        "attempt_id": attempt_id,
+        "sentence_idx": sentence_idx,
+        "user_transcript": body.user_transcript,
+        "score": grade["score"],
+        "correct_words": grade["correct_words"],
+        "total_words": grade["total_words"],
+        "diff": grade["diff"],
+        "listen_count": body.listen_count,
+        "time_seconds": body.time_seconds,
+        "updated_at": now,
+    }
+    if grade["grading_version"] == LEXICAL_POLICY_VERSION:
+        row.update(
+            grading_version=LEXICAL_POLICY_VERSION,
+            reference_sha256=grade["reference_sha256"],
+            sentence_reference_sha256=grade["sentence_reference_sha256"],
+            grading_evidence=grade,
+        )
+    try:
+        supabase_admin.table("dictation_attempt_answers").upsert(
+            row, on_conflict="attempt_id,sentence_idx",
+        ).execute()
+        supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
+            .eq("id", attempt_id).eq("user_id", user_id) \
+            .eq("status", "in_progress").execute()
+    except Exception as exc:
+        logger.error("[dictation-attempt] sentence save failed attempt=%s: %s", attempt_id, exc)
+        if is_active_player_expired_error(exc):
+            require_resume_active(attempt)
+            raise HTTPException(410, "Lượt chép chính tả đã hết thời gian tiếp tục.") from exc
+        if _is_dictation_attempt_conflict(exc):
+            raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
+        raise HTTPException(500, "Không lưu được tiến độ câu này.")
+    return {**grade, **row}
+
+
 @user_router.post("/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}",
                  response_model=DictationSentenceGrade, response_model_exclude_unset=True,
                  responses=_DICTATION_POLICY_ERRORS)
@@ -768,54 +844,19 @@ async def grade_and_save_dictation_attempt_sentence(
     if sentence_idx < 0:
         raise HTTPException(422, "sentence_idx phải từ 0 trở lên.")
     user = await _require_auth(authorization)
-    attempt = _dictation_attempt_or_404(
-        str(attempt_id), user["id"], require_in_progress=True,
+    attempt_id_str = str(attempt_id)
+    attempt = await run_in_threadpool(
+        _dictation_attempt_or_404, attempt_id_str, user["id"], require_in_progress=True,
     )
     bind_owned_attempt(attempt)
-    if class_item := attempt.get("class_assignment_item_id"):
-        await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item,
-                                attempt["test_id"], attempt["section_num"])
-    _published_test_for_dictation(attempt["test_id"], user.get("id"),
-                                  attempt.get("class_assignment_item_id"))
-    units = attempt.get("units_snapshot") or []
-    if not units:
-        raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
-    if sentence_idx >= len(units):
-        raise HTTPException(422, f"sentence_idx {sentence_idx} ngoài phạm vi.")
-    grade = _dictation_policy(grade_frozen_sentence, attempt, sentence_idx, body.user_transcript,
-        grading_version=body.grading_version, acknowledged_reference_sha256=body.reference_sha256)
-    now = datetime.now(timezone.utc).isoformat()
-    row = {
-        "attempt_id": str(attempt_id),
-        "sentence_idx": sentence_idx,
-        "user_transcript": body.user_transcript,
-        "score": grade["score"],
-        "correct_words": grade["correct_words"],
-        "total_words": grade["total_words"],
-        "diff": grade["diff"],
-        "listen_count": body.listen_count,
-        "time_seconds": body.time_seconds,
-        "updated_at": now,
-    }
-    if grade["grading_version"] == LEXICAL_POLICY_VERSION:
-        row.update(grading_version=LEXICAL_POLICY_VERSION, reference_sha256=grade["reference_sha256"],
-                   sentence_reference_sha256=grade["sentence_reference_sha256"], grading_evidence=grade)
-    try:
-        supabase_admin.table("dictation_attempt_answers").upsert(
-            row, on_conflict="attempt_id,sentence_idx",
-        ).execute()
-        supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
-            .eq("id", str(attempt_id)).eq("user_id", user["id"]) \
-            .eq("status", "in_progress").execute()
-    except Exception as exc:
-        logger.error("[dictation-attempt] sentence save failed attempt=%s: %s", attempt_id, exc)
-        if is_active_player_expired_error(exc):
-            require_resume_active(attempt)
-            raise HTTPException(410, "Lượt chép chính tả đã hết thời gian tiếp tục.") from exc
-        if _is_dictation_attempt_conflict(exc):
-            raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
-        raise HTTPException(500, "Không lưu được tiến độ câu này.")
-    return {**grade, **row}
+    return await run_in_threadpool(
+        _grade_and_save_dictation_attempt_sentence_sync,
+        attempt,
+        user["id"],
+        attempt_id_str,
+        sentence_idx,
+        body,
+    )
 
 
 @user_router.post(
