@@ -1,8 +1,16 @@
 import type { Metadata } from 'next';
 
 import { CuratedAvailabilityBadge } from '@/components/curated-availability-badge';
-
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import {
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
+
+import styles from './admin-vocab-hub.module.css';
 
 export const metadata: Metadata = {
   title: 'Không gian Từ vựng · Quản trị',
@@ -28,24 +36,63 @@ export default function AdminVocabPage() {
   return (
     <aver-admin-chrome active="vocab">
       <AdminAccessGate>
-        <main className="avv-shell">
-          <header className="avv-hero">
-            <div><p className="avv-eyebrow">Nội dung học tập</p><h1>Không gian Từ vựng</h1><p>Điểm vào thống nhất cho kho từ, bài luyện và các tín hiệu vận hành cần quản trị viên xử lý.</p></div>
-            <a className="avv-learner-link" href="/vocabulary/hub"><span>Xem phía học viên</span><span aria-hidden="true">↗</span></a>
-          </header>
-          <section aria-labelledby="avv-workspaces-title">
-            <div className="avv-section-head"><div><p className="avv-eyebrow">Công cụ vận hành</p><h2 id="avv-workspaces-title">Chọn khu vực làm việc</h2></div><p>Mỗi bảng điều khiển giữ đúng một nhóm tác vụ để giảm thao tác nhầm.</p></div>
-            <div className="avv-grid">
+        <AdminV2Page className="avv-shell">
+          <AdminV2Header
+            eyebrow="Nội dung học tập"
+            title="Không gian Từ vựng"
+            subtitle="Điểm vào thống nhất cho kho từ, bài luyện và các tín hiệu vận hành cần quản trị viên xử lý."
+            actions={
+              <a className={adminV2Styles.actionLink} href="/vocabulary/hub">
+                <span>Xem phía học viên</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            }
+          />
+          <AdminV2Section
+            id="avv-workspaces-title"
+            eyebrow="Công cụ vận hành"
+            title="Chọn khu vực làm việc"
+            aside={<p className={adminV2Styles.muted}>Mỗi bảng điều khiển giữ đúng một nhóm tác vụ để giảm thao tác nhầm.</p>}
+          >
+            <div className={cx('avv-grid', styles.grid)}>
               {destinations.map((item, index) => (
-                <a className={`avv-card${'featured' in item && item.featured ? ' avv-card--featured' : ''}`} href={item.href} key={item.href}>
-                  <div className="avv-card__top"><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><span className={`adm-status-pill is-${item.status === 'LIVE' ? 'live' : 'new'}`}>{item.status === 'PILOT' ? <CuratedAvailabilityBadge /> : 'ĐANG CHẠY'}</span></div>
-                  <div><p className="avv-card__eyebrow">{item.eyebrow}</p><h3>{item.title}</h3><p>{item.description}</p></div>
-                  <footer><span>{item.detail}</span><span aria-hidden="true">→</span></footer>
+                <a
+                  className={cx(
+                    'avv-card',
+                    'featured' in item && item.featured && 'avv-card--featured',
+                    styles.card,
+                    'featured' in item && item.featured && styles.cardFeatured,
+                  )}
+                  href={item.href}
+                  key={item.href}
+                >
+                  <div className={styles.cardTop}>
+                    <span className={styles.cardNum} aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                    <span
+                      className={cx(
+                        'adm-status-pill',
+                        item.status === 'LIVE' ? 'is-live' : 'is-new',
+                        adminV2Styles.pill,
+                        item.status === 'LIVE' ? adminV2Styles.pillOk : adminV2Styles.pillWarn,
+                      )}
+                    >
+                      {item.status === 'PILOT' ? <CuratedAvailabilityBadge /> : 'ĐANG CHẠY'}
+                    </span>
+                  </div>
+                  <div className={styles.cardBody}>
+                    <p className={styles.cardEyebrow}>{item.eyebrow}</p>
+                    <h3 className={styles.cardTitle}>{item.title}</h3>
+                    <p className={styles.cardDesc}>{item.description}</p>
+                  </div>
+                  <div className={styles.cardFooter}>
+                    <span>{item.detail}</span>
+                    <span className={styles.cardArrow} aria-hidden="true">→</span>
+                  </div>
                 </a>
               ))}
             </div>
-          </section>
-        </main>
+          </AdminV2Section>
+        </AdminV2Page>
       </AdminAccessGate>
     </aver-admin-chrome>
   );

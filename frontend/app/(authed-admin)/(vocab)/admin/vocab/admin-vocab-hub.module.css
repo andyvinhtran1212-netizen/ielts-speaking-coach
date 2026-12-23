@@ -1,0 +1,113 @@
+/* Styles for /admin/vocab (mục 667 · D-799 PR 1). --av2-* tokens only. */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-7);
+}
+
+.card.card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--av2-space-6);
+  min-width: 0;
+  padding: var(--av2-space-8);
+  background: var(--av2-paper);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  text-decoration: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.card.card:hover {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.card.card:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.cardFeatured.cardFeatured {
+  border-left: var(--av2-rule-strong-w) solid var(--av2-accent);
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.cardNum {
+  color: var(--av2-muted);
+  font-family: var(--av2-font-mono);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.06em;
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  min-width: 0;
+}
+
+.cardEyebrow.cardEyebrow {
+  margin: 0;
+  color: var(--av2-muted);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.cardTitle.cardTitle {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.25;
+}
+
+.cardDesc.cardDesc {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.cardFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding-top: var(--av2-space-5);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-link);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.cardArrow {
+  flex: 0 0 auto;
+  color: var(--av2-accent);
+  font-size: var(--av2-fs-16);
+}
+
+@media (max-width: 768px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--av2-space-6);
+  }
+
+  .card.card {
+    padding: var(--av2-space-6);
+  }
+}
