@@ -179,7 +179,8 @@ describe('native route, write boundary and responsive contract', () => {
   });
 
   test('publishes only through a dialog plus exact status readback, without native alert/confirm', () => {
-    assert.match(CLIENT, /<Dialog open=\{dialog === 'publish'\}/);
+    // Dialog moved to AdminV2Dialog (TESTPOLICY-0057); verified in verify-admin-listening-fulltest-import-flow.mjs.
+    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?open=\{dialog === 'publish'\}/);
     assert.match(CLIENT, /window\.api\.patch\(`\/admin\/listening\/tests\/\$\{encodeURIComponent\(target\.id\)\}\/status`/);
     assert.match(CLIENT, /readCanonical\(target\.id, target\.testId, 'published', target\.type\)/);
     assert.match(CLIENT, /chưa cập nhật UI lạc quan/);
@@ -190,7 +191,8 @@ describe('native route, write boundary and responsive contract', () => {
     const warning = 'Test import chưa xuất hiện trong thư viện tự luyện nếu admin chưa chọn “Mở công khai” tại Kho test. Chỉ Phát hành (Published) là chưa đủ.';
     assert.ok(CLIENT.includes(`const PUBLIC_VISIBILITY_WARNING = '${warning}';`));
     const resultCard = CLIENT.slice(CLIENT.indexOf('{canonical && <section'), CLIENT.indexOf('<aside'));
-    assert.match(resultCard, /className="alc-banner is-warning" role="status"/);
+    // Warning banner uses Notice with live="status" (TESTPOLICY-0057).
+    assert.match(resultCard, /<Notice kind="warning" live="status" className="alc-banner is-warning"/);
     assert.match(resultCard, /\{PUBLIC_VISIBILITY_WARNING\}/);
     assert.match(resultCard, /href=\{fulltestTestsHref\(canonical\.testId\)\}>Mở Kho test/);
     const publish = CLIENT.slice(CLIENT.indexOf('const publish = async'), CLIENT.indexOf('const refreshCanonical'));
@@ -198,7 +200,7 @@ describe('native route, write boundary and responsive contract', () => {
     assert.match(publish, /\/status`, \{ status: 'published' \}\)/);
     assert.doesNotMatch(publish, /is_public/);
     assert.doesNotMatch(CLIENT, /test có thể được phân phối theo phạm vi hiện tại/);
-    assert.match(CLIENT, /description=\{`Backend sẽ kiểm cổng audio[^`]+\$\{PUBLIC_VISIBILITY_WARNING\}`\}/);
+    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?Backend sẽ kiểm cổng audio[\s\S]*?\$\{PUBLIC_VISIBILITY_WARNING\}/);
   });
 
   test('loads token-only responsive CSS and fixture browser coverage', () => {

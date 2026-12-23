@@ -215,7 +215,7 @@ await page.getByText(/Không thể tạo biên nhận an toàn/).waitFor();
 check('localStorage lỗi chặn trước POST', commitRequests === beforeStorageFailure);
 
 const mobile = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth,
-  actionHeight: parseFloat(getComputedStyle(document.querySelector('.alfi-action-card .adm-btn-primary')).minHeight) }));
+  actionHeight: parseFloat(getComputedStyle(document.querySelector('.alfi-action-card button:nth-of-type(2)')).minHeight) }));
 check('mobile không tràn ngang và CTA đạt touch target', mobile.scroll <= mobile.width && mobile.actionHeight >= 44, JSON.stringify(mobile));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop có main evidence + sticky operations rail', await page.evaluate(() => getComputedStyle(document.querySelector('.alfi-workspace')).gridTemplateColumns.split(' ').length >= 2));

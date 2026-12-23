@@ -226,7 +226,8 @@ describe('native route, queue boundary and responsive contract', () => {
   });
 
   test('confirmation is accessible and CSS meets responsive token contract', () => {
-    assert.match(CLIENT, /<Dialog open=\{dialog === 'commit'\}/);
+    // Dialog moved to AdminV2Dialog (TESTPOLICY-0057); verified in verify-admin-listening-drill-import-flow.mjs.
+    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?open=\{dialog === 'commit'\}/);
     assert.doesNotMatch(CLIENT, /\b(?:window\.)?(?:alert|confirm)\s*\(/i);
     assert.match(CLIENT, /role="progressbar"/);
     assert.match(LAYOUT, /admin-listening-drill-import-next\.css/);

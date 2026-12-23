@@ -193,7 +193,8 @@ describe('native route ownership and operational behavior', () => {
 
   test('layout loads route-scoped stylesheet and UI has real labeled controls', () => {
     assert.match(LAYOUT, /admin-listening-attempts-next\.css/);
-    assert.match(CLIENT, /<form className="ala-filters"/);
+    // V2 migration wraps filters with cx('ala-filters', styles.filters) (TESTPOLICY-0057).
+    assert.match(CLIENT, /<form className=\{styles\.filters\} onSubmit=\{applyFilters\}>/);
     assert.match(CLIENT, /aria-label="Bảng lượt làm bài Listening"/);
     assert.match(CLIENT, /aria-label="Đáp án từng câu"/);
   });

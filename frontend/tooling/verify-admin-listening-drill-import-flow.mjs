@@ -193,7 +193,7 @@ check('localStorage lỗi chặn trước POST và có đường reload rõ ràn
   && await page.getByRole('button', { name: 'Tải lại sau khi cấp quyền lưu trữ' }).count() === 1);
 
 const mobile = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth,
-  actionHeight: parseFloat(getComputedStyle(document.querySelector('.aldi-action-card .adm-btn-primary')).minHeight) }));
+  actionHeight: parseFloat(getComputedStyle(document.querySelector('.aldi-action-card button:nth-of-type(2)')).minHeight) }));
 check('mobile không tràn ngang và CTA đạt touch target', mobile.scroll <= mobile.width && mobile.actionHeight >= 44, JSON.stringify(mobile));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop có evidence chính và operations rail', await page.evaluate(() => getComputedStyle(document.querySelector('.aldi-workspace')).gridTemplateColumns.split(' ').length >= 2));
