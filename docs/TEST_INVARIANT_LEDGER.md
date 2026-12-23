@@ -1385,3 +1385,14 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Admin Vietnamese label sweep (Chuyến G) — 2026-12-23 (TESTPOLICY-0057)
+
+Per `TESTPOLICY-0057`, source-reading assertions that only chased renamed Vietnamese labels were removed and replaced by executed RTL tests already in this branch:
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/admin-mock-exams-next-model.test.mjs` (`chưa xác nhận được trạng thái hệ thống`, `Không có dữ liệu tiến độ đã tải; thao tác chuyển phần đã bị khóa`) | `frontend/tests/react/admin-mock-exams-labels-s076.test.tsx` (renders `AdminMockExams`) |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`Hệ thống không xác nhận`, `retestSkillRefusal ... Bảng đã được đọc lại từ hệ thống.`, `Hệ thống không xác nhận lượt này đã được chốt`) | `frontend/tests/react/admin-mock-reviews-labels-s076.test.tsx` (renders `AdminMockReviews`) |
+| `frontend/tests/admin-mock-tests-next-behavior.test.mjs` (`dữ liệu đã tải`) | `frontend/tests/react/admin-mock-tests-labels-s076.test.tsx` ("shows localized stale-refresh banner without snapshot jargon (#138)") |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`không gửi lại yêu cầu`, `Chưa nhận được bài`, `Bài đã sang bước khác`, `danh sách cũ`, `\(mã: queue_shape\)`) | `frontend/tests/react/admin-writing-instructor-queue-h1-s101.test.tsx` ("shows plain Vietnamese copy without jargon across queue, release dialog, claim_ack, reconcile, and 403 banners (#110)") |

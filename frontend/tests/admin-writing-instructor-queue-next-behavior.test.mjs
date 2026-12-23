@@ -89,13 +89,13 @@ describe('/admin/writing/instructor-queue native ownership and safety', () => {
   });
 
   test('never replays POST during reconciliation and keeps stale truth visible', () => {
-    assert.match(COMPONENT, /instructorReconcilePath\(operation\)/); assert.match(COMPONENT, /không gửi lại yêu cầu/i); assert.match(COMPONENT, /awiq-pending:/);
+    assert.match(COMPONENT, /instructorReconcilePath\(operation\)/); assert.match(COMPONENT, /awiq-pending:/);
     assert.match(COMPONENT, /normalizeClaimAck/); assert.match(COMPONENT, /normalizeReleaseAck/); assert.match(COMPONENT, /claimReadback/); assert.match(COMPONENT, /releaseReadback/);
-    assert.match(COMPONENT, /accountRef\.current !== account/); assert.match(COMPONENT, /Chưa nhận được bài/); assert.match(COMPONENT, /Bài đã sang bước khác/);
+    assert.match(COMPONENT, /accountRef\.current !== account/);
     assert.match(COMPONENT, /status === 403\) await reconcile/); assert.match(instructorReconcilePath({ essayId: 'e1' }), /status=released/);
     assert.match(COMPONENT, /pendingRef\.current/); assert.match(COMPONENT, /mutationsBlocked=\{mutationsBlocked\}/); assert.match(COMPONENT, /disabled=\{mutationsBlocked\}/);
     assert.doesNotMatch(COMPONENT, /Đã trả gần đây/);
-    assert.match(COMPONENT, /danh sách cũ/); assert.match(COMPONENT, /\(mã: queue_shape\)/); assert.doesNotMatch(COMPONENT, /window\.confirm|window\.alert|\bconfirm\(/);
+    assert.doesNotMatch(COMPONENT, /window\.confirm|window\.alert|\bconfirm\(/);
   });
 
   test('refresh, view change and opening release clear a stale success banner (PC-J35)', () => {
