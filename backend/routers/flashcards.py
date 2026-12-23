@@ -543,16 +543,23 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     the modal.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _list_stacks_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _list_stacks_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     # Auto-stack counts.
     # PR-B: `auto:needs_review` no longer counts source_type='needs_review'
     # rows (those are AI grammar verdicts triaged on the My Vocab page).
     # The stack now represents vocab the user has LAPSED on during flashcard
     # study — i.e. SRS struggle, where re-study is the right intervention.
-    due_count = await run_in_threadpool(_count_due_vocab, sb, user_id)
+    due_count = _count_due_vocab(sb, user_id)
     all_count = _count_user_vocab(sb)
     recent_count = min(_RECENT_LIMIT, all_count)
     needs_review_count = _count_struggling_vocab(sb)
@@ -1454,8 +1461,16 @@ async def get_stats(authorization: str | None = Header(default=None)):
     heavier analytics (heatmaps, streaks) are out of scope per §1.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_stats_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _get_stats_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     def _count(table: str, **filters) -> int:
         try:
@@ -1475,6 +1490,6 @@ async def get_stats(authorization: str | None = Header(default=None)):
     return {
         "total_vocab":     _count("user_vocabulary", is_archived=False),
         "total_reviewed":  _count("flashcard_reviews"),
-        "due_now":         await run_in_threadpool(_count_due_vocab, sb, auth_user["id"]),
+        "due_now":         _count_due_vocab(sb, user_id),
         "manual_stacks":   _count("flashcard_stacks"),
     }

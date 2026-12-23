@@ -216,3 +216,26 @@ def test_submit_review_reduces_due_count(env, monkeypatch):
     assert res["status"] == "success"
     assert res["interval_days"] >= 1
     assert fake_due_count(env["sb"], USER_ID) == 0
+
+
+def test_list_stacks_and_get_stats_run_off_event_loop(env, monkeypatch):
+    def fake_due_count(sb, uid):
+        sb.record_call("due")
+        return 2
+
+    monkeypatch.setattr(fc, "_count_due_vocab", fake_due_count)
+    monkeypatch.setattr(fc, "_count_user_vocab", lambda sb: (sb.record_call("all"), 5)[1])
+    monkeypatch.setattr(fc, "_count_struggling_vocab", lambda sb: (sb.record_call("struggling"), 1)[1])
+    env["sb"].sleep_s = 0.08
+
+    async def run():
+        loop_thread = threading.get_ident()
+        stacks = await fc.list_stacks(authorization=AUTH)
+        stats = await fc.get_stats(authorization=AUTH)
+        return loop_thread, stacks, stats
+
+    loop_thread, stacks, stats = asyncio.run(run())
+    assert [s["card_count"] for s in stacks["stacks"][:4]] == [2, 5, 5, 1]
+    assert stats["due_now"] == 2
+    assert env["sb"].thread_ids and all(tid != loop_thread for tid in env["sb"].thread_ids)
+    assert env["thread_ids"] and all(tid != loop_thread for tid in env["thread_ids"])
