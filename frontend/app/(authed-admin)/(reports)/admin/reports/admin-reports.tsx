@@ -8,7 +8,10 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { ActivityFeed } from '@/components/admin/activity-feed';
+import { AdminV2Header, AdminV2Page, Button } from '@/components/admin/v2';
 import { getBrowserJson } from '@/lib/browser-api';
+
+import styles from './admin-reports.module.css';
 import { REVIEW_QUEUE_HREF } from '@/lib/admin-incidents-model.mjs';
 import {
   REPORT_RANGES,
@@ -202,43 +205,55 @@ export function AdminReports() {
   };
 
   return (
-    <main className="rep-shell">
-      <header className="rep-header">
-        <div>
-          <h1>Báo cáo</h1>
-          <p className="subtitle">{rangeText(state.range)} · giờ Việt Nam</p>
-        </div>
-        <div className="rep-tools">
-          <div className="rep-ranges" role="group" aria-label="Khoảng thời gian">
-            {REPORT_RANGES.map((range) => (
-              <button key={range} type="button" aria-pressed={state.range === range} onClick={() => go({ range })}>
-                {range} ngày
-              </button>
-            ))}
+    <AdminV2Page as="main" className={styles.shell}>
+      <AdminV2Header
+        title="Báo cáo"
+        subtitle={`${rangeText(state.range)} · giờ Việt Nam`}
+        actions={
+          <div className={styles.tools}>
+            <div className={styles.ranges} role="group" aria-label="Khoảng thời gian">
+              {REPORT_RANGES.map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  className={styles.rangeBtn}
+                  aria-pressed={state.range === range}
+                  onClick={() => go({ range })}
+                >
+                  {range} ngày
+                </button>
+              ))}
+            </div>
+            <Button variant="secondary" size="sm" type="button" disabled={!tables.length} onClick={exportCsv}>
+              Xuất CSV
+            </Button>
           </div>
-          <button type="button" className="rep-export" disabled={!tables.length} onClick={exportCsv}>Xuất CSV</button>
-        </div>
-      </header>
-      {activeExported ? <p className="rep-banner" role="status">{activeExported}</p> : null}
+        }
+      />
+      {activeExported ? <p className={styles.banner} role="status">{activeExported}</p> : null}
 
-      <nav className="rep-tabs" aria-label="Thẻ báo cáo">
+      <nav className={styles.tabs} aria-label="Thẻ báo cáo">
         {REPORT_TABS.map((t) => (
-          <a key={t.id} href={reportsHref({ ...state, tab: t.id })}
+          <a
+            key={t.id}
+            className={styles.tabLink}
+            href={reportsHref({ ...state, tab: t.id })}
             aria-current={state.tab === t.id ? 'page' : undefined}
-            onClick={(e) => { e.preventDefault(); go({ tab: t.id }); }}>
+            onClick={(e) => { e.preventDefault(); go({ tab: t.id }); }}
+          >
             {t.label}
           </a>
         ))}
       </nav>
 
-      <section aria-label={tabLabel(state.tab)} className="rep-body">
-        {activeLoad.kind === 'loading' ? <p className="rep-muted" role="status">Đang tải số liệu…</p> : null}
+      <section aria-label={tabLabel(state.tab)} className={styles.body}>
+        {activeLoad.kind === 'loading' ? <p className={styles.muted} role="status">Đang tải số liệu…</p> : null}
         {activeLoad.kind === 'error' ? (
-          <div className="rep-error" role="alert">
+          <div className={styles.errorBox} role="alert">
             <h2>Chưa tải được {SOURCE_NAME[state.tab] ?? 'báo cáo'}</h2>
             <p>Không hiện số cũ như số mới. Các thẻ còn lại vẫn xem được.</p>
-            <div className="rep-actions">
-              <button type="button" onClick={() => setAttempt((n) => n + 1)}>Tải lại</button>
+            <div className={styles.errorActions}>
+              <Button variant="secondary" size="sm" type="button" onClick={() => setAttempt((n) => n + 1)}>Tải lại</Button>
               {liveAdminHref('/admin/incidents') ? <a href="/admin/incidents?source=errors">Xem trong Hộp thư sự cố</a> : null}
             </div>
           </div>
@@ -247,29 +262,29 @@ export function AdminReports() {
         {/* Item 434A: its own read beside /admin/ai-usage, so either source failing leaves the other on screen. */}
         {state.tab === 'chi-phi-ai' ? <WritingRatingSummary /> : null}
       </section>
-    </main>
+    </AdminV2Page>
   );
 }
 
 function ReportView({ report }: { report: Report }) {
   return (
     <>
-      {report.warning ? <p className="rep-warning" role="note">{report.warning}</p> : null}
+      {report.warning ? <p className={styles.warning} role="note">{report.warning}</p> : null}
       {report.tiles.length ? (
-        <div className="rep-tiles">
+        <div className={styles.tiles}>
           {report.tiles.map((tile) => <TileView key={tile.id} tile={tile} />)}
         </div>
       ) : null}
       {report.tables.map((table) => <TableView key={table.id} table={table} />)}
       {report.missing.map((m) => (
-        <section key={m.id} className="rep-missing" aria-label={m.title}>
+        <section key={m.id} className={styles.missing} aria-label={m.title}>
           <h2>{m.title}</h2>
           <p><strong>chưa có</strong> · {m.reason}</p>
         </section>
       ))}
       {report.feed ? <FeedView feed={report.feed} /> : null}
       {report.links.length ? (
-        <p className="rep-links">
+        <p className={styles.links}>
           Xem chi tiết:{' '}
           {report.links.map((l, i) => (
             <span key={l.href}>{i ? ' · ' : null}<a href={l.href}>{l.label}</a></span>
@@ -285,25 +300,25 @@ function TileView({ tile }: { tile: Tile }) {
   let note: ReactNode = tile.note ?? null;
   if (missing) note = tile.reason ?? 'nguồn không trả số này';
   return (
-    <div className="rep-tile">
-      <p className="rep-tile-label">{tile.label}</p>
-      <p className={missing ? 'rep-tile-value is-missing' : 'rep-tile-value'}>
+    <div className={styles.tile}>
+      <p className={styles.tileLabel}>{tile.label}</p>
+      <p className={missing ? `${styles.tileValue} ${styles.tileValueMissing}` : styles.tileValue}>
         {missing ? 'chưa có' : `${tile.atLeast ? '≥ ' : ''}${formatCell(tile.value, tile.kind)}`}
       </p>
-      {note ? <p className="rep-tile-note">{note}</p> : null}
+      {note ? <p className={styles.tileNote}>{note}</p> : null}
     </div>
   );
 }
 
 function TableView({ table }: { table: Table }) {
   return (
-    <figure className="rep-figure" aria-labelledby={`rep-${table.id}`}>
+    <figure className={styles.figure} aria-labelledby={`rep-${table.id}`}>
       <figcaption>
         <h2 id={`rep-${table.id}`}>{table.title}</h2>
         <p>{table.caption}</p>
       </figcaption>
-      <div className="rep-table-wrap">
-        <table className="rep-table">
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
           <thead>
             <tr>{table.columns.map((c) => <th key={c.label} scope="col">{c.label}</th>)}</tr>
           </thead>
@@ -314,14 +329,14 @@ function TableView({ table }: { table: Table }) {
                   const kind = cellKind(table, r, i);
                   if (i === 0) return <th key={i} scope="row">{String(cell ?? '')}</th>;
                   const gap = cell == null;
-                  return <td key={i} className={gap ? 'is-missing' : undefined}>{gap ? (table.missingText ?? 'không có dữ liệu') : formatCell(cell, kind)}</td>;
+                  return <td key={i} className={gap ? styles.cellMissing : undefined}>{gap ? (table.missingText ?? 'không có dữ liệu') : formatCell(cell, kind)}</td>;
                 })}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="rep-source">{table.source}</p>
+      <p className={styles.source}>{table.source}</p>
     </figure>
   );
 }
@@ -330,16 +345,16 @@ function TableView({ table }: { table: Table }) {
 // feed component and rules. Not exported to CSV (rows carry learner emails).
 function FeedView({ feed }: { feed: Feed }) {
   return (
-    <section className="rep-figure rep-feed" aria-labelledby="rep-recent-activity">
+    <section className={styles.figure} aria-labelledby="rep-recent-activity">
       <h2 id="rep-recent-activity">Bảng 4 · Hoạt động gần đây</h2>
-      <p className="rep-feed-caption">Tối đa 20 hoạt động mới nhất trong 30 ngày qua, giờ Việt Nam. Bảng này không có trong file CSV.</p>
+      <p className={styles.feedCaption}>Tối đa 20 hoạt động mới nhất trong 30 ngày qua, giờ Việt Nam. Bảng này không có trong file CSV.</p>
       {feed.rows.length && feed.rowsFailed ? (
-        <p className="rep-warning" role="note">Thiếu một phần: một nguồn bài làm không đọc được, bảng có thể thiếu hoạt động.</p>
+        <p className={styles.warning} role="note">Thiếu một phần: một nguồn bài làm không đọc được, bảng có thể thiếu hoạt động.</p>
       ) : null}
       {feed.rows.length && feed.emailsFailed ? (
-        <p className="rep-warning" role="note">Không đọc được email học viên: dòng hiện mã tài khoản thay cho email.</p>
+        <p className={styles.warning} role="note">Không đọc được email học viên: dòng hiện mã tài khoản thay cho email.</p>
       ) : null}
-      <div className="activity-feed">
+      <div className={`${styles.feedWrap} activity-feed`}>
         <ActivityFeed
           data={feed.rows}
           error={null}
@@ -348,7 +363,7 @@ function FeedView({ feed }: { feed: Feed }) {
           linkFilter={liveAdminHref}
         />
       </div>
-      <p className="rep-source">Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.</p>
+      <p className={styles.source}>Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.</p>
     </section>
   );
 }
@@ -405,27 +420,27 @@ function WritingRatingSummary() {
   }, [attempt]);
 
   return (
-    <section className="rep-figure" aria-labelledby="rep-writing-ratings">
+    <section className={styles.figure} aria-labelledby="rep-writing-ratings">
       <h2 id="rep-writing-ratings">Sao trung bình theo model chấm Writing</h2>
-      <p className="rep-feed-caption">Đánh giá 1–5 sao của admin cho các lượt chấm Writing. Bảng này không có trong file CSV.</p>
-      <p className="rep-warning">
+      <p className={styles.feedCaption}>Đánh giá 1–5 sao của admin cho các lượt chấm Writing. Bảng này không có trong file CSV.</p>
+      <p className={styles.warning}>
         Chưa xác nhận đủ dữ liệu: bảng hiện chỉ đọc một trang kết quả, nên số lượt và sao TB có thể thiếu. Chưa dùng bảng này để so model.
       </p>
-      {load.kind === 'loading' ? <p className="rep-muted" role="status">Đang tải đánh giá…</p> : null}
+      {load.kind === 'loading' ? <p className={styles.muted} role="status">Đang tải đánh giá…</p> : null}
       {load.kind === 'error' ? (
-        <div className="rep-error" role="alert">
+        <div className={styles.errorBox} role="alert">
           <p>Chưa đọc được bảng đánh giá</p>
-          <div className="rep-actions">
-            <button type="button" onClick={() => setAttempt((n) => n + 1)}>Thử lại</button>
+          <div className={styles.errorActions}>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button>
           </div>
         </div>
       ) : null}
       {load.kind === 'ready' && !load.rows.length ? (
-        <p className="rep-muted">Chưa có đánh giá nào, hoặc chưa đọc được bảng đánh giá.</p>
+        <p className={styles.muted}>Chưa có đánh giá nào, hoặc chưa đọc được bảng đánh giá.</p>
       ) : null}
       {load.kind === 'ready' && load.rows.length ? (
-        <div className="rep-table-wrap">
-          <table className="rep-table">
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
             <thead>
               <tr><th scope="col">Model</th><th scope="col">Lượt chấm được đánh giá</th><th scope="col">Sao TB</th></tr>
             </thead>
@@ -436,7 +451,7 @@ function WritingRatingSummary() {
                   <td>{row.n.toLocaleString('vi-VN')}</td>
                   <td>
                     {row.avg == null ? 'không có dữ liệu' : stars(row.avg)}
-                    {row.n < RATING_LOW_SAMPLE ? <span className="rep-low-sample"> · ít mẫu</span> : null}
+                    {row.n < RATING_LOW_SAMPLE ? <span className={styles.lowSample}> · ít mẫu</span> : null}
                   </td>
                 </tr>
               ))}
@@ -444,7 +459,7 @@ function WritingRatingSummary() {
           </table>
         </div>
       ) : null}
-      <p className="rep-source">
+      <p className={styles.source}>
         Nguồn: /admin/writing/grade-ratings/summary. Model ghi theo lúc chấm; lượt cũ thiếu tên model được ghi là gemini-2.5-pro.
         Mỗi lượt chấm (một phiên bản nhận xét của một bài) tính một lần; bài chấm lại có thể được tính nhiều lượt.
         Dưới {RATING_LOW_SAMPLE} lượt thì sao TB dao động nhiều.
