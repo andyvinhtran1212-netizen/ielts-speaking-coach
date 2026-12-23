@@ -4167,6 +4167,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/contact-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Contact Messages */
+        get: operations["list_contact_messages_admin_contact_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/learners/{ref}/overview": {
         parameters: {
             query?: never;
@@ -15758,6 +15775,39 @@ export interface components {
             member_count?: number | null;
             /** Unactivated Count */
             unactivated_count?: number | null;
+        };
+        /** AdminContactMessageOut */
+        AdminContactMessageOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /**
+             * Topic
+             * @enum {string}
+             */
+            topic: "enrollment" | "account" | "content" | "other";
+            /** Body */
+            body: string;
+            /** Created At */
+            created_at: string;
+            /** Has Account */
+            has_account: boolean;
+            /** Anonymized */
+            anonymized: boolean;
+        };
+        /** AdminContactMessagesOut */
+        AdminContactMessagesOut: {
+            /** Items */
+            items: components["schemas"]["AdminContactMessageOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
         };
         /** AdminCourseCreditBalance */
         AdminCourseCreditBalance: {
@@ -37413,6 +37463,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IncidentBulkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_contact_messages_admin_contact_messages_get: {
+        parameters: {
+            query?: {
+                topic?: ("enrollment" | "account" | "content" | "other") | null;
+                days?: number;
+                page?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContactMessagesOut"];
                 };
             };
             /** @description Validation Error */
