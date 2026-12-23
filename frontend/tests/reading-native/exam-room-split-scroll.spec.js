@@ -125,6 +125,24 @@ for (const height of [844, 664]) {
   });
 }
 
+test('390x844: after a jump to a question of another passage, that passage opens at its top', async ({ page }) => {
+  await openRoom(page, { width: 390, height: 844 });
+  await passage(page).evaluate((node) => { node.scrollTop = 400; });
+  await expect.poll(() => scrolled(passage(page))).toBe(400);
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await page.getByRole('dialog').locator(`button[data-q="${LAST_Q + 1}"]`).click();
+  await expect(page.getByRole('tab', { name: 'Questions' })).toHaveAttribute('aria-selected', 'true');
+  await expect(passage(page)).toBeHidden();
+  await page.getByRole('tab', { name: 'Reading passage' }).click();
+  await expect(passage(page)).toBeVisible();
+  await expect.poll(() => scrolled(passage(page))).toBe(0);
+  // The next visit to the same passage keeps its place.
+  await passage(page).evaluate((node) => { node.scrollTop = 250; });
+  await page.getByRole('tab', { name: 'Questions' }).click();
+  await page.getByRole('tab', { name: 'Reading passage' }).click();
+  expect(await scrolled(passage(page))).toBe(250);
+});
+
 test('844x390: a window this low keeps the page scrolling', async ({ page }) => {
   await openRoom(page, { width: 844, height: 390 });
   const box = await pageBox(page);
