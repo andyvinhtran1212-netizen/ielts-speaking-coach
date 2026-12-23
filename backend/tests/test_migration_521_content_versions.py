@@ -786,8 +786,8 @@ def test_postgres_backfill_6a_6b_6c_uuid_reverted_and_numbering(pg_schema):
     # Create att_old1 while l_old1 is still 'published' (trigger 306 forbids new attempts
     # on archived papers), submit it, then archive l_old1 BEFORE inserting l_cur.
     l_old1 = _query(
-        f"INSERT INTO {s}.listening_tests (test_id, title, status, created_at) "
-        f"VALUES ('SH-L', 'Old1', 'published', '2026-09-01T00:00:00Z') RETURNING id"
+        f"INSERT INTO {s}.listening_tests (test_id, title, status, is_public, exam_only, created_at) "
+        f"VALUES ('SH-L', 'Old1', 'published', true, false, '2026-09-01T00:00:00Z') RETURNING id"
     )[0]["id"]
     att_old1 = _query(
         f"INSERT INTO {s}.listening_test_attempts (test_id, user_id, attempt_purpose, status) "

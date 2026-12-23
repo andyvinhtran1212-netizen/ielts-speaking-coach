@@ -80,7 +80,7 @@ CREATE OR REPLACE FUNCTION public.fn_content_version_suffixed_code(
 RETURNS text
 LANGUAGE sql
 IMMUTABLE
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
     SELECT pg_catalog.btrim(p_base_code) || '-V' || p_version_no::text;
 $$;
@@ -101,7 +101,7 @@ CREATE OR REPLACE FUNCTION public.fn_replace_content_version(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
     v_skill          text;
@@ -486,7 +486,7 @@ CREATE OR REPLACE FUNCTION public.fn_apply_content_in_place_edit(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
     v_skill       text;
@@ -640,7 +640,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
     v_result jsonb;
