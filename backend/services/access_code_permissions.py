@@ -38,6 +38,7 @@ from config import settings
 from database import supabase_admin
 from services.db_async import aexecute
 from services.errors import clip_user_values
+from services.supabase_paging import fetch_in_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -518,33 +519,49 @@ def get_users_code_summary(user_ids: list) -> dict:
     _code_is_live filter the request-time gates use.
 
     Returns {user_id: {
-        "codes":           [{"code","code_type"} ...]  # live, newest-first
+        "codes":           [{"id","code","code_type"} ...]  # live, newest-first
         "code_count":      int,
         "code_type":       <newest live code's type> | None,   # the column value
         "permissions":     [sorted union across live codes],
         "has_active_code": bool,                                # status: active/inactive
+        "lookup_failed":   bool,                                # True if ANY read/chunk failed
     }}. Users with no live code are present with empty/zeroed fields.
     """
-    uids = [str(u) for u in (user_ids or []) if u]
-    summary: dict = {
-        u: {"codes": [], "code_count": 0, "code_type": None,
-            "permissions": [], "has_active_code": False}
-        for u in uids
-    }
+    uids = list(dict.fromkeys(str(u) for u in (user_ids or []) if u))
+    def _empty_summary(*, lookup_failed: bool) -> dict:
+        return {
+            u: {
+                "codes": [],
+                "code_count": 0,
+                "code_type": None,
+                "permissions": [],
+                "has_active_code": False,
+                "lookup_failed": lookup_failed,
+            }
+            for u in uids
+        }
+
     if not uids:
-        return summary
+        return {}
     now = datetime.now(timezone.utc)
 
-    # 1) all assignment rows for these users (ONE query)
     active_by_user: dict = {}     # user → [active code_id]
     assigned_pairs: set = set()   # (user, code_id) with ANY row → #442 guard
+    code_by_id: dict = {}
+    legacy_by_user: dict = {}
+
     try:
-        asg = (
-            supabase_admin.table("user_code_assignments")
-            .select("user_id, code_id, is_active")
-            .in_("user_id", uids)
-            .execute()
-        ).data or []
+        # 1) all assignment rows for these users (chunked by 100, keyset paged)
+        asg = fetch_in_chunks(
+            lambda chunk: (
+                supabase_admin.table("user_code_assignments")
+                .select("id, user_id, code_id, is_active")
+                .in_("user_id", chunk)
+            ),
+            uids,
+            chunk_size=100,
+            cursor_col="id",
+        )
         for r in asg:
             u, cid = r.get("user_id"), r.get("code_id")
             if not u or not cid:
@@ -552,34 +569,34 @@ def get_users_code_summary(user_ids: list) -> dict:
             assigned_pairs.add((u, cid))
             if r.get("is_active"):
                 active_by_user.setdefault(u, []).append(cid)
-    except Exception as e:
-        logger.warning("batched user_code_assignments lookup failed: %s", e)
 
-    # 2) fetch the referenced codes (ONE query)
-    code_by_id: dict = {}
-    active_code_ids = {cid for cids in active_by_user.values() for cid in cids}
-    if active_code_ids:
-        try:
-            rows = (
-                supabase_admin.table("access_codes")
-                .select("id, code, code_type, permissions, is_revoked, is_active, expires_at, created_at")
-                .in_("id", list(active_code_ids))
-                .execute()
-            ).data or []
+        # 2) fetch the referenced codes (chunked by 100, keyset paged)
+        active_code_ids = sorted({cid for cids in active_by_user.values() for cid in cids})
+        if active_code_ids:
+            rows = fetch_in_chunks(
+                lambda chunk: (
+                    supabase_admin.table("access_codes")
+                    .select("id, code, code_type, permissions, is_revoked, is_active, expires_at, created_at")
+                    .in_("id", chunk)
+                ),
+                active_code_ids,
+                chunk_size=100,
+                cursor_col="id",
+            )
             for row in rows:
                 code_by_id[row["id"]] = row
-        except Exception as e:
-            logger.warning("batched access_codes lookup failed: %s", e)
 
-    # 3) legacy used_by fallback (ONE query) — #442-honored
-    legacy_by_user: dict = {}
-    try:
-        legacy = (
-            supabase_admin.table("access_codes")
-            .select("id, code, code_type, permissions, is_revoked, is_active, expires_at, created_at, used_by")
-            .in_("used_by", uids)
-            .execute()
-        ).data or []
+        # 3) legacy used_by fallback (chunked by 100, keyset paged) — #442-honored
+        legacy = fetch_in_chunks(
+            lambda chunk: (
+                supabase_admin.table("access_codes")
+                .select("id, code, code_type, permissions, is_revoked, is_active, expires_at, created_at, used_by")
+                .in_("used_by", chunk)
+            ),
+            uids,
+            chunk_size=100,
+            cursor_col="id",
+        )
         for row in legacy:
             u = row.get("used_by")
             if not u:
@@ -589,9 +606,11 @@ def get_users_code_summary(user_ids: list) -> dict:
             legacy_by_user.setdefault(u, []).append(row)
             code_by_id.setdefault(row["id"], row)
     except Exception as e:
-        logger.warning("batched legacy used_by lookup failed: %s", e)
+        logger.warning("batched access-code summary lookup failed: %s", e)
+        return _empty_summary(lookup_failed=True)
 
     # 4) assemble each user's LIVE, deduped code set
+    summary = _empty_summary(lookup_failed=False)
     for u in uids:
         live: dict = {}
         for cid in active_by_user.get(u, []):
@@ -619,6 +638,7 @@ def get_users_code_summary(user_ids: list) -> dict:
             "code_type": rows[0].get("code_type") if rows else None,
             "permissions": sorted(perms),
             "has_active_code": bool(rows),
+            "lookup_failed": False,
         }
     return summary
 
