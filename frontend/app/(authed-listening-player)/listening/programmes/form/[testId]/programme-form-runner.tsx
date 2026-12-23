@@ -74,6 +74,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const [currentGroup, setCurrentGroup] = useState(0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [submitting, setSubmitting] = useState(false);
+  // Every answer is saved but the submit did not go through (standard frame only):
+  // the footer says that instead of "Có câu chưa lưu được".
+  const [submitFailed, setSubmitFailed] = useState(false);
   // LIS-PROGRAMME-SUBMIT-RECONCILE-1: the attempt whose refused submit could not be
   // read back. Keyed by attempt so another form or account never shows it.
   const [submitUncertainFor, setSubmitUncertainFor] = useState<string | null>(null);
@@ -219,6 +222,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       if (!active || !current(scope)) return;
       saveStatusTracker.current.reset();
       setSaveState('idle');
+      setSubmitFailed(false);
       let store: ProgrammeDraftStore;
       let recovered: Record<number, string>;
       if (roomOn) {
@@ -331,6 +335,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   function update(qNum: number, value: string, immediate = false) {
     const scope = scopeRef.current;
     if (submitLock.current || !current(scope) || !canWriteRef.current) return;
+    setSubmitFailed(false);
     draftStore.current?.remember(qNum, value);
     setAnswers((current) => ({ ...current, [qNum]: value }));
     if (pending.current[qNum]) window.clearTimeout(pending.current[qNum]);
@@ -410,7 +415,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     submitHeldRef.current = null;
     setSubmitUncertainFor(null);
     setSubmitRecheck('idle');
-    if (!roomOn) setSaveState('error');
+    if (!roomOn) setSubmitFailed(true);
     submitLock.current = false;
     setSubmitting(false);
   }
@@ -421,6 +426,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         || revealPromises.current.size || !current(scope) || !canWriteRef.current) return false;
     submitLock.current = true;
     setSubmitting(true);
+    setSubmitFailed(false);
     const tracker = saveStatusTracker.current;
     const operation = tracker.beginFlush();
     setSaveState(operation.status);
@@ -469,7 +475,8 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       tracker.fail(operation.token);
       // In the exam room a refused submit after a good flush is not a save failure:
       // the box stays open with its own error (FR-004).
-      if (!(roomOn && flushed)) setSaveState('error');
+      if (!flushed) setSaveState('error');
+      else if (!roomOn) setSubmitFailed(true);
       submitLock.current = false;
       setSubmitting(false);
       return false;
@@ -727,6 +734,6 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       {stage}
     </div>
     {submitUncertain}
-    <footer className="programme-submit"><span aria-live="polite">{saveState === 'saving' ? 'Đang lưu…' : saveState === 'saved' ? 'Đã lưu' : saveState === 'error' ? 'Có câu chưa lưu được — hãy thử lại' : 'Câu trả lời được tự động lưu'}{Object.keys(feedback).length ? ' · Lượt học có hỗ trợ' : ''}</span><button type="button" onClick={() => void submit()} disabled={submitting || Object.values(revealStatus).includes('revealing')}>{submitting && !submitUncertain ? 'Đang hoàn thành…' : 'Hoàn thành và xem lại'}</button></footer>
+    <footer className="programme-submit"><span aria-live="polite">{submitFailed ? 'Chưa hoàn thành được. Câu trả lời đã lưu, hãy bấm lại.' : saveState === 'saving' ? 'Đang lưu…' : saveState === 'saved' ? 'Đã lưu' : saveState === 'error' ? 'Có câu chưa lưu được — hãy thử lại' : 'Câu trả lời được tự động lưu'}{Object.keys(feedback).length ? ' · Lượt học có hỗ trợ' : ''}</span><button type="button" onClick={() => void submit()} disabled={submitting || Object.values(revealStatus).includes('revealing')}>{submitting && !submitUncertain ? 'Đang hoàn thành…' : 'Hoàn thành và xem lại'}</button></footer>
   </Container>;
 }

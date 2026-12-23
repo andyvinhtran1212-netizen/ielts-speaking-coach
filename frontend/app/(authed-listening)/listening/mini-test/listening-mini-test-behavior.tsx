@@ -35,7 +35,7 @@ interface RawListeningTest {
   user_has_resumable_attempt?: unknown;
 }
 
-interface ListeningMiniTest {
+export interface ListeningMiniTest {
   key: string;
   id: string;
   catalogId: string;
@@ -80,7 +80,7 @@ function themeSummary(value: unknown): string {
     .join(' · ');
 }
 
-function normalizeTests(items: unknown[]): ListeningMiniTest[] {
+export function normalizeTests(items: unknown[]): ListeningMiniTest[] {
   return items.flatMap((value, index) => {
     const raw: RawListeningTest = value && typeof value === 'object' ? value : {};
     const id = textValue(raw.id);
@@ -110,7 +110,7 @@ function normalizeTests(items: unknown[]): ListeningMiniTest[] {
   }).sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
 
-async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
+export async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {

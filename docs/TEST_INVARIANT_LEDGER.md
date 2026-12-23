@@ -84,6 +84,20 @@ read-only inventory; it grants no deletion approval.
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/admin-assign-subgroup.test.mjs` | Retired line 58 source-string check (`HW.includes("${openDuplicate ? 'Vẫn g' : 'G'}...")`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-class-give-dup-warn.test.tsx` (`updates submit button recipient count for subgroup selection with and without duplicate warning`). |
+## LIBRARY-FRAME-REMOUNT-1 (mục 661 / PR #3599) — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/library-shelves.test.mjs` | Retired source-reading assertions `assert.match(frame, /<SessionShell /)` and `assert.match(frame, /from '@\/components\/ui\/shell\/session-shell'/)` per `TESTPOLICY-0057`. | `frontend/tests/react/ui/session-shell-remount-661.test.tsx` (behavioral verification of `LibraryFrame` single `SessionShell` mount preservation across hydration/same-user refresh and remount on session boundaries). |
+
+## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
+
+Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:
+
+| Retired source inspection | Replacement (behavioral tests in `backend/tests/test_review_notes.py`) |
+|---|---|
+| `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
+| `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
@@ -1382,3 +1396,20 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 | Retired source check | Replacement (renders `ListeningSkillsBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
+
+## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
+
+Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
+
+| Retired source check (`listening-test-native-controller.test.mjs`, "surfaces audio failures…") | Replacement (`frontend/tests/react/listening-audio-retry-position.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
+| `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
+
+When the teacher hides the scores, the band history now goes with the four criteria. Per `TESTPOLICY-0057`, the source regex that pinned the old condition was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
+|---|---|
+| `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |

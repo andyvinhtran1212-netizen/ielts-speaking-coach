@@ -16,6 +16,8 @@ const ATTEMPT = 'attempt-account-a-OLD';
 const ATTEMPT_URL = `/api/listening/tests/attempts/${ATTEMPT}`;
 const DRAFT_KEY = `listening-programme-draft:${ATTEMPT}`;
 const UNCERTAIN = 'Chưa xác nhận được bài đã nộp hay chưa.';
+const SUBMIT_FAILED = /Chưa hoàn thành được\. Câu trả lời đã lưu, hãy bấm lại\./;
+const NOT_SAVED = /Có câu chưa lưu được/;
 const creates = () => vi.mocked(window.api.postWith).mock.calls.filter(([url]) => /\/tests\/[^/]+\/attempts\?/.test(String(url)));
 const payload = (test: string) => ({ title: `${test}_TITLE`, scoring_policy: 'report_only', programme_id: 'general-listening-practice', listening_lesson_id: `${test}_LESSON`, replay_policy: 'allowed', audio_url: `/${test}.mp3`, audio_granularity: 'question', sections: [{ exercises: [{ payload: { variant: 'programme_form_v1', questions: [{ q_num: 1, source_item_id: `source-${test}`, prompt: `${test}_PROMPT`, response_type: 'single_choice', options: { A: `${test}_OPTION_A`, B: `${test}_OPTION_B` } }] } }] }] });
 
@@ -76,16 +78,36 @@ describe('standard runner', () => {
     expect(submitButton().disabled).toBe(true);
   });
 
-  it('an attempt still in_progress keeps the old error and lets the learner submit again', async () => {
+  it('an attempt still in_progress says the submit failed, not the save, and lets the learner submit again', async () => {
     readBack = async () => ({ attempt_id: ATTEMPT, status: 'in_progress', answers: [] });
     await openAndAnswer(); await clickSubmit();
-    await waitFor(() => expect(screen.getByText(/Có câu chưa lưu được/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(SUBMIT_FAILED)).toBeTruthy());
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
     expect(navigate).not.toHaveBeenCalled(); expect(reads()).toHaveLength(1);
     expect(screen.queryByText(UNCERTAIN, { exact: false })).toBeNull();
     expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     await clickSubmit();
     await waitFor(() => expect(posts('/submit')).toHaveLength(2));
+  });
+
+  it('an edit after a failed submit clears its line; a save that then fails shows the save line', async () => {
+    await openAndAnswer(); await clickSubmit();
+    await screen.findByText(SUBMIT_FAILED);
+    window.api.patchWith = vi.fn(async () => { throw submitError(); });
+    fireEvent.click(screen.getByRole('radio', { name: /OLD_OPTION_B/ }));
+    expect(screen.queryByText(SUBMIT_FAILED)).toBeNull();
+    await screen.findByText(NOT_SAVED);
+    expect(screen.queryByText(SUBMIT_FAILED)).toBeNull();
+  });
+
+  it('a retried submit whose save fails shows the save line, not the failed-submit line', async () => {
+    await openAndAnswer(); await clickSubmit();
+    await screen.findByText(SUBMIT_FAILED);
+    window.api.patchWith = vi.fn(async () => { throw submitError(); });
+    await clickSubmit();
+    await screen.findByText(NOT_SAVED);
+    expect(screen.queryByText(SUBMIT_FAILED)).toBeNull(); expect(posts('/submit')).toHaveLength(1);
   });
 
   it('an abandoned attempt is shown as closed: no retry, the draft stays', async () => {
@@ -154,6 +176,7 @@ describe('standard runner', () => {
     answer({ attempt_id: ATTEMPT, status: 'in_progress', answers: [] });
     await recheck();
     await waitFor(() => expect(submitButton().disabled).toBe(false));
+    expect(screen.getByText(SUBMIT_FAILED)).toBeTruthy(); expect(screen.queryByText(NOT_SAVED)).toBeNull();
     expect(screen.queryByText(UNCERTAIN, { exact: false })).toBeNull(); expect(navigate).not.toHaveBeenCalled();
     expect(creates()).toHaveLength(1); expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
     await clickSubmit();
@@ -200,6 +223,7 @@ describe('standard runner', () => {
     await waitFor(() => expect(window.api.patchWith).toHaveBeenCalled());
     await settle(); await clickSubmit();
     await waitFor(() => expect(screen.getByText(/Có câu chưa lưu được/)).toBeTruthy());
+    expect(screen.queryByText(SUBMIT_FAILED)).toBeNull();
     expect(posts('/submit')).toHaveLength(0); expect(reads()).toHaveLength(0); expect(navigate).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -268,6 +292,14 @@ describe('exam room', () => {
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     expect(String(assign.mock.calls[0][0])).toContain(`/listening/programmes/result/${ATTEMPT}`);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a submit refused while the attempt is open keeps the room box and never shows the standard footer line', async () => {
+    readBack = async () => ({ attempt_id: ATTEMPT, status: 'in_progress', answers: [] });
+    await confirmSubmit();
+    expect(posts('/submit')).toHaveLength(1);
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toBeTruthy();
+    expect(screen.queryByText(SUBMIT_FAILED)).toBeNull(); expect(screen.queryByText(NOT_SAVED)).toBeNull();
   });
 
   it('a re-check that finds the submit landed drops the device copy and opens the result', async () => {
