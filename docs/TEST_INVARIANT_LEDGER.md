@@ -1393,3 +1393,32 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Admin library and instructors on the v2 kit — 2026-12-23 (mục 674 / D-820)
+
+Both pages moved from a page stylesheet in `public/css` to a CSS module, so their layouts no longer link the old sheet. Per `TESTPOLICY-0057` the source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (rendered in Vitest) |
+|---|---|
+| `admin-library-next-behavior.test.mjs` `LAYOUT` matches `/css/admin-library-next.css` | `frontend/tests/react/admin-library-v2-674.test.tsx`: the layout provides the v2 fonts and loads no page sheet; failed read shows retry, not an empty shelf; publish and edit payloads |
+| `admin-instructors-next-behavior.test.mjs` `LAYOUT`/`CSS` source matches (sheet link, `calc(100vw - 328px)`, two media queries) | `frontend/tests/react/admin-instructors-v2-674.test.tsx`: same layout check, retry on a failed first read, rows kept when a refresh fails. `frontend/tooling/verify-admin-instructors-flow.mjs` still measures overflow at 390 and 1440 px and the two-column list |
+
+## Activation-code ledger on the v2 kit — 2026-12-23 (mục 674 / D-820)
+
+| Retired source check | Replacement |
+|---|---|
+| `design-fix-1-admin-primitives.test.mjs` "access codes / chip + action semantics" (three matches on `adm-chip`, `adm-status-pill`, `au-row-actions` in the panel source) | `frontend/tests/react/admin-activation-codes-v2-674.test.tsx`: each ledger state is shown in words, the row menu works by keyboard, and every write keeps its method, path and body. `frontend/tooling/verify-admin-users-flow.mjs` walks the same page in a browser |
+
+## Admin Writing queue, regrade requests and new submission on the v2 kit — 2026-12-23 (mục 676 / D-799)
+
+The three pages moved from page stylesheets in `public/css` to CSS modules. Source checks that matched the old markup or the old sheets were retired; checks on contracts, guards and copy stay.
+
+| Retired source check | Replacement (rendered in Vitest) |
+|---|---|
+| `admin-writing-queue-next-behavior.test.mjs` sheet links, media queries, `<Dialog open=`, `awq-pagination` | `frontend/tests/react/admin-writing-queue-v2-676.test.tsx`: layout, retry on a failed first read, confirm before every write. `frontend/tooling/verify-admin-writing-queue-flow.mjs` measures overflow at 390, 768 and 1440 px |
+| `grade-queue.test.mjs` "Thiếu hình" badge markup, bulk bar markup, grade-anyway/skip button markup | same file: only the flagged essay shows the badge; no bulk selection outside "Chờ trả"; "Chấm dù ngắn", "Bỏ qua" and bulk return keep their payloads |
+| `mock-tests-cockpit.test.mjs` `?embed=1` header and lane markup | same file: with `embed=1` there is no h1 and no lane rail |
+| `admin-directory-soft-navigation.test.mjs` queue hub `<Link className="awq-hub-link">` | same file: the hub link renders through `next/link` |
+| `admin-toast.test.mjs` queue row (`<StatusBanner banner={banner} />`) | `admin-writing-queue-copy.test.tsx`, `admin-writing-queue-short-skip.test.tsx`: the result of a write stays on the page |
+| `admin-writing-regrade-next-behavior.test.mjs` sheet links, media queries, `awr-no-deduct` and `awr-decisions` markup | `admin-writing-regrade-decisions.test.tsx` (no-deduct line, decisions only while pending) and `admin-writing-regrade-v2-676.test.tsx` |
+| `admin-writing-new-next-behavior.test.mjs` sheet link and media queries | `admin-writing-new-v2-676.test.tsx`: layout, unchanged submit body, receipt kept when the answer is lost |
