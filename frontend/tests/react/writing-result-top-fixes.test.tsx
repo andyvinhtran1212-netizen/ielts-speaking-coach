@@ -238,3 +238,23 @@ it.each([
   mount(payload({ ...FEEDBACK_JSON, keyTakeaways }));
   expect(await screen.findByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeTruthy();
 });
+
+const TRAJECTORY = {
+  current_band: 6.5, average_last_5: 5.5, trend: 'improving', trend_delta: 0.5,
+  trend_explanation: 'Band tăng từ 5.5 lên 6.5.', next_target: 'Hướng tới band 7.0.',
+  criteria_breakdown: [{ criterion: 'Lexical Resource', average: 5.5, trend: 'improving' }],
+};
+
+it('teacher hid the scores: no four-criteria section, no band history, none of their numbers', async () => {
+  mount(payload({ ...FEEDBACK_JSON, bandTrajectoryAnalysis: TRAJECTORY }, { hide_subbands: true }));
+  await screen.findByRole('heading', { name: 'Nhận xét dành cho bạn' });
+  await waitFor(() => expect(document.body.textContent).toContain('Phát triển ý rõ hơn'));
+  expect(document.getElementById('section-criteria')).toBeNull();
+  expect(document.body.textContent).not.toMatch(/Diễn biến band|TB 5 bài gần nhất|6\.5|5\.5|7\.0/);
+});
+
+it('scores visible: the four criteria and the band history stay', async () => {
+  mount(payload({ ...FEEDBACK_JSON, bandTrajectoryAnalysis: TRAJECTORY }));
+  expect(await screen.findByText('TB 5 bài gần nhất')).toBeTruthy();
+  expect(document.getElementById('section-criteria')).toBeTruthy();
+});
