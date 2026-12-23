@@ -224,10 +224,12 @@ class _RecordingBuilder:
         self.calls: list[tuple] = []
 
     def eq(self, col, val):    self.calls.append(("eq", col, val));    return self
+    def neq(self, col, val):   self.calls.append(("neq", col, val));   return self
     def in_(self, col, vals):  self.calls.append(("in_", col, tuple(vals))); return self
     def is_(self, col, val):   self.calls.append(("is_", col, val));   return self
     def gte(self, col, val):   self.calls.append(("gte", col, val));   return self
     def or_(self, expr):       self.calls.append(("or_", expr));        return self
+    def filter(self, col, op, crit): self.calls.append(("filter", col, op, crit)); return self
 
 
 def test_apply_filter_uncategorized_only_uses_is_null():

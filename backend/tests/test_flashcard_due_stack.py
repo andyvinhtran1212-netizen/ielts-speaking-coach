@@ -183,7 +183,7 @@ def test_auto_due_first_in_stacks_matches_detail_due_count_and_ordered_cards(mon
     assert auto_ids == ["auto:due", "auto:all_vocab", "auto:recent", "auto:needs_review"]
     assert stacks_out["stacks"][0]["name"] == "Đến hạn hôm nay"
     assert stacks_out["stacks"][0]["card_count"] == 2
-    assert stacks_out["stacks"][1]["card_count"] == 5  # excludes archived/skipped/pending
+    assert stacks_out["stacks"][1]["card_count"] == 4  # excludes archived/skipped/pending/needs_review
     assert stacks_out["stacks"][3]["card_count"] == 1  # lapse_count > 0 only
 
     detail_due = _run(fc.get_stack("auto:due", authorization="Bearer jwt"))
