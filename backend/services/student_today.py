@@ -333,6 +333,149 @@ def _cursor(sb, user_id: str) -> Tuple[Optional[datetime], str]:
     return _parse_ts(rows[0].get("today_seen_at")), rows[0].get("today_seen_key") or ""
 
 
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _speaking_result_item(session_row: Dict[str, Any], ts: datetime, *, title: str, href: str) -> Dict[str, Any]:
+    key = f"speaking:{session_row['id']}"
+    return {
+        "kind": "speaking",
+        "title": title,
+        "returned_at": _iso(ts),
+        "key": key,
+        "href": href,
+    }
+
+
+def _group_speaking_new_results(
+    sb,
+    user_id: str,
+    sessions: List[Dict[str, Any]],
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    """Group Speaking Full Test sessions into one result row (mục 738 · D-885).
+
+    Reusable by future "seen results stay 3 days" logic:
+    - Single / ``test_part`` / legacy sessions without ``full_test_attempt_id`` stay unchanged.
+    - ``mode == 'test_full'`` with ``full_test_attempt_id`` triggers ONE sibling query
+      across ALL statuses for ``user_id`` (errors propagate -> block becomes ``degraded``).
+    - Complete 3-part chain (Parts 1, 2, 3 all ``completed`` with non-null ``overall_band``):
+      even a Part with null ``completed_at`` counts as completed and sorts BEFORE timed
+      Parts when choosing the latest Part by ``(ts is not None, ts, id)``.
+      If the 3-part link is confirmed via ``resolve_complete_full_test_p1_map``, emit ONE
+      row titled ``"Speaking Full Test"`` with the latest Part's timestamp/key and the
+      Part 1 full-test result link. If all 3 Parts lack timestamps, emit nothing.
+      If the link cannot be confirmed (missing questions or lookup failure), fall back to
+      the individual rows from ``sessions``.
+    - Incomplete or failed chain: emit no row for that attempt.
+    """
+    full_test_attempts = sorted({
+        str(s["full_test_attempt_id"])
+        for s in sessions
+        if s.get("mode") == "test_full" and s.get("full_test_attempt_id")
+    })
+    if not full_test_attempts:
+        out: List[Tuple[datetime, str, Dict[str, Any]]] = []
+        for s in sessions:
+            ts = _parse_ts(s.get("completed_at"))
+            if ts is None:
+                continue
+            part = s.get("part")
+            key = f"speaking:{s['id']}"
+            title = f"Speaking Part {part}" if part else "Speaking"
+            href = f"/result?{urlencode({'id': str(s['id'])})}"
+            out.append((ts, key, _speaking_result_item(s, ts, title=title, href=href)))
+        return out
+
+    from services.speaking_session_links import (
+        resolve_complete_full_test_p1_map,
+        resolve_speaking_completed_target,
+    )
+
+    # Deliberately un-caught: sibling lookup failure must mark new_results degraded.
+    siblings = (
+        sb.table("sessions")
+        .select("id, part, status, mode, overall_band, completed_at, sitting_id, full_test_attempt_id")
+        .eq("user_id", user_id)
+        .in_("full_test_attempt_id", full_test_attempts)
+        .execute()
+    ).data or []
+    siblings_by_attempt: Dict[str, List[Dict[str, Any]]] = {att: [] for att in full_test_attempts}
+    for sib in siblings:
+        att = sib.get("full_test_attempt_id")
+        if att is not None and str(att) in siblings_by_attempt:
+            siblings_by_attempt[str(att)].append(dict(sib))
+
+    complete_by_attempt: Dict[str, List[Dict[str, Any]]] = {}
+    complete_rows_flat: List[Dict[str, Any]] = []
+    for att in full_test_attempts:
+        sibs = siblings_by_attempt.get(att) or []
+        parts = {s.get("part") for s in sibs}
+        if (
+            len(sibs) == 3
+            and parts == {1, 2, 3}
+            and all(
+                s.get("mode") == "test_full"
+                and s.get("status") == "completed"
+                and s.get("overall_band") is not None
+                for s in sibs
+            )
+        ):
+            complete_by_attempt[att] = sibs
+            complete_rows_flat.extend(sibs)
+
+    p1_map = (
+        resolve_complete_full_test_p1_map(sb, user_id, complete_rows_flat)
+        if complete_rows_flat
+        else {}
+    )
+
+    out = []
+    emitted_attempts: set[str] = set()
+    for s in sessions:
+        if s.get("mode") == "test_full" and s.get("full_test_attempt_id"):
+            att = str(s["full_test_attempt_id"])
+            if att not in complete_by_attempt:
+                # Rule 3: incomplete or failed full-test chain emits nothing.
+                continue
+            if att in p1_map:
+                if att in emitted_attempts:
+                    continue
+                emitted_attempts.add(att)
+                sibs = complete_by_attempt[att]
+                # Empty completed_at counts as finished and sorts BEFORE timed Parts.
+                newest_row = max(
+                    sibs,
+                    key=lambda r: (
+                        _parse_ts(r.get("completed_at")) is not None,
+                        _parse_ts(r.get("completed_at")) or _EPOCH_UTC,
+                        str(r.get("id") or ""),
+                    ),
+                )
+                newest_ts = _parse_ts(newest_row.get("completed_at"))
+                if newest_ts is None:
+                    # All three Parts lack timestamps: emit nothing without error.
+                    continue
+                _p1_id, href = resolve_speaking_completed_target(newest_row, p1_map)
+                key = f"speaking:{newest_row['id']}"
+                out.append((
+                    newest_ts,
+                    key,
+                    _speaking_result_item(newest_row, newest_ts, title="Speaking Full Test", href=href),
+                ))
+                continue
+            # Rule 4: link could not be verified -> fall back to individual rows.
+
+        ts = _parse_ts(s.get("completed_at"))
+        if ts is None:
+            continue
+        key = f"speaking:{s['id']}"
+        part = s.get("part")
+        title = f"Speaking Part {part}" if part else "Speaking"
+        href = f"/result?{urlencode({'id': str(s['id'])})}"
+        out.append((ts, key, _speaking_result_item(s, ts, title=title, href=href)))
+    return out
+
+
 def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     seen_at, seen_key = _cursor(sb, user_id)
     floor = seen_at if seen_at is not None else now - NEW_RESULTS_DEFAULT_WINDOW
@@ -379,7 +522,7 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
 
     sessions = (
         sb.table("sessions")
-        .select("id, part, completed_at, overall_band")
+        .select("id, part, completed_at, overall_band, mode, full_test_attempt_id")
         .eq("user_id", user_id)
         .eq("status", "completed")
         .not_.is_("overall_band", "null")
@@ -389,17 +532,7 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
         .limit(NEW_RESULTS_SCAN)
         .execute()
     ).data or []
-    for s in sessions:
-        ts = _parse_ts(s.get("completed_at"))
-        if ts is None:
-            continue
-        key = f"speaking:{s['id']}"
-        part = s.get("part")
-        candidates.append((ts, key, {
-            "kind": "speaking", "title": f"Speaking Part {part}" if part else "Speaking",
-            "returned_at": _iso(ts), "key": key,
-            "href": f"/result?{urlencode({'id': str(s['id'])})}",
-        }))
+    candidates.extend(_group_speaking_new_results(sb, user_id, sessions))
 
     if seen_at is not None:
         candidates = [c for c in candidates if (c[0], c[1]) > (seen_at, seen_key)]

@@ -566,7 +566,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
                       if ready else _result(pending=not failed))
             out.append({
                 "submitted_at": max((p.get("completed_at") or "" for p in parts), default=None) or None,
-                "title": "Speaking Full test", "kind": "Full test", "source": "ai_instant",
+                "title": "Speaking Full Test", "kind": "Full test", "source": "ai_instant",
                 "result": result,
                 "href": (f"/full-test-result?{urlencode({'session_id': str(part1['id'])})}"
                          if part1 else None),
