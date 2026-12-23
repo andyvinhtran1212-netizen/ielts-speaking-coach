@@ -527,8 +527,27 @@ BEGIN
 
     FOR v_elem IN SELECT value FROM pg_catalog.jsonb_array_elements(p_updates)
     LOOP
+        IF pg_catalog.jsonb_typeof(v_elem) <> 'object' THEN
+            RAISE EXCEPTION 'content_version_invalid_in_place_fields' USING ERRCODE = '22023';
+        END IF;
         IF NULLIF(v_elem->>'id', '') IS NULL THEN
             RAISE EXCEPTION 'content_change_invalid_target' USING ERRCODE = '22023';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM pg_catalog.jsonb_object_keys(v_elem) AS k(key)
+             WHERE k.key <> ALL (
+                 CASE WHEN p_kind = 'reading_test'
+                      THEN ARRAY['id', 'answer', 'explanation']::text[]
+                      ELSE ARRAY['id', 'payload']::text[]
+                 END
+             )
+        ) THEN
+            RAISE EXCEPTION 'content_version_invalid_in_place_fields' USING ERRCODE = '22023';
+        END IF;
+        IF (p_kind = 'reading_test' AND NOT (v_elem ? 'answer' OR v_elem ? 'explanation'))
+           OR (p_kind = 'listening_test' AND NOT (v_elem ? 'payload')) THEN
+            RAISE EXCEPTION 'content_version_invalid_in_place_fields' USING ERRCODE = '22023';
         END IF;
         v_row_id := (v_elem->>'id')::uuid;
         v_row_before := NULL;
@@ -801,6 +820,7 @@ DECLARE
     v_ver_no        integer;
     v_new_code      text;
     v_unlinked_fb   bigint := 0;
+    v_skipped_6b    bigint := 0;
     v_skipped_pkg   bigint := 0;
     v_has_pkg_col   boolean := false;
     v_old_count     integer;
@@ -828,8 +848,63 @@ BEGIN
     --     (dup_cleanup_R / dup_cleanup_L). Both scope_id and new_state->>'thay_bang'
     --     store row UUIDs -> compare against id::text. Skip reverted pairs where a
     --     dup_cleanup_{R,L}_hoan_lai row points previous_state->>'su_kien' to the
-    --     original event id. Group by (kind, new_id) so multiple old rows pointing
-    --     at one new row receive sequential version_no 1..N while current gets N+1.
+    --     original event id. Only backfill when old.status = 'archived' AND
+    --     new.status <> 'archived'; skip and count all others via RAISE NOTICE.
+    --     Group by (kind, new_id) so multiple old rows pointing at one new row
+    --     receive sequential version_no 1..N while current gets N+1.
+    WITH active_events AS (
+        SELECT e.id, e.scope_type, e.scope_id, e.action,
+               pg_catalog.btrim(e.new_state->>'thay_bang') AS repl_id_text,
+               e.created_at
+          FROM public.mock_correction_release_events e
+         WHERE e.action IN ('dup_cleanup_R', 'dup_cleanup_L')
+           AND e.scope_type IN ('reading_test', 'listening_test')
+           AND COALESCE(pg_catalog.btrim(e.scope_id), '') <> ''
+           AND COALESCE(pg_catalog.btrim(e.new_state->>'thay_bang'), '') <> ''
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM public.mock_correction_release_events rev
+                WHERE rev.action IN ('dup_cleanup_R_hoan_lai', 'dup_cleanup_L_hoan_lai')
+                  AND rev.previous_state->>'su_kien' = e.id::text
+           )
+    ), all_pairs AS (
+        SELECT ae.scope_type AS kind,
+               r_old.id AS old_id,
+               r_old.status AS old_status,
+               r_new.status AS new_status
+          FROM active_events ae
+          JOIN public.reading_tests r_old
+            ON ae.scope_type = 'reading_test' AND r_old.id::text = ae.scope_id
+          JOIN public.reading_tests r_new
+            ON ae.scope_type = 'reading_test' AND r_new.id::text = ae.repl_id_text
+         WHERE r_old.id <> r_new.id
+        UNION ALL
+        SELECT ae.scope_type AS kind,
+               l_old.id AS old_id,
+               l_old.status AS old_status,
+               l_new.status AS new_status
+          FROM active_events ae
+          JOIN public.listening_tests l_old
+            ON ae.scope_type = 'listening_test' AND l_old.id::text = ae.scope_id
+          JOIN public.listening_tests l_new
+            ON ae.scope_type = 'listening_test' AND l_new.id::text = ae.repl_id_text
+         WHERE l_old.id <> l_new.id
+    )
+    SELECT COUNT(*) INTO v_skipped_6b
+      FROM all_pairs ap
+     WHERE (ap.old_status IS DISTINCT FROM 'archived'
+            OR ap.new_status IS NULL
+            OR ap.new_status = 'archived')
+       AND NOT EXISTS (
+           SELECT 1 FROM public.content_versions cv
+            WHERE cv.kind = ap.kind AND cv.entity_id = ap.old_id
+       );
+
+    IF v_skipped_6b > 0 THEN
+        RAISE NOTICE '521 backfill 6b skipped % pair(s) (old not archived or new archived)',
+            v_skipped_6b;
+    END IF;
+
     FOR v_grp IN
         WITH active_events AS (
             SELECT e.id, e.scope_type, e.scope_id, e.action,
@@ -859,6 +934,8 @@ BEGIN
               JOIN public.reading_tests r_new
                 ON ae.scope_type = 'reading_test' AND r_new.id::text = ae.repl_id_text
              WHERE r_old.id <> r_new.id
+               AND r_old.status = 'archived'
+               AND r_new.status <> 'archived'
             UNION ALL
             SELECT ae.scope_type AS kind,
                    l_old.id AS old_id,
@@ -872,6 +949,8 @@ BEGIN
               JOIN public.listening_tests l_new
                 ON ae.scope_type = 'listening_test' AND l_new.id::text = ae.repl_id_text
              WHERE l_old.id <> l_new.id
+               AND l_old.status = 'archived'
+               AND l_new.status <> 'archived'
         ), dedup_old AS (
             SELECT DISTINCT ON (kind, old_id)
                    kind, old_id, new_id, action, created_at, event_id
@@ -924,12 +1003,14 @@ BEGIN
                         JOIN public.reading_tests r_old
                           ON v_grp.kind = 'reading_test' AND r_old.id::text = ae.scope_id
                        WHERE r_old.id <> v_grp.new_id
+                         AND r_old.status = 'archived'
                       UNION ALL
                       SELECT l_old.id AS old_id, ae.action, ae.created_at, ae.id AS event_id
                         FROM active_events ae
                         JOIN public.listening_tests l_old
                           ON v_grp.kind = 'listening_test' AND l_old.id::text = ae.scope_id
                        WHERE l_old.id <> v_grp.new_id
+                         AND l_old.status = 'archived'
                   ) s
                  WHERE NOT EXISTS (
                      SELECT 1 FROM public.content_versions cv

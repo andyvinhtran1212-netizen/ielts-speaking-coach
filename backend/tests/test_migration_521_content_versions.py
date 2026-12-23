@@ -12,6 +12,7 @@ disposable Postgres instance (``REQUIRE_PG=1`` fails if unavailable).
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -54,12 +55,19 @@ def _extract_295_guard_sql() -> str:
     return MIG_295[start:end]
 
 
-async def _exec_pkg_insert(schema: str, test_id: str, title: str, status: str, pkg_id, created_at: str | None = None):
+async def _exec_pkg_insert(
+    schema: str,
+    test_id: str,
+    title: str,
+    status: str,
+    pkg_id,
+    created_at: datetime | None = None,
+):
     conn = await asyncpg.connect(DB)
     try:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.listening_package_import', $1::text, true)", str(pkg_id))
-            if created_at:
+            if created_at is not None:
                 return await conn.fetchval(
                     f"INSERT INTO {schema}.listening_tests (test_id, title, status, content_package_id, created_at) "
                     f"VALUES ($1, $2, $3, $4, $5::timestamptz) RETURNING id",
@@ -81,8 +89,30 @@ async def _exec_pkg_insert(schema: str, test_id: str, title: str, status: str, p
         await conn.close()
 
 
-def _insert_pkg_listening_test(schema: str, test_id: str, title: str, status: str, pkg_id, created_at: str | None = None):
+def _insert_pkg_listening_test(
+    schema: str,
+    test_id: str,
+    title: str,
+    status: str,
+    pkg_id,
+    created_at: datetime | None = None,
+):
     return asyncio.run(_exec_pkg_insert(schema, test_id, title, status, pkg_id, created_at))
+
+
+async def _exec_with_notices(sql: str) -> list[str]:
+    notices: list[str] = []
+    conn = await asyncpg.connect(DB)
+    try:
+        conn.add_log_listener(lambda _c, msg: notices.append(getattr(msg, "message", str(msg))))
+        await conn.execute(sql)
+        return notices
+    finally:
+        await conn.close()
+
+
+def _query_with_notices(sql: str) -> list[str]:
+    return asyncio.run(_exec_with_notices(sql))
 
 
 async def _exec(sql: str, *args):
@@ -537,7 +567,7 @@ def test_postgres_guards_concurrency_atomicity_and_package_immutable(pg_schema):
     r_old = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('G-1', 'Old', 'published') RETURNING id")[0]["id"]
     r_pub = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('G-2', 'Pub', 'published') RETURNING id")[0]["id"]
     _query(f"INSERT INTO {s}.mock_exams (code, title, status, reading_test_id) VALUES ('M-PUB', 'M', 'draft', $1)", r_pub)
-    with pytest.raises(asyncpg.RaiseError, match="content_version_conflict"):
+    with pytest.raises(asyncpg.PostgresError, match="content_version_conflict"):
         _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'bad', 'replace')", r_old, r_pub, actor)
     assert _query(f"SELECT test_id, status FROM {s}.reading_tests WHERE id = $1", r_old)[0]["test_id"] == "G-1"
     assert _query(f"SELECT test_id, status FROM {s}.reading_tests WHERE id = $1", r_pub)[0]["test_id"] == "G-2"
@@ -549,7 +579,7 @@ def test_postgres_guards_concurrency_atomicity_and_package_immutable(pg_schema):
         r_other_fam,
         uuid4(),
     )
-    with pytest.raises(asyncpg.RaiseError, match="content_version_conflict"):
+    with pytest.raises(asyncpg.PostgresError, match="content_version_conflict"):
         _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'bad', 'replace')", r_old, r_other_fam, actor)
 
     # 3) Open class assignment on OLD -> content_version_blocked, zero rows changed (real 306!)
@@ -558,7 +588,7 @@ def test_postgres_guards_concurrency_atomicity_and_package_immutable(pg_schema):
         f"INSERT INTO {s}.class_assignments (skill, content_id, title, status) VALUES ('reading', $1, 'HW', 'published') RETURNING id",
         r_old,
     )[0]["id"]
-    with pytest.raises(asyncpg.RaiseError, match="content_version_blocked"):
+    with pytest.raises(asyncpg.PostgresError, match="content_version_blocked"):
         _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'blocked', 'replace')", r_old, r_new_ok, actor)
     assert _query(f"SELECT test_id, status FROM {s}.reading_tests WHERE id = $1", r_old)[0]["status"] == "published"
     assert _query(f"SELECT test_id, status FROM {s}.reading_tests WHERE id = $1", r_new_ok)[0]["status"] == "draft"
@@ -575,7 +605,7 @@ def test_postgres_guards_concurrency_atomicity_and_package_immutable(pg_schema):
         INSERT INTO {s}.user_feedback (skill, test_id, q_num) VALUES ('reading', 'G-1', 1);
         """
     )
-    with pytest.raises(asyncpg.RaiseError, match="injected_fb_failure"):
+    with pytest.raises(asyncpg.PostgresError, match="injected_fb_failure"):
         _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'fail', 'replace')", r_old, r_new_ok, actor)
     assert _query(f"SELECT test_id, status FROM {s}.reading_tests WHERE id = $1", r_old)[0]["test_id"] == "G-1"
     assert _query(f"SELECT status FROM {s}.reading_tests WHERE id = $1", r_old)[0]["status"] == "published"
@@ -611,7 +641,7 @@ def test_postgres_guards_concurrency_atomicity_and_package_immutable(pg_schema):
     l_draft = _query(
         f"INSERT INTO {s}.listening_tests (test_id, title, status) VALUES ('LPKG-1-D', 'D', 'draft') RETURNING id"
     )[0]["id"]
-    with pytest.raises(asyncpg.RaiseError, match="content_version_package_immutable"):
+    with pytest.raises(asyncpg.PostgresError, match="content_version_package_immutable"):
         _query(f"SELECT {s}.fn_replace_content_version('listening_test', $1, $2, $3, 'pkg', 'replace')", l_pkg, l_draft, actor)
 
 
@@ -652,7 +682,7 @@ def test_postgres_rule_2a_in_place_edit_logging_and_rollback(pg_schema):
 
     # Cross-test target rolls back cleanly (zero new log rows, zero updates)
     before_logs = _query(f"SELECT COUNT(*) c FROM {s}.content_change_log")[0]["c"]
-    with pytest.raises(asyncpg.RaiseError, match="content_change_target_not_found"):
+    with pytest.raises(asyncpg.PostgresError, match="content_change_target_not_found"):
         _query(
             f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['answer'], 'answer_key_fix', 'bad', $3)",
             r_id,
@@ -671,7 +701,7 @@ def test_postgres_rule_2a_in_place_edit_logging_and_rollback(pg_schema):
           FOR EACH ROW EXECUTE FUNCTION {s}.fail_log();
         """
     )
-    with pytest.raises(asyncpg.RaiseError, match="log_write_failed"):
+    with pytest.raises(asyncpg.PostgresError, match="log_write_failed"):
         _query(
             f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['answer'], 'answer_key_fix', 'nope', $3)",
             r_id,
@@ -734,9 +764,10 @@ def test_postgres_backfill_6a_6b_6c_uuid_reverted_and_numbering(pg_schema):
         json.dumps({"thay_bang": str(r_cur)}),
     )
 
-    # 6b fixtures: (b) reverted pair MUST be skipped
-    r_rev_old = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('REV-O', 'RevO', 'published') RETURNING id")[0]["id"]
-    r_rev_new = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('REV-N', 'RevN', 'archived') RETURNING id")[0]["id"]
+    # 6b fixtures: (b) reverted pair MUST be skipped (keep old='archived', new='published'
+    # so the revert filter itself is exercised, not the status guard).
+    r_rev_old = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('REV-O', 'RevO', 'archived') RETURNING id")[0]["id"]
+    r_rev_new = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('REV-N', 'RevN', 'published') RETURNING id")[0]["id"]
     orig_evt = _query(
         f"INSERT INTO {s}.mock_correction_release_events (scope_type, scope_id, action, new_state) "
         f"VALUES ('reading_test', $1, 'dup_cleanup_R', $2::jsonb) RETURNING id",
@@ -752,19 +783,11 @@ def test_postgres_backfill_6a_6b_6c_uuid_reverted_and_numbering(pg_schema):
 
     # 6c fixtures: 2 archived Listening rows + 1 current sharing test_id,
     # PLUS 1 archived row locked by content_package_id (must be skipped cleanly!).
+    # Create att_old1 while l_old1 is still 'published' (trigger 306 forbids new attempts
+    # on archived papers), submit it, then archive l_old1 BEFORE inserting l_cur.
     l_old1 = _query(
         f"INSERT INTO {s}.listening_tests (test_id, title, status, created_at) "
-        f"VALUES ('SH-L', 'Old1', 'archived', '2026-09-01T00:00:00Z') RETURNING id"
-    )[0]["id"]
-    l_old2 = _query(
-        f"INSERT INTO {s}.listening_tests (test_id, title, status, created_at) "
-        f"VALUES ('SH-L', 'Old2', 'archived', '2026-09-02T00:00:00Z') RETURNING id"
-    )[0]["id"]
-    pkg_id = uuid4()
-    l_pkg = _insert_pkg_listening_test(s, "SH-L", "PkgArch", "archived", pkg_id, "2026-09-03T00:00:00Z")
-    l_cur = _query(
-        f"INSERT INTO {s}.listening_tests (test_id, title, status, created_at) "
-        f"VALUES ('SH-L', 'Cur', 'published', '2026-09-10T00:00:00Z') RETURNING id"
+        f"VALUES ('SH-L', 'Old1', 'published', '2026-09-01T00:00:00Z') RETURNING id"
     )[0]["id"]
     att_old1 = _query(
         f"INSERT INTO {s}.listening_test_attempts (test_id, user_id, attempt_purpose, status) "
@@ -773,6 +796,24 @@ def test_postgres_backfill_6a_6b_6c_uuid_reverted_and_numbering(pg_schema):
         uuid4(),
     )[0]["id"]
     _query(f"UPDATE {s}.listening_test_attempts SET status = 'submitted' WHERE id = $1", att_old1)
+    _query(f"UPDATE {s}.listening_tests SET status = 'archived' WHERE id = $1", l_old1)
+    l_old2 = _query(
+        f"INSERT INTO {s}.listening_tests (test_id, title, status, created_at) "
+        f"VALUES ('SH-L', 'Old2', 'archived', '2026-09-02T00:00:00Z') RETURNING id"
+    )[0]["id"]
+    pkg_id = uuid4()
+    l_pkg = _insert_pkg_listening_test(
+        s,
+        "SH-L",
+        "PkgArch",
+        "archived",
+        pkg_id,
+        datetime(2026, 9, 3, tzinfo=timezone.utc),
+    )
+    l_cur = _query(
+        f"INSERT INTO {s}.listening_tests (test_id, title, status, created_at) "
+        f"VALUES ('SH-L', 'Cur', 'published', '2026-09-10T00:00:00Z') RETURNING id"
+    )[0]["id"]
     fb_linked = _query(
         f"INSERT INTO {s}.user_feedback (skill, test_id, q_num, attempt_id) VALUES ('listening', 'SH-L', 5, $1) RETURNING id",
         att_old1,
@@ -814,3 +855,126 @@ def test_postgres_backfill_6a_6b_6c_uuid_reverted_and_numbering(pg_schema):
     assert _query(f"SELECT test_id FROM {s}.listening_tests WHERE id = $1", l_pkg)[0]["test_id"] == "SH-L"
     assert _query(f"SELECT test_id FROM {s}.user_feedback WHERE id = $1", fb_linked)[0]["test_id"] == "SH-L-V1"
     assert _query(f"SELECT test_id FROM {s}.user_feedback WHERE id = $1", fb_unlinked)[0]["test_id"] == "SH-L"
+
+
+def test_postgres_rule_2a_rejects_invalid_and_empty_fields(pg_schema):
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    r_id = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('INV-R', 'R', 'published') RETURNING id")[0]["id"]
+    p_id = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'inv-r-p1') RETURNING id", r_id)[0]["id"]
+    q_id = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, answer, explanation) "
+        f"VALUES ($1, 1, '{{\"value\":\"A\"}}'::jsonb, 'orig') RETURNING id",
+        p_id,
+    )[0]["id"]
+
+    l_id = _query(f"INSERT INTO {s}.listening_tests (test_id, title, status) VALUES ('INV-L', 'L', 'published') RETURNING id")[0]["id"]
+    c_id = _query(f"INSERT INTO {s}.listening_content (test_id, section_num, title) VALUES ($1, 1, 'S1') RETURNING id", l_id)[0]["id"]
+    e_id = _query(
+        f"INSERT INTO {s}.listening_exercises (content_id, exercise_type, payload) "
+        f"VALUES ($1, 'mcq', '{{\"ans\":\"A\"}}'::jsonb) RETURNING id",
+        c_id,
+    )[0]["id"]
+
+    for payload in (
+        [{"id": str(q_id), "payload": {"ans": "Z"}}],
+        [{"id": str(q_id), "answers": {"value": "Z"}}],
+        [{"id": str(q_id)}],
+        ["not-an-object"],
+    ):
+        with pytest.raises(asyncpg.PostgresError, match="content_version_invalid_in_place_fields"):
+            _query(
+                f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['answer'], 'answer_key_fix', 'bad', $3)",
+                r_id,
+                json.dumps(payload),
+                actor,
+            )
+
+    for payload in (
+        [{"id": str(e_id), "answer": {"value": "Z"}}],
+        [{"id": str(e_id)}],
+    ):
+        with pytest.raises(asyncpg.PostgresError, match="content_version_invalid_in_place_fields"):
+            _query(
+                f"SELECT {s}.fn_apply_content_in_place_edit('listening_test', $1, $2::jsonb, ARRAY['payload'], 'answer_key_fix', 'bad', $3)",
+                l_id,
+                json.dumps(payload),
+                actor,
+            )
+
+    assert _query(f"SELECT COUNT(*) c FROM {s}.content_change_log")[0]["c"] == 0
+    assert json.loads(_query(f"SELECT answer FROM {s}.reading_questions WHERE id = $1", q_id)[0]["answer"]) == {"value": "A"}
+    assert _query(f"SELECT explanation FROM {s}.reading_questions WHERE id = $1", q_id)[0]["explanation"] == "orig"
+    assert json.loads(_query(f"SELECT payload FROM {s}.listening_exercises WHERE id = $1", e_id)[0]["payload"]) == {"ans": "A"}
+
+    # Valid explanation-only Reading edit still succeeds
+    ok_res = json.loads(
+        _query(
+            f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['explanation'], 'in_place_edit', 'clarify', $3) AS r",
+            r_id,
+            json.dumps([{"id": str(q_id), "explanation": "updated"}]),
+            actor,
+        )[0]["r"]
+    )
+    assert ok_res["updated_count"] == 1
+    assert _query(f"SELECT explanation FROM {s}.reading_questions WHERE id = $1", q_id)[0]["explanation"] == "updated"
+    assert _query(f"SELECT COUNT(*) c FROM {s}.content_change_log")[0]["c"] == 1
+
+
+def test_postgres_backfill_6b_status_guard_and_chain(pg_schema):
+    s = pg_schema
+
+    # (a) Manually reopened old paper (published -> published): MUST skip
+    r_reopen_old = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('REOP-O', 'ReopenO', 'published') RETURNING id")[0]["id"]
+    r_reopen_new = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('REOP-N', 'ReopenN', 'published') RETURNING id")[0]["id"]
+    _query(
+        f"INSERT INTO {s}.mock_correction_release_events (scope_type, scope_id, action, new_state, created_at) "
+        f"VALUES ('reading_test', $1, 'dup_cleanup_R', $2::jsonb, '2026-10-01T00:00:00Z')",
+        str(r_reopen_old),
+        json.dumps({"thay_bang": str(r_reopen_new)}),
+    )
+
+    # (b) Archived old -> archived new: MUST skip
+    r_arch_old = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('AR-O', 'ArchO', 'archived') RETURNING id")[0]["id"]
+    r_arch_new = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('AR-N', 'ArchN', 'archived') RETURNING id")[0]["id"]
+    _query(
+        f"INSERT INTO {s}.mock_correction_release_events (scope_type, scope_id, action, new_state, created_at) "
+        f"VALUES ('reading_test', $1, 'dup_cleanup_R', $2::jsonb, '2026-10-02T00:00:00Z')",
+        str(r_arch_old),
+        json.dumps({"thay_bang": str(r_arch_new)}),
+    )
+
+    # (c) Chain A (published) -> B (archived) -> C (published): skip A->B, backfill B->C
+    r_chain_a = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('CH-A', 'A', 'published') RETURNING id")[0]["id"]
+    r_chain_b = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('CH-B', 'B', 'archived') RETURNING id")[0]["id"]
+    r_chain_c = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('CH-C', 'C', 'published') RETURNING id")[0]["id"]
+    _query(
+        f"INSERT INTO {s}.mock_correction_release_events (scope_type, scope_id, action, new_state, created_at) "
+        f"VALUES ('reading_test', $1, 'dup_cleanup_R', $2::jsonb, '2026-10-03T00:00:00Z')",
+        str(r_chain_a),
+        json.dumps({"thay_bang": str(r_chain_b)}),
+    )
+    _query(
+        f"INSERT INTO {s}.mock_correction_release_events (scope_type, scope_id, action, new_state, created_at) "
+        f"VALUES ('reading_test', $1, 'dup_cleanup_R', $2::jsonb, '2026-10-04T00:00:00Z')",
+        str(r_chain_b),
+        json.dumps({"thay_bang": str(r_chain_c)}),
+    )
+
+    notices = _query_with_notices(_rewrite_schema(SQL, s))
+    assert any("521 backfill 6b skipped 3 pair(s)" in n for n in notices), notices
+
+    # Skipped rows have zero content_versions entries
+    assert _query(
+        f"SELECT * FROM {s}.content_versions WHERE entity_id = ANY($1::uuid[])",
+        [r_reopen_old, r_reopen_new, r_arch_old, r_arch_new, r_chain_a],
+    ) == []
+
+    # Valid B -> C leg of the chain backfilled cleanly
+    cv_b = _query(f"SELECT version_no, role, replaced_by FROM {s}.content_versions WHERE entity_id = $1", r_chain_b)[0]
+    cv_c = _query(f"SELECT version_no, role FROM {s}.content_versions WHERE entity_id = $1", r_chain_c)[0]
+    assert (cv_b["version_no"], cv_b["role"], cv_b["replaced_by"]) == (1, "old", r_chain_c)
+    assert (cv_c["version_no"], cv_c["role"]) == (2, "current")
