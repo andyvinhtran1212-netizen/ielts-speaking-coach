@@ -60,6 +60,22 @@ def _legacy_ai_usage_schema(monkeypatch):
     monkeypatch.setattr(admin.ai_usage_logger, "is_legacy_schema_error", lambda exc: True)
 
 
+def _regrade_prior_read(monkeypatch):
+    prior = MagicMock()
+    for method in _QUERY_METHODS:
+        getattr(prior, method).return_value = prior
+    prior.execute.return_value = SimpleNamespace(
+        data=[{
+            "feedback": None,
+            "recorded_at": None,
+            "persisted_at": None,
+            "pronunciation_score": None,
+            "pronunciation_fluency": None,
+        }]
+    )
+    monkeypatch.setattr(admin.supabase_admin, "table", lambda _name: prior)
+
+
 _SESSION_FILTERS = {"user_id": None, "user_email": None, "mode": None, "status": None,
                     "error_code": None, "has_error": None, "date_from": None,
                     "date_to": None, "limit": 50, "offset": 0}
@@ -100,7 +116,8 @@ _LEGACY_ORIGINAL = Exception(_DB_ERROR)
                  {"resp": {"id": _ID, "transcript": "", "audio_storage_path": "u/s/r.webm"},
                   "session": {"part": 1, "user_id": _ID}, "question_text": "Why?",
                   "admin_email": "admin@example.test"},
-                 None, None, 502, f"Response {_ID}: không thể tải audio. Vui lòng thử lại.",
+                 None, _regrade_prior_read, 502,
+                 f"Response {_ID}: không thể tải audio. Vui lòng thử lại.",
                  id="regrade-audio-download"),
     pytest.param("admin_patch_d1_question",
                  {"question_id": _ID, "payload": admin.D1QuestionPatchPayload(hint="h")},

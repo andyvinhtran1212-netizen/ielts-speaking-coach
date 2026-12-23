@@ -287,8 +287,27 @@ def test_admin_regrade_returns_502_when_stt_model_retired(monkeypatch):
     monkeypatch.setattr(admin_sessions, "transcribe_from_bytes", whisper.transcribe_from_bytes)
     monkeypatch.setattr(admin_sessions, "recording_path", lambda _r: "u1/s1/r1.webm")
 
+    prior_query = SimpleNamespace(
+        select=lambda *_a, **_kw: prior_query,
+        eq=lambda *_a, **_kw: prior_query,
+        limit=lambda *_a, **_kw: prior_query,
+        execute=lambda: SimpleNamespace(data=[{
+            "feedback": None,
+            "recorded_at": None,
+            "persisted_at": None,
+            "pronunciation_score": None,
+            "pronunciation_fluency": None,
+        }]),
+    )
     storage_bucket = SimpleNamespace(download=MagicMock(return_value=b"fake audio"))
-    monkeypatch.setattr(admin_sessions, "supabase_admin", SimpleNamespace(storage=SimpleNamespace(from_=lambda _b: storage_bucket)))
+    monkeypatch.setattr(
+        admin_sessions,
+        "supabase_admin",
+        SimpleNamespace(
+            storage=SimpleNamespace(from_=lambda _b: storage_bucket),
+            table=lambda _name: prior_query,
+        ),
+    )
     grader_mock = AsyncMock(side_effect=AssertionError("Claude grader must not run"))
     monkeypatch.setattr(admin_sessions, "_claude_grade", grader_mock)
 
