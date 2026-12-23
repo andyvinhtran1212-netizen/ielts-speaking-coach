@@ -51,6 +51,7 @@ export function AdminVocabQuizImport() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [deleteBank, setDeleteBank] = useState<Bank | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [revisionImport, setRevisionImport] = useState<{ code: RevisionCode; file: File } | null>(null);
   const deleteBodyId = useId();
@@ -176,7 +177,7 @@ export function AdminVocabQuizImport() {
   const confirmDelete = async () => {
     const target = deleteBank;
     if (!target || mutationLock.current || !bankCanManage(target)) return;
-    mutationLock.current = true; setBusy(true); setNotice(null);
+    mutationLock.current = true; setBusy(true); setDeleteError(null); setNotice(null);
     const requestId = ++sequence.current; const account = profile.id;
     try {
       const ack = await window.api.delete<unknown>(`/admin/quiz/banks/${encodeURIComponent(target.id)}`);
@@ -184,9 +185,9 @@ export function AdminVocabQuizImport() {
       const canonical = await fetchBanks(skill);
       if (canonical.some((bank) => bank.id === target.id)) throw new Error('Ngân hàng vẫn còn trong danh sách chính thức sau khi xóa.');
       if (requestId !== sequence.current || account !== accountRef.current) return;
-      setBanks(canonical); setDeleteBank(null); setNotice({ kind: 'success', message: 'Đã xóa ngân hàng và đọc lại danh sách chính thức.' });
+      setBanks(canonical); setDeleteBank(null); setDeleteError(null); setNotice({ kind: 'success', message: 'Đã xóa ngân hàng và đọc lại danh sách chính thức.' });
     } catch (caught) {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', message: `Không xác nhận được thao tác xóa: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) setDeleteError(`Không xác nhận được thao tác xóa: ${messageOf(caught)}`);
     } finally { mutationLock.current = false; if (account === accountRef.current) setBusy(false); }
   };
 
@@ -228,8 +229,8 @@ export function AdminVocabQuizImport() {
     {skill === 'grammar' && <AdminGrammarRevision imported={revisionImport} />}
 
     <section className={styles.card}>
-      <header className={styles.cardHead}><div><p className={styles.eyebrow}>Danh sách chính thức</p><h2>Ngân hàng đã có</h2></div><span>{banks.length} ngân hàng</span></header>
-      {loading ? <div className={styles.state}>Đang tải danh sách ngân hàng…</div> : loadFailed ? <div className={styles.state}><strong>Chưa tải được danh sách ngân hàng</strong><p>Thử tải lại để đối chiếu danh sách chính thức từ máy chủ.</p><Button variant="secondary" disabled={busy || checking} onClick={() => void loadCatalog(skill)}>Thử lại</Button></div> : banks.length === 0 ? <div className={styles.state}>Chưa có ngân hàng nào trong khu vực này.</div> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Ngân hàng</th><th>Chủ đề</th><th>Số từ</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{banks.map((bank) => { const topic = topics.find((row) => row.id === bank.topicId); return <tr key={bank.id}><td data-label="Ngân hàng"><strong>{bank.code}</strong><small>{bank.title || 'Chưa đặt tiêu đề'}</small>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</td><td data-label="Chủ đề">{topic ? <a href={`/admin/vocab/topics?skill_area=${skill}&topic=${topic.id}`}>{topic.title}</a> : <span className={cx(styles.chip, styles.chipWarn)}>Không thấy chủ đề</span>}</td><td data-label="Số từ">{bank.wordsCount}</td><td data-label="Trạng thái"><span className={cx(styles.chip, bank.revisionState === 'unknown' ? styles.chipWarn : bank.published ? styles.chipOk : undefined)}>{bankStateLabel(bank)}</span></td><td className={styles.rowActions}><Button variant="danger" size="sm" disabled={busy || !bankCanManage(bank)} onClick={() => setDeleteBank(bank)}>Xóa</Button></td></tr>; })}</tbody></table></div>}
+      <header className={styles.cardHead}><div><p className={styles.eyebrow}>Danh sách chính thức</p><h2>Ngân hàng đã có</h2></div><span>{loadFailed ? '—' : banks.length} ngân hàng</span></header>
+      {loading ? <div className={styles.state}>Đang tải danh sách ngân hàng…</div> : loadFailed ? <div className={styles.state}><strong>Chưa tải được danh sách ngân hàng</strong><p>Thử tải lại để đối chiếu danh sách chính thức từ máy chủ.</p><Button variant="secondary" disabled={busy || checking} onClick={() => void loadCatalog(skill)}>Thử lại</Button></div> : banks.length === 0 ? <div className={styles.state}>Chưa có ngân hàng nào trong khu vực này.</div> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Ngân hàng</th><th>Chủ đề</th><th>Số từ</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{banks.map((bank) => { const topic = topics.find((row) => row.id === bank.topicId); return <tr key={bank.id}><td data-label="Ngân hàng"><strong>{bank.code}</strong><small>{bank.title || 'Chưa đặt tiêu đề'}</small>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</td><td data-label="Chủ đề">{topic ? <a href={`/admin/vocab/topics?skill_area=${skill}&topic=${topic.id}`}>{topic.title}</a> : <span className={cx(styles.chip, styles.chipWarn)}>Không thấy chủ đề</span>}</td><td data-label="Số từ">{bank.wordsCount}</td><td data-label="Trạng thái"><span className={cx(styles.chip, bank.revisionState === 'unknown' ? styles.chipWarn : bank.published ? styles.chipOk : undefined)}>{bankStateLabel(bank)}</span></td><td className={styles.rowActions}><Button variant="danger" size="sm" disabled={busy || !bankCanManage(bank)} onClick={() => { setDeleteError(null); setDeleteBank(bank); }}>Xóa</Button></td></tr>; })}</tbody></table></div>}
     </section>
 
     <AdminV2Dialog
@@ -240,10 +241,10 @@ export function AdminVocabQuizImport() {
       describedBy={deleteBodyId}
       initialFocusRef={deleteCancelRef}
       busy={busy}
-      onClose={() => { if (!busy) setDeleteBank(null); }}
+      onClose={() => { if (!busy) { setDeleteError(null); setDeleteBank(null); } }}
       actions={
         <>
-          <Button ref={deleteCancelRef} variant="secondary" disabled={busy} onClick={() => setDeleteBank(null)}>Hủy</Button>
+          <Button ref={deleteCancelRef} variant="secondary" disabled={busy} onClick={() => { setDeleteError(null); setDeleteBank(null); }}>Hủy</Button>
           <Button variant="danger" loading={busy} loadingLabel="Đang xác minh…" onClick={() => void confirmDelete()}>Xóa ngân hàng</Button>
         </>
       }
@@ -251,6 +252,7 @@ export function AdminVocabQuizImport() {
       <div className={styles.dialogStack}>
         <p id={deleteBodyId} className={styles.dialogBody}>Ngân hàng và toàn bộ câu hỏi của ngân hàng sẽ bị xóa. Giao diện chỉ cập nhật sau khi backend xác nhận và danh sách chính thức không còn ngân hàng này.</p>
         <strong>{deleteBank?.code} · {deleteBank?.title || 'Chưa đặt tiêu đề'}</strong>
+        {deleteError ? <p className={cx(styles.banner, styles.bannerError)} role="alert">{deleteError}</p> : null}
       </div>
     </AdminV2Dialog>
   </AdminV2Page>;

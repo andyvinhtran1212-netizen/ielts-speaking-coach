@@ -127,7 +127,7 @@ export function AdminVocabExercises() {
   const rows = snapshot[status];
   const selectedRows = useMemo(() => rows.filter((row) => selected.has(row.id)), [rows, selected]);
   const parsedWords = useMemo(() => parseTargetWords(wordsInput), [wordsInput]);
-  const countLabel = (item: Status) => snapshot[item].length === LIMIT ? `${LIMIT}+` : String(snapshot[item].length);
+  const countLabel = (item: Status) => loadFailed ? '—' : snapshot[item].length === LIMIT ? `${LIMIT}+` : String(snapshot[item].length);
 
   const chooseStatus = (next: Status) => {
     if (loading || busy || next === status) return;

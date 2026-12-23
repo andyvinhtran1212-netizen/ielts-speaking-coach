@@ -62,7 +62,7 @@ describe('K-D52-S076 AdminVocabD1Curation Vietnamese labels', () => {
 
     const { container } = render(<AdminVocabD1Curation />);
 
-    expect(await screen.findByText('mitigate', { selector: 'strong.avv-target' })).toBeTruthy();
+    expect(await screen.findByText('mitigate', { selector: 'strong[data-vocab-target]' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'D1 Curation' })).toBeTruthy();
     expect(screen.getByRole('link', { name: '← Không gian từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
 

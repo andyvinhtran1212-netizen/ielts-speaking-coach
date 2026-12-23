@@ -203,4 +203,52 @@ describe('K-D52-S076: AdminVocabEditorial localizes UI chrome while keeping cano
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận khôi phục' }));
     expect(await screen.findByText('Đã khôi phục về phiên bản 1 và xác nhận lại phiên bản hiện hành.')).toBeTruthy();
   });
+
+  it('renders rollback failure inside the open confirmation dialog', async () => {
+    const readyGate = {
+      states: { language: 'approved', pedagogy: 'approved', assessment: 'approved' },
+      pending_review_types: [],
+      has_distinct_reviewers: true,
+      reviews_ready: true,
+    };
+    const v1Published = {
+      id: 'version-1',
+      version_number: 1,
+      status: 'published',
+      content: { title_vi: 'Cũ', usage_vi: 'Ví dụ' },
+      sources: [],
+      tasks: [baseTask],
+      reviews: [],
+      review_gate: readyGate,
+    };
+    const multiUnit = {
+      ...unit,
+      status: 'published',
+      current_published_version_id: 'version-3',
+      versions: [
+        { id: 'version-1', unit_id: 'unit-1', version_number: 1, status: 'published', task_count: 1, dimensions: ['meaning_recall'], review_count: 3, review_gate: readyGate },
+      ],
+    };
+    const get = vi.fn(async (url: string) => {
+      if (url.startsWith('/admin/vocabulary/editorial/units?')) {
+        return { items: [multiUnit], total: 1, offset: 0, limit: 100 };
+      }
+      if (url === '/admin/vocabulary/editorial/units/unit-1') {
+        return { unit: multiUnit, versions: [v1Published], events: [], events_total: 0, events_has_more: false };
+      }
+      return {};
+    });
+    const post = vi.fn(async () => { throw new Error('500 rollback failed'); });
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
+
+    render(<AdminVocabEditorial />);
+    expect(await screen.findByText('Biên tập học liệu từ vựng')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục về v1' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận khôi phục' }));
+
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(within(dialog).getByText(/Không khôi phục được unit: 500 rollback failed/)).toBeTruthy();
+  });
 });

@@ -127,8 +127,8 @@ describe('AdminVocabQuizAnalytics localization (K-D52-S076)', () => {
       skills: [{ skill: 'meaning', total: 4, wrong: 1, error_rate: 0.25 }],
     });
     expect(await screen.findByText('mitigate', { exact: true })).toBeTruthy();
-    expect(container.querySelectorAll('.avv-error-table p.avv-eyebrow')).toHaveLength(2);
-    for (const el of container.querySelectorAll('.avv-error-table p.avv-eyebrow')) {
+    expect(container.querySelectorAll('.avv-error-table p[data-error-eyebrow]')).toHaveLength(2);
+    for (const el of container.querySelectorAll('.avv-error-table p[data-error-eyebrow]')) {
       expect(el.textContent).toBe('Tỉ lệ sai');
     }
     expect(screen.queryByText('Error rate', { exact: true })).toBeNull();
@@ -147,9 +147,11 @@ describe('AdminVocabQuizAnalytics localization (K-D52-S076)', () => {
     expect(rollupAlert.textContent).not.toMatch(/Backend|rollup/i);
 
     fireEvent.click(screen.getByRole('tab', { name: /Từ khó/ }));
-    const banksAlert = await screen.findByText(/Máy chủ trả danh sách bộ không đúng định dạng/);
-    expect(banksAlert.getAttribute('role')).toBe('alert');
+    const banksAlert = (await screen.findByText(/Máy chủ trả danh sách bộ không đúng định dạng/)).closest('[role="alert"]') as HTMLElement;
+    expect(banksAlert).toBeTruthy();
     expect(banksAlert.textContent).not.toMatch(/bộ từ|bank/i);
+    expect(within(banksAlert).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(screen.queryByText('Chọn một bộ để xem mục/kỹ năng dễ sai.')).toBeNull();
   });
 
   it('localizes banks fetch failure banner cleanly without bộ từ or bank wording', async () => {
@@ -163,8 +165,10 @@ describe('AdminVocabQuizAnalytics localization (K-D52-S076)', () => {
     await screen.findByText(/Máy chủ trả kết quả học viên không đúng định dạng/);
 
     fireEvent.click(screen.getByRole('tab', { name: /Từ khó/ }));
-    const failAlert = await screen.findByText(/Không tải được danh sách bộ: 503/);
-    expect(failAlert.getAttribute('role')).toBe('alert');
+    const failAlert = (await screen.findByText(/Không tải được danh sách bộ: 503/)).closest('[role="alert"]') as HTMLElement;
+    expect(failAlert).toBeTruthy();
     expect(failAlert.textContent).not.toMatch(/bộ từ|bank/i);
+    expect(within(failAlert).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(screen.queryByText('Chọn một bộ để xem mục/kỹ năng dễ sai.')).toBeNull();
   });
 });

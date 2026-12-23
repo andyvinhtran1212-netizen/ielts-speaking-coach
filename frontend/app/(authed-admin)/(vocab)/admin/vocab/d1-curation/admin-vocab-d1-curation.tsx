@@ -228,7 +228,7 @@ export function AdminVocabD1Curation() {
         actions={
           <div className={styles.countCard}>
             <span>Đang hiển thị</span>
-            <strong>{rows.length}/{total}</strong>
+            <strong>{error ? '—' : `${rows.length}/${total}`}</strong>
           </div>
         }
       />
@@ -257,7 +257,7 @@ export function AdminVocabD1Curation() {
               return <Fragment key={row.id}>
                 <tr>
                   <td data-label="Từ / ngữ cảnh"><strong>{row.headword || '—'}</strong><p className={styles.monoCopy}>{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
-                  <td data-label="Đáp án"><strong className={cx('avv-target', styles.target)}>{row.targetAnswer}</strong>{row.hint ? <small>Gợi ý: {row.hint}</small> : null}</td>
+                  <td data-label="Đáp án"><strong data-vocab-target="" className={styles.target}>{row.targetAnswer}</strong>{row.hint ? <small>Gợi ý: {row.hint}</small> : null}</td>
                   <td data-label="Nguồn"><span className={cx(styles.chip, row.generatedBy === 'fallback_evidence' ? styles.chipWarn : styles.chipOk)}>{row.generatedBy === 'fallback_evidence' ? 'dự phòng' : row.generatedBy}</span></td>
                   <td data-label="Số lượt làm">{row.attemptCount}</td>
                   <td data-label="Trạng thái"><span className={cx(styles.chip, row.isActive ? styles.chipOk : undefined)}>{row.isActive ? 'đang hoạt động' : 'đã lưu trữ'}</span></td>

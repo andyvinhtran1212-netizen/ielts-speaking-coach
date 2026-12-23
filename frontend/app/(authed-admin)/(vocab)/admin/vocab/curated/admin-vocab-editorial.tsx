@@ -126,6 +126,7 @@ export function AdminVocabEditorial() {
   const [reviewNotes, setReviewNotes] = useState('');
   const [validation, setValidation] = useState<{ versionId: string; valid: boolean; errors: string[] } | null>(null);
   const [rollbackVersion, setRollbackVersion] = useState<VersionDetail | null>(null);
+  const [rollbackError, setRollbackError] = useState<string | null>(null);
   const rollbackBodyId = useId();
   const catalogSequence = useRef(0);
   const detailSequence = useRef(0);
@@ -298,14 +299,15 @@ export function AdminVocabEditorial() {
 
   const rollback = async () => {
     if (!detail || !rollbackVersion || busy) return;
-    setBusy(true); setNotice(null);
+    setBusy(true); setRollbackError(null); setNotice(null);
     try {
       await window.api.post<unknown>(`/admin/vocabulary/units/${encodeURIComponent(detail.unit.id)}/rollback`, { version_id: rollbackVersion.id });
       const versionNumber = rollbackVersion.versionNumber;
       setRollbackVersion(null);
+      setRollbackError(null);
       const readback = await refreshCanonical(`Đã khôi phục về phiên bản ${versionNumber} và xác nhận lại phiên bản hiện hành.`);
       if (readback === 'ok') requestAnimationFrame(() => detailHeadingRef.current?.focus());
-    } catch (caught) { setNotice({ kind: 'error', message: `Không khôi phục được unit: ${messageOf(caught)}` }); }
+    } catch (caught) { setRollbackError(`Không khôi phục được unit: ${messageOf(caught)}`); }
     finally { setBusy(false); }
   };
 
@@ -385,7 +387,7 @@ export function AdminVocabEditorial() {
 
           {tab === 'history' ? <section className={cx('avv-editorial-history', styles.panel)}><h3>Lịch sử xuất bản</h3>{detail.events.length ? <><ol className={styles.historyList}>{detail.events.map((event, index) => <li key={String(event.id || index)}><span className={cx(styles.chip, event.action === 'publish' ? styles.chipOk : styles.chipWarn)}>{labelOf(EVENT_ACTION_LABELS, event.action, 'Sự kiện khác')}</span><strong>v{detail.versions.find((version) => version.id === event.version_id)?.versionNumber || '?'}</strong><time>{formatDate(event.created_at)}</time><code className={styles.code}>{String(event.actor_id || 'system')}</code></li>)}</ol>{detail.eventsHasMore ? <p className={cx(styles.banner, styles.bannerWarning)}>Đang hiển thị {detail.events.length}/{detail.eventsTotal} sự kiện mới nhất.</p> : null}</> : <div className={styles.state}>Chưa có sự kiện xuất bản.</div>}</section> : null}
 
-          <footer className={styles.footerActions}><div className={styles.footerGroup}><Button variant="secondary" disabled={busy} onClick={() => void validate()}>{busy ? 'Đang xử lý…' : 'Kiểm tra điều kiện xuất bản'}</Button>{validation?.versionId === selectedVersion.id ? <span className={cx(styles.chip, validation.valid ? styles.chipOk : styles.chipWarn)}>{validation.valid ? 'Đạt kiểm tra' : `${validation.errors.length} lỗi`}</span> : <span className={styles.chip}>Chưa kiểm tra phiên này</span>}</div><div className={styles.footerGroup}>{selectedVersion.status === 'published' && selectedVersion.id !== detail.unit.currentPublishedVersionId ? <Button ref={rollbackTriggerRef} variant="danger" disabled={busy} onClick={() => setRollbackVersion(selectedVersion)}>Khôi phục về v{selectedVersion.versionNumber}</Button> : null}{['draft', 'in_review'].includes(selectedVersion.status) ? <Button variant="primary" disabled={busy || validation?.versionId !== selectedVersion.id || !validation.valid || !selectedVersion.reviewGate.reviewsReady} onClick={() => void publish()}>Xuất bản phiên bản</Button> : null}</div></footer>
+          <footer className={styles.footerActions}><div className={styles.footerGroup}><Button variant="secondary" disabled={busy} onClick={() => void validate()}>{busy ? 'Đang xử lý…' : 'Kiểm tra điều kiện xuất bản'}</Button>{validation?.versionId === selectedVersion.id ? <span className={cx(styles.chip, validation.valid ? styles.chipOk : styles.chipWarn)}>{validation.valid ? 'Đạt kiểm tra' : `${validation.errors.length} lỗi`}</span> : <span className={styles.chip}>Chưa kiểm tra phiên này</span>}</div><div className={styles.footerGroup}>{selectedVersion.status === 'published' && selectedVersion.id !== detail.unit.currentPublishedVersionId ? <Button ref={rollbackTriggerRef} variant="danger" disabled={busy} onClick={() => { setRollbackError(null); setRollbackVersion(selectedVersion); }}>Khôi phục về v{selectedVersion.versionNumber}</Button> : null}{['draft', 'in_review'].includes(selectedVersion.status) ? <Button variant="primary" disabled={busy || validation?.versionId !== selectedVersion.id || !validation.valid || !selectedVersion.reviewGate.reviewsReady} onClick={() => void publish()}>Xuất bản phiên bản</Button> : null}</div></footer>
           {validation?.versionId === selectedVersion.id && !validation.valid ? <div className={cx(styles.banner, styles.bannerWarning)}><strong>Điều kiện xuất bản chưa đạt</strong><ul>{validation.errors.map((item) => <li key={item}>{item}</li>)}</ul></div> : null}
         </>}
       </section>
@@ -399,10 +401,10 @@ export function AdminVocabEditorial() {
       describedBy={rollbackBodyId}
       initialFocusRef={rollbackCancelRef}
       busy={busy}
-      onClose={() => { if (!busy) setRollbackVersion(null); }}
+      onClose={() => { if (!busy) { setRollbackError(null); setRollbackVersion(null); } }}
       actions={
         <>
-          <Button ref={rollbackCancelRef} variant="secondary" disabled={busy} onClick={() => setRollbackVersion(null)}>Hủy</Button>
+          <Button ref={rollbackCancelRef} variant="secondary" disabled={busy} onClick={() => { setRollbackError(null); setRollbackVersion(null); }}>Hủy</Button>
           <Button variant="danger" loading={busy} loadingLabel="Đang xác minh…" onClick={() => void rollback()}>Xác nhận khôi phục</Button>
         </>
       }
@@ -410,6 +412,7 @@ export function AdminVocabEditorial() {
       <p id={rollbackBodyId} className={styles.dialogBody}>
         Lịch sử làm bài và xuất bản không bị xóa. Máy chủ chỉ đổi phiên bản đang phát hành sau khi xác minh phiên bản thuộc đúng unit.
       </p>
+      {rollbackError ? <p className={cx(styles.banner, styles.bannerError)} role="alert">{rollbackError}</p> : null}
     </AdminV2Dialog>
   </AdminV2Page>;
 }

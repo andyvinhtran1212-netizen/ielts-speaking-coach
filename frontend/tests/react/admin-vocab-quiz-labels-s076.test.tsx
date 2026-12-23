@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AdminVocabQuizImport } from '@/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import';
 import { metadata as quizMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/quiz/page';
@@ -8,6 +8,12 @@ const params = vi.hoisted(() => new URLSearchParams());
 vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
 vi.mock('@/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-grammar-revision', () => ({ AdminGrammarRevision: () => null }));
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -140,5 +146,31 @@ describe('AdminVocabQuizImport Vietnamese labels (K-D52-S076)', () => {
     const commitCalls = upload.mock.calls.filter(([path]) => String(path).includes('dry_run=false'));
     expect(commitCalls).toHaveLength(1);
     expect(commitCalls[0][0]).toBe(`/admin/quiz/import?dry_run=false&topic_id=${encodeURIComponent(topicId)}`);
+  });
+
+  it('renders delete bank failure inside the open confirmation dialog', async () => {
+    const topicId = '11111111-1111-4111-8111-111111111111';
+    const bankId = '22222222-2222-4222-8222-222222222222';
+    const get = vi.fn(async (path: string) => {
+      if (path.startsWith('/admin/content-topics')) {
+        return [{ id: topicId, slug: 'work', title: 'Work', skill_area: 'vocab', title_vi: null, description: null, order: 1, is_published: true }];
+      }
+      if (path.startsWith('/admin/quiz/banks')) {
+        return [{ id: bankId, topic_id: topicId, code: 'L02', title: 'Work Bank', skill_area: 'vocab', words_count: 15, source: null, version: 1, is_published: true, updated_at: null }];
+      }
+      throw new Error(`Unexpected GET: ${path}`);
+    });
+    const del = vi.fn(async () => { throw new Error('409 bank locked'); });
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post: vi.fn(), patch: vi.fn(), delete: del, upload: vi.fn() } });
+
+    render(<AdminVocabQuizImport />);
+    expect(await screen.findByText('L02')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xóa Quick‑Check bank?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xóa ngân hàng' }));
+
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(within(dialog).getByText(/Không xác nhận được thao tác xóa: 409 bank locked/)).toBeTruthy();
   });
 });

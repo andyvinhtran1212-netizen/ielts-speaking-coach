@@ -33,7 +33,7 @@
 
 .filterbar.filterbar {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) minmax(220px, 1.5fr) auto;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr) minmax(160px, 1.3fr) max-content;
   gap: var(--av2-space-4);
   align-items: end;
   padding: var(--av2-space-6);
@@ -80,7 +80,8 @@
 .filterActions {
   display: flex;
   gap: var(--av2-space-3);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .banner.banner {
