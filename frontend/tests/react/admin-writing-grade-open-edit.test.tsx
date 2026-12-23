@@ -34,7 +34,7 @@ const FEEDBACK = {
   aiContentAnalysis: { likelihood: 'low' },
 };
 
-function setupApi(status = 'graded') {
+function setupApi(status = 'graded', overrides: Record<string, unknown> = {}) {
   get = vi.fn().mockImplementation((path: string) => {
     const id = /essays\/([^/?]+)/.exec(path)?.[1];
     if (id === 'essay-broken') return Promise.reject(new Error('Không tìm thấy bài.'));
@@ -46,7 +46,7 @@ function setupApi(status = 'graded') {
       essay_text: 'People goes. Very big.',
       instructor_note: 'Note cũ.',
       student: { student_code: 'HS-01', full_name: 'Học viên A' },
-      feedback: { overall_band_score: 6.5, feedback_json: structuredClone(FEEDBACK) },
+      feedback: { overall_band_score: 6.5, feedback_json: structuredClone({ ...FEEDBACK, ...overrides }) },
     });
   });
   patch = vi.fn().mockResolvedValue({ status: 'reviewed', is_manually_edited: true });
@@ -97,8 +97,8 @@ const section = (key: string) => document.getElementById(`section-${key}`) as HT
 const selectedTab = () => document.querySelector('.grade-tabs [aria-selected="true"]')?.id;
 const warning = () => document.getElementById('alert-area')?.textContent ?? '';
 
-async function openPage(status?: string) {
-  setupApi(status);
+async function openPage(status?: string, overrides?: Record<string, unknown>) {
+  setupApi(status, overrides);
   const view = render(<AdminWritingGradeBehavior />);
   await screen.findByText('overview:Good structure.');
   return view;
@@ -273,5 +273,96 @@ describe('WRITING-GRADE-OPEN-EDIT-LOST-1 text typed in an open section', () => {
     view.rerender(<AdminWritingGradeBehavior />);
     await waitFor(() => expect(screen.getByText(/Không tìm thấy bài/)).toBeTruthy());
     expect(leaveIsAsked()).toBe(false);
+  });
+});
+
+describe('WRITING-GRADE-MISTAKE-CARD-SWITCH-1 moving from mistake card A to card B', () => {
+  const [A, B] = [
+    { ...FEEDBACK.mistakeAnalysis[0], severity: 'high' },
+    { ...FEEDBACK.mistakeAnalysis[1], severity: 'low' },
+  ];
+  const editor = () => within(section('mistakes').querySelector('.section-edit') as HTMLElement);
+  const box = (label: string) => editor().getByLabelText(label) as HTMLTextAreaElement;
+  const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
+  // The open card hides its own "Sửa", so with A open the first one left is card B's.
+  const edit = () => fireEvent.click(editor().getAllByRole('button', { name: 'Sửa' })[0]);
+
+  async function openCardA(mistakes: unknown[] = [A, B]) {
+    await openPage('graded', { mistakeAnalysis: mistakes });
+    fireEvent.click(document.getElementById('tab-loi') as HTMLElement);
+    openSection('mistakes');
+    edit();
+  }
+
+  it('keeps the text typed in A and sends it, with the other fields of A untouched', async () => {
+    await openCardA();
+    type('Câu sửa', TYPED);
+    edit();
+    expect(box('Câu gốc').value).toBe(B.original);
+    expect(editor().getByText(TYPED)).toBeTruthy();
+    // Still not in the draft, so saving is still held back.
+    saveAll();
+    expect(patch).not.toHaveBeenCalled();
+
+    fireEvent.click(editor().getByRole('button', { name: 'Lưu vào draft' }));
+    saveAll();
+    expect(patch.mock.calls[0][1].mistakeAnalysis).toEqual([{ ...A, suggestion: TYPED }, B]);
+  });
+
+  it('Hủy on B drops only the text of B; Hủy on the section drops both', async () => {
+    await openCardA();
+    type('Câu sửa', TYPED);
+    edit();
+    type('Câu sửa', 'Chữ của B.');
+    fireEvent.click(editor().getAllByRole('button', { name: 'Hủy' })[0]);
+    expect(editor().getByText(TYPED)).toBeTruthy();
+    expect(editor().getByText(B.suggestion)).toBeTruthy();
+
+    fireEvent.click(editor().getByRole('button', { name: 'Hủy' }));
+    saveAll();
+    expect(patch.mock.calls[0][1].mistakeAnalysis).toEqual([A, B]);
+  });
+
+  it.each([
+    ['a missing required field', { ...A, explanation: '' }],
+    ['a missing field without a box', { ...A, criterion: undefined }],
+    ['a trailing space', { ...A, suggestion: 'People go. ' }],
+  ])('A only looked at, with %s: B opens and nothing counts as changed', async (_name, card) => {
+    await openCardA([card, B]);
+    edit();
+    expect(box('Câu gốc').value).toBe(B.original);
+    expect(editor().queryByRole('alert')).toBeNull();
+    expect(leaveIsAsked()).toBe(false);
+    saveAll();
+    expect(patch.mock.calls[0][1].mistakeAnalysis).toEqual([JSON.parse(JSON.stringify(card)), B]);
+  });
+
+  it('A with an emptied box stays open, says so, and gets the cursor in that box', async () => {
+    await openCardA();
+    type('Câu gốc', TYPED);
+    type('Giải thích', '  ');
+    edit();
+    expect(box('Câu gốc').value).toBe(TYPED);
+    expect(editor().getAllByRole('button', { name: 'Xong' })).toHaveLength(1);
+    expect(editor().getAllByRole('alert')[0].textContent).toBe('Không thể lưu khi còn trống: Giải thích.');
+    expect(document.activeElement).toBe(box('Giải thích'));
+  });
+
+  it.each([
+    ['Loại lỗi', { ...A, mistakeType: '' }],
+    ['Tiêu chí', { ...A, criterion: '' }],
+  ])('A edited while its "%s" is missing stays open, names that field and is scrolled to', async (label, card) => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this); };
+    try {
+      await openCardA([card, B]);
+      type('Câu sửa', TYPED);
+      edit();
+      expect(box('Câu sửa').value).toBe(TYPED);
+      expect(editor().getAllByRole('alert')[0].textContent).toBe(`Không thể lưu khi còn trống: ${label}.`);
+      expect(scrolled.some((element) => element.contains(box('Câu sửa')))).toBe(true);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
   });
 });

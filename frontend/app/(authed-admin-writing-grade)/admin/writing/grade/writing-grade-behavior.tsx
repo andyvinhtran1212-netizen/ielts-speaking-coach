@@ -1260,7 +1260,7 @@ export function AdminWritingGradeBehavior({
   // with a visible warning, and the open section is brought into view.
   // Updated every render below.
   const openEditGuardRef = useRef<{ editing: string | null; dirty: boolean }>({ editing: null, dirty: false });
-  const [revealEdit, setRevealEdit] = useState<{ section: string } | null>(null);
+  const [revealEdit, setRevealEdit] = useState<{ section: string; openCard?: boolean } | null>(null);
   const blockOnPendingEdit = useCallback(() => {
     const { editing: section, dirty: pending } = openEditGuardRef.current;
     if (!pending || !section) return false;
@@ -1276,6 +1276,14 @@ export function AdminWritingGradeBehavior({
   useEffect(() => {
     if (!revealEdit) return;
     const editor = document.querySelector(`#section-${revealEdit.section} .section-edit`);
+    if (revealEdit.openCard) {
+      // The open card holds the text; a missing field can be one it has no box for.
+      const card = editor?.querySelector('.mistake-edit-fields');
+      const empty = Array.from(card?.querySelectorAll('textarea') ?? []).find((box) => !box.value.trim());
+      (empty ?? card)?.scrollIntoView?.({ block: 'center' });
+      empty?.focus({ preventScroll: true });
+      return;
+    }
     const field = editor?.querySelector<HTMLElement>('textarea:not(:disabled), input:not(:disabled)')
       ?? editor?.querySelector<HTMLElement>('button:not(:disabled)');
     field?.scrollIntoView?.({ block: 'center' });
@@ -1902,12 +1910,13 @@ export function AdminWritingGradeBehavior({
 
   const criteriaJsonDirty = editing === 'criteria' && editRaw !== editInitialRaw;
   const openMistakeData = mistakeEntries.find((entry) => entry.id === mistakeCardEdit?.id)?.data;
+  const openMistakeCardChanged = mistakeCardEdit !== null && (['original', 'suggestion', 'explanation'] as const)
+    .some((field) => mistakeCardEdit[field] !== String(openMistakeData?.[field] ?? ''));
   const hasOpenMistakeCardChanges =
     editing === 'mistakes'
     && mistakesMode === 'cards'
     && (
-      (mistakeCardEdit !== null && (['original', 'suggestion', 'explanation'] as const)
-        .some((field) => mistakeCardEdit[field] !== String(openMistakeData?.[field] ?? '')))
+      openMistakeCardChanged
       || mistakeEntries.some((entry) => entry.removed)
       || JSON.stringify(mistakeEntries.map((entry) => entry.data))
         !== JSON.stringify(
@@ -1941,6 +1950,23 @@ export function AdminWritingGradeBehavior({
     && editRaw !== (editing === 'instructor-note' ? view.workspace.instructorNote : editInitialRaw);
   const hasPendingOpenEdit = hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges || hasOpenTakeawayLineChanges;
   const hasUncommittedEdits = dirty || hasPendingOpenEdit;
+  // Opening another card first commits the open one (same checks as Xong), so
+  // typed text is never dropped. A card opened only to look at is just closed:
+  // an old card with a missing field must not hold the grader there.
+  const startMistakeEdit = ({ id }: MistakeDraftEntry) => {
+    const entries = openMistakeCardChanged ? applyActiveMistakeInlineEdit() : mistakeEntries;
+    if (!entries) { setRevealEdit({ section: 'mistakes', openCard: true }); return; }
+    const target = entries.find((entry) => entry.id === id);
+    if (!target) return;
+    setEditError('');
+    setMistakeCardEdit({
+      id,
+      original: String(target.data.original ?? ''),
+      suggestion: String(target.data.suggestion ?? ''),
+      explanation: String(target.data.explanation ?? ''),
+      error: '',
+    });
+  };
   openEditGuardRef.current = { editing, dirty: hasPendingOpenEdit };
   const setCriterionBand = (slot: string, value: string) => {
     if (!blindActive && criteriaJsonDirty) return;
@@ -2086,16 +2112,7 @@ export function AdminWritingGradeBehavior({
                 onChangeTakeawayLines={(patch) => setTakeawayLines((current) => ({ ...current, ...patch }))}
                 onSaveTakeawayLines={saveTakeawayLinesDraft}
                 onSwitchTakeawaysJson={switchTakeawaysToJson}
-                onStartMistakeEdit={(entry) => {
-                  setEditError('');
-                  setMistakeCardEdit({
-                    id: entry.id,
-                    original: String(entry.data.original ?? ''),
-                    suggestion: String(entry.data.suggestion ?? ''),
-                    explanation: String(entry.data.explanation ?? ''),
-                    error: '',
-                  });
-                }}
+                onStartMistakeEdit={startMistakeEdit}
                 onChangeMistakeEdit={(patch) => setMistakeCardEdit((current) => (current ? { ...current, ...patch, error: '' } : current))}
                 onApplyMistakeEdit={() => { void applyActiveMistakeInlineEdit(); }}
                 onCancelMistakeEdit={() => { setMistakeCardEdit(null); setEditError(''); }}
