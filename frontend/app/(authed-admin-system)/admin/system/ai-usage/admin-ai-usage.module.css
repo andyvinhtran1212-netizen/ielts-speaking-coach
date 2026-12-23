@@ -1,0 +1,273 @@
+/*
+ * v2 styles for /admin/system/ai-usage (mục 669 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ */
+
+.shell.shell {
+  min-width: 0;
+  max-width: 1200px;
+}
+
+.controls.controls {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.periodField.periodField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.select.select {
+  min-width: 140px;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+}
+
+.select.select:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.notice.notice,
+.notice.notice p {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.banners.banners {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  min-width: 0;
+}
+
+.errorDetail.errorDetail {
+  display: block;
+  margin-top: var(--av2-space-1);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.state.state {
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-w) dashed var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.summary.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--av2-space-5);
+  min-width: 0;
+}
+
+.summaryCard.summaryCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.summaryCard.summaryCard span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.summaryCard.summaryCard strong {
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.countBadge.countBadge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.services.services {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--av2-space-5);
+  min-width: 0;
+}
+
+.serviceCard.serviceCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.serviceCard.serviceCard span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.serviceCard.serviceCard strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.serviceCard.serviceCard small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.users.users {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  min-width: 0;
+}
+
+.userCard.userCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  min-width: 0;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.userHead.userHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av2-space-5);
+  flex-wrap: wrap;
+}
+
+.userIdentity.userIdentity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.userIdentity.userIdentity strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-16);
+}
+
+.userIdentity.userIdentity span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.userIdentity.userIdentity code {
+  align-self: flex-start;
+  padding: 1px var(--av2-space-2);
+  background: var(--av2-off);
+  color: var(--av2-ink);
+  border-radius: var(--av2-radius);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--av2-fs-12);
+  overflow-wrap: anywhere;
+}
+
+.userTotal.userTotal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--av2-space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.userTotal.userTotal strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-18);
+}
+
+.userTotal.userTotal span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.userServices.userServices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--av2-space-3);
+  margin: 0;
+  padding-top: var(--av2-space-4);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.userServices.userServices > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--av2-space-3);
+  min-width: 0;
+}
+
+.userServices.userServices dt {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.userServices.userServices dd {
+  margin: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .userTotal.userTotal {
+    align-items: flex-start;
+  }
+
+  .summary.summary {
+    grid-template-columns: 1fr;
+  }
+}
