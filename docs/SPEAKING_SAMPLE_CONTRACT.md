@@ -13,7 +13,7 @@ này quy định repo VIDEO MAKING giao gì và web kiểm gì trước khi nh�
 ## 1. Danh sách đề dự kiến
 
 `backend/content/library/speaking-samples-manifest.json` liệt kê 210 đề có thể lên kệ,
-lấy từ ngân hàng `backend/content/speaking_bank/`:
+lấy từ ngân hàng `backend/content/speaking_bank/` của repo nội dung riêng (đặt `AVER_CONTENT_DIR`, xem `docs/PRIVATE_CONTENT.md`):
 
 | Part | Số đề | Nguồn câu chữ |
 |---|---|---|

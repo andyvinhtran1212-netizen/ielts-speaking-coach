@@ -1437,3 +1437,11 @@ The sample papers for the import screens leave the public repository (item 719).
 | `backend/tests/test_web_readiness_all_types.py` over three real Listening papers | Same file: one invented section each for the flow-chart, matching and mixed multi-select types, with 0 unknown blocks |
 | `backend/tests/test_reading_content_format_v2_examples.py` over three real worked examples | Same file and assertions over the invented files in `backend/tests/reading_samples.py` |
 | `frontend/tests/sprint-20-13a-standards-fidelity.test.mjs` "Gold reference is in the cluster docs" (source regex over an HTML file with a real paper) | None: the file is in the private content repository |
+
+The Speaking bank, the Writing batch and the Vocabulary pilot leave the public repository (item 719). `backend/tests/practice_bank_samples.py` builds invented ones with the same shape; checks about the real content run in the private content repository.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_reviewed_speaking_bank.py`, `test_import_speaking_bank_admin.py` over the real bank | Same importer and build checks over an invented bank, plus a build that stops when a topic has no edited prompts |
+| `backend/tests/test_import_writing_prompts.py`: scope, image list, seed quotes, retired place names and review flags of the real batch | None here: they check the content, not the importer. Every validator, planning and storage check stays, over an invented batch |
+| `backend/tests/test_vocab_units.py`, `test_vocab_context_links.py`, `test_vocab_speaking_recommendations.py`: counts, probes and signal states of the real pilot | Validator, grader and signal-matching checks over an invented pilot |

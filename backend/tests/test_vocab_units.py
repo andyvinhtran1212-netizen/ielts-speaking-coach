@@ -677,61 +677,41 @@ def test_curated_runbook_names_the_canonical_migration_sequence():
     assert "Migration 222:" not in runbook
 
 
-def test_curated_pilot_is_valid_and_model_answers_pass_server_grader():
-    from scripts.seed_vocab_curated import CONTENT_FILE, load_pilot, validate_pilot
+def test_complete_pilot_is_valid_and_wrong_model_answer_is_reported():
+    from practice_bank_samples import vocab_pilot
+    from scripts.seed_vocab_curated import validate_pilot
 
-    payload = load_pilot(CONTENT_FILE)
-    assert len(payload["units"]) == 12
-    assert sum(len(unit["tasks"]) for unit in payload["units"]) == 48
-    assert len(payload["pathways"]) == 3
+    payload = vocab_pilot()
     assert validate_pilot(payload) == []
-
-
-def test_every_pilot_unit_rejects_its_known_transfer_error():
-    from scripts.seed_vocab_curated import CONTENT_FILE, load_pilot
-
-    probes = {
-        "have-an-impact-on": "Technology impact on jobs is becoming more significant every year.",
-        "play-a-role-in": "Teachers role in education is extremely important for every child today.",
-        "be-responsible-for": "Companies responsible for pollution should reduce their plastic waste more quickly.",
-        "spend-time-doing": "I spend my free time with close friends and really enjoy cooking.",
-        "prefer-x-to-y": "I prefer to keep studying at home rather than in cafes.",
-        "access-to-vs-access": "Many students cannot access to academic journals about healthcare research.",
-        "actually-vs-currently": "I actually work as an intern this summer in Hanoi.",
-        "convenient-vs-comfortable": "The hotel is comfortable because it is next to the station and shops.",
-        "borrow-vs-lend": "My friend borrowed me some money for the camera last week.",
-        "say-tell-speak-talk": "My teacher spoke me the answer during our English lesson yesterday.",
-        "economic-vs-economical": "Taking the bus is more economic for students every single day.",
-        "fun-vs-funny": "Playing badminton with my friends is really funny because we enjoy it.",
-    }
-    units = {unit["unit_slug"]: unit for unit in load_pilot(CONTENT_FILE)["units"]}
-    assert set(probes) == set(units), "Mỗi pilot unit cần một known-error probe"
-    for slug, answer in probes.items():
-        task = next(
-            task for task in units[slug]["tasks"]
-            if task["task_type"] == "productive_transfer"
-        )
-        result = vocab_units.grade_response(task, {"answer": answer})
-        assert result["correct"] is False, f"{slug} accepted keyword-only answer"
-
-    impact_task = next(
-        task for task in units["have-an-impact-on"]["tasks"]
-        if task["task_type"] == "productive_transfer"
+    payload["units"][0]["tasks"][3]["answer_key"]["model_answer"] = (
+        "Residents often hang a lantern to the old harbour gate."
     )
-    assert "make an impact on" not in impact_task["answer_key"]["forbidden"]
+    assert any("tự chấm sai model_answer" in error for error in validate_pilot(payload))
 
 
-def test_curated_pilot_identity_and_pathway_refs_are_unique():
-    from scripts.seed_vocab_curated import CONTENT_FILE, load_pilot
+def test_productive_transfer_rejects_a_keyword_only_answer():
+    from practice_bank_samples import vocab_pilot
 
-    payload = load_pilot(CONTENT_FILE)
-    slugs = [unit["unit_slug"] for unit in payload["units"]]
-    identities = [tuple(unit[key] for key in (
-        "sense_key", "construction_key", "communicative_function", "context_key",
-    )) for unit in payload["units"]]
-    assert len(slugs) == len(set(slugs))
-    assert len(identities) == len(set(identities))
-    assert all(ref in set(slugs) for path in payload["pathways"] for ref in path["units"])
+    unit = vocab_pilot()["units"][0]
+    task = next(t for t in unit["tasks"] if t["task_type"] == "productive_transfer")
+    frame_missing = "The lantern on the old gate is lit by residents every evening."
+    assert vocab_units.grade_response(task, {"answer": frame_missing})["correct"] is False
+    assert vocab_units.grade_response(
+        task, {"answer": task["answer_key"]["model_answer"]})["correct"] is True
+
+
+def test_pilot_rejects_duplicate_identity_and_unknown_pathway_unit():
+    from practice_bank_samples import vocab_pilot
+    from scripts.seed_vocab_curated import validate_pilot
+
+    payload = vocab_pilot()
+    first, second = payload["units"]
+    for key in ("sense_key", "construction_key", "communicative_function", "context_key"):
+        second[key] = first[key]
+    payload["pathways"][0]["units"].append("absent-unit")
+    errors = validate_pilot(payload)
+    assert any("identity bốn phần bị trùng" in error for error in errors)
+    assert any("absent-unit" in error for error in errors)
 
 
 def test_pathway_seed_refresh_preserves_original_creator():

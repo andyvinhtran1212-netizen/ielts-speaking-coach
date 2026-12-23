@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts.seed_vocab_curated import _seed_context_lookups, load_pilot, validate_pilot
+from scripts.seed_vocab_curated import _seed_context_lookups, validate_pilot
+from practice_bank_samples import vocab_pilot
 from services import vocab_context_links, vocab_context_rules
 
 AUTH = {"Authorization": "Bearer learner.jwt"}
@@ -134,15 +135,12 @@ def test_context_route_rejects_invalid_or_uncohorted_requests():
     assert invalid.status_code == 422
 
 
-def test_seed_catalog_is_unique_intentional():
-    payload = load_pilot()
+def test_seed_catalog_rejects_a_term_repeated_after_normalisation():
+    payload = vocab_pilot()
     assert validate_pilot(payload) == []
-    assert len(payload["context_lookups"]) == 26
-    identities = [
-        (row["surface_scope"], vocab_context_rules.normalize_context_term(row["term"]))
-        for row in payload["context_lookups"]
-    ]
-    assert len(identities) == len(set(identities))
+    first = payload["context_lookups"][0]
+    payload["context_lookups"].append({**first, "term": f"  {first['term'].upper()} "})
+    assert any("trùng sau normalize" in error for error in validate_pilot(payload))
 
 
 def test_seed_refresh_preserves_creator_and_deactivates_only_stale_same_source():

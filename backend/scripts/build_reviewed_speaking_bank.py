@@ -10,9 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
-CONTENT = Path(__file__).resolve().parents[1] / "content" / "speaking_bank"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.private_content_dir import CONTENT_ROOT  # noqa: E402
+
+CONTENT = CONTENT_ROOT / "backend" / "content" / "speaking_bank"
 SOURCE = CONTENT / "2026-09-source.json"
 REVIEWED = CONTENT / "2026-09-reviewed.json"
 PROMPTS = {
