@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   buildDrillImportReceipt,
@@ -19,6 +21,8 @@ import {
   normalizeDrillSearch,
   validateDrillBundle,
 } from '@/lib/admin-listening-drill-import-model.mjs';
+
+import styles from './admin-listening-drill-import.module.css';
 
 type Busy = 'scanning' | 'committing' | 'reconciling' | 'publishing' | 'syncing' | null;
 type Preview = { ok: boolean; duplicate: boolean; testId: string; title: string; drillType: string; level: string; task: string; questionCount: number; timingReady: boolean; errors: string[]; warnings: string[] };
@@ -113,6 +117,9 @@ function initialBundle(raw: { testId: string; source: File; timings: File | null
 
 export function AdminListeningDrillImport() {
   const profile = useAdminProfile();
+  const commitDescId = useId();
+  const syncDescId = useId();
+  const discardDescId = useId();
   const [bundles, setBundles] = useState<Bundle[]>([]);
   const [inventoryErrors, setInventoryErrors] = useState<string[]>([]);
   const [unassigned, setUnassigned] = useState<string[]>([]);
@@ -476,67 +483,84 @@ export function AdminListeningDrillImport() {
     [3, 'Hàng đợi ghi', 'Biên nhận + tải lên'], [4, 'Xác nhận chuẩn', 'Đọc lại dữ liệu gốc'],
   ];
 
-  return <main className="aldi-shell">
-    <nav className="aldi-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening/tests">Kho test</a><span>/</span><span>Nhập bài luyện kỹ năng</span></nav>
-    <header className="aldi-hero">
-      <div><p className="alc-eyebrow">Listening · Nhập hàng loạt</p><h1>Mỗi drill đúng file, đúng bằng chứng</h1><p>Ghép bundle theo đường dẫn thật, dry-run từng bài và ghi theo queue tuần tự. Drill không audio vẫn là <strong>Bản nháp chỉ có metadata</strong>; audio có mặt bắt buộc đi cùng timings.</p></div>
-      <div className="aldi-hero__truth"><span className={`adm-status-pill ${visiblePending ? 'is-warning' : canonicalCount ? 'is-live' : 'is-muted'}`}>{visiblePending ? 'Cần đối chiếu' : canonicalCount ? `${canonicalCount} đã xác nhận` : 'Chưa ghi dữ liệu'}</span><small>{busy ? busyLabel[busy] : 'Không đoán quan hệ file'}</small></div>
+  return <AdminV2Page className="aldi-shell">
+    <nav className={cx('aldi-breadcrumb', styles.breadcrumb)} aria-label="Breadcrumb"><a href="/admin/listening/tests">Kho test</a><span aria-hidden="true">/</span><span>Nhập bài luyện kỹ năng</span></nav>
+    <header className={cx('aldi-hero', styles.hero)}>
+      <div><p className={adminV2Styles.eyebrow}>Listening · Nhập hàng loạt</p><h1 className={styles.heroTitle}>Mỗi drill đúng file, đúng bằng chứng</h1><p className={styles.heroCopy}>Ghép bundle theo đường dẫn thật, dry-run từng bài và ghi theo queue tuần tự. Drill không audio vẫn là <strong>Bản nháp chỉ có metadata</strong>; audio có mặt bắt buộc đi cùng timings.</p></div>
+      <div className={cx('aldi-hero__truth', styles.heroTruth)}><span className={cx('adm-status-pill', adminV2Styles.pill, visiblePending ? adminV2Styles.pillWarn : canonicalCount ? adminV2Styles.pillOk : undefined)}>{visiblePending ? 'Cần đối chiếu' : canonicalCount ? `${canonicalCount} đã xác nhận` : 'Chưa ghi dữ liệu'}</span><small>{busy ? busyLabel[busy] : 'Không đoán quan hệ file'}</small></div>
     </header>
 
-    <ol className="aldi-steps" aria-label="Tiến trình import">
-      {steps.map(([number, title, hint]) => <li key={number} className={stage === number ? 'is-current' : stage > number ? 'is-done' : ''}><span>{number}</span><div><strong>{title}</strong><small>{hint}</small></div></li>)}
+    <ol className={cx('aldi-steps', styles.steps)} aria-label="Tiến trình import">
+      {steps.map(([number, title, hint]) => <li key={number} className={cx(styles.step, stage === number && styles.stepCurrent, stage > number && styles.stepDone)}><span className={styles.stepNum}>{number}</span><div className={styles.stepBody}><strong>{title}</strong><small>{hint}</small></div></li>)}
     </ol>
 
-    {visiblePending && <section className="aldi-receipt" aria-labelledby="aldi-receipt-title"><div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="aldi-receipt-title">Lượt import {visiblePending.testId} cần đối chiếu</h2><p>Receipt tạo lúc {new Date(visiblePending.startedAt).toLocaleString('vi-VN')}. Queue đã dừng; tuyệt đối không chọn lại file hoặc gửi POST lần hai.</p></div><div><button className="adm-btn-primary" type="button" disabled={Boolean(busy)} onClick={() => void reconcile()}>Đối chiếu canonical</button><a className="adm-btn-secondary" href={drillTestsHref(visiblePending.testId)}>Mở Kho test</a><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => setDialog('discard')}>Bỏ receipt…</button></div></section>}
-    {error && <div className="alc-banner is-error" role="alert"><strong>Cần kiểm tra</strong><span>{error}</span>{!receiptReady && <button className="adm-btn-secondary" type="button" onClick={() => window.location.reload()}>Tải lại sau khi cấp quyền lưu trữ</button>}</div>}
-    {notice && <div className="alc-banner is-success" role="status"><strong>Trạng thái</strong><span>{notice}</span></div>}
+    {visiblePending && <section className={cx('aldi-receipt', styles.receipt)} aria-labelledby="aldi-receipt-title"><div><p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p><h2 id="aldi-receipt-title" className={styles.receiptTitle}>Lượt import {visiblePending.testId} cần đối chiếu</h2><p className={styles.receiptCopy}>Receipt tạo lúc {new Date(visiblePending.startedAt).toLocaleString('vi-VN')}. Queue đã dừng; tuyệt đối không chọn lại file hoặc gửi POST lần hai.</p></div><div className={styles.receiptActions}><Button variant="primary" size="md" className="adm-btn-primary" disabled={Boolean(busy)} onClick={() => void reconcile()}>Đối chiếu canonical</Button><Button variant="secondary" size="md" href={drillTestsHref(visiblePending.testId)}>Mở Kho test</Button><Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => setDialog('discard')}>Bỏ receipt…</Button></div></section>}
+    {error && <Notice kind="error" className="alc-banner is-error" action={!receiptReady ? <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Tải lại sau khi cấp quyền lưu trữ</Button> : undefined}><strong>Cần kiểm tra</strong> <span>{error}</span></Notice>}
+    {notice && <Notice kind="success" className="alc-banner is-success"><strong>Trạng thái</strong> <span>{notice}</span></Notice>}
 
-    <div className="aldi-workspace">
-      <div className="aldi-main">
-        <section className="aldi-card" aria-labelledby="aldi-inventory-title">
-          <div className="aldi-card__head"><div><p className="alc-eyebrow">01 · Kiểm kê tệp</p><h2 id="aldi-inventory-title">Chọn nguồn theo cách có thể chứng minh</h2><p>Ưu tiên chọn cả thư mục <code>11_Skill_Drills_Web</code>. Mỗi bài cần Source JSON, Solution.md, timings và audio section cùng Test ID.</p></div><span>{bundles.length} bundle</span></div>
-          <div className="aldi-pickers">
-            <label className="aldi-picker" key={`directory-${pickerEpoch}`}><input type="file" multiple disabled={locked} onChange={(event) => onPick(event.target.files)} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} /><span aria-hidden="true">⌁</span><strong>Chọn cả thư mục</strong><small>Ghép bằng audio_output/&lt;TEST_ID&gt;/</small></label>
-            <label className="aldi-picker" key={`loose-${pickerEpoch}`}><input type="file" multiple accept="application/json,.json,.md,audio/mpeg,.mp3" disabled={locked} onChange={(event) => onPick(event.target.files)} /><span aria-hidden="true">＋</span><strong>Chọn một bundle rời</strong><small>1 Source JSON + Solution.md + timings + audio</small></label>
+    <div className={cx('aldi-workspace', styles.workspace)}>
+      <div className={cx('aldi-main', styles.main)}>
+        <section className={cx('aldi-card', styles.card)} aria-labelledby="aldi-inventory-title">
+          <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>01 · Kiểm kê tệp</p><h2 id="aldi-inventory-title" className={styles.cardTitle}>Chọn nguồn theo cách có thể chứng minh</h2><p className={styles.cardCopy}>Ưu tiên chọn cả thư mục <code className={adminV2Styles.code}>11_Skill_Drills_Web</code>. Mỗi bài cần Source JSON, Solution.md, timings và audio section cùng Test ID.</p></div><span className={styles.cardCount}>{bundles.length} bundle</span></div>
+          <div className={styles.pickers}>
+            <label className={cx('aldi-picker', styles.picker)} key={`directory-${pickerEpoch}`}><input type="file" multiple disabled={locked} onChange={(event) => onPick(event.target.files)} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} /><span className={styles.pickerIcon} aria-hidden="true">⌁</span><strong>Chọn cả thư mục</strong><small>Ghép bằng audio_output/&lt;TEST_ID&gt;/</small></label>
+            <label className={cx('aldi-picker', styles.picker)} key={`loose-${pickerEpoch}`}><input type="file" multiple accept="application/json,.json,.md,audio/mpeg,.mp3" disabled={locked} onChange={(event) => onPick(event.target.files)} /><span className={styles.pickerIcon} aria-hidden="true">＋</span><strong>Chọn một bundle rời</strong><small>1 Source JSON + Solution.md + timings + audio</small></label>
           </div>
           {!!inventoryErrors.length && <Finding title="Lỗi inventory" items={inventoryErrors} kind="error" />}
           {!!unassigned.length && <Finding title="File sai vị trí — đang chặn dry-run" items={['Đặt Source JSON trong Source_JSON/ và media trong audio_output/<TEST_ID>/.', ...unassigned]} kind="error" />}
-          {!!ignoredCount && <p className="aldi-muted">Đã bỏ qua {ignoredCount} file không thuộc contract import.</p>}
+          {!!ignoredCount && <p className={styles.muted}>Đã bỏ qua {ignoredCount} file không thuộc contract import.</p>}
         </section>
 
-        {!!bundles.length && <section className="aldi-card" aria-labelledby="aldi-table-title">
-          <div className="aldi-card__head"><div><p className="alc-eyebrow">02 · Bằng chứng gói tệp</p><h2 id="aldi-table-title">Dry-run và chọn hàng đủ điều kiện</h2><p>Duplicate active, contract sai hoặc audio thiếu timings đều bị khóa. Không có trạng thái “có vẻ hợp lệ”.</p></div><span>{readyCount} sẵn sàng</span></div>
-          <div className="aldi-table-wrap"><table className="aldi-table"><thead><tr><th scope="col"><span className="sr-only">Chọn</span></th><th scope="col">Bài luyện</th><th scope="col">Kiểm định</th><th scope="col">Nguồn âm thanh</th><th scope="col">Trạng thái</th></tr></thead><tbody>
+        {!!bundles.length && <section className={cx('aldi-card', styles.card)} aria-labelledby="aldi-table-title">
+          <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>02 · Bằng chứng gói tệp</p><h2 id="aldi-table-title" className={styles.cardTitle}>Dry-run và chọn hàng đủ điều kiện</h2><p className={styles.cardCopy}>Duplicate active, contract sai hoặc audio thiếu timings đều bị khóa. Không có trạng thái “có vẻ hợp lệ”.</p></div><span className={styles.cardCount}>{readyCount} sẵn sàng</span></div>
+          <div className={styles.tableWrap}><table className={cx('aldi-table', styles.table)}><thead><tr><th scope="col"><span className="sr-only">Chọn</span></th><th scope="col">Bài luyện</th><th scope="col">Kiểm định</th><th scope="col">Nguồn âm thanh</th><th scope="col">Trạng thái</th></tr></thead><tbody>
             {bundles.map((bundle) => <BundleRow key={bundle.testId} bundle={bundle} disabled={Boolean(busy || pending)} onToggle={(checked) => updateBundle(bundle.testId, { selected: checked })} />)}
           </tbody></table></div>
         </section>}
 
-        {(canonicalCount > 0 || recovered) && <section className="aldi-card aldi-result" aria-labelledby="aldi-result-title">
-          <div className="aldi-card__head"><div><p className="alc-eyebrow">04 · Kết quả xác nhận</p><h2 id="aldi-result-title">Backend đã xác nhận từng Draft</h2><p>Kết quả dưới đây đến từ exact GET, không phải UI optimistic hay chỉ từ ACK của POST.</p></div><span className="adm-status-pill is-live">{canonicalCount || 1} đã xác nhận</span></div>
-          {publishQueue.length > 0 && <button className="adm-btn-primary" type="button" disabled={Boolean(busy || pending)} onClick={() => void publishAll()}>{busy === 'publishing' ? 'Đang phát hành…' : `Phát hành ${publishQueue.length} bài đã xác nhận`}</button>}
-          {publishedCount > 0 && <p className="aldi-muted">{publishedCount} bài đã phát hành và được xác nhận lại.</p>}
-          <div className="aldi-results">{bundles.filter((bundle) => bundle.canonical).map((bundle) => <CanonicalResult key={bundle.testId} canonical={bundle.canonical!} />)}{recovered && !bundles.some((bundle) => bundle.canonical?.id === recovered.id) && <CanonicalResult canonical={recovered} />}</div>
+        {(canonicalCount > 0 || recovered) && <section className={cx('aldi-card aldi-result', styles.card)} aria-labelledby="aldi-result-title">
+          <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>04 · Kết quả xác nhận</p><h2 id="aldi-result-title" className={styles.cardTitle}>Backend đã xác nhận từng Draft</h2><p className={styles.cardCopy}>Kết quả dưới đây đến từ exact GET, không phải UI optimistic hay chỉ từ ACK của POST.</p></div><span className={cx('adm-status-pill', adminV2Styles.pill, adminV2Styles.pillOk)}>{canonicalCount || 1} đã xác nhận</span></div>
+          {publishQueue.length > 0 && <Button variant="primary" size="md" className="adm-btn-primary" disabled={Boolean(busy || pending)} onClick={() => void publishAll()}>{busy === 'publishing' ? 'Đang phát hành…' : `Phát hành ${publishQueue.length} bài đã xác nhận`}</Button>}
+          {publishedCount > 0 && <p className={styles.muted}>{publishedCount} bài đã phát hành và được xác nhận lại.</p>}
+          <div className={cx('aldi-results', styles.results)}>{bundles.filter((bundle) => bundle.canonical).map((bundle) => <CanonicalResult key={bundle.testId} canonical={bundle.canonical!} />)}{recovered && !bundles.some((bundle) => bundle.canonical?.id === recovered.id) && <CanonicalResult canonical={recovered} />}</div>
         </section>}
       </div>
 
-      <aside className="aldi-side" aria-label="Điều khiển import">
-        <section className="aldi-side-card"><p className="alc-eyebrow">Điều kiện sẵn sàng</p><h2>{busy === 'committing' ? 'Queue đang ghi tuần tự' : pending ? 'Queue đang khóa' : readyCount ? `${selected.length} drill được chọn` : bundles.length ? 'Cần dry-run' : 'Chưa có danh sách tệp'}</h2><ul><li className={bundles.length > 0 && !inventoryErrors.length && !unassigned.length ? 'is-done' : ''}>Bundle có chủ sở hữu rõ ràng</li><li className={readyCount ? 'is-done' : ''}>Parser và duplicate gate đã qua</li><li className={selected.length ? 'is-done' : ''}>Có hàng đủ điều kiện được chọn</li><li className={canonicalCount || recovered ? 'is-done' : ''}>Canonical GET xác nhận kết quả</li></ul></section>
-        <section className="aldi-side-card"><p className="alc-eyebrow">Thống kê hàng đợi</p><dl><div><dt>Tổng bundle</dt><dd>{bundles.length}</dd></div><div><dt>Sẵn sàng audio</dt><dd>{bundles.filter((bundle) => bundle.audio && bundle.timings).length}</dd></div><div><dt>Chỉ có metadata</dt><dd>{bundles.filter((bundle) => !bundle.audio && !bundle.errors.length).length}</dd></div><div><dt>Đã xác nhận</dt><dd>{canonicalCount}</dd></div></dl></section>
-        <section className="aldi-action-card"><button className="adm-btn-secondary" type="button" disabled={Boolean(busy || pending) || !accountReady || !scannableCount || inventoryBlocked} onClick={() => void scanAll()}>{busy === 'scanning' ? 'Đang dry-run…' : bundles.some((bundle) => bundle.preview) ? 'Dry-run lại các hàng chưa ghi' : 'Dry-run tất cả'}</button><button className="adm-btn-primary" type="button" disabled={Boolean(busy || pending) || !accountReady || !selected.length || inventoryBlocked} onClick={() => setDialog('commit')}>Ghi {selected.length || 0} Draft đã chọn…</button>{syncQueue.length > 0 && <button className="adm-btn-secondary" type="button" disabled={Boolean(busy || pending)} onClick={() => setDialog('sync')}>Cập nhật {syncQueue.length} bài đã có…</button>}{busy === 'committing' && <div className="aldi-progress"><strong>{progress.testId}</strong><div role="progressbar" aria-label={`Tiến độ upload ${progress.testId}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0} aria-valuetext={`${formatDrillBytes(progress.loaded)} trên ${formatDrillBytes(progress.total)}`}><span style={{ width: `${progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0}%` }} /></div><small aria-hidden="true">{formatDrillBytes(progress.loaded)} / {formatDrillBytes(progress.total)}</small></div>}<p>Commit chạy tuần tự. Lỗi 4xx dừng hàng đó; lỗi mơ hồ giữ receipt và dừng toàn queue.</p></section>
-        {(canonicalCount > 0 || recovered) && <button className="adm-btn-secondary aldi-reset" type="button" disabled={Boolean(busy || pending)} onClick={reset}>Nhập lô khác</button>}
+      <aside className={cx('aldi-side', styles.side)} aria-label="Điều khiển import">
+        <section className={cx('aldi-side-card', styles.sideCard)}><p className={adminV2Styles.eyebrow}>Điều kiện sẵn sàng</p><h2 className={styles.sideTitle}>{busy === 'committing' ? 'Queue đang ghi tuần tự' : pending ? 'Queue đang khóa' : readyCount ? `${selected.length} drill được chọn` : bundles.length ? 'Cần dry-run' : 'Chưa có danh sách tệp'}</h2><ul className={styles.checkList}><li className={bundles.length > 0 && !inventoryErrors.length && !unassigned.length ? styles.checkDone : undefined}>Bundle có chủ sở hữu rõ ràng</li><li className={readyCount ? styles.checkDone : undefined}>Parser và duplicate gate đã qua</li><li className={selected.length ? styles.checkDone : undefined}>Có hàng đủ điều kiện được chọn</li><li className={canonicalCount || recovered ? styles.checkDone : undefined}>Canonical GET xác nhận kết quả</li></ul></section>
+        <section className={cx('aldi-side-card', styles.sideCard)}><p className={adminV2Styles.eyebrow}>Thống kê hàng đợi</p><dl className={styles.statsList}><div><dt>Tổng bundle</dt><dd>{bundles.length}</dd></div><div><dt>Sẵn sàng audio</dt><dd>{bundles.filter((bundle) => bundle.audio && bundle.timings).length}</dd></div><div><dt>Chỉ có metadata</dt><dd>{bundles.filter((bundle) => !bundle.audio && !bundle.errors.length).length}</dd></div><div><dt>Đã xác nhận</dt><dd>{canonicalCount}</dd></div></dl></section>
+        <section className={cx('aldi-action-card', styles.actionCard)}><Button variant="secondary" size="md" disabled={Boolean(busy || pending) || !accountReady || !scannableCount || inventoryBlocked} onClick={() => void scanAll()}>{busy === 'scanning' ? 'Đang dry-run…' : bundles.some((bundle) => bundle.preview) ? 'Dry-run lại các hàng chưa ghi' : 'Dry-run tất cả'}</Button><Button variant="primary" size="md" className="adm-btn-primary" disabled={Boolean(busy || pending) || !accountReady || !selected.length || inventoryBlocked} onClick={() => setDialog('commit')}>Ghi {selected.length || 0} Draft đã chọn…</Button>{syncQueue.length > 0 && <Button variant="secondary" size="md" disabled={Boolean(busy || pending)} onClick={() => setDialog('sync')}>Cập nhật {syncQueue.length} bài đã có…</Button>}{busy === 'committing' && <div className={styles.progress}><strong>{progress.testId}</strong><div className={styles.progressTrack} role="progressbar" aria-label={`Tiến độ upload ${progress.testId}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0} aria-valuetext={`${formatDrillBytes(progress.loaded)} trên ${formatDrillBytes(progress.total)}`}><span style={{ width: `${progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0}%` }} /></div><small aria-hidden="true">{formatDrillBytes(progress.loaded)} / {formatDrillBytes(progress.total)}</small></div>}<p className={styles.actionNote}>Commit chạy tuần tự. Lỗi 4xx dừng hàng đó; lỗi mơ hồ giữ receipt và dừng toàn queue.</p></section>
+        {(canonicalCount > 0 || recovered) && <Button variant="secondary" size="md" className="aldi-reset" disabled={Boolean(busy || pending)} onClick={reset}>Nhập lô khác</Button>}
       </aside>
     </div>
 
-    <Dialog open={dialog === 'commit'} title={`Ghi ${selected.length} skill drill thành Draft?`} description="Queue sẽ ghi tuần tự và tạo receipt trước mỗi POST. Không drill nào được coi là thành công trước canonical GET." onClose={() => setDialog(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDialog(null)}>Rà lại lựa chọn</button><button className="adm-btn-primary" type="button" onClick={() => void runCommit()}>Xác nhận ghi {selected.length} Draft</button></>}>
-      <dl className="aldi-dialog-summary"><div><dt>Sẵn sàng audio</dt><dd>{selected.filter((bundle) => bundle.audio).length}</dd></div><div><dt>Chỉ có metadata</dt><dd>{selected.filter((bundle) => !bundle.audio).length}</dd></div></dl>
-    </Dialog>
-    <Dialog open={dialog === 'sync'} title={`Cập nhật ${syncQueue.length} drill hiện hữu?`} description="Giữ nguyên UUID và lịch sử làm bài; cập nhật nội dung, lời giải và audio section theo bundle, rồi xác nhận Published từng bài." onClose={() => setDialog(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDialog(null)}>Rà lại</button><button className="adm-btn-primary" type="button" onClick={() => void syncAll()}>Xác nhận cập nhật {syncQueue.length} bài</button></>} />
-    <Dialog open={dialog === 'discard'} title="Bỏ receipt cục bộ?" description="Thao tác này không hủy request backend. Chỉ bỏ sau khi đã kiểm tra Kho test và chắc chắn không có lượt ghi đang hoàn tất." onClose={() => setDialog(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDialog(null)}>Tiếp tục đối chiếu</button><button className="adm-btn-danger" type="button" onClick={discardReceipt}>Tôi đã kiểm tra, bỏ receipt</button></>} />
-  </main>;
+    <AdminV2Dialog open={dialog === 'commit'} title={`Ghi ${selected.length} skill drill thành Draft?`} describedBy={commitDescId} onClose={() => setDialog(null)}>
+      <p id={commitDescId} className={styles.cardCopy}>Queue sẽ ghi tuần tự và tạo receipt trước mỗi POST. Không drill nào được coi là thành công trước canonical GET.</p>
+      <dl className={styles.dialogSummary}><div><dt>Sẵn sàng audio</dt><dd>{selected.filter((bundle) => bundle.audio).length}</dd></div><div><dt>Chỉ có metadata</dt><dd>{selected.filter((bundle) => !bundle.audio).length}</dd></div></dl>
+      <div className={styles.dialogActions}>
+        <Button variant="secondary" size="md" onClick={() => setDialog(null)}>Rà lại lựa chọn</Button>
+        <Button variant="primary" size="md" onClick={() => void runCommit()}>Xác nhận ghi {selected.length} Draft</Button>
+      </div>
+    </AdminV2Dialog>
+    <AdminV2Dialog open={dialog === 'sync'} title={`Cập nhật ${syncQueue.length} drill hiện hữu?`} describedBy={syncDescId} onClose={() => setDialog(null)}>
+      <p id={syncDescId} className={styles.cardCopy}>Giữ nguyên UUID và lịch sử làm bài; cập nhật nội dung, lời giải và audio section theo bundle, rồi xác nhận Published từng bài.</p>
+      <div className={styles.dialogActions}>
+        <Button variant="secondary" size="md" onClick={() => setDialog(null)}>Rà lại</Button>
+        <Button variant="primary" size="md" onClick={() => void syncAll()}>Xác nhận cập nhật {syncQueue.length} bài</Button>
+      </div>
+    </AdminV2Dialog>
+    <AdminV2Dialog open={dialog === 'discard'} title="Bỏ receipt cục bộ?" describedBy={discardDescId} onClose={() => setDialog(null)}>
+      <p id={discardDescId} className={styles.cardCopy}>Thao tác này không hủy request backend. Chỉ bỏ sau khi đã kiểm tra Kho test và chắc chắn không có lượt ghi đang hoàn tất.</p>
+      <div className={styles.dialogActions}>
+        <Button variant="secondary" size="md" onClick={() => setDialog(null)}>Tiếp tục đối chiếu</Button>
+        <Button variant="danger" size="md" onClick={discardReceipt}>Tôi đã kiểm tra, bỏ receipt</Button>
+      </div>
+    </AdminV2Dialog>
+  </AdminV2Page>;
 }
 
 function Finding({ title, items, kind }: { title: string; items: string[]; kind: 'error' | 'warning' }) {
-  return <div className={`aldi-finding is-${kind}`}><strong>{title}</strong><ul>{items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></div>;
+  return <div className={cx(styles.finding, kind === 'error' ? styles.findingError : styles.findingWarning)}><strong>{title}</strong><ul>{items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></div>;
 }
 
 function BundleRow({ bundle, disabled, onToggle }: { bundle: Bundle; disabled: boolean; onToggle: (checked: boolean) => void }) {
@@ -544,16 +568,16 @@ function BundleRow({ bundle, disabled, onToggle }: { bundle: Bundle; disabled: b
   const checkable = bundle.status === 'ready';
   const findings = [...bundle.errors, ...(preview?.errors || []), ...(preview?.warnings || []), ...(bundle.message ? [bundle.message] : [])];
   const statusLabel: Record<BundleStatus, string> = { inventory: 'Chờ dry-run', scanning: 'Đang kiểm tra', ready: 'Sẵn sàng', blocked: 'Bị khóa', committing: 'Đang ghi', canonical: 'Đã xác nhận', failed: 'Có lỗi', pending: 'Chờ đối chiếu' };
-  const statusClass = ['ready', 'canonical'].includes(bundle.status) ? 'is-live' : ['blocked', 'failed'].includes(bundle.status) ? 'is-failed' : bundle.status === 'pending' ? 'is-warning' : 'is-muted';
+  const statusTone = ['ready', 'canonical'].includes(bundle.status) ? adminV2Styles.pillOk : ['blocked', 'failed'].includes(bundle.status) ? styles.pillFail : bundle.status === 'pending' ? adminV2Styles.pillWarn : undefined;
   return <tr data-test-id={bundle.testId}>
     <td data-label="Chọn"><input type="checkbox" aria-label={`Chọn ${bundle.testId}`} checked={bundle.selected} disabled={disabled || !checkable} onChange={(event) => onToggle(event.target.checked)} /></td>
-    <td data-label="Bài luyện"><strong className="aldi-mono">{bundle.testId}</strong><small>{preview?.title || bundle.source.name}</small>{findings.length > 0 && <details open={['blocked', 'failed', 'pending'].includes(bundle.status)}><summary>{findings.length} ghi chú</summary><ul>{findings.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></details>}</td>
+    <td data-label="Bài luyện"><strong className={styles.mono}>{bundle.testId}</strong><small>{preview?.title || bundle.source.name}</small>{findings.length > 0 && <details open={['blocked', 'failed', 'pending'].includes(bundle.status)}><summary>{findings.length} ghi chú</summary><ul>{findings.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></details>}</td>
     <td data-label="Kiểm định"><strong>{preview ? `${preview.drillType} · ${preview.level || 'chưa level'}` : 'Chưa kiểm định'}</strong><small>{preview ? `${preview.questionCount} câu${preview.task ? ` · Task ${preview.task}` : ''}` : 'Chưa gửi dry-run'}</small></td>
-    <td data-label="Nguồn âm thanh"><span className={`aldi-media ${bundle.audio && bundle.timings ? 'is-audio' : bundle.audio ? 'is-error' : 'is-meta'}`}>{bundle.audio && bundle.timings ? 'Sẵn sàng audio' : bundle.audio ? 'Audio thiếu timings' : 'Chỉ có metadata'}</span><small>{bundle.timings ? 'Có timings.json' : 'Không timings'}</small></td>
-    <td data-label="Trạng thái"><span className={`adm-status-pill ${statusClass}`}>{statusLabel[bundle.status]}</span>{preview?.duplicate && <a href={drillTestsHref(bundle.testId)}>Xử lý duplicate</a>}</td>
+    <td data-label="Nguồn âm thanh"><span className={cx(styles.media, bundle.audio && bundle.timings ? styles.mediaAudio : bundle.audio ? styles.mediaError : styles.mediaMeta)}>{bundle.audio && bundle.timings ? 'Sẵn sàng audio' : bundle.audio ? 'Audio thiếu timings' : 'Chỉ có metadata'}</span><small>{bundle.timings ? 'Có timings.json' : 'Không timings'}</small></td>
+    <td data-label="Trạng thái"><span className={cx('adm-status-pill', adminV2Styles.pill, statusTone)}>{statusLabel[bundle.status]}</span>{preview?.duplicate && <a href={drillTestsHref(bundle.testId)}>Xử lý duplicate</a>}</td>
   </tr>;
 }
 
 function CanonicalResult({ canonical }: { canonical: Canonical }) {
-  return <article><div><strong>{canonical.testId}</strong><small>{canonical.drillType} · {canonical.level || 'chưa level'} · Phần {canonical.sectionNum}</small></div><dl><div><dt>Khối bài tập</dt><dd>{canonical.exerciseCount}</dd></div><div><dt>Âm thanh & tệp</dt><dd>{canonical.hasAudio ? 'Sẵn sàng audio' : 'Chỉ có metadata'}</dd></div><div><dt>Trạng thái</dt><dd>{canonical.status}</dd></div></dl><a className="adm-btn-secondary" href={`/admin/listening/tests/${encodeURIComponent(canonical.id)}`}>Mở trang quản lý</a></article>;
+  return <article className={styles.resultItem}><div><strong>{canonical.testId}</strong><small>{canonical.drillType} · {canonical.level || 'chưa level'} · Phần {canonical.sectionNum}</small></div><dl><div><dt>Khối bài tập</dt><dd>{canonical.exerciseCount}</dd></div><div><dt>Âm thanh & tệp</dt><dd>{canonical.hasAudio ? 'Sẵn sàng audio' : 'Chỉ có metadata'}</dd></div><div><dt>Trạng thái</dt><dd>{canonical.status}</dd></div></dl><Button variant="secondary" size="sm" href={`/admin/listening/tests/${encodeURIComponent(canonical.id)}`}>Mở trang quản lý</Button></article>;
 }
