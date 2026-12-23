@@ -3,11 +3,13 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
 import HydratedSignal from '@/components/hydrated-signal';
 import LegacyModule from '@/components/legacy-module';
 import { redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
 import { AdminListeningGist } from './admin-listening-gist';
+import styles from './admin-listening-gist.module.css';
 
 export const metadata: Metadata = {
   title: 'Biên tập Gist · Admin Listening',
@@ -26,5 +28,5 @@ async function GistRoute({ searchParams }: { searchParams: Promise<{ content_id?
 }
 
 export default function AdminListeningGistPage({ searchParams }: { searchParams: Promise<{ content_id?: string | string[]; exercise_id?: string | string[] }> }) {
-  return <Suspense fallback={<main className="alge-shell"><div className="alge-state" role="status">Đang mở trình biên tập Gist…</div></main>}><GistRoute searchParams={searchParams} /></Suspense>;
+  return <Suspense fallback={<AdminV2Page className="alge-shell"><div className={styles.state} role="status">Đang mở trình biên tập Gist…</div></AdminV2Page>}><GistRoute searchParams={searchParams} /></Suspense>;
 }

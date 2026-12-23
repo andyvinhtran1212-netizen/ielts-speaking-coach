@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Field, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   addListeningGistKeywords, buildListeningGistOperation, findListeningGistOperationMatch,
@@ -11,6 +13,8 @@ import {
   MAX_GIST_KEYWORDS, MAX_GIST_MODEL_ANSWER_LENGTH, MAX_GIST_PROMPT_LENGTH,
   normalizeListeningGistBlocks, normalizeListeningGistContent, normalizePendingListeningGistSave,
 } from '@/lib/admin-listening-gist-model.mjs';
+
+import styles from './admin-listening-gist.module.css';
 
 type Status = 'draft' | 'published' | 'archived';
 type Content = { id: string; title: string; transcript: string; durationSeconds: number; status: Status; audioUrl: string | null; sourceType: string | null };
@@ -33,6 +37,7 @@ const fingerprint = (draft: Draft, status: Status) => JSON.stringify({ promptTex
 
 export function AdminListeningGist({ contentId, requestedExerciseId }: { contentId: string; requestedExerciseId: string | null }) {
   const profile = useAdminProfile();
+  const confirmDescId = useId();
   const requestOrder = useRef(0);
   const account = useRef(profile.id);
   const leaving = useRef(false);
@@ -203,25 +208,204 @@ export function AdminListeningGist({ contentId, requestedExerciseId }: { content
     setSwitchTarget(null); setConfirm(null);
   };
 
-  if (loading) return <main className="alge-shell"><div className="alge-state" role="status">Đang đọc content và Gist blocks…</div></main>;
-  if (loadError || !content || !collection) return <main className="alge-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được trình biên tập Gist</strong><span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></div><div className="alge-state-actions"><a className="adm-btn-secondary" href="/admin/listening">Về Listening</a><button className="adm-btn-primary" type="button" onClick={() => void load()}>Thử lại</button></div></main>;
+  if (loading) return <AdminV2Page className="alge-shell"><div className={styles.state} role="status">Đang đọc content và Gist blocks…</div></AdminV2Page>;
+  if (loadError || !content || !collection) {
+    return (
+      <AdminV2Page className="alge-shell">
+        <Notice kind="error"><strong>Không mở được trình biên tập Gist</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
+        <div className={styles.stateActions}>
+          <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
+          <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
+        </div>
+      </AdminV2Page>
+    );
+  }
 
-  return <main className="alge-shell">
-    <nav className="alge-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening">Nội dung Listening</a><span aria-hidden="true">/</span><a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a><span aria-hidden="true">/</span><span>Biên tập Gist</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.title}</strong><span>{banner.text}</span></div>}
-    <header className="alge-hero"><div><p className="alc-eyebrow">Listening · Soạn câu hỏi ý chính</p><h1>Soạn rubric Gist có thể kiểm chứng</h1><p>Nghe nguồn, viết câu hỏi và đáp án chuẩn, rồi lưu đúng khối bằng mã định danh và xác nhận từ máy chủ.</p><code>{content.id}</code></div><dl><div><dt>Nội dung gốc</dt><dd>{STATUS_LABEL[content.status]}</dd></div><div><dt>Khối câu hỏi</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div><div><dt>Từ khóa</dt><dd>{draft.keywords.length}/{MAX_GIST_KEYWORDS}</dd></div><div><dt>Chấm đạt</dt><dd>≥ 80%</dd></div></dl></header>
-    {pending && <section className="alge-receipt" aria-labelledby="alge-pending"><div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="alge-pending">Lượt lưu cần đối chiếu</h2><p>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p></div><div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</button><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận & tải lại</button></div></section>}
-    {conflict && <section className="alge-receipt is-conflict" aria-labelledby="alge-conflict"><div><p className="alc-eyebrow">Xung đột phiên bản</p><h2 id="alge-conflict">Block đã đổi ở nơi khác</h2><p>Form này không ghi đè canonical. Tải snapshot mới trước khi sửa tiếp.</p></div><button className="adm-btn-primary" type="button" onClick={() => setConfirm('reload')}>Tải canonical mới</button></section>}
-    <section className="alge-workspace">
-      <div className="alge-main">
-        <section className="alge-card" aria-labelledby="alge-source"><div className="alge-card-head"><div><p className="alc-eyebrow">1 · Đối chiếu nguồn</p><h2 id="alge-source">Âm thanh và bản chép lời chuẩn</h2></div><span>{Math.round(content.durationSeconds)} giây</span></div>{content.audioUrl ? <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} /> : <div className="alc-banner is-error" role="alert"><strong>Không có signed audio URL</strong><span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi publish.</span></div>}<details className="alge-transcript"><summary>Mở bản chép lời chỉ đọc</summary><div>{content.transcript || 'Bài nghe chưa có bản chép lời.'}</div></details></section>
-        <section className="alge-card" aria-labelledby="alge-rubric"><div className="alge-card-head"><div><p className="alc-eyebrow">2 · Viết rubric</p><h2 id="alge-rubric">Câu hỏi và đáp án chuẩn</h2></div><span>Chấm ngữ nghĩa AI · Haiku 4.5</span></div>{errors.form && <strong className="alge-field-error" role="alert">{errors.form}</strong>}<label className="alge-field" htmlFor="alge-prompt"><span>Câu hỏi cho học viên</span><textarea id="alge-prompt" value={draft.promptText} maxLength={MAX_GIST_PROMPT_LENGTH} disabled={locked} aria-invalid={Boolean(errors.promptText)} aria-describedby={errors.promptText ? 'alge-prompt-error' : 'alge-prompt-help'} onChange={(event) => { setDraft({ ...draft, promptText: event.target.value }); setErrors({ ...errors, promptText: '', form: '' }); }} /><small id="alge-prompt-help">Một yêu cầu rõ, tập trung vào ý chính thay vì chi tiết nhỏ. {draft.promptText.length}/{MAX_GIST_PROMPT_LENGTH}</small>{errors.promptText && <strong id="alge-prompt-error" className="alge-field-error" role="alert">{errors.promptText}</strong>}</label><label className="alge-field" htmlFor="alge-answer"><span>Đáp án mẫu chuẩn</span><textarea id="alge-answer" className="is-tall" value={draft.modelAnswer} maxLength={MAX_GIST_MODEL_ANSWER_LENGTH} disabled={locked} aria-invalid={Boolean(errors.modelAnswer)} aria-describedby={errors.modelAnswer ? 'alge-answer-error' : 'alge-answer-help'} onChange={(event) => { setDraft({ ...draft, modelAnswer: event.target.value }); setErrors({ ...errors, modelAnswer: '', form: '' }); }} /><small id="alge-answer-help">Viết 2–4 câu nêu đủ chủ thể, luận điểm và kết luận chính. {draft.modelAnswer.length}/{MAX_GIST_MODEL_ANSWER_LENGTH}</small>{errors.modelAnswer && <strong id="alge-answer-error" className="alge-field-error" role="alert">{errors.modelAnswer}</strong>}</label></section>
-        <section className="alge-card" aria-labelledby="alge-keywords"><div className="alge-card-head"><div><p className="alc-eyebrow">3 · Từ khóa dự phòng</p><h2 id="alge-keywords">Từ khóa chấm điểm</h2></div><span>{draft.keywords.length}/{MAX_GIST_KEYWORDS}</span></div><p className="alge-support">Từ khóa chỉ dùng khi AI không khả dụng. Nhập từng cụm ý có nghĩa; không lặp biến thể viết hoa.</p><div className="alge-keyword-entry"><label className="alge-field" htmlFor="alge-keyword"><span>Thêm từ hoặc cụm từ</span><input id="alge-keyword" value={keywordInput} disabled={locked || draft.keywords.length >= MAX_GIST_KEYWORDS} aria-invalid={Boolean(errors.keywords)} aria-describedby={errors.keywords ? 'alge-keyword-error' : 'alge-keyword-help'} onChange={(event) => setKeywordInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addKeywords(); } }} /></label><button className="adm-btn-secondary" type="button" disabled={locked || !keywordInput.trim() || draft.keywords.length >= MAX_GIST_KEYWORDS} onClick={addKeywords}>Thêm từ khóa</button></div><small id="alge-keyword-help">Có thể dán nhiều mục, ngăn cách bằng dấu phẩy, chấm phẩy hoặc xuống dòng.</small>{errors.keywords && <strong id="alge-keyword-error" className="alge-field-error" role="alert">{errors.keywords}</strong>}<ul className="alge-keywords" aria-label="Từ khóa đã thêm">{draft.keywords.map((keyword, index) => <li key={`${keyword}-${index}`}><span>{keyword}</span><button type="button" aria-label={`Xóa từ khóa ${keyword}`} disabled={locked} onClick={() => setDraft({ ...draft, keywords: draft.keywords.filter((_, itemIndex) => itemIndex !== index) })}>×</button></li>)}</ul>{!draft.keywords.length && <div className="alge-empty"><strong>Chưa có từ khóa dự phòng</strong><span>Được phép lưu, nhưng khi AI lỗi thì điểm dự phòng sẽ là 0.</span></div>}
-        <div className="alge-score-truth"><strong>Cách chấm thực tế</strong><ol><li>AI so khớp ngữ nghĩa với đáp án mẫu trên thang 0–100.</li><li>Nếu AI lỗi, fallback tính độ phủ từ khóa và bị giới hạn tối đa 60 điểm.</li><li>Học viên đạt khi điểm cuối cùng từ 80 trở lên.</li></ol></div></section>
-      </div>
-      <aside className="alge-side"><section><p className="alc-eyebrow">Định danh khối</p><h2>{collection.items.length ? `${collection.items.length} Gist block` : 'Chưa có block'}</h2>{collection.items.length > 0 && <label className="alge-field" htmlFor="alge-block"><span>Block đang sửa</span><select id="alge-block" value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>{!baseline && <option value="">Block mới #{orderNum}</option>}{collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.keywords.length} từ khóa</option>)}</select></label>}<button className="adm-btn-secondary" type="button" disabled={locked || Math.max(0, ...collection.items.map((item) => item.orderNum)) >= 200} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm Gist block</button><dl><div><dt>Mã bài tập</dt><dd><code>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div><div><dt>Thứ tự</dt><dd><code>#{orderNum}</code></dd></div><div><dt>Phiên bản</dt><dd><code>{baseline?.updatedAt || 'expected_absent'}</code></dd></div><div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div></dl></section><section><p className="alc-eyebrow">Xuất bản</p><fieldset className="alge-status-options"><legend>Trạng thái đích</legend>{(['draft', 'published', 'archived'] as Status[]).map((status) => <label className="alge-radio" key={status}><input type="radio" name="gist-status" checked={targetStatus === status} disabled={locked || (status === 'published' && Boolean(competingPublished))} onChange={() => { setTargetStatus(status); setErrors((current) => ({ ...current, form: '' })); }} /><span><strong>{STATUS_LABEL[status]}</strong><small>{status === 'draft' ? 'Chưa phục vụ người học.' : status === 'published' ? 'Content cha phải published và không có Gist block published khác.' : 'Giữ block nhưng không phục vụ người học.'}</small></span></label>)}</fieldset>{competingPublished && <p className="alge-publication-note">Block #{competingPublished.orderNum} đang phục vụ người học. Mỗi content chỉ có một Gist block published; hãy chuyển block đó về nháp hoặc lưu trữ trước.</p>}{targetStatus === 'published' && content.status !== 'published' && <p className="alge-publication-note">Block có thể được lưu published, nhưng người học chưa thấy cho tới khi content cha cũng published.</p>}</section></aside>
-    </section>
-    <footer className="alge-actions"><div><strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong><span>{pending ? 'Đang chờ đối chiếu receipt' : conflict ? 'Phải tải version mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span></div><div><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</button><button className="adm-btn-secondary" type="button" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</button><button className="adm-btn-primary" type="button" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>{busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}</button></div></footer>
-    <Dialog open={confirm !== null} title={confirm === 'leave' ? 'Rời editor và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'} description={confirm === 'discard-pending' ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.' : 'Thay đổi chưa lưu sẽ không thể khôi phục.'} busy={false} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)}>Tiếp tục sửa</button><button className="adm-btn-danger" type="button" onClick={applyConfirm}>{confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</button></>} />
-  </main>;
+  return (
+    <AdminV2Page className="alge-shell">
+      <nav className={styles.breadcrumb} aria-label="Breadcrumb">
+        <a href="/admin/listening">Nội dung Listening</a>
+        <span aria-hidden="true">/</span>
+        <a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a>
+        <span aria-hidden="true">/</span>
+        <span>Biên tập Gist</span>
+      </nav>
+      {banner && <Notice kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
+      <header className={styles.hero}>
+        <div>
+          <p className={adminV2Styles.eyebrow}>Listening · Soạn câu hỏi ý chính</p>
+          <h1 className={styles.heroTitle}>Soạn rubric Gist có thể kiểm chứng</h1>
+          <p className={styles.heroCopy}>Nghe nguồn, viết câu hỏi và đáp án chuẩn, rồi lưu đúng khối bằng mã định danh và xác nhận từ máy chủ.</p>
+          <code className={styles.heroCode}>{content.id}</code>
+        </div>
+        <dl className={styles.heroStats}>
+          <div><dt>Nội dung gốc</dt><dd>{STATUS_LABEL[content.status]}</dd></div>
+          <div><dt>Khối câu hỏi</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div>
+          <div><dt>Từ khóa</dt><dd>{draft.keywords.length}/{MAX_GIST_KEYWORDS}</dd></div>
+          <div><dt>Chấm đạt</dt><dd>≥ 80%</dd></div>
+        </dl>
+      </header>
+      {pending && (
+        <section className={styles.receipt} aria-labelledby="alge-pending">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p>
+            <h2 id="alge-pending" className={styles.receiptTitle}>Lượt lưu cần đối chiếu</h2>
+            <p className={styles.receiptCopy}>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p>
+          </div>
+          <div className={styles.receiptActions}>
+            <Button variant="primary" size="md" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</Button>
+            <Button variant="secondary" size="md" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận &amp; tải lại</Button>
+          </div>
+        </section>
+      )}
+      {conflict && (
+        <section className={cx(styles.receipt, styles.receiptConflict)} aria-labelledby="alge-conflict">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Xung đột phiên bản</p>
+            <h2 id="alge-conflict" className={styles.receiptTitle}>Block đã đổi ở nơi khác</h2>
+            <p className={styles.receiptCopy}>Form này không ghi đè canonical. Tải snapshot mới trước khi sửa tiếp.</p>
+          </div>
+          <Button variant="primary" size="md" onClick={() => setConfirm('reload')}>Tải canonical mới</Button>
+        </section>
+      )}
+      <section className={cx('alge-workspace', styles.workspace)}>
+        <div className={styles.main}>
+          <section className={styles.card} aria-labelledby="alge-source">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>1 · Đối chiếu nguồn</p><h2 id="alge-source" className={styles.cardTitle}>Âm thanh và bản chép lời chuẩn</h2></div>
+              <span className={styles.cardMeta}>{Math.round(content.durationSeconds)} giây</span>
+            </div>
+            <div className={styles.audioWrap}>
+              {content.audioUrl ? (
+                <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
+              ) : (
+                <Notice kind="error"><strong>Không có signed audio URL</strong> <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi publish.</span></Notice>
+              )}
+            </div>
+            <details className={styles.transcript}>
+              <summary>Mở bản chép lời chỉ đọc</summary>
+              <div>{content.transcript || 'Bài nghe chưa có bản chép lời.'}</div>
+            </details>
+          </section>
+          <section className={styles.card} aria-labelledby="alge-rubric">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>2 · Viết rubric</p><h2 id="alge-rubric" className={styles.cardTitle}>Câu hỏi và đáp án chuẩn</h2></div>
+              <span className={styles.cardMeta}>Chấm ngữ nghĩa AI · Haiku 4.5</span>
+            </div>
+            {errors.form && <strong className={styles.fieldError} role="alert">{errors.form}</strong>}
+            <AdminV2Field label="Câu hỏi cho học viên" htmlFor="alge-prompt" hint={`Một yêu cầu rõ, tập trung vào ý chính thay vì chi tiết nhỏ. ${draft.promptText.length}/${MAX_GIST_PROMPT_LENGTH}`}>
+              <textarea id="alge-prompt" className={styles.textarea} value={draft.promptText} maxLength={MAX_GIST_PROMPT_LENGTH} disabled={locked} aria-invalid={Boolean(errors.promptText)} aria-describedby={errors.promptText ? 'alge-prompt-error' : 'alge-prompt-help'} onChange={(event) => { setDraft({ ...draft, promptText: event.target.value }); setErrors({ ...errors, promptText: '', form: '' }); }} />
+              <span id="alge-prompt-help" className={styles.srOnly}>Một yêu cầu rõ, tập trung vào ý chính thay vì chi tiết nhỏ. {draft.promptText.length}/{MAX_GIST_PROMPT_LENGTH}</span>
+              {errors.promptText && <strong id="alge-prompt-error" className={styles.fieldError} role="alert">{errors.promptText}</strong>}
+            </AdminV2Field>
+            <AdminV2Field label="Đáp án mẫu chuẩn" htmlFor="alge-answer" hint={`Viết 2–4 câu nêu đủ chủ thể, luận điểm và kết luận chính. ${draft.modelAnswer.length}/${MAX_GIST_MODEL_ANSWER_LENGTH}`}>
+              <textarea id="alge-answer" className={cx(styles.textarea, styles.tallTextarea)} value={draft.modelAnswer} maxLength={MAX_GIST_MODEL_ANSWER_LENGTH} disabled={locked} aria-invalid={Boolean(errors.modelAnswer)} aria-describedby={errors.modelAnswer ? 'alge-answer-error' : 'alge-answer-help'} onChange={(event) => { setDraft({ ...draft, modelAnswer: event.target.value }); setErrors({ ...errors, modelAnswer: '', form: '' }); }} />
+              <span id="alge-answer-help" className={styles.srOnly}>Viết 2–4 câu nêu đủ chủ thể, luận điểm và kết luận chính. {draft.modelAnswer.length}/{MAX_GIST_MODEL_ANSWER_LENGTH}</span>
+              {errors.modelAnswer && <strong id="alge-answer-error" className={styles.fieldError} role="alert">{errors.modelAnswer}</strong>}
+            </AdminV2Field>
+          </section>
+          <section className={styles.card} aria-labelledby="alge-keywords">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>3 · Từ khóa dự phòng</p><h2 id="alge-keywords" className={styles.cardTitle}>Từ khóa chấm điểm</h2></div>
+              <span className={styles.cardMeta}>{draft.keywords.length}/{MAX_GIST_KEYWORDS}</span>
+            </div>
+            <p className={styles.support}>Từ khóa chỉ dùng khi AI không khả dụng. Nhập từng cụm ý có nghĩa; không lặp biến thể viết hoa.</p>
+            <div className={styles.keywordEntry}>
+              <AdminV2Field label="Thêm từ hoặc cụm từ" htmlFor="alge-keyword">
+                <input id="alge-keyword" className={styles.control} value={keywordInput} disabled={locked || draft.keywords.length >= MAX_GIST_KEYWORDS} aria-invalid={Boolean(errors.keywords)} aria-describedby={errors.keywords ? 'alge-keyword-error' : 'alge-keyword-help'} onChange={(event) => setKeywordInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addKeywords(); } }} />
+              </AdminV2Field>
+              <Button variant="secondary" size="md" disabled={locked || !keywordInput.trim() || draft.keywords.length >= MAX_GIST_KEYWORDS} onClick={addKeywords}>Thêm từ khóa</Button>
+            </div>
+            <small id="alge-keyword-help" className={styles.help}>Có thể dán nhiều mục, ngăn cách bằng dấu phẩy, chấm phẩy hoặc xuống dòng.</small>
+            {errors.keywords && <strong id="alge-keyword-error" className={styles.fieldError} role="alert">{errors.keywords}</strong>}
+            <ul className={styles.keywords} aria-label="Từ khóa đã thêm">
+              {draft.keywords.map((keyword, index) => (
+                <li key={`${keyword}-${index}`}>
+                  <span>{keyword}</span>
+                  <button className={styles.keywordRemove} type="button" aria-label={`Xóa từ khóa ${keyword}`} disabled={locked} onClick={() => setDraft({ ...draft, keywords: draft.keywords.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
+                </li>
+              ))}
+            </ul>
+            {!draft.keywords.length && <div className={styles.empty}><strong>Chưa có từ khóa dự phòng</strong><span>Được phép lưu, nhưng khi AI lỗi thì điểm dự phòng sẽ là 0.</span></div>}
+            <div className={styles.scoreTruth}>
+              <strong>Cách chấm thực tế</strong>
+              <ol>
+                <li>AI so khớp ngữ nghĩa với đáp án mẫu trên thang 0–100.</li>
+                <li>Nếu AI lỗi, fallback tính độ phủ từ khóa và bị giới hạn tối đa 60 điểm.</li>
+                <li>Học viên đạt khi điểm cuối cùng từ 80 trở lên.</li>
+              </ol>
+            </div>
+          </section>
+        </div>
+        <aside className={styles.side}>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Định danh khối</p>
+            <h2 className={styles.cardTitle}>{collection.items.length ? `${collection.items.length} Gist block` : 'Chưa có block'}</h2>
+            {collection.items.length > 0 && (
+              <AdminV2Field label="Block đang sửa" htmlFor="alge-block">
+                <select id="alge-block" className={styles.control} value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>
+                  {!baseline && <option value="">Block mới #{orderNum}</option>}
+                  {collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.keywords.length} từ khóa</option>)}
+                </select>
+              </AdminV2Field>
+            )}
+            <Button className={styles.fullBtn} variant="secondary" size="md" disabled={locked || Math.max(0, ...collection.items.map((item) => item.orderNum)) >= 200} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm Gist block</Button>
+            <dl className={styles.metaList}>
+              <div><dt>Mã bài tập</dt><dd><code className={adminV2Styles.code}>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div>
+              <div><dt>Thứ tự</dt><dd><code className={adminV2Styles.code}>#{orderNum}</code></dd></div>
+              <div><dt>Phiên bản</dt><dd><code className={adminV2Styles.code}>{baseline?.updatedAt || 'expected_absent'}</code></dd></div>
+              <div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div>
+            </dl>
+          </section>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Xuất bản</p>
+            <fieldset className={styles.statusFieldset}>
+              <legend>Trạng thái đích</legend>
+              {(['draft', 'published', 'archived'] as Status[]).map((status) => (
+                <label className={styles.radioOption} key={status}>
+                  <input type="radio" name="gist-status" checked={targetStatus === status} disabled={locked || (status === 'published' && Boolean(competingPublished))} onChange={() => { setTargetStatus(status); setErrors((current) => ({ ...current, form: '' })); }} />
+                  <span><strong>{STATUS_LABEL[status]}</strong><small>{status === 'draft' ? 'Chưa phục vụ người học.' : status === 'published' ? 'Content cha phải published và không có Gist block published khác.' : 'Giữ block nhưng không phục vụ người học.'}</small></span>
+                </label>
+              ))}
+            </fieldset>
+            {competingPublished && <p className={styles.pubNote}>Block #{competingPublished.orderNum} đang phục vụ người học. Mỗi content chỉ có một Gist block published; hãy chuyển block đó về nháp hoặc lưu trữ trước.</p>}
+            {targetStatus === 'published' && content.status !== 'published' && <p className={styles.pubNote}>Block có thể được lưu published, nhưng người học chưa thấy cho tới khi content cha cũng published.</p>}
+          </section>
+        </aside>
+      </section>
+      <footer className={cx('alge-actions', styles.actions)}>
+        <div className={styles.actionsStatus}>
+          <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
+          <span>{pending ? 'Đang chờ đối chiếu receipt' : conflict ? 'Phải tải version mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span>
+        </div>
+        <div className={styles.actionsButtons}>
+          <Button variant="secondary" size="md" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</Button>
+          <Button variant="secondary" size="md" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</Button>
+          <Button className="adm-btn-primary" variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
+            {busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}
+          </Button>
+        </div>
+      </footer>
+      <AdminV2Dialog
+        open={confirm !== null}
+        size="sm"
+        title={confirm === 'leave' ? 'Rời editor và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'}
+        describedBy={confirmDescId}
+        busy={false}
+        onClose={() => setConfirm(null)}
+        actions={
+          <>
+            <Button variant="secondary" size="md" onClick={() => setConfirm(null)}>Tiếp tục sửa</Button>
+            <Button variant="danger" size="md" onClick={applyConfirm}>{confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</Button>
+          </>
+        }
+      >
+        <p id={confirmDescId} className={styles.confirmDesc}>
+          {confirm === 'discard-pending'
+            ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.'
+            : 'Thay đổi chưa lưu sẽ không thể khôi phục.'}
+        </p>
+      </AdminV2Dialog>
+    </AdminV2Page>
+  );
 }
