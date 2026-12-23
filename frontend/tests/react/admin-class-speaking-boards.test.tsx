@@ -431,3 +431,44 @@ it('keeps delay note on performance board when daily response is stale: true', a
   await screen.findByText('Thiếu 2 bài liên tiếp');
   expect(screen.getByText('Số bài nộp có thể trễ vài phút so với bảng hằng ngày.')).toBeTruthy();
 });
+
+it('marks cached grid stale and restores delay note after a failed reload, then clears both on retry', async () => {
+  let dailyCalls = 0;
+  mockWindowApi(async (path) => {
+    if (path.includes('speaking-daily')) {
+      dailyCalls += 1;
+      if (dailyCalls === 2) throw new Error('Tạm mất kết nối');
+      return DAILY_SAMPLE;
+    }
+    return PERF_SAMPLE;
+  });
+
+  render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-active'])} />);
+  fireEvent.click(screen.getByRole('button', { name: /Bài Speaking hằng ngày/ }));
+  await screen.findByText('Nguyễn Minh An');
+
+  const getMissingCell = () => {
+    const dailyGrid = screen.getByRole('region', { name: 'Lưới bài Speaking hằng ngày, có thể cuộn ngang' });
+    const activeRow = within(dailyGrid).getByText('Nguyễn Minh An').closest('tr')!;
+    return within(activeRow).getAllByRole('cell')[2];
+  };
+  expect(getMissingCell().className).toContain('is-missing');
+  expect(getMissingCell().className).not.toContain('is-stale');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+  await screen.findByText('Không đọc được bảng bài Speaking hằng ngày');
+  expect(screen.getByText('Đang giữ số của lần tải trước — chưa đối chiếu lại được.')).toBeTruthy();
+  expect(getMissingCell().className).toContain('is-stale');
+
+  fireEvent.click(screen.getByRole('button', { name: /Hiệu suất Speaking/ }));
+  await screen.findByText('Thiếu 2 bài liên tiếp');
+  expect(screen.getByText('Số bài nộp có thể trễ vài phút so với bảng hằng ngày.')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => {
+    expect(screen.queryByText('Không đọc được bảng bài Speaking hằng ngày')).toBeNull();
+  });
+  expect(getMissingCell().className).toContain('is-missing');
+  expect(getMissingCell().className).not.toContain('is-stale');
+  expect(screen.queryByText('Số bài nộp có thể trễ vài phút so với bảng hằng ngày.')).toBeNull();
+});
