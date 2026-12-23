@@ -93,7 +93,7 @@ await keep.click();
 await page.getByText(/điểm giữ nguyên/).waitFor();
 check('giữ nguyên gửi reject kèm giải thích', patches('r4').length === 1 && patches('r4')[0].body?.action === 'reject' && patches('r4')[0].body?.response.length >= 40);
 check('yêu cầu đã trả lời chỉ xem, không còn quyết định', await dialog().getByLabel(/Điều chỉnh điểm/).count() === 0 && await dialog().getByRole('button', { name: /Gửi giải thích/ }).count() === 0);
-await dialog().locator('button.adm-btn-secondary', { hasText: 'Đóng' }).click();
+await dialog().locator('button', { hasText: 'Đóng' }).click();
 
 // Chấm lại bằng AI: cost warning, accept, then the existing regrade route.
 await openRow('S005');
@@ -104,7 +104,7 @@ await dialog().getByRole('button', { name: 'Chấm lại bằng AI, chấp nhậ
 await page.getByText(/gửi bài cho AI chấm lại/).waitFor();
 check('AI: accept rồi POST regrade của bài', patches('r5').length === 1 && patches('r5')[0].body?.action === 'accept' && requests.some((item) => item.path === '/admin/writing/essays/e5/regrade' && item.method === 'POST'));
 check('sau khi nhận: chỉ còn "Mở màn chấm"', await dialog().getByRole('link', { name: 'Mở màn chấm' }).getAttribute('href') === '/admin/writing/grade?essay_id=e5');
-await dialog().locator('button.adm-btn-secondary', { hasText: 'Đóng' }).click();
+await dialog().locator('button', { hasText: 'Đóng' }).click();
 
 // Điều chỉnh điểm with a readback failure: one PATCH, retry only reads back.
 await openRow('S001');
@@ -126,13 +126,13 @@ check('tải lại lỗi giữ danh sách và gắn nhãn cũ', await page.getBy
 
 delayR2 = true;
 await openRow('S002');
-await dialog().locator('button.adm-btn-secondary', { hasText: 'Đóng' }).click();
+await dialog().locator('button', { hasText: 'Đóng' }).click();
 await openRow('S003');
 await dialog().getByText('Bình', { exact: true }).waitFor();
 releaseR2();
 await page.waitForTimeout(50);
 check('detail cũ không mở lại hoặc ghi đè hồ sơ mới', await dialog().getByText('Bình', { exact: true }).count() === 1 && await dialog().getByText('Lan', { exact: true }).count() === 0);
-await dialog().locator('button.adm-btn-secondary', { hasText: 'Đóng' }).click();
+await dialog().locator('button', { hasText: 'Đóng' }).click();
 
 await page.setViewportSize({ width: 390, height: 844 });
 const mobile = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, columns: getComputedStyle(document.querySelector('.awr-card')).gridTemplateColumns.split(' ').length }));

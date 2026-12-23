@@ -4,8 +4,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2StatusBanner,
+  Button,
+  Notice,
+  PageState,
+  adminV2MessageOf as messageOf,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeReasonText, regradeSort, regradeWait, waitLabel } from '@/lib/admin-writing-regrade-model.mjs';
+
+import styles from './admin-writing-regrade-requests.module.css';
 
 type Status = 'pending' | 'accepted' | 'rejected' | 'fulfilled';
 type Lane = 'new' | 'regrading' | 'answered';
@@ -41,7 +54,12 @@ const gradeHref = (essayId: string) => `/admin/writing/grade?essay_id=${encodeUR
 
 function WaitBadge({ wait }: { wait: Wait }) {
   if (!wait || !wait.open) return null;
-  return <span className={`awr-wait${wait.overdue ? ' is-overdue' : ''}`}>Đã chờ {waitLabel(wait.hours)}{wait.overdue ? ' · quá hạn' : ''}</span>;
+  return <span className={cx(styles.wait, wait.overdue && styles.waitOverdue)}>Đã chờ {waitLabel(wait.hours)}{wait.overdue ? ' · quá hạn' : ''}</span>;
+}
+
+function StatusPill({ status }: { status: Status }) {
+  const tone = status === 'fulfilled' ? adminV2Styles.pillOk : status === 'pending' ? adminV2Styles.pillWarn : undefined;
+  return <span className={cx(adminV2Styles.pill, tone)}>{STATUS_COPY[status]}</span>;
 }
 
 export function AdminWritingRegradeRequests() {
@@ -198,53 +216,57 @@ export function AdminWritingRegradeRequests() {
 
   const actions = selected?.status === 'pending'
     ? pendingDecision.current
-      ? <><button className="adm-btn-secondary" type="button" onClick={close} disabled={busy}>Đóng</button><button className="adm-btn-primary" type="button" onClick={() => void decide()} disabled={busy}>{busy ? 'Đang đọc lại…' : 'Thử đọc lại'}</button></>
-      : <><button className="adm-btn-secondary" type="button" onClick={close} disabled={busy}>Đóng</button><button className={decision === 'ai' ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void decide()} disabled={busy || detailStale || !decision || Boolean(keepProblem)}>{busy ? 'Đang xử lý…' : sendLabel}</button></>
-    : <><button className="adm-btn-secondary" type="button" onClick={close}>Đóng</button>{selected?.status === 'accepted' && <a className="adm-btn-primary" href={gradeHref(selected.essayId)}>Mở màn chấm</a>}</>;
+      ? <><Button variant="secondary" onClick={close} disabled={busy}>Đóng</Button><Button onClick={() => void decide()} disabled={busy}>{busy ? 'Đang đọc lại…' : 'Thử đọc lại'}</Button></>
+      : <><Button variant="secondary" onClick={close} disabled={busy}>Đóng</Button><Button variant={decision === 'ai' ? 'danger' : 'primary'} onClick={() => void decide()} disabled={busy || detailStale || !decision || Boolean(keepProblem)}>{busy ? 'Đang xử lý…' : sendLabel}</Button></>
+    : <><Button variant="secondary" onClick={close}>Đóng</Button>{selected?.status === 'accepted' && <Button href={gradeHref(selected.essayId)}>Mở màn chấm</Button>}</>;
 
-  return <main className="awr-shell">
-    <header className="awr-header">
-      <div><p className="awr-eyebrow">Chấm bài</p><h1>Yêu cầu chấm lại</h1><p>Học viên gửi yêu cầu từ phiếu kết quả Writing. Đọc nguyên văn lý do, xem bài và điểm đã trả, rồi chọn một trong ba cách xử lý. {NO_DEDUCT}</p></div>
-      <a className="awr-hub-link" href="/admin/writing"><span>Khu Writing</span><span aria-hidden="true">↗</span></a>
-    </header>
+  // The `awr-*` classes carry no styles; tooling/verify-admin-writing-regrade-flow.mjs finds blocks by them.
+  return <AdminV2Page className="awr-shell">
+    <AdminV2Header
+      eyebrow="Chấm bài"
+      title="Yêu cầu chấm lại"
+      subtitle={`Học viên gửi yêu cầu từ phiếu kết quả Writing. Đọc nguyên văn lý do, xem bài và điểm đã trả, rồi chọn một trong ba cách xử lý. ${NO_DEDUCT}`}
+      actions={<Button variant="secondary" href="/admin/writing"><span>Khu Writing</span> <span aria-hidden="true">↗</span></Button>}
+    />
 
-    <section className="awr-principle" aria-label="Ba cách xử lý"><span>01</span><div><strong>Giữ nguyên điểm</strong><small>Giải thích ít nhất {KEEP_MIN_CHARS} ký tự</small></div><i>·</i><span>02</span><div><strong>Điều chỉnh điểm</strong><small>Chấm lại tay ở màn chấm</small></div><i>·</i><span>03</span><div><strong>Chấm lại bằng AI</strong><small>Tốn chi phí AI, xem trước rồi mới trả</small></div></section>
+    <section className={styles.principle} aria-label="Ba cách xử lý"><div><span>01</span><strong>Giữ nguyên điểm</strong><small>Giải thích ít nhất {KEEP_MIN_CHARS} ký tự</small></div><div><span>02</span><strong>Điều chỉnh điểm</strong><small>Chấm lại tay ở màn chấm</small></div><div><span>03</span><strong>Chấm lại bằng AI</strong><small>Tốn chi phí AI, xem trước rồi mới trả</small></div></section>
 
-    <nav className="awr-tabs" aria-label="Trạng thái yêu cầu">{TABS.map((tab) => <button type="button" key={tab.id} className={filters.status === tab.id ? 'is-active' : ''} aria-current={filters.status === tab.id ? 'page' : undefined} onClick={() => navigate({ ...filters, status: tab.id })} disabled={busy}><span><strong>{tab.label}</strong><small>{tab.note}</small></span><b>{snapshot ? counts[tab.id] || 0 : '…'}</b></button>)}</nav>
+    <nav className={styles.tabs} aria-label="Trạng thái yêu cầu">{TABS.map((tab) => <button type="button" key={tab.id} aria-current={filters.status === tab.id ? 'page' : undefined} onClick={() => navigate({ ...filters, status: tab.id })} disabled={busy}><span><strong>{tab.label}</strong><small>{tab.note}</small></span><b>{snapshot ? counts[tab.id] || 0 : '…'}</b></button>)}</nav>
 
-    <StatusBanner banner={banner} />
-    {stale && <div className="awr-warning" role="alert"><strong>Danh sách cũ</strong><span>Tải lại lỗi: {loadError}. Danh sách đang hiện được đọc lúc {formatDate(snapshot?.readAt || null)}.</span><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void loadAll()}>Thử lại</button></div>}
-    {snapshot?.thresholdsFailed && <div className="awr-warning" role="alert"><strong>Chưa đọc được ngưỡng</strong><span>Ngưỡng “Yêu cầu chấm lại” ở Cài đặt › Ngưỡng vận hành chưa đọc được, nên chưa đánh dấu yêu cầu quá hạn.</span></div>}
-    {snapshot?.capped && <div className="awr-warning"><strong>Có lane chạm ngưỡng 300</strong><span>Số đếm và tìm kiếm của ít nhất một trạng thái chỉ tính 300 yêu cầu mới nhất của trạng thái đó.</span></div>}
-    {snapshot && snapshot.malformed > 0 && <div className="awr-warning" role="alert"><strong>Dữ liệu bị loại</strong><span>{snapshot.malformed} dòng sai định dạng không được hiển thị; cần kiểm tra backend trước khi quyết định.</span></div>}
+    <AdminV2StatusBanner banner={banner} />
+    {stale && <Notice kind="error" title="Danh sách cũ" action={<Button variant="secondary" size="sm" onClick={() => void loadAll()}>Thử lại</Button>}>Tải lại lỗi: {loadError}. Danh sách đang hiện được đọc lúc {formatDate(snapshot?.readAt || null)}.</Notice>}
+    {snapshot?.thresholdsFailed && <Notice kind="warning" title="Chưa đọc được ngưỡng">Ngưỡng “Yêu cầu chấm lại” ở Cài đặt › Ngưỡng vận hành chưa đọc được, nên chưa đánh dấu yêu cầu quá hạn.</Notice>}
+    {snapshot?.capped && <Notice kind="warning" live="none" title="Có lane chạm ngưỡng 300">Số đếm và tìm kiếm của ít nhất một trạng thái chỉ tính 300 yêu cầu mới nhất của trạng thái đó.</Notice>}
+    {snapshot && snapshot.malformed > 0 && <Notice kind="warning" title="Dữ liệu bị loại">{snapshot.malformed} dòng sai định dạng không được hiển thị; cần kiểm tra backend trước khi quyết định.</Notice>}
 
-    <section className="awr-workspace">
-      <header className="awr-workspace__head"><div><p className="awr-eyebrow">Hàng yêu cầu</p><h2>{TABS.find((tab) => tab.id === filters.status)?.label}</h2><p>{filters.status === 'new' ? `Chờ lâu nhất trước. Chờ tính từ lúc học viên gửi${hours != null ? `; quá ${hours} giờ là quá hạn` : ''}.` : filters.status === 'regrading' ? 'Đã nhận, bài đang được chấm lại; trả lại bài ở màn chấm là xong.' : 'Đã trả lời thì chỉ xem, không mở lại được.'}</p></div><div className="awr-count"><strong>{visible.length}</strong><span>yêu cầu hiển thị</span></div></header>
-      <div className="awr-toolbar"><label><span>Tìm trong danh sách</span><input value={query} maxLength={120} placeholder="Tên, mã học viên, lớp, đề hoặc lý do…" onChange={(event) => { const q = event.target.value; setQuery(q); navigate({ ...filters, q }); }}/></label><button className="adm-btn-secondary" type="button" onClick={() => void loadAll()} disabled={loading || busy}>Tải lại</button></div>
-      {loading && !rows.length ? <div className="awr-state" role="status"><span className="awr-spinner"/><strong>Đang tải yêu cầu…</strong></div>
-        : loadError && !rows.length ? <div className="awr-state is-error" role="alert"><strong>Không tải được hàng yêu cầu</strong><p>{loadError}</p><button className="adm-btn-secondary" type="button" onClick={() => void loadAll()}>Thử lại</button></div>
-          : !visible.length ? <div className="awr-state"><strong>{filters.status === 'new' && !query ? 'Chưa có yêu cầu chấm lại nào cần xử lý' : 'Không có yêu cầu phù hợp'}</strong><p>{filters.status === 'new' && !query ? 'Khi học viên gửi yêu cầu từ phiếu kết quả, yêu cầu hiện ở tab Mới.' : 'Đổi trạng thái hoặc xoá từ khoá tìm kiếm.'}</p></div>
-            : <div className="awr-list">{visible.map((row) => { const wait = waitOf(row); return <article className={`awr-card${wait?.overdue ? ' is-overdue' : ''}`} key={row.id}>
-              <div className="awr-card__main"><div className="awr-card__top"><span className={`awr-status is-${row.status}`}>{STATUS_COPY[row.status]}</span><time>{formatDate(row.createdAt)}</time><WaitBadge wait={wait} /></div><h3>{row.studentName}</h3><p className="awr-identity">{[row.studentCode, row.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p><blockquote>{regradeReasonText(row)}</blockquote></div>
-              <div className="awr-card__essay"><span>{row.taskType ? TASK_COPY[row.taskType] : 'Không rõ loại bài'}</span><strong>{row.essayPrompt || 'Không đọc được đề bài'}</strong><small>{row.essayBand != null ? `Band hiện tại ${row.essayBand}` : 'Chưa có band'}</small></div>
-              <div className="awr-card__action"><button className="adm-btn-secondary" type="button" onClick={() => void openDetail(row)} disabled={busy}>{row.status === 'pending' ? 'Xử lý' : 'Xem'}</button></div>
+    <section className={adminV2Styles.section}>
+      <header className={adminV2Styles.sectionHead}><div><p className={adminV2Styles.eyebrow}>Hàng yêu cầu</p><h2 className={adminV2Styles.sectionTitle}>{TABS.find((tab) => tab.id === filters.status)?.label}</h2><p className={adminV2Styles.muted}>{filters.status === 'new' ? `Chờ lâu nhất trước. Chờ tính từ lúc học viên gửi${hours != null ? `; quá ${hours} giờ là quá hạn` : ''}.` : filters.status === 'regrading' ? 'Đã nhận, bài đang được chấm lại; trả lại bài ở màn chấm là xong.' : 'Đã trả lời thì chỉ xem, không mở lại được.'}</p></div><div className={styles.count}><strong>{visible.length}</strong><span>yêu cầu hiển thị</span></div></header>
+      <div className={styles.toolbar}><label className={styles.field}><span>Tìm trong danh sách</span><input className={styles.control} value={query} maxLength={120} placeholder="Tên, mã học viên, lớp, đề hoặc lý do…" onChange={(event) => { const q = event.target.value; setQuery(q); navigate({ ...filters, q }); }}/></label><Button variant="secondary" onClick={() => void loadAll()} disabled={loading || busy}>Tải lại</Button></div>
+      {loading && !rows.length ? <PageState kind="loading" title="Đang tải yêu cầu…" />
+        : loadError && !rows.length ? <div role="alert"><PageState kind="error" title="Không tải được hàng yêu cầu" body={loadError} action={<Button variant="secondary" onClick={() => void loadAll()}>Thử lại</Button>} /></div>
+          : !visible.length ? <PageState kind="empty" title={filters.status === 'new' && !query ? 'Chưa có yêu cầu chấm lại nào cần xử lý' : 'Không có yêu cầu phù hợp'} body={filters.status === 'new' && !query ? 'Khi học viên gửi yêu cầu từ phiếu kết quả, yêu cầu hiện ở tab Mới.' : 'Đổi trạng thái hoặc xoá từ khoá tìm kiếm.'} />
+            : <div className={styles.list}>{visible.map((row) => { const wait = waitOf(row); return <article className={cx('awr-card', styles.card, wait?.overdue && 'is-overdue', wait?.overdue && styles.cardOverdue)} key={row.id}>
+              <div className={styles.cardMain}><div className={styles.cardTop}><StatusPill status={row.status} /><time>{formatDate(row.createdAt)}</time><WaitBadge wait={wait} /></div><h3>{row.studentName}</h3><p className={styles.identity}>{[row.studentCode, row.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p><blockquote>{regradeReasonText(row)}</blockquote></div>
+              <div className={styles.cardEssay}><span>{row.taskType ? TASK_COPY[row.taskType] : 'Không rõ loại bài'}</span><strong>{row.essayPrompt || 'Không đọc được đề bài'}</strong><small>{row.essayBand != null ? `Band hiện tại ${row.essayBand}` : 'Chưa có band'}</small></div>
+              <div><Button variant="secondary" onClick={() => void openDetail(row)} disabled={busy}>{row.status === 'pending' ? 'Xử lý' : 'Xem'}</Button></div>
             </article>; })}</div>}
     </section>
 
-    <Dialog open={selected !== null} title="Xử lý yêu cầu chấm lại" description={selected ? `${selected.studentName} · ${STATUS_COPY[dialogStatus]}` : ''} onClose={close} busy={busy} panelClassName="awr-dialog" actions={actions}>
-      {selected && <div className="awr-detail">
-        <section className="is-reason"><span>Lý do của học viên · {formatDate(selected.createdAt)}</span><blockquote>{regradeReasonText(selected)}</blockquote><WaitBadge wait={waitOf(selected)} /></section>
+    <AdminV2Dialog open={selected !== null} size="md" title="Xử lý yêu cầu chấm lại" onClose={close} busy={busy} className={styles.dialog} actions={actions}>
+      {selected && <div className={styles.detail}>
+        <p className={styles.dialogSub}>{selected.studentName} · {STATUS_COPY[dialogStatus]}</p>
+        <section className={styles.wide}><span>Lý do của học viên · {formatDate(selected.createdAt)}</span><blockquote>{regradeReasonText(selected)}</blockquote><WaitBadge wait={waitOf(selected)} /></section>
         <section><span>Học viên</span><strong>{selected.studentName}</strong><p>{[selected.studentCode, selected.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p></section>
         <section><span>Bài và kết quả hiện tại</span><strong>{selected.taskType ? TASK_COPY[selected.taskType] : 'Không rõ loại bài'}{selected.essayBand != null ? ` · Band ${selected.essayBand}` : ''}</strong><p>{selected.essayPrompt || 'Không đọc được đề bài'}</p><a href={gradeHref(selected.essayId)}>Mở bài ở màn chấm ↗</a></section>
-        <p className="awr-no-deduct" role="note"><strong>{NO_DEDUCT}</strong> Cả ba cách xử lý đều không dùng lượt chấm AI của học viên; chi phí chấm lại bằng AI tính cho Aver.</p>
-        {selected.adminResponse && <section className="is-response"><span>Giải thích đã gửi học viên</span><p>{selected.adminResponse}</p></section>}
-        {selected.status === 'pending' && !pendingDecision.current && <fieldset className="awr-decisions" disabled={busy || detailStale}><legend>Quyết định</legend>{DECISIONS.map((item) => <label key={item.id} className={decision === item.id ? 'is-active' : ''}><input type="radio" name="awr-decision" value={item.id} checked={decision === item.id} onChange={() => { setDecision(item.id); setDialogError(null); }}/><span><strong>{item.label}</strong><small>{item.sub}</small></span></label>)}</fieldset>}
-        {selected.status === 'pending' && decision === 'keep' && !pendingDecision.current && <label className="awr-reject"><span>Giải thích gửi học viên <b>*</b></span><textarea autoFocus rows={5} maxLength={1000} value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Vì sao điểm giữ nguyên, và học viên cần làm gì để lên band…"/><small>{response.trim().length}/{KEEP_MIN_CHARS} ký tự tối thiểu{keepProblem ? ` · ${keepProblem}` : ''}</small></label>}
-        {selected.status === 'pending' && decision === 'adjust' && !pendingDecision.current && <p className="awr-decision-note">Màn chấm mở với bài này. Bài tạm rời phiếu của học viên; điểm mới chỉ tới học viên khi bạn trả lại bài.</p>}
-        {selected.status === 'pending' && decision === 'ai' && !pendingDecision.current && <div className="awr-cost" role="note"><strong>Cảnh báo · tốn chi phí AI</strong><p>AI chấm lại trên bản bài đã lưu của học viên. Chi phí ghi vào Chi phí AI của Aver. Kết quả mới hiện ở màn chấm để bạn xem trước; học viên chưa thấy gì cho tới khi bạn trả lại bài.</p></div>}
-        {detailStale && <div className="awr-inline-error">Đang dùng dữ liệu từ danh sách; quyết định bị khoá tới khi đọc được chi tiết mới nhất.</div>}
-        {dialogError && <div className="awr-inline-error" role="alert">{dialogError}</div>}
+        <p className={cx(styles.note, styles.wide)} role="note"><strong>{NO_DEDUCT}</strong> Cả ba cách xử lý đều không dùng lượt chấm AI của học viên; chi phí chấm lại bằng AI tính cho Aver.</p>
+        {selected.adminResponse && <section className={styles.wide}><span>Giải thích đã gửi học viên</span><p>{selected.adminResponse}</p></section>}
+        {selected.status === 'pending' && !pendingDecision.current && <fieldset className={cx(styles.decisions, styles.wide)} disabled={busy || detailStale}><legend>Quyết định</legend>{DECISIONS.map((item) => <label key={item.id}><input type="radio" name="awr-decision" value={item.id} checked={decision === item.id} onChange={() => { setDecision(item.id); setDialogError(null); }}/><span><strong>{item.label}</strong><small>{item.sub}</small></span></label>)}</fieldset>}
+        {selected.status === 'pending' && decision === 'keep' && !pendingDecision.current && <label className={cx(styles.field, styles.wide)}><span>Giải thích gửi học viên <b>*</b></span><textarea className={cx(styles.control, styles.textarea)} autoFocus rows={5} maxLength={1000} value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Vì sao điểm giữ nguyên, và học viên cần làm gì để lên band…"/><small>{response.trim().length}/{KEEP_MIN_CHARS} ký tự tối thiểu{keepProblem ? ` · ${keepProblem}` : ''}</small></label>}
+        {selected.status === 'pending' && decision === 'adjust' && !pendingDecision.current && <p className={cx(styles.note, styles.wide)}>Màn chấm mở với bài này. Bài tạm rời phiếu của học viên; điểm mới chỉ tới học viên khi bạn trả lại bài.</p>}
+        {selected.status === 'pending' && decision === 'ai' && !pendingDecision.current && <div className={cx(styles.cost, styles.wide)} role="note"><strong>Cảnh báo · tốn chi phí AI</strong><p>AI chấm lại trên bản bài đã lưu của học viên. Chi phí ghi vào Chi phí AI của Aver. Kết quả mới hiện ở màn chấm để bạn xem trước; học viên chưa thấy gì cho tới khi bạn trả lại bài.</p></div>}
+        {detailStale && <p className={cx(styles.inlineError, styles.wide)}>Đang dùng dữ liệu từ danh sách; quyết định bị khoá tới khi đọc được chi tiết mới nhất.</p>}
+        {dialogError && <p className={cx(styles.inlineError, styles.wide)} role="alert">{dialogError}</p>}
       </div>}
-    </Dialog>
-  </main>;
+    </AdminV2Dialog>
+  </AdminV2Page>;
 }

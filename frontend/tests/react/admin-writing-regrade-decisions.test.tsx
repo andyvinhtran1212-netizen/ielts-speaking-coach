@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AdminWritingRegradeRequests } from '@/app/(authed-admin-writing-regrade)/admin/writing/regrade-requests/admin-writing-regrade-requests';
 
@@ -14,6 +14,12 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push }),
 }));
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
+beforeEach(() => {
+  // jsdom has no modal dialogs.
+  const dialog = HTMLDialogElement.prototype;
+  dialog.showModal = function showModal() { this.setAttribute('open', ''); };
+  dialog.close = function close() { this.removeAttribute('open'); };
+});
 afterEach(() => { cleanup(); push.mockReset(); vi.useRealTimers(); });
 
 const REQ = '00000000-0000-4000-8000-0000000000b1';

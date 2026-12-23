@@ -1,0 +1,422 @@
+/*
+ * V2 content styles for /admin/writing/regrade-requests (mục 676 · D-799).
+ * Uses ONLY --av2-* tokens. Classes are doubled to outrank `.av2-root` element
+ * rules and legacy `admin-surface.css`.
+ */
+
+.control.control {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  margin: 0;
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) / var(--av2-lh-body) var(--av2-font-sans);
+}
+
+.control.control::placeholder {
+  color: var(--av2-muted);
+}
+
+.control.control:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+}
+
+.control.control:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.field.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.textarea.textarea {
+  min-height: 120px;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  resize: vertical;
+}
+
+.field.field small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-regular);
+}
+
+.field.field b {
+  color: var(--av2-danger);
+}
+
+.principle.principle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--av2-space-6);
+}
+
+.principle.principle > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--av2-space-1) var(--av2-space-5);
+  padding-top: var(--av2-space-4);
+  border-top: 2px solid var(--av2-ink);
+}
+
+.principle.principle span {
+  grid-row: span 2;
+  color: var(--av2-muted);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+}
+
+.principle.principle strong {
+  font-size: var(--av2-fs-15);
+}
+
+.principle.principle small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.tabs.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.tabs.tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  min-height: 60px;
+  margin: 0;
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) / 1.4 var(--av2-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tabs.tabs button > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tabs.tabs button small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.tabs.tabs button b {
+  font-size: var(--av2-fs-18);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabs.tabs button:hover:not(:disabled) {
+  background: var(--av2-tint);
+}
+
+.tabs.tabs button[aria-current='page'] {
+  border-bottom-color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.tabs.tabs button:disabled {
+  cursor: not-allowed;
+}
+
+.tabs.tabs button:focus-visible,
+.decisions.decisions input:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.count.count {
+  display: flex;
+  align-items: baseline;
+  gap: var(--av2-space-3);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.count.count strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-24);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.toolbar.toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--av2-space-5);
+  flex-wrap: wrap;
+}
+
+.toolbar.toolbar .field {
+  flex: 1 1 240px;
+}
+
+.list.list {
+  display: flex;
+  flex-direction: column;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+}
+
+.card.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: var(--av2-space-7);
+  align-items: start;
+  padding: var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.card.card:last-child {
+  border-bottom: 0;
+}
+
+.cardOverdue.cardOverdue {
+  box-shadow: inset 3px 0 0 var(--av2-mark);
+}
+
+.cardMain.cardMain,
+.cardEssay.cardEssay {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cardTop.cardTop {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.cardTop.cardTop time,
+.identity.identity,
+.cardEssay.cardEssay small,
+.cardEssay.cardEssay span {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.card.card h3 {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.3;
+}
+
+/* Reasons keep the learner's own line breaks. */
+.card.card blockquote,
+.detail.detail blockquote {
+  margin: 0;
+  padding-left: var(--av2-space-5);
+  border-left: 2px solid var(--av2-rule);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cardEssay.cardEssay strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--av2-fs-14);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.wait.wait {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.waitOverdue.waitOverdue {
+  color: var(--av2-mark);
+  font-weight: var(--av2-fw-strong);
+}
+
+/* Wider than the 520px form dialog: reason, essay and decision sit side by side. */
+.dialog.dialog {
+  width: 760px;
+}
+
+.detail.detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-6);
+  font-size: var(--av2-fs-15);
+}
+
+.detail.detail section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail.detail section > span:first-child,
+.decisions.decisions legend {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.detail.detail section p,
+.detail.detail .cost p {
+  margin: 0;
+}
+
+.detail.detail section a {
+  align-self: flex-start;
+  color: var(--av2-link);
+}
+
+.detail.detail .wide,
+.detail.detail .dialogSub {
+  grid-column: 1 / -1;
+}
+
+.detail.detail .dialogSub {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.detail.detail .note {
+  margin: 0;
+  padding: var(--av2-space-5);
+  background: var(--av2-tint);
+  font-size: var(--av2-fs-14);
+}
+
+.detail.detail .cost {
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-left-width: 4px;
+  background: var(--av2-warn-bg);
+  font-size: var(--av2-fs-14);
+}
+
+.cost.cost > strong {
+  color: var(--av2-mark);
+}
+
+.detail.detail .inlineError {
+  margin: 0;
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.decisions.decisions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--av2-space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.decisions.decisions legend {
+  margin-bottom: var(--av2-space-3);
+  padding: 0;
+}
+
+.decisions.decisions label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--av2-space-4);
+  min-height: var(--av2-control-md);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  cursor: pointer;
+}
+
+.decisions.decisions label:has(input:checked) {
+  border-color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.decisions.decisions label > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  line-height: 1.35;
+}
+
+.decisions.decisions label small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.decisions.decisions input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--av2-accent);
+}
+
+.decisions.decisions:disabled label {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 1100px) {
+  .card.card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .card.card .cardMain {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .principle.principle,
+  .card.card,
+  .detail.detail,
+  .decisions.decisions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tabs.tabs button {
+    padding: var(--av2-space-4);
+  }
+
+  .tabs.tabs button small {
+    display: none;
+  }
+}
