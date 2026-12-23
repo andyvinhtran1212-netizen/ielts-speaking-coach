@@ -33,6 +33,7 @@ from sqlalchemy import text
 from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
+from services import content_read_monitor
 from services import course_outline as outline
 from services import entitlements as ent
 
@@ -308,6 +309,7 @@ async def course_lesson(course_code: str, lesson_code: str,
         raise _read_failed(exc) from None
     if found is None:
         raise _error(404, "lesson_not_found", "Không tìm thấy bài học.")
+    content_read_monitor.note_open(user["id"], "course_lesson", f"{course_code}:{lesson_code}")
     return found
 
 

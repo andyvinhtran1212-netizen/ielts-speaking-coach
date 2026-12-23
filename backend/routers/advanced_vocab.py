@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
 from services import advanced_vocab_service
+from services import content_read_monitor
 
 router = APIRouter(prefix="/api/advanced-vocab", tags=["advanced-vocabulary"])
 admin_router = APIRouter(prefix="/admin/advanced-vocab", tags=["admin-advanced-vocabulary"])
@@ -155,10 +156,12 @@ async def topic_hints(
 @router.get("/lessons/{bank_id}")
 async def lesson(bank_id: UUID, item: UUID, authorization: str | None = Header(None)):
     user = await get_supabase_user(authorization)
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         advanced_vocab_service.learner_lesson,
         user_id=user["id"], bank_id=str(bank_id), item_id=str(item),
     )
+    content_read_monitor.note_open(user["id"], "advanced_vocab_lesson", str(bank_id))
+    return payload
 
 
 @router.post("/vocabulary/complete")

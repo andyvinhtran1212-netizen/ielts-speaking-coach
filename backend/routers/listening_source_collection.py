@@ -8,6 +8,7 @@ from models.listening_source_collection import (
     ListeningSourceCollectionResponse, ListeningSourceDayResponse,
     ListeningSourceStudyRequest, ListeningSourceStudyResponse,
 )
+from services import content_read_monitor
 from services import listening_source_collection as service
 from models.listening_source_audio import SourceAudioResponse
 
@@ -58,7 +59,9 @@ def _collection_response(user_id: str):
 @router.get("/80-days/days/{day_number}", response_model=ListeningSourceDayResponse)
 async def get_source_day(day_number: int = Path(ge=1, le=80), authorization: str | None = Header(default=None)):
     user = await get_supabase_user(authorization)
-    return await run_in_threadpool(_day_response, day_number, user["id"])
+    payload = await run_in_threadpool(_day_response, day_number, user["id"])
+    content_read_monitor.note_open(user["id"], "listening_80_days", str(day_number))
+    return payload
 
 
 def _day_response(day_number: int, user_id: str):

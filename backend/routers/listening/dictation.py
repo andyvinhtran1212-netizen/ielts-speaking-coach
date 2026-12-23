@@ -47,6 +47,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services import content_read_monitor
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends
 from models.listening_dictation import (
@@ -240,6 +241,7 @@ async def get_listening_test_dictation(
             "hints":       hints if any(hints) else None,
         })
 
+    content_read_monitor.note_open(_user["id"], "listening_dictation", str(test_id))
     return {
         "id":                     test["id"],
         "test_id":                test.get("test_id"),

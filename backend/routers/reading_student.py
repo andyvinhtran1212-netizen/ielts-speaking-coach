@@ -43,6 +43,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
+from services import content_read_monitor
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -529,6 +530,7 @@ async def get_vocab_passage(
     # The optional stepper solution reveals the answer (its steps end in the
     # answer); L1 has no post-check reveal path, so it must never ship pre-check.
     _strip_solution_from_payload(passage["questions"])
+    content_read_monitor.note_open(user["id"], "reading_vocab", str(slug))
     return passage
 
 
@@ -718,6 +720,7 @@ async def get_skill_exercise(
     passage["questions"] = q.data or []
     # Same as L1: strip the answer-revealing stepper solution from the pre-check fetch.
     _strip_solution_from_payload(passage["questions"])
+    content_read_monitor.note_open(user["id"], "reading_skill", str(slug))
     return passage
 
 
@@ -1170,7 +1173,9 @@ async def get_reading_test(
     three parts. The exam UI scrolls between them; the backend doesn't
     enforce a per-part lock here — that's a UX call in 20.6."""
     user = await _require_auth(authorization)
-    return _build_reading_test_detail(test_id, x_reading_password, user["id"])
+    detail = _build_reading_test_detail(test_id, x_reading_password, user["id"])
+    content_read_monitor.note_open(user["id"], "reading_test", str(test_id))
+    return detail
 
 
 @router.get("/test/{test_id}/boot")
@@ -1189,9 +1194,11 @@ async def boot_reading_test(
     ``in_progress`` as either the existing resume payload or ``null``.
     """
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         _boot_reading_test_sync, test_id, x_reading_password, user["id"], class_item, sitting_id
     )
+    content_read_monitor.note_open(user["id"], "reading_test", str(test_id))
+    return payload
 
 
 def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_id: str,

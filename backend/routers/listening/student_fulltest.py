@@ -36,6 +36,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services import content_read_monitor
 from services import test_data_visibility
 from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
@@ -1637,4 +1638,5 @@ async def get_published_listening_test(
             raise HTTPException(409, str(exc)) from exc
         if config := drill_config(assignment):
             payload["skill_drill_homework"] = config
+    content_read_monitor.note_open(_user["id"], "listening_test", str(test_id))
     return payload

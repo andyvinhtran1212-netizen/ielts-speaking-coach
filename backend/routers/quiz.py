@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from uuid import UUID
+from services import content_read_monitor
 from typing import Literal
 
 from fastapi import APIRouter, Header, Query, Response
@@ -144,6 +145,7 @@ async def get_bank(
     content = await asyncio.to_thread(
         _bank_play_json, str(bank_id), user_id=user["id"], class_item=class_item,
     )
+    content_read_monitor.note_open(user["id"], "quiz_bank", str(bank_id))
     return Response(content=content, media_type="application/json")
 
 
