@@ -45,6 +45,7 @@
 }
 
 .shell.shell :global(.lsum__name) {
+  margin: 0;
   color: var(--av2-ink);
   font-family: var(--av2-font-serif);
   font-size: var(--av2-fs-24);

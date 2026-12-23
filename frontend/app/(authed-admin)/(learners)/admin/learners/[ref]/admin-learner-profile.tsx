@@ -278,7 +278,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   return (
     <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}>
       <p className={cx('lp-crumb', styles.crumb)}><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
-      <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} />
+      <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} asHeading />
       <div className="lp-actions">
         <a
           className="adm-btn-secondary"
