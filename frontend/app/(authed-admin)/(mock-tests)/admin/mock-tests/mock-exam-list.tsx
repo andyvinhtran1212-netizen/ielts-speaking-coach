@@ -5,8 +5,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, Notice, PageState } from '@/components/ui';
-import { messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Header, AdminV2Page, Button, Notice, PageState, adminV2MessageOf, adminV2Styles } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   LIST_FILTERS,
   MODE_LABELS,
@@ -51,7 +51,7 @@ export function MockExamList() {
       setRawById(new Map(exams.filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object' && typeof (e as { id?: unknown }).id === 'string')
         .map((e) => [e.id as string, e])));
     } catch (caught) {
-      if (mine === request.current) setError(messageOf(caught));
+      if (mine === request.current) setError(adminV2MessageOf(caught));
     }
   }, []);
 
@@ -72,14 +72,12 @@ export function MockExamList() {
   const unknown = (rows || []).some((row) => row.state === null);
 
   return (
-    <main className={styles.page}>
-      <header className={styles.head}>
-        <div>
-          <h1>Kỳ thi</h1>
-          <p>Thi thử cho một hay nhiều lớp và học viên lẻ, theo Phòng thi cùng giờ hoặc Làm trong khoảng thời gian.</p>
-        </div>
-        <Button href="/admin/mock-tests/new">Tổ chức kỳ thi</Button>
-      </header>
+    <AdminV2Page className={styles.v2}>
+      <AdminV2Header
+        title="Kỳ thi"
+        subtitle="Thi thử cho một hay nhiều lớp và học viên lẻ, theo Phòng thi cùng giờ hoặc Làm trong khoảng thời gian."
+        actions={<Button href="/admin/mock-tests/new">Tổ chức kỳ thi</Button>}
+      />
 
       {error && rows === null && (
         <PageState
@@ -123,7 +121,7 @@ export function MockExamList() {
           {shown.length === 0 ? (
             <p className={styles.legend}>Không có kỳ thi nào ở trạng thái này.</p>
           ) : (
-            <table className={styles.table}>
+            <div className={cx(adminV2Styles.tableWrap, styles.tableBox)}><table className={styles.table}>
               <thead>
                 <tr>
                   <th scope="col">Kỳ thi</th>
@@ -146,7 +144,7 @@ export function MockExamList() {
                     <td className={styles.state}>{stateLabel(exam.state)}</td>
                     <td className={styles.hideNarrow}><span aria-label={exam.skills.join(', ')}>{skillLetters(exam.skills)}</span></td>
                     <td>{nextStepCopy(exam)}</td>
-                    <td>
+                    <td className={styles.actionCell}>
                       {rawById.has(exam.id) && (
                         <Button size="sm" variant="secondary" aria-label={`Nhân bản ${exam.title}`} onClick={() => { setCreated(null); setDuplicating(rawById.get(exam.id) || null); }}>Nhân bản</Button>
                       )}
@@ -154,13 +152,13 @@ export function MockExamList() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
           {/* Closing re-reads the list: an unconfirmed create may have added a row. */}
           <DuplicateExamDialog source={duplicating} onClose={() => { setDuplicating(null); void load(); }} onCreated={onCreated} />
           <p className={styles.legend}>Kỹ năng: L Listening · R Reading · W Writing · S Speaking. Thi bù của một người nằm trong kỳ thi gốc, không thành kỳ thi riêng.</p>
         </>
       )}
-    </main>
+    </AdminV2Page>
   );
 }
