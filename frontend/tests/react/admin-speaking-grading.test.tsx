@@ -114,4 +114,13 @@ describe('AdminSpeakingGrading', () => {
     expect(screen.queryByRole('link', { name: /Mở bàn duyệt thi thử/ })).toBeNull();
     expect(screen.getAllByText('Chờ admin chấm')).toHaveLength(2);
   });
+
+  it('renders inside av2-root with one h1 and read-only queue requests', async () => {
+    const { container } = render(<AdminSpeakingGrading />);
+    await settle();
+    expect(container.querySelector('main.av2-root')).not.toBeNull();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(getWith).toHaveBeenCalledTimes(1);
+    expect(getWith).toHaveBeenCalledWith(QUEUE, undefined, { signal: expect.any(AbortSignal) });
+  });
 });

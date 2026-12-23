@@ -8,9 +8,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import {
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  Button,
+  Notice,
+  PageState,
+  Select,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { getBrowserJson } from '@/lib/browser-api';
 import { examOptions, normalizeMockQueue, queueRows, type MockQueue } from '@/lib/admin-speaking-queue-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+
+import styles from './admin-speaking-grading.module.css';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; queue: MockQueue };
 
@@ -52,36 +65,52 @@ export function AdminSpeakingGrading() {
   const choices = useMemo(() => (examId && !exams.some((e) => e.id === examId) ? [...exams, { id: examId, title: 'Kỳ thi đang lọc' }] : exams), [exams, examId]);
 
   return (
-    <main className="cr-shell">
-      <header className="cr-header">
-        <div>
-          <h1>Speaking thi thử chờ chấm</h1>
-          <p className="subtitle">Màn chấm Speaking riêng đang làm; tạm thời chấm ở bàn duyệt thi thử.</p>
-        </div>
-      </header>
+    <AdminV2Page>
+      <AdminV2Header
+        title="Speaking thi thử chờ chấm"
+        subtitle="Màn chấm Speaking riêng đang làm; tạm thời chấm ở bàn duyệt thi thử."
+      />
 
-      <label className="sg-filter">
-        Kỳ thi{' '}
-        <select value={examId} onChange={(event) => setExamId(event.target.value)} aria-label="Lọc theo kỳ thi">
-          <option value="">Tất cả kỳ thi</option>
-          {choices.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}
-        </select>
-      </label>
+      <div className={styles.filterBar}>
+        <Select
+          className={styles.filterField}
+          label="Kỳ thi"
+          aria-label="Lọc theo kỳ thi"
+          value={examId}
+          onChange={(value) => setExamId(value)}
+          options={[
+            { value: '', label: 'Tất cả kỳ thi' },
+            ...choices.map((exam) => ({ value: exam.id, label: exam.title })),
+          ]}
+        />
+      </div>
 
-      {load.kind === 'loading' ? <p className="cr-empty" role="status">Đang tải hàng chờ…</p> : null}
+      {load.kind === 'loading' ? (
+        <PageState kind="loading" title="Đang tải hàng chờ…" />
+      ) : null}
       {load.kind === 'error' ? (
-        <div className="cr-warning" role="alert">
-          {load.message}{' '}
-          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setAttempt((n) => n + 1)}>Tải lại</button>
-        </div>
+        <Notice
+          kind="error"
+          action={<Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>Tải lại</Button>}
+        >
+          {load.message}
+        </Notice>
       ) : null}
       {load.kind === 'ready' ? (
-        <>
-          {load.queue.overdueHours == null ? <p className="cr-empty" role="note">Chưa đọc được ngưỡng quá hạn, nên không đánh dấu bài nào là quá hạn.</p> : null}
-          {load.queue.dropped ? <p className="cr-warning" role="note">{load.queue.dropped} dòng thiếu mã lượt thi hoặc kỳ thi đã bị bỏ qua; danh sách có thể chưa đủ.</p> : null}
+        <AdminV2Section id="sg-queue-heading" title="Hàng chờ Speaking thi thử">
+          {load.queue.overdueHours == null ? (
+            <Notice kind="info" live="none">
+              Chưa đọc được ngưỡng quá hạn, nên không đánh dấu bài nào là quá hạn.
+            </Notice>
+          ) : null}
+          {load.queue.dropped ? (
+            <Notice kind="warning" live="none">
+              {load.queue.dropped} dòng thiếu mã lượt thi hoặc kỳ thi đã bị bỏ qua; danh sách có thể chưa đủ.
+            </Notice>
+          ) : null}
           {rows.length ? (
-            <div className="cr-table-scroll">
-              <table className="cr-table" aria-label="Hàng chờ Speaking thi thử">
+            <div className={cx(adminV2Styles.tableWrap, styles.tableWrap)}>
+              <table className={adminV2Styles.table} aria-label="Hàng chờ Speaking thi thử">
                 <thead>
                   <tr>
                     <th scope="col">Học viên</th>
@@ -90,7 +119,7 @@ export function AdminSpeakingGrading() {
                     <th scope="col">Nộp lúc</th>
                     <th scope="col">Đã chờ</th>
                     <th scope="col">Người nhận</th>
-                    <th scope="col"><span className="sg-visually-hidden">Mở</span></th>
+                    <th scope="col"><span className={styles.visuallyHidden}>Mở</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -100,17 +129,27 @@ export function AdminSpeakingGrading() {
                       <td>{row.exam}</td>
                       <td>{row.cohort}</td>
                       <td>{row.submitted}</td>
-                      <td>{row.waited}{row.overdue ? <> <span className="sg-chip-overdue">Quá hạn</span></> : null}</td>
+                      <td>{row.waited}{row.overdue ? <span className={styles.chipOverdue}>Quá hạn</span> : null}</td>
                       <td>{row.claimedBy}</td>
-                      <td>{row.href ? <a href={row.href} aria-label={`Mở bàn duyệt thi thử: ${row.name}`}>Mở bàn duyệt thi thử</a> : <span className="cr-empty">Chờ admin chấm</span>}</td>
+                      <td>
+                        {row.href ? (
+                          <a className={styles.actionLink} href={row.href} aria-label={`Mở bàn duyệt thi thử: ${row.name}`}>
+                            Mở bàn duyệt thi thử
+                          </a>
+                        ) : (
+                          <span className={styles.mutedText}>Chờ admin chấm</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          ) : <p className="cr-empty">Không có bài Speaking thi thử nào đang chờ</p>}
-        </>
+          ) : (
+            <PageState kind="empty" title="Không có bài Speaking thi thử nào đang chờ" />
+          )}
+        </AdminV2Section>
       ) : null}
-    </main>
+    </AdminV2Page>
   );
 }

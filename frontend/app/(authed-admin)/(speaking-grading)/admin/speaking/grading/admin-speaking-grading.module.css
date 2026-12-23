@@ -1,0 +1,62 @@
+/*
+ * Admin v2 styles for /admin/speaking/grading (mục 678 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ */
+
+.filterBar.filterBar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--av2-space-5);
+  flex-wrap: wrap;
+}
+
+.filterField.filterField {
+  min-width: 240px;
+  max-width: 360px;
+}
+
+.tableWrap.tableWrap {
+  position: relative;
+}
+
+.actionLink.actionLink {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.actionLink.actionLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chipOverdue.chipOverdue {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  margin-left: var(--av2-space-2);
+  padding: 0 var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-danger);
+  border-radius: var(--av2-radius);
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mutedText.mutedText {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
