@@ -9,7 +9,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  adminV2MessageOf,
+  Button,
+} from '@/components/admin/v2';
 import {
   findLearners,
   getUserAccess,
@@ -32,6 +41,8 @@ import {
   userIdFromRef,
   validateAdjust,
 } from '@/lib/admin-credits-model.mjs';
+
+import styles from './admin-credits.module.css';
 
 type Banner = { kind: 'success' | 'error'; text: string } | null;
 type Draft = ReturnType<typeof adjustDraft> & { error?: string };
@@ -94,7 +105,7 @@ export function AdminCredits() {
     } catch (caught) {
       if (seq !== sequence.current) return false;
       console.warn('[admin-credits] load failed', caught);
-      setLoadError(messageOf(caught));
+      setLoadError(adminV2MessageOf(caught));
       return false;
     } finally {
       if (seq === sequence.current) setLoading(false);
@@ -121,7 +132,7 @@ export function AdminCredits() {
       const out = await findLearners(text);
       setMatches(out.items ?? []);
     } catch (caught) {
-      setMatches(null); setSearchError(messageOf(caught));
+      setMatches(null); setSearchError(adminV2MessageOf(caught));
     } finally { setSearching(false); }
   };
 
@@ -140,7 +151,7 @@ export function AdminCredits() {
       setLedger((cur) => (cur ? { balance: c.balance, items: [...cur.items, ...(c.items ?? [])], nextCursor: c.next_cursor ?? null } : cur));
     } catch (caught) {
       if (seq !== sequence.current) return;
-      setBanner({ kind: 'error', text: `Chưa tải thêm được lịch sử: ${messageOf(caught)}` });
+      setBanner({ kind: 'error', text: `Chưa tải thêm được lịch sử: ${adminV2MessageOf(caught)}` });
     } finally { if (seq === sequence.current) setMoreBusy(false); }
   };
 
@@ -179,96 +190,105 @@ export function AdminCredits() {
     } catch (caught) {
       if (sentFor !== contextRef.current) return;
       // The server's message as it is (would_go_negative, not_usable, …).
-      setConfirmError(messageOf(caught));
+      setConfirmError(adminV2MessageOf(caught));
     } finally { setBusy(false); }
   };
 
   return (
-    <main className="cr-shell">
-      <header className="cr-header">
-        <div>
-          <h1>Lượt AI</h1>
-          <p className="subtitle">Sổ lượt chấm AI theo từng khoá: một kho chung cho Writing và Speaking. Sổ chỉ ghi thêm; tìm học viên bên dưới để xem số dư và ghi dòng điều chỉnh.</p>
-        </div>
-        <div className="cr-header__actions">
-          <a className="adm-btn-secondary" href={FIND_LEARNER_HREF}>Tìm học viên để điều chỉnh lượt</a>
-        </div>
-      </header>
+    <AdminV2Page as="main" className={styles.shell}>
+      <AdminV2Header
+        title="Lượt AI"
+        subtitle="Sổ lượt chấm AI theo từng khoá: một kho chung cho Writing và Speaking. Sổ chỉ ghi thêm; tìm học viên bên dưới để xem số dư và ghi dòng điều chỉnh."
+        actions={<Button variant="secondary" size="sm" href={FIND_LEARNER_HREF}>Tìm học viên để điều chỉnh lượt</Button>}
+      />
 
-      <section className="cr-low" aria-labelledby="cr-low-title">
+      <section className={styles.lowSection} aria-labelledby="cr-low-title">
         <h2 id="cr-low-title">Sắp hết lượt chấm</h2>
         <p>Học viên còn ít lượt theo ngưỡng “Sắp hết lượt chấm AI” trong Cài đặt. <a href={LOW_CREDITS_HREF}>Mở danh bạ đã lọc</a></p>
       </section>
 
-      <form id="cr-search" className="cr-search" role="search" aria-label="Tìm học viên" onSubmit={find}>
-        <Field label="Tìm học viên">
-          <input type="search" value={q} maxLength={128} placeholder="Tên, email hoặc mã học viên" onChange={(e) => setQ(e.target.value)} />
-        </Field>
-        <button className="adm-btn-primary" type="submit" disabled={searching || !q.trim()}>{searching ? 'Đang tìm…' : 'Tìm'}</button>
+      <form id="cr-search" className={styles.searchForm} role="search" aria-label="Tìm học viên" onSubmit={find}>
+        <AdminV2Field label="Tìm học viên" className={styles.searchField}>
+          <input className={styles.input} type="search" value={q} maxLength={128} placeholder="Tên, email hoặc mã học viên" onChange={(e) => setQ(e.target.value)} />
+        </AdminV2Field>
+        <Button variant="primary" size="sm" type="submit" disabled={searching || !q.trim()}>{searching ? 'Đang tìm…' : 'Tìm'}</Button>
       </form>
-      {searchError ? <p className="cr-warning" role="alert">Chưa tìm được: {searchError}</p> : null}
+      {searchError ? <p className={styles.warning} role="alert">Chưa tìm được: {searchError}</p> : null}
       {matches ? (
         matches.length ? (
-          <ul className="cr-matches" aria-label="Kết quả tìm">
+          <ul className={styles.matches} aria-label="Kết quả tìm">
             {matches.map((row) => (
               <li key={row.ref}>
-                <button className="cr-match" type="button" onClick={() => choose(row)}>
+                <button className={styles.matchButton} type="button" onClick={() => choose(row)}>
                   <strong>{row.name}</strong>
                   <span>{[row.email, row.student_code].filter(Boolean).join(' · ')}</span>
                 </button>
               </li>
             ))}
           </ul>
-        ) : <p className="cr-empty">Không có ai khớp “{q.trim()}”.</p>
+        ) : <p className={styles.empty}>Không có ai khớp “{q.trim()}”.</p>
       ) : null}
 
-      <StatusBanner banner={banner} />
+      <AdminV2StatusBanner banner={banner} className={styles.notice} />
 
       {ref && !userId ? (
-        <p className="cr-warning" role="status">Người này chưa có tài khoản đăng nhập nên chưa có sổ lượt.</p>
+        <p className={styles.warning} role="status">Người này chưa có tài khoản đăng nhập nên chưa có sổ lượt.</p>
       ) : null}
-      {!ref ? <p className="cr-empty">Tìm một học viên để xem số dư theo khoá và lịch sử lượt.</p> : null}
+      {!ref ? <p className={styles.empty}>Tìm một học viên để xem số dư theo khoá và lịch sử lượt.</p> : null}
 
       {loadError ? (
-        <div className="cr-warning" role="alert">
-          Chưa tải được sổ lượt: {loadError}{' '}
-          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => userId && void load(userId)}>Tải lại</button>
+        <div className={styles.loadError} role="alert">
+          <span>Chưa tải được sổ lượt: {loadError}</span>
+          <Button variant="secondary" size="sm" type="button" onClick={() => userId && void load(userId)}>Tải lại</Button>
         </div>
       ) : null}
-      {userId && loading && !access ? <p className="cr-empty" role="status">Đang tải sổ lượt…</p> : null}
+      {userId && loading && !access ? <p className={styles.empty} role="status">Đang tải sổ lượt…</p> : null}
 
       {access && ledger ? (
         <>
-          <section className="cr-balances" aria-labelledby="cr-balance-title">
-            <div className="cr-balances__head">
-              <h2 id="cr-balance-title">Số dư theo khoá</h2>
-              <span>Còn dùng được: <strong>{ledger.balance.toLocaleString('vi-VN')} lượt</strong></span>
-              <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!courses.length}
-                title={courses.length ? undefined : 'Không có khoá nào còn hiệu lực để điều chỉnh.'}
-                onClick={() => { setDraft(adjustDraft(courses) as Draft); setConfirm(null); }}>Điều chỉnh lượt</button>
-            </div>
+          <AdminV2Section
+            id="cr-balance-title"
+            title="Số dư theo khoá"
+            aside={
+              <div className={styles.balanceAside}>
+                <span>Còn dùng được: <strong>{ledger.balance.toLocaleString('vi-VN')} lượt</strong></span>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  type="button"
+                  disabled={!courses.length}
+                  title={courses.length ? undefined : 'Không có khoá nào còn hiệu lực để điều chỉnh.'}
+                  onClick={() => { setDraft(adjustDraft(courses) as Draft); setConfirm(null); }}
+                >
+                  Điều chỉnh lượt
+                </Button>
+              </div>
+            }
+          >
             {cards.length ? (
-              <ul className="cr-cards">
+              <ul className={styles.cards}>
                 {cards.map((card) => (
-                  <li key={card.key} className={`cr-card is-${card.state}`}>
+                  <li
+                    key={card.key}
+                    className={`${styles.card} ${card.state === 'active' ? styles.cardActive : styles.cardInactive} cr-card is-${card.state}`}
+                  >
                     <strong>{card.title}</strong>
-                    <span className="cr-card__state">{card.stateText}{card.expires ? ` · hạn ${card.expires}` : ''}</span>
+                    <span className={styles.cardState}>{card.stateText}{card.expires ? ` · hạn ${card.expires}` : ''}</span>
                     {card.balance === null
-                      ? <span className="cr-card__none">Không có sổ lượt (học bằng mã lớp cũ)</span>
-                      : <span className="cr-card__balance">{card.balance.toLocaleString('vi-VN')} lượt</span>}
-                    {card.carryText ? <span className="cr-card__carry">{card.carryText}</span> : null}
-                    {card.usableFrom ? <span className="cr-card__carry">dùng được từ {card.usableFrom}</span> : null}
+                      ? <span className={styles.cardNone}>Không có sổ lượt (học bằng mã lớp cũ)</span>
+                      : <span className={`${styles.cardBalance} cr-card__balance`}>{card.balance.toLocaleString('vi-VN')} lượt</span>}
+                    {card.carryText ? <span className={styles.cardCarry}>{card.carryText}</span> : null}
+                    {card.usableFrom ? <span className={styles.cardCarry}>dùng được từ {card.usableFrom}</span> : null}
                   </li>
                 ))}
               </ul>
-            ) : <p className="cr-empty">Người này chưa có khoá nào.</p>}
-          </section>
+            ) : <p className={styles.empty}>Người này chưa có khoá nào.</p>}
+          </AdminV2Section>
 
-          <section className="cr-history" aria-labelledby="cr-history-title">
-            <h2 id="cr-history-title">Lịch sử lượt</h2>
+          <AdminV2Section id="cr-history-title" title="Lịch sử lượt">
             {rows.length ? (
-              <div className="cr-table-scroll">
-                <table className="cr-table">
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
                   <thead>
                     <tr>
                       <th scope="col">Thời gian</th>
@@ -283,9 +303,9 @@ export function AdminCredits() {
                     {rows.map((row) => (
                       <tr key={row.key}>
                         <td>{row.at}</td>
-                        <td>{row.label}{row.detail ? <div className="cr-sub">{row.detail}</div> : null}</td>
+                        <td>{row.label}{row.detail ? <div className={styles.rowDetail}>{row.detail}</div> : null}</td>
                         <td>{row.course}</td>
-                        <td className={row.positive ? 'is-plus' : 'is-minus'}>{row.delta}</td>
+                        <td className={row.positive ? styles.deltaPlus : styles.deltaMinus}>{row.delta}</td>
                         <td>{row.balanceAfter}</td>
                         <td>{[row.actor, row.note].filter(Boolean).join(' · ')}</td>
                       </tr>
@@ -293,65 +313,68 @@ export function AdminCredits() {
                   </tbody>
                 </table>
               </div>
-            ) : <p className="cr-empty">Sổ lượt chưa có dòng nào.</p>}
+            ) : <p className={styles.empty}>Sổ lượt chưa có dòng nào.</p>}
             {ledger.nextCursor ? (
-              <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={moreBusy} onClick={() => void more()}>
-                {moreBusy ? 'Đang tải…' : 'Tải thêm'}
-              </button>
+              <div className={styles.moreWrap}>
+                <Button variant="secondary" size="sm" type="button" disabled={moreBusy} onClick={() => void more()}>
+                  {moreBusy ? 'Đang tải…' : 'Tải thêm'}
+                </Button>
+              </div>
             ) : null}
-          </section>
+          </AdminV2Section>
         </>
       ) : null}
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(draft) && !confirm}
         title="Điều chỉnh lượt"
-        description="Ghi một dòng cộng hoặc trừ vào sổ lượt của một khoá còn hiệu lực."
+        size="md"
         busy={busy}
         onClose={() => setDraft(null)}
         actions={<>
-          <button className="adm-btn-secondary" type="button" onClick={() => setDraft(null)}>Huỷ</button>
-          <button className="adm-btn-primary" type="submit" form="cr-adjust-form">Tiếp tục</button>
+          <Button variant="secondary" size="sm" type="button" onClick={() => setDraft(null)}>Huỷ</Button>
+          <Button variant="primary" size="sm" type="submit" form="cr-adjust-form">Tiếp tục</Button>
         </>}
       >
-        <form id="cr-adjust-form" className="acd-form" onSubmit={review}>
-          <Field label="Khoá">
-            <select value={draft?.entitlementId || ''} onChange={(e) => draft && setDraft({ ...draft, entitlementId: e.target.value, error: '' })}>
+        <p className={styles.dialogDesc}>Ghi một dòng cộng hoặc trừ vào sổ lượt của một khoá còn hiệu lực.</p>
+        <form id="cr-adjust-form" className={styles.dialogForm} onSubmit={review}>
+          <AdminV2Field label="Khoá">
+            <select className={styles.select} value={draft?.entitlementId || ''} onChange={(e) => draft && setDraft({ ...draft, entitlementId: e.target.value, error: '' })}>
               <option value="">Chọn khoá…</option>
               {courses.map((c) => <option key={c.key} value={c.entitlementId ?? ''}>{c.title} · còn {c.balance} lượt</option>)}
             </select>
-          </Field>
-          <fieldset className="cr-direction">
+          </AdminV2Field>
+          <fieldset className={styles.direction}>
             <legend>Cộng hay trừ</legend>
             <label><input type="radio" name="cr-direction" checked={draft?.direction !== 'subtract'}
               onChange={() => draft && setDraft({ ...draft, direction: 'add', error: '' })} /> Cộng</label>
             <label><input type="radio" name="cr-direction" checked={draft?.direction === 'subtract'}
               onChange={() => draft && setDraft({ ...draft, direction: 'subtract', error: '' })} /> Trừ</label>
           </fieldset>
-          <Field label="Số lượt">
-            <input inputMode="numeric" value={draft?.amount || ''} onChange={(e) => draft && setDraft({ ...draft, amount: e.target.value, error: '' })} />
-          </Field>
-          <Field label="Lý do" hint={`Ít nhất ${REASON_MIN} ký tự. Học viên thấy lý do này trong lịch sử lượt của mình.`}>
-            <textarea maxLength={REASON_MAX} rows={3} value={draft?.reason || ''}
+          <AdminV2Field label="Số lượt">
+            <input className={styles.input} inputMode="numeric" value={draft?.amount || ''} onChange={(e) => draft && setDraft({ ...draft, amount: e.target.value, error: '' })} />
+          </AdminV2Field>
+          <AdminV2Field label="Lý do" hint={`Ít nhất ${REASON_MIN} ký tự. Học viên thấy lý do này trong lịch sử lượt của mình.`}>
+            <textarea className={styles.textarea} maxLength={REASON_MAX} rows={3} value={draft?.reason || ''}
               onChange={(e) => draft && setDraft({ ...draft, reason: e.target.value, error: '' })} />
-          </Field>
-          {draft?.error ? <div className="acd-inline-error" role="alert">{draft.error}</div> : null}
+          </AdminV2Field>
+          {draft?.error ? <div className={styles.inlineError} role="alert">{draft.error}</div> : null}
         </form>
-      </Dialog>
+      </AdminV2Dialog>
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(confirm)}
         title="Xác nhận điều chỉnh"
         busy={busy}
         onClose={() => { if (!busy) setConfirm(null); }}
         actions={<>
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm(null)}>Quay lại</button>
-          <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void submit()}>{busy ? 'Đang ghi…' : 'Xác nhận'}</button>
+          <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => setConfirm(null)}>Quay lại</Button>
+          <Button variant="primary" size="sm" type="button" disabled={busy} onClick={() => void submit()}>{busy ? 'Đang ghi…' : 'Xác nhận'}</Button>
         </>}
       >
-        <p>{confirm?.text}</p>
-        {confirmError ? <div className="acd-inline-error" role="alert">{confirmError}</div> : null}
-      </Dialog>
-    </main>
+        <p className={styles.confirmText}>{confirm?.text}</p>
+        {confirmError ? <div className={styles.inlineError} role="alert">{confirmError}</div> : null}
+      </AdminV2Dialog>
+    </AdminV2Page>
   );
 }

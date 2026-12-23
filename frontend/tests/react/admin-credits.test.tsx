@@ -1,6 +1,6 @@
 // ADMINIA-0074 G09-T15 (FR-047, FR-054, FR-056): Sổ lượt AI /admin/credits.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ search: '', push: vi.fn() }));
 vi.mock('next/navigation', () => ({
@@ -35,6 +35,13 @@ const credits = (balance = 42, extra: Record<string, unknown>[] = []) => ({
 });
 const api = { getWith: vi.fn(), post: vi.fn() };
 let balance = 42;
+
+// jsdom 26 has no HTMLDialogElement.showModal/close (see tests/react/ui/overlays.test.tsx).
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 beforeEach(() => {
   nav.search = `ref=u-${U}`;
