@@ -41,6 +41,13 @@ Sources (all read at request time, nothing cached):
   grading queue uses), in the caller's classes, test accounts hidden when
   asked. Count, oldest submission and overdue (``speaking_mock_hours``) only:
   no names, no bands, no link.
+* ``enrollments_reported`` (admin; item 624, D-740) — ``enrollment_orders``
+  with ``status='transfer_reported'`` (ADMINIA-0074 FR-012; expired
+  late-reported, ``needs_info``, ``awaiting_transfer``, ``confirmed`` and
+  ``cancelled`` are excluded). Age is from ``transfer_reported_at`` against
+  ``order_confirm_hours``; test accounts are NOT hidden so the count matches
+  the ``/admin/enrollments`` tab. Missing table → ``unavailable``; any other
+  failed read → ``error``, never 0.
 * ``care_due_today`` (admin count; item 417) — open care notes (not done,
   not removed) due on or before today in Vietnam time
   (``learner_care_notes.open_due_by``); overdue when one was due before
@@ -49,8 +56,8 @@ Sources (all read at request time, nothing cached):
   ``learner_care_notes`` table (mig 442 not applied) makes the row
   ``unavailable``; any other failed read makes it ``error``, never 0.
 * Not shipped yet, so ``unavailable``: ``course_tests_awaiting_release``
-  (GOI-11 E) and the G04 rows ``enrollments_reported``,
-  ``entitlements_expiring``, ``classes_unmetered``.
+  (GOI-11 E) and the G04 rows ``entitlements_expiring``,
+  ``classes_unmetered``.
 
 Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
@@ -94,7 +101,7 @@ _REVIEW_STATUSES = ("graded", "failed")
 ADMIN_ONLY_QUEUES = ("exams_today", "enrollments_reported", "incident_groups_open",
                      "feedback_open", "classes_unmetered")
 # Rows whose source ships with a later package.
-UNAVAILABLE = ("course_tests_awaiting_release", "enrollments_reported", "entitlements_expiring",
+UNAVAILABLE = ("course_tests_awaiting_release", "entitlements_expiring",
                "classes_unmetered")
 # Rows a teacher gets as ``unavailable`` while an admin gets the count (the
 # key stays in the teacher body). Care notes are admin only (Q16 b).
@@ -292,6 +299,21 @@ def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
                             .select("id, created_at").eq("status", "new").order("id"))
     times = [t for t in (_parse(r.get("created_at")) for r in rows) if t is not None]
     return _queue(len(rows), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
+
+
+def q_enrollments_reported(ctx: _Ctx) -> dict[str, Any]:
+    """Count enrollment orders in ``transfer_reported`` (item 624, D-740)."""
+    try:
+        rows = directory._paged(lambda: supabase_admin.table("enrollment_orders")
+                                .select("id, transfer_reported_at")
+                                .eq("status", "transfer_reported").order("id"))
+    except Exception as exc:
+        if not _is_missing_table(exc):
+            raise
+        logger.warning("staff_attention: enrollments_reported table missing (%s)", type(exc).__name__)
+        return _unavailable_queue()
+    times = [t for t in (_parse(r.get("transfer_reported_at")) for r in rows) if t is not None]
+    return _queue(len(rows), min(times) if times else None, ctx.limit("order_confirm_hours"), ctx.now)
 
 
 def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
@@ -684,6 +706,7 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "writing_review": q_writing_review,
     "assignments_overdue": q_assignments_overdue,
     "regrade_new": q_regrade_new,
+    "enrollments_reported": q_enrollments_reported,
     "feedback_open": q_feedback_open,
     "incident_groups_open": q_incident_groups_open,
     "speaking_mock_pending": q_speaking_mock_pending,

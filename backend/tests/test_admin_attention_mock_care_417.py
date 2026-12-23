@@ -57,10 +57,12 @@ def db(monkeypatch):
         users=[{"id": "u1", "display_name": "An"}, {"id": "u2", "display_name": "Bình"},
                {"id": "u3", "email": "x@e2e.test"}],
         learner_care_notes=[],
+        enrollment_orders=[],
     )
     monkeypatch.setattr(speaking_mock_queue, "supabase_admin", d)
     monkeypatch.setattr(speaking_mock_queue.wf, "supabase_admin", d)
     monkeypatch.setattr(learner_care_notes, "supabase_admin", d)
+    monkeypatch.setattr(staff_attention, "supabase_admin", d)
     monkeypatch.setattr(test_data_visibility, "test_user_ids", lambda: {"u3"})
     monkeypatch.setattr(test_data_visibility, "hidden_student_ids", lambda: ["s-test"])
     return d
