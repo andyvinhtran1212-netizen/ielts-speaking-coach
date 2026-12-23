@@ -579,27 +579,11 @@ def _bind_session_to_mock_if_requested(
         raise HTTPException(status_code=400, detail=f"Không gắn được session vào kỳ thi: {exc}")
 
 
-# ── POST /sessions ─────────────────────────────────────────────────────────────
-
-@router.post("", responses=MAINTENANCE_RESPONSES)
-@observe_operation("speaking", "start", correlate_by=("body",))
-async def create_session(
+def _create_session_preflight_sync(
+    user_id: str,
     body: CreateSessionBody,
-    authorization: str | None = Header(default=None),
-):
-    """
-    Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
-    Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
-    """
-    auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
-
-    if body.client_session_id and (body.sitting_id or body.class_assignment_item_id):
-        raise HTTPException(
-            status_code=400,
-            detail="client_session_id chỉ dùng cho phiên luyện không gắn bài lớp/kỳ thi",
-        )
-
+) -> tuple[str | None, dict | None]:
+    """Block 1 of create_session: active/class/permission checks and replay lookup."""
     _require_active(user_id)
 
     # GĐ 2 — validate the class assignment FIRST, for two reasons.
@@ -641,32 +625,20 @@ async def create_session(
         _bind_session_to_mock_if_requested(
             replay_session["id"], user_id, body.sitting_id,
         )
-        bind_owned_attempt(replay_session)
-        return _session_create_payload(replay_session)
+        return full_test_attempt_id, replay_session
+    return full_test_attempt_id, None
 
-    # FR-016 maintenance: a session that belongs to something already running is
-    # never refused: a mock sitting (sitting_id), or Part 2/3 of a Full Test whose
-    # previous Part is still in progress (full_test_attempt_id). A standalone or
-    # Full Test Part 1 session is new work. The replay branch above returned.
-    # A retry that carries the client_session_id of a session this user already created is an
-    # idempotent replay (the RPC returns that row, inserts nothing): the response was lost, the
-    # session exists and its clock runs, so it is not new work.
-    if not body.sitting_id and full_test_attempt_id is None:
-        await ablock_new_work_unless_resuming(
-            lambda: bool(body.client_session_id) and _owned_session_exists(user_id, body.client_session_id)
-        )
 
+def _create_session_quota_sync(
+    auth_user: dict,
+    authorization: str | None,
+    user_id: str,
+) -> bool:
+    """Block 2 of create_session: soft admin check and per-code lifetime quota."""
     # Admin bypass — admins không bị giới hạn quota. Soft check through the
     # staff guard (ADMINAAL2-0032 Q7): an admin without a satisfied second
     # factor under ADMIN_AAL2_ENFORCE, or a failed lookup, gets the learner quota.
     is_admin = staff_guard.holds_admin_privilege(auth_user, authorization, db=supabase_admin)
-
-    # Vietnam study-day start (00:00 Asia/Ho_Chi_Minh in UTC). Computed here
-    # (not in SQL) so the day-boundary logic stays in one place and resets
-    # daily session caps at 00:00 Vietnam time without changing the SQL RPC.
-    from services.study_day import vn_day_start_utc
-
-    today_start = vn_day_start_utc().isoformat()
 
     # Per-code lifetime quota (Sprint 5.2 wish #1), via the canonical quota so
     # admin display and enforcement agree. session_limit = total lượt a code
@@ -690,6 +662,185 @@ async def create_session(
                     f"Liên hệ quản trị viên để được cấp thêm lượt."
                 ),
             )
+    return is_admin
+
+
+def _create_session_write_sync(
+    user_id: str,
+    body: CreateSessionBody,
+    full_test_attempt_id: str | None,
+    rpc_name: str,
+    rpc_params: dict,
+    legacy_rpc_name: str,
+    legacy_rpc_params: dict,
+    creation_receipt_enabled: bool,
+) -> tuple[dict, bool, bool]:
+    """Block 3 of create_session: atomic RPC through class/mock binding in one worker."""
+    try:
+        try:
+            result = supabase_admin.rpc(rpc_name, rpc_params).execute()
+        except Exception as rpc_error:
+            # Only a structured PostgREST schema-cache miss proves v4 never
+            # ran. NEVER fall back on timeout, auth/permission or SQL errors:
+            # the original write may already have committed or been rejected.
+            if (not creation_receipt_enabled or getattr(rpc_error, "code", None) != "PGRST202"
+                    or "fn_create_session_daily_capped_v4" not in str(getattr(rpc_error, "message", ""))):
+                raise
+            logger.error("[create_session] creation_receipt_rpc_missing; legacy path used; evidence incomplete")
+            creation_receipt_enabled = False
+            result = supabase_admin.rpc(legacy_rpc_name, legacy_rpc_params).execute()
+    except Exception as e:
+        if "daily_quota_exceeded" in str(e):
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Bạn đã đạt giới hạn {settings.MAX_SESSIONS_PER_USER_PER_DAY} "
+                    f"sessions hôm nay. Hãy thử lại vào ngày mai."
+                ),
+            )
+        if "session_id_conflict" in str(e):
+            raise HTTPException(status_code=409, detail="Mã tạo phiên đã được dùng cho yêu cầu khác")
+        logger.error("[sessions] create failed: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Không thể tạo session. Vui lòng thử lại.") from None
+
+    rows = result.data or []
+    if not rows:
+        raise HTTPException(status_code=500, detail="Không thể tạo session")
+    s = rows[0]
+    created = body.client_session_id is None
+    if creation_receipt_enabled:
+        if (len(rows) != 1 or not isinstance(s, dict)
+                or not isinstance(s.get("session_data"), dict) or type(s.get("created")) is not bool):
+            logger.error("[create_session] invalid atomic creation receipt")
+            raise HTTPException(status_code=503, detail="Không thể xác nhận lượt làm bài. Vui lòng thử lại.")
+        created, s = s["created"], s["session_data"]
+
+    # Migration 200's trigger creates Part 1's canonical id atomically with the
+    # row. Later parts inherit the id resolved above. The partial unique index on
+    # (attempt, part) closes double-click/replay races at the database boundary.
+    if body.mode == "test_full":
+        if body.part == 1:
+            if not s.get("full_test_attempt_id"):
+                _rollback_unstarted_session(s["id"])
+                raise HTTPException(
+                    status_code=503,
+                    detail="Full Test đang được cập nhật. Vui lòng thử lại sau.",
+                )
+        else:
+            try:
+                supabase_admin.table("sessions").update({
+                    "full_test_attempt_id": full_test_attempt_id,
+                }).eq("id", s["id"]).eq("user_id", user_id).execute()
+            except Exception as e:
+                _rollback_unstarted_session(s["id"])
+                conflict = (
+                    "uq_sessions_full_test_attempt_part" in str(e)
+                    or "duplicate key" in str(e).lower()
+                )
+                if conflict:
+                    replay_session = _find_replayable_full_test_part(
+                        user_id, full_test_attempt_id, body,
+                    )
+                    if replay_session:
+                        _bind_session_to_mock_if_requested(
+                            replay_session["id"], user_id, body.sitting_id,
+                        )
+                        return replay_session, False, True
+                raise HTTPException(
+                    status_code=409 if conflict else 500,
+                    detail=(
+                        "Part này của Full Test đã được tạo. Hãy mở lại bài đang làm."
+                        if conflict else "Không nối được phần tiếp theo của Full Test. Hãy thử lại."
+                    ),
+                )
+            s["full_test_attempt_id"] = full_test_attempt_id
+
+    # GĐ 2 — class assignment: write the link so PATCH /complete can record the
+    # hand-in. Validation already happened BEFORE the session was created (see
+    # above), so the only thing that can fail here is the UPDATE itself.
+    #
+    # If it does, the session is deleted rather than returned. A session returned
+    # without the link is worse than no session: the student records their answer,
+    # completes it, and the teacher still sees "chưa nộp" with nothing to point at
+    # — and it would also have consumed one of their daily slots. Nothing has been
+    # recorded against it yet, so removing it loses no work.
+    if body.class_assignment_item_id:
+        linked = False
+        try:
+            linked = attach_session_to_class_item(
+                supabase_admin, s["id"], user_id, body.class_assignment_item_id
+            )
+        except Exception as e:
+            logger.warning(
+                "[create_session] class item link failed session=%s item=%s: %s",
+                s["id"], body.class_assignment_item_id, e,
+            )
+        if not linked:
+            try:
+                supabase_admin.table("sessions").delete().eq("id", s["id"]).execute()
+            except Exception as e:
+                logger.warning("[create_session] could not roll back session=%s: %s", s["id"], e)
+            raise HTTPException(
+                status_code=500,
+                detail="Không gắn được phiên vào bài tập của lớp. Hãy thử lại.",
+            )
+
+    # Mock sitting: link the session AT CREATION (before any response can be
+    # graded) so per-response speaking grading is sealed. Validated inside.
+    _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    return s, created, False
+
+
+# ── POST /sessions ─────────────────────────────────────────────────────────────
+
+@router.post("", responses=MAINTENANCE_RESPONSES)
+@observe_operation("speaking", "start", correlate_by=("body",))
+async def create_session(
+    body: CreateSessionBody,
+    authorization: str | None = Header(default=None),
+):
+    """
+    Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
+    Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
+    """
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+
+    if body.client_session_id and (body.sitting_id or body.class_assignment_item_id):
+        raise HTTPException(
+            status_code=400,
+            detail="client_session_id chỉ dùng cho phiên luyện không gắn bài lớp/kỳ thi",
+        )
+
+    full_test_attempt_id, replay_session = await run_in_threadpool(
+        _create_session_preflight_sync, user_id, body,
+    )
+    if replay_session:
+        bind_owned_attempt(replay_session)
+        return _session_create_payload(replay_session)
+
+    # FR-016 maintenance: a session that belongs to something already running is
+    # never refused: a mock sitting (sitting_id), or Part 2/3 of a Full Test whose
+    # previous Part is still in progress (full_test_attempt_id). A standalone or
+    # Full Test Part 1 session is new work. The replay branch above returned.
+    # A retry that carries the client_session_id of a session this user already created is an
+    # idempotent replay (the RPC returns that row, inserts nothing): the response was lost, the
+    # session exists and its clock runs, so it is not new work.
+    if not body.sitting_id and full_test_attempt_id is None:
+        await ablock_new_work_unless_resuming(
+            lambda: bool(body.client_session_id) and _owned_session_exists(user_id, body.client_session_id)
+        )
+
+    is_admin = await run_in_threadpool(
+        _create_session_quota_sync, auth_user, authorization, user_id,
+    )
+
+    # Vietnam study-day start (00:00 Asia/Ho_Chi_Minh in UTC). Computed here
+    # (not in SQL) so the day-boundary logic stays in one place and resets
+    # daily session caps at 00:00 Vietnam time without changing the SQL RPC.
+    from services.study_day import vn_day_start_utc
+
+    today_start = vn_day_start_utc().isoformat()
 
     # Check Full Test Speaking credits before consuming daily quota or calling RPC.
     # C6: check existing client_session_id BEFORE checking credit balance; fail-open on read error.
@@ -791,119 +942,20 @@ async def create_session(
         rpc_params.setdefault("p_renderer_affinity", new_session_affinity)
 
     admit_start(attempt_kind="speaking_full_test" if body.mode == "test_full" else "speaking_session")
-    try:
-        try:
-            result = supabase_admin.rpc(rpc_name, rpc_params).execute()
-        except Exception as rpc_error:
-            # Only a structured PostgREST schema-cache miss proves v4 never
-            # ran. NEVER fall back on timeout, auth/permission or SQL errors:
-            # the original write may already have committed or been rejected.
-            if (not creation_receipt_enabled or getattr(rpc_error, "code", None) != "PGRST202"
-                    or "fn_create_session_daily_capped_v4" not in str(getattr(rpc_error, "message", ""))):
-                raise
-            logger.error("[create_session] creation_receipt_rpc_missing; legacy path used; evidence incomplete")
-            creation_receipt_enabled = False
-            result = supabase_admin.rpc(legacy_rpc_name, legacy_rpc_params).execute()
-    except Exception as e:
-        if "daily_quota_exceeded" in str(e):
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    f"Bạn đã đạt giới hạn {settings.MAX_SESSIONS_PER_USER_PER_DAY} "
-                    f"sessions hôm nay. Hãy thử lại vào ngày mai."
-                ),
-            )
-        if "session_id_conflict" in str(e):
-            raise HTTPException(status_code=409, detail="Mã tạo phiên đã được dùng cho yêu cầu khác")
-        logger.error("[sessions] create failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Không thể tạo session. Vui lòng thử lại.") from None
-
-    rows = result.data or []
-    if not rows:
-        raise HTTPException(status_code=500, detail="Không thể tạo session")
-    s = rows[0]
-    created = body.client_session_id is None
-    if creation_receipt_enabled:
-        if (len(rows) != 1 or not isinstance(s, dict)
-                or not isinstance(s.get("session_data"), dict) or type(s.get("created")) is not bool):
-            logger.error("[create_session] invalid atomic creation receipt")
-            raise HTTPException(status_code=503, detail="Không thể xác nhận lượt làm bài. Vui lòng thử lại.")
-        created, s = s["created"], s["session_data"]
-
-    # Migration 200's trigger creates Part 1's canonical id atomically with the
-    # row. Later parts inherit the id resolved above. The partial unique index on
-    # (attempt, part) closes double-click/replay races at the database boundary.
-    if body.mode == "test_full":
-        if body.part == 1:
-            if not s.get("full_test_attempt_id"):
-                _rollback_unstarted_session(s["id"])
-                raise HTTPException(
-                    status_code=503,
-                    detail="Full Test đang được cập nhật. Vui lòng thử lại sau.",
-                )
-        else:
-            try:
-                supabase_admin.table("sessions").update({
-                    "full_test_attempt_id": full_test_attempt_id,
-                }).eq("id", s["id"]).eq("user_id", user_id).execute()
-            except Exception as e:
-                _rollback_unstarted_session(s["id"])
-                conflict = (
-                    "uq_sessions_full_test_attempt_part" in str(e)
-                    or "duplicate key" in str(e).lower()
-                )
-                if conflict:
-                    replay_session = _find_replayable_full_test_part(
-                        user_id, full_test_attempt_id, body,
-                    )
-                    if replay_session:
-                        _bind_session_to_mock_if_requested(
-                            replay_session["id"], user_id, body.sitting_id,
-                        )
-                        bind_owned_attempt(replay_session)
-                        return _session_create_payload(replay_session)
-                raise HTTPException(
-                    status_code=409 if conflict else 500,
-                    detail=(
-                        "Part này của Full Test đã được tạo. Hãy mở lại bài đang làm."
-                        if conflict else "Không nối được phần tiếp theo của Full Test. Hãy thử lại."
-                    ),
-                )
-            s["full_test_attempt_id"] = full_test_attempt_id
-
-    # GĐ 2 — class assignment: write the link so PATCH /complete can record the
-    # hand-in. Validation already happened BEFORE the session was created (see
-    # above), so the only thing that can fail here is the UPDATE itself.
-    #
-    # If it does, the session is deleted rather than returned. A session returned
-    # without the link is worse than no session: the student records their answer,
-    # completes it, and the teacher still sees "chưa nộp" with nothing to point at
-    # — and it would also have consumed one of their daily slots. Nothing has been
-    # recorded against it yet, so removing it loses no work.
-    if body.class_assignment_item_id:
-        linked = False
-        try:
-            linked = attach_session_to_class_item(
-                supabase_admin, s["id"], user_id, body.class_assignment_item_id
-            )
-        except Exception as e:
-            logger.warning(
-                "[create_session] class item link failed session=%s item=%s: %s",
-                s["id"], body.class_assignment_item_id, e,
-            )
-        if not linked:
-            try:
-                supabase_admin.table("sessions").delete().eq("id", s["id"]).execute()
-            except Exception as e:
-                logger.warning("[create_session] could not roll back session=%s: %s", s["id"], e)
-            raise HTTPException(
-                status_code=500,
-                detail="Không gắn được phiên vào bài tập của lớp. Hãy thử lại.",
-            )
-
-    # Mock sitting: link the session AT CREATION (before any response can be
-    # graded) so per-response speaking grading is sealed. Validated inside.
-    _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    s, created, is_replay = await run_in_threadpool(
+        _create_session_write_sync,
+        user_id,
+        body,
+        full_test_attempt_id,
+        rpc_name,
+        rpc_params,
+        legacy_rpc_name,
+        legacy_rpc_params,
+        creation_receipt_enabled,
+    )
+    if is_replay:
+        bind_owned_attempt(s)
+        return _session_create_payload(s)
     # Full-test parts share one canonical ID; only a newly created Part 1
     # starts an attempt. A client-UUID replay is never another learner start.
     bind_owned_attempt(s, started=created)

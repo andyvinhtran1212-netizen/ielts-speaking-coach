@@ -776,17 +776,6 @@ routers/sessions.py::claim_renderer_affinity::db.execute	1	G2	Existing inline sy
 routers/sessions.py::complete_session::db.execute	5	G2	Existing inline sync DB execution; offload in G2.
 routers/sessions.py::complete_session::routers.sessions._compute_session_bands	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/sessions.py::complete_session::routers.sessions._record_class_submission	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::create_session::routers.sessions._bind_session_to_mock_if_requested	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::routers.sessions._find_replayable_full_test_part	2	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::routers.sessions._require_active	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::routers.sessions._require_permission	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::routers.sessions._resolve_full_test_attempt_id	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::routers.sessions._rollback_unstarted_session	2	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::services.access_code_permissions.get_user_session_quota	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::services.class_assignment_service.attach_session_to_class_item	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::services.class_assignment_service.validate_class_item_for_session	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::create_session::services.staff_guard.holds_admin_privilege	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/sessions.py::finalize_full_test::db.execute	3	G2	Existing inline sync DB execution; offload in G2.
 routers/sessions.py::get_full_test_summary::db.execute	6	G2	Existing inline sync DB execution; offload in G2.
 routers/sessions.py::get_full_test_summary::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
