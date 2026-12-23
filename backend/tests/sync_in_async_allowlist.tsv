@@ -80,7 +80,6 @@ routers/admin/access_code_admin.py::generate_and_assign_code::db.execute	2	G5	Ex
 routers/admin/access_code_admin.py::generate_and_assign_code::routers.admin.access_code_admin._activate_with_issued_code	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::generate_and_assign_code::routers.admin._audit_entitlement	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::generate_and_assign_code::routers.admin.access_code_admin._issue_code_and_assign	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/access_code_admin.py::generate_and_assign_code::services.class_membership_service.add_student	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::get_access_code_audit::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::get_access_code_detail::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/ai_usage.py::get_ai_usage::db.execute	6	G5	Existing inline sync DB execution; offload in G5.
