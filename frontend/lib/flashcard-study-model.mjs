@@ -190,7 +190,7 @@ function vnStudyDayOrdinal(value) {
 }
 
 /**
- * Pure mirror of backend ``services/srs.py:update_srs`` (mục 459, D-521).
+ * Pure mirror of backend ``services/srs.py:update_srs`` (mục 459, D-521; mục 767, D-952).
  * Exported for parity testing against the shared JSON fixture.
  */
 export function computeNextSrsState(review, rating, { now = new Date(), floor = 0 } = {}) {
@@ -241,14 +241,16 @@ export function computeNextSrsState(review, rating, { now = new Date(), floor = 
       const dueDay = vnStudyDayOrdinal(review?.nextReviewAt);
       const overdue = dueDay == null ? 0 : Math.max(0, nowDay - dueDay);
       const late = Math.max(0, Math.min(elapsed - interval, overdue));
+      // Mục 767 (D-952): Good >= I + 1 and Easy >= Good + 1 so low-ease cards cannot stall.
+      const goodInterval = Math.max(interval + 1, Math.floor((interval + Math.floor(late / 2)) * ease));
       if (rating === 'hard') {
         nextInterval = Math.max(1, Math.floor(interval * 1.2));
         nextEase = Math.max(EASE_FLOOR, ease - 0.15);
       } else if (rating === 'good') {
-        nextInterval = Math.max(1, Math.floor((interval + Math.floor(late / 2)) * ease));
+        nextInterval = goodInterval;
         nextEase = ease;
       } else {
-        nextInterval = Math.max(1, Math.floor((interval + late) * ease * 1.3));
+        nextInterval = Math.max(goodInterval + 1, Math.floor((interval + late) * ease * 1.3));
         nextEase = Math.min(EASE_CAP, ease + 0.15);
       }
     }
