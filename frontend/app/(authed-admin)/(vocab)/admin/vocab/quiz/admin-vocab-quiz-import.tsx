@@ -1,9 +1,16 @@
 'use client';
 
-import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import {
+  AdminV2Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  Button,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { AdminGrammarRevision } from './admin-grammar-revision';
 import { isGrammarRevisionCode, type RevisionCode } from '@/lib/admin-grammar-revision-model';
 import {
@@ -17,6 +24,8 @@ import {
   normalizeImportResult,
   normalizeTopicList,
 } from '@/lib/admin-vocab-topics-quiz-model.mjs';
+
+import styles from './admin-vocab-quiz-import.module.css';
 
 type Skill = 'vocab' | 'grammar';
 type Topic = { id: string; slug: string; title: string; skillArea: Skill; titleVi: string; description: string; order: number; published: boolean };
@@ -42,7 +51,10 @@ export function AdminVocabQuizImport() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [deleteBank, setDeleteBank] = useState<Bank | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [revisionImport, setRevisionImport] = useState<{ code: RevisionCode; file: File } | null>(null);
+  const deleteBodyId = useId();
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
   const previewSequence = useRef(0);
@@ -63,11 +75,11 @@ export function AdminVocabQuizImport() {
     return value as Bank[];
   }, []);
 
-  useEffect(() => {
+  const loadCatalog = useCallback(async (target: Skill) => {
     const requestId = ++sequence.current; const account = profile.id;
-    setLoading(true); setTopics([]); setBanks([]); setSelectedTopic(''); setFile(null); setPreview(null); setCommitted(false); setNotice(null); setRevisionImport(null);
+    setLoading(true); setLoadFailed(false); setTopics([]); setBanks([]); setSelectedTopic(''); setFile(null); setPreview(null); setCommitted(false); setNotice(null); setRevisionImport(null);
     if (fileRef.current) fileRef.current.value = '';
-    void Promise.all([fetchTopics(skill), fetchBanks(skill)]).then(([topicRows, bankRows]) => {
+    void Promise.all([fetchTopics(target), fetchBanks(target)]).then(([topicRows, bankRows]) => {
       if (requestId !== sequence.current || account !== accountRef.current) return;
       const requested = params?.get('topic') ?? '';
       const admitted = isUuid(requested) && topicRows.some((topic) => topic.id === requested) ? requested : '';
@@ -77,19 +89,19 @@ export function AdminVocabQuizImport() {
       }
       setTopics(topicRows); setBanks(bankRows); setSelectedTopic(admitted);
     }).catch((caught) => {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', message: `Không tải được khu vực kiểm tra: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) {
+        setLoadFailed(true);
+        setNotice({ kind: 'error', message: `Không tải được khu vực kiểm tra: ${messageOf(caught)}` });
+      }
     }).finally(() => {
       if (requestId === sequence.current && account === accountRef.current) setLoading(false);
     });
-    return () => { sequence.current += 1; previewSequence.current += 1; };
-  }, [fetchBanks, fetchTopics, params, profile.id, skill]);
+  }, [fetchBanks, fetchTopics, params, profile.id]);
 
   useEffect(() => {
-    if (!deleteBank) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) setDeleteBank(null); };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, deleteBank]);
+    void loadCatalog(skill);
+    return () => { sequence.current += 1; previewSequence.current += 1; };
+  }, [loadCatalog, skill]);
 
   const updateUrl = (nextSkill: Skill, topicId = '') => {
     const url = new URL(window.location.href);
@@ -181,39 +193,65 @@ export function AdminVocabQuizImport() {
   const reviewedGrammar = skill === 'grammar' && isGrammarRevisionCode(preview?.meta?.code);
   const commitReady = !reviewedGrammar && !!file && !!preview && !committed && preview.summary.errors === 0 && preview.meta?.skillArea === skill && !!selectedTopic && !busy && !checking;
 
-  return <main className="avv-shell avv-console-shell avv-quiz-import">
-    <header className="avv-stats-hero">
-      <div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Ngân hàng kiểm tra</p><h1>Quick‑Check Quiz</h1><p>Kiểm tra tệp Markdown bằng chạy thử trước khi lưu. Thao tác ghi chỉ diễn ra một lần và được đối chiếu lại với danh sách ngân hàng chính thức.</p></div>
-      <label className="avv-scope-control">Khu vực<select aria-label="Khu vực nội dung" value={skill} disabled={busy || checking} onChange={(event) => chooseSkill(event.target.value as Skill)}><option value="vocab">Từ vựng</option><option value="grammar">Grammar</option></select></label>
-    </header>
-    {notice ? <p className={`avv-banner is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</p> : null}
+  return <AdminV2Page className={cx('avv-quiz-import', styles.shell)}>
+    <AdminV2Header
+      backHref="/admin/vocab"
+      backLabel="← Không gian Từ vựng"
+      eyebrow="Ngân hàng kiểm tra"
+      title="Quick‑Check Quiz"
+      subtitle="Kiểm tra tệp Markdown bằng chạy thử trước khi lưu. Thao tác ghi chỉ diễn ra một lần và được đối chiếu lại với danh sách ngân hàng chính thức."
+      actions={
+        <label className={styles.field}>Khu vực<select aria-label="Khu vực nội dung" value={skill} disabled={busy || checking} onChange={(event) => chooseSkill(event.target.value as Skill)}><option value="vocab">Từ vựng</option><option value="grammar">Grammar</option></select></label>
+      }
+    />
+    {notice ? <p className={cx(styles.banner, notice.kind === 'error' ? styles.bannerError : styles.bannerSuccess)} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</p> : null}
 
-    <div className="avv-quiz-layout">
-      <section className="avv-import-card">
-        <header><div><p className="avv-eyebrow">01 · Kiểm tra</p><h2>Nhập một ngân hàng câu hỏi</h2></div><span className="avv-chip is-muted">.md</span></header>
-        <label>Chủ đề chuẩn<select aria-label="Chủ đề (topic)" value={selectedTopic} disabled={loading || busy} onChange={(event) => chooseTopic(event.target.value)}><option value="">— Chọn chủ đề —</option>{topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.title} ({topic.slug})</option>)}</select></label>
-        <label className="avv-file-field">File Markdown<input ref={fileRef} type="file" accept=".md,text/markdown,text/plain" disabled={busy} onChange={onFile} /><span>{file?.name || 'Chưa chọn tệp'}</span></label>
-        <div className="avv-import-contract"><span>Quy trình</span><strong>Đọc tệp → Kiểm tra → Xem trước → Lưu</strong><small>Không thể lưu nếu tệp còn lỗi, sai khu vực hoặc chưa chọn chủ đề.</small></div>
-        <div className="avv-import-actions"><button className="btn-secondary" type="button" disabled={busy || checking || !file} onClick={reset}>Xóa tệp</button><button className="btn-primary" type="button" disabled={!commitReady} onClick={() => void commit()}>{busy ? 'Đang xác minh…' : checking ? 'Đang kiểm tra…' : 'Lưu vào hệ thống'}</button></div>
+    <div className={styles.layout}>
+      <section className={styles.card}>
+        <header className={styles.cardHead}><div><p className={styles.eyebrow}>01 · Kiểm tra</p><h2>Nhập một ngân hàng câu hỏi</h2></div><span className={styles.chip}>.md</span></header>
+        <label className={styles.field}>Chủ đề chuẩn<select aria-label="Chủ đề (topic)" value={selectedTopic} disabled={loading || busy} onChange={(event) => chooseTopic(event.target.value)}><option value="">— Chọn chủ đề —</option>{topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.title} ({topic.slug})</option>)}</select></label>
+        <label className={styles.fileField}>File Markdown<input ref={fileRef} type="file" accept=".md,text/markdown,text/plain" disabled={busy} onChange={onFile} /><span>{file?.name || 'Chưa chọn tệp'}</span></label>
+        <div className={styles.contract}><span>Quy trình</span><strong>Đọc tệp → Kiểm tra → Xem trước → Lưu</strong><small>Không thể lưu nếu tệp còn lỗi, sai khu vực hoặc chưa chọn chủ đề.</small></div>
+        <div className={styles.actions}><Button variant="secondary" disabled={busy || checking || !file} onClick={reset}>Xóa tệp</Button><Button variant="primary" disabled={!commitReady} onClick={() => void commit()}>{busy ? 'Đang xác minh…' : checking ? 'Đang kiểm tra…' : 'Lưu vào hệ thống'}</Button></div>
       </section>
 
-      <section className="avv-preview-card" aria-live="polite">
-        <header><div><p className="avv-eyebrow">02 · Xem trước</p><h2>Kết quả kiểm tra thử</h2></div>{checking ? <span className="avv-chip is-warning">Đang kiểm tra</span> : preview ? <span className={`avv-chip is-${preview.summary.errors ? 'warning' : 'teal'}`}>{preview.summary.errors ? 'Cần sửa' : 'Hợp lệ'}</span> : null}</header>
-        {checking ? <div className="avv-state">Đang đọc tệp và kiểm tra cấu trúc câu hỏi…</div> : !preview ? <div className="avv-state">Chọn tệp để xem thông tin chung, số nhóm câu hỏi, câu hỏi và lỗi.</div> : <>
-          <div className="avv-preview-meta"><div><span>Ngân hàng</span><strong>{preview.meta?.code || '(thiếu mã)'}</strong><small>{preview.meta?.title || 'Chưa có tiêu đề'}</small></div><div><span>Khu vực</span><strong>{preview.meta?.skillArea || '—'}</strong></div></div>
-          <div className="avv-preview-stats"><div><span>Câu hỏi</span><strong>{preview.summary.questions}</strong></div><div><span>Nhóm câu hỏi</span><strong>{preview.summary.pools}</strong></div><div><span>Từ</span><strong>{preview.summary.words}</strong></div><div className={preview.summary.errors ? 'is-error' : ''}><span>Lỗi</span><strong>{preview.summary.errors}</strong></div></div>
-          {preview.errors.length ? <div className="avv-import-errors"><strong>Lỗi cần sửa</strong><ol>{preview.errors.map((error, index) => <li key={`${error.block}-${error.field}-${index}`}><span>{error.block < 0 ? 'META' : `Block #${error.block + 1}`}{error.qid ? ` · ${error.qid}` : ''}</span><code>{error.field}</code><p>{error.message}</p></li>)}</ol></div> : reviewedGrammar ? <p className="avv-banner is-warning">Nguồn này cần xem trước bản sửa và xác nhận riêng. <a href="#grammar-revision">Đi đến bản sửa Grammar</a></p> : <p className="avv-banner is-success">Không có lỗi validation. Chọn đúng topic và lưu khi sẵn sàng.</p>}
+      <section className={styles.card} aria-live="polite">
+        <header className={styles.cardHead}><div><p className={styles.eyebrow}>02 · Xem trước</p><h2>Kết quả kiểm tra thử</h2></div>{checking ? <span className={cx(styles.chip, styles.chipWarn)}>Đang kiểm tra</span> : preview ? <span className={cx(styles.chip, preview.summary.errors ? styles.chipWarn : styles.chipOk)}>{preview.summary.errors ? 'Cần sửa' : 'Hợp lệ'}</span> : null}</header>
+        {checking ? <div className={styles.state}>Đang đọc tệp và kiểm tra cấu trúc câu hỏi…</div> : !preview ? <div className={styles.state}>Chọn tệp để xem thông tin chung, số nhóm câu hỏi, câu hỏi và lỗi.</div> : <>
+          <div className={styles.previewMeta}><div><span>Ngân hàng</span><strong>{preview.meta?.code || '(thiếu mã)'}</strong><small>{preview.meta?.title || 'Chưa có tiêu đề'}</small></div><div><span>Khu vực</span><strong>{preview.meta?.skillArea || '—'}</strong></div></div>
+          <div className={styles.previewStats}><div><span>Câu hỏi</span><strong>{preview.summary.questions}</strong></div><div><span>Nhóm câu hỏi</span><strong>{preview.summary.pools}</strong></div><div><span>Từ</span><strong>{preview.summary.words}</strong></div><div className={preview.summary.errors ? styles.previewStatError : undefined}><span>Lỗi</span><strong>{preview.summary.errors}</strong></div></div>
+          {preview.errors.length ? <div className={styles.errorList}><strong>Lỗi cần sửa</strong><ol>{preview.errors.map((error, index) => <li key={`${error.block}-${error.field}-${index}`}><span>{error.block < 0 ? 'META' : `Block #${error.block + 1}`}{error.qid ? ` · ${error.qid}` : ''}</span><code>{error.field}</code><p>{error.message}</p></li>)}</ol></div> : reviewedGrammar ? <p className={cx(styles.banner, styles.bannerWarning)}>Nguồn này cần xem trước bản sửa và xác nhận riêng. <a href="#grammar-revision">Đi đến bản sửa Grammar</a></p> : <p className={cx(styles.banner, styles.bannerSuccess)}>Không có lỗi validation. Chọn đúng topic và lưu khi sẵn sàng.</p>}
         </>}
       </section>
     </div>
 
     {skill === 'grammar' && <AdminGrammarRevision imported={revisionImport} />}
 
-    <section className="avv-linked-section avv-bank-catalog">
-      <header><div><p className="avv-eyebrow">Danh sách chính thức</p><h2>Ngân hàng đã có</h2></div><span>{banks.length} ngân hàng</span></header>
-      {loading ? <div className="avv-state">Đang tải danh sách ngân hàng…</div> : banks.length === 0 ? <div className="avv-state">Chưa có ngân hàng nào trong khu vực này.</div> : <div className="avv-table-wrap"><table className="avv-table"><thead><tr><th>Ngân hàng</th><th>Chủ đề</th><th>Số từ</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{banks.map((bank) => { const topic = topics.find((row) => row.id === bank.topicId); return <tr key={bank.id}><td data-label="Ngân hàng"><strong>{bank.code}</strong><small>{bank.title || 'Chưa đặt tiêu đề'}</small>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</td><td data-label="Chủ đề">{topic ? <a href={`/admin/vocab/topics?skill_area=${skill}&topic=${topic.id}`}>{topic.title}</a> : <span className="avv-chip is-warning">Không thấy chủ đề</span>}</td><td data-label="Số từ">{bank.wordsCount}</td><td data-label="Trạng thái"><span className={`avv-chip is-${bank.revisionState === 'unknown' ? 'warning' : bank.published ? 'teal' : 'muted'}`}>{bankStateLabel(bank)}</span></td><td className="avv-row-actions"><button className="btn-danger" type="button" disabled={busy || !bankCanManage(bank)} onClick={() => setDeleteBank(bank)}>Xóa</button></td></tr>; })}</tbody></table></div>}
+    <section className={styles.card}>
+      <header className={styles.cardHead}><div><p className={styles.eyebrow}>Danh sách chính thức</p><h2>Ngân hàng đã có</h2></div><span>{banks.length} ngân hàng</span></header>
+      {loading ? <div className={styles.state}>Đang tải danh sách ngân hàng…</div> : loadFailed ? <div className={styles.state}><strong>Chưa tải được danh sách ngân hàng</strong><p>Thử tải lại để đối chiếu danh sách chính thức từ máy chủ.</p><Button variant="secondary" disabled={busy || checking} onClick={() => void loadCatalog(skill)}>Thử lại</Button></div> : banks.length === 0 ? <div className={styles.state}>Chưa có ngân hàng nào trong khu vực này.</div> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Ngân hàng</th><th>Chủ đề</th><th>Số từ</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{banks.map((bank) => { const topic = topics.find((row) => row.id === bank.topicId); return <tr key={bank.id}><td data-label="Ngân hàng"><strong>{bank.code}</strong><small>{bank.title || 'Chưa đặt tiêu đề'}</small>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</td><td data-label="Chủ đề">{topic ? <a href={`/admin/vocab/topics?skill_area=${skill}&topic=${topic.id}`}>{topic.title}</a> : <span className={cx(styles.chip, styles.chipWarn)}>Không thấy chủ đề</span>}</td><td data-label="Số từ">{bank.wordsCount}</td><td data-label="Trạng thái"><span className={cx(styles.chip, bank.revisionState === 'unknown' ? styles.chipWarn : bank.published ? styles.chipOk : undefined)}>{bankStateLabel(bank)}</span></td><td className={styles.rowActions}><Button variant="danger" size="sm" disabled={busy || !bankCanManage(bank)} onClick={() => setDeleteBank(bank)}>Xóa</Button></td></tr>; })}</tbody></table></div>}
     </section>
 
-    {deleteBank ? <div className="av-modal-backdrop avv-dialog" role="dialog" aria-modal="true" aria-labelledby="quiz-delete-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setDeleteBank(null); }}><section className="av-modal avv-dialog-card"><p className="avv-eyebrow">Thao tác không hoàn tác</p><h2 id="quiz-delete-title">Xóa Quick‑Check bank?</h2><p>Ngân hàng và toàn bộ câu hỏi của ngân hàng sẽ bị xóa. Giao diện chỉ cập nhật sau khi backend xác nhận và danh sách chính thức không còn ngân hàng này.</p><strong>{deleteBank.code} · {deleteBank.title || 'Chưa đặt tiêu đề'}</strong><div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setDeleteBank(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void confirmDelete()}>{busy ? 'Đang xác minh…' : 'Xóa ngân hàng'}</button></div></section></div> : null}
-  </main>;
+    <AdminV2Dialog
+      open={deleteBank !== null}
+      tone="warning"
+      eyebrow="Thao tác không hoàn tác"
+      title="Xóa Quick‑Check bank?"
+      describedBy={deleteBodyId}
+      initialFocusRef={deleteCancelRef}
+      busy={busy}
+      onClose={() => { if (!busy) setDeleteBank(null); }}
+      actions={
+        <>
+          <Button ref={deleteCancelRef} variant="secondary" disabled={busy} onClick={() => setDeleteBank(null)}>Hủy</Button>
+          <Button variant="danger" loading={busy} loadingLabel="Đang xác minh…" onClick={() => void confirmDelete()}>Xóa ngân hàng</Button>
+        </>
+      }
+    >
+      <div className={styles.dialogStack}>
+        <p id={deleteBodyId} className={styles.dialogBody}>Ngân hàng và toàn bộ câu hỏi của ngân hàng sẽ bị xóa. Giao diện chỉ cập nhật sau khi backend xác nhận và danh sách chính thức không còn ngân hàng này.</p>
+        <strong>{deleteBank?.code} · {deleteBank?.title || 'Chưa đặt tiêu đề'}</strong>
+      </div>
+    </AdminV2Dialog>
+  </AdminV2Page>;
 }

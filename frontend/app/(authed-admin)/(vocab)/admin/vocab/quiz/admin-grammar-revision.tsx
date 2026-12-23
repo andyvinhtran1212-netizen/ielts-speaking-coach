@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, Button } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { adminGrammarRevisionApi } from '@/lib/admin-grammar-revision-api';
 import { secureRandomUuid } from '@/lib/secure-uuid.mjs';
 import {
@@ -41,6 +42,7 @@ function GrammarRevisionWorkspace({ actor, imported }: { actor: string; imported
   const [loading, setLoading] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [denied, setDenied] = useState(false);
+  const confirmDescId = useId();
   const generation = useRef(0);
   const sourceSequence = useRef(0);
   const lock = useRef(false);
@@ -227,10 +229,10 @@ function GrammarRevisionWorkspace({ actor, imported }: { actor: string; imported
   const bytes = sourceBytes(source);
 
   return <section className={styles.workspace} id="grammar-revision" aria-labelledby="grammar-revision-title" aria-busy={busy || loading}>
-    <header><p className="avv-eyebrow">Grammar · Bản sửa đã duyệt</p><h2 id="grammar-revision-title">Xem trước và xác nhận bản sửa Grammar</h2><p>Chỉ 12 nguồn đã duyệt. Tạo một bản sửa riêng, giữ câu hỏi gốc và lịch sử; không dùng import thông thường để thay bản cũ.</p></header>
+    <header><p className={styles.eyebrow}>Grammar · Bản sửa đã duyệt</p><h2 id="grammar-revision-title">Xem trước và xác nhận bản sửa Grammar</h2><p>Chỉ 12 nguồn đã duyệt. Tạo một bản sửa riêng, giữ câu hỏi gốc và lịch sử; không dùng import thông thường để thay bản cũ.</p></header>
     <label>Nguồn Grammar<select aria-label="Nguồn Grammar đã duyệt" value={code} disabled={busy || denied} onChange={(event) => chooseCode(event.target.value)}>{GRAMMAR_REVISION_CODES.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
     <div className={styles.actions}><button ref={readButton} type="button" onClick={() => void refresh()} disabled={busy || denied || (!!pending && !verified)}>Đọc lại trạng thái Grammar</button></div>
-    {notice && <p className={`avv-banner is-${notice.kind === 'info' ? 'warning' : notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</p>}
+    {notice && <p className={cx(styles.banner, notice.kind === 'error' ? styles.bannerError : notice.kind === 'info' ? styles.bannerWarning : styles.bannerSuccess)} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</p>}
     {loading ? <p role="status">Đang xác minh nguồn và lịch sử…</p> : !canonical ? <p>Chưa có trạng thái được xác minh. Số lượng lịch sử chưa xác định.</p> : <>
       <p>{canonical.is_managed ? (canonical.publication_available ? 'Nguồn có bản sửa; một lần sửa bổ sung đã được duyệt.' : 'Nguồn đã có bản sửa; không tạo thêm revision.') : 'Nguồn gốc chưa được sửa trong quy trình này.'} {canonical.new_starts_enabled ? 'Lượt bắt đầu mới đang được phép.' : 'Lượt bắt đầu mới đang tạm ngừng.'}</p>
       <p>Lịch sử và fingerprint dưới đây thuộc lần đọc đã xác minh gần nhất.</p>
@@ -252,7 +254,27 @@ function GrammarRevisionWorkspace({ actor, imported }: { actor: string; imported
     </div>}
     {pending && !verified && <div role="status"><p>{rejected ? `Backend đã từ chối lệnh (${rejected}). Bỏ lệnh này và đọc lại trạng thái trước khi xem trước một thao tác mới.` : 'Thao tác chưa được xác nhận đầy đủ. Giữ cùng tài khoản, nguồn và mã thao tác; không tạo mã mới hay tự động retry.'}</p><p>Mã và nội dung này chỉ được giữ khi phần quản trị còn mở. Tải lại trang sẽ mất lệnh đang chờ; trang chỉ đọc trạng thái hiện hành, không xác nhận receipt của thao tác này.</p><Fingerprint label="Mã thao tác" value={pending.body.operation_id} />{rejected ? <button ref={recoveryButton} type="button" disabled={busy || denied} onClick={() => void discardRejected()}>Bỏ lệnh bị từ chối và đọc lại trạng thái</button> : ack ? <><button ref={recoveryButton} type="button" disabled={busy || denied} onClick={() => void retryReadback()}>Đọc lại canonical sau ACK</button>{readbackDrift && <button type="button" disabled={busy || denied} onClick={() => void submit(true)}>Đối soát receipt bằng cùng mã và nội dung</button>}</> : <button ref={recoveryButton} type="button" disabled={busy || denied} onClick={() => void submit(true)}>Khôi phục bằng cùng mã và nội dung</button>}</div>}
     {ack && <div><h3>{verified ? 'Receipt đã đối chiếu canonical' : readbackDrift ? 'Receipt đã nhận; canonical hiện tại khác' : 'Receipt đã nhận; đọc lại chưa xác nhận'}</h3><p>Kết quả: {ack.outcome === 'applied' ? 'Đã áp dụng' : 'Thao tác đã được áp dụng trước đó'}. {ack.current_matches_committed ? 'Tại thời điểm ACK, revision khớp receipt.' : 'Tại thời điểm ACK, revision đã khác receipt; không che thay đổi sau thao tác.'}</p><Fingerprint label="Bank gốc được giữ" value={ack.original_bank_id} /><Fingerprint label="Bank sửa" value={ack.corrected_bank_id} /><Fingerprint label="Revision khi commit" value={ack.committed_revision} /><Fingerprint label="Revision trong ACK" value={ack.current_revision} /><Fingerprint label="Lịch sử gốc lúc sửa SHA-256" value={ack.original_history_sha256} /><p>Fingerprint lịch sử là chứng cứ lúc sửa, không phải hash của lịch sử hiện tại.</p></div>}
-    <Dialog open={confirm} title="Xác nhận bản sửa Grammar đã duyệt" busy={busy} onClose={() => setConfirm(false)} description="Tạo một bản sửa mới theo đúng nguồn và preview hiện tại. Giữ bank gốc, câu hỏi và lịch sử. Không có thao tác regrade/reset lịch sử." actions={<><button type="button" disabled={busy} onClick={() => setConfirm(false)}>Hủy</button><button type="button" disabled={busy || !eligible || denied} onClick={() => void submit()}>{busy ? 'Đang xác nhận…' : 'Xác nhận tạo bản sửa'}</button></>}><p>{code}</p><Fingerprint label="Nguồn" value={preview?.source_sha256 || ''} /><Fingerprint label="Preview" value={preview?.preview_fingerprint || ''} /></Dialog>
+    <AdminV2Dialog
+      open={confirm}
+      size="md"
+      title="Xác nhận bản sửa Grammar đã duyệt"
+      describedBy={confirmDescId}
+      busy={busy}
+      onClose={() => { if (!busy) setConfirm(false); }}
+      actions={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={() => setConfirm(false)}>Hủy</Button>
+          <Button variant="primary" disabled={!eligible || denied} loading={busy} loadingLabel="Đang xác nhận…" onClick={() => void submit()}>Xác nhận tạo bản sửa</Button>
+        </>
+      }
+    >
+      <div className={styles.dialogStack}>
+        <p id={confirmDescId} className={styles.dialogBody}>Tạo một bản sửa mới theo đúng nguồn và preview hiện tại. Giữ bank gốc, câu hỏi và lịch sử. Không có thao tác regrade/reset lịch sử.</p>
+        <p className={styles.dialogBody}><strong>{code}</strong></p>
+        <Fingerprint label="Nguồn" value={preview?.source_sha256 || ''} />
+        <Fingerprint label="Preview" value={preview?.preview_fingerprint || ''} />
+      </div>
+    </AdminV2Dialog>
   </section>;
 }
 
