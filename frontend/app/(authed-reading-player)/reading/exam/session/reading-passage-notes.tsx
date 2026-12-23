@@ -56,7 +56,8 @@ function highlightApi() {
 }
 
 type Place = { x: number; top: number; bottom: number };
-type Editor = { id: string | null; start: number; end: number; len: number; text: string; top: number };
+/** `before`: the words Cancel goes back to; null for a new note, which Cancel leaves out. */
+type Editor = { id: string | null; before: string | null; start: number; end: number; len: number; text: string; top: number };
 
 export interface ReadingPassageNotesHandle { begin(span: HighlightSpan): void }
 
@@ -164,6 +165,24 @@ export function ReadingPassageNotes({ ref, scopeRef, ready, palette, notes, read
 
   // The passage or the layout changes under an open box: what was typed is kept.
   useEffect(() => () => { keep(); }, [keep]);
+  // A reload, a closed tab or a phone that drops the page in the background runs no cleanup.
+  // The box may still be open afterwards, so a new note takes its id now and is not saved twice.
+  useEffect(() => {
+    const hold = () => {
+      const id = keep();
+      const now = editorNow.current;
+      if (!id || !now || now.id === id) return;
+      editorNow.current = { ...now, id };
+      setEditor((open) => open && { ...open, id });
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') hold(); };
+    window.addEventListener('pagehide', hold);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', hold);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [keep]);
   // Time up, or another tab took over.
   useEffect(() => {
     if (!readOnly || !editorNow.current) return;
@@ -178,11 +197,11 @@ export function ReadingPassageNotes({ ref, scopeRef, ready, palette, notes, read
       if (readOnly || !root) return;
       keep();
       setOpenId(null);
-      setEditor({ id: null, start: span.start, end: span.end, len: scopeTextLength(root), text: '', top: (placeOf(span)?.bottom ?? 0) + GAP_PX });
+      setEditor({ id: null, before: null, start: span.start, end: span.end, len: scopeTextLength(root), text: '', top: (placeOf(span)?.bottom ?? 0) + GAP_PX });
     },
   }), [keep, placeOf, readOnly, scopeRef]);
 
-  const editorKey = editor ? `${editor.id}:${editor.start}:${editor.end}` : null;
+  const editorKey = editor ? `${editor.before === null ? null : editor.id}:${editor.start}:${editor.end}` : null;
   useEffect(() => {
     if (!editorKey) return;
     const field = editorRef.current?.querySelector('textarea');
@@ -205,11 +224,18 @@ export function ReadingPassageNotes({ ref, scopeRef, ready, palette, notes, read
   });
 
   const save = () => { const id = keep(); focusNext.current = id ?? ''; closeEditor(); setOpenId(null); };
-  const cancel = () => { focusNext.current = editor?.id ?? ''; closeEditor(); setOpenId(null); };
+  const cancel = () => {
+    const { id = null, before = null } = editor ?? {};
+    // The page may have been hidden meanwhile and the words kept: put back what was there.
+    if (id) onChange((list) => (before === null ? list.filter((note) => note.id !== id) : list.map((note) => (note.id === id ? { ...note, text: before } : note))));
+    focusNext.current = before === null ? '' : id ?? '';
+    closeEditor();
+    setOpenId(null);
+  };
   const edit = (note: ReadingNote) => {
     keep();
     setOpenId(null);
-    setEditor({ id: note.id, start: note.start, end: note.end, len: note.len, text: note.text, top: note.len === length ? (placeOf(note)?.bottom ?? 0) + GAP_PX : 0 });
+    setEditor({ id: note.id, before: note.text, start: note.start, end: note.end, len: note.len, text: note.text, top: note.len === length ? (placeOf(note)?.bottom ?? 0) + GAP_PX : 0 });
   };
   const remove = (note: ReadingNote) => {
     focusNext.current = '';
@@ -221,8 +247,7 @@ export function ReadingPassageNotes({ ref, scopeRef, ready, palette, notes, read
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
     if (editor) {
       // Escape never throws away words: it closes the box only when nothing was changed.
-      const before = editor.id ? notes.find((note) => note.id === editor.id)?.text ?? '' : '';
-      if (editor.text.trim() === before) cancel();
+      if (editor.text.trim() === (editor.before ?? '')) cancel();
       return;
     }
     if (openId) { focusNext.current = openId; setOpenId(null); }

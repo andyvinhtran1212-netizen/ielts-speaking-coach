@@ -246,6 +246,41 @@ describe('Reading exam room: notes on the passage (READING-ROOM-NOTE-1)', () => 
     await waitFor(() => expect(stored()).toEqual(['half a thought', 'another']));
   });
 
+  it('keeps words being typed when the page goes away, once, and Cancel still takes them back', async () => {
+    installApi();
+    await openRoom();
+    const typing = () => screen.getByLabelText('Your note') as HTMLTextAreaElement;
+    choose('gamma', 'Note');
+    fireEvent.change(typing(), { target: { value: 'draft' } });
+    fireEvent(window, new Event('pagehide'));
+    expect(stored()).toEqual(['draft']);
+    // The page comes back from the back/forward cache with the box still open.
+    expect(typing().value).toBe('draft');
+    fireEvent.change(typing(), { target: { value: 'draft, longer' } });
+    fireEvent(window, new Event('pagehide'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+    expect(stored()).toEqual(['draft, longer']);
+
+    // A saved note that was being changed goes back to its saved words.
+    fireEvent.click(screen.getByRole('button', { name: 'Note 1' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Edit note/ }));
+    fireEvent.change(typing(), { target: { value: 'changed' } });
+    fireEvent(window, new Event('pagehide'));
+    expect(stored()).toEqual(['changed']);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(stored()).toEqual(['draft, longer']);
+
+    // A new note is left out again. A phone may only say that the page is hidden.
+    choose('Alpha', 'Note');
+    fireEvent.change(typing(), { target: { value: 'never mind' } });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    visibility.mockRestore();
+    expect(stored()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(stored()).toEqual(['draft, longer']);
+  });
+
   it('Escape closes an open note and gives the focus back, and never drops typed words', async () => {
     installApi();
     await openRoom();

@@ -124,6 +124,21 @@ for (const width of [1720, 768]) test(`${width}px: a wide column puts the notes 
   expect(await noSideways(page)).toEqual([]);
 });
 
+test('a reload while a note is being typed keeps the words, on a wide screen and a phone', async ({ page }) => {
+  for (const width of [1280, 390]) {
+    await openRoom(page, { width });
+    await selectWord(page, 'Marker1');
+    await page.getByRole('button', { name: 'Note', exact: true }).click();
+    await page.getByLabel('Your note').pressSequentially(`draft at ${width}`);
+    await page.reload();
+    await enter(page);
+    await page.getByRole('button', { name: 'Note 1' }).click();
+    await expect(page.getByText(`draft at ${width}`)).toBeVisible();
+    await page.getByRole('button', { name: /^Delete note/ }).click();
+    await expect(page.getByRole('button', { name: 'Note 1' })).toHaveCount(0);
+  }
+});
+
 test('the numbers follow the text when its size changes', async ({ page }) => {
   await openRoom(page, { width: 1280 });
   await addNote(page, 'Marker3', 'moves along');
