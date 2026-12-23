@@ -817,8 +817,8 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
         mine = history.get(str(sid), AssignmentHistory()) if sid else AssignmentHistory()
         if mine.unconfirmed:
             undecided.add(p["key"])
-            if "assignments" not in failed:
-                failed.append("assignments")
+            if "assignments_unconfirmed" not in failed:
+                failed.append("assignments_unconfirmed")
         # Undecided only for this learner: the others' streaks are still read.
         if late_n is not None and sid and history_read and not mine.unconfirmed:
             streak = _late_streak(mine)

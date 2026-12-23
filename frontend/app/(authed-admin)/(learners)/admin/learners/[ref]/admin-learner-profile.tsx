@@ -21,6 +21,7 @@ import {
 import {
   PROFILE_TABS,
   TAB_PENDING,
+  UNCONFIRMED_DETAIL_TEXT,
   alertActionTab,
   alertsView,
   assignedView,
@@ -36,6 +37,7 @@ import {
   parseTab,
   scoresView,
   sideView,
+  splitLearnerSources,
   tabHref,
 } from '@/lib/admin-learner-profile-model.mjs';
 import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mjs';
@@ -154,6 +156,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   useEffect(() => { if (tab === 'tong-quan' && loaded) void loadOverview(); }, [tab, loaded, loadOverview]);
 
   const failed = new Set(overview?.sources_failed ?? []);
+  const overviewFailedText = failedText(overview?.sources_failed);
+  const overviewUnconfirmed = splitLearnerSources(overview?.sources_failed).unconfirmed;
   const alerts = alertsView(overview?.alerts);
   const goal = goalView(overview?.goal);
   const continuity = continuityView(overview?.continuity);
@@ -286,7 +290,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       ) : (
         <div className="lp-overview">
           <div className="lp-main">
-            {overview.sources_failed.length ? <p className="la-warning" role="status">{failedText(overview.sources_failed)}</p> : null}
+            {overviewFailedText ? <p className="la-warning" role="status">{overviewFailedText}</p> : null}
+            {overviewUnconfirmed ? <p className="la-note" role="status">{UNCONFIRMED_DETAIL_TEXT}</p> : null}
 
             <Block title={`Cảnh báo đang mở${alerts ? ` · ${alerts.open.length}` : ''}`} failed={!alerts} onReload={() => void loadOverview()}>
               {alerts?.open.length ? (

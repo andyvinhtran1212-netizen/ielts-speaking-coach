@@ -74,7 +74,7 @@ async def get_learner_overview(ref: str, authorization: str | None = Header(defa
     )
     failed.extend(alert_failed)
     if (assigned and assigned["undecided"]) or (alerts and "late_streak" in alerts["undecided"]):
-        failed.append("assignments")
+        failed.append("assignments_unconfirmed")
     return {"alerts": alerts, "goal": goal, "continuity": continuity, "assigned": assigned,
             "scores": scores, "side": profile.side(due_notes), "sources_failed": sorted(set(failed))}
 

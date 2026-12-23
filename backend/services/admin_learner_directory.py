@@ -297,8 +297,10 @@ def directory(*, q: Optional[str], cohort_id: Optional[str], archived: bool, att
 
     items = [learner_row(p, None if cohorts is None else cohorts.get(p.student_id or "", []),
                          result.reasons.get(p.ref, [])) for p in page_people]
+    unconfirmed = [p.ref for p in page_people if p.ref in result.undecided]
     return {"items": items, "total": len(people), "page": page, "page_size": PAGE_SIZE,
-            "sources_failed": sorted(set(failed)), "undecided": undecided}
+            "sources_failed": sorted(set(failed)), "undecided": undecided,
+            "unconfirmed": unconfirmed}
 
 
 # ── Summary (CHUAN-ADMIN mục H: exactly seven fields) ─────────────────────
@@ -415,7 +417,7 @@ def summary(person: Person, thresholds: Optional[dict[str, Optional[int]]],
         else:
             if history[person.student_id].unconfirmed:
                 # A lesson item's hand-in cannot be confirmed by a read: say so.
-                failed.append("assignments")
+                failed.append("assignments_unconfirmed")
                 overdue = None
             rows = history[person.student_id].overdue
             if overdue is not None:

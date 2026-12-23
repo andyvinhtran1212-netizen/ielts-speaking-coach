@@ -72,6 +72,8 @@ function lesson(raw) {
  * A block the API could not read (`null`) stays null here: the page says
  * "chưa có", never an empty list.
  */
+const ATTENTION_UNCONFIRMED = 'attention_learners.assignments_unconfirmed';
+
 export function normalizeAttention(raw) {
   const body = record(raw);
   if (!body || !record(body.queues) || !record(body.ops_week)) return null;
@@ -107,6 +109,7 @@ export function normalizeAttention(raw) {
   const ops = body.ops_week;
   const rate = record(ops.on_time_rate);
   const failed = Array.isArray(body.sources_failed) ? body.sources_failed.filter((s) => typeof s === 'string') : [];
+  const attentionUnconfirmed = failed.includes(ATTENTION_UNCONFIRMED);
   return {
     queues,
     classes,
@@ -119,7 +122,8 @@ export function normalizeAttention(raw) {
       reviewWaitHours: typeof ops.review_wait_median_hours === 'number' && ops.review_wait_median_hours >= 0 ? ops.review_wait_median_hours : null,
     },
     thresholdsFailed: failed.includes('thresholds'),
-    attentionPartial: failed.some((s) => s === 'attention_learners' || s.startsWith('attention_learners.')),
+    attentionPartial: failed.some((s) => s === 'attention_learners' || (s.startsWith('attention_learners.') && s !== ATTENTION_UNCONFIRMED)),
+    attentionUnconfirmed,
     generatedAt: when(body.generated_at),
   };
 }

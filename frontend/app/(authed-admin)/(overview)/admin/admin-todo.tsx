@@ -311,6 +311,7 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
 function AttentionLearners({ data }: { data: Attention }) {
   const list = data.learners;
   const partial = data.attentionPartial;
+  const unconfirmed = data.attentionUnconfirmed;
   return (
     <section className="todo-block" aria-labelledby="todo-attention">
       <div className="todo-block-head">
@@ -320,6 +321,9 @@ function AttentionLearners({ data }: { data: Attention }) {
       {list == null ? <Missing title="chưa đọc được danh sách cần chú ý. Bấm Làm mới để thử lại." /> : null}
       {list != null && partial ? (
         <p className="todo-warning" role="note">Chưa đọc được đủ nguồn cần chú ý. Danh sách dưới đây có thể chưa đầy đủ. Bấm Làm mới để thử lại.</p>
+      ) : null}
+      {list != null && unconfirmed ? (
+        <p className="todo-muted" role="note">Có học viên chưa rõ đã nộp bài trong khoá hay chưa, nên chưa tính trễ.</p>
       ) : null}
       {list && !list.length && !partial ? <p className="todo-muted">Tuần này không có học viên nào cần chú ý.</p> : null}
       {list && list.length ? (

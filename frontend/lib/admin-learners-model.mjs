@@ -42,6 +42,37 @@ export const CREDITS_OPTIONS = Object.freeze([
 /** Until G04 has a read API, these filters answer 422 filter_unavailable: drawn disabled. */
 export const COURSES_PENDING_TEXT = 'Chưa có: cần dữ liệu khoá học (G04)';
 export const NOT_YET = 'chưa có';
+export const ASSIGNMENTS_UNCONFIRMED = 'assignments_unconfirmed';
+export const UNCONFIRMED_DETAIL_TEXT = 'Có bài trong khoá chưa rõ đã nộp hay chưa, nên chưa tính số bài quá hạn.';
+
+/** Shared Vietnamese source labels for directory, quick-view drawer, and profile. */
+export const BLOCK_LABEL = Object.freeze({
+  alerts: 'Cảnh báo',
+  goal: 'Mục tiêu',
+  continuity: 'Độ liên tục',
+  assigned: 'Bài được giao',
+  scores: 'Điểm theo thời gian',
+  assignments: 'Bài được giao',
+  course_access: 'Khoá và quyền (mua khoá online)',
+  speaking: 'Speaking',
+  writing: 'Writing',
+  cohorts: 'Lớp',
+  thresholds: 'Ngưỡng cảnh báo',
+  care_notes: 'Ghi chú',
+});
+
+/** Separate real read failures from the unconfirmed course-lesson marker. */
+export function splitLearnerSources(sourcesFailed) {
+  const list = Array.isArray(sourcesFailed) ? sourcesFailed.filter((s) => typeof s === 'string' && s) : [];
+  const unconfirmed = list.includes(ASSIGNMENTS_UNCONFIRMED);
+  const failed = list.filter((s) => s !== ASSIGNMENTS_UNCONFIRMED);
+  return { failed, unconfirmed };
+}
+
+/** Vietnamese labels for real read failures only (omits `assignments_unconfirmed`). */
+export function sourceLabels(sourcesFailed) {
+  return splitLearnerSources(sourcesFailed).failed.map((s) => BLOCK_LABEL[s] || s);
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const allowed = (options) => options.filter((o) => o.value && !o.needsCourses).map((o) => o.value);
@@ -206,20 +237,24 @@ export function assignableIds(rows) {
 const GOAL_SOURCE = { conflict: 'Hai nguồn lệch nhau', none: '' };
 
 /** CHUAN-ADMIN mục H, the seven fields of the shared learner block (FR-034). */
-export function summaryLines(summary) {
+export function summaryLines(summary, sourcesFailed = []) {
   const s = summary || {};
   const goal = s.goal || {};
   const target = typeof goal.target_band === 'number' ? `Band ${goal.target_band}` : '';
   const exam = goal.exam_date ? `thi ${formatDay(goal.exam_date)}` : '';
   const bands = s.recent_bands || {};
   const bandText = (list) => (list === null || list === undefined ? NOT_YET : list.length ? list.join(' · ') : 'Chưa có bài đã trả');
+  const { failed, unconfirmed } = splitLearnerSources(sourcesFailed);
   return {
     where: [
       Array.isArray(s.cohorts) ? (s.cohorts.length ? s.cohorts.map((c) => c.name || 'Lớp không tên').join(', ') : 'Không thuộc lớp') : 'Không đọc được lớp',
       Array.isArray(s.courses) ? (s.courses.length ? s.courses.map((c) => c.title || c.name || c.code).join(', ') : 'Không có khoá') : `Khoá: ${NOT_YET}`,
     ].join(' · '),
     status: s.status?.level === 'ok' ? 'Đang ổn' : s.status?.level === 'attention'
-      ? `Cần chú ý: ${(s.status.reasons || []).map((r) => r.text).join(' · ')}` : 'Chưa xác định được (một nguồn chưa đọc được)',
+      ? `Cần chú ý: ${(s.status.reasons || []).map((r) => r.text).join(' · ')}`
+      : unconfirmed && !failed.length
+        ? 'Chưa xác định được (có bài chưa rõ đã nộp)'
+        : 'Chưa xác định được (một nguồn chưa đọc được)',
     goal: [target, exam].filter(Boolean).join(', ') || 'Chưa đặt', goalNote: GOAL_SOURCE[goal.source] || '',
     overdue: s.overdue === null || s.overdue === undefined ? NOT_YET
       : s.overdue.count ? `${s.overdue.count} bài${s.overdue.latest_title ? ` · mới nhất: ${s.overdue.latest_title}` : ''}` : 'Không có',

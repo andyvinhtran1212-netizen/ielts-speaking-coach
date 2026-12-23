@@ -45,6 +45,9 @@ class LearnerDirectory(BaseModel):
     # With ?attention=late_streak or any: refs of learners left out because a
     # read cannot decide their late streak (a lesson item). [] otherwise.
     undecided: list[str]
+    # Refs of learners on the current page whose course-lesson hand-in is
+    # unconfirmed (so their late streak is not decided). [] when none.
+    unconfirmed: list[str]
 
 
 class LearnerStatus(BaseModel):

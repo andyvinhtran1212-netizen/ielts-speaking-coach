@@ -38,6 +38,7 @@ import {
   directoryCsv,
   directoryQueryString,
   kindText,
+  sourceLabels,
   lastActiveText,
   notifyHandoff,
   notifyHref,
@@ -229,6 +230,9 @@ export function AdminLearners() {
     finally { setBusy(false); }
   };
 
+  const directoryFailedLabels = useMemo(() => sourceLabels(data?.sources_failed), [data?.sources_failed]);
+  const unconfirmedRefs = useMemo(() => new Set(data?.unconfirmed ?? []), [data?.unconfirmed]);
+
   const openQuick = async (row: LearnerRowWire) => {
     setQuick({ row, summary: null, failed: [], error: null });
     try {
@@ -296,14 +300,19 @@ export function AdminLearners() {
         <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa nhập được</summary>
           <ol>{csvErrors.map((e, i) => <li key={`${i}-${e}`}>{e}</li>)}</ol></details>
       ) : null}
-      {data?.sources_failed?.length ? (
+      {directoryFailedLabels.length ? (
         <p className="la-warning" role="status">
-          Chưa đọc được: {data.sources_failed.join(', ')}. Ô liên quan ghi “chưa có” hoặc “không đọc được”, không phải trống.
+          Chưa đọc được: {directoryFailedLabels.join(', ')}. Ô liên quan ghi “chưa có” hoặc “không đọc được”, không phải trống.
         </p>
       ) : null}
       {data?.undecided?.length ? (
         <p className="la-note" role="status">
           {data.undecided.length} người chưa xác định được có trễ hay không nên chưa có trong kết quả lọc này.
+        </p>
+      ) : null}
+      {unconfirmedRefs.size && !data?.undecided?.length ? (
+        <p className="la-note" role="status">
+          {unconfirmedRefs.size} học viên trên trang này có bài trong khoá chưa rõ đã nộp hay chưa, nên chưa tính trễ.
         </p>
       ) : null}
 
@@ -381,7 +390,16 @@ export function AdminLearners() {
                   <td>{cohortsText(row)}</td>
                   <td>{creditsText(row)}</td>
                   <td>{lastActiveText(row.last_active_at)}</td>
-                  <td className={row.attention?.length ? 'is-attention' : undefined}>{attentionText(row)}</td>
+                  {(() => {
+                    const rowUnconfirmed = unconfirmedRefs.has(row.ref);
+                    const decided = attentionText(row);
+                    return (
+                      <td className={decided ? 'is-attention' : undefined}>
+                        {decided}
+                        {rowUnconfirmed ? (decided ? <div className="la-sub">Chưa rõ bài khoá</div> : 'Chưa rõ bài khoá') : null}
+                      </td>
+                    );
+                  })()}
                   <td>
                     <button className="adm-btn-secondary adm-btn-sm" type="button" aria-label={`Xem nhanh ${row.name}`}
                       onClick={() => void openQuick(row)}>Xem nhanh</button>

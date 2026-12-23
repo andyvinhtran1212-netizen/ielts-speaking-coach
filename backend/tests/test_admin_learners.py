@@ -422,10 +422,11 @@ def _lesson_item(db, quiz_ended_at):
 def test_one_ended_lesson_section_is_not_read_as_a_hand_in(db):
     """A multi-section lesson with one section done: whether that is a hand-in
     is the ledger repair's call. The read neither credits it nor counts it
-    missing or late; it says the assignment source is undecided."""
+    missing or late; it reports assignments_unconfirmed (not a read failure)."""
     _lesson_item(db, _ago(days=3))
     detail = asyncio.run(mod.get_learner(f"u-{U_LAN}", "Bearer x"))
-    assert "assignments" in detail["sources_failed"]
+    assert "assignments_unconfirmed" in detail["sources_failed"]
+    assert "assignments" not in detail["sources_failed"]
     assert detail["summary"]["overdue"] is None
     assert detail["summary"]["status"]["level"] is None
     history = learner_attention.assignment_history([S_LAN], NOW)[S_LAN]
@@ -435,11 +436,13 @@ def test_one_ended_lesson_section_is_not_read_as_a_hand_in(db):
 
 def test_late_lesson_work_is_not_counted_missing(db):
     """Lesson work after the deadline is late, not missing; a read cannot
-    tell which, so the item is left out and the source is reported."""
+    tell which, so the item is left out and assignments_unconfirmed is reported."""
     _lesson_item(db, _ago(days=1))
     out = _list()
     lan = next(r for r in out["items"] if r["ref"] == f"u-{U_LAN}")
-    assert "assignments" in out["sources_failed"]
+    assert "assignments_unconfirmed" in out["sources_failed"]
+    assert "assignments" not in out["sources_failed"]
+    assert out["unconfirmed"] == [f"u-{U_LAN}"]
     assert not any(r["code"] == "late_streak" for r in lan["attention"])
     history = learner_attention.assignment_history([S_LAN], NOW)[S_LAN]
     assert history.unconfirmed and all(not r["missing"] for r in history.past_due if r["title"].startswith("Buổi 10"))
@@ -451,7 +454,7 @@ def test_late_lesson_work_is_not_counted_missing(db):
          {"key": "b", "student_id": "sb", "has_account": False}],
         dict(DEFAULTS), now=NOW, history={"sa": history, "sb": other})
     assert res.reasons["a"] == [] and [r["code"] for r in res.reasons["b"]] == ["late_streak"]
-    assert res.sources_failed == ["assignments"]
+    assert res.sources_failed == ["assignments_unconfirmed"]
 
 
 def test_an_undecided_learner_does_not_take_down_the_attention_filter(db):
@@ -463,14 +466,18 @@ def test_an_undecided_learner_does_not_take_down_the_attention_filter(db):
         out = _list(attention=attention)
         assert f"u-{U_LAN}" not in _by_ref(out)
         assert out["undecided"] == [f"u-{U_LAN}"]
-        assert "assignments" in out["sources_failed"]
+        assert out["unconfirmed"] == []
+        assert "assignments_unconfirmed" in out["sources_failed"]
+        assert "assignments" not in out["sources_failed"]
     # Inactivity does not depend on the class ledger: nobody is undecided.
     out = _list(attention="inactive")
     assert out["undecided"] == [] and f"u-{U_MINH}" in _by_ref(out)
+    assert out["unconfirmed"] == []
     # Without a lesson item Lan is decided and listed, and nobody is undecided.
     db.rows["quiz_sessions"] = []
     out = _list(attention="late_streak")
     assert f"u-{U_LAN}" in _by_ref(out) and out["undecided"] == []
+    assert out["unconfirmed"] == []
 
 
 def test_an_archived_class_work_is_not_counted_missing(db):

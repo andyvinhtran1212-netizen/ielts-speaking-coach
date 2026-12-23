@@ -84,7 +84,8 @@ def test_an_undecided_lesson_item_is_counted_apart_and_reported(db):
     a = out["assigned"]
     assert (a["on_time"], a["late"], a["missing"], a["undecided"]) == (1, 0, 1, 1)
     assert [r["title"] for r in a["overdue"]] == ["Buổi 9 · Reading"]
-    assert "assignments" in out["sources_failed"]
+    assert "assignments_unconfirmed" in out["sources_failed"]
+    assert "assignments" not in out["sources_failed"]
     # Only the late streak is undecided: it is neither open nor checked off,
     # and a decided reason still shows.
     assert out["alerts"]["undecided"] == ["late_streak"]

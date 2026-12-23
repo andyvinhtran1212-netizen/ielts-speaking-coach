@@ -4,13 +4,15 @@
 // fields at the top of the profile, in the directory's "Xem nhanh" drawer and
 // in the teacher area's learner drawer. Nothing is added here.
 import type { LearnerSummaryWire } from '@/lib/admin-learners-api';
-import { summaryLines } from '@/lib/admin-learners-model.mjs';
+import { UNCONFIRMED_DETAIL_TEXT, sourceLabels, splitLearnerSources, summaryLines } from '@/lib/admin-learners-model.mjs';
 
 export function LearnerSummary({ summary, sourcesFailed = [] }: {
   summary: LearnerSummaryWire;
   sourcesFailed?: string[];
 }) {
-  const lines = summaryLines(summary);
+  const lines = summaryLines(summary, sourcesFailed);
+  const { unconfirmed } = splitLearnerSources(sourcesFailed);
+  const failedLabels = sourceLabels(sourcesFailed);
   return (
     <section className="lsum" aria-label={`Tóm tắt học viên ${summary.name}`}>
       <div className="lsum__head">
@@ -25,8 +27,11 @@ export function LearnerSummary({ summary, sourcesFailed = [] }: {
         <div><dt>Hoạt động gần nhất</dt><dd>{lines.last}</dd></div>
         <div><dt>Ghi chú mới nhất</dt><dd>{lines.note}</dd></div>
       </dl>
-      {sourcesFailed.length ? (
-        <p className="lsum__failed" role="status">Chưa đọc được: {sourcesFailed.join(', ')}. Các ô liên quan ghi “chưa có”.</p>
+      {failedLabels.length ? (
+        <p className="lsum__failed" role="status">Chưa đọc được: {failedLabels.join(', ')}. Các ô liên quan ghi “chưa có”.</p>
+      ) : null}
+      {unconfirmed ? (
+        <p className="la-note" role="status">{UNCONFIRMED_DETAIL_TEXT}</p>
       ) : null}
     </section>
   );

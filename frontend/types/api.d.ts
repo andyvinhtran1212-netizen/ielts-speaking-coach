@@ -22578,6 +22578,8 @@ export interface components {
             sources_failed: string[];
             /** Undecided */
             undecided: string[];
+            /** Unconfirmed */
+            unconfirmed: string[];
         };
         /** LearnerGoal */
         LearnerGoal: {

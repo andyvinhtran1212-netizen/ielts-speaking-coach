@@ -53,6 +53,13 @@ test('a foreign shape is null; a null block stays null', () => {
   const partial = normalizeAttention(body({}, { attention_learners: [], sources_failed: ['attention_learners.assignments'] }));
   assert.deepEqual(partial.learners, []);
   assert.equal(partial.attentionPartial, true);
+  assert.equal(partial.attentionUnconfirmed, false);
+  const unconfirmedOnly = normalizeAttention(body({}, { attention_learners: [], sources_failed: ['attention_learners.assignments_unconfirmed'] }));
+  assert.equal(unconfirmedOnly.attentionPartial, false);
+  assert.equal(unconfirmedOnly.attentionUnconfirmed, true);
+  const both = normalizeAttention(body({}, { attention_learners: [], sources_failed: ['attention_learners.assignments_unconfirmed', 'attention_learners.speaking'] }));
+  assert.equal(both.attentionPartial, true);
+  assert.equal(both.attentionUnconfirmed, true);
 });
 
 test('FR-092: learners by number of reasons, then name; at most 8; bad rows dropped', () => {

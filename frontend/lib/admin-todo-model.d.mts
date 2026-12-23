@@ -23,6 +23,7 @@ export type Attention = {
   ops: { onTimeRate: number | null; lowestCohortId: string | null; inactiveLearners: number | null; inactiveDays: number | null; reviewWaitHours: number | null };
   thresholdsFailed: boolean;
   attentionPartial: boolean;
+  attentionUnconfirmed: boolean;
   generatedAt: string | null;
 };
 

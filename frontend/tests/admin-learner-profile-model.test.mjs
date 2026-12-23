@@ -110,8 +110,11 @@ describe('Tổng quan blocks (FR-024)', () => {
     assert.doesNotMatch(JSON.stringify(carried), /50%/);
   });
 
-  it('names the blocks that failed', () => {
-    assert.equal(failedText(['scores', 'assignments']), 'Chưa đọc được: Điểm theo thời gian, Bài được giao (có bài chưa xác định được). Các khối khác vẫn đúng.');
+  it('names the blocks that failed and omits assignments_unconfirmed', () => {
+    assert.equal(failedText(['scores', 'assignments']), 'Chưa đọc được: Điểm theo thời gian, Bài được giao. Các khối khác vẫn đúng.');
+    assert.equal(failedText(['assignments_unconfirmed']), '');
+    assert.equal(failedText(['assignments_unconfirmed', 'cohorts', 'thresholds', 'care_notes', 'speaking', 'writing']),
+      'Chưa đọc được: Lớp, Ngưỡng cảnh báo, Ghi chú, Speaking, Writing. Các khối khác vẫn đúng.');
     assert.equal(failedText([]), '');
   });
 });

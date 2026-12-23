@@ -3,8 +3,19 @@
 // block of the Tổng quan tab from GET /admin/learners/{ref}/overview (G09-T04).
 // A block the API could not read is null; a field with no source yet is null
 // too and reads "chưa có", never 0 or "Đang ổn".
-import { NOT_YET, formatDay, profileHref } from './admin-learners-model.mjs';
+import {
+  ASSIGNMENTS_UNCONFIRMED,
+  BLOCK_LABEL,
+  NOT_YET,
+  UNCONFIRMED_DETAIL_TEXT,
+  formatDay,
+  profileHref,
+  sourceLabels,
+  splitLearnerSources,
+} from './admin-learners-model.mjs';
 import { internalHref } from './internal-href.mjs';
+
+export { ASSIGNMENTS_UNCONFIRMED, BLOCK_LABEL, UNCONFIRMED_DETAIL_TEXT, sourceLabels, splitLearnerSources };
 
 /** FR-023: five tabs, each with its own URL. */
 export const PROFILE_TABS = [
@@ -47,17 +58,6 @@ export function canonicalHref(ref, canonicalRef, search = '') {
 export function notifyOneHref(ref) {
   return `/admin/notifications?${new URLSearchParams({ from: 'learner', ids: ref })}`;
 }
-
-/** @type {Record<string, string>} */
-export const BLOCK_LABEL = {
-  alerts: 'Cảnh báo',
-  goal: 'Mục tiêu',
-  continuity: 'Độ liên tục',
-  assigned: 'Bài được giao',
-  scores: 'Điểm theo thời gian',
-  assignments: 'Bài được giao (có bài chưa xác định được)',
-  course_access: 'Khoá và quyền (mua khoá online)',
-};
 
 /** @type {Record<string, string>} */
 export const ALERT_LABEL = {
@@ -243,9 +243,9 @@ export function sideView(side) {
   };
 }
 
-/** The read-failure line above a block, from `sources_failed`. */
+/** The read-failure line above a block, from real read failures in `sources_failed`. */
 export function failedText(sourcesFailed) {
-  const names = (sourcesFailed || []).map((s) => BLOCK_LABEL[s] || s);
+  const names = sourceLabels(sourcesFailed);
   return names.length ? `Chưa đọc được: ${names.join(', ')}. Các khối khác vẫn đúng.` : '';
 }
 

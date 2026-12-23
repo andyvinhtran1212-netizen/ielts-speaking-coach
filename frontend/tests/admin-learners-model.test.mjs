@@ -105,6 +105,16 @@ describe('shared learner block (FR-034)', () => {
     assert.equal(lines.bandS, 'Speaking: chưa có');
     assert.equal(lines.where, 'Không thuộc lớp · Khoá: chưa có');
   });
+
+  it('distinguishes unconfirmed course work from a real read failure in status text', () => {
+    const base = {
+      name: 'Lan', cohorts: [], courses: null, status: { level: null, reasons: [] },
+      goal: { target_band: null, exam_date: null, source: 'none' }, overdue: null,
+      recent_bands: { writing: [], speaking: [] }, last_active_at: null, latest_note: null,
+    };
+    assert.equal(summaryLines(base, ['assignments_unconfirmed']).status, 'Chưa xác định được (có bài chưa rõ đã nộp)');
+    assert.equal(summaryLines(base, ['assignments_unconfirmed', 'cohorts']).status, 'Chưa xác định được (một nguồn chưa đọc được)');
+  });
 });
 
 describe('routes', () => {
