@@ -388,10 +388,10 @@ class _DB:
         return _Q(self.tables.get(name, []))
 
 
-def _session_pdf(monkeypatch, fb, *, answered=True, questions=2):
+def _session_pdf(monkeypatch, fb, *, answered=True, questions=2, started_at="2026-12-21T03:00:00+00:00"):
     sid = "s-401"
     session = {"id": sid, "user_id": "u-401", "status": "completed", "part": 1, "topic": "hometown",
-               "started_at": "2026-12-21T03:00:00+00:00", "overall_band": 6.5,
+               "started_at": started_at, "overall_band": 6.5,
                "band_fc": 6.0, "band_lr": 6.5, "band_gra": 6.0, "band_p": 6.5,
                "fc_feedback": "x", "lr_feedback": "x", "gra_feedback": "x", "p_feedback": "x"}
     qs = [{"id": f"q{i}", "session_id": sid, "question_text": f"Question text {i}?", "order_num": i}
@@ -458,3 +458,61 @@ def test_every_label_style_embeds_the_unicode_font(monkeypatch):
     pdf = _session_pdf(monkeypatch, _FULL_PRACTICE_FB)
     # Helvetica remains only for the ASCII logo and numbers; the DejaVu subset is embedded.
     assert b"DejaVu" in pdf or b"Liberation" in pdf or b"Arial" in pdf
+
+
+# ── Item 629: the report and its file name use the Vietnam calendar day ───────
+
+@pytest.mark.parametrize("value, expected", [
+    ("2026-12-22T23:30:00Z", "23/12/2026"),
+    ("2026-12-22T16:59:59Z", "22/12/2026"),
+    ("2026-12-22T17:00:00Z", "23/12/2026"),
+    ("2026-12-22T17:00:00+00:00", "23/12/2026"),
+    ("2026-12-22T17:00:00", "23/12/2026"),
+    ("2026-12-23T00:00:00+07:00", "23/12/2026"),
+    ("2026-12-22 bad value", "2026-12-22"),
+    ("", "—"),
+    (None, "—"),
+])
+def test_report_date_is_the_vietnam_day(value, expected):
+    assert _pg._fmt_date(value) == expected
+
+
+def _freeze_clock(monkeypatch, instant):
+    from datetime import datetime
+
+    from services import study_day
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(instant).astimezone(tz)
+
+    monkeypatch.setattr(study_day, "datetime", _Clock)
+
+
+def test_pdf_prints_the_vietnam_session_day_and_creation_day(monkeypatch):
+    _freeze_clock(monkeypatch, "2026-12-23T23:30:00+00:00")
+    text = _pdf_text(_session_pdf(monkeypatch, _FULL_PRACTICE_FB, started_at="2026-12-22T23:30:00+00:00"))
+    assert "Ngày: 23/12/2026" in text
+    assert "Tạo ngày 24/12/2026" in text
+
+
+@pytest.mark.parametrize("instant, day", [
+    ("2026-12-22T16:59:59+00:00", "2026-12-22"),
+    ("2026-12-22T23:30:00+00:00", "2026-12-23"),
+])
+def test_download_file_name_uses_the_vietnam_day(monkeypatch, instant, day):
+    from routers import export as export_router
+
+    async def _user(_authorization):
+        return {"id": "u-401"}
+
+    async def _pdf(_sid):
+        return b"%PDF-1.4"
+
+    _freeze_clock(monkeypatch, instant)
+    monkeypatch.setattr(export_router, "supabase_admin", _DB({"sessions": [{"id": "s-401", "user_id": "u-401"}]}))
+    monkeypatch.setattr(export_router, "get_supabase_user", _user)
+    monkeypatch.setattr(export_router, "generate_session_pdf", _pdf)
+    resp = asyncio.run(export_router.export_session_pdf("s-401", authorization="Bearer tok"))
+    assert resp.headers["content-disposition"] == f'attachment; filename="IELTS_Report_{day}.pdf"'

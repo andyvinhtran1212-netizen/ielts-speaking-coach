@@ -9,7 +9,6 @@ GET /sessions/{session_id}/export/pdf
 
 import asyncio
 import logging
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -17,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services.pdf_generator import generate_session_pdf
+from services.study_day import vn_today
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ async def export_session_pdf(
         raise HTTPException(500, "Không thể tạo PDF. Vui lòng thử lại.") from None
 
     # ── Filename ───────────────────────────────────────────────────────────────
-    date_tag = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    date_tag = vn_today().isoformat()
     filename = f"IELTS_Report_{date_tag}.pdf"
 
     return StreamingResponse(

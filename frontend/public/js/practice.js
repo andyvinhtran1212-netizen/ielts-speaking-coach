@@ -6938,7 +6938,7 @@
         var url = _createManagedObjectUrl(urlKey, blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = 'IELTS_Report_Part' + (i + 1) + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
+        a.download = 'IELTS_Report_Part' + (i + 1) + '_' + new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10) + '.pdf';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
