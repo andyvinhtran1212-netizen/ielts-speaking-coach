@@ -23,7 +23,6 @@ function hasCourseSkill(row, skill) {
     row && typeof row === 'object'
     && row.kind === 'online'
     && row.state === 'active'
-    && !expired(row.expires_at, Date.NEGATIVE_INFINITY)
     && Array.isArray(row.features) && row.features.includes(skill),
   );
 }

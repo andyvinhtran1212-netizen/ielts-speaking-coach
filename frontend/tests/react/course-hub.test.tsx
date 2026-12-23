@@ -452,3 +452,19 @@ it('renewal branches on /course: (a) open order, (b) can renew, (c) closed', asy
   expect(within(row('CLO')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
   expect(within(row('CLO')).queryByRole('link', { name: /Đăng ký lại|Xem đơn/ })).toBeNull();
 });
+
+it('future-only online course skips fetching lessons and avoids 403 error copy (611)', async () => {
+  const futureStart = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  mount(
+    payload({
+      has_online: true,
+      selected: 'FUT',
+      online: [online('FUT', { starts_at: futureStart, days_left: null, credits_left: null })],
+    }),
+    () => httpError(403, 'not_started'),
+  );
+  await screen.findByText('Khoá FUT');
+  expect(getWith.mock.calls.some(([path]) => String(path).includes('/lessons'))).toBe(false);
+  expect(screen.queryByText('Chưa tải được bài học')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});

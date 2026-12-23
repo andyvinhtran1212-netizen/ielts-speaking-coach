@@ -398,16 +398,20 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     }
   }, [accountId]);
 
-  const expiredSelected = owned?.online.find((row) => row.code === current)?.expired ?? false;
+  const selectedOnline = owned?.online.find((row) => row.code === current) ?? null;
+  const expiredSelected = selectedOnline?.expired ?? false;
+  const futureSelected = selectedOnline ? isFutureOnlineRow(selectedOnline) : false;
   useEffect(() => {
     // A new selection drops any lessons request of the previous one, so a late
-    // answer cannot overwrite the empty or expired state (FR-037).
+    // answer cannot overwrite the empty, expired, or unopened state (FR-037).
     lessonsRef.current?.abort();
     if (!current) { setLessons({ kind: 'idle' }); return; }
     // FR-037: the lesson list of an expired course is not shown.
     if (expiredSelected) { setLessons({ kind: 'expired', code: current }); return; }
+    // A future-only term is not open yet; skip fetching lessons to avoid a 403 error state.
+    if (futureSelected) { setLessons({ kind: 'idle' }); return; }
     void loadLessons(current);
-  }, [current, expiredSelected, loadLessons]);
+  }, [current, expiredSelected, futureSelected, loadLessons]);
 
   const select = useCallback((code: string) => router.replace(courseHref(code)), [router]);
 
