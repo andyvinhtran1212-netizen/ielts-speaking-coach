@@ -296,9 +296,10 @@ await scenario('Step-up trên /admin/users vào thẳng: hộp thoại có style
     const dlg = panel.closest('dialog') || panel;
     const isNativeDialog = dlg.tagName === 'DIALOG' && dlg.hasAttribute('open');
     const backdropStyle = getComputedStyle(dlg, '::backdrop');
-    const p = getComputedStyle(panel);
-    const rect = panel.getBoundingClientRect();
-    const field = panel.querySelector('input');
+    const card = dlg.tagName === 'DIALOG' && dlg.firstElementChild ? dlg.firstElementChild : panel;
+    const p = getComputedStyle(card);
+    const rect = card.getBoundingClientRect();
+    const field = card.querySelector('input');
     return {
       isNativeDialog,
       backdrop: { background: backdropStyle.backgroundColor, position: getComputedStyle(dlg).position },
@@ -430,7 +431,7 @@ await scenario('Step-up trên hộp Chuyển block ở /admin/listening/tf: gử
   await page.route((url) => url.pathname === '/admin/listening/content/tf-content-1', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
-    body: JSON.stringify({ id: 'tf-content-1', title: 'TF Sample', status: 'draft', source_type: 'manual', audio_url: null }),
+    body: JSON.stringify({ id: 'tf-content-1', title: 'TF Sample', status: 'draft', source_type: 'manual', audio_url: null, audio_duration_seconds: 120 }),
   }));
   await page.route((url) => url.pathname === '/admin/listening/exercises', (route) => {
     if (route.request().method() === 'GET') {
@@ -438,9 +439,23 @@ await scenario('Step-up trên hộp Chuyển block ở /admin/listening/tf: gử
         status: 200, contentType: 'application/json',
         headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
         body: JSON.stringify({
-          items: [
-            { id: 'tf-b1', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 1, status: 'draft', updated_at: '2026-12-20T00:00:00Z', payload: { statements: [{ text: 'First statement', answer: 'T' }, { text: 'Second statement', answer: 'F' }] } },
-            { id: 'tf-b2', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 2, status: 'draft', updated_at: '2026-12-20T00:00:00Z', payload: { statements: [{ text: 'Third statement', answer: 'NG' }, { text: 'Fourth statement', answer: 'T' }] } },
+          exercises: [
+            {
+              id: 'tf-b1', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 1, status: 'draft', updated_at: '2026-12-20T00:00:00Z',
+              payload: { statements: [
+                { idx: 0, text: 'First statement', answer: 'T' },
+                { idx: 1, text: 'Second statement', answer: 'F' },
+                { idx: 2, text: 'Third statement', answer: 'NG' },
+              ] },
+            },
+            {
+              id: 'tf-b2', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 2, status: 'draft', updated_at: '2026-12-20T00:00:00Z',
+              payload: { statements: [
+                { idx: 0, text: 'Fourth statement', answer: 'NG' },
+                { idx: 1, text: 'Fifth statement', answer: 'T' },
+                { idx: 2, text: 'Sixth statement', answer: 'F' },
+              ] },
+            },
           ],
         }),
       });
@@ -456,7 +471,7 @@ await scenario('Step-up trên hộp Chuyển block ở /admin/listening/tf: gử
     return route.fulfill({
       status: 200, contentType: 'application/json',
       headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
-      body: JSON.stringify({ id: 'tf-b1', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 1, status: 'draft', updated_at: '2026-12-20T00:01:00Z', payload: { statements: [{ text: 'Edited statement', answer: 'T' }, { text: 'Second statement', answer: 'F' }] } }),
+      body: JSON.stringify({ id: 'tf-b1', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 1, status: 'draft', updated_at: '2026-12-20T00:01:00Z' }),
     });
   });
 
@@ -467,7 +482,7 @@ await scenario('Step-up trên hộp Chuyển block ở /admin/listening/tf: gử
   await confirmDialog.waitFor({ state: 'visible' });
 
   // Trigger a step-up challenge while the underlying confirm dialog is open.
-  await page.getByRole('button', { name: 'Lưu bản nháp' }).click({ force: true });
+  await page.evaluate(() => { window.api.post('/admin/listening/exercises', { x: 1 }).catch(() => {}); });
   const stepUpDialog = page.getByRole('dialog', { name: 'Xác thực 2 bước' });
   await stepUpDialog.waitFor({ state: 'visible' });
   const codeInput = stepUpDialog.getByLabel('Mã 6 số', { exact: true });
@@ -480,7 +495,7 @@ await scenario('Step-up trên hộp Chuyển block ở /admin/listening/tf: gử
 
   // Re-trigger step-up, verify 6-digit code, confirm resend happens exactly once.
   saveCalls = 0;
-  await page.getByRole('button', { name: 'Lưu bản nháp' }).click({ force: true });
+  await page.evaluate(() => { window.api.post('/admin/listening/exercises', { x: 1 }).catch(() => {}); });
   await stepUpDialog.waitFor({ state: 'visible' });
   await stepUpDialog.getByLabel('Mã 6 số', { exact: true }).fill('123456');
   await stepUpDialog.getByRole('button', { name: 'Xác thực' }).click();

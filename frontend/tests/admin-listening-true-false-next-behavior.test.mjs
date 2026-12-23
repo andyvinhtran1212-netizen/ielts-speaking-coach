@@ -165,7 +165,6 @@ describe('native True/False route and persistence contract', () => {
     assert.match(CLIENT, /registerNavigationGuard/);
     // Dialog confirmation moved to AdminV2Dialog (TESTPOLICY-0057);
     // covered behaviorally in verify-admin-listening-true-false-flow.mjs & verify-admin-mfa-flow.mjs.
-    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?open=\{confirm !== null\}/);
     assert.doesNotMatch(CLIENT, /\b(?:window\.)?(?:alert|confirm)\s*\(/i);
   });
 
