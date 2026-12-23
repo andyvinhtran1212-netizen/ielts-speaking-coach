@@ -170,10 +170,30 @@ def test_step0_no_jwt_scoped_backend_client_names_listening_tests():
     for path in readers:
         text = path.read_text(encoding="utf-8")
         assert "SUPABASE_ANON_KEY" not in text, path.name
-        if path.name in {"listening_source_collection.py", "listening_package_import.py"} and \
+        if path.name in {"listening_source_collection.py", "listening_package_import.py", "content_versions.py"} and \
                 path.parent.name == "services":
             continue  # takes `db` from routers/listening*.py, which pass supabase_admin
         assert "supabase_admin" in text, path.name
+    # Every runtime caller of content_versions.* must pass supabase_admin (service_role).
+    cv_call_re = re.compile(
+        r"\b(?:fetch_non_current_entity_ids|get_version_history|get_version_info|"
+        r"count_submitted_attempts|count_all_attempts|check_paper_dependencies|"
+        r"copy_exam_content_cohorts|log_content_change_before|find_unused_pending_drafts|"
+        r"verify_draft_not_committed|delete_reading_draft_cascade|delete_listening_draft_cascade|"
+        r"call_replace_content_version|call_apply_in_place_edit|resolve_version_entity_id|"
+        r"snapshot_draft_before_delete)\s*\(\s*(\w+)"
+    )
+    cv_callers = 0
+    for path in sorted((BACKEND / "routers").rglob("*.py")) + sorted((BACKEND / "services").rglob("*.py")):
+        if path.name == "content_versions.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "services.content_versions" not in text:
+            continue
+        for match in cv_call_re.finditer(text):
+            cv_callers += 1
+            assert match.group(1) == "supabase_admin", f"{path.name}: {match.group(0)}"
+    assert cv_callers > 0
     source_router = (BACKEND / "routers" / "listening_source_collection.py").read_text(encoding="utf-8")
     assert re.findall(r"service\.\w+\((\w+)", source_router) and set(
         re.findall(r"service\.(?:published_package|source_lessons|source_forms)\((\w+)", source_router)) == {

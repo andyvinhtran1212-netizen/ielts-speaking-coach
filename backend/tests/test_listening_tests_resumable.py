@@ -52,6 +52,18 @@ class _Query:
             self._preds.append(lambda r, c=col, v=val: r.get(c) == v)
         return self
 
+    def neq(self, col, val):
+        self._preds.append(lambda r, c=col, v=val: r.get(c) != v)
+        return self
+
+    def gt(self, col, val):
+        self._preds.append(lambda r, c=col, v=val: str(r.get(c) or "") > str(v))
+        return self
+
+    def limit(self, n):
+        self._range = (0, max(int(n) - 1, 0))
+        return self
+
     def in_(self, col, vals):
         allowed = set(vals)
         self._preds.append(lambda r, c=col, s=allowed: r.get(c) in s)

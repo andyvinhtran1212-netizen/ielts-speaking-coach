@@ -156,10 +156,12 @@ def fetch_page_excluding_non_current(
     limit: int,
     column: str = "id",
     scan_batch_size: int = 200,
+    source_name: str = "content",
 ) -> tuple[list[dict], int]:
     """Execute a list query excluding arbitrarily many non-current IDs.
 
-    Uses SQL ``not_.in_`` when ``len(non_current_ids) <= NON_CURRENT_URL_LIMIT``.
+    Uses SQL ``not_.in_`` when ``len(non_current_ids) <= NON_CURRENT_URL_LIMIT``
+    and fails closed with ``503`` if PostgREST omits exact ``count`` (Bug 7).
     For larger sets (e.g. 500+ non-current IDs), scans pages in Python so the
     PostgREST URL never overflows while preserving exact ``total`` and pagination.
     """
@@ -170,8 +172,9 @@ def fetch_page_excluding_non_current(
         res = q.execute()
         data = list(getattr(res, "data", None) or [])
         count = getattr(res, "count", None)
-        total = count if isinstance(count, int) and not isinstance(count, bool) else len(data)
-        return data, total
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise HTTPException(503, f"Không xác minh được tổng số {source_name}. Vui lòng tải lại.")
+        return data, count
 
     matched: list[dict] = []
     start = 0
@@ -381,6 +384,10 @@ def log_content_change_before(
     return None
 
 
+def _escape_like_literal(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def find_unused_pending_drafts(
     client: Any,
     *,
@@ -388,14 +395,15 @@ def find_unused_pending_drafts(
     base_code: str,
     old_entity_id: str,
 ) -> list[dict]:
-    """Return existing unused pending replacement drafts for ``old_entity_id`` (C2)."""
+    """Return existing unused pending replacement drafts strictly tied to ``old_entity_id`` (C2/Bug 3)."""
     table = "reading_tests" if kind == "reading_test" else "listening_tests"
     skill = "reading" if kind == "reading_test" else "listening"
+    escaped = _escape_like_literal(base_code)
     res = (
         client.table(table)
         .select("*")
         .eq("status", "draft")
-        .like("test_id", f"{base_code}-DRAFT-%")
+        .like("test_id", f"{escaped}-DRAFT-%")
         .execute()
     )
     rows = getattr(res, "data", None) or []
@@ -407,8 +415,9 @@ def find_unused_pending_drafts(
         if rid == str(old_entity_id):
             continue
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-        replaces_id = meta.get("replaces_entity_id")
-        if replaces_id and str(replaces_id) != str(old_entity_id):
+        if meta.get("replace_pending") is not True:
+            continue
+        if str(meta.get("replaces_entity_id") or "") != str(old_entity_id):
             continue
         if count_all_attempts(client, kind, rid) > 0:
             continue
@@ -419,6 +428,32 @@ def find_unused_pending_drafts(
             continue
         candidates.append(row)
     return candidates
+
+
+def snapshot_draft_before_delete(client: Any, kind: str, draft_row: dict) -> dict[str, Any]:
+    """Capture full child rows (passages+questions or sections+exercises) before deleting a stale draft (Bug 3)."""
+    draft_id = str(draft_row["id"])
+    if kind == "reading_test":
+        passages = list(
+            (client.table("reading_passages").select("*").eq("test_id", draft_id).execute().data) or []
+        )
+        pids = [str(p["id"]) for p in passages if isinstance(p, dict) and p.get("id")]
+        questions: list[dict] = []
+        if pids:
+            questions = list(
+                (client.table("reading_questions").select("*").in_("passage_id", pids).execute().data) or []
+            )
+        return {"test": draft_row, "passages": passages, "questions": questions}
+    sections = list(
+        (client.table("listening_content").select("*").eq("test_id", draft_id).execute().data) or []
+    )
+    cids = [str(s["id"]) for s in sections if isinstance(s, dict) and s.get("id")]
+    exercises: list[dict] = []
+    if cids:
+        exercises = list(
+            (client.table("listening_exercises").select("*").in_("content_id", cids).execute().data) or []
+        )
+    return {"test": draft_row, "sections": sections, "exercises": exercises}
 
 
 def verify_draft_not_committed(client: Any, kind: str, draft_id: str) -> bool | None:
@@ -573,6 +608,12 @@ def classify_reading_import_diff(
     # 1) Compare test-level fields written by import.
     if existing_test is not None:
         in_test = incoming_plan.get("test_row") or {}
+        if "status" in in_test:
+            ex_status = _norm_str(existing_test.get("status")).strip().lower()
+            in_status = _norm_str(in_test.get("status")).strip().lower()
+            # Bug 1: a draft paper re-imported as "published" must NEVER be treated as unchanged.
+            if ex_status == "draft" and in_status == "published":
+                return {"mode": "structural", "updates": []}
         for field in _READING_TEST_COMPARE_FIELDS:
             ex_val = existing_test.get(field)
             in_val = in_test.get(field)
@@ -650,8 +691,6 @@ def classify_reading_import_diff(
         in_payload = _strip_image_template(in_q.get("payload"))
         if _strip_solution_from_payload(ex_payload) != _strip_solution_from_payload(in_payload):
             return {"mode": "structural", "updates": []}
-        if ex_payload.get("solution") != in_payload.get("solution"):
-            unsupported_fields.add("question.payload.solution")
 
         row_update: dict[str, Any] = {"id": str(ex_q["id"])}
         if ex_q.get("answer") != in_q.get("answer"):
@@ -660,6 +699,10 @@ def classify_reading_import_diff(
         if _norm_str(ex_q.get("explanation")) != _norm_str(in_q.get("explanation")):
             row_update["explanation"] = _norm_str(in_q.get("explanation"))
             changed_fields.add("explanation")
+        # Bug 8 / D-895: V1 mig 521 now accepts `solution` directly on reading_test in-place edit.
+        if ex_payload.get("solution") != in_payload.get("solution"):
+            row_update["solution"] = in_payload.get("solution")
+            changed_fields.add("solution")
         if len(row_update) > 1:
             updates.append(row_update)
 

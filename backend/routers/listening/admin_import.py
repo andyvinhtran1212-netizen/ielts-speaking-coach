@@ -176,6 +176,7 @@ async def admin_list_listening_tests(
             non_current_ids,
             offset=offset,
             limit=limit,
+            source_name="listening_tests",
         )
 
     # Annotate each test with audio-readiness counts. One round-trip per
@@ -848,14 +849,14 @@ def _listening_dry_run_version_warnings(result, qp_text: str, test_id_external: 
     incoming_sections = listening_fulltest_import.build_section_persistence(result, qp_text)
     diff = classify_listening_import_diff(ex_sections, ex_exercises, incoming_sections)
     if diff["mode"] == "identical":
-        return True, ["Nội dung chữ giống bản hiện tại — audio sẽ được đối chiếu khi ghi."]
+        return True, ["Nội dung chữ giống bản hiện tại — khi ghi sẽ tải đối chiếu audio; giống hệt thì giữ nguyên, khác audio thì thay phiên bản."]
     if diff["mode"] == "answer_key_only":
-        return True, ["Chỉ thay đổi đáp án phần chữ — nếu audio y hệt sẽ sửa tại chỗ và lưu lịch sử (Luật 2a)."]
+        return True, ["Chỉ thay đổi đáp án phần chữ — khi ghi sẽ đối chiếu audio; giống hệt thì sửa tại chỗ (Luật 2a), khác audio thì thay phiên bản."]
     if diff["mode"] == "in_place_edit":
-        return True, ["Chỉ thay đổi lời giải/đáp án phần chữ — nếu audio y hệt sẽ sửa tại chỗ và lưu lịch sử (Luật 2)."]
+        return True, ["Chỉ thay đổi lời giải/đáp án phần chữ — khi ghi sẽ đối chiếu audio; giống hệt thì sửa tại chỗ (Luật 2), khác audio thì thay phiên bản."]
     if diff["mode"] == "unsupported_in_place":
         fields_str = ", ".join(diff.get("unsupported_fields") or [])
-        return True, [f"Chỉ thay đổi trường nhỏ ({fields_str}) nhưng RPC sửa tại chỗ chưa hỗ trợ — bước ghi sẽ trả 409."]
+        return True, [f"Chưa thể sửa tại chỗ ({fields_str}) — hãy chỉnh thông tin đề trên trang chi tiết Listening hoặc nhập bằng mã đề mới."]
     eid = str(ex_row["id"])
     submitted = count_submitted_attempts(supabase_admin, "listening_test", eid)
     total_att = count_all_attempts(supabase_admin, "listening_test", eid)
@@ -1045,12 +1046,32 @@ async def admin_import_fulltest_commit(
             should_replace_instead_of_overwrite,
         )
 
+        # Bug 5: when existing row lacks stored full_audio_sha256, download old audio and hash it
+        # so Luật 2a can verify exact bytes; if download fails, leave missing -> fail-closed structural.
+        ex_row_for_diff = dict(ex_row)
+        ex_meta = dict(ex_row.get("metadata") or {}) if isinstance(ex_row.get("metadata"), dict) else {}
+        if not ex_meta.get("full_audio_sha256") and ex_row.get("full_audio_storage_path"):
+            old_path = str(ex_row["full_audio_storage_path"])
+            def _hash_stored_audio() -> str | None:
+                try:
+                    raw = bytes(
+                        supabase_admin.storage.from_(settings.LISTENING_AUDIO_BUCKET).download(old_path)
+                    )
+                    return hashlib.sha256(raw).hexdigest() if raw else None
+                except Exception as exc:
+                    logger.warning("[fulltest] could not hash stored audio %s for Luật 2a: %s", old_path, exc)
+                    return None
+            stored_sha = await run_in_threadpool(_hash_stored_audio)
+            if stored_sha:
+                ex_meta["full_audio_sha256"] = stored_sha
+                ex_row_for_diff["metadata"] = ex_meta
+
         incoming_sections_probe = listening_fulltest_import.build_section_persistence(
             res, qp_bytes.decode("utf-8")
         )
         diff = classify_listening_import_diff(
             ex_sections, ex_exercises, incoming_sections_probe,
-            existing_test=ex_row,
+            existing_test=ex_row_for_diff,
             incoming_test_meta=incoming_test_meta,
         )
         if diff["mode"] == "identical":
@@ -1086,9 +1107,8 @@ async def admin_import_fulltest_commit(
         if diff["mode"] == "unsupported_in_place":
             raise HTTPException(
                 409,
-                f"Các trường nhỏ ({clip_user_value(', '.join(diff.get('unsupported_fields') or []))}) "
-                "chưa được hỗ trợ sửa tại chỗ bởi RPC 521 nên chưa ghi thay đổi nào. "
-                "Hãy cập nhật trực tiếp hoặc tạo phiên bản mới.",
+                f"Chưa thể sửa tại chỗ ({clip_user_value(', '.join(diff.get('unsupported_fields') or []))}) "
+                "trên đề đang dùng. Hãy chỉnh thông tin đề trên trang chi tiết Listening hoặc nhập bằng mã đề mới.",
             )
         eid = str(ex_row["id"])
         total_att = await run_in_threadpool(
@@ -1247,26 +1267,41 @@ async def admin_import_fulltest_commit(
                 f"Không khớp được ảnh bản đồ (map_image) từ bản cũ sang bản mới cho: {labels} — hãy kiểm tra và tải lại ảnh nếu cần."
             )
 
-        def _retire_stale_listening_drafts() -> None:
+        def _retire_stale_listening_drafts() -> list[str]:
+            from services.content_versions import snapshot_draft_before_delete
+
+            retire_warnings: list[str] = []
             for sd in stale_drafts:
                 sd_id = str(sd["id"])
                 if sd_id == test_uuid:
                     continue
-                log_content_change_before(
-                    supabase_admin,
-                    kind="listening_test",
-                    entity_id=sd_id,
-                    before={"test": sd},
-                    changed_fields=["pending_draft_replaced"],
-                    reason="pending_draft_replaced",
-                    actor_id=admin.get("id") if isinstance(admin, dict) else None,
-                )
-                delete_listening_draft_cascade(
-                    supabase_admin,
-                    sd_id,
-                    sd.get("full_audio_storage_path"),
-                    settings.LISTENING_AUDIO_BUCKET,
-                )
+                try:
+                    snap = snapshot_draft_before_delete(supabase_admin, "listening_test", sd)
+                    log_content_change_before(
+                        supabase_admin,
+                        kind="listening_test",
+                        entity_id=sd_id,
+                        before=snap,
+                        changed_fields=["pending_draft_replaced"],
+                        reason="pending_draft_replaced",
+                        actor_id=admin.get("id") if isinstance(admin, dict) else None,
+                    )
+                    delete_listening_draft_cascade(
+                        supabase_admin,
+                        sd_id,
+                        sd.get("full_audio_storage_path"),
+                        settings.LISTENING_AUDIO_BUCKET,
+                    )
+                except Exception as retire_exc:
+                    # Bug 4: never turn a committed replace into 500 or mask an original 409.
+                    logger.warning(
+                        "[fulltest] failed to retire stale pending draft %s: %s",
+                        sd_id, retire_exc,
+                    )
+                    retire_warnings.append(
+                        "Chưa dọn được bản nháp chờ cũ — có thể xoá tay sau."
+                    )
+            return retire_warnings
 
         await run_in_threadpool(
             copy_exam_content_cohorts,
@@ -1288,7 +1323,7 @@ async def admin_import_fulltest_commit(
             )
         except HTTPException as exc:
             if exc.status_code == 409:
-                await run_in_threadpool(_retire_stale_listening_drafts)
+                retire_warnings = await run_in_threadpool(_retire_stale_listening_drafts)
                 # Rule 3: keep the latest draft saved so admin sees exact blocker.
                 raise HTTPException(
                     409,
@@ -1297,7 +1332,7 @@ async def admin_import_fulltest_commit(
                         "draft_id": test_uuid,
                         "action": "draft_saved",
                         "dependencies": existing_deps,
-                        "warnings": map_image_warnings,
+                        "warnings": map_image_warnings + retire_warnings,
                     },
                 ) from exc
             # C3: verify RPC didn't commit despite an error/timeout before deleting draft + audio!
@@ -1313,7 +1348,7 @@ async def admin_import_fulltest_commit(
                     settings.LISTENING_AUDIO_BUCKET,
                 )
             raise
-        await run_in_threadpool(_retire_stale_listening_drafts)
+        retire_warnings = await run_in_threadpool(_retire_stale_listening_drafts)
         return {
             "id":                test_uuid,
             "replaced_id":       str(replacing_existing["id"]),
@@ -1327,7 +1362,7 @@ async def admin_import_fulltest_commit(
             "audio": {"storage_path": storage_path,
                       "duration_seconds": av["duration_seconds"],
                       "size_bytes": av["size_bytes"]},
-            "warnings":          list(res.warnings or []) + map_image_warnings + ["Bản mới chưa có lời giải web."],
+            "warnings":          list(res.warnings or []) + map_image_warnings + retire_warnings + ["Bản mới chưa có lời giải web."],
         }
 
     return {

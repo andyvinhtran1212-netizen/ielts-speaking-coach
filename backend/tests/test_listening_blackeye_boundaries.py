@@ -286,6 +286,9 @@ DELETE /admin/listening/exercises/{exercise_id}
 DELETE /admin/listening/exercises/{exercise_id}/map-image
 DELETE /admin/listening/tests/{test_id}
 DELETE /admin/listening/tests/{test_id}/hard
+GET /admin/listening/tests/{test_id}/versions
+GET /admin/listening/tests/{test_id}/versions/{version_id}
+POST /admin/listening/tests/{test_id}/versions/{version_id}/reuse
 GET /admin/core-attempt-evidence/{surface}/{canonical_attempt_id}
 GET /admin/exam-content/{kind}/{content_id}/policy
 GET /admin/listening/attempts/{attempt_id}
@@ -627,6 +630,9 @@ DELETE /admin/cohorts/{cohort_id}/lessons/{lesson_id}
 DELETE /admin/reading/content/tests/{test_id}
 GET /admin/grammar-lessons/attempts/{attempt_id}
 GET /admin/reading/content/tests/{test_id}
+GET /admin/reading/content/tests/{test_id}/versions
+GET /admin/reading/content/tests/{test_id}/versions/{version_id}
+POST /admin/reading/content/tests/{test_id}/versions/{version_id}/reuse
 GET /api/exams/attempts/{attempt_id}/review
 GET /api/exams/{test_id}
 GET /api/exercises/d1/{exercise_id}

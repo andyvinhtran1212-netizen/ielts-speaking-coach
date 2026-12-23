@@ -124,7 +124,7 @@ class _FakeQuery:
             elif kind == "gt":
                 ok = str(rval or "") > str(val)
             elif kind == "like":
-                prefix = str(val).rstrip("%")
+                prefix = str(val).rstrip("%").replace("\\%", "%").replace("\\_", "_").replace("\\\\", "\\")
                 ok = str(rval or "").startswith(prefix)
             else:
                 ok = True
@@ -924,3 +924,268 @@ def test_reading_unchanged_reimport_writes_nothing():
         out = asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
     assert out["action"] == "unchanged"
     assert not any(ev[0] in ("insert", "update", "delete", "rpc") for ev in db.events)
+
+
+# ── Round 3 regressions (8 bugs + Postgres RPC test) ──────────────────────────
+
+
+def test_r3_bug1_draft_reimported_as_published_is_not_unchanged():
+    from services.content_versions import classify_reading_import_diff
+
+    ex_test = {
+        "title": "Demo", "module": "academic", "time_limit_minutes": 60,
+        "passage_count": 1, "total_questions": 1, "band_target": 6.5, "status": "draft",
+    }
+    plan = {
+        "test_row": {**ex_test, "status": "published"},
+        "passage_rows": [{"slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "Body", "word_count": 10, "estimated_minutes": 5, "topic_tags": [], "metadata": {}}],
+        "passage_questions": [("p1", [{"q_num": 1, "question_type": "completion", "prompt": "Q1", "payload": {}, "answer": {"answer": "A"}, "skill_tag": "detail", "sub_skill": "", "explanation": "", "order_num": 1}])],
+    }
+    ex_p = [{"id": "p1", "test_id": "t1", **plan["passage_rows"][0]}]
+    ex_q = [{"id": "q1", "passage_id": "p1", **plan["passage_questions"][0][1][0]}]
+    assert classify_reading_import_diff(ex_p, ex_q, plan, existing_test=ex_test)["mode"] == "structural"
+
+
+def test_r3_bug2_unused_draft_with_metadata_only_overwrites_instead_of_409():
+    from routers import admin_reading
+
+    draft_id = str(uuid4())
+    p1_id = str(uuid4())
+    ex_test = {
+        "id": draft_id, "test_id": "RDG-META-DRAFT", "title": "D", "module": "academic",
+        "time_limit_minutes": 60, "passage_count": 1, "total_questions": 1,
+        "band_target": 6.5, "status": "draft", "metadata": {},
+    }
+    ex_p = {
+        "id": p1_id, "test_id": draft_id, "slug": "p1", "passage_order": 1,
+        "title": "P1", "body_markdown": "Body", "word_count": 10,
+        "estimated_minutes": 5, "topic_tags": [], "metadata": {"translation_vi": "Cu"}, "library": "l3_test",
+    }
+    ex_q = {
+        "id": str(uuid4()), "passage_id": p1_id, "q_num": 1, "question_type": "completion",
+        "prompt": "Q1", "payload": {}, "answer": {"answer": "A"}, "skill_tag": "detail",
+        "sub_skill": "", "explanation": "", "order_num": 1,
+    }
+    db = _FakeDB(
+        tables={
+            "reading_tests": [ex_test],
+            "reading_passages": [ex_p],
+            "reading_questions": [ex_q],
+            "reading_test_attempts": [],
+            "content_change_log": [],
+        },
+        rpc_handlers={"fn_mock_paper_dependencies": lambda _p, _d: []},
+    )
+    parsed = SimpleNamespace(test_id="RDG-META-DRAFT", time_limit_minutes_explicit=True, as_preview=lambda: {})
+    plan = {
+        "test_row": {k: v for k, v in ex_test.items() if k not in ("id", "metadata")},
+        "passage_rows": [{**{k: v for k, v in ex_p.items() if k not in ("id", "test_id")}, "metadata": {"translation_vi": "Moi"}}],
+        "passage_questions": [("p1", [{k: v for k, v in ex_q.items() if k not in ("id", "passage_id")}])],
+    }
+    with patch.object(admin_reading, "supabase_admin", db), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan):
+        out = asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    assert out["action"] == "updated"
+    assert len(db.tables["content_change_log"]) == 1
+
+
+def test_r3_bug3_bug4_pending_draft_marker_full_snapshot_and_retire_warning():
+    from routers import admin_reading
+    from services.content_versions import find_unused_pending_drafts, snapshot_draft_before_delete
+
+    old_id = str(uuid4())
+    unmarked_id = str(uuid4())
+    marked_id = str(uuid4())
+    db = _FakeDB(
+        tables={
+            "reading_tests": [
+                {"id": old_id, "test_id": "RDG_A", "status": "published", "metadata": {}},
+                {"id": unmarked_id, "test_id": "RDG_A-DRAFT-11111111", "status": "draft", "metadata": {}},
+                {"id": marked_id, "test_id": "RDG_A-DRAFT-22222222", "status": "draft", "metadata": {"replace_pending": True, "replaces_entity_id": old_id}},
+            ],
+            "reading_passages": [{"id": "pm1", "test_id": marked_id, "slug": "pm1-draft", "passage_order": 1, "title": "P", "body_markdown": "B", "library": "l3_test"}],
+            "reading_questions": [{"id": "qm1", "passage_id": "pm1", "q_num": 1, "answer": {"answer": "A"}}],
+            "content_versions": [],
+            "content_change_log": [],
+        },
+        rpc_handlers={"fn_mock_paper_dependencies": lambda _p, _d: []},
+    )
+    # Bug 3: ONLY marked draft is matched, and snapshot includes passages & questions.
+    found = find_unused_pending_drafts(db, kind="reading_test", base_code="RDG_A", old_entity_id=old_id)
+    assert [r["id"] for r in found] == [marked_id]
+    snap = snapshot_draft_before_delete(db, "reading_test", found[0])
+    assert len(snap["passages"]) == 1 and len(snap["questions"]) == 1
+
+    # Bug 4: stale-draft retirement failure emits warning, never turns replaced into 500.
+    db.rpc_handlers["fn_replace_content_version"] = lambda _p, _d: {"old_code": "RDG_A-V1", "new_version_no": 2}
+    parsed = SimpleNamespace(test_id="RDG_A", time_limit_minutes_explicit=False, as_preview=lambda: {})
+    plan = {
+        "test_row": {"test_id": "RDG_A", "title": "New", "module": "academic"},
+        "passage_rows": [{"slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "New", "library": "l3_test"}],
+        "passage_questions": [],
+    }
+    with patch.object(admin_reading, "supabase_admin", db), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan), \
+         patch("services.content_versions.log_content_change_before", side_effect=RuntimeError("log boom")):
+        res = asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    assert res["action"] == "replaced"
+    assert any("Chưa dọn được bản nháp chờ cũ" in w for w in res["warnings"])
+
+
+def test_r3_bug5_listening_hashes_old_stored_audio_when_sha_missing():
+    import hashlib
+    from io import BytesIO
+    from unittest.mock import AsyncMock
+    from fastapi import UploadFile
+    from routers.listening import admin_import
+
+    audio_bytes = b"fake-mp3-exact-bytes"
+    old_id = str(uuid4())
+    ex_row = {
+        "id": old_id, "test_id": "LIS-SHA", "title": "Lis", "version": "1.0",
+        "band_target": 6.5, "accent_profile": [], "themes": {}, "cue_points": [],
+        "test_type": "full", "status": "published",
+        "full_audio_storage_path": "tests/old/full.mp3",
+        "full_audio_duration_seconds": 600, "full_audio_size_bytes": len(audio_bytes),
+        "metadata": {"section_offsets": {}, "band_conversion": []},
+    }
+    ex_sections = [{"id": "s1", "section_num": 1, "title": "S1", "transcript": "Hi", "accent_tag": "", "cefr_level": "B2", "ielts_section": 1, "topic_tags": [], "metadata": {}}]
+    ex_exercises = [{"id": "e1", "content_id": "s1", "exercise_type": "completion", "order_num": 1, "cefr_level": "B2", "payload": {"answer": "old"}}]
+    in_sections = [{"section_num": 1, "content_row": {k: v for k, v in ex_sections[0].items() if k != "id"}, "exercise_rows": [{"exercise_type": "completion", "order_num": 1, "cefr_level": "B2", "payload": {"answer": "new"}}]}]
+    parsed = SimpleNamespace(ok=True, errors=[], warnings=[], metadata={"test_id": "LIS-SHA", "title": "Lis", "format_version": "1.0", "band_target": 6.5, "accent_profile": [], "topic_distribution": {}, "section_offsets": {}, "band_conversion": []})
+    fake_storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(download=lambda _p: audio_bytes))
+    fake_db = SimpleNamespace(storage=fake_storage)
+
+    with patch.object(admin_import, "require_admin", AsyncMock(return_value={"id": "admin-1"})), \
+         patch.object(admin_import, "supabase_admin", fake_db), \
+         patch.object(admin_import.listening_fulltest_import, "parse_fulltest", return_value=parsed), \
+         patch.object(admin_import.listening_fulltest_import, "build_section_persistence", return_value=in_sections), \
+         patch.object(admin_import.listening_fulltest_import, "build_cue_points", return_value=[]), \
+         patch.object(admin_import, "_load_active_listening_test_for_versioning", return_value=(ex_row, ex_sections, ex_exercises)), \
+         patch("services.listening_audio.validate_full_audio", return_value={"duration_seconds": 600, "size_bytes": len(audio_bytes), "errors": [], "warnings": []}), \
+         patch("services.content_versions.call_apply_in_place_edit", return_value={"log_id": "l1", "updated_count": 1}) as mock_edit:
+        out = asyncio.run(admin_import.admin_import_fulltest_commit(
+            question_paper=UploadFile(filename="qp.md", file=BytesIO(b"# qp")),
+            solution=UploadFile(filename="sol.md", file=BytesIO(b"# sol")),
+            timings=UploadFile(filename="t.json", file=BytesIO(b"{}")),
+            audio=UploadFile(filename="a.mp3", file=BytesIO(audio_bytes)),
+            mini=False,
+            authorization="Bearer x",
+        ))
+    assert out["action"] == "answer_key_fixed"
+    assert mock_edit.call_args.kwargs["entity_id"] == old_id
+    assert hashlib.sha256(audio_bytes).hexdigest()
+
+
+def test_r3_bug6_bug7_l3_test_rows_pages_and_missing_count_503():
+    from routers import admin_reading
+    from services.content_versions import fetch_page_excluding_non_current
+
+    # Bug 7: missing exact count MUST raise 503 (never len(data))
+    class _NoCountQuery:
+        def not_(self): return self
+        def execute(self): return SimpleNamespace(data=[{"id": "1"}], count=None)
+
+    with pytest.raises(HTTPException) as exc:
+        fetch_page_excluding_non_current(lambda _s, _e: _NoCountQuery(), set(), offset=0, limit=10, source_name="reading_tests")
+    assert exc.value.status_code == 503
+
+    # Bug 6: _l3_test_rows calls .range() page-by-page even with <= 100 non-current IDs
+    ranges_seen: list[tuple[int, int]] = []
+    class _RangeQ:
+        def __init__(self, table): self.table = table
+        def select(self, *_a, **_k): return self
+        def order(self, *_a, **_k): return self
+        def eq(self, *_a): return self
+        def neq(self, *_a): return self
+        def gt(self, *_a): return self
+        def or_(self, *_a): return self
+        def limit(self, *_a): return self
+        @property
+        def not_(self): return self
+        def in_(self, *_a): return self
+        def range(self, s, e):
+            ranges_seen.append((s, e))
+            return self
+        def execute(self):
+            if self.table == "content_versions":
+                return SimpleNamespace(data=[], count=0)
+            s, e = ranges_seen[-1]
+            rows = [{"id": f"r-{i}", "test_id": f"T-{i}", "title": f"T{i}", "status": "published"} for i in range(s, min(e + 1, 1005))]
+            return SimpleNamespace(data=rows, count=1005)
+
+    with patch.object(admin_reading, "supabase_admin", SimpleNamespace(table=lambda t: _RangeQ(t))):
+        rows, total = admin_reading._l3_test_rows("published", 1200, include_exam_copies=False, exam_copies_only=False)
+    assert total == 1005 and len(rows) == 1005
+    assert ranges_seen == [(0, 999), (1000, 1200)]
+
+
+def test_r3_bug8_reading_solution_only_uses_in_place_edit_with_solution_key():
+    from services.content_versions import classify_reading_import_diff
+
+    ex_test = {
+        "title": "Sol", "module": "academic", "time_limit_minutes": 60,
+        "passage_count": 1, "total_questions": 1, "band_target": 6.5, "status": "published",
+    }
+    ex_p = [{"id": "p1", "slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "Body", "word_count": 10, "estimated_minutes": 5, "topic_tags": [], "metadata": {}}]
+    ex_q = [{"id": "q1", "passage_id": "p1", "q_num": 1, "question_type": "completion", "prompt": "Q1", "payload": {"solution": {"steps": ["old"]}}, "answer": {"answer": "A"}, "skill_tag": "detail", "sub_skill": "", "explanation": "", "order_num": 1}]
+    plan = {
+        "test_row": dict(ex_test),
+        "passage_rows": [{k: v for k, v in ex_p[0].items() if k != "id"}],
+        "passage_questions": [("p1", [{**{k: v for k, v in ex_q[0].items() if k not in ("id", "passage_id")}, "payload": {"solution": {"steps": ["new"]}}}])],
+    }
+    diff = classify_reading_import_diff(ex_p, ex_q, plan, existing_test=ex_test)
+    assert diff["mode"] == "in_place_edit"
+    assert diff["changed_fields"] == ["solution"]
+    assert diff["updates"] == [{"id": "q1", "solution": {"steps": ["new"]}}]
+
+
+from tests.test_migration_521_content_versions import pg_schema  # noqa: E402,F401
+
+
+def test_postgres_v2_replace_with_3_submissions_twice_blocked_retry_and_unchanged(pg_schema):
+    """Real Postgres RPC check against migration 521 (D-863, D-873, D-895)."""
+    from tests.test_migration_521_content_versions import SQL, _query, _rewrite_schema
+
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    v1 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status, is_public, exam_only) VALUES ('RDG-V2PG', 'V1', 'published', true, false) RETURNING id")[0]["id"]
+    p1 = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1') RETURNING id", v1)[0]["id"]
+    q1 = _query(f"INSERT INTO {s}.reading_questions (passage_id, q_num, answer, payload) VALUES ($1, 1, '{{\"answer\":\"A\"}}'::jsonb, '{{\"keep\":1}}'::jsonb) RETURNING id", p1)[0]["id"]
+    for _ in range(3):
+        _query(f"INSERT INTO {s}.reading_test_attempts (test_id, status) VALUES ($1, 'submitted')", v1)
+
+    # 1) Replace with 3 submitted attempts -> v2
+    v2 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('RDG-V2PG-DRAFT-1', 'V2', 'draft') RETURNING id")[0]["id"]
+    _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1-d1')", v2)
+    r1 = _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r1', 'replace') AS res", v1, v2, actor)[0]["res"]
+    assert r1["new_version_no"] == 2
+
+    # 2) Replace a second time -> v3
+    v3 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('RDG-V2PG-DRAFT-2', 'V3', 'draft') RETURNING id")[0]["id"]
+    _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1-d2')", v3)
+    r2 = _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r2', 'replace') AS res", v2, v3, actor)[0]["res"]
+    assert r2["new_version_no"] == 3
+
+    # 3) Blocked replace raises content_version_blocked, then succeeds after clearing blocker
+    _query(f"INSERT INTO {s}.reading_test_attempts (test_id, status) VALUES ($1, 'in_progress')", v3)
+    v4 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('RDG-V2PG-DRAFT-3', 'V4', 'draft') RETURNING id")[0]["id"]
+    _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1-d3')", v4)
+    with pytest.raises(Exception, match="content_version_blocked"):
+        _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r3', 'replace')", v3, v4, actor)
+    _query(f"UPDATE {s}.reading_test_attempts SET status = 'submitted' WHERE test_id = $1", v3)
+    r3 = _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r3', 'replace') AS res", v3, v4, actor)[0]["res"]
+    assert r3["new_version_no"] == 4
+
+    # 4) In-place solution edit on v1 logs before and preserves payload.keep
+    _query(
+        f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'sol', $3)",
+        v1, f'[{{"id":"{q1}","solution":{{"steps":["new"]}}}}]', actor,
+    )
+    updated_payload = _query(f"SELECT payload FROM {s}.reading_questions WHERE id = $1", q1)[0]["payload"]
+    assert updated_payload["keep"] == 1 and updated_payload["solution"] == {"steps": ["new"]}

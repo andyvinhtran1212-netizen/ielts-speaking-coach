@@ -229,7 +229,12 @@ def _l3_test_rows(
 ) -> tuple[list[dict], int]:
     """All L3 tests, normalised — for splicing into the 'Tất cả' view so L3
     shows as test rows, not raw passages (l3-action-consistency)."""
-    from services.content_versions import fetch_non_current_entity_ids, fetch_page_excluding_non_current
+    from services.content_versions import (
+        NON_CURRENT_URL_LIMIT,
+        exclude_non_current_query,
+        fetch_non_current_entity_ids,
+        fetch_page_excluding_non_current,
+    )
 
     non_current_ids = (
         fetch_non_current_entity_ids(supabase_admin, "reading_test")
@@ -258,11 +263,30 @@ def _l3_test_rows(
         )
         return q
 
-    batch, total = fetch_page_excluding_non_current(
-        _build_page, non_current_ids, offset=0, limit=last_index + 1,
-    )
-    rows = [_normalise_l3_test_row(r) for r in batch]
-    return rows, total
+    if len(non_current_ids) > NON_CURRENT_URL_LIMIT:
+        batch, total = fetch_page_excluding_non_current(
+            _build_page, non_current_ids, offset=0, limit=last_index + 1,
+            source_name="reading_tests",
+        )
+        return [_normalise_l3_test_row(r) for r in batch], total
+
+    # Bug 6: preserve page-by-page loop even when <= 100 non-current IDs so PostgREST
+    # never caps reading_tests at 1,000 rows.
+    rows: list[dict] = []
+    total: int | None = None
+    for start in range(0, last_index + 1, _LIST_PAGE_SIZE):
+        q = _build_page(start, min(last_index, start + _LIST_PAGE_SIZE - 1))
+        q = exclude_non_current_query(q, non_current_ids)
+        result = q.execute()
+        page_total = _exact_count(result, "reading_tests")
+        if total is not None and page_total != total:
+            raise HTTPException(503, "Thư viện Reading thay đổi trong lúc phân trang; hãy tải lại.")
+        total = page_total
+        batch = result.data or []
+        rows.extend(_normalise_l3_test_row(r) for r in batch)
+        if len(batch) < min(_LIST_PAGE_SIZE, last_index - start + 1):
+            break
+    return rows, (total if total is not None else 0)
 
 
 @router.get("")
@@ -343,6 +367,7 @@ async def list_reading_content(
             non_current_ids,
             offset=offset,
             limit=limit,
+            source_name="reading_tests",
         )
         return {
             "items":  [_normalise_l3_test_row(r) for r in items],
@@ -1302,13 +1327,26 @@ async def _commit_l3_parsed(
                             )
                         elif diff["mode"] == "in_place_edit":
                             result["warnings"].append(
-                                "Chỉ thay đổi lời giải/đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2)."
+                                "Chỉ thay đổi lời giải/solution/đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2)."
                             )
                         elif diff["mode"] == "unsupported_in_place":
-                            fields_str = ", ".join(diff.get("unsupported_fields") or [])
-                            result["warnings"].append(
-                                f"Chỉ thay đổi trường nhỏ ({fields_str}) nhưng RPC sửa tại chỗ chưa hỗ trợ — bước ghi sẽ trả 409."
+                            total_att = await asyncio.to_thread(
+                                count_all_attempts, supabase_admin, "reading_test", existing_id
                             )
+                            try:
+                                deps = await asyncio.to_thread(
+                                    check_paper_dependencies, supabase_admin, "reading", existing_id
+                                )
+                            except HTTPException as exc:
+                                deps = None
+                                result["warnings"].append(str(exc.detail))
+                            if deps is not None and should_replace_instead_of_overwrite(
+                                ex_row, has_attempts=total_att > 0, has_deps=bool(deps)
+                            ):
+                                fields_str = ", ".join(diff.get("unsupported_fields") or [])
+                                result["warnings"].append(
+                                    f"Chưa thể sửa tại chỗ ({fields_str}) trên đề đang dùng — hãy dùng mã đề mới để nhập bản khác."
+                                )
                         else:
                             submitted = await asyncio.to_thread(
                                 count_submitted_attempts, supabase_admin, "reading_test", existing_id
@@ -1436,23 +1474,25 @@ async def _commit_l3_parsed(
                 result["log_id"] = rpc_res.get("log_id")
                 result["updated_count"] = rpc_res.get("updated_count")
                 return result
-            if diff["mode"] == "unsupported_in_place":
-                raise HTTPException(
-                    409,
-                    f"Các trường nhỏ ({clip_user_value(', '.join(diff.get('unsupported_fields') or []))}) "
-                    "chưa được hỗ trợ sửa tại chỗ bởi RPC 521 nên chưa ghi thay đổi nào. "
-                    "Hãy cập nhật trực tiếp hoặc tạo phiên bản mới.",
-                )
-
             total_att = await asyncio.to_thread(
                 count_all_attempts, supabase_admin, "reading_test", existing_id
             )
             deps = await asyncio.to_thread(
                 check_paper_dependencies, supabase_admin, "reading", existing_id
             )
-            if should_replace_instead_of_overwrite(
+            replace_needed = should_replace_instead_of_overwrite(
                 ex_row, has_attempts=total_att > 0, has_deps=bool(deps)
-            ):
+            )
+            # Bug 2: only block unsupported_in_place when the paper CANNOT be overwritten as an unused draft.
+            if diff["mode"] == "unsupported_in_place":
+                if replace_needed:
+                    raise HTTPException(
+                        409,
+                        f"Chưa thể sửa tại chỗ ({clip_user_value(', '.join(diff.get('unsupported_fields') or []))}) "
+                        "trên đề đang dùng. Đáp án, giải thích và solution Reading đã được hỗ trợ sửa tại chỗ; "
+                        "với thông tin bài đọc/tiêu đề hãy dùng mã đề mới để nhập bản khác.",
+                    )
+            if replace_needed:
                 ex_status = str(ex_row.get("status") or "").strip().lower()
                 if ex_status != "published":
                     # C1: RPC 521 rejects old_not_published — fail upfront before writing a draft.
@@ -1460,6 +1500,8 @@ async def _commit_l3_parsed(
                 if is_reading_paper_locked(ex_row) and not confirm_unlock:
                     # D2: require explicit confirmation before replacing a password-locked paper.
                     raise HTTPException(409, format_locked_paper_warning())
+
+                from services.content_versions import snapshot_draft_before_delete
 
                 stale_drafts = await asyncio.to_thread(
                     find_unused_pending_drafts,
@@ -1479,21 +1521,34 @@ async def _commit_l3_parsed(
                     time_limit_minutes_explicit=bool(getattr(parsed, "time_limit_minutes_explicit", False)),
                 )
 
-                def _retire_stale_drafts() -> None:
+                def _retire_stale_drafts() -> list[str]:
+                    retire_warnings: list[str] = []
                     for sd in stale_drafts:
                         sd_id = str(sd["id"])
                         if sd_id == draft_id:
                             continue
-                        log_content_change_before(
-                            supabase_admin,
-                            kind="reading_test",
-                            entity_id=sd_id,
-                            before={"test": sd},
-                            changed_fields=["pending_draft_replaced"],
-                            reason="pending_draft_replaced",
-                            actor_id=admin.get("id"),
-                        )
-                        delete_reading_draft_cascade(supabase_admin, sd_id)
+                        try:
+                            snap = snapshot_draft_before_delete(supabase_admin, "reading_test", sd)
+                            log_content_change_before(
+                                supabase_admin,
+                                kind="reading_test",
+                                entity_id=sd_id,
+                                before=snap,
+                                changed_fields=["pending_draft_replaced"],
+                                reason="pending_draft_replaced",
+                                actor_id=admin.get("id"),
+                            )
+                            delete_reading_draft_cascade(supabase_admin, sd_id)
+                        except Exception as retire_exc:
+                            # Bug 4: never turn a committed replace into 500 or mask an original 409.
+                            logger.warning(
+                                "[reading] failed to retire stale pending draft %s: %s",
+                                sd_id, retire_exc,
+                            )
+                            retire_warnings.append(
+                                "Chưa dọn được bản nháp chờ cũ — có thể xoá tay sau."
+                            )
+                    return retire_warnings
 
                 try:
                     rpc_res = await asyncio.to_thread(
@@ -1508,7 +1563,7 @@ async def _commit_l3_parsed(
                     )
                 except HTTPException as exc:
                     if exc.status_code == 409:
-                        await asyncio.to_thread(_retire_stale_drafts)
+                        retire_warnings = await asyncio.to_thread(_retire_stale_drafts)
                         # Rule 3: keep the latest draft saved so admin sees exact blocker.
                         raise HTTPException(
                             409,
@@ -1517,7 +1572,7 @@ async def _commit_l3_parsed(
                                 "draft_id": draft_id,
                                 "action": "draft_saved",
                                 "dependencies": deps,
-                                "warnings": image_warnings,
+                                "warnings": image_warnings + retire_warnings,
                             },
                         ) from exc
                     # C3: verify RPC didn't commit despite an error/timeout before deleting draft!
@@ -1527,7 +1582,7 @@ async def _commit_l3_parsed(
                     if safe_to_delete is True:
                         await asyncio.to_thread(delete_reading_draft_cascade, supabase_admin, draft_id)
                     raise
-                await asyncio.to_thread(_retire_stale_drafts)
+                retire_warnings = await asyncio.to_thread(_retire_stale_drafts)
                 result["committed_id"] = draft_id
                 result["replaced_id"] = existing_id
                 result["action"] = "replaced"
@@ -1535,6 +1590,7 @@ async def _commit_l3_parsed(
                 result["old_code"] = rpc_res.get("old_code")
                 result["question_count"] = total_qs
                 result["warnings"].extend(image_warnings)
+                result["warnings"].extend(retire_warnings)
                 result["warnings"].append("Bản mới chưa có lời giải web.")
                 return result
 
