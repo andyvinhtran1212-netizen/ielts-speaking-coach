@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import { Button } from '@/components/admin/v2';
 import {
   getAdminAiFailures,
   getAdminAiModels,
@@ -12,6 +13,8 @@ import {
   type AdminAiUsageWire,
   type AiWindowKey,
 } from '@/lib/admin-ai-api';
+
+import styles from './admin-ai-models.module.css';
 
 // AIOPS-0024 — models in use + per-feature control, token usage and the
 // routing-layer failure log. Every value is canonical backend state: a save
@@ -125,14 +128,15 @@ function isFailuresPayload(value: unknown): value is AdminAiFailuresWire {
 }
 
 function SourceBadge({ source }: { source: string }) {
-  return <span className={`ai-badge is-${source}`}>{SOURCE_LABELS[source] || source}</span>;
+  const tone = source === 'db_override' ? styles.badgeOverride : source === 'code_default' ? styles.badgeDefault : '';
+  return <span className={`${styles.badge} ${tone} ai-badge is-${source}`}>{SOURCE_LABELS[source] || source}</span>;
 }
 
 function PanelError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="ai-error" role="alert">
+    <div className={styles.errorBox} role="alert">
       <span>{message}</span>
-      <button type="button" className="btn-secondary" onClick={onRetry}>Thử lại</button>
+      <Button type="button" variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>
     </div>
   );
 }
@@ -188,39 +192,40 @@ function FeatureRow({
   return (
     <tr aria-busy={saving || undefined}>
       <th scope="row">
-        <span className="ai-feature-label">{feature.label}</span>
-        <code className="ai-code">{feature.feature}</code>
+        <span className={styles.featureLabel}>{feature.label}</span>
+        <code className={styles.code}>{feature.feature}</code>
       </th>
       <td>
-        <ol className="ai-chain">
+        <ol className={styles.chain}>
           {feature.effective_order.map((step) => (
-            <li key={`${step.slot}-${step.model}`} className={step.available ? undefined : 'is-unavailable'}>
+            <li key={`${step.slot}-${step.model}`} className={step.available ? undefined : `${styles.chainItemUnavailable} is-unavailable`}>
               <strong>{providerLabel(step.provider)}</strong>
               {' · '}
-              <code className="ai-code">{step.model || 'chưa cấu hình'}</code>
+              <code className={styles.code}>{step.model || 'chưa cấu hình'}</code>
               {' '}<SourceBadge source={step.model_source} />
-              {step.slot !== step.provider && <span className="ai-muted"> ({step.slot})</span>}
-              {!step.available && <span className="ai-muted"> — thiếu khoá API/model, sẽ bị bỏ qua</span>}
-              {step.note && <span className="ai-muted"> — {step.note}</span>}
+              {step.slot !== step.provider && <span className={styles.muted}> ({step.slot})</span>}
+              {!step.available && <span className={styles.muted}> — thiếu khoá API/model, sẽ bị bỏ qua</span>}
+              {step.note && <span className={styles.muted}> — {step.note}</span>}
             </li>
           ))}
         </ol>
-        <p className="ai-muted">
+        <p className={styles.muted}>
           Ưu tiên: {providerLabel(feature.preferred_provider.value)} <SourceBadge source={feature.preferred_provider.source} />
-          {' · '}Model Claude: <code className="ai-code">{feature.anthropic_model.value}</code>{' '}
+          {' · '}Model Claude: <code className={styles.code}>{feature.anthropic_model.value}</code>{' '}
           <SourceBadge source={feature.anthropic_model.source} />
         </p>
-        {feature.routing_note && <p className="ai-warning">{feature.routing_note}</p>}
+        {feature.routing_note && <p className={styles.warningText}>{feature.routing_note}</p>}
         {!!feature.override?.invalid_fields?.length && (
-          <p className="ai-warning">
+          <p className={styles.warningText}>
             Giá trị DB không hợp lệ đã bị bỏ qua: {(feature.override.invalid_fields ?? []).join(', ')}
           </p>
         )}
       </td>
       <td>
-        <label className="ai-visually-hidden" htmlFor={providerId}>Nhà cung cấp ưu tiên cho {feature.label}</label>
+        <label className={styles.visuallyHidden} htmlFor={providerId}>Nhà cung cấp ưu tiên cho {feature.label}</label>
         <select
           id={providerId}
+          className={styles.select}
           value={draft.provider}
           disabled={busy || confirming || !controllable}
           onChange={(event) => onDraft({ ...draft, provider: event.target.value })}
@@ -232,9 +237,10 @@ function FeatureRow({
         </select>
       </td>
       <td>
-        <label className="ai-visually-hidden" htmlFor={modelId}>Model Claude cho {feature.label}</label>
+        <label className={styles.visuallyHidden} htmlFor={modelId}>Model Claude cho {feature.label}</label>
         <select
           id={modelId}
+          className={styles.select}
           value={draft.model}
           disabled={busy || confirming || !controllable}
           onChange={(event) => onDraft({ ...draft, model: event.target.value })}
@@ -245,18 +251,19 @@ function FeatureRow({
       </td>
       <td>
         {!confirming && (
-          <button
+          <Button
             type="button"
-            className="btn-primary"
+            variant="primary"
+            size="sm"
             disabled={!changed || busy}
             onClick={onAskConfirm}
             aria-label={`Lưu lựa chọn cho ${feature.label}`}
           >
             Lưu
-          </button>
+          </Button>
         )}
         {confirming && (
-          <div className="ai-confirm" role="group" aria-label={`Xác nhận đổi model cho ${feature.label}`}>
+          <div className={styles.confirm} role="group" aria-label={`Xác nhận đổi model cho ${feature.label}`}>
             <p><strong>{feature.label}</strong></p>
             {draft.provider !== saved.provider && (
               <p>Ưu tiên: {providerName(saved.provider)} → {providerName(draft.provider)}</p>
@@ -275,20 +282,21 @@ function FeatureRow({
             <p id={reasonHintId}>
               Ít nhất {MIN_REASON_LENGTH} ký tự. Lý do chỉ dùng để xác nhận, chưa được lưu vào lịch sử thay đổi.
             </p>
-            <div className="ai-confirm__actions">
-              <button
+            <div className={styles.confirmActions}>
+              <Button
                 type="button"
-                className="btn-primary"
+                variant="primary"
+                size="sm"
                 disabled={busy || !reasonIsValid(reason)}
                 onClick={onSave}
               >
                 {saving ? 'Đang lưu…' : 'Xác nhận đổi'}
-              </button>
-              <button type="button" className="btn-secondary" disabled={busy} onClick={onCancelConfirm}>Huỷ</button>
+              </Button>
+              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onCancelConfirm}>Huỷ</Button>
             </div>
           </div>
         )}
-        {rowError && <p className="ai-row-error" role="alert">{rowError}</p>}
+        {rowError && <p className={styles.rowError} role="alert">{rowError}</p>}
       </td>
     </tr>
   );
@@ -370,12 +378,13 @@ function ModelsPanel({ onLabels }: { onLabels: (labels: Record<string, string>) 
   };
 
   const store = data?.store;
+  const storeTone = store?.status === 'ok' ? styles.storeOk : styles.storeWarn;
   return (
-    <section className="ai-panel" aria-labelledby="ai-models-title" aria-busy={loading || undefined}>
-      <header className="ai-panel__head">
-        <h3 id="ai-models-title">Model đang dùng theo tính năng</h3>
+    <section className={styles.panel} aria-labelledby="ai-models-title" aria-busy={loading || undefined}>
+      <header className={styles.panelHead}>
+        <h3 id="ai-models-title" className={styles.panelTitle}>Model đang dùng theo tính năng</h3>
         {store && (
-          <span className={`ai-store is-${store.status}`} role="status">
+          <span className={`${styles.storeStatus} ${storeTone} ai-store is-${store.status}`} role="status">
             {store.status === 'ok'
               ? `Cấu hình DB đồng bộ · làm mới mỗi ${store.ttl_seconds}s · ${formatSaigon(store.last_refreshed_at)}`
               : STORE_MESSAGES[store.status] || store.status}
@@ -383,21 +392,21 @@ function ModelsPanel({ onLabels }: { onLabels: (labels: Record<string, string>) 
         )}
       </header>
       {data && !data.anthropic_key_configured && (
-        <p className="ai-warning">Thiếu ANTHROPIC_API_KEY — Claude bị bỏ khỏi mọi chuỗi gọi.</p>
+        <p className={styles.warningText}>Thiếu ANTHROPIC_API_KEY — Claude bị bỏ khỏi mọi chuỗi gọi.</p>
       )}
       {error && <PanelError message={error} onRetry={load} />}
-      {loading && !data && <div className="ai-loading" role="status">Đang tải cấu hình model…</div>}
+      {loading && !data && <div className={styles.loading} role="status">Đang tải cấu hình model…</div>}
       {data && (
-        <div className="ai-table-wrap" role="region" aria-label="Bảng thứ tự nhà cung cấp và model" tabIndex={0}>
-          <table className="ai-table">
-            <caption className="ai-visually-hidden">Thứ tự nhà cung cấp và model theo tính năng</caption>
+        <div className={`${styles.tableWrap} ai-table-wrap`} role="region" aria-label="Bảng thứ tự nhà cung cấp và model" tabIndex={0}>
+          <table className={styles.table}>
+            <caption className={styles.visuallyHidden}>Thứ tự nhà cung cấp và model theo tính năng</caption>
             <thead>
               <tr>
                 <th scope="col">Tính năng</th>
                 <th scope="col">Thứ tự gọi hiện hành (dự phòng theo sau)</th>
                 <th scope="col">Ưu tiên</th>
                 <th scope="col">Model Claude</th>
-                <th scope="col"><span className="ai-visually-hidden">Lưu</span></th>
+                <th scope="col"><span className={styles.visuallyHidden}>Lưu</span></th>
               </tr>
             </thead>
             <tbody>
@@ -424,22 +433,22 @@ function ModelsPanel({ onLabels }: { onLabels: (labels: Record<string, string>) 
         </div>
       )}
       {data && (
-        <div className="ai-changes">
+        <div className={styles.changes}>
           <h4>Thay đổi gần đây</h4>
           {data.recent_changes_error ? (
-            <p className="ai-muted">
+            <p className={styles.muted}>
               {data.recent_changes_error === 'not_migrated'
                 ? 'Chưa áp dụng migration 322 — chưa có lịch sử thay đổi.'
                 : 'Không tải được lịch sử thay đổi.'}
             </p>
           ) : data.recent_changes.length === 0 ? (
-            <p className="ai-muted">Chưa có thay đổi.</p>
+            <p className={styles.muted}>Chưa có thay đổi.</p>
           ) : (
             <ul>
               {data.recent_changes.map((change) => (
                 <li key={change.id}>
                   <time dateTime={change.changed_at}>{formatSaigon(change.changed_at)}</time>{' · '}
-                  <code className="ai-code">{change.feature}</code>{' · '}
+                  <code className={styles.code}>{change.feature}</code>{' · '}
                   ưu tiên {change.old_preferred_provider || 'mặc định'} → {change.new_preferred_provider || 'mặc định'},
                   {' '}model {change.old_anthropic_model || 'mặc định'} → {change.new_anthropic_model || 'mặc định'}
                   {' · '}{change.changed_by_email || change.changed_by || 'không rõ người sửa'}
@@ -491,8 +500,8 @@ function UsageTable({ caption, rows, nameOf }: {
   nameOf: (key: string) => string;
 }) {
   return (
-    <div className="ai-table-wrap" role="region" aria-label={`Bảng token ${caption.toLowerCase()}`} tabIndex={0}>
-      <table className="ai-table is-numeric">
+    <div className={`${styles.tableWrap} ai-table-wrap`} role="region" aria-label={`Bảng token ${caption.toLowerCase()}`} tabIndex={0}>
+      <table className={`${styles.table} ${styles.tableNumeric}`}>
         <caption>{caption}</caption>
         <thead>
           <tr>
@@ -532,17 +541,17 @@ function UsagePanel({ range, labels }: { range: AiWindowKey; labels: Record<stri
   const featureName = (key: string) => (key === 'unattributed' ? 'Chưa gắn tính năng' : labels[key] || key);
   const totals = data?.totals;
   return (
-    <section className="ai-panel" aria-labelledby="ai-usage-title" aria-busy={loading || undefined}>
-      <header className="ai-panel__head">
-        <h3 id="ai-usage-title">Token và chi phí — {WINDOW_LABELS[range]}</h3>
+    <section className={styles.panel} aria-labelledby="ai-usage-title" aria-busy={loading || undefined}>
+      <header className={styles.panelHead}>
+        <h3 id="ai-usage-title" className={styles.panelTitle}>Token và chi phí — {WINDOW_LABELS[range]}</h3>
       </header>
       {error && <PanelError message={error} onRetry={load} />}
-      {loading && !data && !error && <div className="ai-loading" role="status">Đang tải thống kê token…</div>}
+      {loading && !data && !error && <div className={styles.loading} role="status">Đang tải thống kê token…</div>}
       {data && totals && (totals.calls === 0 ? (
-        <p className="ai-empty">Chưa có lượt gọi AI trong khoảng này.</p>
+        <p className={styles.empty}>Chưa có lượt gọi AI trong khoảng này.</p>
       ) : (
         <>
-          <dl className="ai-totals">
+          <dl className={styles.totals}>
             <div><dt>Lượt gọi</dt><dd>{formatCount(totals.calls)}</dd></div>
             <div><dt>Lỗi</dt><dd>{formatCount(totals.failed_calls)}</dd></div>
             <div><dt>Input</dt><dd>{formatCount(totals.input_tokens)}</dd></div>
@@ -553,7 +562,7 @@ function UsagePanel({ range, labels }: { range: AiWindowKey; labels: Record<stri
             <div><dt>Chi phí ước tính</dt><dd>{formatUsd(totals.cost_usd)}</dd></div>
           </dl>
           {(totals.unpriced_calls > 0 || totals.legacy_calls > 0) && (
-            <p className="ai-muted">
+            <p className={styles.muted}>
               {totals.unpriced_calls > 0 && `${formatCount(totals.unpriced_calls)} lượt chưa có giá (không tính vào chi phí). `}
               {totals.legacy_calls > 0 && `${formatCount(totals.legacy_calls)} lượt cũ được định giá lại theo bảng giá.`}
             </p>
@@ -568,7 +577,7 @@ function UsagePanel({ range, labels }: { range: AiWindowKey; labels: Record<stri
             rows={data.by_provider.map((row) => ({ ...row, key: row.provider }))}
             nameOf={providerLabel}
           />
-          <p className="ai-muted">
+          <p className={styles.muted}>
             Từ {formatSaigon(data.window.start)} đến {formatSaigon(data.window.end)} (giờ Sài Gòn). {data.meta.note}
           </p>
         </>
@@ -581,27 +590,27 @@ function FailuresPanel({ range, labels }: { range: AiWindowKey; labels: Record<s
   const { data, error, loading, load } = useWindowed(getAdminAiFailures, isFailuresPayload, range);
   const featureName = (key: string) => labels[key] || key;
   return (
-    <section className="ai-panel" aria-labelledby="ai-failures-title" aria-busy={loading || undefined}>
-      <header className="ai-panel__head">
-        <h3 id="ai-failures-title">Lỗi gọi AI và chuyển dự phòng — {WINDOW_LABELS[range]}</h3>
+    <section className={styles.panel} aria-labelledby="ai-failures-title" aria-busy={loading || undefined}>
+      <header className={styles.panelHead}>
+        <h3 id="ai-failures-title" className={styles.panelTitle}>Lỗi gọi AI và chuyển dự phòng — {WINDOW_LABELS[range]}</h3>
       </header>
       {error && <PanelError message={error} onRetry={load} />}
-      {loading && !data && !error && <div className="ai-loading" role="status">Đang tải nhật ký lỗi…</div>}
+      {loading && !data && !error && <div className={styles.loading} role="status">Đang tải nhật ký lỗi…</div>}
       {data && data.store_status === 'not_migrated' && (
-        <p className="ai-warning">Chưa áp dụng migration 322 — chưa có nhật ký lỗi gọi AI.</p>
+        <p className={styles.warningText}>Chưa áp dụng migration 322 — chưa có nhật ký lỗi gọi AI.</p>
       )}
       {data && data.store_status === 'ok' && (data.totals.total === 0 ? (
-        <p className="ai-empty">Không có lỗi gọi AI trong khoảng này.</p>
+        <p className={styles.empty}>Không có lỗi gọi AI trong khoảng này.</p>
       ) : (
         <>
-          <dl className="ai-totals">
+          <dl className={styles.totals}>
             <div><dt>Tổng</dt><dd>{formatCount(data.totals.total)}</dd></div>
             <div><dt>Thử lại</dt><dd>{formatCount(data.totals.retry)}</dd></div>
             <div><dt>Chuyển dự phòng</dt><dd>{formatCount(data.totals.fallback)}</dd></div>
             <div><dt>Thất bại cuối</dt><dd>{formatCount(data.totals.final)}</dd></div>
           </dl>
-          <div className="ai-table-wrap" role="region" aria-label="Bảng lỗi theo nhà cung cấp và tính năng" tabIndex={0}>
-            <table className="ai-table">
+          <div className={`${styles.tableWrap} ai-table-wrap`} role="region" aria-label="Bảng lỗi theo nhà cung cấp và tính năng" tabIndex={0}>
+            <table className={styles.table}>
               <caption>Theo nhà cung cấp và tính năng</caption>
               <thead>
                 <tr>
@@ -630,8 +639,8 @@ function FailuresPanel({ range, labels }: { range: AiWindowKey; labels: Record<s
               </tbody>
             </table>
           </div>
-          <div className="ai-table-wrap" role="region" aria-label="Bảng lỗi gần nhất" tabIndex={0}>
-            <table className="ai-table">
+          <div className={`${styles.tableWrap} ai-table-wrap`} role="region" aria-label="Bảng lỗi gần nhất" tabIndex={0}>
+            <table className={styles.table}>
               <caption>{`${data.recent.length} lỗi gần nhất (giờ Sài Gòn)`}</caption>
               <thead>
                 <tr>
@@ -649,13 +658,13 @@ function FailuresPanel({ range, labels }: { range: AiWindowKey; labels: Record<s
                     <td>{featureName(row.feature)}</td>
                     <td>
                       {providerLabel(row.provider)}
-                      {row.model && <> · <code className="ai-code">{row.model}</code></>}
-                      {row.route_slot && <span className="ai-muted"> ({row.route_slot})</span>}
+                      {row.model && <> · <code className={styles.code}>{row.model}</code></>}
+                      {row.route_slot && <span className={styles.muted}> ({row.route_slot})</span>}
                     </td>
                     <td>
                       {row.error_type}
                       {row.error_code && row.error_code !== row.error_type && (
-                        <span className="ai-muted"> ({row.error_code})</span>
+                        <span className={styles.muted}> ({row.error_code})</span>
                       )}
                     </td>
                     <td>{OUTCOME_LABELS[row.outcome] || row.outcome}</td>
@@ -687,17 +696,17 @@ export function AdminAiPanel() {
   };
 
   return (
-    <section className="ai-section" aria-labelledby="ai-section-title">
-      <h2 className="ai-section-title" id="ai-section-title">Model và chi phí</h2>
+    <section className={styles.section} aria-labelledby="ai-section-title">
+      <h2 className={styles.sectionTitle} id="ai-section-title">Model và chi phí</h2>
       <ModelsPanel onLabels={setLabels} />
-      <div className="ai-window" role="tablist" aria-label="Khoảng thời gian thống kê AI">
+      <div className={styles.windowTabs} role="tablist" aria-label="Khoảng thời gian thống kê AI">
         {WINDOWS.map((key) => (
           <button
             key={key}
             id={`ai-window-${key}`}
             type="button"
             role="tab"
-            className={`ai-tab${range === key ? ' is-active' : ''}`}
+            className={`${styles.tab}${range === key ? ` ${styles.tabActive} is-active` : ''}`}
             aria-selected={range === key}
             aria-controls="ai-window-panels"
             tabIndex={range === key ? 0 : -1}
@@ -708,7 +717,7 @@ export function AdminAiPanel() {
           </button>
         ))}
       </div>
-      <div id="ai-window-panels" role="tabpanel" aria-labelledby={`ai-window-${range}`} className="ai-window-panels">
+      <div id="ai-window-panels" role="tabpanel" aria-labelledby={`ai-window-${range}`} className={styles.windowPanels}>
         <UsagePanel range={range} labels={labels} />
         <FailuresPanel range={range} labels={labels} />
       </div>

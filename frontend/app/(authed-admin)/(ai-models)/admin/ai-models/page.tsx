@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Header, AdminV2Page } from '@/components/admin/v2';
 
+import styles from './admin-ai-models.module.css';
 import { AdminAiPanel } from './admin-ai-panel';
 
 export const metadata: Metadata = {
@@ -14,16 +16,14 @@ export default function AdminAiModelsPage() {
   return (
     <aver-admin-chrome active="ai-models">
       <AdminAccessGate>
-        <main className="aim-shell">
-          <header className="aim-header">
-            <p className="aim-eyebrow">Hệ thống</p>
-            <h1>AI và mô hình</h1>
-            <p className="aim-subtitle">
-              Model đang dùng cho từng tính năng, lượt gọi và chi phí, lỗi gọi AI. Mỗi lần đổi model cần xác nhận kèm lý do.
-            </p>
-          </header>
+        <AdminV2Page as="main" className={styles.shell}>
+          <AdminV2Header
+            eyebrow="Hệ thống"
+            title="AI và mô hình"
+            subtitle="Model đang dùng cho từng tính năng, lượt gọi và chi phí, lỗi gọi AI. Mỗi lần đổi model cần xác nhận kèm lý do."
+          />
           <AdminAiPanel />
-        </main>
+        </AdminV2Page>
       </AdminAccessGate>
     </aver-admin-chrome>
   );
