@@ -278,6 +278,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       setBanner({ kind: 'success', text: `${editing ? 'Đã cập nhật' : 'Đã tạo'} prompt và đối chiếu lại từ máy chủ.` });
     } catch (caught) {
       const status = httpStatusOf(caught);
+      // A network failure after the write starts is ambiguous; do not discard the uploaded image.
       if (uploaded && !acknowledged && (!writeStarted || (status !== null && status >= 400 && status < 500))) {
         try { await window.api.post('/admin/writing/prompts/discard-image', { public_id: uploaded.publicId }); } catch { /* server logs cleanup failure */ }
       }

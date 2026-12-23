@@ -116,7 +116,7 @@ try {
 }
 await page.getByRole('heading', { name: 'Climate policy' }).waitFor();
 check('admin gate và hai lifecycle query canonical được dùng', requests.some((item) => item.path === '/auth/me') && requests.filter((item) => item.path === '/admin/writing/prompts' && item.method === 'GET').some((item) => item.query.includes('is_active=true')) && requests.filter((item) => item.path === '/admin/writing/prompts' && item.method === 'GET').some((item) => item.query.includes('is_active=false')));
-check('hostile prompt data được React escape', await page.locator('.awp-card img[src="x"]').count() === 0 && await page.evaluate(() => !window.__promptsXss));
+check('hostile prompt data được React escape', await page.locator('article img[src="x"]').count() === 0 && await page.evaluate(() => !window.__promptsXss));
 check('Task 1 ready hiển thị lane duyệt answer key', await page.getByText('Chờ duyệt', { exact: true }).count() === 1 && await page.getByRole('button', { name: 'Duyệt answer key' }).count() === 1);
 
 await page.getByRole('button', { name: 'Duyệt answer key' }).click();
@@ -156,7 +156,7 @@ await page.getByRole('button', { name: 'Tạo đề' }).click();
 const dialogLayout = await page.getByRole('dialog').evaluate((element) => {
   const panel = element.getBoundingClientRect();
   const backdrop = element.parentElement ? getComputedStyle(element.parentElement) : null;
-  const body = element.querySelector('.acd-dialog__body');
+  const body = element;
   return {
     backdropPosition: backdrop?.position,
     fullyVisible: panel.top >= 0 && panel.bottom <= innerHeight,
@@ -165,7 +165,7 @@ const dialogLayout = await page.getByRole('dialog').evaluate((element) => {
 });
 check('editor mở thành dialog cố định trong viewport', dialogLayout.backdropPosition === 'fixed' && dialogLayout.fullyVisible && dialogLayout.bodyOverflow === 'auto', JSON.stringify(dialogLayout));
 await page.getByLabel('Loại bài').selectOption('task1_academic');
-await page.locator('.awp-upload').evaluate((element) => {
+await page.getByRole('dialog').locator('input[type="file"]').locator('..').evaluate((element) => {
   const transfer = new DataTransfer();
   transfer.items.add(new File([new Uint8Array(256)], 'task-1-chart.png', { type: 'image/png' }));
   element.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
@@ -207,7 +207,7 @@ check('refresh lỗi giữ dữ liệu lần tải trước và cảnh báo rõ'
 check('readAll song song nhưng mỗi lifecycle không tự chồng poll', maxActiveReads <= 2, `max=${maxActiveReads}`);
 
 await page.setViewportSize({ width: 390, height: 844 });
-const mobile = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, cardDisplay: getComputedStyle(document.querySelector('.awp-card')).display, overview: getComputedStyle(document.querySelector('.awp-overview')).gridTemplateColumns.split(' ').length }));
+const mobile = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, cardDisplay: getComputedStyle(document.querySelector('main article')).display, overview: getComputedStyle(document.querySelector('section[aria-label="Tổng quan prompt"]')).gridTemplateColumns.split(' ').length }));
 check('mobile một cột và không tràn viewport', !mobile.overflow && mobile.cardDisplay === 'block' && mobile.overview === 1, JSON.stringify(mobile));
 check('không có browser-native confirm/alert', await page.evaluate(() => document.querySelectorAll('[role="dialog"]').length === 0));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));

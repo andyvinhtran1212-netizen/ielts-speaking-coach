@@ -79,6 +79,13 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 665 (D-799) — Content skill v2 test retirements — 2026-12-23
+
+| Test file | Retired source inspection | Covered by |
+|---|---|---|
+| `frontend/tests/admin-speaking-topics-next-behavior.test.mjs` | Retired `<Dialog open={confirming !== null}` source regex after migrating to `AdminV2Dialog` (`TESTPOLICY-0057`). | `frontend/tests/react/admin-content-v2-726.test.tsx` and `frontend/tooling/verify-admin-speaking-topics-flow.mjs`. |
+| `frontend/tests/admin-writing-prompts-next-behavior.test.mjs` | Retired `.awp-card__image-failed` CSS/JSX class regex and comment-text regex (`TESTPOLICY-0057`); explanatory comment restored in `admin-writing-prompts.tsx`. | `frontend/tests/react/admin-writing-prompts-labels-s076.test.tsx` and `frontend/tooling/verify-admin-writing-prompts-flow.mjs`. |
+
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |

@@ -112,8 +112,8 @@ await page.goto(`${BASE}/admin/speaking/topics?part=1&topic=t1`, { waitUntil: 'd
 await page.getByRole('heading', { name: 'Topics & questions', exact: true }).waitFor();
 await page.locator('#ast-detail-title').filter({ hasText: dangerous }).waitFor();
 check('admin gate, URL state và deep-linked detail đều chạy', requests.some((item) => item.path === '/auth/me') && new URL(page.url()).searchParams.get('part') === '1' && questionReads >= 1);
-check('hostile topic/question render thành text', await page.locator('.ast-shell img, .ast-shell script').count() === 0 && await page.evaluate(() => !window.__topicsXss));
-check('mobile table thành card và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ast-table')).display === 'block' && document.documentElement.scrollWidth <= innerWidth));
+check('hostile topic/question render thành text', await page.locator('main img, main script').count() === 0 && await page.evaluate(() => !window.__topicsXss));
+check('mobile table thành card và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table')).display === 'block' && document.documentElement.scrollWidth <= innerWidth));
 
 await page.getByRole('tab', { name: /Part 2/ }).click();
 await page.waitForURL((url) => url.searchParams.get('part') === '2' && !url.searchParams.has('topic'));
@@ -167,7 +167,7 @@ await page.getByText(/Đã thêm câu hỏi và đối chiếu lại từ máy c
 const createWrite = requests.find((item) => item.method === 'POST' && item.path === '/admin/topics/t2/questions');
 check('create question gửi đủ Part/type/order rồi canonical readback', createWrite?.body?.part === 3 && createWrite.body.question_type === 'opinion' && createWrite.body.order_num === 0 && listReads > readsBeforeCreate.list && questionReads > readsBeforeCreate.questions);
 
-const cueCard = page.locator('.ast-question').filter({ has: page.getByRole('heading', { name: 'Describe a memorable journey.' }) });
+const cueCard = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Describe a memorable journey.' }) });
 await cancelEditorWithFocus(cueCard.getByRole('button', { name: 'Sửa', exact: true }), 'Sửa câu hỏi', 'Nội dung câu hỏi');
 await cueCard.getByRole('button', { name: 'Sửa' }).click();
 await page.getByLabel('Part thực tế').selectOption('3');
@@ -176,7 +176,7 @@ await page.getByText(/Đã cập nhật câu hỏi và đối chiếu lại từ
 const clearCueWrite = requests.find((item) => item.method === 'PATCH' && item.path === '/admin/topics/t2/questions/q2');
 check('đổi Part xoá cue-card metadata và audio cũ', clearCueWrite?.body?.part === 3 && !Object.hasOwn(clearCueWrite.body, 'question_text') && clearCueWrite.body.cue_card_bullets === null && clearCueWrite.body.cue_card_reflection === null && questions.get('t2')?.find((row) => row.id === 'q2')?.audio_path === null);
 
-const rotateTrigger = page.locator('.ast-detail__actions').getByRole('button', { name: 'AI thay toàn bộ', exact: true });
+const rotateTrigger = page.locator('section[aria-labelledby="ast-detail-title"]').getByRole('button', { name: 'AI thay toàn bộ', exact: true });
 const rotateDialog = page.getByRole('dialog', { name: 'Thay toàn bộ bộ câu hỏi?', exact: true });
 const cancelRotateStart = requests.length;
 await rotateTrigger.click();
@@ -203,7 +203,7 @@ const rotateWrites = rotateRequests.filter((item) => item.method === 'POST' && i
 check('destructive AI cần dialog, gửi replace_all và đọc lại hai nguồn', rotateWrites.length === 1 && listReads > readsBeforeRotate.list && questionReads > readsBeforeRotate.questions
   && rotateRequests.some((item) => item.method === 'GET' && item.path === '/admin/topics')
   && rotateRequests.some((item) => item.method === 'GET' && item.path === '/admin/topics/t2/questions')
-  && await page.locator('.ast-question').count() === 2
+  && await page.locator('section[aria-labelledby="ast-detail-title"] article').count() === 2
   && await page.getByRole('heading', { name: 'Describe a generated topic.', exact: true }).count() === 1
   && await page.getByRole('heading', { name: 'What is the wider impact?', exact: true }).count() === 1);
 
@@ -219,7 +219,7 @@ check('bulk create gửi đúng Part/dòng và đọc lại canonical', bulkCrea
 await page.getByLabel('Chọn Travel and tourism').check();
 await page.getByLabel('Chọn Environment').check();
 const readsBeforeBulkGenerate = { list: listReads, questions: questionReads };
-await page.locator('.ast-bulkbar').getByRole('button', { name: 'AI sinh khi trống' }).click();
+await page.getByRole('button', { name: 'AI sinh khi trống' }).first().click();
 await page.getByRole('dialog', { name: 'Sinh câu hỏi cho 2 topic đang trống?' }).waitFor();
 await page.getByRole('button', { name: 'Sinh khi trống', exact: true }).last().click();
 await page.getByText(/AI hoàn tất 1\/2 topic.*1 topic được giữ nguyên hoặc gặp lỗi/).waitFor();
@@ -229,7 +229,7 @@ check('bulk AI partial failure hiện lỗi và đọc lại topic thành công'
 await page.getByLabel('Chọn Environment').check();
 await page.getByLabel('Chọn Public services').check();
 const readsBeforeBulkDelete = listReads;
-await page.locator('.ast-bulkbar').getByRole('button', { name: 'Xóa', exact: true }).click();
+await page.getByRole('button', { name: 'Xóa', exact: true }).first().click();
 await page.getByRole('dialog', { name: 'Xóa 2 topic?' }).waitFor();
 await page.getByRole('button', { name: 'Xóa các topic' }).click();
 await page.getByText(/Đã xóa 2\/2 topic.*Đã đối chiếu trạng thái đã lưu/).waitFor();
@@ -252,8 +252,8 @@ check('refresh lỗi giữ snapshot thay vì giả danh sách trống', await pa
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Topics & questions', exact: true }).waitFor();
-await page.locator('.ast-table').first().waitFor({ state: 'visible' });
-check('desktop dùng bảng, detail hai cột và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ast-table')).display === 'table' && getComputedStyle(document.querySelector('.ast-workspace')).gridTemplateColumns.split(' ').length === 2 && document.documentElement.scrollWidth <= innerWidth));
+await page.locator('table').first().waitFor({ state: 'visible' });
+check('desktop dùng bảng, detail hai cột và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table')).display === 'table' && getComputedStyle(document.querySelector('section[aria-labelledby="ast-detail-title"]').parentElement).gridTemplateColumns.split(' ').length === 2 && document.documentElement.scrollWidth <= innerWidth));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 console.log(JSON.stringify({ topicWrites: requests.filter((item) => item.path.startsWith('/admin/topics') && !['GET', 'HEAD', 'OPTIONS'].includes(item.method)), listReads, questionReads, unexpectedWrites }, null, 2));

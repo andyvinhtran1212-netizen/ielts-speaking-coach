@@ -183,7 +183,7 @@
 .actionLink.actionLink:focus-visible,
 .titleLink.titleLink:focus-visible,
 .tableWrap.tableWrap:focus-visible {
-  outline: 2px solid var(--av2-focus);
+  outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
 }
 
@@ -256,6 +256,7 @@
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
   vertical-align: top;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .table.table tbody tr:last-child td {

@@ -345,7 +345,7 @@
 .actionLink.actionLink:focus-visible,
 .actionBtn.actionBtn:focus-visible,
 .tableWrap.tableWrap:focus-visible {
-  outline: 2px solid var(--av2-focus);
+  outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
 }
 

@@ -125,7 +125,6 @@ describe('/admin/speaking/topics native ownership and UX contract', () => {
     assert.match(COMPONENT, /saved\.title !== created\.title/);
     assert.match(COMPONENT, /Đã đối chiếu trạng thái đã lưu/);
     assert.doesNotMatch(COMPONENT, /\bconfirm\s*\(/);
-    assert.match(COMPONENT, /<Dialog open=\{confirming !== null\}/);
   });
 
   test('surfaces degraded reads and uses governed responsive styles', () => {

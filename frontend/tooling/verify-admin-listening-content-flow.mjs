@@ -56,18 +56,18 @@ check('lookup lỗi không biến thành chưa có', await page.getByText('Khôn
 check('malformed row được báo nhưng total server giữ nguyên', await page.getByText(/Đã loại 1 dòng/).count() === 1 && await page.getByText(/23 mục/).count() === 1);
 check('filter ở URL và active state đúng', new URL(page.url()).searchParams.get('status') === 'published' && await page.getByRole('button', { name: 'Đã phát hành' }).getAttribute('aria-current') === 'page');
 check('detail/editor giữ đúng identity', await page.getByRole('link', { name: 'Chi tiết' }).first().getAttribute('href') === '/admin/listening/content/c1' && await page.getByRole('link', { name: 'MCQ' }).first().getAttribute('href') === '/admin/listening/mcq?content_id=c1');
-check('mobile cards không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.alc-table thead')).display === 'none' && document.documentElement.scrollWidth <= innerWidth));
+check('mobile cards không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('section[aria-labelledby="alc-library-title"] table thead')).display === 'none' && document.documentElement.scrollWidth <= innerWidth));
 
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Kho nội dung Listening', exact: true }).waitFor();
-await page.locator('.alc-table thead').waitFor();
-check('desktop table hiển thị và không tràn trang', await page.evaluate(() => getComputedStyle(document.querySelector('.alc-table thead')).display !== 'none' && document.documentElement.scrollWidth <= innerWidth));
+await page.locator('section[aria-labelledby="alc-library-title"] table thead').waitFor();
+check('desktop table hiển thị và không tràn trang', await page.evaluate(() => getComputedStyle(document.querySelector('section[aria-labelledby="alc-library-title"] table thead')).display !== 'none' && document.documentElement.scrollWidth <= innerWidth));
 await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Kho nội dung Listening', exact: true }).waitFor();
-await page.locator('.alc-library').waitFor();
-check('dark mode giữ surface và text phân biệt', await page.evaluate(() => { const node = document.querySelector('.alc-library'); const style = getComputedStyle(node); return style.backgroundColor !== style.color && style.color !== 'rgba(0, 0, 0, 0)'; }));
+await page.locator('section[aria-labelledby="alc-library-title"]').waitFor();
+check('dark mode giữ surface và text phân biệt', await page.evaluate(() => { const node = document.querySelector('section[aria-labelledby="alc-library-title"]'); const style = getComputedStyle(node); return style.backgroundColor !== style.color && style.color !== 'rgba(0, 0, 0, 0)'; }));
 check('inventory không phát sinh write', writes.length === 0, writes.join(', '));
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 

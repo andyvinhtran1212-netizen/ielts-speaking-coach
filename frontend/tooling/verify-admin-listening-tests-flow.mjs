@@ -52,13 +52,14 @@ await stubAdminMfaStatus(page);
 await page.goto(`${BASE}/admin/listening/tests`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Kho test Listening' }).waitFor();
 await page.getByText('ILR-LIS-001', { exact: true }).waitFor();
-check('admin gate và query canonical chạy', listReads === 1 && listQueries[0].includes('status=all') && listQueries[0].includes('test_type=all'));
+check('admin gate và query canonical chạy', listReads === 1 && listQueries[0].includes('status=active') && listQueries[0].includes('include_exam_copies=false') && listQueries[0].includes('test_type=all'));
+check('đủ 6 tab xem (mặc định Đang dùng)', (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim()).join('|') === 'Đang dùng|Nháp|Đã đăng|Đã cất|Bản sao kỳ thi|Tất cả' && await page.getByRole('tab', { name: 'Đang dùng', exact: true }).getAttribute('aria-selected') === 'true');
 check('hostile title được React escape', await page.locator('script').filter({ hasText: 'Test' }).count() === 0 && await page.getByText('Test <script>', { exact: true }).count() === 1);
 check('malformed row bị báo, total backend được giữ', await page.getByText(/Đã loại 1 dòng/).count() === 1 && await page.getByText(/24 test/).count() >= 1);
 check('scope công khai hiển thị rõ và không còn HTML escape', await page.getByText('Công khai trên web', { exact: true }).count() >= 1 && await page.getByRole('link', { name: /HTML rollback/ }).count() === 0);
 check('Sections đi tới native detail anchor', await page.getByRole('link', { name: 'Sections', exact: true }).getAttribute('href') === '/admin/listening/tests/t1#sections');
 check('sidebar giữ route native', await page.evaluate(() => [...(document.querySelector('aver-admin-chrome')?.shadowRoot?.querySelectorAll('a') || [])].find((link) => link.textContent?.includes('Cambridge tests'))?.getAttribute('href') === '/admin/listening/tests'));
-check('mobile cards không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.alt-table thead')).display === 'none' && document.documentElement.scrollWidth <= innerWidth));
+check('mobile cards không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table thead')).display === 'none' && document.documentElement.scrollWidth <= innerWidth));
 
 await page.getByRole('button', { name: 'Phát hành', exact: true }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận thay đổi' }).click();
@@ -73,7 +74,7 @@ await page.getByText('Đã đối chiếu backend: ẩn khỏi kho tự luyện.
 check('visibility cũng có exact GET readback', writes[1].body.is_public === false && detailReads === 2 && listReads === 3 && await page.getByText('Đang ẩn', { exact: true }).count() >= 2);
 
 await page.setViewportSize({ width: 1440, height: 900 });
-check('desktop table không tràn trang', await page.evaluate(() => getComputedStyle(document.querySelector('.alt-table thead')).display !== 'none' && document.documentElement.scrollWidth <= innerWidth));
+check('desktop table không tràn trang', await page.evaluate(() => getComputedStyle(document.querySelector('table thead')).display !== 'none' && document.documentElement.scrollWidth <= innerWidth));
 await page.getByRole('link', { name: 'Sections', exact: true }).click();
 await page.waitForURL(`${BASE}/admin/listening/tests/t1#sections`);
 await page.locator('#sections').waitFor();

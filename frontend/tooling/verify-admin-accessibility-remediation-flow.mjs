@@ -45,12 +45,12 @@ try {
   check('A-UX01 topic detail takes heading focus', await page.locator('#ast-detail-title').evaluate((node) => node === document.activeElement));
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !new URL(location.href).searchParams.has('topic'));
-  check('A-UX01 Escape closes and restores topic trigger', await page.locator('.ast-detail').count() === 0 && await topicButton.evaluate((node) => node === document.activeElement));
+  check('A-UX01 Escape closes and restores topic trigger', await page.locator('section[aria-labelledby="ast-detail-title"]').count() === 0 && await topicButton.evaluate((node) => node === document.activeElement));
   await topicButton.click();
-  await page.locator('.ast-detail').getByRole('button', { name: '+ Thêm câu hỏi' }).click();
+  await page.locator('section[aria-labelledby="ast-detail-title"]').getByRole('button', { name: '+ Thêm câu hỏi' }).click();
   await page.getByRole('dialog', { name: 'Thêm câu hỏi' }).waitFor();
   await page.keyboard.press('Escape');
-  check('A-UX01 nested editor Escape retains detail', await page.getByRole('dialog').count() === 0 && await page.locator('.ast-detail').count() === 1);
+  check('A-UX01 nested editor Escape retains detail', await page.getByRole('dialog').count() === 0 && await page.locator('section[aria-labelledby="ast-detail-title"]').count() === 1);
 
   await page.goto(`${BASE}/admin/listening/attempts?user=learner&type=full&status=submitted`, { waitUntil: 'domcontentloaded' });
   const attemptButton = page.getByRole('button', { name: 'Xem từng câu' });

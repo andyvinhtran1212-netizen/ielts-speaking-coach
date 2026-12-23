@@ -173,7 +173,7 @@
 .tableWrap.tableWrap:focus-visible,
 .actionLink.actionLink:focus-visible,
 .titleLink.titleLink:focus-visible {
-  outline: 2px solid var(--av2-focus);
+  outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
 }
 

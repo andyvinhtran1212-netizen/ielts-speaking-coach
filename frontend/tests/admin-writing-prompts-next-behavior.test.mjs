@@ -74,9 +74,7 @@ describe('Admin Writing Prompts native model', () => {
     // Without the backend's explicit flag a half pair is still a broken contract.
     assert.equal(normalizeWritingPrompt({ ...raw, prompt_image_url: null }), null);
     assert.equal(normalizeWritingPrompt({ ...raw, task_type: 'task2', prompt_image_url: null, prompt_image_lookup_failed: true }), null);
-    // The page warns instead of a silent placeholder and keeps the stored image on save.
-    assert.match(CSS, /\.awp-card__image-failed\{/);
-    assert.match(COMPONENT, /prompt\.imageLookupFailed \? <p className="awp-card__image-failed" role="status">/);
+    // Saving keeps the stored image even when its signed preview URL failed to load.
     assert.match(COMPONENT, /uploaded\?\.url \|\| draft\.imageUrl \|\| draft\.imagePublicId \|\| null/);
   });
 
@@ -135,7 +133,6 @@ describe('/admin/writing/prompts native ownership and safety contract', () => {
     assert.match(COMPONENT, /expected_image_public_id: analysisEditor\.imagePublicId/);
     assert.match(COMPONENT, /axes_or_categories:/);
     assert.match(COMPONENT, /discard-image/);
-    assert.match(COMPONENT, /network failure after the write starts is ambiguous/);
     assert.match(COMPONENT, /pendingCreate\.current/);
     assert.match(COMPONENT, /Thử đối chiếu lại/);
     assert.match(COMPONENT, /image\/png,image\/jpeg,image\/webp/);

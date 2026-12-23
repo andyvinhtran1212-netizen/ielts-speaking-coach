@@ -46,10 +46,11 @@ await page.getByRole('heading', { name: 'Thư viện nội dung Reading', exact:
 await page.getByText('Academic Test 1', { exact: true }).waitFor();
 await page.getByRole('button', { name: 'Ẩn khỏi web' }).waitFor();
 check('backend-owned admin gate chạy', requests.some((value) => value.startsWith('GET /auth/me')));
-check('canonical list đọc page 25', requests.includes('GET /admin/reading/content?limit=25&offset=0'));
+check('canonical list đọc page 25 ở tab Đang dùng', requests.some((value) => value.startsWith('GET /admin/reading/content?') && value.includes('status=active') && value.includes('include_exam_copies=false') && value.includes('limit=25') && value.includes('offset=0')));
+check('đủ 6 tab xem (mặc định Đang dùng)', (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim()).join('|') === 'Đang dùng|Nháp|Đã đăng|Đã cất|Bản sao kỳ thi|Tất cả' && await page.getByRole('tab', { name: 'Đang dùng', exact: true }).getAttribute('aria-selected') === 'true');
 check('row và action L3 render đúng', await page.getByText('Academic Test 1', { exact: true }).count() === 1 && await page.getByRole('button', { name: 'Ẩn khỏi web' }).count() === 1);
 check('preview dùng canonical native route', (await page.getByRole('link', { name: 'Xem trước' }).getAttribute('href'))?.startsWith('/admin/reading/preview?test_id=') === true);
-check('mobile card-table không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && getComputedStyle(document.querySelector('.arc-table thead')).display === 'none'));
+check('mobile card-table không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && getComputedStyle(document.querySelector('section[aria-labelledby="arc-library-title"] table thead')).display === 'none'));
 
 await page.getByRole('button', { name: 'Ẩn khỏi web' }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận' }).click();
@@ -74,11 +75,11 @@ failCanonicalReadback = false;
 
 await page.setViewportSize({ width: 1440, height: 900 }); await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Thư viện nội dung Reading', exact: true }).waitFor();
-check('desktop import chia hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('.arc-import-grid')).gridTemplateColumns.split(' ').length === 2));
+check('desktop import chia hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('section[aria-labelledby="arc-import-title"] > div')).gridTemplateColumns.split(' ').length === 2));
 check('desktop không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' }); await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Thư viện nội dung Reading', exact: true }).waitFor();
-check('dark mode giữ tương phản surface', await page.evaluate(() => { const node = document.querySelector('.arc-library'); const style = getComputedStyle(node); return style.backgroundColor !== style.color; }));
+check('dark mode giữ tương phản surface', await page.evaluate(() => { const node = document.querySelector('section[aria-labelledby="arc-library-title"]'); const style = getComputedStyle(node); return style.backgroundColor !== style.color; }));
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 
 await browser.close();
