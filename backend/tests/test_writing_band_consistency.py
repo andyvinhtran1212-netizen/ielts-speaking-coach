@@ -249,6 +249,7 @@ def test_775_hidden_score_criterion_with_only_numbered_argument_stays_non_empty(
     [
         ("Luận điểm 1 có 10 lỗi.", True),
         ("Luận điểm 1 có 6đoạn.", True),
+        ("Luận điểm 1 lặp 2 lần.", True),
         ("Luận điểm 1 là 5.", False),
         ("Luận điểm 1 (6) tốt.", False),
         ("Nhược điểm 1, bài đạt 6.", False),
@@ -257,6 +258,12 @@ def test_775_hidden_score_criterion_with_only_numbered_argument_stays_non_empty(
         ("Luận điểm 1 tốt, bài được 6đ.", False),
         ("Luận điểm 1 được 6½.", False),
         ("Luận điểm 1 tốt,6.5.", False),
+        ("Luận điểm 1 tốt, bài đạt 6.5 lần này.", False),
+        ("Luận điểm 1 được 6.5 từ giám khảo.", False),
+        ("Luận điểm 1 tốt, bài đạt 6 lần này.", False),
+        ("Luận điểm 1 được 6.5điểm.", False),
+        ("Luận điểm 1 được 6điểm.", False),
+        ("Luận điểm 1 đạt 6band.", False),
         # Existing band regexes match single-digit IELTS bands (0-9) only, so "10" is kept (not misread as band 1).
         ("Luận điểm 10 yếu.", True),
     ],

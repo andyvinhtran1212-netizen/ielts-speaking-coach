@@ -205,12 +205,18 @@ describe('Mục 775 (D-967) — numbered argument masking parity with backend _w
     }
   });
 
-  test('drops extra score-leakage forms (6.5đ, 6đ, 6½, missing space after comma)', () => {
+  test('drops extra score-leakage forms (6.5đ, 6đ, 6½, missing space, count-unit/suffix traps)', () => {
     const mustDrop = [
       'Luận điểm 1 được 6.5đ.',
       'Luận điểm 1 tốt, bài được 6đ.',
       'Luận điểm 1 được 6½.',
       'Luận điểm 1 tốt,6.5.',
+      'Luận điểm 1 tốt, bài đạt 6.5 lần này.',
+      'Luận điểm 1 được 6.5 từ giám khảo.',
+      'Luận điểm 1 tốt, bài đạt 6 lần này.',
+      'Luận điểm 1 được 6.5điểm.',
+      'Luận điểm 1 được 6điểm.',
+      'Luận điểm 1 đạt 6band.',
     ];
     for (const sentence of mustDrop) {
       const actual = runSummary(sentence);
@@ -218,5 +224,6 @@ describe('Mục 775 (D-967) — numbered argument masking parity with backend _w
       assert.match(actual, /^Bài viết đạt band 8\.0\./, `expected rewritten summary for: ${sentence}`);
     }
     assert.equal(runSummary('Luận điểm 1 có 6đoạn.'), 'Luận điểm 1 có 6đoạn.');
+    assert.equal(runSummary('Luận điểm 1 lặp 2 lần.'), 'Luận điểm 1 lặp 2 lần.');
   });
 });

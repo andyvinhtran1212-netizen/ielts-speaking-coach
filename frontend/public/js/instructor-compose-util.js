@@ -40,7 +40,7 @@ const TARGET_BAND = /(?:^|[^\p{L}\p{N}_])(?:để\s+(?:lên|đạt(?:\s+được
 // if nothing else in the sentence could be a band. Same length, so match
 // offsets still line up with targets().
 const NUMBERED_POINT = /(^|[^\p{L}\p{N}_])((?:luận|quan|ưu|nhược|khuyết|đặc)\s+)điểm((?:\s+số)?\s+)[1-4](?![\p{L}\p{N}_]|[.,]\d|\s*(?:\/|trên\s+9|out\s+of|điểm|band))/giu;
-const OTHER_SCORE_LIKE = /(?:^|[^\d.,]|(?:^|\D)[.,])[0-9](?:[.,]\d+)?(?!(?!đ(?![\p{L}\p{N}_])|½)[\p{L}\p{N}_]|[.,]\d|\s*(?:%|(?:phút|câu|từ|đoạn|lần|ý|ví\s+dụ|lỗi|luận\s+điểm)(?![\p{L}\p{N}_])))|rưỡi/iu;
+const OTHER_SCORE_LIKE = /(?:^|[^\d.,]|(?:^|\D)[.,])(?:[0-9][.,]\d+(?!(?!(?:đ|điểm|band)(?![\p{L}\p{N}_])|½)[\p{L}\p{N}_]|[.,]\d|\s*%)|[0-9](?!(?!(?:đ|điểm|band)(?![\p{L}\p{N}_])|½)[\p{L}\p{N}_]|[.,]\d|\s*(?:%|(?:phút|câu|từ|đoạn|lần(?!\s+(?:này|trước|sau)(?![\p{L}\p{N}_]))|ý|ví\s+dụ|lỗi|luận\s+điểm)(?![\p{L}\p{N}_]))))|rưỡi/iu;
 
 function maskNumberedPoints(sentence) {
   const masked = sentence.replace(NUMBERED_POINT, '$1$2____$3_');
