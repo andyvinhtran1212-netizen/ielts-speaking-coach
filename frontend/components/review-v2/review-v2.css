@@ -376,6 +376,7 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 
 /* Question list: ruled rows, one marked with the accent bar. */
 .rv2-root .rr-review-tools { padding: 0 0 var(--av2-space-3); }
+.rv2-root .rr-retry-progress { margin: 0 0 var(--av2-space-3); }
 .rv2-root .rr-expand-all { padding: 0; color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
 .rv2-root .rr-expand-all:hover { background: transparent; }
 
@@ -446,8 +447,9 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 
 /* A closed row is number, question and verdict; the answers open with it. A
  * card that cannot open (no toggle) keeps them. While "Thử lại câu sai trước"
- * hides the answer the row has no toggle either, so its answer box stays. */
-.rv2-root :is(.rr-card, .lr-card):not(.is-open, .is-current):has(.rr-card__toggle, .lr-card__toggle)
+ * hides the answer the row has no toggle either, so its answer box stays; once
+ * tried, the answer stays beside the outcome that points at it. */
+.rv2-root :is(.rr-card, .lr-card):not(.is-open, .is-current, :has(.rr-retry__result, .lr-retry__result)):has(.rr-card__toggle, .lr-card__toggle)
   > :is(.rr-card__answers, .lr-card__answers, .rr-card__flag, .lr-card__flag, .lr-card__tsrow, .lr-sol__group, .lr-card__near-miss) { display: none; }
 
 .rv2-root :is(.rr-card__answers, .lr-card__answers) {

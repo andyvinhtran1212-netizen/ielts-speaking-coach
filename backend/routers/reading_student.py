@@ -44,8 +44,8 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
@@ -2126,6 +2126,35 @@ def _assemble_reading_review(
         "context_source": context_reference(snapshot),
     }
 
+def _require_reading_review_open(attempt: dict, *, is_admin: bool) -> None:
+    """When a fetched attempt's answers may be shown. Ownership is the caller's job.
+
+    409 not submitted → 403 sealed mock → 409 confidence capture pending; an
+    admin skips the last two. The review and the recheck share this gate.
+    """
+    if attempt.get("status") != "submitted":
+        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
+
+    # Sealed 4-skill mock: the review reveals the answer key + rich solution, so
+    # it stays 403 until an admin releases the sitting. Server-side gate — the
+    # during-test fetch already strips the key; this is the other leak path.
+    sitting_id = attempt.get("sitting_id")
+    if sitting_id and not is_admin:
+        from services import mock_exam_service
+        if mock_exam_service.is_sealed(sitting_id):
+            raise HTTPException(
+                403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
+
+    if not is_admin:
+        from services import mock_correction_service
+        if mock_correction_service.capture_required_envelope(
+            "reading", attempt, attempt.get("grading_details") or []
+        ):
+            raise HTTPException(
+                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
+            )
+
+
 @router.get("/test/attempts/{attempt_id}/review")
 async def review_reading_test_attempt(
     attempt_id: UUID,
@@ -2165,27 +2194,7 @@ async def review_reading_test_attempt(
         attempt = res.data[0]
     else:
         attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
-    if attempt.get("status") != "submitted":
-        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
-
-    # Sealed 4-skill mock: the review reveals the answer key + rich solution, so
-    # it stays 403 until an admin releases the sitting. Server-side gate — the
-    # during-test fetch already strips the key; this is the other leak path.
-    sitting_id = attempt.get("sitting_id")
-    if sitting_id and not is_admin:
-        from services import mock_exam_service
-        if mock_exam_service.is_sealed(sitting_id):
-            raise HTTPException(
-                403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
-
-    if not is_admin:
-        from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
-            "reading", attempt, attempt.get("grading_details") or []
-        ):
-            raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
-            )
+    await asyncio.to_thread(_require_reading_review_open, attempt, is_admin=is_admin)
 
     review = await asyncio.to_thread(
         _assemble_reading_review,
@@ -2202,7 +2211,104 @@ async def review_reading_test_attempt(
     review["my_flagged_q_nums"] = await asyncio.to_thread(
         my_flagged_q_nums, supabase_admin, attempt_id=attempt_id,
         user_id=user["id"] if user else None, anon_id=anon_id)
+    # READING-REVIEW-RETRY-FIRST-1 (D-751): offer "Thử lại câu sai trước" only
+    # where the recheck route would answer this caller. The gate above already
+    # passed for a learner; an admin bypassed it, so ask again without the bypass.
+    retry_allowed = bool(user and attempt.get("user_id") and attempt["user_id"] == user.get("id"))
+    if retry_allowed and is_admin:
+        try:
+            await asyncio.to_thread(_require_reading_review_open, attempt, is_admin=False)
+        except HTTPException:
+            retry_allowed = False
+    review["retry_allowed"] = retry_allowed
     return review
+
+
+# READING-REVIEW-RETRY-FIRST-1 (D-751): question kinds a learner may re-try on
+# the review page. Allow-list: typed gap-fills / short answers, TRUE-FALSE,
+# YES-NO and one-answer multiple choice. Matching and mcq_multi are 422, and so
+# is a "choose TWO/THREE" set stored as several mcq_single rows.
+_RECHECK_KINDS = frozenset({
+    "sentence_completion", "summary_completion", "notes_completion",
+    "table_completion", "form_completion", "flow_chart_completion",
+    "diagram_label_completion", "short_answer",
+    "true_false_not_given", "yes_no_not_given", "mcq_single",
+})
+
+
+class ReadingRecheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Long enough for an unlabelled option, which is sent as its full text.
+    user_answer: str = Field(max_length=2000)
+
+
+class ReadingRecheckResponse(BaseModel):
+    q_num: int
+    correct: bool
+
+
+def _recheck_reading_answer(attempt_id: str, user_id: str, q_num: int, user_answer: str) -> dict:
+    """Sync: mark one re-tried answer with the submit's key and rules. Writes nothing."""
+    from services import reading_test_grader as grader
+    from services.mock_response_policy import ResponsePolicyError
+
+    res = (supabase_admin.table("reading_test_attempts")
+           .select("*").eq("id", attempt_id).limit(1).execute())
+    if not res.data:
+        raise HTTPException(404, "Attempt not found")
+    attempt = res.data[0]
+    # Signed-in owner only: a share-link attempt has no user_id, and its
+    # anon_id token is not accepted here.
+    if not attempt.get("user_id") or attempt["user_id"] != user_id:
+        raise HTTPException(403, "Attempt belongs to another user")
+    _require_reading_review_open(attempt, is_admin=False)
+
+    # Grouping is read off the full key: one row alone never looks grouped.
+    row = next((ak for ak in _reading_answer_key_for_attempt(attempt)
+                if ak.get("q_num") == q_num), None)
+    if row is None:
+        raise HTTPException(404, "Question not found")
+    stored = next((g for g in (attempt.get("grading_details") or [])
+                   if isinstance(g, dict) and g.get("q_num") == q_num), None)
+    if (row.get("question_type") not in _RECHECK_KINDS or row.get("group_key")
+            or stored is None or stored.get("group")):
+        raise HTTPException(422, "Câu này không thử lại được.")
+    try:
+        marked = grader.grade_attempt(
+            [{"q_num": q_num, "user_answer": user_answer}], [row])["per_question"][0]
+    except ResponsePolicyError as exc:
+        raise HTTPException(422, "Câu này không thử lại được.") from exc
+    # The page shows the answer stored at submit. If the key was edited since,
+    # a mark on the new key could contradict it (or the score), so refuse.
+    if (marked["expected"] != stored.get("expected")
+            or ("alternatives" in stored
+                and (stored["alternatives"] or []) != marked["alternatives"])):
+        raise HTTPException(422, "Đáp án câu này đã đổi sau khi bạn nộp bài.")
+    return {"q_num": q_num, "correct": bool(marked["correct"])}
+
+
+@router.post(
+    "/test/attempts/{attempt_id}/questions/{q_num}/recheck",
+    response_model=ReadingRecheckResponse,
+)
+async def recheck_reading_review_answer(
+    attempt_id: UUID,
+    body: ReadingRecheckRequest,
+    response: Response,
+    q_num: int = Path(ge=1, le=200),
+    authorization: str | None = Header(default=None),
+):
+    """READING-REVIEW-RETRY-FIRST-1: re-mark one answer on the review page.
+
+    Read-only — the attempt, its score and grading_details never change. Same
+    gate as the review but for the signed-in owner only: no admin bypass, no
+    share-link token. 422 when the kind cannot be re-tried or its key changed
+    after submit. Returns only ``{q_num, correct}``.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _recheck_reading_answer, str(attempt_id), user["id"], q_num, body.user_answer)
 
 
 # ── EXAMREAD-0067 FR-012 — abandon a self-selected attempt ────────────
