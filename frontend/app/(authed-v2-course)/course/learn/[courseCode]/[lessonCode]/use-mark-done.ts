@@ -39,7 +39,9 @@ function worthRetrying(caught: unknown): boolean {
   return typeof status !== 'number' || status === 429 || status >= 500;
 }
 
-export function useMarkDone({ done, refused, onSaved, onRefused }: {
+export function useMarkDone({ accountId, done, refused, onSaved, onRefused }: {
+  /** Who the page was opened for: a press is written for this account or not at all. */
+  accountId: string;
   /** The lesson is done, by this button or by the video. */
   done: boolean;
   /** Another write of this page was refused for good. */
@@ -112,13 +114,13 @@ export function useMarkDone({ done, refused, onSaved, onRefused }: {
 
   const press = useCallback((lessonId: string) => {
     if (job.current) return;
-    const accountId = currentAccountId();
-    if (!accountId) { setState('failed'); return; }
+    // AuthProvider records a new account before React takes this page away: a press in between is not that account's.
+    if (currentAccountId() !== accountId) { setState('failed'); return; }
     savedWhileAway.current = false;
     job.current = { lessonId, accountId, pause: FIRST_PAUSE_MS };
     setState('saving');
     send();
-  }, [send]);
+  }, [accountId, send]);
 
   useEffect(() => {
     const leave = () => {

@@ -239,6 +239,7 @@ export default function LessonPage({ accountId, courseCode, lessonCode }: {
 
   // The "Đánh dấu…" buttons: their own state, so a position save of the video never speaks for them.
   const mark = useMarkDone({
+    accountId,
     done,
     refused: saveRefused !== null,
     onSaved: () => {

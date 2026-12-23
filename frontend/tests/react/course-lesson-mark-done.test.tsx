@@ -228,6 +228,26 @@ it('the lesson completing by itself ends the retries', async () => {
 });
 
 describe('another account', () => {
+  it('a press on a page still open for the previous account sends nothing; it works again once that account is back', async () => {
+    await open();
+    // The shared owner and the session are already B's; React has not replaced A's page yet.
+    setAuthMeAccount('u2');
+    sessionOwner = 'u2';
+    await press();
+    await pass(60_000);
+    pagehide();
+    pageshow();
+    await pass(1);
+    expect(marks).toHaveLength(0);
+    expect(screen.queryByText('Đã hoàn thành')).toBeNull();
+    expect(screen.getByText(FAILED)).toBeTruthy();
+    setAuthMeAccount('u1');
+    sessionOwner = 'u1';
+    await press();
+    expect(marks).toHaveLength(1);
+    expect(screen.getByText('Đã hoàn thành')).toBeTruthy();
+  });
+
   it('a retry is dropped when the session belongs to someone else', async () => {
     onMark = () => { throw offline(); };
     await open();
