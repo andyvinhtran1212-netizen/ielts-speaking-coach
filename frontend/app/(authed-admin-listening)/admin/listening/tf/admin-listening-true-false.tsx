@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Field, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   buildListeningTrueFalseOperation, findListeningTrueFalseOperationMatch,
@@ -12,6 +14,8 @@ import {
   normalizeListeningTrueFalseBlocks, normalizeListeningTrueFalseContent,
   normalizePendingListeningTrueFalseSave,
 } from '@/lib/admin-listening-true-false-model.mjs';
+
+import styles from './admin-listening-true-false.module.css';
 
 type Status = 'draft' | 'published' | 'archived';
 type Answer = 'T' | 'F' | 'NG';
@@ -43,6 +47,7 @@ const statementDraft = (block: Block | null) => (listeningTrueFalseDraft(block) 
 
 export function AdminListeningTrueFalse({ contentId, requestedExerciseId }: { contentId: string; requestedExerciseId: string | null }) {
   const profile = useAdminProfile();
+  const confirmDescId = useId();
   const requestOrder = useRef(0);
   const account = useRef(profile.id);
   const leaving = useRef(false);
@@ -243,23 +248,239 @@ export function AdminListeningTrueFalse({ contentId, requestedExerciseId }: { co
     setSwitchTarget(null); setConfirm(null);
   };
 
-  if (loading) return <main className="altf-shell"><div className="altf-state" role="status">Đang đọc nội dung và các khối True / False…</div></main>;
-  if (loadError || !content || !collection) return <main className="altf-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được trình biên tập True / False</strong><span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></div><div className="altf-state-actions"><a className="adm-btn-secondary" href="/admin/listening">Về Listening</a><button className="adm-btn-primary" type="button" onClick={() => void load()}>Thử lại</button></div></main>;
+  if (loading) {
+    return (
+      <AdminV2Page className="altf-shell">
+        <div className={styles.state} role="status">Đang đọc nội dung và các khối True / False…</div>
+      </AdminV2Page>
+    );
+  }
+  if (loadError || !content || !collection) {
+    return (
+      <AdminV2Page className="altf-shell">
+        <Notice kind="error">
+          <strong>Không mở được trình biên tập True / False</strong>{' '}
+          <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span>
+        </Notice>
+        <div className={styles.stateActions}>
+          <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
+          <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
+        </div>
+      </AdminV2Page>
+    );
+  }
 
-  return <main className="altf-shell">
-    <nav className="altf-breadcrumb" aria-label="Điều hướng phân cấp"><a href="/admin/listening">Kho nội dung Listening</a><span aria-hidden="true">/</span><a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a><span aria-hidden="true">/</span><span>Biên tập True / False / Not Given</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.title}</strong><span>{banner.text}</span></div>}
-    <header className="altf-hero"><div><p className="alc-eyebrow">Listening · Soạn nhận định theo bằng chứng</p><h1>Soạn nhận định T / F / NG theo bằng chứng</h1><p>Đối chiếu từng nhận định với audio và transcript, gắn đáp án chuẩn rõ nghĩa rồi lưu đúng khối bài theo định danh chính xác.</p><code>{content.id}</code></div><dl><div><dt>Nội dung</dt><dd>{STATUS_LABEL[content.status]}</dd></div><div><dt>Khối bài</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div><div><dt>Nhận định</dt><dd>{draft.length}/{MAX_TF_STATEMENTS}</dd></div><div><dt>Điều kiện đạt</dt><dd>Đúng 100%</dd></div></dl></header>
-    {pending && <section className="altf-receipt" aria-labelledby="altf-pending"><div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="altf-pending">Lượt lưu cần đối chiếu</h2><p>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p></div><div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</button><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận & tải lại</button></div></section>}
-    {conflict && <section className="altf-receipt is-conflict" aria-labelledby="altf-conflict"><div><p className="alc-eyebrow">Xung đột phiên bản</p><h2 id="altf-conflict">Block đã đổi ở nơi khác</h2><p>Biểu mẫu này không ghi đè canonical. Tải bản ghi mới trước khi sửa tiếp.</p></div><button className="adm-btn-primary" type="button" onClick={() => setConfirm('reload')}>Tải canonical mới</button></section>}
-    <section className="altf-workspace">
-      <div className="altf-main">
-        <section className="altf-card" aria-labelledby="altf-source"><div className="altf-card-head"><div><p className="alc-eyebrow">1 · Đối chiếu nguồn</p><h2 id="altf-source">Audio và bản chép lời chuẩn</h2></div><span>{Math.round(content.durationSeconds)} giây</span></div>{content.audioUrl ? <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} /> : <div className="alc-banner is-error" role="alert"><strong>Chưa có liên kết phát audio</strong><span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi xuất bản.</span></div>}<details className="altf-transcript"><summary>Mở bản chép lời chỉ đọc</summary><div>{content.transcript || 'Nội dung chưa có bản chép lời.'}</div></details></section>
-        <section className="altf-card" aria-labelledby="altf-statements"><div className="altf-card-head"><div><p className="alc-eyebrow">2 · Viết nhận định</p><h2 id="altf-statements">Đáp án chuẩn theo từng câu</h2></div><span>{MIN_TF_STATEMENTS}–{MAX_TF_STATEMENTS} câu</span></div><p className="altf-support">Viết câu có thể phán định trực tiếp từ nguồn. “Sai” phải có thông tin trái ngược trong audio; thiếu thông tin phải chọn “Không có”.</p>{errors.form && <strong className="altf-field-error" role="alert">{errors.form}</strong>}{errors.statements && <strong className="altf-field-error" role="alert">{errors.statements}</strong>}<span className="sr-only" role="status" aria-live="polite">{reorderNotice}</span><ol className="altf-statements">{draft.map((statement, index) => <li key={statement.key} className={errors[`statement-${index}`] || errors[`answer-${index}`] ? 'has-error' : ''}><div className="altf-statement-head"><span>Câu {index + 1}</span><div><button type="button" className="adm-btn-secondary" aria-label={`Đưa câu ${index + 1} lên`} aria-disabled={index === 0} disabled={locked} onClick={() => moveStatement(index, -1)}>↑</button><button type="button" className="adm-btn-secondary" aria-label={`Đưa câu ${index + 1} xuống`} aria-disabled={index === draft.length - 1} disabled={locked} onClick={() => moveStatement(index, 1)}>↓</button><button type="button" className="adm-btn-danger" aria-label={`Xóa câu ${index + 1}`} disabled={locked || draft.length <= MIN_TF_STATEMENTS} onClick={() => removeStatement(index)}>Xóa</button></div></div><label className="altf-field" htmlFor={`altf-text-${index}`}><span>Nhận định học viên sẽ thấy</span><textarea id={`altf-text-${index}`} value={statement.text} maxLength={MAX_TF_STATEMENT_LENGTH} disabled={locked} aria-invalid={Boolean(errors[`statement-${index}`])} aria-describedby={`altf-help-${index}${errors[`statement-${index}`] ? ` altf-error-${index}` : ''}`} onChange={(event) => updateStatement(index, { text: event.target.value })} /><small id={`altf-help-${index}`}>Một ý duy nhất, không gài bằng diễn đạt mơ hồ. {statement.text.length}/{MAX_TF_STATEMENT_LENGTH}</small>{errors[`statement-${index}`] && <strong id={`altf-error-${index}`} className="altf-field-error" role="alert">{errors[`statement-${index}`]}</strong>}</label><fieldset className="altf-answer-options" aria-describedby={errors[`answer-${index}`] ? `altf-answer-error-${index}` : undefined}><legend>Đáp án chuẩn</legend>{(['T', 'F', 'NG'] as Answer[]).map((answer) => <label key={answer} className={`altf-answer is-${answer.toLowerCase()}`}><input type="radio" name={`answer-${index}`} value={answer} checked={statement.answer === answer} disabled={locked} onChange={() => updateStatement(index, { answer })} /><span><strong>{answer} · {ANSWER_LABEL[answer]}</strong><small>{ANSWER_HELP[answer]}</small></span></label>)}{errors[`answer-${index}`] && <strong id={`altf-answer-error-${index}`} className="altf-field-error" role="alert">{errors[`answer-${index}`]}</strong>}</fieldset></li>)}</ol><button className="adm-btn-secondary altf-add" type="button" disabled={locked || draft.length >= MAX_TF_STATEMENTS} onClick={addStatement}>+ Thêm nhận định</button><div className="altf-score-truth"><strong>Cách chấm thực tế</strong><ol><li>Mỗi câu được so khớp chính xác với T, F hoặc NG; không có chấm một phần trong từng câu.</li><li>Điểm toàn block = số câu đúng chia tổng số câu; câu bỏ trống tính sai.</li><li>Backend chỉ đánh dấu hoàn thành đúng khi học viên trả lời đúng 100% nhận định.</li></ol></div></section>
-      </div>
-      <aside className="altf-side"><section><p className="alc-eyebrow">Định danh khối bài</p><h2>{collection.items.length ? `${collection.items.length} T/F block` : 'Chưa có block'}</h2>{collection.items.length > 0 && <label className="altf-field" htmlFor="altf-block"><span>Khối đang sửa</span><select id="altf-block" value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>{!baseline && <option value="">Block mới #{orderNum}</option>}{collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.statements.length} câu</option>)}</select></label>}<button className="adm-btn-secondary" type="button" disabled={locked || Math.max(0, ...collection.items.map((item) => item.orderNum)) >= 200} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm T/F block</button><dl><div><dt>Mã bài tập</dt><dd><code>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div><div><dt>Thứ tự</dt><dd><code>#{orderNum}</code></dd></div><div><dt>Phiên bản</dt><dd><code>{baseline?.updatedAt || 'expected_absent'}</code></dd></div><div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div></dl></section><section><p className="alc-eyebrow">Xuất bản</p><fieldset className="altf-status-options"><legend>Trạng thái đích</legend>{(['draft', 'published', 'archived'] as Status[]).map((status) => <label className="altf-radio" key={status}><input type="radio" name="tf-status" checked={targetStatus === status} disabled={locked || (status === 'published' && Boolean(competingPublished))} onChange={() => { setTargetStatus(status); setErrors((current) => ({ ...current, form: '' })); }} /><span><strong>{STATUS_LABEL[status]}</strong><small>{status === 'draft' ? 'Chưa phục vụ người học.' : status === 'published' ? 'Nội dung cha phải đã xuất bản và không có khối T/F xuất bản nào khác.' : 'Giữ khối nhưng không phục vụ người học.'}</small></span></label>)}</fieldset>{competingPublished && <p className="altf-publication-note">Block #{competingPublished.orderNum} đang phục vụ người học. Mỗi content chỉ có một T/F block published; hãy chuyển block đó về nháp hoặc lưu trữ trước.</p>}{targetStatus === 'published' && content.status !== 'published' && <p className="altf-publication-note">Khối có thể được lưu ở trạng thái đã xuất bản, nhưng người học chưa thấy cho tới khi nội dung cha cũng được xuất bản.</p>}</section></aside>
-    </section>
-    <footer className="altf-actions"><div><strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong><span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span></div><div><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</button><button className="adm-btn-secondary" type="button" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</button><button className="adm-btn-primary" type="button" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>{busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}</button></div></footer>
-    <Dialog open={confirm !== null} title={confirm === 'leave' ? 'Rời trình sửa và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'} description={confirm === 'discard-pending' ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.' : 'Thay đổi chưa lưu sẽ không thể khôi phục.'} busy={false} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)}>Tiếp tục sửa</button><button className="adm-btn-danger" type="button" onClick={applyConfirm}>{confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</button></>} />
-  </main>;
+  return (
+    <AdminV2Page className="altf-shell">
+      <nav className={styles.breadcrumb} aria-label="Điều hướng phân cấp">
+        <a href="/admin/listening">Kho nội dung Listening</a>
+        <span aria-hidden="true">/</span>
+        <a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a>
+        <span aria-hidden="true">/</span>
+        <span>Biên tập True / False / Not Given</span>
+      </nav>
+      {banner && (
+        <Notice kind={banner.kind}>
+          <strong>{banner.title}</strong>{' '}
+          <span>{banner.text}</span>
+        </Notice>
+      )}
+      <header className={styles.hero}>
+        <div>
+          <p className={adminV2Styles.eyebrow}>Listening · Soạn nhận định theo bằng chứng</p>
+          <h1 className={styles.heroTitle}>Soạn nhận định T / F / NG theo bằng chứng</h1>
+          <p className={styles.heroCopy}>Đối chiếu từng nhận định với audio và transcript, gắn đáp án chuẩn rõ nghĩa rồi lưu đúng khối bài theo định danh chính xác.</p>
+          <code className={styles.heroCode}>{content.id}</code>
+        </div>
+        <dl className={styles.heroStats}>
+          <div><dt>Nội dung</dt><dd>{STATUS_LABEL[content.status]}</dd></div>
+          <div><dt>Khối bài</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div>
+          <div><dt>Nhận định</dt><dd>{draft.length}/{MAX_TF_STATEMENTS}</dd></div>
+          <div><dt>Điều kiện đạt</dt><dd>Đúng 100%</dd></div>
+        </dl>
+      </header>
+      {pending && (
+        <section className={styles.receipt} aria-labelledby="altf-pending">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p>
+            <h2 id="altf-pending" className={styles.receiptTitle}>Lượt lưu cần đối chiếu</h2>
+            <p className={styles.receiptCopy}>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p>
+          </div>
+          <div className={styles.receiptActions}>
+            <Button variant="primary" size="md" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</Button>
+            <Button variant="secondary" size="md" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận & tải lại</Button>
+          </div>
+        </section>
+      )}
+      {conflict && (
+        <section className={cx(styles.receipt, styles.receiptConflict)} aria-labelledby="altf-conflict">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Xung đột phiên bản</p>
+            <h2 id="altf-conflict" className={styles.receiptTitle}>Block đã đổi ở nơi khác</h2>
+            <p className={styles.receiptCopy}>Biểu mẫu này không ghi đè canonical. Tải bản ghi mới trước khi sửa tiếp.</p>
+          </div>
+          <Button variant="primary" size="md" onClick={() => setConfirm('reload')}>Tải canonical mới</Button>
+        </section>
+      )}
+      <section className={cx('altf-workspace', styles.workspace)}>
+        <div className={styles.main}>
+          <section className={styles.card} aria-labelledby="altf-source">
+            <div className={styles.cardHead}>
+              <div>
+                <p className={adminV2Styles.eyebrow}>1 · Đối chiếu nguồn</p>
+                <h2 id="altf-source" className={styles.cardTitle}>Audio và bản chép lời chuẩn</h2>
+              </div>
+              <span className={styles.cardMeta}>{Math.round(content.durationSeconds)} giây</span>
+            </div>
+            <div className={styles.audioWrap}>
+              {content.audioUrl ? (
+                <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
+              ) : (
+                <Notice kind="error">
+                  <strong>Chưa có liên kết phát audio</strong>{' '}
+                  <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi xuất bản.</span>
+                </Notice>
+              )}
+            </div>
+            <details className={styles.transcript}>
+              <summary>Mở bản chép lời chỉ đọc</summary>
+              <div>{content.transcript || 'Nội dung chưa có bản chép lời.'}</div>
+            </details>
+          </section>
+          <section className={styles.card} aria-labelledby="altf-statements">
+            <div className={styles.cardHead}>
+              <div>
+                <p className={adminV2Styles.eyebrow}>2 · Viết nhận định</p>
+                <h2 id="altf-statements" className={styles.cardTitle}>Đáp án chuẩn theo từng câu</h2>
+              </div>
+              <span className={styles.cardMeta}>{MIN_TF_STATEMENTS}–{MAX_TF_STATEMENTS} câu</span>
+            </div>
+            <p className={styles.support}>Viết câu có thể phán định trực tiếp từ nguồn. “Sai” phải có thông tin trái ngược trong audio; thiếu thông tin phải chọn “Không có”.</p>
+            {errors.form && <strong className={styles.fieldError} role="alert">{errors.form}</strong>}
+            {errors.statements && <strong className={styles.fieldError} role="alert">{errors.statements}</strong>}
+            <span className={styles.srOnly} role="status" aria-live="polite">{reorderNotice}</span>
+            <ol className={cx('altf-statements', styles.statements)}>
+              {draft.map((statement, index) => (
+                <li key={statement.key} className={cx(styles.statementItem, (errors[`statement-${index}`] || errors[`answer-${index}`]) && styles.statementError)}>
+                  <div className={styles.statementHead}>
+                    <span>Câu {index + 1}</span>
+                    <div className={styles.statementControls}>
+                      <Button variant="secondary" size="md" aria-label={`Đưa câu ${index + 1} lên`} aria-disabled={index === 0} disabled={locked} onClick={() => moveStatement(index, -1)}>↑</Button>
+                      <Button variant="secondary" size="md" aria-label={`Đưa câu ${index + 1} xuống`} aria-disabled={index === draft.length - 1} disabled={locked} onClick={() => moveStatement(index, 1)}>↓</Button>
+                      <Button variant="danger" size="md" aria-label={`Xóa câu ${index + 1}`} disabled={locked || draft.length <= MIN_TF_STATEMENTS} onClick={() => removeStatement(index)}>Xóa</Button>
+                    </div>
+                  </div>
+                  <AdminV2Field
+                    label="Nhận định học viên sẽ thấy"
+                    htmlFor={`altf-text-${index}`}
+                    hint={`Một ý duy nhất, không gài bằng diễn đạt mơ hồ. ${statement.text.length}/${MAX_TF_STATEMENT_LENGTH}`}
+                  >
+                    <textarea
+                      id={`altf-text-${index}`}
+                      className={styles.textarea}
+                      value={statement.text}
+                      maxLength={MAX_TF_STATEMENT_LENGTH}
+                      disabled={locked}
+                      aria-invalid={Boolean(errors[`statement-${index}`])}
+                      aria-describedby={`altf-help-${index}${errors[`statement-${index}`] ? ` altf-error-${index}` : ''}`}
+                      onChange={(event) => updateStatement(index, { text: event.target.value })}
+                    />
+                    <span id={`altf-help-${index}`} className={styles.srOnly}>Một ý duy nhất, không gài bằng diễn đạt mơ hồ. {statement.text.length}/{MAX_TF_STATEMENT_LENGTH}</span>
+                    {errors[`statement-${index}`] && <strong id={`altf-error-${index}`} className={styles.fieldError} role="alert">{errors[`statement-${index}`]}</strong>}
+                  </AdminV2Field>
+                  <fieldset className={styles.answerGrid} aria-describedby={errors[`answer-${index}`] ? `altf-answer-error-${index}` : undefined}>
+                    <legend>Đáp án chuẩn</legend>
+                    {(['T', 'F', 'NG'] as Answer[]).map((answer) => (
+                      <label key={answer} className={styles.answerOption}>
+                        <input type="radio" name={`answer-${index}`} value={answer} checked={statement.answer === answer} disabled={locked} onChange={() => updateStatement(index, { answer })} />
+                        <span><strong>{answer} · {ANSWER_LABEL[answer]}</strong><small>{ANSWER_HELP[answer]}</small></span>
+                      </label>
+                    ))}
+                    {errors[`answer-${index}`] && <strong id={`altf-answer-error-${index}`} className={styles.fieldError} role="alert">{errors[`answer-${index}`]}</strong>}
+                  </fieldset>
+                </li>
+              ))}
+            </ol>
+            <Button className={styles.addButton} variant="secondary" size="md" disabled={locked || draft.length >= MAX_TF_STATEMENTS} onClick={addStatement}>+ Thêm nhận định</Button>
+            <div className={styles.scoreTruth}>
+              <strong>Cách chấm thực tế</strong>
+              <ol>
+                <li>Mỗi câu được so khớp chính xác với T, F hoặc NG; không có chấm một phần trong từng câu.</li>
+                <li>Điểm toàn block = số câu đúng chia tổng số câu; câu bỏ trống tính sai.</li>
+                <li>Backend chỉ đánh dấu hoàn thành đúng khi học viên trả lời đúng 100% nhận định.</li>
+              </ol>
+            </div>
+          </section>
+        </div>
+        <aside className={styles.side}>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Định danh khối bài</p>
+            <h2 className={styles.cardTitle}>{collection.items.length ? `${collection.items.length} T/F block` : 'Chưa có block'}</h2>
+            {collection.items.length > 0 && (
+              <AdminV2Field label="Khối đang sửa" htmlFor="altf-block">
+                <select id="altf-block" className={styles.control} value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>
+                  {!baseline && <option value="">Block mới #{orderNum}</option>}
+                  {collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.statements.length} câu</option>)}
+                </select>
+              </AdminV2Field>
+            )}
+            <Button className={styles.fullBtn} variant="secondary" size="md" disabled={locked || Math.max(0, ...collection.items.map((item) => item.orderNum)) >= 200} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm T/F block</Button>
+            <dl className={styles.metaList}>
+              <div><dt>Mã bài tập</dt><dd><code className={adminV2Styles.code}>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div>
+              <div><dt>Thứ tự</dt><dd><code className={adminV2Styles.code}>#{orderNum}</code></dd></div>
+              <div><dt>Phiên bản</dt><dd><code className={adminV2Styles.code}>{baseline?.updatedAt || 'expected_absent'}</code></dd></div>
+              <div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div>
+            </dl>
+          </section>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Xuất bản</p>
+            <fieldset className={styles.statusFieldset}>
+              <legend>Trạng thái đích</legend>
+              {(['draft', 'published', 'archived'] as Status[]).map((status) => (
+                <label className={styles.radioOption} key={status}>
+                  <input type="radio" name="tf-status" checked={targetStatus === status} disabled={locked || (status === 'published' && Boolean(competingPublished))} onChange={() => { setTargetStatus(status); setErrors((current) => ({ ...current, form: '' })); }} />
+                  <span><strong>{STATUS_LABEL[status]}</strong><small>{status === 'draft' ? 'Chưa phục vụ người học.' : status === 'published' ? 'Nội dung cha phải đã xuất bản và không có khối T/F xuất bản nào khác.' : 'Giữ khối nhưng không phục vụ người học.'}</small></span>
+                </label>
+              ))}
+            </fieldset>
+            {competingPublished && <p className={styles.pubNote}>Block #{competingPublished.orderNum} đang phục vụ người học. Mỗi content chỉ có một T/F block published; hãy chuyển block đó về nháp hoặc lưu trữ trước.</p>}
+            {targetStatus === 'published' && content.status !== 'published' && <p className={styles.pubNote}>Khối có thể được lưu ở trạng thái đã xuất bản, nhưng người học chưa thấy cho tới khi nội dung cha cũng được xuất bản.</p>}
+          </section>
+        </aside>
+      </section>
+      <footer className={cx('altf-actions', styles.actions)}>
+        <div className={styles.actionsStatus}>
+          <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
+          <span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span>
+        </div>
+        <div className={styles.actionsButtons}>
+          <Button variant="secondary" size="md" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</Button>
+          <Button variant="secondary" size="md" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</Button>
+          <Button className="adm-btn-primary" variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
+            {busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}
+          </Button>
+        </div>
+      </footer>
+      <AdminV2Dialog
+        open={confirm !== null}
+        size="sm"
+        title={confirm === 'leave' ? 'Rời trình sửa và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'}
+        describedBy={confirmDescId}
+        busy={false}
+        onClose={() => setConfirm(null)}
+        actions={
+          <>
+            <Button variant="secondary" size="md" onClick={() => setConfirm(null)}>Tiếp tục sửa</Button>
+            <Button variant="danger" size="md" onClick={applyConfirm}>{confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</Button>
+          </>
+        }
+      >
+        <p id={confirmDescId} className={styles.confirmDesc}>
+          {confirm === 'discard-pending'
+            ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.'
+            : 'Thay đổi chưa lưu sẽ không thể khôi phục.'}
+        </p>
+      </AdminV2Dialog>
+    </AdminV2Page>
+  );
 }
