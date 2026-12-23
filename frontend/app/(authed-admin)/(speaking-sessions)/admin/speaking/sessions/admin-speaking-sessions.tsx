@@ -3,9 +3,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2StatusBanner,
+  Button,
+  Notice,
+  PageState,
+  adminV2MessageOf,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { topicLabel } from '@/lib/speaking-topic-label.mjs';
+
+import styles from './admin-speaking-sessions.module.css';
 import {
   getAdminSpeakingSessionDetail,
   getAdminSpeakingSessions,
@@ -39,12 +53,12 @@ function formatTime(value: string | null) {
   return Number.isNaN(date.getTime()) ? 'Không rõ' : new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' }).format(date);
 }
 
-function bandTone(value: number | null) {
-  return value == null ? '' : value >= 7 ? ' is-good' : value >= 5.5 ? ' is-mid' : ' is-low';
+function bandToneClass(value: number | null) {
+  return value == null ? '' : value >= 7 ? styles.bandGood : value >= 5.5 ? styles.bandMid : styles.bandLow;
 }
 
 function Band({ value }: { value: number | null }) {
-  return <span className={`ass-band${bandTone(value)}`}>{value == null ? '—' : value.toFixed(1)}</span>;
+  return <span className={cx(styles.band, bandToneClass(value))}>{value == null ? '—' : value.toFixed(1)}</span>;
 }
 
 function isAbandonedSession(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive'>) {
@@ -60,6 +74,12 @@ function statusTone(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive'>) {
   if (isAbandonedSession(row)) return 'is-archived';
   if (row.status === 'in_progress') return 'is-soon';
   return row.status === 'completed' ? 'is-active' : row.status === 'grading_failed' ? 'is-warning' : 'is-archived';
+}
+
+function statusToneClass(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive'>) {
+  if (isAbandonedSession(row)) return styles.statusArchived;
+  if (row.status === 'in_progress') return styles.statusSoon;
+  return row.status === 'completed' ? styles.statusActive : row.status === 'grading_failed' ? styles.statusWarning : styles.statusArchived;
 }
 
 function statusTitle(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive' | 'resumeExpiresAt'>) {
@@ -80,7 +100,7 @@ function FeedbackReport({ feedback }: { feedback: SpeakingFeedback | null }) {
     ['Lỗi ngữ pháp', feedback.grammarIssues], ['Lỗi từ vựng', feedback.vocabularyIssues],
   ] as const;
   const hasContent = sections.some(([, value]) => value) || lists.some(([, value]) => value.length);
-  return <details className="ass-feedback"><summary>Báo cáo nhận xét</summary><div className="ass-feedback__body">
+  return <details className={styles.feedback}><summary>Báo cáo nhận xét</summary><div className={styles.feedbackBody}>
     {!hasContent && <p>Đã chấm nhưng không có nội dung nhận xét để hiển thị.</p>}
     {sections.map(([label, value]) => value && <section key={label}><h5>{label}</h5><p>{value}</p></section>)}
     {lists.map(([label, values]) => values.length > 0 && <section key={label}><h5>{label}</h5><ul>{values.map((value, index) => <li key={`${label}-${index}`}>{value}</li>)}</ul></section>)}
@@ -100,39 +120,39 @@ function SessionDetail({
 }) {
   const responseMap = useMemo(() => new Map(data.responses.map((response) => [response.questionId, response])), [data.responses]);
   const degraded = data.userLookupFailed || data.questionsLookupFailed || data.responsesLookupFailed || data.fullTestSiblingsLookupFailed || data.malformedQuestions > 0 || data.malformedResponses > 0;
-  return <div className="ass-detail">
-    {degraded && <div className="ass-warning" role="alert"><strong>Chi tiết chưa đầy đủ.</strong><span>{[
+  return <div className={styles.detail}>
+    {degraded && <Notice kind="warning" title="Chi tiết chưa đầy đủ.">{[
       data.userLookupFailed ? 'Không tra được hồ sơ học viên.' : '', data.questionsLookupFailed ? 'Không đọc được câu hỏi.' : '',
       data.responsesLookupFailed ? 'Không đọc được câu trả lời.' : '', data.malformedQuestions ? `${data.malformedQuestions} câu hỏi sai định dạng.` : '',
       data.malformedResponses ? `${data.malformedResponses} câu trả lời sai định dạng.` : '',
       data.fullTestSiblingsLookupFailed ? 'Không xác minh được các Part cùng Full Test.' : '',
-    ].filter(Boolean).join(' ')}</span></div>}
-    <dl className="ass-detail__meta">
+    ].filter(Boolean).join(' ')}</Notice>}
+    <dl className={styles.detailMeta}>
       <div><dt>Session ID</dt><dd><code>{data.id}</code></dd></div>
       <div><dt>Học viên</dt><dd>{data.userDisplayName || data.userEmail || data.userId || 'Không rõ'}{data.userLookupFailed && <small>Lookup hồ sơ lỗi</small>}</dd></div>
       <div><dt>Mode</dt><dd>{MODE[data.mode || ''] || data.mode || '—'}{data.part != null && ` · Part ${data.part}`}</dd></div>
-      <div><dt>Trạng thái</dt><dd><span className={`adm-status-pill ${statusTone(data)}`} title={statusTitle(data)}>{statusLabel(data)}</span></dd></div>
+      <div><dt>Trạng thái</dt><dd><span className={cx('adm-status-pill', statusTone(data), styles.statusPill, statusToneClass(data))} title={statusTitle(data)}>{statusLabel(data)}</span></dd></div>
       <div><dt>Chủ đề</dt><dd>{topicLabel(data.topic) || '—'}</dd></div>
       <div><dt>Bắt đầu</dt><dd>{formatTime(data.startedAt)}</dd></div>
     </dl>
-    <section className="ass-score-panel" aria-label="Band hiện tại">
-      <div className="ass-score-panel__overall"><span>Overall</span><Band value={data.overallBand} /></div>
+    <section className={styles.scorePanel} aria-label="Band hiện tại">
+      <div className={styles.scoreOverall}><span>Overall</span><Band value={data.overallBand} /></div>
       {[['FC', data.bandFc], ['LR', data.bandLr], ['GRA', data.bandGra], ['P', data.bandP]].map(([label, value]) => <div key={String(label)}><span>{label}</span><Band value={value as number | null} /></div>)}
     </section>
-    {data.errorCode && <section className="ass-error-card" role="alert"><div><span>{ERROR[data.errorCode] || data.errorCode}</span><strong>{data.failedStep || 'Không rõ bước lỗi'}</strong></div><p>{data.errorMessage || 'Không có mô tả lỗi.'}</p><time dateTime={data.lastErrorAt || undefined}>{formatTime(data.lastErrorAt)}</time></section>}
+    {data.errorCode && <section className={styles.errorCard} role="alert"><div className={styles.errorCardHead}><span className={styles.errorCardBadge}>{ERROR[data.errorCode] || data.errorCode}</span><strong>{data.failedStep || 'Không rõ bước lỗi'}</strong></div><p>{data.errorMessage || 'Không có mô tả lỗi.'}</p><time dateTime={data.lastErrorAt || undefined}>{formatTime(data.lastErrorAt)}</time></section>}
     {(() => {
       const repairControls = (
-        <section className="ass-repair"><div><p className="acd-eyebrow">Repair controls</p><h3>Khôi phục kết quả canonical</h3><span>Repair chỉ chấm các câu lỗi/thiếu. Full regrade có thể thay đổi cả điểm đang hợp lệ.</span></div><div>
-          <button className="adm-btn-secondary" type="button" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'repair', sessionId: data.id })}>Repair câu lỗi</button>
-          <button className="adm-btn-secondary" type="button" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'rebuild', sessionId: data.id, detailId: data.id, full: false, p2Id: null, p3Id: null })}>Tổng hợp lại</button>
-          {data.mode === 'test_full' && <button className="adm-btn-secondary" type="button" disabled={busy || data.responsesLookupFailed || data.fullTestSiblingsLookupFailed || !data.p1SessionId || !data.p2SessionId || !data.p3SessionId} title={!data.p1SessionId || !data.p2SessionId || !data.p3SessionId ? 'Full Test chưa có đủ ba Part để tổng hợp.' : undefined} onClick={() => onAction({ kind: 'rebuild', sessionId: data.p1SessionId!, detailId: data.id, full: true, p2Id: data.p2SessionId, p3Id: data.p3SessionId })}>Tổng hợp Full Test</button>}
-          <button className="adm-btn-danger" type="button" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'force', sessionId: data.id })}>Full regrade</button>
+        <section className={styles.repair}><div><p className={adminV2Styles.eyebrow}>Repair controls</p><h3 className={styles.repairTitle}>Khôi phục kết quả canonical</h3><span className={styles.repairCopy}>Repair chỉ chấm các câu lỗi/thiếu. Full regrade có thể thay đổi cả điểm đang hợp lệ.</span></div><div className={styles.repairButtons}>
+          <Button variant="secondary" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'repair', sessionId: data.id })}>Repair câu lỗi</Button>
+          <Button variant="secondary" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'rebuild', sessionId: data.id, detailId: data.id, full: false, p2Id: null, p3Id: null })}>Tổng hợp lại</Button>
+          {data.mode === 'test_full' && <Button variant="secondary" disabled={busy || data.responsesLookupFailed || data.fullTestSiblingsLookupFailed || !data.p1SessionId || !data.p2SessionId || !data.p3SessionId} title={!data.p1SessionId || !data.p2SessionId || !data.p3SessionId ? 'Full Test chưa có đủ ba Part để tổng hợp.' : undefined} onClick={() => onAction({ kind: 'rebuild', sessionId: data.p1SessionId!, detailId: data.id, full: true, p2Id: data.p2SessionId, p3Id: data.p3SessionId })}>Tổng hợp Full Test</Button>}
+          <Button variant="danger" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'force', sessionId: data.id })}>Full regrade</Button>
         </div></section>
       );
       return classView ? (
         <details
           key={`${data.id}:${Boolean(data.errorCode)}`}
-          className="ass-feedback ass-repair-details"
+          className={cx(styles.feedback, 'ass-repair-details')}
           open={Boolean(data.errorCode)}
         >
           <summary>Công cụ khôi phục điểm (gọi AI, đổi điểm lớp)</summary>
@@ -140,17 +160,17 @@ function SessionDetail({
         </details>
       ) : repairControls;
     })()}
-    {!data.questions.length && !data.questionsLookupFailed ? <div className="acd-state"><strong>Session chưa có câu hỏi</strong><span>Không có dữ liệu câu hỏi để đối chiếu.</span></div> : <div className="ass-responses">{data.questions.map((question, index) => {
+    {!data.questions.length && !data.questionsLookupFailed ? <PageState kind="empty" title="Session chưa có câu hỏi" body="Không có dữ liệu câu hỏi để đối chiếu." /> : <div className={styles.responses}>{data.questions.map((question, index) => {
       const response = responseMap.get(question.id);
-      return <article className="ass-response" key={question.id}><header><span>Q{index + 1}</span><h4>{question.text || 'Câu hỏi không có nội dung'}</h4>{response && <Band value={response.overallBand} />}</header>
-        {question.cueBullets.length || question.cueReflection ? <div className="ass-cue-card"><strong>You should say:</strong>{question.cueBullets.length ? <ul>{question.cueBullets.map((bullet, bulletIndex) => <li key={`${bulletIndex}:${bullet}`}>{bullet}</li>)}</ul> : null}{question.cueReflection ? <p>{question.cueReflection}</p> : null}</div> : null}
-        {!response ? <p className="ass-muted">Chưa có câu trả lời.</p> : <>
-          <div className="ass-response__status"><span>STT <strong>{response.sttStatus || '—'}</strong></span><span>Grading <strong>{response.gradingStatus || '—'}</strong></span></div>
-          {response.audioUrl ? <audio controls preload="none" src={response.audioUrl}>Trình duyệt không hỗ trợ audio.</audio> : response.audioStored ? <p className="ass-warning is-compact">Audio có trong storage nhưng chưa lấy được URL phát an toàn.</p> : <p className="ass-muted">Không có audio.</p>}
-          {response.transcript ? <blockquote className="ass-transcript">{response.transcript}</blockquote> : <p className="ass-muted">Chưa có transcript.</p>}
+      return <article className={styles.response} key={question.id}><header className={styles.responseHead}><span className={styles.responseBadge}>Q{index + 1}</span><h4 className={styles.responseTitle}>{question.text || 'Câu hỏi không có nội dung'}</h4>{response && <Band value={response.overallBand} />}</header>
+        {question.cueBullets.length || question.cueReflection ? <div className={styles.cueCard}><strong>You should say:</strong>{question.cueBullets.length ? <ul>{question.cueBullets.map((bullet, bulletIndex) => <li key={`${bulletIndex}:${bullet}`}>{bullet}</li>)}</ul> : null}{question.cueReflection ? <p>{question.cueReflection}</p> : null}</div> : null}
+        {!response ? <p className={styles.muted}>Chưa có câu trả lời.</p> : <>
+          <div className={styles.responseStatus}><span>STT <strong>{response.sttStatus || '—'}</strong></span><span>Grading <strong>{response.gradingStatus || '—'}</strong></span></div>
+          {response.audioUrl ? <audio controls preload="none" src={response.audioUrl}>Trình duyệt không hỗ trợ audio.</audio> : response.audioStored ? <Notice kind="warning" live="none">Audio có trong storage nhưng chưa lấy được URL phát an toàn.</Notice> : <p className={styles.muted}>Không có audio.</p>}
+          {response.transcript ? <blockquote className={styles.transcript}>{response.transcript}</blockquote> : <p className={styles.muted}>Chưa có transcript.</p>}
           <FeedbackReport feedback={response.feedback} />
           {(!classView || speakingResponseNeedsRepair(response)) && (
-            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => onAction({ kind: 'response', responseId: response.id, sessionId: data.id })}>Chấm lại câu này</button>
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => onAction({ kind: 'response', responseId: response.id, sessionId: data.id })}>Chấm lại câu này</Button>
           )}
         </>}
       </article>;
@@ -229,7 +249,7 @@ export function AdminSpeakingSessions() {
       setHasMore(normalized.returnedCount === PAGE_LIMIT);
       return true;
     } catch (caught) {
-      if (requestId === listSequence.current && profileId.current === account) setListError(messageOf(caught));
+      if (requestId === listSequence.current && profileId.current === account) setListError(adminV2MessageOf(caught));
       return false;
     } finally {
       if (requestId === listSequence.current && profileId.current === account) { setLoading(false); setLoadingMore(false); }
@@ -246,7 +266,7 @@ export function AdminSpeakingSessions() {
       if (!normalized) throw new Error('Chi tiết session không đúng định dạng.');
       setDetail(normalized); return true;
     } catch (caught) {
-      if (requestId === detailSequence.current && profileId.current === account) setDetailError(messageOf(caught));
+      if (requestId === detailSequence.current && profileId.current === account) setDetailError(adminV2MessageOf(caught));
       return false;
     } finally { if (requestId === detailSequence.current && profileId.current === account) setDetailLoading(false); }
   }, [profile.id]);
@@ -326,7 +346,7 @@ export function AdminSpeakingSessions() {
       setBanner(detailOk && listOk && !partialResult
         ? { kind: 'success', text: `${successText} Đã đồng bộ lại từ máy chủ.` }
         : { kind: 'error', text: detailOk && listOk ? `${successText} Session vẫn cần được kiểm tra.` : `${successText} Nhưng chưa đọc lại được toàn bộ trạng thái chuẩn; hãy tải lại trước khi tiếp tục.` });
-    } catch (caught) { if (profileId.current === account) setBanner({ kind: 'error', text: `Không hoàn tất thao tác: ${messageOf(caught)}` }); }
+    } catch (caught) { if (profileId.current === account) setBanner({ kind: 'error', text: `Không hoàn tất thao tác: ${adminV2MessageOf(caught)}` }); }
     finally { mutationLock.current = false; setMutationBusy(false); setConfirming(null); }
   };
 
@@ -336,33 +356,51 @@ export function AdminSpeakingSessions() {
     ? (safeCohort ? `/admin/classes/${encodeURIComponent(safeCohort)}` : '/admin/classes')
     : '/admin/speaking';
   const backLabel = viewState.isClassView ? '← Về lớp' : '← Speaking workspace';
-  return <main className="ass-shell">
-    <header className="ass-header"><div><p className="acd-eyebrow">Speaking · Kiểm định chất lượng</p><h1>{viewState.isClassView ? 'Bài Speaking của lớp' : 'Sessions & grading'}</h1><p>{viewState.isClassView ? 'Nghe lại bằng chứng và khôi phục điểm cho phiên được mở từ lớp.' : 'Tìm phiên luyện nói, nghe lại bằng chứng và khôi phục điểm từ dữ liệu máy chủ.'}</p></div>{viewState.isClassView ? <div className="ass-header__actions"><a className="adm-btn-secondary" href="/admin/speaking/sessions">Mở không gian chung</a><a className="adm-btn-secondary" href={backHref}>{backLabel}</a></div> : <a className="adm-btn-secondary" href={backHref}>{backLabel}</a>}</header>
-    {!viewState.isClassView && <section className="ass-filters" aria-label="Bộ lọc session"><Field label="Email chính xác / User ID"><input value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') apply(); }} placeholder="hv@example.com" /></Field>
-      <Field label="Mode"><select value={draft.mode} onChange={(event) => setDraft({ ...draft, mode: event.target.value })}><option value="">Tất cả</option><option value="practice">Luyện tập</option><option value="test_part">Thi từng Part</option><option value="test_full">Full Test</option></select></Field>
-      <Field label="Trạng thái"><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="">Tất cả</option><option value="in_progress">Đang làm</option><option value="completed">Hoàn tất</option><option value="grading_failed">Chấm lỗi</option></select><small className="ass-muted">Bộ lọc “Đang làm” vẫn gồm cả phiên bỏ dở.</small></Field>
-      <Field label="Lỗi"><select value={draft.error} onChange={(event) => setDraft({ ...draft, error: event.target.value })}><option value="">Tất cả</option><option value="has_error">Có lỗi</option><option value="stt_failed">STT lỗi</option><option value="grading_failed">Chấm lỗi</option><option value="save_failed">Lưu lỗi</option><option value="pdf_failed">PDF lỗi</option></select></Field>
-      <Field label="Từ ngày"><input type="date" value={draft.dateFrom} onChange={(event) => setDraft({ ...draft, dateFrom: event.target.value })} /></Field><Field label="Đến ngày"><input type="date" value={draft.dateTo} onChange={(event) => setDraft({ ...draft, dateTo: event.target.value })} /></Field>
-      <div className="ass-filter-actions"><button className="adm-btn-primary" type="button" onClick={apply}>Áp dụng</button><button className="adm-btn-secondary" type="button" onClick={reset}>Đặt lại</button></div>
+  return <AdminV2Page className={styles.shell}>
+    <AdminV2Header
+      eyebrow="Speaking · Kiểm định chất lượng"
+      title={viewState.isClassView ? 'Bài Speaking của lớp' : 'Sessions & grading'}
+      subtitle={viewState.isClassView ? 'Nghe lại bằng chứng và khôi phục điểm cho phiên được mở từ lớp.' : 'Tìm phiên luyện nói, nghe lại bằng chứng và khôi phục điểm từ dữ liệu máy chủ.'}
+      actions={viewState.isClassView ? (
+        <div className={styles.headerActions}>
+          <a className={styles.actionLink} href="/admin/speaking/sessions">Mở không gian chung</a>
+          <a className={styles.actionLink} href={backHref}>{backLabel}</a>
+        </div>
+      ) : (
+        <a className={styles.actionLink} href={backHref}>{backLabel}</a>
+      )}
+    />
+    {!viewState.isClassView && <section className={cx('ass-filters', styles.filters)} aria-label="Bộ lọc session">
+      <AdminV2Field className={styles.filterField} label="Email chính xác / User ID"><input className={styles.filterInput} value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') apply(); }} placeholder="hv@example.com" /></AdminV2Field>
+      <AdminV2Field className={styles.filterField} label="Mode"><select className={styles.filterSelect} value={draft.mode} onChange={(event) => setDraft({ ...draft, mode: event.target.value })}><option value="">Tất cả</option><option value="practice">Luyện tập</option><option value="test_part">Thi từng Part</option><option value="test_full">Full Test</option></select></AdminV2Field>
+      <AdminV2Field className={styles.filterField} label="Trạng thái" hint="Bộ lọc “Đang làm” vẫn gồm cả phiên bỏ dở."><select className={styles.filterSelect} value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="">Tất cả</option><option value="in_progress">Đang làm</option><option value="completed">Hoàn tất</option><option value="grading_failed">Chấm lỗi</option></select></AdminV2Field>
+      <AdminV2Field className={styles.filterField} label="Lỗi"><select className={styles.filterSelect} value={draft.error} onChange={(event) => setDraft({ ...draft, error: event.target.value })}><option value="">Tất cả</option><option value="has_error">Có lỗi</option><option value="stt_failed">STT lỗi</option><option value="grading_failed">Chấm lỗi</option><option value="save_failed">Lưu lỗi</option><option value="pdf_failed">PDF lỗi</option></select></AdminV2Field>
+      <AdminV2Field className={styles.filterField} label="Từ ngày"><input className={styles.filterInput} type="date" value={draft.dateFrom} onChange={(event) => setDraft({ ...draft, dateFrom: event.target.value })} /></AdminV2Field>
+      <AdminV2Field className={styles.filterField} label="Đến ngày"><input className={styles.filterInput} type="date" value={draft.dateTo} onChange={(event) => setDraft({ ...draft, dateTo: event.target.value })} /></AdminV2Field>
+      <div className={cx('ass-filter-actions', styles.filterActions)}><Button onClick={apply}>Áp dụng</Button><Button variant="secondary" onClick={reset}>Đặt lại</Button></div>
     </section>}
-    <StatusBanner banner={banner} />
+    <AdminV2StatusBanner banner={banner} />
     {viewState.isClassView ? (
-      <div className="acd-state" role={selectedId ? 'status' : undefined}>
-        <strong>{selectedId ? 'Đang mở bài Speaking của lớp' : 'Chọn bài từ lớp để kiểm tra'}</strong>
-        <span>{selectedId ? 'Đóng hộp thoại để quay về lớp, hoặc dùng nút mở không gian chung ở trên.' : 'Chế độ Bài Speaking của lớp chỉ mở chi tiết phiên được chọn từ danh sách lớp.'}</span>
-        {!selectedId && <button className="adm-btn-primary" type="button" onClick={() => router.replace(backHref)}>Quay về lớp</button>}
-      </div>
+      <PageState
+        kind={selectedId ? 'loading' : 'empty'}
+        title={selectedId ? 'Đang mở bài Speaking của lớp' : 'Chọn bài từ lớp để kiểm tra'}
+        body={selectedId ? 'Đóng hộp thoại để quay về lớp, hoặc dùng nút mở không gian chung ở trên.' : 'Chế độ Bài Speaking của lớp chỉ mở chi tiết phiên được chọn từ danh sách lớp.'}
+        action={!selectedId ? <Button onClick={() => router.replace(backHref)}>Quay về lớp</Button> : undefined}
+      />
     ) : (
       <>
-        {snapshot?.key === key && snapshot.malformed > 0 && <div className="ass-warning" role="alert"><strong>Có dữ liệu sai định dạng.</strong><span>{snapshot.malformed} session không an toàn đã bị loại khỏi bảng.</span></div>}
-        {rows.some((row) => row.userLookupFailed) && <div className="ass-warning" role="alert"><strong>Không tra được hồ sơ học viên.</strong><span>User ID vẫn được giữ nguyên; email không được giả thành trống.</span></div>}
-        {listError && <div className="acd-state is-error" role="alert"><strong>{rows.length ? 'Không thể làm mới — đang giữ dữ liệu đã đọc trước đó.' : 'Không tải được sessions.'}</strong><span>{listError}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadList(filters, true)}>Thử lại</button></div>}
-        {loading && !rows.length ? <div className="acd-state" role="status"><strong>Đang đọc sessions…</strong><span>Đối chiếu trạng thái grading và hồ sơ học viên.</span></div> : !rows.length && !listError ? <div className="acd-state"><strong>Không có session khớp bộ lọc</strong><span>Thử bỏ bớt điều kiện hoặc chọn khoảng ngày dài hơn.</span></div> : <section className="ass-table-panel"><header><div><p className="acd-eyebrow">Danh sách phiên luyện nói</p><h2>{rows.length.toLocaleString('vi-VN')} session đã tải</h2></div><button className="adm-btn-secondary" type="button" disabled={loading} onClick={() => void loadList(filters, true)}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></header><div className="ass-table-wrap" role="region" aria-label="Bảng Sessions Speaking" tabIndex={0}><table><thead><tr><th>Session</th><th>Học viên</th><th>Mode</th><th>Chủ đề</th><th>Band</th><th>Trạng thái</th><th>Lỗi</th><th>Bắt đầu</th><th><span className="sr-only">Hành động</span></th></tr></thead><tbody>{rows.map((row) => <tr key={row.id} className={row.errorCode ? 'has-error' : ''}><td data-label="Session"><code>{row.id.slice(0, 8)}…</code></td><td data-label="Học viên"><strong>{row.userEmail || row.userId || 'Không rõ'}</strong>{row.userLookupFailed && <small>Tra cứu lỗi</small>}</td><td data-label="Mode"><span>{MODE[row.mode || ''] || row.mode || '—'}{row.part != null && ` · P${row.part}`}</span></td><td data-label="Chủ đề"><span className="ass-topic">{topicLabel(row.topic) || '—'}</span></td><td data-label="Band"><Band value={row.overallBand} /></td><td data-label="Trạng thái"><span className={`adm-status-pill ${statusTone(row)}`} title={statusTitle(row)}>{statusLabel(row)}</span></td><td data-label="Lỗi">{row.errorCode ? <span className="ass-error-pill">{ERROR[row.errorCode] || row.errorCode}</span> : '—'}</td><td data-label="Bắt đầu"><time dateTime={row.startedAt || undefined}>{formatTime(row.startedAt)}</time></td><td><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => open(row.id)}>Kiểm tra</button></td></tr>)}</tbody></table></div>{hasMore && <div className="ass-more"><button className="adm-btn-secondary" type="button" disabled={loadingMore} onClick={() => void loadList(filters, false)}>{loadingMore ? 'Đang tải…' : 'Tải thêm 50 session'}</button></div>}</section>}
+        {snapshot?.key === key && snapshot.malformed > 0 && <Notice kind="warning" title="Có dữ liệu sai định dạng.">{snapshot.malformed} session không an toàn đã bị loại khỏi bảng.</Notice>}
+        {rows.some((row) => row.userLookupFailed) && <Notice kind="warning" title="Không tra được hồ sơ học viên.">User ID vẫn được giữ nguyên; email không được giả thành trống.</Notice>}
+        {listError && <Notice kind="error" title={rows.length ? 'Không thể làm mới — đang giữ dữ liệu đã đọc trước đó.' : 'Không tải được sessions.'} action={<Button variant="secondary" size="sm" onClick={() => void loadList(filters, true)}>Thử lại</Button>}>{listError}</Notice>}
+        {loading && !rows.length ? <PageState kind="loading" title="Đang đọc sessions…" body="Đối chiếu trạng thái grading và hồ sơ học viên." /> : !rows.length && !listError ? <PageState kind="empty" title="Không có session khớp bộ lọc" body="Thử bỏ bớt điều kiện hoặc chọn khoảng ngày dài hơn." /> : <section className={styles.tablePanel}><header className={styles.tablePanelHead}><div><p className={adminV2Styles.eyebrow}>Danh sách phiên luyện nói</p><h2 className={adminV2Styles.sectionTitle}>{rows.length.toLocaleString('vi-VN')} session đã tải</h2></div><Button variant="secondary" disabled={loading} onClick={() => void loadList(filters, true)}>{loading ? 'Đang làm mới…' : 'Làm mới'}</Button></header><div className={cx('ass-table-wrap', styles.tableWrap)} role="region" aria-label="Bảng Sessions Speaking" tabIndex={0}><table className={styles.table}><thead><tr><th>Session</th><th>Học viên</th><th>Mode</th><th>Chủ đề</th><th>Band</th><th>Trạng thái</th><th>Lỗi</th><th>Bắt đầu</th><th><span className={styles.srOnly}>Hành động</span></th></tr></thead><tbody>{rows.map((row) => <tr key={row.id} className={row.errorCode ? styles.hasError : ''}><td data-label="Session"><code>{row.id.slice(0, 8)}…</code></td><td data-label="Học viên"><strong>{row.userEmail || row.userId || 'Không rõ'}</strong>{row.userLookupFailed && <small>Tra cứu lỗi</small>}</td><td data-label="Mode"><span>{MODE[row.mode || ''] || row.mode || '—'}{row.part != null && ` · P${row.part}`}</span></td><td data-label="Chủ đề"><span className={styles.topic}>{topicLabel(row.topic) || '—'}</span></td><td data-label="Band"><Band value={row.overallBand} /></td><td data-label="Trạng thái"><span className={cx('adm-status-pill', statusTone(row), styles.statusPill, statusToneClass(row))} title={statusTitle(row)}>{statusLabel(row)}</span></td><td data-label="Lỗi">{row.errorCode ? <span className={styles.errorPill}>{ERROR[row.errorCode] || row.errorCode}</span> : '—'}</td><td data-label="Bắt đầu"><time dateTime={row.startedAt || undefined}>{formatTime(row.startedAt)}</time></td><td><Button variant="secondary" size="sm" onClick={() => open(row.id)}>Kiểm tra</Button></td></tr>)}</tbody></table></div>{hasMore && <div className={styles.more}><Button variant="secondary" disabled={loadingMore} onClick={() => void loadList(filters, false)}>{loadingMore ? 'Đang tải…' : 'Tải thêm 50 session'}</Button></div>}</section>}
       </>
     )}
-    <Dialog open={Boolean(selectedId) && !confirming} title={detail ? `${detail.userDisplayName || detail.userEmail || 'Session'} · ${detail.id.slice(0, 8)}` : 'Chi tiết session'} description={detail ? `${MODE[detail.mode || ''] || detail.mode || 'Không rõ mode'} · ${formatTime(detail.startedAt)}` : 'Đang đọc nguồn dữ liệu chuẩn'} onClose={close} busy={mutationBusy} panelClassName="ass-detail-dialog" actions={<><button className="adm-btn-secondary" type="button" disabled={detailLoading || mutationBusy || !selectedId} onClick={() => selectedId && void loadDetail(selectedId)}>{detailLoading ? 'Đang tải…' : 'Tải lại chi tiết'}</button><button className="adm-btn-primary" type="button" disabled={mutationBusy} onClick={close}>Đóng</button></>}>
-      {detailError && <div className="acd-state is-error" role="alert"><strong>Không tải được session</strong><span>{detailError}</span></div>}{detailLoading && !detail && <div className="acd-state" role="status">Đang tải chi tiết…</div>}{detail && <SessionDetail data={detail} busy={mutationBusy} onAction={setConfirming} classView={viewState.isClassView} />}
-    </Dialog>
-    <Dialog open={Boolean(confirming)} title={copy.title} description={copy.description} onClose={() => setConfirming(null)} busy={mutationBusy} actions={<><button className="adm-btn-secondary" type="button" disabled={mutationBusy} onClick={() => setConfirming(null)}>Hủy</button><button className={confirming?.kind === 'force' ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" disabled={mutationBusy} onClick={() => void executeAction()}>{mutationBusy ? 'Đang xử lý…' : copy.button}</button></>} />
-  </main>;
+    <AdminV2Dialog open={Boolean(selectedId) && !confirming} size="md" title={detail ? `${detail.userDisplayName || detail.userEmail || 'Session'} · ${detail.id.slice(0, 8)}` : 'Chi tiết session'} onClose={close} busy={mutationBusy} className={cx('ass-detail-dialog', styles.detailDialog)} actions={<><Button variant="secondary" disabled={detailLoading || mutationBusy || !selectedId} onClick={() => selectedId && void loadDetail(selectedId)}>{detailLoading ? 'Đang tải…' : 'Tải lại chi tiết'}</Button><Button disabled={mutationBusy} onClick={close}>Đóng</Button></>}>
+      <p className={styles.dialogDescription}>{detail ? `${MODE[detail.mode || ''] || detail.mode || 'Không rõ mode'} · ${formatTime(detail.startedAt)}` : 'Đang đọc nguồn dữ liệu chuẩn'}</p>
+      {detailError && <Notice kind="error" title="Không tải được session">{detailError}</Notice>}{detailLoading && !detail && <PageState kind="loading" title="Đang tải chi tiết…" />}{detail && <SessionDetail data={detail} busy={mutationBusy} onAction={setConfirming} classView={viewState.isClassView} />}
+    </AdminV2Dialog>
+    <AdminV2Dialog open={Boolean(confirming)} role="alertdialog" tone={confirming?.kind === 'force' ? 'warning' : 'default'} title={copy.title} onClose={() => setConfirming(null)} busy={mutationBusy} actions={<><Button variant="secondary" disabled={mutationBusy} onClick={() => setConfirming(null)}>Hủy</Button><Button variant={confirming?.kind === 'force' ? 'danger' : 'primary'} disabled={mutationBusy} onClick={() => void executeAction()}>{mutationBusy ? 'Đang xử lý…' : copy.button}</Button></>}>
+      <p className={styles.dialogDescription}>{copy.description}</p>
+    </AdminV2Dialog>
+  </AdminV2Page>;
 }

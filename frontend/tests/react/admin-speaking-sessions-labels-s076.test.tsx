@@ -28,6 +28,10 @@ vi.mock('@/lib/admin-speaking-sessions-api', () => ({
 }));
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminV2Dialog uses native <dialog>).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   mockState.params = new URLSearchParams();
   mockState.replace.mockReset();
   mockState.getDetail.mockReset();
