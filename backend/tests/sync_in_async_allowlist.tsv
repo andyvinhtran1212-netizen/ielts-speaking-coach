@@ -861,11 +861,6 @@ routers/writing_student.py::claim_writing_assignment_renderer_affinity::db.execu
 routers/writing_student.py::claim_writing_assignment_renderer_affinity::routers.writing_student._resolve_active_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::export_my_essay_docx::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
 routers/writing_student.py::export_my_essay_docx::services.essay_service.get_essay_render_context	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::get_current_student::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::get_current_student::services.student_service.fetch_linked_student	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::get_my_assignment::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::get_my_assignment::routers.writing_student._resolve_active_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::get_my_assignment::services.writing_image_access.attach_signed_image_urls	1	G2	Existing sync helper reaches Storage signing; offload caller in G2.
 routers/writing_student.py::get_my_assignment_submission::routers.writing_student._replay_committed_submission	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::get_my_assignment_submission::routers.writing_student._resolve_active_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::get_my_essay::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
@@ -876,19 +871,11 @@ routers/writing_student.py::get_prompt_bank::db.execute	1	G2	Existing inline syn
 routers/writing_student.py::get_prompt_bank::services.test_data_visibility.hide_for	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::get_prompt_bank::services.writing_image_access.attach_signed_image_urls	1	G2	Existing sync helper reaches Storage signing; offload caller in G2.
 routers/writing_student.py::get_published_tip::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::get_timer_state::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/writing_student.py::list_my_assignments::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
 routers/writing_student.py::list_my_assignments::services.writing_image_access.attach_signed_image_urls	1	G2	Existing sync helper reaches Storage signing; offload caller in G2.
 routers/writing_student.py::list_my_essays::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
 routers/writing_student.py::list_published_tips::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::log_paste::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::log_paste::routers.writing_student._refresh_writing_renderer_lease	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::request_regrade::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::require_writing_permission::services.access_code_permissions.get_user_access_code_permissions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::require_writing_permission::services.access_code_permissions.student_has_writing_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::require_writing_permission::services.activation_gate.ensure_account_active	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::start_assignment::db.execute	3	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::start_assignment::routers.writing_student._refresh_writing_renderer_lease	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::submit_my_assignment::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
 routers/writing_student.py::submit_my_assignment::routers.writing_student._assignment_grading_tier	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::submit_my_assignment::routers.writing_student._persist_flagged_submission	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
@@ -900,9 +887,6 @@ routers/writing_student.py::submit_my_assignment::services.access_code_permissio
 routers/writing_student.py::submit_my_assignment::services.access_code_permissions.student_has_writing_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::submit_my_assignment::services.essay_service.create_essay_row_only	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/writing_student.py::submit_my_assignment::services.essay_service.schedule_grading_job	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::upsert_my_draft::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::upsert_my_draft::routers.writing_student._refresh_writing_renderer_lease	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::upsert_my_draft::routers.writing_student._resolve_active_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._assignment_item	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._existing_by_client	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
