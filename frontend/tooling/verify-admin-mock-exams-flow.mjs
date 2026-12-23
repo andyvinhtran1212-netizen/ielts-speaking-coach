@@ -345,6 +345,15 @@ check('mobile không tràn trang và control đạt 44px', mobile.width <= mobil
 const controls = await page.evaluate(() => [...document.querySelectorAll('main button, main a, main select, main summary, main input:not([type="checkbox"])')]
   .filter((node) => node.getClientRects().length).map((node) => ({ name: node.textContent?.trim() || node.tagName, height: node.getBoundingClientRect().height })));
 check('mobile mọi nút và ô nhập của trang cao từ 44px', controls.length > 0 && controls.every((item) => item.height >= 43.5), JSON.stringify(controls.filter((item) => item.height < 43.5)));
+const heldColumn = await page.evaluate(() => {
+  const box = document.querySelector('.mex-table-wrap');
+  box.scrollLeft = box.scrollWidth;
+  const cell = box.querySelector('tbody td:first-child');
+  const held = { scrolled: box.scrollLeft, offset: Math.abs(cell.getBoundingClientRect().left - box.getBoundingClientRect().left - box.clientLeft) };
+  box.scrollLeft = 0;
+  return held;
+});
+check('bảng kho đề cuộn ngang trong hộp và giữ cột đầu (ADMINIA-0074 FR-009)', heldColumn.scrolled > 0 && heldColumn.offset < 1.5, JSON.stringify(heldColumn));
 await page.locator('.mex-toolbar input').first().focus();
 await page.keyboard.press('Tab');
 const focusRing = await page.evaluate(() => { const style = getComputedStyle(document.activeElement); return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) }; });
