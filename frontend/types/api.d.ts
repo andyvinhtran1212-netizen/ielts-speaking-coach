@@ -28824,6 +28824,11 @@ export interface components {
             key: string;
             /** Href */
             href: string;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
         };
         /** TodayRepeatError */
         TodayRepeatError: {

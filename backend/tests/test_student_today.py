@@ -69,6 +69,10 @@ class _Q:
         self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) >= st._parse_ts(v))
         return self
 
+    def lte(self, f, v):
+        self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) <= st._parse_ts(v))
+        return self
+
     def order(self, f, desc=False):
         self.order_by = (f, desc)
         return self
@@ -471,14 +475,19 @@ def _session(sid, at, band=6.0, user="u-1", status="completed"):
 def test_three_results_same_instant_show_two_then_one_then_zero():
     at = NOW - timedelta(hours=1)
     db = _DB(_results_tables(essays=[_essay("e1", at), _essay("e2", at), _essay("e3", at)]))
-    seen = []
+    unseen_batches = []
+    cursors = []
     for _ in range(3):
         out = st.build_new_results(db, "u-1", NOW)
-        seen.append([r["key"] for r in out["new_results"]])
+        unseen_batches.append([r["key"] for r in out["new_results"] if not r["seen"]])
+        cursors.append(out["new_results_cursor"])
         if out["new_results_cursor"]:
             c = out["new_results_cursor"]
             st.advance_seen_cursor(db, "u-1", st._parse_ts(c["seen_until"]), c["seen_key"])
-    assert seen == [["writing:e2", "writing:e1"], ["writing:e3"], []]
+    assert unseen_batches == [["writing:e2", "writing:e1"], ["writing:e3"], []]
+    assert cursors[0]["seen_key"] == "writing:e2"
+    assert cursors[1]["seen_key"] == "writing:e3"
+    assert cursors[2] is None
 
 
 def test_oldest_two_first_newest_drawn_first_and_cursor_is_newer_of_two():
@@ -509,7 +518,124 @@ def test_only_delivered_writing_and_graded_own_speaking_after_cursor():
         sessions=[_session("noband", NOW, band=None), _session("other", NOW, user="u-2")],
     ))
     out = st.build_new_results(db, "u-1", NOW)
-    assert [r["key"] for r in out["new_results"]] == ["writing:after"]
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [
+        ("writing:after", False),
+        ("writing:before", True),
+    ]
+    assert out["new_results_cursor"]["seen_key"] == "writing:after"
+
+
+def test_two_new_results_after_seen_keep_both_with_seen_true_and_null_cursor():
+    db = _DB(_results_tables(essays=[
+        _essay("e1", NOW - timedelta(hours=3)),
+        _essay("e2", NOW - timedelta(hours=2)),
+    ]))
+    first = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in first["new_results"]] == [
+        ("writing:e2", False),
+        ("writing:e1", False),
+    ]
+    c = first["new_results_cursor"]
+    st.advance_seen_cursor(db, "u-1", st._parse_ts(c["seen_until"]), c["seen_key"])
+
+    second = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in second["new_results"]] == [
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert second["new_results_cursor"] is None
+
+
+def test_three_and_four_results_after_seeing_two_keep_unseen_on_top():
+    essays_3 = [
+        _essay("e1", NOW - timedelta(hours=5)),
+        _essay("e2", NOW - timedelta(hours=4)),
+        _essay("e3", NOW - timedelta(hours=3)),
+    ]
+    db3 = _DB(_results_tables(essays=essays_3))
+    c3 = st.build_new_results(db3, "u-1", NOW)["new_results_cursor"]
+    st.advance_seen_cursor(db3, "u-1", st._parse_ts(c3["seen_until"]), c3["seen_key"])
+    out3 = st.build_new_results(db3, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out3["new_results"]] == [
+        ("writing:e3", False),
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert out3["new_results_cursor"]["seen_key"] == "writing:e3"
+
+    essays_4 = essays_3 + [_essay("e4", NOW - timedelta(hours=2))]
+    db4 = _DB(_results_tables(essays=essays_4))
+    c4 = st.build_new_results(db4, "u-1", NOW)["new_results_cursor"]
+    st.advance_seen_cursor(db4, "u-1", st._parse_ts(c4["seen_until"]), c4["seen_key"])
+    out4 = st.build_new_results(db4, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out4["new_results"]] == [
+        ("writing:e4", False),
+        ("writing:e3", False),
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert out4["new_results_cursor"]["seen_key"] == "writing:e4"
+
+
+def test_more_than_50_seen_results_do_not_hide_unseen_result():
+    seen_at = NOW - timedelta(hours=2)
+    seen_essays = [
+        _essay(f"old-{i:02d}", NOW - timedelta(hours=3 + i // 10) - timedelta(seconds=i))
+        for i in range(55)
+    ]
+    unseen = _essay("fresh", NOW - timedelta(hours=1))
+    db = _DB(_results_tables(
+        seen_at=_iso(seen_at),
+        seen_key="writing:old-00",
+        essays=seen_essays + [unseen],
+    ))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert out["new_results"][0]["key"] == "writing:fresh"
+    assert out["new_results"][0]["seen"] is False
+    seen_rows = [r for r in out["new_results"] if r["seen"]]
+    assert len(seen_rows) == 2
+    assert out["new_results_cursor"]["seen_key"] == "writing:fresh"
+
+
+def test_seen_window_evening_to_morning_and_vn_midnight_boundary():
+    now_vn = datetime(2026, 12, 23, 8, 30, 0, tzinfo=st.VN_TZ)
+    cursor_at = datetime(2026, 12, 22, 23, 0, 0, tzinfo=st.VN_TZ)
+    prev_evening = datetime(2026, 12, 22, 22, 0, 0, tzinfo=st.VN_TZ)
+    exact_floor = datetime(2026, 12, 21, 0, 0, 0, tzinfo=st.VN_TZ)
+    before_floor = datetime(2026, 12, 20, 23, 59, 59, tzinfo=st.VN_TZ)
+
+    db = _DB(_results_tables(
+        seen_at=_iso(cursor_at),
+        seen_key="writing:prev-eve",
+        essays=[
+            _essay("prev-eve", prev_evening),
+            _essay("exact-floor", exact_floor),
+            _essay("too-old", before_floor),
+        ],
+    ))
+    out = st.build_new_results(db, "u-1", now_vn)
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [
+        ("writing:prev-eve", True),
+        ("writing:exact-floor", True),
+    ]
+    assert out["new_results_cursor"] is None
+
+
+def test_soft_deleted_and_mock_exam_results_hidden_even_when_seen():
+    seen_at = NOW - timedelta(hours=1)
+    deleted_essay = _essay("deleted-seen", NOW - timedelta(hours=2), deleted_at=_iso(NOW - timedelta(minutes=30)))
+    mock_essay = {**_essay("mock-seen", NOW - timedelta(hours=2)), "sitting_id": "sit-1"}
+    mock_session = {**_session("mock-spk", NOW - timedelta(hours=2)), "sitting_id": "sit-1"}
+    kept_essay = _essay("kept-seen", NOW - timedelta(hours=3))
+    db = _DB(_results_tables(
+        seen_at=_iso(seen_at),
+        seen_key="writing:zzz",
+        essays=[deleted_essay, mock_essay, kept_essay],
+        sessions=[mock_session],
+    ))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [("writing:kept-seen", True)]
+    assert out["new_results_cursor"] is None
 
 
 def test_soft_deleted_writing_is_never_a_new_result():
