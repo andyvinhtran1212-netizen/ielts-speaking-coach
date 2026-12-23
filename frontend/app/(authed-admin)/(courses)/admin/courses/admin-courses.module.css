@@ -1,0 +1,97 @@
+/*
+ * Khoá học: /admin/courses and /admin/courses/[id] (mục 675 · D-799).
+ * Page shell, table and pills come from components/admin/v2; only --av2-* here.
+ */
+
+/* Check boxes: the whole row is the target. */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-height: var(--av2-control-md);
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--av2-accent);
+}
+.check:has(input:disabled) { color: var(--av2-muted); cursor: default; }
+
+/* List: the course name stays put while the table scrolls sideways. */
+.courses th:first-child,
+.courses td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: min(12rem, 45vw);
+  border-right: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+  text-align: left;
+}
+.courses thead th:first-child { background: var(--av2-paper); }
+/* Tighter than the kit so the Sửa column is in view at 1280 px. */
+.courses.courses th, .courses.courses td { padding-right: var(--av2-space-4); padding-left: var(--av2-space-4); }
+.name { font-weight: var(--av2-fw-strong); }
+.sub { display: block; color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Edit form. */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-9);
+  max-width: 48rem;
+}
+.card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--av2-space-7);
+  min-width: 0;
+  margin: 0;
+  padding: var(--av2-space-7) var(--av2-space-8) var(--av2-space-8);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+.card legend {
+  padding: 0 var(--av2-space-4);
+  margin-left: calc(-1 * var(--av2-space-4));
+  font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif);
+}
+.wide { grid-column: 1 / -1; }
+.features { display: flex; flex-wrap: wrap; gap: 0 var(--av2-space-8); }
+.note.note { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.error { color: var(--av2-danger); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+
+/* components/ui has no field for a native date input: same look as field.module.css. */
+.control.control {
+  width: 100%;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans);
+}
+.control.control[aria-invalid='true'] { border-width: var(--av2-rule-strong-w); border-color: var(--av2-danger); }
+.control.control:disabled { border-color: var(--av2-rule); background: var(--av2-off); color: var(--av2-muted); }
+
+.dateField > span { font-size: var(--av2-fs-16); }
+.dateField > small { font-size: var(--av2-fs-14); }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-6); }
+
+/* Confirm dialog. */
+.changes { margin: var(--av2-space-6) 0; padding-left: var(--av2-space-8); overflow-wrap: anywhere; }
+.confirmNote { margin-top: var(--av2-space-6); }
+.confirmNote:last-child { margin-bottom: var(--av2-space-2); }
+
+@media (max-width: 767px) {
+  .card { grid-template-columns: minmax(0, 1fr); padding: var(--av2-space-6); }
+  .courses .edit { min-height: var(--av2-control-md); }
+}

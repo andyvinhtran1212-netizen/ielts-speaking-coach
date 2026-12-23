@@ -45,6 +45,10 @@ function httpError(status: number, detail: unknown) {
 }
 
 beforeEach(() => {
+  // jsdom has no HTMLDialogElement.showModal/close (AdminV2Dialog is a native <dialog>).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   server = [product(), product({ id: P2, slug: 'ielts-7-online', title: 'IELTS 7.0 Online', status: 'open', is_public: true,
     open_orders: 1, active_learners: 12, archived_at: null })];
   api.getWith.mockReset().mockImplementation((path: string) => {
