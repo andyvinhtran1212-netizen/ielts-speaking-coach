@@ -37,9 +37,10 @@ export const SENTRY_DATA_COLLECTION = {
 const QUERY_DATA_KEY = /query|fragment/i;
 // Default integrations that may run: the ones that ran with SDK 11.10. Anything a
 // later SDK adds stays off until it is added here; replay and feedback never run.
+// BrowserSession is left out: it reports every page view, error or not.
 export const BROWSER_INTEGRATIONS = new Set([
   'EventFilters', 'FunctionToString', 'ConversationId', 'BrowserApiErrors', 'Breadcrumbs', 'Console',
-  'GlobalHandlers', 'LinkedErrors', 'Dedupe', 'HttpContext', 'CultureContext', 'BrowserSession',
+  'GlobalHandlers', 'LinkedErrors', 'Dedupe', 'HttpContext', 'CultureContext',
 ]);
 
 const URL_QUERY = /(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/g;
