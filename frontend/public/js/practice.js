@@ -4614,6 +4614,22 @@
 
   var _ftCompletenessTimer = null;
   var _ftCompletenessCancel = null;
+  var FT_COMPLETENESS_GET_TIMEOUT_MS = 15000;
+  var _ftCompletenessGetTimer = null;
+  var _ftCompletenessGetCancel = null;
+
+  function _cancelFtCompletenessGet() {
+    var hadTimer = _ftCompletenessGetTimer !== null;
+    if (hadTimer) {
+      _clearManagedEffect('ft-completeness-get', _ftCompletenessGetTimer, 'timeout');
+      _ftCompletenessGetTimer = null;
+    }
+    if (typeof _ftCompletenessGetCancel === 'function') {
+      var cancel = _ftCompletenessGetCancel;
+      _ftCompletenessGetCancel = null;
+      cancel();
+    }
+  }
 
   function _cancelFtCompletenessWait() {
     var hadWait = _ftCompletenessTimer !== null || _ftCompletenessCancel !== null;
@@ -4626,6 +4642,7 @@
       _ftCompletenessCancel = null;
       done();
     }
+    _cancelFtCompletenessGet();
   }
 
   function _waitMs(ms) {
@@ -4642,6 +4659,71 @@
       _ftCompletenessCancel = finish;
       var handle = _startManagedTimeout('ft-completeness-poll', finish, ms);
       if (!settled) _ftCompletenessTimer = handle;
+    });
+  }
+
+  function _completenessGetTimeoutMs() {
+    var override = (typeof window !== 'undefined' && window.__FT_COMPLETENESS_GET_TIMEOUT_MS);
+    return (typeof override === 'number' && isFinite(override) && override > 0)
+      ? override
+      : FT_COMPLETENESS_GET_TIMEOUT_MS;
+  }
+
+  function _ftGetWithTimeout(path, generation) {
+    _cancelFtCompletenessGet();
+    if (!_playerActive || generation !== _playerGeneration) {
+      return Promise.reject(_playerInactiveError());
+    }
+    var timeoutMs = _completenessGetTimeoutMs();
+    var controller = (typeof AbortController === 'function') ? new AbortController() : null;
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function cleanup() {
+        var timer = _ftCompletenessGetTimer;
+        _ftCompletenessGetTimer = null;
+        if (timer !== null) {
+          _clearManagedEffect('ft-completeness-get', timer, 'timeout');
+        }
+        _ftCompletenessGetCancel = null;
+      }
+      function finishResolve(value) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      }
+      function finishReject(err) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+      _ftCompletenessGetCancel = function () {
+        if (controller) {
+          try { controller.abort(); } catch (_) {}
+        }
+        finishReject(_playerInactiveError());
+      };
+      var handle = _startManagedTimeout('ft-completeness-get', function () {
+        if (controller) {
+          try { controller.abort(); } catch (_) {}
+        }
+        var timeoutErr = new Error('Timeout');
+        timeoutErr.name = 'TimeoutError';
+        timeoutErr.code = 'timeout';
+        finishReject(timeoutErr);
+      }, timeoutMs);
+      if (!settled) _ftCompletenessGetTimer = handle;
+      var req;
+      try {
+        req = (controller && typeof window.api.getWith === 'function')
+          ? window.api.getWith(path, null, { signal: controller.signal })
+          : window.api.get(path);
+      } catch (syncErr) {
+        finishReject(syncErr);
+        return;
+      }
+      Promise.resolve(req).then(finishResolve, finishReject);
     });
   }
 
@@ -4705,7 +4787,7 @@
         var sid = sessionsToCheck[i];
         var sess;
         try {
-          sess = await window.api.get('/sessions/' + encodeURIComponent(sid));
+          sess = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(sid), generation);
         } catch (err) {
           if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
           var getErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
@@ -4731,7 +4813,7 @@
         var qs = cached && Array.isArray(cached.questions) && cached.questions.length ? cached.questions : null;
         if (!qs) {
           try {
-            qs = await window.api.get('/sessions/' + encodeURIComponent(sid) + '/questions');
+            qs = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(sid) + '/questions', generation);
           } catch (err) {
             if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
             var qGetErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
