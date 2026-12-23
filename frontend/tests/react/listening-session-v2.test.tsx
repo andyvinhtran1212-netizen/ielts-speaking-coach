@@ -46,6 +46,7 @@ let holdProfile: Promise<void> | null;
 let calls: { method: string; path: string; body?: any }[];
 let attempt: any;
 let sectionCount: number;
+let timed: boolean;
 let report: any;
 let failSubmit: boolean;
 let failCheck: boolean;
@@ -121,7 +122,7 @@ async function read(path: string) {
       id: 'test-1', title: 'Station talk', audio_url: 'https://audio.test/d.mp3', audio_duration_seconds: 20,
       sections: Array.from({ length: sectionCount }, (_, index) => ({
         section_num: index + 1, title: `Section ${index + 1}`, sentences: REFERENCES,
-        timings: [{ start: 1, end: 3 }, { start: 4, end: 7 }], hints: [['Helen'], []],
+        timings: timed ? [{ start: 1, end: 3 }, { start: 4, end: 7 }] : [null, null], cue_start: timed ? null : 452.6, hints: [['Helen'], []],
       })),
     };
   }
@@ -183,6 +184,7 @@ beforeEach(() => {
   holdProfile = null;
   calls = [];
   sectionCount = 1;
+  timed = true;
   report = null;
   failSubmit = false;
   failCheck = false;
@@ -312,6 +314,21 @@ it('practice run: the draft of the first question comes back too', async () => {
   open('practice');
   await waitFor(async () => expect((await box('1. The number is ____.')).value).toBe('nine'));
   expect(posts(`/${RUN}/attempts`)).toHaveLength(1);
+});
+
+it('dictation: with no clip per sentence it says where the section starts and which sentence comes just before', async () => {
+  timed = false;
+  attempt.units = attempt.units.map((unit: any) => ({ ...unit, start: null, end: null }));
+  open('dictation');
+  fireEvent.change(await screen.findByLabelText('Gõ lại câu 1'), { target: { value: 'Good morning.' } });
+  expect(document.body.textContent).toContain('Phần này bắt đầu khoảng 7:32. Nghe hết câu 1 thì bấm dừng');
+  expect(document.body.textContent).not.toContain('Câu cần chép nằm ngay sau');
+  fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu này' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Câu tiếp theo' }));
+  await screen.findByLabelText('Gõ lại câu 2');
+  expect(document.body.textContent).toContain('Phần này bắt đầu khoảng 7:32. Nghe hết câu 2 thì bấm dừng');
+  expect(screen.getByText('Good morning.').closest('p')!.textContent).toBe('Câu cần chép nằm ngay sau câu 1: Good morning.');
+  expect(document.body.textContent).not.toContain(REFERENCES[1]);
 });
 
 it('dictation: another account on the same page never sees the text of the first', async () => {

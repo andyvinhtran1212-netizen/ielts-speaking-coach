@@ -8,7 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 import {
-  cue, DICTATION_ARIA_KEYSHORTCUTS, dictationShortcutHint, learnerDictationPolicyLabel, MAX_RETRY_WRONG_ATTEMPTS, percentage,
+  cue, DICTATION_ARIA_KEYSHORTCUTS, dictationListenHint, dictationShortcutHint, learnerDictationPolicyLabel, MAX_RETRY_WRONG_ATTEMPTS, percentage,
   useListeningDictationSession,
 } from '@/app/(authed-listening-dictation)/listening/dictation/session/listening-dictation-session';
 import { CORE_PLAYER_RETIRED_MESSAGE } from '@/components/core-player-retired-notice';
@@ -83,7 +83,9 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
   const buttons = useKeptFocus<HTMLDivElement>(graded ? step : '', 'button');
   const listening = player.timing
     ? 'Bài nghe tự lặp đúng đoạn của câu này.'
-    : section.cue_start != null ? `Phần này bắt đầu khoảng ${cue(section.cue_start)} trong bài nghe.` : 'Dùng thanh phát để tua và nghe lại.';
+    : dictationListenHint(false, player.index, section.cue_start);
+  // Without its own clip a sentence is found by the one just before it, which has always been graded already.
+  const previous = !player.timing && player.index > 0 ? section.sentences[player.index - 1] : null;
   return (
     <>
       <SessionPlayer
@@ -101,6 +103,7 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
         <ProgressBar label="Đã làm" value={progress.value} total={progress.total} unit="câu" note={progress.note} />
         <div className={own.work}>
           <p className={shared.note}>{listening}</p>
+          {previous ? <p className={shared.text}>Câu cần chép nằm ngay sau câu {player.index}: <q lang="en">{previous}</q></p> : null}
           {player.hints.length ? <p className={shared.text}>Tên riêng trong câu: <strong lang="en">{player.hints.join(', ')}</strong></p> : null}
           <div ref={field}>
             <TextArea
