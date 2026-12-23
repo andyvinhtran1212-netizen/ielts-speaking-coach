@@ -1,9 +1,16 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import {
+  AdminV2Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  Button,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   D1_ACTIVE_FILTERS,
   D1_SOURCES,
@@ -12,6 +19,8 @@ import {
   normalizeD1ListPayload,
   normalizeD1PatchAck,
 } from '@/lib/admin-vocab-curation-model.mjs';
+
+import styles from './admin-vocab-d1-curation.module.css';
 
 type D1Row = {
   id: string;
@@ -75,6 +84,8 @@ export function AdminVocabD1Curation() {
   const [archiveRow, setArchiveRow] = useState<D1Row | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const archiveBodyId = useId();
+  const archiveCancelRef = useRef<HTMLButtonElement>(null);
   const sequence = useRef(0);
   const accountRef = useRef(profile.id);
   const mutationLock = useRef(false);
@@ -113,15 +124,6 @@ export function AdminVocabD1Curation() {
     void readList(filters);
     return () => { sequence.current += 1; };
   }, [filters, profile.id, readList]);
-
-  useEffect(() => {
-    if (!archiveRow) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busyId) { setArchiveRow(null); setArchiveError(null); }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [archiveRow, busyId]);
 
   const applyFilters = () => {
     if (mutationLock.current) return;
@@ -216,46 +218,82 @@ export function AdminVocabD1Curation() {
   };
 
   return (
-    <main className="avv-shell avv-console-shell">
-      <header className="avv-stats-hero">
-        <div><a href="/admin/vocab">← Không gian từ vựng</a><p className="avv-eyebrow">Kiểm duyệt cá nhân hoá</p><h1>D1 Curation</h1><p>Rà soát câu điền từ theo đúng nguồn sinh, dữ liệu sử dụng và trạng thái lưu tại máy chủ.</p></div>
-        <div className="avv-console-count"><span>Đang hiển thị</span><strong>{rows.length}/{total}</strong></div>
-      </header>
+    <AdminV2Page className={cx('avv-console-shell', styles.shell)}>
+      <AdminV2Header
+        backHref="/admin/vocab"
+        backLabel="← Không gian từ vựng"
+        eyebrow="Kiểm duyệt cá nhân hoá"
+        title="D1 Curation"
+        subtitle="Rà soát câu điền từ theo đúng nguồn sinh, dữ liệu sử dụng và trạng thái lưu tại máy chủ."
+        actions={
+          <div className={styles.countCard}>
+            <span>Đang hiển thị</span>
+            <strong>{rows.length}/{total}</strong>
+          </div>
+        }
+      />
 
-      <form className="avv-filterbar" onSubmit={(event) => { event.preventDefault(); applyFilters(); }}>
-        <label>Source<select aria-label="Source" disabled={!!busyId} value={draftFilters.source} onChange={(event) => setDraftFilters((current) => ({ ...current, source: event.target.value }))}><option value="">Tất cả</option><option value="haiku">Haiku</option><option value="gemini">Gemini</option><option value="fallback_evidence">Dữ liệu dự phòng cần xem</option></select></label>
-        <label>Trạng thái<select aria-label="Trạng thái" disabled={!!busyId} value={draftFilters.active} onChange={(event) => setDraftFilters((current) => ({ ...current, active: event.target.value }))}><option value="">Tất cả</option><option value="true">Đang hoạt động</option><option value="false">Đã lưu trữ</option></select></label>
-        <label className="avv-filterbar__wide">User ID<input aria-label="User ID" disabled={!!busyId} value={draftFilters.userId} onChange={(event) => setDraftFilters((current) => ({ ...current, userId: event.target.value }))} placeholder="UUID (tuỳ chọn)" /></label>
-        <div className="avv-filterbar__actions"><button className="btn-secondary" type="button" disabled={!!busyId} onClick={resetFilters}>Reset</button><button className="btn-primary" type="submit" disabled={!!busyId}>Tìm kiếm</button></div>
+      <form className={styles.filterbar} onSubmit={(event) => { event.preventDefault(); applyFilters(); }}>
+        <label className={styles.field}>Source<select aria-label="Source" disabled={!!busyId} value={draftFilters.source} onChange={(event) => setDraftFilters((current) => ({ ...current, source: event.target.value }))}><option value="">Tất cả</option><option value="haiku">Haiku</option><option value="gemini">Gemini</option><option value="fallback_evidence">Dữ liệu dự phòng cần xem</option></select></label>
+        <label className={styles.field}>Trạng thái<select aria-label="Trạng thái" disabled={!!busyId} value={draftFilters.active} onChange={(event) => setDraftFilters((current) => ({ ...current, active: event.target.value }))}><option value="">Tất cả</option><option value="true">Đang hoạt động</option><option value="false">Đã lưu trữ</option></select></label>
+        <label className={styles.field}>User ID<input aria-label="User ID" disabled={!!busyId} value={draftFilters.userId} onChange={(event) => setDraftFilters((current) => ({ ...current, userId: event.target.value }))} placeholder="UUID (tuỳ chọn)" /></label>
+        <div className={styles.filterActions}><Button variant="secondary" disabled={!!busyId} onClick={resetFilters}>Reset</Button><Button variant="primary" type="submit" disabled={!!busyId}>Tìm kiếm</Button></div>
       </form>
 
-      {notice ? <p className={`avv-banner is-${notice.kind}`} role="status">{notice.message}</p> : null}
-      {error ? <p className="avv-banner is-error" role="alert">{error}</p> : null}
-      {loading ? <div className="avv-state">Đang tải danh sách D1…</div> : rows.length === 0 ? <div className="avv-state">Không có câu hỏi phù hợp với bộ lọc.</div> : (
-        <div className="avv-table-wrap">
-          <table className="avv-table avv-d1-table">
+      {notice ? <p className={cx(styles.banner, notice.kind === 'error' ? styles.bannerError : styles.bannerSuccess)} role="status">{notice.message}</p> : null}
+      {error ? <p className={cx(styles.banner, styles.bannerError)} role="alert">{error}</p> : null}
+      {loading ? <div className={styles.state}>Đang tải danh sách D1…</div> : error && rows.length === 0 ? (
+        <div className={styles.state}>
+          <strong>Chưa tải được danh sách D1</strong>
+          <p>Không thể xác nhận số lượng câu hỏi khi máy chủ chưa trả kết quả hợp lệ.</p>
+          <Button variant="secondary" disabled={!!busyId} onClick={() => void readList(filters)}>Thử lại</Button>
+        </div>
+      ) : rows.length === 0 ? <div className={styles.state}>Không có câu hỏi phù hợp với bộ lọc.</div> : (
+        <div className={styles.tableWrap}>
+          <table className={cx('avv-d1-table', styles.table)}>
             <thead><tr><th>Từ / ngữ cảnh</th><th>Đáp án</th><th>Nguồn</th><th>Số lượt làm</th><th>Trạng thái</th><th>Ngày tạo</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
             <tbody>{rows.map((row) => {
               const editing = editingId === row.id && editDraft;
               return <Fragment key={row.id}>
                 <tr>
-                  <td data-label="Từ / ngữ cảnh"><strong>{row.headword || '—'}</strong><p className="avv-mono-copy">{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
-                  <td data-label="Đáp án"><strong className="avv-target">{row.targetAnswer}</strong>{row.hint ? <small>Gợi ý: {row.hint}</small> : null}</td>
-                  <td data-label="Nguồn"><span className={`avv-chip is-${row.generatedBy === 'fallback_evidence' ? 'warning' : 'teal'}`}>{row.generatedBy === 'fallback_evidence' ? 'dự phòng' : row.generatedBy}</span></td>
+                  <td data-label="Từ / ngữ cảnh"><strong>{row.headword || '—'}</strong><p className={styles.monoCopy}>{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
+                  <td data-label="Đáp án"><strong className={cx('avv-target', styles.target)}>{row.targetAnswer}</strong>{row.hint ? <small>Gợi ý: {row.hint}</small> : null}</td>
+                  <td data-label="Nguồn"><span className={cx(styles.chip, row.generatedBy === 'fallback_evidence' ? styles.chipWarn : styles.chipOk)}>{row.generatedBy === 'fallback_evidence' ? 'dự phòng' : row.generatedBy}</span></td>
                   <td data-label="Số lượt làm">{row.attemptCount}</td>
-                  <td data-label="Trạng thái"><span className={`avv-chip is-${row.isActive ? 'teal' : 'muted'}`}>{row.isActive ? 'đang hoạt động' : 'đã lưu trữ'}</span></td>
+                  <td data-label="Trạng thái"><span className={cx(styles.chip, row.isActive ? styles.chipOk : undefined)}>{row.isActive ? 'đang hoạt động' : 'đã lưu trữ'}</span></td>
                   <td data-label="Ngày tạo">{formatDate(row.createdAt)}</td>
-                  <td className="avv-row-actions"><button className="btn-secondary" type="button" disabled={!!busyId} onClick={() => startEdit(row)}>Sửa</button>{row.isActive ? <button className="btn-danger" type="button" disabled={!!busyId} onClick={() => { setArchiveError(null); setArchiveRow(row); }}>Archive</button> : <button className="btn-secondary" type="button" disabled={!!busyId} onClick={() => void patchRow(row, { is_active: true }, ['is_active'], 'Đã khôi phục và tải lại danh sách D1 chuẩn từ backend.')}>Khôi phục</button>}</td>
+                  <td className={styles.rowActions}><Button variant="secondary" size="sm" disabled={!!busyId} onClick={() => startEdit(row)}>Sửa</Button>{row.isActive ? <Button variant="danger" size="sm" disabled={!!busyId} onClick={() => { setArchiveError(null); setArchiveRow(row); }}>Archive</Button> : <Button variant="secondary" size="sm" disabled={!!busyId} onClick={() => void patchRow(row, { is_active: true }, ['is_active'], 'Đã khôi phục và tải lại danh sách D1 chuẩn từ backend.')}>Khôi phục</Button>}</td>
                 </tr>
-                {editing ? <tr className="avv-edit-row"><td colSpan={7}><div className="avv-edit-grid"><label>Câu ngữ cảnh<textarea value={editDraft.contextSentence} onChange={(event) => setEditDraft((current) => current ? { ...current, contextSentence: event.target.value } : current)} /></label><label>Target answer<input value={editDraft.targetAnswer} onChange={(event) => setEditDraft((current) => current ? { ...current, targetAnswer: event.target.value } : current)} /></label><label>Gợi ý<input value={editDraft.hint} onChange={(event) => setEditDraft((current) => current ? { ...current, hint: event.target.value } : current)} /></label><div className="avv-readonly-meta"><span>Mã từ vựng</span><code>{row.vocabularyId}</code><span>Thời gian sinh</span><strong>{formatDate(row.generatedAt)}</strong></div></div><div className="avv-edit-actions"><button className="btn-secondary" type="button" disabled={busyId === row.id} onClick={() => { setEditingId(null); setEditDraft(null); }}>Đóng</button><button className="btn-primary" type="button" disabled={busyId === row.id} onClick={() => void saveEdit(row)}>{busyId === row.id ? 'Đang xác minh…' : 'Lưu thay đổi'}</button></div></td></tr> : null}
+                {editing ? <tr className={styles.editRow}><td colSpan={7}><div className={styles.editGrid}><label className={styles.field}>Câu ngữ cảnh<textarea value={editDraft.contextSentence} onChange={(event) => setEditDraft((current) => current ? { ...current, contextSentence: event.target.value } : current)} /></label><label className={styles.field}>Target answer<input value={editDraft.targetAnswer} onChange={(event) => setEditDraft((current) => current ? { ...current, targetAnswer: event.target.value } : current)} /></label><label className={styles.field}>Gợi ý<input value={editDraft.hint} onChange={(event) => setEditDraft((current) => current ? { ...current, hint: event.target.value } : current)} /></label><div className={styles.readonlyMeta}><span>Mã từ vựng</span><code>{row.vocabularyId}</code><span>Thời gian sinh</span><strong>{formatDate(row.generatedAt)}</strong></div></div><div className={styles.editActions}><Button variant="secondary" disabled={busyId === row.id} onClick={() => { setEditingId(null); setEditDraft(null); }}>Đóng</Button><Button variant="primary" loading={busyId === row.id} loadingLabel="Đang xác minh…" onClick={() => void saveEdit(row)}>Lưu thay đổi</Button></div></td></tr> : null}
               </Fragment>;
             })}</tbody>
           </table>
         </div>
       )}
-      {!loading && rows.length < total ? <button className="btn-secondary avv-load-more" type="button" disabled={loadingMore} onClick={() => void readList(filters, rows.length, true)}>{loadingMore ? 'Đang tải…' : 'Tải thêm'}</button> : null}
+      {!loading && rows.length < total ? <Button variant="secondary" className={styles.loadMore} loading={loadingMore} loadingLabel="Đang tải…" onClick={() => void readList(filters, rows.length, true)}>Tải thêm</Button> : null}
 
-      {archiveRow ? <div className="av-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="d1-archive-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busyId) { setArchiveRow(null); setArchiveError(null); } }}><section className="av-modal avv-dialog-card"><p className="avv-eyebrow">Xóa mềm</p><h2 id="d1-archive-title">Archive câu hỏi D1?</h2><p>Lịch sử làm bài vẫn được giữ. Câu hỏi sẽ ngừng xuất hiện trong nhóm đang hoạt động sau khi máy chủ xác nhận.</p><strong>{archiveRow.headword || archiveRow.targetAnswer}</strong>{archiveError ? <p className="avv-banner is-error" role="alert">{archiveError}</p> : null}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={!!busyId} onClick={() => { setArchiveRow(null); setArchiveError(null); }}>Hủy</button><button className="btn-danger" type="button" disabled={!!busyId} onClick={() => void archive()}>{busyId ? 'Đang xác minh…' : 'Archive'}</button></div></section></div> : null}
-    </main>
+      <AdminV2Dialog
+        open={archiveRow !== null}
+        tone="warning"
+        eyebrow="Xóa mềm"
+        title="Archive câu hỏi D1?"
+        describedBy={archiveBodyId}
+        initialFocusRef={archiveCancelRef}
+        busy={!!busyId}
+        onClose={() => { if (!busyId) { setArchiveRow(null); setArchiveError(null); } }}
+        actions={
+          <>
+            <Button ref={archiveCancelRef} variant="secondary" disabled={!!busyId} onClick={() => { setArchiveRow(null); setArchiveError(null); }}>Hủy</Button>
+            <Button variant="danger" loading={!!busyId} loadingLabel="Đang xác minh…" onClick={() => void archive()}>Archive</Button>
+          </>
+        }
+      >
+        <div className={styles.dialogStack}>
+          <p id={archiveBodyId} className={styles.dialogBody}>Lịch sử làm bài vẫn được giữ. Câu hỏi sẽ ngừng xuất hiện trong nhóm đang hoạt động sau khi máy chủ xác nhận.</p>
+          <strong>{archiveRow?.headword || archiveRow?.targetAnswer}</strong>
+          {archiveError ? <p className={cx(styles.banner, styles.bannerError)} role="alert">{archiveError}</p> : null}
+        </div>
+      </AdminV2Dialog>
+    </AdminV2Page>
   );
 }
