@@ -787,7 +787,29 @@ def _create_session_write_sync(
 
     # Mock sitting: link the session AT CREATION (before any response can be
     # graded) so per-response speaking grading is sealed. Validated inside.
-    _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    # Mục 656 (D-790): clean up ONLY a session newly created by this request
+    # (and only when sitting_id is still NULL, so a committed-but-lost-response
+    # bind keeps the session intact), then re-raise the exact original error.
+    try:
+        _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    except Exception:
+        if created:
+            try:
+                (
+                    supabase_admin.table("sessions")
+                    .delete()
+                    .eq("id", s["id"])
+                    .eq("user_id", user_id)
+                    .is_("sitting_id", "null")
+                    .execute()
+                )
+            except Exception as del_exc:
+                logger.warning(
+                    "[create_session] could not roll back unlinked mock session=%s: %s",
+                    s["id"],
+                    del_exc,
+                )
+        raise
     return s, created, False
 
 
