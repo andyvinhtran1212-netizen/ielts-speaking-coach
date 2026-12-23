@@ -485,6 +485,33 @@ def sync_revoke_review(essay_id: UUID) -> Optional[InstructorReview]:
     return _row_to_review(response.data[0])
 
 
+def reopen_review_after_regrade(essay_id: UUID) -> Optional[InstructorReview]:
+    """647 (D-778) — reopen a delivered review after an instructor regrade completes.
+
+    Flips instructor_reviews from 'delivered' → 'claimed', clears delivered_at,
+    and preserves claimed_by so the review re-surfaces in the same instructor's
+    active queue and can be re-delivered. 0 rows is a no-op (missing review or
+    not currently delivered).
+
+    Intentionally does NOT call sync_revoke_review and does NOT touch
+    writing_assignments: linked assignments stay 'delivered' across regrade by
+    design (see writing_assignment_status_sync.py).
+    """
+    response = supabase_admin.table("instructor_reviews").update({
+        "status":       InstructorReviewStatus.CLAIMED.value,
+        "delivered_at": None,
+    }).eq("essay_id", str(essay_id)).eq(
+        "status", InstructorReviewStatus.DELIVERED.value,
+    ).execute()
+    if not response.data:
+        return None
+    logger.info(
+        "[instructor-review] regrade-reopen essay=%s review→claimed (re-deliverable)",
+        essay_id,
+    )
+    return _row_to_review(response.data[0])
+
+
 def get_review(review_id: UUID) -> Optional[InstructorReview]:
     """Fetch a review by id; returns None if missing."""
     response = supabase_admin.table("instructor_reviews").select("*").eq(

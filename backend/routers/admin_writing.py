@@ -1302,15 +1302,7 @@ async def update_instructor_note(
 
 def _active_writing_job_exists(essay_id: str) -> bool:
     """Có job chấm đang chờ/chạy cho bài này không (đọc lại sau lỗi xếp job)."""
-    rows = (
-        supabase_admin.table("writing_jobs")
-        .select("id")
-        .eq("essay_id", essay_id)
-        .in_("status", ["queued", "running"])
-        .limit(1)
-        .execute()
-    ).data
-    return bool(rows)
+    return essay_service.active_writing_job_exists(essay_id)
 
 
 @router.post("/essays/{essay_id}/regrade", status_code=status.HTTP_202_ACCEPTED)
@@ -1486,51 +1478,15 @@ async def trigger_regrade(
             restore_status = essay.get("status"),
         )
     except Exception:
-        # Báo cáo săn lỗi B1-21: không có job ⇒ không reaper nào trả status
-        # về, bài kẹt 'grading' và mọi lần chấm lại sau đều 409.
-        #
-        # Nhưng lỗi có thể xảy ra SAU khi job đã ghi (insert time-out mà vẫn
-        # commit, hay bước sau insert hỏng). Khi đó job vẫn còn và reaper sẽ
-        # chạy/khôi phục nó (job_payload.restore_status), nên KHÔNG được trả
-        # status cũ — làm vậy mở cửa cho lượt chấm thứ hai. Chỉ hoàn nguyên khi
-        # đọc lại chắc chắn không có job đang chờ/chạy cho bài này; đọc hỏng
-        # thì giữ 'grading' cho reaper (CR #2697).
-        #
-        # Hoàn nguyên ĐỦ những gì lượt claim đã ghi (level, model, dấu chỉnh
-        # tay, số lần chấm lại, ai/lúc nào), vì kết quả hiện hành vẫn là bản
-        # cũ. `last_regraded_at = now_iso` là mã claim: chỉ đè đúng lượt này.
-        try:
-            job_exists = await asyncio.to_thread(_active_writing_job_exists, str(essay_id))
-        except Exception as lookup_exc:
-            job_exists = True
-            _logger.error(
-                "[admin-writing] regrade job lookup failed essay=%s; leaving grading for the reaper: %s",
-                essay_id, lookup_exc, exc_info=True,
-            )
-        if not job_exists:
-            try:
-                await asyncio.to_thread(
-                    supabase_admin.table("writing_essays")
-                    .update({
-                        "status":             essay["status"],
-                        "regrade_count":      essay.get("regrade_count"),
-                        "last_regraded_at":   essay.get("last_regraded_at"),
-                        "last_regraded_by":   essay.get("last_regraded_by"),
-                        "analysis_level":     essay.get("analysis_level"),
-                        "selected_model":     essay.get("selected_model"),
-                        "is_manually_edited": bool(essay.get("is_manually_edited")),
-                    })
-                    .eq("id", str(essay_id))
-                    .eq("status", "grading")
-                    .eq("last_regraded_at", now_iso)
-                    .execute
-                )
-                note_writing_mutation(str(essay_id))
-            except Exception as restore_exc:
-                _logger.error(
-                    "[admin-writing] regrade status restore failed essay=%s: %s",
-                    essay_id, restore_exc, exc_info=True,
-                )
+        # Báo cáo săn lỗi B1-21 / CR #2697: dùng chung helper hoàn nguyên với
+        # route giáo viên để hai đường không lệch hành vi.
+        await essay_service.rollback_regrade_claim_if_no_job(
+            str(essay_id),
+            essay,
+            now_iso,
+            log_prefix="[admin-writing]",
+            job_exists_fn=_active_writing_job_exists,
+        )
         raise
     # regrade-resilience: on grader failure, restore the pre-regrade status
     # (essay["status"], captured above before the 'grading' write) instead of

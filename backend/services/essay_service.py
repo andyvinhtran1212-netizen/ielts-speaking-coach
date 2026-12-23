@@ -472,6 +472,73 @@ def create_essay_row_only(*, data: dict, admin_id: str, review_mode: Optional[st
     return {"essay_id": essay["id"], "eta_seconds": eta}
 
 
+def active_writing_job_exists(essay_id: str) -> bool:
+    """Có job chấm đang chờ/chạy cho bài này không (đọc lại sau lỗi xếp job)."""
+    rows = (
+        supabase_admin.table("writing_jobs")
+        .select("id")
+        .eq("essay_id", essay_id)
+        .in_("status", ["queued", "running"])
+        .limit(1)
+        .execute()
+    ).data
+    return bool(rows)
+
+
+async def rollback_regrade_claim_if_no_job(
+    essay_id: str,
+    essay: dict,
+    claim_timestamp: str,
+    *,
+    log_prefix: str = "[writing]",
+    job_exists_fn=None,
+) -> bool:
+    """Hoàn nguyên các trường claim regrade nếu chắc chắn chưa có job đang chờ/chạy.
+
+    Báo cáo săn lỗi B1-21 / CR #2697 / 647 (D-778):
+      • Không có job đang chờ/chạy ⇒ hoàn nguyên đủ 7 trường claim kèm điều kiện
+        status='grading' và last_regraded_at=claim_timestamp để không đè lượt khác.
+      • Có job đang chờ/chạy ⇒ giữ 'grading' cho reaper xử lý.
+      • Lỗi đọc writing_jobs ⇒ giữ 'grading' cho reaper, ghi log lỗi.
+    """
+    checker = job_exists_fn or active_writing_job_exists
+    try:
+        job_exists = await asyncio.to_thread(checker, str(essay_id))
+    except Exception as lookup_exc:
+        logger.error(
+            "%s regrade job lookup failed essay=%s; leaving grading for the reaper: %s",
+            log_prefix, essay_id, lookup_exc, exc_info=True,
+        )
+        return False
+    if job_exists:
+        return False
+    try:
+        await asyncio.to_thread(
+            supabase_admin.table("writing_essays")
+            .update({
+                "status":             essay["status"],
+                "regrade_count":      essay.get("regrade_count"),
+                "last_regraded_at":   essay.get("last_regraded_at"),
+                "last_regraded_by":   essay.get("last_regraded_by"),
+                "analysis_level":     essay.get("analysis_level"),
+                "selected_model":     essay.get("selected_model"),
+                "is_manually_edited": bool(essay.get("is_manually_edited")),
+            })
+            .eq("id", str(essay_id))
+            .eq("status", "grading")
+            .eq("last_regraded_at", claim_timestamp)
+            .execute
+        )
+        note_writing_mutation(str(essay_id))
+        return True
+    except Exception as restore_exc:
+        logger.error(
+            "%s regrade status restore failed essay=%s: %s",
+            log_prefix, essay_id, restore_exc, exc_info=True,
+        )
+        return False
+
+
 def schedule_grading_job(
     *,
     essay_id: str,
@@ -479,6 +546,7 @@ def schedule_grading_job(
     selected_model: str = "gemini-2.5-pro",
     grading_tier: str = "standard",
     restore_status: str | None = None,
+    reopen_review: bool = False,
 ) -> dict:
     """Sprint 2.7.1: insert ONE writing_jobs row pointing at an
     already-created essay. Returns {"job_id": <uuid>, "eta_seconds": <int>}.
@@ -507,8 +575,13 @@ def schedule_grading_job(
         "status":       "queued",
         "max_attempts": settings.WRITING_GRADING_MAX_ATTEMPTS,
     }
+    job_payload: dict = {}
     if restore_status is not None:
-        payload["job_payload"] = {"restore_status": restore_status}
+        job_payload["restore_status"] = restore_status
+    if reopen_review:
+        job_payload["reopen_review"] = True
+    if job_payload:
+        payload["job_payload"] = job_payload
     try:
         jr = supabase_admin.table("writing_jobs").insert(payload).execute()
     except Exception as exc:
@@ -1282,6 +1355,7 @@ async def _bg_grade_essay(
     # passes None for the param — still restores a prior good grade on terminal
     # failure instead of stranding it in 'failed'.
     restore_status = restore_status_on_fail
+    reopen_review = False
     usage_run_id = str(uuid.uuid4())
 
     claim_started_at = _now()
@@ -1299,9 +1373,10 @@ async def _bg_grade_essay(
             observed_started_at = jrow[0].get("started_at")
             attempt_no = int(observed_attempt_count or 0) + 1
             max_attempts = int(jrow[0].get("max_attempts") or max_attempts)
-            if restore_status is None:
-                jp = jrow[0].get("job_payload") or {}
-                if isinstance(jp, dict):
+            jp = jrow[0].get("job_payload") or {}
+            if isinstance(jp, dict):
+                reopen_review = bool(jp.get("reopen_review"))
+                if restore_status is None:
                     restore_status = jp.get("restore_status")
 
         # Mark in-flight (and persist the incremented attempt counter).
@@ -1661,6 +1736,35 @@ async def _bg_grade_essay(
                 logger.exception(
                     "[grade %s] failed to create instructor review row "
                     "post-grading; manual create may be needed",
+                    essay_id,
+                )
+
+        # 647 (D-778) — Instructor regrade completed (and credit settled): if
+        # the job requested reopen_review and the essay is still 'graded' (not
+        # auto-delivered), reopen a delivered instructor_reviews row back to
+        # 'claimed' so the instructor can re-deliver without touching
+        # writing_assignments.
+        if reopen_review:
+            try:
+                cur_rows = (
+                    await asyncio.to_thread(
+                        lambda: supabase_admin.table("writing_essays")
+                        .select("status")
+                        .eq("id", essay_id)
+                        .limit(1)
+                        .execute()
+                    )
+                ).data or []
+                if cur_rows and cur_rows[0].get("status") == "graded":
+                    from services import instructor_workflow
+                    from uuid import UUID
+                    await asyncio.to_thread(
+                        instructor_workflow.reopen_review_after_regrade,
+                        UUID(essay_id),
+                    )
+            except Exception:  # noqa: BLE001 — never fail the grading job on review reopen
+                logger.exception(
+                    "[grade %s] failed to reopen instructor review row after regrade",
                     essay_id,
                 )
 
