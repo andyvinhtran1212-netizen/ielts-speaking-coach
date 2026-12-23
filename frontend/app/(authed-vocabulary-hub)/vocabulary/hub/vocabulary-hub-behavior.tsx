@@ -7,6 +7,7 @@ import { getCurrentUser } from '@/lib/auth-api';
 import { getBrowserJson } from '@/lib/browser-api';
 import { VocabularyAccount, VocabularyNav, VocabError, SetTile, useVocabularyResource } from '@/components/vocabulary-workspace';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { weakestKps } from '@/lib/weakest-kps.mjs';
 
 export function VocabularyHubBehavior() {
   return <VocabularyAccount>{key => <Hub key={key} />}</VocabularyAccount>;
@@ -40,14 +41,16 @@ type WeakVocabState =
   | { status: 'ready'; items: WeakVocabKpItem[] }
   | { status: 'error' };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function normalizeWeakVocabItems(payload: unknown): WeakVocabKpItem[] | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const rawItems = (payload as { items?: unknown }).items;
   if (!Array.isArray(rawItems)) return null;
   const out: WeakVocabKpItem[] = [];
-  for (const entry of rawItems) {
-    if (!entry || typeof entry !== 'object') continue;
-    const row = entry as Record<string, unknown>;
+  for (const row of weakestKps(rawItems.filter(isRecord))) {
     const kpType = typeof row.kp_type === 'string' ? row.kp_type.trim() : 'vocab';
     if (kpType && kpType !== 'vocab') continue;
     const refSlug = typeof row.ref_slug === 'string' ? row.ref_slug.trim() : '';

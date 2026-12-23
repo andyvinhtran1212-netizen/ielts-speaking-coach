@@ -720,4 +720,186 @@ describe('Next Speaking submission integration', () => {
       /_p2RetryPlaybackUrl = _createManagedObjectUrl\('p2-retry-playback', _recordedBlob\)/,
     );
   });
+
+  test('SPK-ACCESS-LOST-ERROR-1 (#163): classifies 409 cohort_archived and 403 access loss without reconciling', async () => {
+    const cases = [
+      {
+        name: '409 cohort_archived -> class_archived with backend message',
+        err: Object.assign(new Error('HTTP 409'), {
+          status: 409,
+          detail: { code: 'cohort_archived', message: 'Lớp đã được lưu trữ.' },
+        }),
+        expectedCode: 'class_archived',
+        expectedMessage: 'Lớp đã được lưu trữ.',
+      },
+      {
+        name: '403 plain string -> access_lost with contact suffix',
+        err: Object.assign(new Error('HTTP 403'), {
+          status: 403,
+          detail: 'Bạn không còn thuộc lớp này.',
+        }),
+        expectedCode: 'access_lost',
+        expectedMessage: 'Bạn không còn thuộc lớp này. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.',
+      },
+      {
+        name: '403 account_suspended -> access_lost with backend message',
+        err: Object.assign(new Error('HTTP 403'), {
+          status: 403,
+          detail: { code: 'account_suspended', message: 'Tài khoản đang tạm khoá.' },
+        }),
+        expectedCode: 'access_lost',
+        expectedMessage: 'Tài khoản đang tạm khoá. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.',
+      },
+      {
+        name: '403 empty detail -> submission_forbidden',
+        err: Object.assign(new Error('HTTP 403'), { status: 403, detail: null }),
+        expectedCode: 'submission_forbidden',
+        expectedMessage: 'Tài khoản hiện tại không có quyền gửi vào phiên này. Hãy đăng nhập đúng tài khoản.',
+      },
+      {
+        name: '403 no_entitlement keeps D-111 branch',
+        err: Object.assign(new Error('HTTP 403'), {
+          status: 403,
+          detail: { error_code: 'no_entitlement', message: 'Chưa có khoá học.' },
+        }),
+        expectedCode: 'no_entitlement',
+        expectedMessage: 'Chưa có khoá học.',
+      },
+      {
+        name: '403 unknown error_code stays submission_forbidden',
+        err: Object.assign(new Error('HTTP 403'), {
+          status: 403,
+          detail: { error_code: 'other_policy', message: 'Blocked by policy.' },
+        }),
+        expectedCode: 'submission_forbidden',
+        expectedMessage: 'Tài khoản hiện tại không có quyền gửi vào phiên này. Hãy đăng nhập đúng tài khoản.',
+      },
+    ];
+
+    for (const tc of cases) {
+      let getCalls = 0;
+      const c = controller({
+        getSession: async () => { getCalls += 1; return { responses: [] }; },
+        upload: async () => { throw tc.err; },
+      });
+      await assert.rejects(
+        c.submit({ sessionId: 's', questionId: 'q', blob: { take: tc.name } }),
+        (error) => error.code === tc.expectedCode && error.message === tc.expectedMessage,
+        tc.name,
+      );
+      // Only the pre-upload snapshot read runs; no post-error reconcile!
+      assert.equal(getCalls, 1, `${tc.name}: must not reconcile`);
+    }
+  });
+
+  test('SPK-ACCESS-LOST-ERROR-1 (#163): practice.js omits retry hint for class_archived and access_lost on P1/P3 and P2', async () => {
+    const start = PRACTICE.indexOf('  async function _uploadAndGrade(blob, questionId, generation, processingRun) {');
+    const end = PRACTICE.indexOf('  // audit #3.4', start);
+    const slice = PRACTICE.slice(start, end);
+
+    async function runCase(err, part) {
+      const shown = { rec: [], p2: [] };
+      const runner = new Function(
+        '_submitResponseTransport', 'shown', 'part', 'console', `
+          var _playerActive = true, _playerGeneration = 1, _processingRun = 1;
+          var _sessionId = 's', _sessionData = { part: part }, _processingTimer = null, _testMode = false;
+          var _recordingDirty = true;
+          function _getNativeSubmission() { return {}; }
+          function _checkRecordedLength() { return false; }
+          function _knownResponseId() { return null; }
+          function _clearManagedEffect() {}
+          function _handleAudioTooShort() {}
+          function _roomExpired() {}
+          function _clearP2SubmissionRetry() {}
+          function _showFeedback() {}
+          function showState() {}
+          function _showRecSub() {}
+          function _renderRecordedPlayback() {}
+          function _showRecError(m) { shown.rec.push(m); }
+          function _showP2SubmissionRetry(m) { shown.p2.push(m); }
+          ${slice}
+          return _uploadAndGrade;
+        `,
+      )(() => Promise.reject(err), shown, part, { error() {} });
+      await runner({}, 'q1', 1, 1);
+      return part === 2 ? shown.p2[0] : shown.rec[0];
+    }
+
+    for (const part of [1, 2]) {
+      const archived = await runCase({ code: 'class_archived', message: 'Lớp đã lưu trữ.' }, part);
+      assert.equal(archived, 'Lớp đã lưu trữ.');
+      assert.ok(!archived.includes('bấm Gửi') && !archived.includes('“Gửi”'));
+
+      const lost = await runCase({
+        code: 'access_lost',
+        message: 'Hết quyền. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.',
+      }, part);
+      assert.equal(lost, 'Hết quyền. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.');
+      assert.ok(!lost.includes('bấm Gửi') && !lost.includes('“Gửi”'));
+    }
+
+    const authMsg = await runCase({ code: 'auth_required', message: 'Phiên đăng nhập đã hết hạn.' }, 1);
+    assert.ok(authMsg.includes('Phiên đăng nhập đã hết hạn.'));
+    assert.ok(authMsg.includes('Hãy bấm “Gửi” để thử lại.'));
+
+    const ambigMsg = await runCase({ code: 'ambiguous_commit', message: 'x' }, 1);
+    assert.ok(ambigMsg.includes('Chưa thể xác nhận bản ghi đã được lưu.'));
+  });
+
+  test('SPK-RETRY-COPY-DEDUP-1 (#167): exact count of “Gửi” and final 404 session_unavailable', async () => {
+    const start = PRACTICE.indexOf('  async function _uploadAndGrade(blob, questionId, generation, processingRun) {');
+    const end = PRACTICE.indexOf('  // audit #3.4', start);
+    const slice = PRACTICE.slice(start, end);
+    const countQuotedSend = (text) => (text.match(/“Gửi”/g) || []).length;
+
+    async function runCase(err, part = 1) {
+      const shown = { rec: [], p2: [] };
+      const runner = new Function(
+        '_submitResponseTransport', 'shown', 'part', 'console', `
+          var _playerActive = true, _playerGeneration = 1, _processingRun = 1;
+          var _sessionId = 's', _sessionData = { part: part }, _processingTimer = null, _testMode = false;
+          var _recordingDirty = true;
+          function _getNativeSubmission() { return {}; }
+          function _checkRecordedLength() { return false; }
+          function _knownResponseId() { return null; }
+          function _clearManagedEffect() {}
+          function _handleAudioTooShort() {}
+          function _roomExpired() {}
+          function _clearP2SubmissionRetry() {}
+          function _showFeedback() {}
+          function showState() {}
+          function _showRecSub() {}
+          function _renderRecordedPlayback() {}
+          function _showRecError(m) { shown.rec.push(m); }
+          function _showP2SubmissionRetry(m) { shown.p2.push(m); }
+          ${slice}
+          return _uploadAndGrade;
+        `,
+      )(() => Promise.reject(err), shown, part, { error() {} });
+      await runner({}, 'q1', 1, 1);
+      return part === 2 ? shown.p2[0] : shown.rec[0];
+    }
+
+    assert.equal(countQuotedSend(await runCase({ code: 'ambiguous_commit', message: 'x' })), 1);
+    assert.equal(countQuotedSend(await runCase({ status: 422, code: 'submission_rejected', message: 'x' })), 1);
+    assert.equal(
+      countQuotedSend(await runCase({
+        status: 500,
+        code: 'response_persist_failed',
+        detail: { error_code: 'response_persist_failed', message: 'Lỗi lưu phản hồi, vui lòng thử lại.' },
+      })),
+      1,
+    );
+    for (const part of [1, 2]) {
+      const s404 = await runCase({
+        status: 404,
+        code: 'session_unavailable',
+        message: 'Phiên học này đã kết thúc hoặc không còn tồn tại. Hãy mở lại phiên học.',
+      }, part);
+      assert.equal(countQuotedSend(s404), 0);
+      assert.ok(s404.includes('Hãy mở lại phiên học.'));
+    }
+    assert.equal(countQuotedSend(await runCase({ code: 'class_archived', message: 'Lớp đã lưu trữ.' })), 0);
+    assert.equal(countQuotedSend(await runCase({ code: 'access_lost', message: 'Hết quyền.' })), 0);
+  });
 });

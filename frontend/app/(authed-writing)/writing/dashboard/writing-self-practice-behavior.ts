@@ -270,6 +270,12 @@ export async function openSelfPracticeSession(
     if (pTitleEl) pTitleEl.textContent = prompt.title || '';
     const pTextEl = $('modal-prompt-text');
     if (pTextEl) pTextEl.textContent = prompt.prompt_text || '';
+    const learnEl = $('modal-task1-learn');
+    if (learnEl) {
+      const showLearn = taskType === 'task1_academic' && !sp.examOnly;
+      learnEl.hidden = !showLearn;
+      learnEl.classList.toggle('hidden', !showLearn);
+    }
     applyModalPromptImage(prompt, ms, '');
 
     $('modal-instructions')?.classList.add('hidden');

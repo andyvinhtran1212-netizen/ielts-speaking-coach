@@ -36,6 +36,7 @@ from services.feature_flags import (
 from services import runtime_flags
 from services.runtime_flags import require_flag
 from services.class_membership_service import remove_student, student_is_active_in_cohort
+from services.access_code_gen import access_code_candidates, normalize_access_code
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -786,6 +787,9 @@ def _audit_promote_failed(user_id: str, code_id: str | None, *, before_role: str
                      request_id, user_id, _exc_tag(e))
 
 
+_CODE_RE = re.compile(r"^[A-Z0-9-]{1,32}$")
+
+
 @router.post("/activate", response_model=AuthActivateResponse)
 async def activate_account(
     payload: ActivateRequest,
@@ -796,22 +800,6 @@ async def activate_account(
     _rate_limit_activate(user_id)
     email = auth_user.get("email")
     metadata = auth_user.get("user_metadata", {}) or {}
-    code = payload.access_code.strip().upper()
-    request_id = current_request_id() or new_ref()
-    unused_message = "Mã CHƯA được sử dụng — vui lòng thử lại"
-
-    # ── Step 1: look up the access code ──────────────────────────────────────
-    try:
-        code_result = (
-            supabase_admin.table("access_codes")
-            .select("*")
-            .eq("code", code)
-            .limit(1)
-            .execute()
-        )
-    except Exception as e:
-        raise _activation_error(e, context="activation code lookup", ref=request_id) from None
-
     # Audit 2026-07-03 S5 — anti-enumeration. Distinct messages for
     # not-found / used / revoked / expired let a caller distinguish a code that
     # EXISTS-but-is-unusable from one that never existed (36^8 keyspace probe).
@@ -821,10 +809,37 @@ async def activate_account(
     # and is the common, legitimate confusion — so keep that message specific.
     _GENERIC = "Access code không hợp lệ hoặc không thể sử dụng. Kiểm tra lại mã hoặc liên hệ admin."
 
-    if not code_result.data:
+    code = normalize_access_code(payload.access_code)
+    candidates = access_code_candidates(payload.access_code)
+    request_id = current_request_id() or new_ref()
+    unused_message = "Mã CHƯA được sử dụng — vui lòng thử lại"
+
+    if not candidates or not all(_CODE_RE.fullmatch(c) for c in candidates):
         raise HTTPException(status_code=400, detail=_GENERIC)
 
-    access_code_row = code_result.data[0]
+    # ── Step 1: look up the access code ──────────────────────────────────────
+    try:
+        code_result = (
+            supabase_admin.table("access_codes")
+            .select("*")
+            .in_("code", candidates)
+            .limit(2)
+            .execute()
+        )
+    except Exception as e:
+        raise _activation_error(e, context="activation code lookup", ref=request_id) from None
+
+    matched_rows = [row for row in (code_result.data or []) if row.get("code") in candidates]
+    if not matched_rows:
+        raise HTTPException(status_code=400, detail=_GENERIC)
+
+    access_code_row = next(
+        (row for row in matched_rows if row.get("code") == code),
+        matched_rows[0],
+    )
+    # Rebind to the canonical stored code so Step 1c (students.student_code)
+    # matches hyphenated rows even when pasted without hyphens.
+    code = str(access_code_row["code"])
 
     if access_code_row.get("is_used") and access_code_row.get("used_by") == user_id:
         raise HTTPException(status_code=400, detail="Bạn đã kích hoạt mã này rồi.")

@@ -19,6 +19,7 @@ import {
 } from 'react';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { SpeakingPrepFocus } from '@/components/speaking/prep-focus-reminder';
 import { getBrowserJsonAt } from '@/lib/browser-api';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
@@ -58,6 +59,7 @@ type PracticeMethod =
   | 'playQuestion'
   | 'replayAudio'
   | 'resetRecording'
+  | 'reRecordRejectedAnswer'
   | 'retryFullTestSubmissions'
   | 'retryP2Submission'
   | 'retryResumeCompletion'
@@ -901,6 +903,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     && !prepRecordingRequested
     && view.prep.inlineRecordingVisible !== true
     && view.recording.substate !== 'recording';
+  const showPrepFocus = activeState === 'prep'
+    && view.prep.isFirstQuestion === true
+    && view.prep.focusEligible === true
+    && !examRoomMode
+    && view.frame.fullTestMode !== true
+    && !isMockSitting;
+  const focusSessionId = typeof view.frame.sessionId === 'string' && view.frame.sessionId
+    ? view.frame.sessionId
+    : null;
   const showP2bVocabHints = activeState === 'p2b'
     && !prepExpired
     && !p2SpeakStarting
@@ -1114,6 +1125,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{topicLabel(view.prep.topic)}</span>
             <span id="prep-q-counter" className="practice-prep-counter ml-auto text-xs font-semibold">{view.prep.counter}</span>
           </div>
+          {showPrepFocus ? <SpeakingPrepFocus sessionId={focusSessionId} eligible={showPrepFocus} /> : null}
           <div id="prep-mode-toggle" className="practice-mode-toggle flex gap-1 mb-4 p-1 rounded-xl" style={{ display: view.prep.modeToggleVisible ? '' : 'none' }}>
             <button id="prep-mode-visual" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'visual')}><Icon name="eye" />Visual</button>
             <button id="prep-mode-listening" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'listening')}><Icon name="volume-2" />Listening</button>
@@ -1348,8 +1360,18 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         </div>
 
         <div id="state-completion" className={stateClass('completion', 'state flex-1 items-center justify-center flex-col gap-0 px-6 text-center practice-stage practice-stage--completion')}>
-          <div className="practice-completion-check"><Icon name="check" /></div><p className="practice-completion-eyebrow">Đã ghi nhận đủ 3 Part</p><h2 id="completion-title" className="practice-completion-title">{view.completion.title}</h2><p id="completion-desc" className="practice-completion-desc">{view.completion.description}</p>
+          <div className="practice-completion-check"><Icon name="check" /></div>{view.completion.eyebrowVisible !== false ? <p className="practice-completion-eyebrow">Đã ghi nhận đủ 3 Part</p> : null}<h2 id="completion-title" className="practice-completion-title">{view.completion.title}</h2><p id="completion-desc" className="practice-completion-desc">{view.completion.description}</p>
+          {Array.isArray(view.completion.rejectedItems) && view.completion.rejectedItems.length > 0 ? (
+            <ul id="completion-rejected-list" className="practice-completion-rejected-list">
+              {view.completion.rejectedItems.map((item: { sessionId: string; questionId: string; label: string }) => (
+                <li key={`${item.sessionId}:${item.questionId}`}>{item.label}</li>
+              ))}
+            </ul>
+          ) : null}
           <div id="completion-submit-status" className={`practice-completion-submit-status is-${view.completion.statusTone}`} role="status" aria-live="polite">{view.completion.statusText}</div>
+          {view.completion.reRecordVisible ? (
+            <button id="completion-rerecord-btn" type="button" className="btn-primary practice-icon-btn practice-completion-retry" onClick={() => callPractice('reRecordRejectedAnswer')}>Ghi lại câu này</button>
+          ) : null}
           <button id="completion-retry-btn" type="button" disabled={view.completion.retryDisabled} className="btn-primary practice-icon-btn practice-completion-retry" style={{ display: view.completion.retryVisible ? '' : 'none' }} onClick={() => callPractice('retryFullTestSubmissions')}>{view.completion.retryLabel}</button>
           <div id="completion-info" className="practice-completion-info" style={{ display: view.completion.infoVisible ? '' : 'none' }}><div className="practice-completion-info__row"><div className="practice-completion-info__icon"><Icon name="clock" /></div><div><p className="practice-completion-info__title">Kết quả sẽ có trong ít phút</p><p className="practice-completion-info__desc">Thường trong vòng 10–15 phút, band score và nhận xét đầy đủ sẽ xuất hiện tại <strong>Lịch sử buổi luyện</strong> trên Dashboard.</p></div></div><div className="practice-completion-info__row"><div className="practice-completion-info__icon"><Icon name="check-circle-2" /></div><div><p className="practice-completion-info__title">Bạn không cần ngồi chờ ở đây</p><p className="practice-completion-info__desc">Hệ thống sẽ xử lý phần còn lại. Bạn có thể quay lại hoặc luyện thêm ngay bây giờ.</p></div></div></div>
           <div id="completion-ctas" className="practice-completion-ctas" style={{ display: view.completion.ctasVisible ? '' : 'none' }}>{view.completion.resultUrl ? (<><a data-completion-result-link="true" href={view.completion.resultUrl} className="practice-completion-cta practice-completion-cta--primary">Xem kết quả tổng hợp</a><a href="/speaking#history" className="practice-completion-cta practice-completion-cta--ghost">Lịch sử buổi luyện</a><a href="/speaking" className="practice-completion-cta practice-completion-cta--ghost">Quay lại</a></>) : (<><a href="/speaking" className="practice-completion-cta practice-completion-cta--primary">Quay lại</a><a href="/speaking#history" className="practice-completion-cta practice-completion-cta--ghost">Lịch sử buổi luyện</a></>)}</div>
