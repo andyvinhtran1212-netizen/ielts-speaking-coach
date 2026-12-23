@@ -1596,8 +1596,21 @@ async def get_full_test_summary(
     the containing mock sitting is not sealed.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _get_full_test_summary_sync,
+        session_id,
+        auth_user["id"],
+        p2_id,
+        p3_id,
+    )
 
+
+def _get_full_test_summary_sync(
+    session_id: str,
+    user_id: str,
+    p2_id: Optional[str],
+    p3_id: Optional[str],
+) -> dict:
     try:
         p1_res = (
             supabase_admin.table("sessions")
