@@ -205,7 +205,8 @@ export function ReadingTestBehavior() {
   return <ReadingTestLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
+/** The tests, the open attempts and the last submissions; shared by both trees. */
+export function useReadingTests(accountKey: string | null) {
   const [module, setModule] = useState('');
   const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -303,6 +304,17 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
     };
   }, [accountKey, historyRetryToken]);
 
+  return {
+    state, module, setModule, resumeItems, recentAttempts, historyFailed,
+    retry: () => setRetryToken((value) => value + 1),
+    retryHistory: () => setHistoryRetryToken((value) => value + 1),
+  };
+}
+
+function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
+  const {
+    state, module, setModule, resumeItems, recentAttempts, historyFailed, retry, retryHistory,
+  } = useReadingTests(accountKey);
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
   const { structureLabel, durationLabel } = state.status === 'ready'
@@ -325,7 +337,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       {historyFailed ? (
         <p className="rv-error" id="reading-history-error" role="status">
           Chưa tải được bài đang làm và lịch sử.{' '}
-          <button type="button" onClick={() => setHistoryRetryToken((value) => value + 1)}>Thử lại</button>
+          <button type="button" onClick={retryHistory}>Thử lại</button>
         </p>
       ) : null}
       {resumeItems.length ? (
@@ -402,7 +414,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         </div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={retry}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">

@@ -25,7 +25,7 @@ function makeController(overrides = {}) {
 }
 
 function extractPracticeUploadFn() {
-  const start = PRACTICE.indexOf('  async function _uploadAndGrade(blob, questionId, generation, processingRun) {');
+  const start = PRACTICE.indexOf('  function _retrySubmitLabel(part) {');
   const end = PRACTICE.indexOf('  // ── STATE: Feedback', start);
   return PRACTICE.slice(start, end);
 }
@@ -227,7 +227,8 @@ describe('SPK-SUBMIT-FINAL-REASON-1 (#451 / D-513) practice.js behavior', () => 
         const ev = await runUpload(tc, part);
         const shown = part === 2 ? ev.p2[0] : ev.recErr[0];
         assert.equal(shown, tc.message);
-        assert.ok(!shown.includes('“Gửi”') && !shown.includes('bấm Gửi'));
+        const btnLabel = part === 2 ? 'Gửi lại bản ghi' : 'Nộp để chấm điểm';
+        assert.ok(!shown.includes(`“${btnLabel}”`) && !shown.includes(`bấm ${btnLabel}`) && !shown.includes('“Gửi”'));
       }
     }
   });

@@ -144,7 +144,7 @@ function learnerDictationPolicyLabel(version: string) {
 // every sentence sounds like a repeat of the first one.
 function dictationListenHint(hasTiming: boolean, index: number, cueStart: number | null): string {
   if (hasTiming) return 'Audio tự lặp đúng đoạn của câu hiện tại.';
-  const startsAt = index === 0 && cueStart ? ` Phần này bắt đầu khoảng ${cue(cueStart)}.` : '';
+  const startsAt = cueStart ? ` Phần này bắt đầu khoảng ${cue(cueStart)}.` : '';
   return `Audio phát cả đoạn, chưa tự cắt từng câu.${startsAt} Nghe hết câu ${index + 1} thì bấm dừng rồi gõ lại; sang câu sau, bấm phát để nghe tiếp từ chỗ vừa dừng.`;
 }
 

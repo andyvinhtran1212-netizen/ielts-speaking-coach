@@ -61,6 +61,7 @@ from services.listening_grader import (
     proper_noun_hints,
     split_sentences,
 )
+from services.listening_fulltest_import import TRANSCRIPT_PLACEHOLDER
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
     is_resume_active,
@@ -120,6 +121,10 @@ def _dictation_units(section: dict, *, words_only: bool = False) -> list[dict]:
     """
     keep = _has_words if words_only else bool
     if _has_keep_change(section):
+        return []
+    # The importer's stand-in for a missing transcript is not something the
+    # learner can hear, so such a section has nothing to dictate.
+    if (section.get("transcript") or "").strip() == TRANSCRIPT_PLACEHOLDER:
         return []
     segs = (section.get("metadata") or {}).get("dictation_segments")
     if isinstance(segs, list) and segs:

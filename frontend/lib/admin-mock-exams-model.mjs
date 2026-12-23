@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 const STATUS = new Set(['draft', 'published', 'archived']);
 const MODE = new Set(['sequential', 'retake']);
@@ -243,7 +245,7 @@ export function normalizeExamContent(raw) {
 
 export function legacyExamContentPage(raw, query) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
-  const needle = TEXT(query?.get('q')).slice(0, 100).toLocaleLowerCase();
+  const needle = foldVietnamese(TEXT(query?.get('q')).slice(0, 100));
   const attention = TEXT(query?.get('attention')) || 'all';
   const limit = Math.min(100, Math.max(1, Number(query?.get('limit')) || 25));
   const offset = Math.max(0, Number(query?.get('offset')) || 0);
@@ -251,7 +253,7 @@ export function legacyExamContentPage(raw, query) {
   const matches = raw.items.filter((row) => {
     if (!row || typeof row !== 'object') return false;
     if (needle && ![row.id, row.code, row.title, row.course_level]
-      .some((field) => String(field || '').toLocaleLowerCase().includes(needle))) return false;
+      .some((field) => foldVietnamese(field).includes(needle))) return false;
     const level = TEXT(row.course_level);
     const status = TEXT(row.status);
     if (attention === 'no-level') return !level;

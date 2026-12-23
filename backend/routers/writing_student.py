@@ -375,7 +375,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
     essays surface feedback there).
     """
     if await _content_window_closed(student):
-        return {"student": _dashboard_student(student), "essays": []}
+        return {"student": _dashboard_student(student), "essays": [], "self_practice_prompts_known": False}
     try:
         result = (
             supabase_admin.table("writing_essays")
@@ -483,6 +483,12 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
         else {}
     )
 
+    sp_prompt_ids = await asyncio.to_thread(
+        writing_self_practice.fetch_self_practice_prompt_ids_by_essay_ids,
+        [str(r["id"]) for r in rows if r.get("id")],
+        db=supabase_admin,
+    )
+
     essays: list[dict] = []
     for e in rows:
         is_row_sealed = bool(
@@ -506,6 +512,9 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
             "overall_band_score": None if (is_row_sealed or is_row_hidden) else band_by_essay.get(e["id"]),
+            # True: a mock-exam essay not released yet, or its release could not
+            # be confirmed. Tells it apart from a band that failed to load.
+            "result_sealed":      is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
@@ -513,11 +522,16 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                 else (e["status"] == "delivered" and e.get("student_first_viewed_at") is None)
             ),
             "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
+            # The bank prompt a self-practice essay answers; null for class work.
+            "self_practice_prompt_id": (sp_prompt_ids or {}).get(str(e["id"])),
         })
 
     return {
         "student": _dashboard_student(student),
         "essays": essays,
+        # False: prompt ids could not be read, or older essays are hidden, so a
+        # prompt without an essay here may still have been written.
+        "self_practice_prompts_known": sp_prompt_ids is not None,
     }
 
 
