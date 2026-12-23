@@ -327,7 +327,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     }
   }, [current, page, maxPage, library, view, identity, hrefFor]);
 
-  const contextForPreview = { library, page };
+  const context = { library, page };
   const canSearchArchived = Boolean(current && !current.rows.length && view === 'active' && library && identity);
 
   return (
@@ -554,7 +554,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
                       <div className={styles.actions}>
                         {row.library === 'l3_test' ? (
                           <>
-                            <a className={styles.actionLink} href={readingPreviewHref(row.slug, null, contextForPreview)} target="_blank" rel="noreferrer">Xem trước</a>
+                            <a className={styles.actionLink} href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a>
                             <button className={styles.actionBtn} type="button" disabled={busy} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic ? 'Ẩn khỏi web' : 'Mở công khai'}</button>
                             <button className={styles.actionBtn} type="button" disabled={busy} onClick={() => setAction({ kind: 'lock', row })}>{row.locked ? 'Mở khóa' : 'Khóa'}</button>
                             <button className={styles.actionBtn} type="button" disabled={busy} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>Chia sẻ</button>
@@ -599,13 +599,6 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         open={Boolean(action)}
         eyebrow="Xác nhận thay đổi"
         title={action ? (action.kind === 'delete' ? 'Xóa nội dung?' : action.kind === 'lock' ? (action.row.locked ? 'Mở khóa bài?' : 'Tạo mật khẩu mới?') : (action.row.isPublic ? 'Ẩn đề khỏi web?' : 'Mở đề công khai?')) : ''}
-        description={action ? (action.kind === 'delete' && action.row.library === 'l3_test'
-          ? 'Đề sẽ được chuyển lưu trữ: ẩn khỏi học viên nhưng giữ nguyên đề, câu hỏi và mọi lượt làm bài. Đề L3 không bị xóa vật lý.'
-          : action.kind === 'delete'
-            ? 'Bài đọc và câu hỏi L1/L2 sẽ bị xóa vật lý; có thể phục hồi bằng cách nhập lại.'
-            : action.kind === 'lock'
-              ? 'Mỗi lần khóa tạo mật khẩu mới và vô hiệu hóa mật khẩu cũ.'
-              : 'Việc gán đề cho bài thi thử hoặc lớp học không thay đổi.') : ''}
         busy={busy}
         onClose={() => setAction(null)}
         actions={(
@@ -617,14 +610,24 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           </div>
         )}
       >
-        {action && <div className={styles.dialogBody}><strong>{action.row.title}</strong></div>}
+        {action && (
+          <div className={styles.dialogBody}>
+            <p>{action.kind === 'delete' && action.row.library === 'l3_test'
+              ? 'Đề sẽ được chuyển lưu trữ: ẩn khỏi học viên nhưng giữ nguyên đề, câu hỏi và mọi lượt làm bài. Đề L3 không bị xóa vật lý.'
+              : action.kind === 'delete'
+                ? 'Bài đọc và câu hỏi L1/L2 sẽ bị xóa vật lý; có thể phục hồi bằng cách nhập lại.'
+                : action.kind === 'lock'
+                  ? 'Mỗi lần khóa tạo mật khẩu mới và vô hiệu hóa mật khẩu cũ.'
+                  : 'Việc gán đề cho bài thi thử hoặc lớp học không thay đổi.'}</p>
+            <strong>{action.row.title}</strong>
+          </div>
+        )}
       </AdminV2Dialog>
 
       <AdminV2Dialog
         open={Boolean(shareRow)}
         eyebrow="Quyền truy cập"
         title="Liên kết chia sẻ"
-        description="Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức. Người có link hợp lệ có thể bỏ qua mật khẩu bài."
         busy={busy}
         onClose={() => setShareRow(null)}
         actions={(
@@ -648,6 +651,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       >
         {shareRow && (
           <div className={styles.dialogBody}>
+            <p>Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức. Người có link hợp lệ có thể bỏ qua mật khẩu bài.</p>
             <label className={styles.field}>
               <span>Thời hạn (1–90 ngày)</span>
               <input type="number" min="1" max="90" value={shareDays} onChange={(event) => setShareDays(Number(event.target.value))} />

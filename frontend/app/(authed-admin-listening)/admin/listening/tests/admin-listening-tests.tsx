@@ -280,7 +280,6 @@ export function AdminListeningTests({ embedded = false }: { embedded?: boolean }
       <AdminV2Dialog
         open={Boolean(action)}
         title={dialogTitle(action)}
-        description={dialogDescription(action)}
         busy={busy}
         onClose={() => setAction(null)}
         actions={(
@@ -297,7 +296,9 @@ export function AdminListeningTests({ embedded = false }: { embedded?: boolean }
             </Button>
           </div>
         )}
-      />
+      >
+        <p>{dialogDescription(action)}</p>
+      </AdminV2Dialog>
     </AdminV2Page>
   );
 }

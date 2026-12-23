@@ -54,7 +54,7 @@ test('native inventory is admin-gated and links to the native detail owner', () 
 });
 
 test('writes require dialog and exact GET readback without optimistic row mutation', () => {
-  assert.match(CLIENT, /<Dialog open=\{Boolean\(action\)\}/);
+  assert.match(CLIENT, /<(?:AdminV2)?Dialog[\s\S]*?open=\{Boolean\(action\)\}/);
   assert.match(CLIENT, /window\.api\.patch/);
   assert.match(CLIENT, /normalizeListeningTestMutationReadback\(await window\.api\.get/);
   assert.match(CLIENT, /await load\(false\)/);

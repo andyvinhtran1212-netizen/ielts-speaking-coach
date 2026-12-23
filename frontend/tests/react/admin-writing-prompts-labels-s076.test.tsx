@@ -1,5 +1,10 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
+  HTMLDialogElement.prototype.close = function close() { this.open = false; };
+});
 
 const navMock = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -89,21 +94,21 @@ describe('K-D52-S076-WRITING-PROMPTS-LABELS — localized AdminWritingPrompts co
     // Below the cap: no capped warning.
     expect(screen.queryByText('Tìm kiếm trên trình duyệt chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.')).toBeNull();
 
-    const controls = container.querySelector('.awp-controls') as HTMLElement;
+    const controls = screen.getByRole('region', { name: 'Bộ lọc kho đề' });
     expect(controls).toBeTruthy();
     expect(within(controls).getByRole('group', { name: 'Trạng thái đề' })).toBeTruthy();
     expect(within(controls).getByPlaceholderText('Tiêu đề, nội dung hoặc thẻ…')).toBeTruthy();
 
-    const firstCard = container.querySelector('.awp-card') as HTMLElement;
+    const firstCard = screen.getAllByRole('article')[0];
     expect(firstCard).toBeTruthy();
     expect(within(firstCard).getByRole('button', { name: 'Duyệt answer key' })).toBeTruthy();
     expect(within(firstCard).getByRole('button', { name: 'Sửa prompt' })).toBeTruthy();
     expect(screen.queryByText(/Cần xử lý answer key|Tìm kiếm phía client|Vòng đời prompt|nội dung hoặc tag…/)).toBeNull();
 
-    const headerActions = container.querySelector('.awp-header__actions') as HTMLElement;
+    const headerActions = screen.getByRole('banner');
     fireEvent.click(within(headerActions).getByRole('button', { name: 'Tạo đề' }));
     const taskSelect = await screen.findByLabelText('Loại bài');
-    const dialog = taskSelect.closest('[role="dialog"]') as HTMLElement;
+    const dialog = taskSelect.closest('dialog, [role="dialog"]') as HTMLElement;
     expect(dialog).toBeTruthy();
     fireEvent.change(taskSelect, { target: { value: 'task1_academic' } });
     expect(within(dialog).getByText('PNG, JPG hoặc WebP · tối đa 5 MB. Tệp chỉ tải lên khi bạn bấm Lưu.')).toBeTruthy();

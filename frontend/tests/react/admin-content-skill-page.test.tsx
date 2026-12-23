@@ -209,14 +209,14 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
     const view = render(<ContentSkillPage skill="writing" />);
     await flush();
     const createPrompt = screen.getByRole('button', { name: 'Tạo đề lẻ' });
-    expect(createPrompt.className).toContain('adm-btn-secondary');
+    expect(createPrompt.className).toMatch(/_secondary_/);
     expect(view.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
 
     navState.search = 'tab=items&type=tips';
     view.rerender(<ContentSkillPage skill="writing" />);
     await flush();
     const createTip = screen.getByRole('button', { name: 'Tạo mẹo lẻ' });
-    expect(createTip.className).toContain('adm-btn-secondary');
+    expect(createTip.className).toMatch(/_secondary_/);
     expect(view.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
   });
 
@@ -225,7 +225,7 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
     const speakingView = render(<ContentSkillPage skill="speaking" />);
     await flush();
     const createTopic = screen.getByRole('button', { name: 'Tạo chủ đề lẻ' });
-    expect(createTopic.className).toContain('adm-btn-secondary');
+    expect(createTopic.className).toMatch(/_secondary_/);
     expect(screen.queryByRole('button', { name: 'Thêm hàng loạt' })).toBeNull();
     expect(speakingView.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
     cleanup();

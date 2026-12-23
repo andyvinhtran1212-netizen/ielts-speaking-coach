@@ -18,6 +18,8 @@ let upload: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   sessionStorage.clear();
+  HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
+  HTMLDialogElement.prototype.close = function close() { this.open = false; };
   get = vi.fn(async (path: string) => {
     if (path.startsWith('/admin/writing/tips')) {
       return {
@@ -97,7 +99,7 @@ describe('AdminWritingTips localization (K-D52-S076)', () => {
       committed_id: null,
       action: null,
     });
-    const fileInput = container.querySelector('.awt-drop input[type="file"]') as HTMLInputElement;
+    const fileInput = screen.getByLabelText(/Chọn tệp \.md/) as HTMLInputElement;
     fireEvent.change(fileInput, { target: { files: [new File(['# broken'], 'broken.md', { type: 'text/markdown' })] } });
     expect(await screen.findByRole('heading', { level: 3, name: 'Tệp chưa hợp lệ' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Chọn tệp khác' })).toBeTruthy();

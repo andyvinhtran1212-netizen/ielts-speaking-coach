@@ -532,7 +532,6 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         open={editor !== null}
         size="md"
         title={editor === 'new' ? 'Tạo đề mới' : 'Sửa đề'}
-        description="Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng."
         onClose={() => !busy && setEditor(null)}
         busy={busy}
         actions={(
@@ -545,6 +544,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         )}
       >
         <div className={styles.form}>
+          <p>Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng.</p>
           <fieldset className={styles.courseEditor} disabled={busy}>
             <legend>Phân bổ khóa học</legend>
             <p>Chọn một hoặc nhiều khóa để tái sử dụng đề cho các lớp sau. Bỏ chọn tất cả để đưa về Chưa phân bổ.</p>
@@ -609,7 +609,6 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         open={analysisEditor !== null}
         size="md"
         title="Duyệt answer key hình"
-        description={analysisEditor ? `Đáp án này chỉ hợp lệ cho ảnh ${analysisEditor.imagePublicId}.` : undefined}
         onClose={() => !busy && setAnalysisEditor(null)}
         busy={busy}
         actions={(
@@ -620,6 +619,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         )}
       >
         <div className={styles.form}>
+          {analysisEditor && <p>Đáp án này chỉ hợp lệ cho ảnh {analysisEditor.imagePublicId}.</p>}
           <div className={styles.formGrid}>
             <AdminV2Field label="Dạng hình">
               <select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>
@@ -640,7 +640,6 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       <AdminV2Dialog
         open={confirming !== null}
         title={copy.title}
-        description={copy.description}
         onClose={() => !busy && setConfirming(null)}
         busy={busy}
         actions={(
@@ -649,7 +648,9 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
             <Button variant={copy.danger ? 'danger' : 'primary'} size="sm" loading={busy} loadingLabel="Đang đối chiếu…" onClick={() => void runAction()}>{copy.button}</Button>
           </div>
         )}
-      />
+      >
+        <p>{copy.description}</p>
+      </AdminV2Dialog>
     </AdminV2Page>
   );
 }

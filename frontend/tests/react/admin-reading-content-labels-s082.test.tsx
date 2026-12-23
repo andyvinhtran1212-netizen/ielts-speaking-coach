@@ -19,6 +19,8 @@ const ROWS = [
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/admin/reading/content');
+  HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
+  HTMLDialogElement.prototype.close = function close() { this.open = false; };
 });
 
 afterEach(() => {

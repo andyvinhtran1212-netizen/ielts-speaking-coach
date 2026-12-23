@@ -625,7 +625,6 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
       <AdminV2Dialog
         open={topicEditor !== null}
         title={topicEditor === 'new' ? 'Thêm topic' : 'Sửa topic'}
-        description="Topic là nhóm nội dung; câu hỏi có Part riêng và được quản lý trong panel chi tiết."
         onClose={() => setTopicEditor(null)}
         busy={busy}
         actions={(
@@ -636,6 +635,7 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
         )}
       >
         <div className={styles.form}>
+          <p>Topic là nhóm nội dung; câu hỏi có Part riêng và được quản lý trong panel chi tiết.</p>
           <AdminV2Field label="Tên topic"><input autoFocus value={topicDraft.title} onChange={(event) => setTopicDraft({ ...topicDraft, title: event.target.value })} placeholder="Travel and tourism" /></AdminV2Field>
           <AdminV2Field label="Part"><select value={topicDraft.part} onChange={(event) => setTopicDraft({ ...topicDraft, part: Number(event.target.value) as 1 | 2 | 3 })}><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></AdminV2Field>
           <AdminV2Field label="Category" hint="Tuỳ chọn; dùng để tìm và nhóm nội dung."><input value={topicDraft.category} onChange={(event) => setTopicDraft({ ...topicDraft, category: event.target.value })} placeholder="Lifestyle" /></AdminV2Field>
@@ -647,7 +647,6 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
         open={questionEditor !== null}
         size="md"
         title={questionEditor === 'new' ? 'Thêm câu hỏi' : 'Sửa câu hỏi'}
-        description={questionEditor !== 'new' && questionEditor?.audioReady ? 'Đổi nội dung hoặc Part sẽ gỡ audio hiện tại; cần render lại trước khi giao.' : 'Part 2 dùng cue-card; topic Part 2 vẫn có thể chứa follow-up Part 3.'}
         onClose={() => setQuestionEditor(null)}
         busy={busy}
         actions={(
@@ -658,6 +657,7 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
         )}
       >
         <div className={styles.form}>
+          <p>{questionEditor !== 'new' && questionEditor?.audioReady ? 'Đổi nội dung hoặc Part sẽ gỡ audio hiện tại; cần render lại trước khi giao.' : 'Part 2 dùng cue-card; topic Part 2 vẫn có thể chứa follow-up Part 3.'}</p>
           <AdminV2Field label="Nội dung câu hỏi"><textarea autoFocus rows={4} value={questionForm.text} onChange={(event) => setQuestionForm({ ...questionForm, text: event.target.value })} /></AdminV2Field>
           <div className={styles.formGrid}>
             <AdminV2Field label="Part thực tế"><select value={questionForm.part} onChange={(event) => setQuestionForm({ ...questionForm, part: Number(event.target.value) as 1 | 2 | 3 })}><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></AdminV2Field>
@@ -678,7 +678,6 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
         <AdminV2Dialog
           open={bulkOpen}
           title={`Thêm nhiều topic · Part ${part}`}
-          description="Mỗi dòng tạo một topic mới trong Part đang mở."
           onClose={() => setBulkOpen(false)}
           busy={busy}
           actions={(
@@ -689,6 +688,7 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
           )}
         >
           <div className={styles.form}>
+            <p>Mỗi dòng tạo một topic mới trong Part đang mở.</p>
             <AdminV2Field label="Danh sách topic"><textarea autoFocus rows={9} value={bulkLines} onChange={(event) => setBulkLines(event.target.value)} placeholder={'Travel and tourism\nPublic transport\nWeekend activities'} /></AdminV2Field>
             <small className={styles.count}>{bulkLines.split('\n').filter((line) => line.trim()).length} dòng hợp lệ</small>
             {bulkError && <Notice kind="error" className={styles.notice}>{bulkError}</Notice>}
@@ -699,7 +699,6 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
       <AdminV2Dialog
         open={confirming !== null}
         title={copy.title}
-        description={copy.description}
         onClose={() => setConfirming(null)}
         busy={busy}
         actions={(
@@ -708,7 +707,9 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
             <Button variant={copy.danger ? 'danger' : 'primary'} size="sm" loading={busy} loadingLabel="Đang xử lý…" onClick={() => void executeAction()}>{copy.button}</Button>
           </div>
         )}
-      />
+      >
+        <p>{copy.description}</p>
+      </AdminV2Dialog>
     </AdminV2Page>
   );
 }

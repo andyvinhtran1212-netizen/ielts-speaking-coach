@@ -284,7 +284,6 @@ export function AdminWritingTips({ embedded = false, hideBulkImport = false, sec
         open={editor !== null}
         size="md"
         title={editor === 'new' ? 'Tạo nội dung mới' : 'Sửa nội dung'}
-        description="Nội dung được lưu dưới dạng Markdown; bản xem trước đã lọc mã không an toàn."
         onClose={() => setEditor(null)}
         busy={busy}
         actions={(
@@ -295,6 +294,7 @@ export function AdminWritingTips({ embedded = false, hideBulkImport = false, sec
         )}
       >
         <div className={styles.form}>
+          <p>Nội dung được lưu dưới dạng Markdown; bản xem trước đã lọc mã không an toàn.</p>
           <AdminV2Field label="Tiêu đề"><input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></AdminV2Field>
           <div className={styles.formGrid}>
             <AdminV2Field label="Task">
@@ -321,7 +321,6 @@ export function AdminWritingTips({ embedded = false, hideBulkImport = false, sec
       <AdminV2Dialog
         open={action !== null}
         title={action?.kind === 'delete' ? 'Xóa vĩnh viễn nội dung?' : action?.tip.published ? 'Ẩn nội dung khỏi học viên?' : 'Phát hành nội dung cho học viên?'}
-        description={action?.kind === 'delete' ? 'Hard delete không thể hoàn tác. Hãy chắc chắn nội dung không còn cần cho lịch sử vận hành.' : 'Chỉ xác nhận trạng thái phía học viên sau khi đọc lại dữ liệu đã lưu.'}
         onClose={() => setAction(null)}
         busy={busy}
         actions={(
@@ -332,7 +331,9 @@ export function AdminWritingTips({ embedded = false, hideBulkImport = false, sec
             </Button>
           </div>
         )}
-      />
+      >
+        <p>{action?.kind === 'delete' ? 'Hard delete không thể hoàn tác. Hãy chắc chắn nội dung không còn cần cho lịch sử vận hành.' : 'Chỉ xác nhận trạng thái phía học viên sau khi đọc lại dữ liệu đã lưu.'}</p>
+      </AdminV2Dialog>
     </AdminV2Page>
   );
 }
