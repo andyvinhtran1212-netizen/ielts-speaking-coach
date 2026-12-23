@@ -83,6 +83,12 @@ type ListeningTest = any;
 const LISTENING_SUBMITTED_ELSEWHERE_MESSAGE = 'This test was submitted in another tab or device.';
 const LISTENING_CLOSED_ELSEWHERE_MESSAGE = 'This test was closed in another tab or device.';
 
+/** No HTTP status, or one that does not say whether the server took the submit. */
+function submitOutcomeUnknown(caught: any): boolean {
+  const status = Number(caught?.status);
+  return !status || [408, 425, 429].includes(status) || status >= 500;
+}
+
 function withQuery(path: string, pairs: Array<[string, string | null]>) {
   const query = new URLSearchParams();
   for (const [key, value] of pairs) if (value) query.set(key, value);
@@ -718,6 +724,8 @@ export function ListeningTestSession() {
   const nonRoomCanPersistRef = useRef<() => boolean>(() => true);
   const nonRoomCanSubmitRef = useRef<() => boolean>(() => true);
   const nonRoomSubmittingRef = useRef(false);
+  const submitOwnerRef = useRef<string | null>(null);
+  submitOwnerRef.current = attempt && user?.id ? `${user.id}:${attempt.attempt_id}` : null;
   const stopNonRoomTabGuardRef = useRef<() => Promise<void>>(async () => {});
   // LISTENLEASE-0105: the guarded save's token and state (FR-004 to FR-006).
   const leaseRef = useRef<{ guarded: boolean; token: string | null; ttl: number; lost: boolean }>({ guarded: false, token: null, ttl: 60, lost: false });
@@ -1532,6 +1540,58 @@ export function ListeningTestSession() {
       return;
     }
     nonRoomSubmittingRef.current = true;
+    const owner = submitOwnerRef.current;
+    const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
+    const acknowledged = (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true);
+    // This endpoint reads saved answers and has no body. Include the local
+    // answer snapshot in the hint identity so edited work is not a retry of
+    // the earlier submit. The server still verifies canonical ownership/input.
+    const sendSubmit = () => coreOperationRequest({
+      accountId: user?.id, method: 'POST', path,
+      input: [...answersRef.current].sort(([a], [b]) => a - b),
+      acknowledged,
+    }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
+    const showSubmitted = (response: any) => {
+      reportBuffering();
+      audioRef.current?.pause();
+      const hook = (window as any).MockHook;
+      if (hook?.isSealedResponse?.(response)) {
+        setPhase('sealed');
+        if (!params?.mockEmbed) hook.showSealedAndReturn('listening');
+        return;
+      }
+      if (response?.post_test_capture_required) {
+        setResult(response); setPhase('capture'); return;
+      }
+      setResult(response); setPhase('results');
+    };
+    // The server may have taken a submit whose reply was lost: read the attempt once before
+    // calling it a failure. True = handled here, or the page moved on to another attempt/account.
+    const recoverSubmit = async (caught: any): Promise<boolean> => {
+      const truth = await readAttemptStatus(attempt.attempt_id);
+      if (submitOwnerRef.current !== owner) return true;
+      if (truth?.status === 'submitted') {
+        reportBuffering();
+        audioRef.current?.pause();
+        // `replace`: Back must not return to a page still showing "submitting".
+        window.location.replace(listeningReviewHref(attempt.attempt_id, params?.from || null, { classItem: params?.classItem || null }));
+        return true;
+      }
+      // A sealed mock answers 403 to every read, submitted or not. The same POST returns its
+      // receipt, so send it once more, but only when the first outcome is unknown.
+      const inMock = Boolean(attempt.mock_sitting_id || params?.sittingId);
+      if (!inMock || truth?.httpStatus !== 403 || !submitOutcomeUnknown(caught)) return false;
+      if (!examRoomRef.current && !nonRoomCanSubmitRef.current()) return false;
+      try {
+        const response = await sendSubmit();
+        if (submitOwnerRef.current !== owner) return true;
+        if (!acknowledged(response)) return false;
+        showSubmitted(response);
+        return true;
+      } catch {
+        return submitOwnerRef.current !== owner;
+      }
+    };
     try {
       setSubmitOpen(false); setSubmitBlocked(''); setPhase('submitting');
       const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
@@ -1549,32 +1609,15 @@ export function ListeningTestSession() {
           audioRef.current?.pause();
           await drillPlayback.current().catch(() => {});
         }
-        const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
-        // This endpoint reads saved answers and has no body. Include the local
-        // answer snapshot in the hint identity so edited work is not a retry of
-        // the earlier submit. The server still verifies canonical ownership/input.
-        const response = await coreOperationRequest({
-          accountId: user?.id, method: 'POST', path,
-          input: [...answersRef.current].sort(([a], [b]) => a - b),
-          acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
-        }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
-        reportBuffering();
-        audioRef.current?.pause();
-        const hook = (window as any).MockHook;
-        if (hook?.isSealedResponse?.(response)) {
-          setPhase('sealed');
-          if (!params?.mockEmbed) hook.showSealedAndReturn('listening');
-          return;
-        }
-        if (response?.post_test_capture_required) {
-          setResult(response); setPhase('capture'); return;
-        }
-        setResult(response); setPhase('results');
-      } catch (caught: any) { setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
+        showSubmitted(await sendSubmit());
+      } catch (caught: any) {
+        if (await recoverSubmit(caught)) return;
+        setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
+      }
     } finally {
       nonRoomSubmittingRef.current = false;
     }
-  }, [attempt, drillPlayback, flagApi.flush, params?.mockEmbed, phase, reportBuffering, testData?.skill_drill_homework, user?.id]);
+  }, [attempt, drillPlayback, flagApi.flush, params?.classItem, params?.from, params?.mockEmbed, params?.sittingId, phase, readAttemptStatus, reportBuffering, testData?.skill_drill_homework, user?.id]);
 
   useEffect(() => {
     if (!params?.mockEmbed) return undefined;
@@ -2120,6 +2163,7 @@ export function ListeningTestSession() {
     leaseUnmountedRef.current = false;
     return () => {
     leaseUnmountedRef.current = true;
+    submitOwnerRef.current = null;
     leaseGenRef.current += 1;
     if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
     if (leaseOnlineRef.current) window.removeEventListener('online', leaseOnlineRef.current);

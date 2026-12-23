@@ -25,6 +25,7 @@ vi.mock('next/dynamic', () => ({
     return (props: any) => <Suspense fallback={options?.loading?.() ?? null}><Lazy {...props} /></Suspense>;
   },
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/components/ui/shell/learner-shell', () => ({
   LearnerShell: ({
     children, user, canSwitchToAdmin, canSwitchToInstructor,
@@ -173,6 +174,8 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
   expect(await screen.findByText('tree:new')).toBeTruthy();
   const studentShell = screen.getByTestId('learner-shell');
+  // Without the font class --av2-font-sans is empty and the page falls back to Times.
+  expect(studentShell.closest('.av2-root')?.classList.contains('av2-fonts')).toBe(true);
   expect(studentShell.getAttribute('data-initials')).toBe('VT');
   expect(studentShell.getAttribute('data-admin')).toBe('false');
   expect(studentShell.getAttribute('data-instructor')).toBe('false');
@@ -445,4 +448,31 @@ it('the box is read-only while a save is in flight', async () => {
   await act(async () => { finish({ q_num: 1, body: 'đang lưu', updated_at: null }); });
   expect(box.readOnly).toBe(false);
   expect(box.value).toBe('đang lưu');
+});
+
+// ── REVIEW-NOTES-UNAVAILABLE-1 (#106 / D-464) ─────────────────────────────
+
+it('hides note boxes without reporting an error when available is false', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  serve({ review: readingReview(), notes: { notes: [], available: false } });
+  render(<V2><ReadingReviewWorkspace /></V2>);
+  await screen.findByText('Reading T31');
+  await waitFor(() => expect(notesCalls()).toHaveLength(1));
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByLabelText('Ghi chú của bạn')).toBeNull();
+  expect((window as any).aver.reportError).not.toHaveBeenCalled();
+});
+
+it('shows note box when available is omitted and renders 409 unavailable copy on save', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  serve({ review: readingReview(), notes: { notes: [] } });
+  const view = render(<V2><ReadingReviewWorkspace /></V2>);
+  await screen.findByText('Reading T31');
+  const box = await within(card(view.container, 1)!).findByLabelText('Ghi chú của bạn') as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  fireEvent.change(box, { target: { value: 'ghi thử' } });
+  patchWith.mockRejectedValueOnce({ status: 409, detail: { error: 'review_notes_unavailable' } });
+  await act(async () => { fireEvent.click(within(card(view.container, 1)!).getByRole('button', { name: 'Lưu ghi chú' })); });
+  expect(within(card(view.container, 1)!).getByText('Ghi chú tạm chưa dùng được.')).toBeTruthy();
+  expect(box.value).toBe('ghi thử');
 });

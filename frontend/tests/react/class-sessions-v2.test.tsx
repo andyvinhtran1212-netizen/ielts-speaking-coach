@@ -10,6 +10,7 @@ import { documentNavigation } from '@/lib/tree-replace';
 
 const replace = vi.fn();
 const push = vi.fn();
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace }) }));
 vi.mock('next/dynamic', () => ({
   default: () => function Loaded({ accountId }: { accountId: string }) {
