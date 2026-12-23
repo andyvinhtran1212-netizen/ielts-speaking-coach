@@ -89,16 +89,42 @@ def test_an_unknown_answer_is_unavailable(world):
     assert world["calls"] == ["rpc"]
 
 
-def test_order_gone_after_confirm_is_not_found_and_order_read_failure_is_unavailable(world):
+def _drop_order(world, monkeypatch):
     world["db"].tables["enrollment_orders"] = []
-    with pytest.raises(eo.ConfirmRefused) as ei:
-        _confirm()
-    assert ei.value.status == "not_found" and "expire" not in world["calls"]
-    world["calls"].clear()
+
+
+def _break_order_read(world, monkeypatch):
     world["db"].broken.add("enrollment_orders")
+
+
+def _break_lifecycle(world, monkeypatch):
+    def boom(_user_id):
+        world["calls"].append("expire")
+        raise RuntimeError("lifecycle down for u-from-db")
+    monkeypatch.setattr(eo, "expire_entitlements_after_confirm", boom)
+
+
+@pytest.mark.parametrize("breakage,calls", [
+    (_drop_order, ["rpc", "read_order"]),
+    (_break_order_read, ["rpc", "read_order"]),
+    (_break_lifecycle, ["rpc", "read_order", "expire"]),
+])
+def test_a_committed_confirm_succeeds_when_the_follow_up_fails(world, monkeypatch, caplog, breakage, calls):
+    breakage(world, monkeypatch)
+    with caplog.at_level("WARNING", logger=eo.logger.name):
+        assert _confirm() == {"status": "confirmed", "entitlement_id": "e1", "credits_granted": 40}
+    assert world["calls"] == calls
+    assert "lifecycle left to the sweep" in caplog.text
+    assert OID not in caplog.text and "u-from-db" not in caplog.text
+
+
+def test_a_failing_confirm_rpc_is_still_unavailable(world):
+    def down(_params):
+        raise RuntimeError("db down")
+    world["db"].handlers["fn_enrollment_order_confirm"] = down
     with pytest.raises(eo.OrdersUnavailable):
         _confirm()
-    assert world["calls"] == ["rpc", "read_order"]
+    assert world["calls"] == []
 
 
 def test_the_admin_route_calls_confirm_order_with_its_arguments(monkeypatch):

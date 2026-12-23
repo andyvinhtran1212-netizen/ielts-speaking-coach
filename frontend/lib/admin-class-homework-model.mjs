@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -19,10 +21,6 @@ function finite(value) {
 
 function count(value) {
   return Math.max(0, finite(value) || 0);
-}
-
-function fold(value) {
-  return text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi-VN');
 }
 
 export function normalizeAssignmentsPayload(value) {
@@ -88,7 +86,7 @@ export function assignmentSummary(assignments, nowValue = Date.now()) {
 }
 
 export function selectAssignments(assignments, filters = {}, nowValue = Date.now()) {
-  const query = fold(text(filters.search).trim());
+  const query = foldVietnamese(text(filters.search));
   const status = text(filters.status) || 'all';
   const soon = nowValue + 48 * 60 * 60 * 1000;
   return (Array.isArray(assignments) ? assignments : []).filter((row) => {
@@ -100,9 +98,34 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
     if (status === 'overdue' && !overdue) return false;
     if (status === 'archived' && row.status !== 'archived') return false;
     const cfg = object(row.content_config);
-    const haystack = fold(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
+    const haystack = foldVietnamese(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
     return !query || haystack.includes(query);
   });
+}
+
+/**
+ * CLASS-GIVE-DUP-WARN-1 (#122 · D-473): find the first open (published) class
+ * assignment targeting the exact same content as the current editor draft.
+ * Returns null for lesson/speaking/course/grammar Diagnostic, archived rows,
+ * null/missing assignments, or unselected content.
+ */
+export function openDuplicateOf(assignments, draft) {
+  if (!Array.isArray(assignments) || !draft || draft.kind !== 'daily') return null;
+  const skill = text(draft.skill);
+  const contentId = text(draft.contentId);
+  if (!contentId || !['reading', 'listening', 'grammar_lesson'].includes(skill)) return null;
+  for (const row of assignments) {
+    if (!row || row.status !== 'published') continue;
+    if (skill === 'grammar_lesson') {
+      const cfg = object(row.content_config);
+      if (row.skill === 'grammar' && cfg.assignment_type === 'grammar_lesson' && text(cfg.lesson_id) === contentId) {
+        return row;
+      }
+    } else if (row.skill === skill && text(row.content_id) === contentId) {
+      return row;
+    }
+  }
+  return null;
 }
 
 export function defaultVietnamDueDate(at = new Date()) {
