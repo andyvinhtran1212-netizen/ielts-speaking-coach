@@ -31,7 +31,6 @@
   border-radius: var(--av2-radius);
   background: var(--av2-tint);
   color: var(--av2-accent);
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-12);
   font-weight: var(--av2-fw-strong);
 }
@@ -145,7 +144,6 @@
 
 .kpis.kpis strong {
   color: var(--av2-ink);
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-24);
   font-weight: var(--av2-fw-strong);
   font-variant-numeric: tabular-nums;
@@ -199,7 +197,6 @@
 }
 
 .trends.trends li strong {
-  font-family: var(--av2-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -273,7 +270,6 @@
 .table.table td code {
   margin-top: var(--av2-space-1);
   color: var(--av2-muted);
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-12);
   overflow-wrap: anywhere;
 }
@@ -290,7 +286,6 @@
 }
 
 .accuracy.accuracy {
-  font-family: var(--av2-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
