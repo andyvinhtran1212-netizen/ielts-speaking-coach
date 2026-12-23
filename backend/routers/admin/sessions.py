@@ -396,9 +396,9 @@ async def admin_get_alerts(
 _REGRADE_AUDIO_BUCKET = "audio-responses"
 
 # Mục 688 Phần A (D-810): keys preserved from prior feedback on admin regrade.
-# `off_topic_verdict` is intentionally omitted (Bản 1.1 condition 1): Part B
-# (regrade off-topic cap) is on HOLD, so keeping the verdict would misreport a
-# cap that was not applied.
+# Mục 753 (D-929 / D-918): `off_topic_verdict` is handled separately below
+# (validated via `_parse_off_topic_verdict`, kept only when not re-transcribed,
+# and capped via `routers.grading._apply_off_topic_penalty`).
 _REGRADE_KEEP_SIGNAL_KEYS = (
     "length_warning",
     "audio_duration_seconds",
@@ -425,6 +425,21 @@ def _parse_old_feedback(raw_fb: object) -> dict:
     if not isinstance(parsed, dict) or parsed.get("_failed"):
         return {}
     return parsed
+
+
+def _parse_off_topic_verdict(raw: object):
+    """Convert stored ``off_topic_verdict`` dict to an object for ``_apply_off_topic_penalty``.
+
+    Returns ``None`` unless ``raw`` is a dict whose ``is_on_topic`` is strictly a
+    ``bool`` (missing or non-bool means no verdict: neither keep nor penalize).
+    """
+    if not isinstance(raw, dict):
+        return None
+    is_on_topic = raw.get("is_on_topic")
+    if not isinstance(is_on_topic, bool):
+        return None
+    from types import SimpleNamespace
+    return SimpleNamespace(is_on_topic=is_on_topic, reasoning=raw.get("reasoning"))
 
 
 def _oldest_iso_timestamp(values: list[str]) -> str | None:
@@ -536,6 +551,7 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
     )
     responses = r_res.data or []
     fc_v, lr_v, gra_v, p_v, r_bands = [], [], [], [], []
+    has_off_topic_penalty = False
     for r in responses:
         ob = r.get("overall_band")
         if ob is not None:
@@ -549,6 +565,8 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
             continue
         if not isinstance(fb, dict):
             continue
+        if fb.get("off_topic_penalty_applied") is True:
+            has_off_topic_penalty = True
         for lst, key in ((fc_v, "band_fc"), (lr_v, "band_lr"), (gra_v, "band_gra")):
             v = fb.get(key)
             if v is not None:
@@ -572,10 +590,15 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
     band_gra = _regrade_round_band(sum(gra_v) / len(gra_v)) if gra_v else None
     band_p   = _regrade_round_band(sum(p_v)   / len(p_v))   if p_v   else None
     crit = [b for b in [band_fc, band_lr, band_gra, band_p] if b is not None]
-    overall = (
-        _regrade_round_band(sum(crit) / len(crit)) if crit
-        else (_regrade_round_band(sum(r_bands) / len(r_bands)) if r_bands else None)
-    )
+    if has_off_topic_penalty and r_bands:
+        # Mục 753 (D-929 / D-918): use each response's persisted capped overall_band
+        # so an off-topic ceiling is not recomputed away from uncapped criteria.
+        overall = _regrade_round_band(sum(r_bands) / len(r_bands))
+    else:
+        overall = (
+            _regrade_round_band(sum(crit) / len(crit)) if crit
+            else (_regrade_round_band(sum(r_bands) / len(r_bands)) if r_bands else None)
+        )
     return {"overall_band": overall, "band_fc": band_fc, "band_lr": band_lr, "band_gra": band_gra, "band_p": band_p}
 
 
@@ -653,6 +676,13 @@ def _persist_regrade_response_sync(
     # Audit 2026-07-02 (P1) — re-attach previously audio-measured P band.
     _reattach_pronunciation_for_regrade(grading, response_id, mode, prefetched_row=prev_row)
     grading = _regrade_apply_heuristic_caps(grading, word_count, part)  # recomputes overall incl. P
+    # Mục 753 (D-929 / D-918): apply the live off-topic cap AFTER pronunciation
+    # merge and heuristic caps, BEFORE persisting or recomputing session bands.
+    if not re_transcribed:
+        prior_verdict = _parse_off_topic_verdict(grading.get("off_topic_verdict"))
+        if prior_verdict is not None:
+            from routers.grading import _apply_off_topic_penalty
+            _apply_off_topic_penalty(grading, prior_verdict, is_practice=(mode == "practice"))
 
     now = datetime.now(timezone.utc).isoformat()
 
@@ -861,8 +891,10 @@ async def _run_regrade_response(
     grading.pop("vocabulary_evidence", None)
 
     # Carry over prior signals that the regrade path does not recompute; never
-    # keep off_topic_verdict (Part B HOLD), model_used, prompt_version, or
-    # off_topic_penalty_applied. Fresh grading keys always win.
+    # keep model_used, prompt_version, or off_topic_penalty_applied. Fresh
+    # grading keys always win. For unchanged transcripts, keep a valid prior
+    # `off_topic_verdict` so `_persist_regrade_response_sync` can re-apply
+    # `routers.grading._apply_off_topic_penalty` after pronunciation merge.
     keep_keys = (
         _REGRADE_KEEP_SIGNAL_KEYS_RETRANSCRIBED
         if re_transcribed
@@ -871,6 +903,13 @@ async def _run_regrade_response(
     for key in keep_keys:
         if key in old_fb and key not in grading:
             grading[key] = old_fb[key]
+    grading.pop("off_topic_penalty_applied", None)
+    if re_transcribed:
+        grading.pop("off_topic_verdict", None)
+    elif "off_topic_verdict" not in grading:
+        raw_verdict = old_fb.get("off_topic_verdict")
+        if _parse_off_topic_verdict(raw_verdict) is not None:
+            grading["off_topic_verdict"] = raw_verdict
 
     return await asyncio.to_thread(
         _persist_regrade_response_sync,
