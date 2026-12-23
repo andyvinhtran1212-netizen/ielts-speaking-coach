@@ -276,7 +276,7 @@ describe('submission entry points enforce the existing duration floor', () => {
               _startProcessing: () => { submitted++; },
               _submitGradingEager: () => { submitted++; },
               _advanceTestMode: () => { advanced++; },
-              _stopWaveform: () => {}, _getNativeSubmission: () => null,
+              _stopWaveform: () => {}, _getNativeSubmission: () => null, _getNativeFullTest: () => null,
               _knownResponseId: () => null,
               _submitResponseTransport: async () => { submitted++; return { response_id: 'r' }; },
               _gradeMissingPersist: () => false, _clearP2SubmissionRetry: () => {},

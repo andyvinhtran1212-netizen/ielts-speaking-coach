@@ -28844,7 +28844,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "speaking" | "reading" | "listening" | "dictation";
+            kind: "speaking" | "reading" | "listening" | "dictation" | "writing";
             /** Title */
             title: string;
             /** Progress */

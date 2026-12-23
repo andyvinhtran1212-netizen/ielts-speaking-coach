@@ -2079,7 +2079,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] candidate query failed: %s", exc)
-        return summary
+        return {**summary, "read_failed": True}
 
     summary["candidates"] = len(candidates)
     for job in candidates:

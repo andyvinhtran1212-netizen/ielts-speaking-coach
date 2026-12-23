@@ -306,7 +306,7 @@ export function normalizeCatalog(value, kind, requestedSkill = '', requestedCoho
       ? 'Cần đồng bộ giọng đọc của chủ đề'
       : kind === 'speaking' && row.missing_audio === true
         ? 'Chủ đề chưa đủ bản đọc đề'
-        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang draft hoặc chưa sẵn sàng';
+        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang là bản nháp hoặc chưa sẵn sàng';
     else if (scopeBlocked) reason = 'Sẽ gán phạm vi lớp khi giao';
     else if (kind === 'exam' && privatePaper) reason = 'Kho đề admin';
     else if (canRegive) reason = givenDate ? `Đã giao ngày ${givenDate} · giao lại được` : 'Đã từng giao · giao lại được';

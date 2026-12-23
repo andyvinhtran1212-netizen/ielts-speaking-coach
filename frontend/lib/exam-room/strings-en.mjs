@@ -38,6 +38,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Saved at ${t}`,
   notSaved: 'Not saved. Retrying…',
+  notSavedStopped: 'Not saved',
   retry: 'Retry',
 
   // Navigator (FR-006, FR-007)
