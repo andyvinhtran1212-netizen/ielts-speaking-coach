@@ -271,6 +271,22 @@ export function headingCopy(name, count) {
   return count > 0 ? `Chào ${who}. Hôm nay bạn có ${count} việc.` : 'Hôm nay không có bài đến hạn.';
 }
 
+/**
+ * TODAY-V2-DEGRADED-HEADING-1 (D-631): the heading claims a count, or "nothing
+ * due", only when the work behind it was read. A failed assigned list, or a
+ * failed course read without a next lesson, greets the learner instead.
+ */
+export function todayHeading(today) {
+  const unread = today.degraded.has('assigned')
+    || (today.degraded.has('course_state') && !today.nextLesson);
+  return unread ? greetingCopy(today.name) : headingCopy(today.name, todayCount(today));
+}
+
+/** The heading with no claim about today's work. */
+export function greetingCopy(name) {
+  return `Chào ${name || 'bạn'}.`;
+}
+
 /** FR-070: "Mục tiêu 6.5 · còn 17 tuần tới ngày thi", or just the target. */
 export function goalCopy(goal) {
   if (!goal) return null;
