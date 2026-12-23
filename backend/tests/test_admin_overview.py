@@ -1195,3 +1195,111 @@ class TestAccessCodesPagination655:
         assert "access_codes" in body["partial_failures"]
         assert body["access_codes"]["active"] == 0
         assert body["access_codes"]["by_type"] == {"mass": 0, "direct": 0, "staff": 0}
+
+
+class TestPartialFailuresContract655:
+    """Behavioral replacement for the regex scraper in admin-overview-next-behavior.test.mjs."""
+
+    EXPECTED_BLOCKS = (
+        "access_codes",
+        "activity_emails",
+        "cohorts",
+        "dictation_recent",
+        "dictation_total",
+        "errors_24h",
+        "errors_7d",
+        "errors_undismissed",
+        "essays_pending",
+        "essays_recent",
+        "essays_total",
+        "grammar_recent",
+        "listening_content_count",
+        "listening_recent",
+        "listening_total",
+        "reading_recent",
+        "reading_total",
+        "sessions_recent",
+        "sessions_total",
+        "students",
+        "vocab_learning",
+        "vocab_total",
+    )
+
+    @pytest.mark.parametrize(
+        "table,expected",
+        [
+            ("students", {"students"}),
+            ("cohorts", {"cohorts"}),
+            ("sessions", {"sessions_recent", "sessions_total"}),
+            ("writing_essays", {"essays_recent", "essays_total", "essays_pending"}),
+            ("listening_test_attempts", {"listening_recent", "listening_total"}),
+            ("reading_test_attempts", {"reading_recent", "reading_total"}),
+            ("dictation_sessions", {"dictation_recent", "dictation_total"}),
+            ("listening_content", {"listening_content_count"}),
+            ("user_vocabulary", {"vocab_total", "vocab_learning"}),
+            ("flashcard_reviews", {"vocab_learning"}),
+            ("grammar_recommendations", {"grammar_recent"}),
+            ("error_logs", {"errors_undismissed", "errors_24h", "errors_7d"}),
+            ("access_codes", {"access_codes"}),
+            ("users", {"activity_emails"}),
+        ],
+    )
+    def test_each_failed_table_reports_exact_partial_failure_blocks(
+        self, client, fake_db, table, expected
+    ):
+        now = datetime.now(timezone.utc)
+        if table == "users":
+            fake_db.tables["sessions"] = [
+                {
+                    "id": "sess-1",
+                    "user_id": "u-activity-1",
+                    "overall_band": 7.0,
+                    "started_at": (now - timedelta(hours=2)).isoformat(),
+                    "completed_at": (now - timedelta(hours=1)).isoformat(),
+                    "status": "completed",
+                }
+            ]
+        fake_db.failing[table] = RuntimeError(f"boom:{table}")
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200
+        reported = set(res.json()["partial_failures"])
+        assert reported == expected
+
+    def test_union_of_table_failures_matches_known_contract_blocks(self, client, fake_db):
+        now = datetime.now(timezone.utc)
+        observed: set[str] = set()
+        tables = (
+            "students",
+            "cohorts",
+            "sessions",
+            "writing_essays",
+            "listening_test_attempts",
+            "reading_test_attempts",
+            "dictation_sessions",
+            "listening_content",
+            "user_vocabulary",
+            "flashcard_reviews",
+            "grammar_recommendations",
+            "error_logs",
+            "access_codes",
+            "users",
+        )
+        for table in tables:
+            fake_db.failing.clear()
+            fake_db.tables.clear()
+            if table == "users":
+                fake_db.tables["sessions"] = [
+                    {
+                        "id": "sess-1",
+                        "user_id": "u-activity-1",
+                        "overall_band": 7.0,
+                        "started_at": (now - timedelta(hours=2)).isoformat(),
+                        "completed_at": (now - timedelta(hours=1)).isoformat(),
+                        "status": "completed",
+                    }
+                ]
+            fake_db.failing[table] = RuntimeError(f"boom:{table}")
+            res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+            assert res.status_code == 200
+            observed.update(res.json()["partial_failures"])
+        assert sorted(observed) == list(self.EXPECTED_BLOCKS)
