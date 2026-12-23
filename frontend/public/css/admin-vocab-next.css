@@ -413,7 +413,7 @@
 .avv-exercises-generate-meta > div { display: grid; align-content: center; gap: 3px; padding: 9px 11px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); }
 .avv-exercises-generate-meta span { color: var(--av-text-muted); font-size: .65rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
 .avv-exercises-generate-meta strong { color: var(--av-text-primary); font-family: var(--av-font-mono); font-size: .8rem; }
-@media (max-width: 1180px) {
+@media (min-width: 681px) and (max-width: 1180px) {
   .avv-filterbar:not(.avv-content-filters) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .avv-filterbar:not(.avv-content-filters) .avv-filterbar__wide,
   .avv-filterbar:not(.avv-content-filters) .avv-filterbar__actions { grid-column: 1 / -1; }
