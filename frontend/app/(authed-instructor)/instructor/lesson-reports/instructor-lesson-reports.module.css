@@ -1,0 +1,245 @@
+/* Read-only /instructor/lesson-reports surface using existing --av-* tokens. */
+
+.page {
+  display: grid;
+  gap: 18px;
+}
+
+.headingRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--av-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.title {
+  margin: 0;
+  color: var(--av-text-primary);
+  font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 6px 0 0;
+  color: var(--av-text-secondary);
+  font-size: 0.9rem;
+}
+
+.pickerCard,
+.reportCard {
+  border: 1px solid var(--av-border-default);
+  border-radius: 14px;
+  background: var(--av-surface-card);
+  padding: 16px;
+}
+
+.pickerList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.pickerButton {
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-sunken);
+  color: var(--av-text-primary);
+  cursor: pointer;
+  display: grid;
+  gap: 3px;
+}
+
+.pickerButton:hover {
+  border-color: var(--av-primary);
+}
+
+.pickerButton:focus-visible,
+.retryButton:focus-visible,
+.tableRegion:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}
+
+.pickerButtonActive {
+  border-color: var(--av-primary);
+  background: var(--av-primary-soft);
+}
+
+.pickerMeta {
+  color: var(--av-text-secondary);
+  font-size: 0.8rem;
+}
+
+.bannerStack {
+  display: grid;
+  gap: 8px;
+}
+
+.banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-sunken);
+  color: var(--av-text-primary);
+  font-size: 0.88rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bannerWarning {
+  border-color: var(--av-warning);
+  background: color-mix(in srgb, var(--av-warning) 10%, var(--av-surface-card));
+}
+
+.bannerDanger {
+  border-color: var(--av-error);
+  background: color-mix(in srgb, var(--av-error) 10%, var(--av-surface-card));
+}
+
+.retryButton {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.summaryStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.9rem;
+  color: var(--av-text-secondary);
+}
+
+.summaryStrip strong {
+  color: var(--av-text-primary);
+}
+
+.sectionTitle {
+  margin: 0 0 10px;
+  font-size: 1rem;
+  color: var(--av-text-primary);
+}
+
+.tableRegion {
+  overflow-x: auto;
+  border: 1px solid var(--av-border-default);
+  border-radius: 12px;
+  background: var(--av-surface-card);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.table caption {
+  text-align: left;
+  padding: 10px 12px;
+  color: var(--av-text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.table th,
+.table td {
+  padding: 9px 10px;
+  border-top: 1px solid var(--av-border-subtle);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.table thead th {
+  background: var(--av-surface-sunken);
+  color: var(--av-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.stickyCol {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--av-surface-card);
+  border-right: 1px solid var(--av-border-subtle);
+  white-space: normal;
+  min-width: 148px;
+}
+
+.table thead .stickyCol {
+  background: var(--av-surface-sunken);
+}
+
+.weakCell {
+  background: color-mix(in srgb, var(--av-warning) 12%, var(--av-surface-card));
+}
+
+.weakBadge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--av-warning);
+  color: var(--av-text-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.muted {
+  color: var(--av-text-secondary);
+}
+
+.emptyState {
+  margin: 0;
+  padding: 18px 12px;
+  color: var(--av-text-secondary);
+  font-size: 0.92rem;
+}
+
+.learnerSub {
+  display: block;
+  color: var(--av-text-secondary);
+  font-size: 0.75rem;
+}
+
+@media (max-width: 720px) {
+  .pickerCard,
+  .reportCard {
+    padding: 12px;
+  }
+
+  .pickerList {
+    grid-template-columns: 1fr;
+  }
+
+  .stickyCol {
+    min-width: 124px;
+  }
+}

@@ -283,6 +283,21 @@ def instructor_fan_out_preview(me: Any, db=None, *, prompt_ids, cohort_id):
     return preview_fan_out_overlap(client, prompt_ids=prompt_ids, cohort_id=cohort_id, owner_id=me)
 
 
+def instructor_owned_cohort(me: Any, cohort_id: str) -> dict | None:
+    """Return the cohort row iff ``cohort_id`` is owned by ``me`` (created_by = me)."""
+    me = _require_me(me)
+    res = (
+        instructor_db(me)
+        .table("cohorts")
+        .select("*")
+        .eq("id", str(cohort_id))
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    return rows[0] if rows else None
+
+
 def instructor_list_essays(me: Any, **kwargs):
     """list_essays scoped to `me` — owned-essay (2-branch) result + ownership checks
     on any student_id/cohort_id filter. Ignores any caller-supplied owner_id."""

@@ -60,10 +60,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
+from models.course_lesson_report import CourseLessonReport
 from models.writing_give_preview import DuplicatesPreviewOut
 from services.cohort_assignment_service import Deadline, normalize_deadline
 from routers.admin import require_instructor
-from services import class_archive_service, essay_service, instructor_give_service, instructor_workflow, student_service, test_data_visibility
+from services import class_archive_service, course_lesson_report, essay_service, instructor_give_service, instructor_workflow, student_service, test_data_visibility
 from services.access_code_gen import insert_with_unique_codes
 from services.core_attempt_outcomes import observe_writing_batch
 from services.writing_image_access import attach_signed_image_urls
@@ -73,6 +74,7 @@ from services.instructor_access import (
     instructor_fan_out_preview,
     instructor_fan_out_roster,
     instructor_list_essays,
+    instructor_owned_cohort,
     assert_essay_owned,
 )
 from services.instructor_workflow import ConflictError, NotFoundError
@@ -893,3 +895,146 @@ async def deliver_review(request: Request, review_id: UUID, body: InstructorDeli
         raise HTTPException(409, str(e))
     await observe_writing_batch([str(body.essay_id)])
     return result
+
+
+# ── Course Assessment Lesson Reports (LESSONREPORT-0043 FR-010 / FR-013) ──
+
+_LESSON_REPORT_NOT_FOUND = "Không tìm thấy."
+_LESSON_REPORT_PAGE_SIZE = 200
+
+
+class InstructorLessonReportAssignment(BaseModel):
+    cohort_id: str
+    cohort_name: str | None = None
+    assignment_id: str
+    title: str | None = None
+    completion_mode: str | None = None
+    due_at: str | None = None
+
+
+def _list_instructor_lesson_reports_sync(me: str) -> list[InstructorLessonReportAssignment]:
+    """List Course assignments across cohorts owned by ``me`` (read-only, paged)."""
+    cohorts: list[dict] = []
+    offset = 0
+    while True:
+        page = (
+            instructor_db(me)
+            .table("cohorts")
+            .select("id,name")
+            .order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + _LESSON_REPORT_PAGE_SIZE - 1)
+            .execute()
+            .data
+            or []
+        )
+        cohorts.extend(page)
+        if len(page) < _LESSON_REPORT_PAGE_SIZE:
+            break
+        offset += _LESSON_REPORT_PAGE_SIZE
+
+    if not cohorts:
+        return []
+    cohort_names = {str(row["id"]): row.get("name") for row in cohorts if row.get("id")}
+    cohort_ids = list(cohort_names.keys())
+    if not cohort_ids:
+        return []
+
+    assignments: list[dict] = []
+    offset = 0
+    while True:
+        page = (
+            supabase_admin.table("class_assignments")
+            .select("id,cohort_id,title,completion_mode,due_at,skill,created_at")
+            .in_("cohort_id", cohort_ids)
+            .eq("skill", "course")
+            .order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + _LESSON_REPORT_PAGE_SIZE - 1)
+            .execute()
+            .data
+            or []
+        )
+        assignments.extend(page)
+        if len(page) < _LESSON_REPORT_PAGE_SIZE:
+            break
+        offset += _LESSON_REPORT_PAGE_SIZE
+
+    out: list[InstructorLessonReportAssignment] = []
+    for row in assignments:
+        cid = str(row.get("cohort_id") or "")
+        aid = str(row.get("id") or "")
+        if not cid or not aid or cid not in cohort_names:
+            continue
+        out.append(InstructorLessonReportAssignment(
+            cohort_id=cid,
+            cohort_name=cohort_names.get(cid),
+            assignment_id=aid,
+            title=row.get("title"),
+            completion_mode=row.get("completion_mode"),
+            due_at=row.get("due_at"),
+        ))
+    return out
+
+
+def _instructor_lesson_report_sync(me: str, cohort_id: str, assignment_id: str) -> CourseLessonReport:
+    """Owner-scoped read-only per-lesson report.
+
+    Uniform 404 invariant (FR-010): non-owned cohort, mismatched cohort/assignment,
+    missing assignment, and missing/non-course bank all return the exact same
+    404 status and body (``{"detail": "Không tìm thấy."}``).
+    """
+    cohort = instructor_owned_cohort(me, cohort_id)
+    if not cohort:
+        raise HTTPException(404, _LESSON_REPORT_NOT_FOUND)
+    owned_cohort_id = str(cohort["id"])
+    rows = (
+        supabase_admin.table("class_assignments")
+        .select("*")
+        .eq("id", assignment_id)
+        .eq("cohort_id", owned_cohort_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        raise HTTPException(404, _LESSON_REPORT_NOT_FOUND)
+    try:
+        return course_lesson_report.build_lesson_report(
+            cohort_id=owned_cohort_id,
+            assignment_id=assignment_id,
+            assignment=rows[0],
+            db=supabase_admin,
+        )
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(404, _LESSON_REPORT_NOT_FOUND) from exc
+        raise
+
+
+@router.get("/lesson-reports", response_model=list[InstructorLessonReportAssignment])
+async def list_instructor_lesson_reports(
+    request: Request,
+    authorization: str | None = Header(None),
+):
+    """List Course assignments in cohorts owned by the caller (FR-013)."""
+    me = await _me(authorization, request)
+    return await asyncio.to_thread(_list_instructor_lesson_reports_sync, me)
+
+
+@router.get(
+    "/cohorts/{cohort_id}/assignments/{assignment_id}/lesson-report",
+    response_model=CourseLessonReport,
+)
+async def instructor_assignment_lesson_report(
+    cohort_id: str,
+    assignment_id: str,
+    request: Request,
+    authorization: str | None = Header(None),
+):
+    """Read-only per-lesson report scoped to a cohort owned by the caller (FR-010)."""
+    me = await _me(authorization, request)
+    return await asyncio.to_thread(
+        _instructor_lesson_report_sync, me, cohort_id, assignment_id
+    )

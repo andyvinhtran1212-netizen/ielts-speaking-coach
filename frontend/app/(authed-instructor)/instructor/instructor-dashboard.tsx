@@ -588,6 +588,7 @@ export function InstructorDashboard() {
         {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
           <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => selectTab(key)}>{label}</button>
         ))}
+        <a href={asInstructor ? `/instructor/lesson-reports?as_instructor=${encodeURIComponent(asInstructor)}` : '/instructor/lesson-reports'}>Theo buổi</a>
       </nav>
 
       <main className="ins-main" ref={mainRef}>

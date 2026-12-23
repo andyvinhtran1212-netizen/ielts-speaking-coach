@@ -237,6 +237,9 @@ ROUTES = [
     ("GET",    "/instructor/attention",                "attention", None, None, None),
     # K-G12-A2: Class repeat errors across classes assigned to the instructor.
     ("GET",    "/instructor/repeat-errors",            "repeat_errors", None, None, None),
+    # LESSONREPORT-0043 FR-010 / FR-013: Instructor read-only lesson reports.
+    ("GET",    "/instructor/lesson-reports",           "lesson_reports", None, None, None),
+    ("GET",    "/instructor/cohorts/{cohort_id}/assignments/{assignment_id}/lesson-report", "lesson_report", None, None, None),
 ]
 
 
@@ -323,7 +326,10 @@ def test_grep_no_direct_supabase_admin_on_owner_tables():
 def test_matrix_B_cannot_touch_A(method, path, kind, a_id, body, a_marker):
     store = _seed()
     with _as(B, store) as (client, st):
-        resp = _call(client, method, path, a_id, body)
+        if kind == "lesson_report":
+            resp = client.get(f"/instructor/cohorts/{CA}/assignments/{AA}/lesson-report")
+        else:
+            resp = _call(client, method, path, a_id, body)
 
     if kind == "create":
         assert resp.status_code in (200, 201), resp.text   # self-owned creation
@@ -344,6 +350,18 @@ def test_matrix_B_cannot_touch_A(method, path, kind, a_id, body, a_marker):
         text = str(body)
         for marker in ("Lop A", CA, SA):
             assert marker not in text, f"LEAK: B's /instructor/repeat-errors returned A's {marker}"
+        return
+
+    if kind == "lesson_reports":
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert isinstance(body, list)
+        assert CA not in str(body), f"LEAK: B's /instructor/lesson-reports returned A's cohort {CA}"
+        return
+
+    if kind == "lesson_report":
+        assert resp.status_code == 404, resp.text
+        assert resp.json() == {"detail": "Không tìm thấy."}
         return
 
     if kind == "list":
