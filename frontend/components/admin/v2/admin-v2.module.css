@@ -266,6 +266,17 @@
   color: var(--av2-ink);
 }
 
+/*
+ * Guard against legacy admin-surface.css:202 (.av-admin-surface :where(...):disabled,
+ * specificity 0-2-0), which forces opacity: 0.62 over v2 disabled tokens.
+ */
+.root.root :is(button, input, select, textarea):disabled,
+.root.root [aria-disabled='true'],
+.dialogFrame.dialogFrame :is(button, input, select, textarea):disabled,
+.dialogFrame.dialogFrame [aria-disabled='true'] {
+  opacity: 1;
+}
+
 @media (max-width: 768px) {
   .root.root {
     gap: var(--av2-space-7);
