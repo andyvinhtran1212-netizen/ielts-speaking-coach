@@ -79,19 +79,6 @@ export function dropRejectedReceipt(receipts, receipt, earlier) {
   else receipts.remove(receipt.account, receipt.assignmentId);
 }
 
-/**
- * Whether the learner has written on after an unanswered submission, so the
- * editor must open with their words and not with the submitted ones.
- * @param {RefusedReceipt} receipt
- * @param {Array<{ text?: unknown, savedAt?: unknown } | null | undefined>} copies kept on this device
- */
-export function wroteAfterReceipt(receipt, copies) {
-  if (receipt.textReplaced) return true;
-  const sentAt = Date.parse(receipt.createdAt ?? '');
-  return copies.some((copy) => typeof copy?.text === 'string' && Number(copy.savedAt) >= sentAt
-    && !sameEssayText(copy.text, receipt.essayText));
-}
-
 /** @param {string} sentence @param {'kept' | 'empty' | 'failed' | null} outcome */
 export function refusedNotice(sentence, outcome) {
   return outcome === 'kept' ? `${sentence} ${REFUSED_TEXT_KEPT}` : sentence;

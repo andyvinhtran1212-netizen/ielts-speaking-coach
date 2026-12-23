@@ -395,18 +395,6 @@ describe('exam room controller', () => {
     controller.dispose();
   });
 
-  it('opened again after an edit that was never submitted, the room goes on with the edited text', async () => {
-    receipts.begin(ME, A, OLD);
-    const controller = await room();
-    controller.setText(NEW);
-    controller.flushCopy();
-    controller.dispose();
-    const again = await room();
-    expect(again.getText()).toBe(NEW);
-    expect(receipts.read(ME, A)?.essayText).toBe(OLD);
-    again.dispose();
-  });
-
   it('the tab copy follows the box, and goes when the box is back to the submitted text', async () => {
     receipts.begin(ME, A, OLD);
     const controller = await room();

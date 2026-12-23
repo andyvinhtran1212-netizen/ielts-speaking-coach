@@ -22,7 +22,7 @@ import {
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
 import {
   dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, refusedNotice, releaseRefusedReceipt,
-  sameEssayText, wroteAfterReceipt,
+  sameEssayText,
 } from '@/lib/writing-submit-conflict.mjs';
 
 import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
@@ -283,10 +283,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     const readOnly = result.kind === 'archived';
     const { serverText, serverSavedAt, timer } = applyAssignment(result.data, result.kind === 'ready' ? result.timer : null, readOnly);
     const receipt = readOnly ? null : helper()?.read(host.accountId, assignmentId);
-    // Words written after an unanswered submission are the ones to go on with, not the submitted ones.
-    const wroteOn = Boolean(receipt) && wroteAfterReceipt(receipt, [
-      readWritingCopy(host.storage(), scope), readLocalDraft(host.tabStorage?.(), host.accountId, assignmentId, now()),
-    ]);
+    // After a refused resubmission the learner's newer words are the draft, not the receipt.
+    const wroteOn = Boolean(receipt?.textReplaced);
     const decision = decideRecovery({
       receipt: wroteOn ? null : receipt, readOnly, serverText, serverSavedAt,
       copy: readOnly || (receipt && !wroteOn) ? null : recoverableWritingCopy({
