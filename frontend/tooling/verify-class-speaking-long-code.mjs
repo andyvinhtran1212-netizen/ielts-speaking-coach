@@ -69,14 +69,15 @@ const perf = {
     {
       student_id: 'st-long', name: 'Nguyễn Minh An', student_code: LONG_CODE, activated: true,
       assigned: 2, submitted: 1, late: 0, missing: 1, bands: [6.5], latest_band: 6.5, avg_band: 6.5,
-      student_flags: [], work_flags: [], flag_level: 'none',
+      student_flags: [], work_flags: [], flag_level: null,
     },
     {
       student_id: 'st-short', name: 'Trần Bình', student_code: 'HV01', activated: true,
       assigned: 2, submitted: 0, late: 0, missing: 2, bands: [], latest_band: null, avg_band: null,
-      student_flags: [], work_flags: [], flag_level: 'none',
+      student_flags: [], work_flags: [], flag_level: null,
     },
   ],
+  assignment_count: 2,
   stale: false,
 };
 
