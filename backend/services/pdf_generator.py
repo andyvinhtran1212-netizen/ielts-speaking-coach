@@ -10,6 +10,7 @@ Requires: reportlab==5.1.2  (already in requirements.txt)
 
 import json
 import logging
+import math
 import os
 from io import BytesIO
 from xml.sax.saxutils import escape as _esc
@@ -353,6 +354,7 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
             strengths     = top_strengths,
             improvements  = top_improvements,
             gen_date      = gen_date,
+            content_purged_at = session.get("content_purged_at"),
         )
     except Exception as exc:
         logger.error("[pdf] ReportLab render failed: %s", exc)
@@ -377,6 +379,7 @@ def _render_pdf(
     strengths: list,
     improvements: list,
     gen_date: str,
+    content_purged_at: str | None = None,
 ) -> bytes:
     buf = BytesIO()
     doc = SimpleDocTemplate(
@@ -437,7 +440,7 @@ def _render_pdf(
     # ── Chi tiết từng câu hỏi (Question Details) ─────────────────────────────────────────────────────
     story.append(_section_title("Chi tiết từng câu hỏi"))
     story.append(Spacer(1, 10))
-    for block in _build_question_blocks(questions, responses_by_qid):
+    for block in _build_question_blocks(questions, responses_by_qid, content_purged_at=content_purged_at):
         story.append(block)
         story.append(Spacer(1, 10))
 
@@ -669,12 +672,105 @@ def _build_grammar_section(fb: dict | None) -> list:
     return out
 
 
+# ── Per-question status & warning helpers (keep in sync with
+#    frontend/lib/speaking-session-result-model.mjs warnings() and responseCards();
+#    no cross-file source-regex test per TESTPOLICY-0057) ────────────────────────
+
+def _finite_number(value) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, str) and value.strip() != "":
+        try:
+            num = float(value)
+            return num if math.isfinite(num) else None
+        except ValueError:
+            return None
+    return None
+
+
+def _is_scored_graded_response(response: dict | None, fb: dict | None, is_content_purged: bool) -> bool:
+    """Mirror of isScoredGradedResponse() in speaking-session-result-model.mjs."""
+    if not response or response.get("grading_status") != "completed":
+        return False
+    if is_content_purged:
+        if fb and fb.get("_failed") is True:
+            return False
+    elif not fb or fb.get("_failed") is True:
+        return False
+    return (
+        _finite_number(response.get("overall_band")) is not None
+        or _finite_number(response.get("final_overall_band")) is not None
+    )
+
+
+def _question_status_message(
+    response: dict | None,
+    fb: dict | None,
+    *,
+    is_content_purged: bool,
+) -> tuple[bool, bool, str]:
+    """Return (grading_failed, purged_scored, status_message) mirroring responseCards()."""
+    purged_scored = _is_scored_graded_response(response, fb, is_content_purged) and not fb
+    grading_failed = bool(response) and not purged_scored and (
+        response.get("grading_status") == "failed"
+        or not fb
+        or fb.get("_failed") is True
+    )
+    if grading_failed:
+        if response and response.get("grading_status") == "failed":
+            return True, False, "Hệ thống chấm điểm gặp lỗi với câu trả lời này."
+        if response and response.get("stt_status") == "failed":
+            return True, False, "Không nhận dạng được giọng nói (STT thất bại)."
+        return True, False, "Chấm điểm chưa hoàn thành. Vui lòng thử lại sau."
+    if purged_scored:
+        return (
+            False,
+            True,
+            "Nội dung câu trả lời và nhận xét chi tiết đã được xoá theo chính sách lưu trữ; điểm số vẫn được giữ lại.",
+        )
+    return False, False, ""
+
+
+def _build_question_warnings(fb: dict | None) -> list[str]:
+    """Mirror of warnings() in speaking-session-result-model.mjs (no emoji icons)."""
+    if not isinstance(fb, dict) or fb.get("_failed") is True:
+        return []
+    out: list[str] = []
+    verdict = fb.get("off_topic_verdict")
+    if isinstance(verdict, dict) and verdict.get("is_on_topic") is False:
+        reason = str(verdict.get("reasoning") or "").strip()
+        msg = (
+            "Cảnh báo: Câu trả lời có thể chưa bám sát đề, nên band cho câu này "
+            "đã bị giới hạn (không phản ánh năng lực thật của bạn)."
+        )
+        if reason:
+            msg += f" Lý do: {reason}"
+        out.append(msg)
+    if fb.get("length_warning") is True:
+        duration = _finite_number(fb.get("audio_duration_seconds"))
+        threshold = _finite_number(fb.get("length_soft_threshold"))
+        dur_txt = "?" if duration is None else f"{duration:.1f}"
+        thr_txt = "?" if threshold is None else str(math.floor(threshold + 0.5))
+        out.append(
+            f"Cảnh báo: Câu trả lời chỉ {dur_txt}s, ngắn hơn ngưỡng tham khảo {thr_txt}s. "
+            "Có thể giới hạn band tối đa."
+        )
+    return out
+
+
 # ── Per-question blocks ────────────────────────────────────────────────────────
 
-def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
+def _build_question_blocks(
+    questions: list,
+    responses_by_qid: dict,
+    content_purged_at: str | None = None,
+) -> list:
     if not questions:
         return [Paragraph("Chưa có câu hỏi nào.", _T["no_rsp"])]
 
+    is_content_purged = bool(content_purged_at)
     blocks = []
     for i, q in enumerate(questions, start=1):
         qid        = q.get("id")
@@ -694,6 +790,10 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
             q_band     = response.get("overall_band")
             fb         = _parse_feedback(response.get("feedback"))
 
+        grading_failed, purged_scored, status_message = _question_status_message(
+            response, fb, is_content_purged=is_content_purged,
+        )
+
         # Detect practice vs test mode from the feedback schema
         is_practice_fb = fb is not None and "grammar_issues" in fb
 
@@ -705,15 +805,21 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
         block.append(Paragraph(f"CÂU {i}", _T["q_num"]))
         block.append(Paragraph(_esc(q_text), _T["q_txt"]))
 
-        if q_band is not None:
+        if q_band is not None and not grading_failed:
             block.append(Paragraph(f"Band {_round_half(q_band):.1f}", _T["q_bnd"]))
+
+        for warning_msg in _build_question_warnings(fb):
+            block.append(Paragraph(_esc(warning_msg), _T["note_vn"]))
+
+        if status_message:
+            block.append(Paragraph(_esc(status_message), _T["note_vn"]))
 
         # Transcript block
         if transcript:
             block.append(Paragraph("BẢN GHI LỜI NÓI", _T["lbl"]))
             block.append(Paragraph(_esc(transcript), _T["trans"]))
             block.append(Spacer(1, 8))
-        else:
+        elif not response:
             block.append(Paragraph("Chưa có câu trả lời.", _T["no_rsp"]))
 
         # Structured grammar errors (LanguageTool) — mode-independent, sits below

@@ -372,6 +372,8 @@ function grammarGroups(grammarCheck) {
   };
 }
 
+// Keep warning & status copy in sync with backend/services/pdf_generator.py
+// (_build_question_warnings / _question_status_message; no cross-file regex test per TESTPOLICY-0057).
 function warnings(feedback) {
   const out = [];
   if (feedback?.off_topic_verdict?.is_on_topic === false) {
