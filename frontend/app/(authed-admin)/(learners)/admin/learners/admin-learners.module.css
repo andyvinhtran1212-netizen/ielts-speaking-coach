@@ -523,6 +523,11 @@
     font-weight: var(--av2-fw-strong);
   }
 
+  .table td[data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+
   .table td:not([data-label]) {
     display: flex;
     align-items: center;
