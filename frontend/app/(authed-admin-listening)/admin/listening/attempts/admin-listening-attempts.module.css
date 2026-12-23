@@ -273,7 +273,7 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 760px) {
   .contextList.contextList,
   .filters.filters {
     grid-template-columns: 1fr;
