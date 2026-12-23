@@ -476,3 +476,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.tableWrap.tableWrap {
+  position: relative;
+}

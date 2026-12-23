@@ -63,6 +63,8 @@ export function AdminVocabContent() {
   const [searchInput, setSearchInput] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<BannerState | null>(null);
   const [editWord, setEditWord] = useState<Detail | null>(null);
@@ -104,7 +106,7 @@ export function AdminVocabContent() {
 
   const loadPage = useCallback(async (targetOffset: number, targetCategory: string, targetQuery: string, clearNotice = true) => {
     const requestId = ++sequence.current; const account = profile.id;
-    setLoading(true); if (clearNotice) setNotice(null);
+    setLoading(true); setLoadError(null); if (clearNotice) setNotice(null);
     try {
       const page = await fetchPage(targetOffset, targetCategory, targetQuery);
       if (requestId !== sequence.current || account !== accountRef.current) return null;
@@ -112,8 +114,10 @@ export function AdminVocabContent() {
       return page;
     } catch (caught) {
       if (requestId === sequence.current && account === accountRef.current) {
+        const msg = `Không tải được kho từ: ${messageOf(caught)}`;
         setWords([]); setTotal(0); setOffset(targetOffset); setSelected(new Set());
-        setNotice({ kind: 'error', text: `Không tải được kho từ: ${messageOf(caught)}` });
+        setLoadError(msg);
+        setNotice({ kind: 'error', text: msg });
       }
       return null;
     } finally { if (requestId === sequence.current && account === accountRef.current) setLoading(false); }
@@ -121,7 +125,7 @@ export function AdminVocabContent() {
 
   useEffect(() => {
     const requestId = ++sequence.current; const account = profile.id;
-    mutationLock.current = false; setBusy(false); setLoading(true); setWords([]); setTopics([]); setSelected(new Set()); setNotice(null);
+    mutationLock.current = false; setBusy(false); setLoading(true); setLoadError(null); setWords([]); setTopics([]); setSelected(new Set()); setNotice(null);
     setEditWord(null); setDraft(null); setEditError(''); setConfirmState(null); setConfirmError('');
     setImportFiles([]); setImportResults([]); setImportError(''); setImportOpen(true);
     void fetchTopics().then(async (rows) => {
@@ -135,10 +139,14 @@ export function AdminVocabContent() {
       if (requestId !== sequence.current || account !== accountRef.current) return;
       setWords(page.words); setTotal(page.total); setOffset(0);
     }).catch((caught) => {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', text: `Không mở được Content workspace: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) {
+        const msg = `Không mở được Content workspace: ${messageOf(caught)}`;
+        setLoadError(msg);
+        setNotice({ kind: 'error', text: msg });
+      }
     }).finally(() => { if (requestId === sequence.current && account === accountRef.current) setLoading(false); });
     return () => { sequence.current += 1; };
-  }, [fetchPage, fetchTopics, profile.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchPage, fetchTopics, profile.id, reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedWords = useMemo(() => words.filter((word) => selected.has(word.id)), [selected, words]);
   const crossFileDuplicates = useMemo(() => {
@@ -431,7 +439,7 @@ export function AdminVocabContent() {
               Đặt lại
             </Button>
           </form>
-          <span className={styles.countNote}>{total} mục từ trong thư viện theo bộ lọc</span>
+          <span className={styles.countNote}>{loadError ? '—' : total} mục từ trong thư viện theo bộ lọc</span>
         </div>
 
         <div className={styles.bulkBar}>
@@ -463,10 +471,25 @@ export function AdminVocabContent() {
 
         {loading ? (
           <PageState kind="loading" title="Đang tải trang dữ liệu chuẩn…" />
+        ) : loadError && words.length === 0 ? (
+          <PageState
+            kind="error"
+            title="Không tải được kho từ."
+            body={loadError}
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => topics.length === 0 ? setReloadTick((n) => n + 1) : void loadPage(offset, category, query)}
+              >
+                Thử lại
+              </Button>
+            }
+          />
         ) : words.length === 0 ? (
           <PageState kind="empty" title="Không có từ nào khớp bộ lọc." />
         ) : (
-          <div className={adminV2Styles.tableWrap}>
+          <div className={cx(adminV2Styles.tableWrap, styles.tableWrap)}>
             <table className={cx('avv-content-table', adminV2Styles.table)}>
               <thead>
                 <tr>
@@ -529,7 +552,7 @@ export function AdminVocabContent() {
 
         <div className={styles.pagination}>
           <Button variant="secondary" size="sm" disabled={busy || loading || offset === 0} onClick={() => void loadPage(Math.max(0, offset - PAGE_SIZE), category, query)}>← Trước</Button>
-          <span>{pageFrom}–{pageTo} / {total}</span>
+          <span>{loadError ? '—' : `${pageFrom}–${pageTo} / ${total}`}</span>
           <Button variant="secondary" size="sm" disabled={busy || loading || offset + PAGE_SIZE >= total} onClick={() => void loadPage(offset + PAGE_SIZE, category, query)}>Sau →</Button>
         </div>
       </AdminV2Section>

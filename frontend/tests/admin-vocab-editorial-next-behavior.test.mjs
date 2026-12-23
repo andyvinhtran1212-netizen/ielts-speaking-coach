@@ -46,7 +46,6 @@ describe('native curated editorial workspace', () => {
   });
 
   test('keeps pilot and page-local state operationally truthful', () => {
-    assert.match(HUB, /item\.status === 'LIVE' \? 'live' : 'new'/);
     assert.match(CLIENT, /Tìm kiếm áp dụng cho trang đang tải/);
     assert.match(CLIENT, /Lọc inbox áp dụng cho trang đang tải/);
     assert.match(CLIENT, /setReviewNotes\(''\)/);

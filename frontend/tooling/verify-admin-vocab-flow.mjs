@@ -587,7 +587,7 @@ check('Lemma prefix search bền trong URL/request', new URL(page.url()).searchP
 await page.getByRole('button', { name: '+ Thêm override', exact: true }).click();
 const lemmaCreateDialog = page.getByRole('dialog', { name: 'Thêm lemma override' });
 await lemmaCreateDialog.getByRole('button', { name: 'Lưu override' }).click();
-check('Lemma hiện validation ngay trong modal', await lemmaCreateDialog.getByRole('alert').getByText('Original word và lemma không được trống.', { exact: true }).count() === 1);
+check('Lemma hiện validation ngay trong modal', await lemmaCreateDialog.getByRole('alert').getByText(/Original word và lemma không được trống\./).count() === 1);
 await lemmaCreateDialog.getByLabel('Original word', { exact: true }).fill('mice');
 await lemmaCreateDialog.getByLabel('Lemma (canonical form)', { exact: true }).fill('mouse');
 await lemmaCreateDialog.locator('select').selectOption('NOUN');

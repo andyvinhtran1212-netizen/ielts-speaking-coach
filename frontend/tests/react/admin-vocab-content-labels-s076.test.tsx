@@ -173,4 +173,44 @@ describe('AdminVocabContent S-076 localized labels', () => {
     expect(scope.queryByLabelText('Word family (JSON array)')).toBeNull();
     expect(scope.queryByLabelText('Body HTML')).toBeNull();
   });
+
+  it('toggles the import disclosure open and closed via its summary', async () => {
+    render(<AdminVocabContent />);
+    await screen.findByText('mitigate');
+
+    const summary = screen.getByText('Nhập từ Markdown').closest('summary') as HTMLElement;
+    const details = summary.closest('details') as HTMLDetailsElement;
+    expect(details).toBeTruthy();
+
+    const wasOpen = details.open;
+    fireEvent.click(summary);
+    expect(details.open).toBe(!wasOpen);
+    fireEvent.click(summary);
+    expect(details.open).toBe(wasOpen);
+  });
+
+  it('renders error PageState with em-dash count and retries when initial load fails', async () => {
+    const api = (window as { api: { get: ReturnType<typeof vi.fn> } }).api;
+    let shouldFail = true;
+    const baseGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => {
+      if (shouldFail && path.startsWith('/admin/vocabulary?')) {
+        throw new Error('503 backend down');
+      }
+      return baseGet(path);
+    });
+
+    render(<AdminVocabContent />);
+
+    expect(await screen.findByText('Không tải được kho từ.')).toBeTruthy();
+    expect(screen.getByText('— mục từ trong thư viện theo bộ lọc')).toBeTruthy();
+    expect(screen.queryByText('0 mục từ trong thư viện theo bộ lọc')).toBeNull();
+    expect(screen.queryByText('Không có từ nào khớp bộ lọc.')).toBeNull();
+
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByText('mitigate')).toBeTruthy();
+    expect(screen.getByText('1 mục từ trong thư viện theo bộ lọc')).toBeTruthy();
+  });
 });

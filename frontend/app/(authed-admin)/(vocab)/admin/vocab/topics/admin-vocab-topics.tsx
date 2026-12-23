@@ -54,7 +54,9 @@ export function AdminVocabTopics() {
   const [newTitle, setNewTitle] = useState('');
   const [newSlug, setNewSlug] = useState('');
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [notice, setNotice] = useState<BannerState | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,7 +86,7 @@ export function AdminVocabTopics() {
   const loadTopics = useCallback(async (target: Skill) => {
     const requestId = ++sequence.current;
     const account = profile.id;
-    setLoading(true); setNotice(null);
+    setLoading(true); setListError(null); setNotice(null);
     try {
       const rows = await fetchTopics(target);
       if (requestId !== sequence.current || account !== accountRef.current) return;
@@ -97,9 +99,13 @@ export function AdminVocabTopics() {
         window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
       }
       setTopics(rows); setSelectedId(nextId);
-      if (!nextId) { setBundle(null); setDraft(null); }
+      if (!nextId) { setBundle(null); setDraft(null); setDetailError(null); }
     } catch (caught) {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', text: `Không tải được topics: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) {
+        const msg = `Không tải được topics: ${messageOf(caught)}`;
+        setListError(msg);
+        setNotice({ kind: 'error', text: msg });
+      }
     } finally {
       if (requestId === sequence.current && account === accountRef.current) setLoading(false);
     }
@@ -111,18 +117,26 @@ export function AdminVocabTopics() {
     return () => { sequence.current += 1; };
   }, [skill, profile.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!selectedId || !topics.some((row) => row.id === selectedId)) return;
+  const loadBundle = useCallback((targetSkill: Skill, id: string) => {
     const requestId = ++sequence.current;
     const account = profile.id;
-    setDetailLoading(true); setBundle(null); setDraft(null); setAnalytics(null); setAnalyticsBankId(''); setNotice(null);
-    void fetchBundle(skill, selectedId).then((value) => {
+    setDetailLoading(true); setBundle(null); setDraft(null); setAnalytics(null); setAnalyticsBankId(''); setNotice(null); setDetailError(null);
+    void fetchBundle(targetSkill, id).then((value) => {
       if (requestId === sequence.current && account === accountRef.current) { setBundle(value); setDraft(draftOf(value.topic)); }
     }).catch((caught) => {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', text: `Không tải được topic: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) {
+        const msg = `Không tải được topic: ${messageOf(caught)}`;
+        setDetailError(msg);
+        setNotice({ kind: 'error', text: msg });
+      }
     }).finally(() => {
       if (requestId === sequence.current && account === accountRef.current) setDetailLoading(false);
     });
+  }, [fetchBundle, profile.id]);
+
+  useEffect(() => {
+    if (!selectedId || !topics.some((row) => row.id === selectedId)) return;
+    loadBundle(skill, selectedId);
   }, [fetchBundle, selectedId]); // Topic admission/reset owns skill, account and list changes.
 
   const updateUrl = (nextSkill: Skill, topicId = '') => {
@@ -283,12 +297,19 @@ export function AdminVocabTopics() {
           <section className={styles.card} aria-label="Danh sách chủ đề">
             <div className={styles.listHead}>
               <h2 className={styles.cardTitle}>Danh sách</h2>
-              <span>{topics.length} chủ đề</span>
+              <span>{listError ? '—' : topics.length} chủ đề</span>
             </div>
             {loading ? (
               <PageState kind="loading" title="Đang tải danh sách chủ đề…" />
+            ) : listError && topics.length === 0 ? (
+              <PageState
+                kind="error"
+                title="Không tải được danh sách chủ đề."
+                body={listError}
+                action={<Button variant="secondary" size="sm" onClick={() => void loadTopics(skill)}>Thử lại</Button>}
+              />
             ) : topics.length === 0 ? (
-              notice?.kind === 'error' ? null : <PageState kind="empty" title="Chưa có chủ đề trong khu vực này." />
+              <PageState kind="empty" title="Chưa có chủ đề trong khu vực này." />
             ) : (
               <div className={styles.topicItems}>
                 {topics.map((topic) => (
@@ -316,6 +337,13 @@ export function AdminVocabTopics() {
         <section className={styles.detail}>
           {detailLoading ? (
             <PageState kind="loading" title="Đang tải chi tiết chủ đề…" />
+          ) : detailError ? (
+            <PageState
+              kind="error"
+              title="Không tải được chi tiết chủ đề."
+              body={detailError}
+              action={<Button variant="secondary" size="sm" onClick={() => loadBundle(skill, selectedId)}>Thử lại</Button>}
+            />
           ) : !bundle || !draft ? (
             <PageState kind="empty" title="Chọn một chủ đề để xem nội dung liên kết." />
           ) : (

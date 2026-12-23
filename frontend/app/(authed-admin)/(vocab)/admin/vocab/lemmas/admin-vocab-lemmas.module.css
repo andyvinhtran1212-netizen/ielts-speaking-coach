@@ -142,3 +142,7 @@
   white-space: nowrap;
   border: 0;
 }
+
+.tableWrap.tableWrap {
+  position: relative;
+}

@@ -228,7 +228,7 @@ export function AdminVocabLemmas() {
         ) : rows.length === 0 ? (
           error ? null : <PageState kind="empty" title="Chưa có ánh xạ phù hợp." />
         ) : (
-          <div className={adminV2Styles.tableWrap}>
+          <div className={cx(adminV2Styles.tableWrap, styles.tableWrap)}>
             <table className={cx('avv-lemma-table', adminV2Styles.table)}>
               <thead>
                 <tr>

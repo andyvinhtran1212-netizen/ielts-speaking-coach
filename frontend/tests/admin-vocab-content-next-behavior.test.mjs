@@ -61,7 +61,5 @@ describe('Admin Vocabulary Content native ownership', () => {
     assert.match(CLIENT, /kind: 'bulk'; words: Word\[\]/);
     assert.match(CLIENT, /Xóa \$\{confirmState\.words\.length\} từ đã chọn/);
     assert.match(CLIENT, /Kokoro · bf_emma/);
-    // <details className={cx('avv-content-import', ...)}> verified in Vitest (TESTPOLICY-0057).
-    assert.match(CLIENT, /<details[\s\S]*?className=\{cx\('avv-content-import'/);
   });
 });
