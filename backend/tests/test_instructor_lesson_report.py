@@ -42,9 +42,18 @@ COHORT_A = "11111111-1111-1111-1111-111111111111"
 COHORT_B = "22222222-2222-2222-2222-222222222222"
 ASSIGN_A = "aaaa1111-1111-1111-1111-111111111111"
 ASSIGN_A_WRITING = "aaaa2222-2222-2222-2222-222222222222"
+ASSIGN_A_ADV_VOCAB = "aaaa3333-3333-3333-3333-333333333333"
+ASSIGN_A_DRAFT = "aaaa4444-4444-4444-4444-444444444444"
 ASSIGN_B = "bbbb1111-1111-1111-1111-111111111111"
 MISSING_COHORT = "99999999-9999-9999-9999-999999999999"
 MISSING_ASSIGN = "88888888-8888-8888-8888-888888888888"
+
+# Real columns on public.class_assignments (migrations 177, 183, 193).
+_CLASS_ASSIGNMENTS_COLUMNS = frozenset({
+    "id", "cohort_id", "lesson_id", "skill", "content_id", "content_config",
+    "title", "instructions", "due_at", "publish_at", "status", "assigned_by",
+    "created_at", "updated_at", "kind", "subgroup_id",
+})
 
 
 class _Res:
@@ -61,7 +70,13 @@ class _Query:
         self.filters = []
         self.limit_n = None
 
-    def select(self, *_a, **_k): return self
+    def select(self, columns="*", *_a, **_k):
+        if self.table == "class_assignments" and isinstance(columns, str) and columns.strip() != "*":
+            for raw_col in columns.split(","):
+                col = raw_col.strip()
+                if col and col not in _CLASS_ASSIGNMENTS_COLUMNS:
+                    raise RuntimeError(f"Unknown column {col!r} on class_assignments")
+        return self
     def order(self, *_a, **_k): return self
     def range(self, *_a, **_k): return self
     def limit(self, n): self.limit_n = n; return self
@@ -170,16 +185,29 @@ class _Env:
         ])
         self.db.tables["class_assignments"].extend([
             {
-                "id": ASSIGN_A, "cohort_id": COHORT_A, "skill": "course", "title": "C1 Final A",
-                "completion_mode": "single_attempt", "due_at": "2026-12-31T12:00:00Z", "created_at": "2026-12-10T00:00:00Z",
+                "id": ASSIGN_A, "cohort_id": COHORT_A, "skill": "course", "status": "published",
+                "title": "C1 Final A", "content_config": {"completion_mode": "single_attempt"},
+                "due_at": "2026-12-31T12:00:00Z", "created_at": "2026-12-10T00:00:00Z",
             },
             {
-                "id": ASSIGN_A_WRITING, "cohort_id": COHORT_A, "skill": "writing", "title": "Writing A",
-                "completion_mode": "single_attempt", "due_at": None, "created_at": "2026-12-09T00:00:00Z",
+                "id": ASSIGN_A_WRITING, "cohort_id": COHORT_A, "skill": "writing", "status": "published",
+                "title": "Writing A", "content_config": {},
+                "due_at": None, "created_at": "2026-12-09T00:00:00Z",
             },
             {
-                "id": ASSIGN_B, "cohort_id": COHORT_B, "skill": "course", "title": "C1 Final B",
-                "completion_mode": "mastery", "due_at": None, "created_at": "2026-12-11T00:00:00Z",
+                "id": ASSIGN_A_ADV_VOCAB, "cohort_id": COHORT_A, "skill": "course", "status": "published",
+                "title": "Adv Vocab A", "content_config": {"runtime": {"kind": "advanced_vocab"}},
+                "due_at": None, "created_at": "2026-12-08T00:00:00Z",
+            },
+            {
+                "id": ASSIGN_A_DRAFT, "cohort_id": COHORT_A, "skill": "course", "status": "draft",
+                "title": "Draft Course A", "content_config": {},
+                "due_at": None, "created_at": "2026-12-07T00:00:00Z",
+            },
+            {
+                "id": ASSIGN_B, "cohort_id": COHORT_B, "skill": "course", "status": "published",
+                "title": "C1 Final B", "content_config": {},
+                "due_at": None, "created_at": "2026-12-11T00:00:00Z",
             },
         ])
 
@@ -251,7 +279,16 @@ def test_list_and_detail_scoped_to_owned_cohorts_and_impersonation_audited(env):
     list_a, list_empty, detail_a, learner_list, learner_detail, impersonated = _run(env, scenario)
     assert list_a.status_code == 200
     assert [row["assignment_id"] for row in list_a.json()] == [ASSIGN_A]
+    assert list_a.json()[0]["completion_mode"] == "single_attempt"
     assert list_empty.status_code == 200 and list_empty.json() == []
+    # Admin listing for INS_B confirms default completion_mode='mastery' when absent from content_config.
+    list_b = _run(env, lambda client: client.get(
+        f"/instructor/lesson-reports?as_instructor={INS_B}",
+        headers={"Authorization": "Bearer admin"},
+    ))
+    assert list_b.status_code == 200
+    assert [row["assignment_id"] for row in list_b.json()] == [ASSIGN_B]
+    assert list_b.json()[0]["completion_mode"] == "mastery"
     assert detail_a.status_code == 200
     assert detail_a.json()["assignment"]["id"] == ASSIGN_A
     assert "class" in detail_a.json()
@@ -260,9 +297,8 @@ def test_list_and_detail_scoped_to_owned_cohorts_and_impersonation_audited(env):
     assert impersonated.status_code == 200
     assert impersonated.json()["assignment"]["id"] == ASSIGN_B
     audits = env.db.tables["governance_audit"]
-    assert len(audits) == 1
-    assert audits[0]["action"] == "impersonate"
-    assert audits[0]["target_instructor"] == INS_B
+    assert len(audits) == 2
+    assert all(a["action"] == "impersonate" and a["target_instructor"] == INS_B for a in audits)
 
 
 def test_drift_409_and_not_applicable_422_passthrough(env):

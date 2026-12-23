@@ -133,9 +133,10 @@ describe('InstructorLessonReports (712 PR 4)', () => {
     expect(screen.getByText('Một phần dữ liệu chưa đọc được — tải lại')).toBeTruthy();
     expect(screen.getByText('Chưa tới hạn — số liệu còn đổi')).toBeTruthy();
     expect(screen.getByText('Mốc lần làm đầu, không đối chiếu điểm chính thức')).toBeTruthy();
-    expect(screen.getByText('Có 1 câu chưa gắn nhãn buổi.')).toBeTruthy();
+    expect(screen.getByText('Còn 1 câu chưa gắn nhãn buổi, được gom ở dòng Chưa gắn nhãn.')).toBeTruthy();
     expect(screen.getByText('Có 1 câu lệch nhãn giữa các nguồn (ưu tiên theo meta → skill → item_key).')).toBeTruthy();
-    expect(screen.getByText('3 buổi yếu nhất:')).toBeTruthy();
+    expect(screen.getByText('Chỉ tính phần trắc nghiệm; không gồm phần: Writing.')).toBeTruthy();
+    expect(screen.getByText('3 buổi thấp nhất:')).toBeTruthy();
 
     const classRegion = screen.getByLabelText('Bảng kết quả theo buổi của cả lớp');
     const b01Row = within(classRegion).getByRole('row', { name: /Buổi 01/ });
@@ -176,5 +177,88 @@ describe('InstructorLessonReports (712 PR 4)', () => {
     expect(await screen.findByText('Không đọc được báo cáo theo buổi. Vui lòng thử lại.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     await waitFor(() => expect(screen.getByText('Không tìm thấy.')).toBeTruthy());
+  });
+
+  it('shows "Cần ôn" text on every weak learner cell (even outside weakest top-3) and surfaces mismatch/unmatched banners', async () => {
+    const fourWeakLessons = ['B01', 'B02', 'B03', 'B04'].map((tag, i) => ({
+      tag, label: `Buổi 0${i + 1}`, total: 10,
+    }));
+    const report = {
+      ...SAMPLE_REPORT,
+      lessons: fourWeakLessons,
+      unmatched_answers: 3,
+      class: {
+        counted: 1,
+        assigned: 1,
+        sample_low: true,
+        lessons: fourWeakLessons.map((l) => ({
+          tag: l.tag, correct: 4, total: 10, pct: 40.0, weak: true, weak_learners: 1,
+        })),
+        weakest: ['B01', 'B02', 'B03'],
+      },
+      learners: [
+        {
+          ...SAMPLE_REPORT.learners[0],
+          score_mismatch: true,
+          lessons: fourWeakLessons.map((l) => ({
+            tag: l.tag, correct: 4, answered: 10, total: 10, pct: 40.0, weak: true,
+          })),
+          weakest: ['B01', 'B02', 'B03'],
+        },
+      ],
+    };
+    const get = vi.fn(async (path: string) => {
+      if (path === '/instructor/lesson-reports') return SAMPLE_LIST;
+      return report;
+    });
+    (window as unknown as { api: { get: typeof get } }).api = { get };
+
+    render(<InstructorLessonReports />);
+    const matrixRegion = await screen.findByLabelText('Ma trận kết quả theo buổi của từng học viên');
+    const learnerRow = within(matrixRegion).getByRole('row', { name: /Nguyễn Minh An/ });
+    // All 4 weak cells (including B04 outside weakest top-3) must carry text label "Cần ôn"
+    expect(within(learnerRow).getAllByText('Cần ôn')).toHaveLength(4);
+    expect(within(learnerRow).getByText('Đã chốt')).toBeTruthy();
+    expect(screen.getByText(/lệch với điểm đã lưu/)).toBeTruthy();
+    expect(screen.getByText(/Có 3 câu trả lời không khớp/)).toBeTruthy();
+  });
+
+  it('renders a 14-lesson matrix inside a scrollable region without escaping its container', async () => {
+    const fourteen = Array.from({ length: 14 }, (_, i) => {
+      const n = String(i + 1).padStart(2, '0');
+      return { tag: `B${n}`, label: `Buổi ${n}`, total: 5 };
+    });
+    const report = {
+      ...SAMPLE_REPORT,
+      lessons: fourteen,
+      class: {
+        counted: 1,
+        assigned: 1,
+        sample_low: true,
+        lessons: fourteen.map((l) => ({
+          tag: l.tag, correct: 4, total: 5, pct: 80.0, weak: false, weak_learners: 0,
+        })),
+        weakest: [],
+      },
+      learners: [
+        {
+          ...SAMPLE_REPORT.learners[0],
+          lessons: fourteen.map((l) => ({
+            tag: l.tag, correct: 4, answered: 5, total: 5, pct: 80.0, weak: false,
+          })),
+          weakest: [],
+        },
+      ],
+    };
+    const get = vi.fn(async (path: string) => {
+      if (path === '/instructor/lesson-reports') return SAMPLE_LIST;
+      return report;
+    });
+    (window as unknown as { api: { get: typeof get } }).api = { get };
+
+    render(<InstructorLessonReports />);
+    const matrixRegion = await screen.findByLabelText('Ma trận kết quả theo buổi của từng học viên');
+    expect(matrixRegion.getAttribute('tabindex')).toBe('0');
+    expect(within(matrixRegion).getAllByRole('columnheader')).toHaveLength(16); // Học viên + Trạng thái + 14 buổi
   });
 });

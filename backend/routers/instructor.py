@@ -945,7 +945,7 @@ def _list_instructor_lesson_reports_sync(me: str) -> list[InstructorLessonReport
     while True:
         page = (
             supabase_admin.table("class_assignments")
-            .select("id,cohort_id,title,completion_mode,due_at,skill,created_at")
+            .select("id,cohort_id,title,content_config,due_at,skill,status,created_at")
             .in_("cohort_id", cohort_ids)
             .eq("skill", "course")
             .order("created_at", desc=True)
@@ -966,12 +966,20 @@ def _list_instructor_lesson_reports_sync(me: str) -> list[InstructorLessonReport
         aid = str(row.get("id") or "")
         if not cid or not aid or cid not in cohort_names:
             continue
+        if row.get("status") == "draft":
+            continue
+        cfg = row.get("content_config") if isinstance(row.get("content_config"), dict) else {}
+        runtime = cfg.get("runtime") if isinstance(cfg.get("runtime"), dict) else {}
+        if runtime.get("kind") == "advanced_vocab":
+            continue
+        raw_mode = cfg.get("completion_mode")
+        completion_mode = raw_mode.strip() if isinstance(raw_mode, str) and raw_mode.strip() else "mastery"
         out.append(InstructorLessonReportAssignment(
             cohort_id=cid,
             cohort_name=cohort_names.get(cid),
             assignment_id=aid,
             title=row.get("title"),
-            completion_mode=row.get("completion_mode"),
+            completion_mode=completion_mode,
             due_at=row.get("due_at"),
         ))
     return out

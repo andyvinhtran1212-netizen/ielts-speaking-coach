@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { components } from '@/types/api';
+import {
+  formatExcludedSections,
+  formatLessonPct,
+  learnerStateLabel,
+  lessonLabelByTag,
+} from '@/lib/course-lesson-report-model.mjs';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -9,10 +16,7 @@ import { instructorApiPath, normalizeInstructorProfile } from '@/lib/instructor-
 import styles from './instructor-lesson-reports.module.css';
 import {
   classifyLessonReportError,
-  formatLessonPct,
   isWeakPct,
-  learnerStateLabel,
-  lessonLabel,
   normalizeLessonReportAssignments,
 } from './instructor-lesson-reports-model.mjs';
 
@@ -25,68 +29,7 @@ interface AssignmentItem {
   dueAt: string | null;
 }
 
-interface LessonMeta {
-  tag: string;
-  label: string;
-  total: number;
-}
-
-interface ClassLessonRow {
-  tag: string;
-  correct: number;
-  total: number;
-  pct: number | null;
-  weak: boolean;
-  weak_learners: number;
-}
-
-interface LearnerCell {
-  tag: string;
-  correct: number;
-  answered: number;
-  total: number;
-  pct: number | null;
-  weak: boolean;
-}
-
-interface LearnerRow {
-  student_id: string;
-  name: string | null;
-  student_code: string | null;
-  state: 'no_account' | 'untouched' | 'in_progress' | 'graded' | 'timed_out' | 'unreadable';
-  unreadable: boolean;
-  moved_or_archived: boolean;
-  score: number | null;
-  score_mismatch: boolean;
-  reconciled: boolean;
-  baseline: 'first_attempt' | null;
-  quiz_only: boolean;
-  lessons: LearnerCell[];
-  weakest: string[];
-}
-
-interface LessonReportPayload {
-  assignment: { id: string; title: string | null; completion_mode: string; due_at: string | null; sealed: boolean };
-  bank: { id: string; code: string | null; title: string | null; quiz_question_count: number };
-  lesson_tags: 'complete' | 'partial' | 'none';
-  untagged_count: number;
-  tag_conflicts: number;
-  excluded_sections: string[];
-  revision_state: 'verified' | 'keys_verified' | 'unknown';
-  weak_pct: number;
-  lessons: LessonMeta[];
-  class: {
-    counted: number;
-    assigned: number;
-    sample_low: boolean;
-    lessons: ClassLessonRow[];
-    weakest: string[];
-  };
-  learners: LearnerRow[];
-  unmatched_answers: number;
-  stale: boolean;
-  warnings: string[];
-}
+type LessonReportPayload = components['schemas']['CourseLessonReport'];
 
 type ErrorState = ReturnType<typeof classifyLessonReportError>;
 
@@ -201,8 +144,12 @@ export function InstructorLessonReports() {
     );
   }
 
-  const weakestSummary = report?.class.weakest?.map((tag) => lessonLabel(tag, report.lessons)).join(', ') || '';
+  const weakestSummary = report?.class.weakest?.map((tag) => lessonLabelByTag(report.lessons, tag)).join(', ') || '';
   const hasMasteryBaseline = Boolean(report?.learners.some((row) => row.baseline === 'first_attempt'));
+  const hasScoreMismatch = Boolean(report?.learners.some((row) => row.score_mismatch));
+  const excludedSections = report?.excluded_sections ?? [];
+  const excludedLabels = formatExcludedSections(excludedSections);
+  const warnings = report?.warnings ?? [];
 
   return (
     <>
@@ -311,9 +258,14 @@ export function InstructorLessonReports() {
                       <span>Mẫu còn ít (dưới 3 học viên đã chốt).</span>
                     </div>
                   )}
+                  {hasScoreMismatch && (
+                    <div className={`${styles.banner} ${styles.bannerWarning}`} role="alert">
+                      <span>Có học viên có số liệu theo buổi lệch với điểm đã lưu — hãy tải lại hoặc kiểm tra chi tiết bài làm.</span>
+                    </div>
+                  )}
                   {report.lesson_tags === 'partial' && (
                     <div className={`${styles.banner} ${styles.bannerWarning}`}>
-                      <span>Có {report.untagged_count} câu chưa gắn nhãn buổi.</span>
+                      <span>Còn {report.untagged_count} câu chưa gắn nhãn buổi, được gom ở dòng Chưa gắn nhãn.</span>
                     </div>
                   )}
                   {report.tag_conflicts > 0 && (
@@ -326,12 +278,17 @@ export function InstructorLessonReports() {
                       <span>Mốc lần làm đầu, không đối chiếu điểm chính thức</span>
                     </div>
                   )}
-                  {report.excluded_sections.length > 0 && (
+                  {excludedSections.length > 0 && (
                     <div className={styles.banner}>
-                      <span>Không tính phần: {report.excluded_sections.join(', ')}.</span>
+                      <span>Chỉ tính phần trắc nghiệm; không gồm phần: {excludedLabels}.</span>
                     </div>
                   )}
-                  {report.warnings.map((warning, idx) => (
+                  {report.unmatched_answers > 0 && (
+                    <div className={`${styles.banner} ${styles.bannerWarning}`} role="alert">
+                      <span>Có {report.unmatched_answers} câu trả lời không khớp danh sách câu hỏi hiện tại.</span>
+                    </div>
+                  )}
+                  {warnings.map((warning, idx) => (
                     <div key={`${idx}-${warning}`} className={`${styles.banner} ${styles.bannerWarning}`}>
                       <span>{warning}</span>
                     </div>
@@ -341,7 +298,7 @@ export function InstructorLessonReports() {
                 <div className={styles.summaryStrip}>
                   <span><strong>{report.class.counted}/{report.class.assigned}</strong> học viên đã chốt</span>
                   {weakestSummary && (
-                    <span>3 buổi yếu nhất: <strong>{weakestSummary}</strong></span>
+                    <span>3 buổi thấp nhất: <strong>{weakestSummary}</strong></span>
                   )}
                 </div>
 
@@ -365,7 +322,7 @@ export function InstructorLessonReports() {
                           return (
                             <tr key={row.tag} className={weak ? styles.weakCell : undefined}>
                               <th scope="row">
-                                {lessonLabel(row.tag, report.lessons)}
+                                {lessonLabelByTag(report.lessons, row.tag)}
                                 {weak && <span className={styles.weakBadge}>Cần ôn</span>}
                               </th>
                               <td>{row.correct}/{row.total}</td>
@@ -396,7 +353,7 @@ export function InstructorLessonReports() {
                       <tbody>
                         {report.learners.map((learner) => {
                           const hasNumbers = (learner.state === 'graded' || learner.state === 'timed_out') && !learner.unreadable;
-                          const cellByTag = new Map(learner.lessons.map((cell) => [cell.tag, cell]));
+                          const cellByTag = new Map((learner.lessons ?? []).map((cell) => [cell.tag, cell]));
                           return (
                             <tr key={learner.student_id}>
                               <th scope="row" className={styles.stickyCol}>
@@ -408,12 +365,12 @@ export function InstructorLessonReports() {
                                   <span className={styles.learnerSub}>Đã chuyển lớp / lưu trữ</span>
                                 )}
                               </th>
-                              <td>
-                                {learner.unreadable ? 'Không đọc được' : learnerStateLabel(learner.state)}
-                                {learner.baseline === 'first_attempt' && (
-                                  <span className={styles.learnerSub}>Mốc lần làm đầu</span>
-                                )}
-                              </td>
+                                <td>
+                                  {learnerStateLabel(learner.state, learner.unreadable)}
+                                  {learner.baseline === 'first_attempt' && (
+                                    <span className={styles.learnerSub}>Mốc lần làm đầu</span>
+                                  )}
+                                </td>
                               {report.lessons.map((lesson) => {
                                 if (!hasNumbers) {
                                   return (
@@ -430,7 +387,7 @@ export function InstructorLessonReports() {
                                 return (
                                   <td key={lesson.tag} className={weak ? styles.weakCell : undefined}>
                                     <span>{cell.correct}/{cell.total} ({formatLessonPct(cell.pct)})</span>
-                                    {weak && learner.weakest.includes(lesson.tag) && (
+                                    {weak && (
                                       <span className={styles.weakBadge}>Cần ôn</span>
                                     )}
                                   </td>
