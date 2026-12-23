@@ -143,13 +143,14 @@ def _has_words(text: str) -> bool:
 
 
 def _section_cue_start(cue_points: list, section_num) -> float | None:
-    """Earliest ``section_start`` cue timestamp for a section, so the
-    dictation UI can seek the audio to the start of the chosen section.
+    """Earliest section cue timestamp, so the dictation UI can tell the
+    learner where the chosen section starts. Assembled audio writes
+    ``section_start`` cues; the full-test and drill importers write ``section``.
     Returns None when no cue exists (audio starts at 0)."""
     best = None
     for cue in (cue_points or []):
         if (isinstance(cue, dict)
-                and cue.get("type") == "section_start"
+                and cue.get("type") in ("section_start", "section")
                 and cue.get("section_num") == section_num):
             ts = cue.get("timestamp_seconds")
             if isinstance(ts, (int, float)) and (best is None or ts < best):
