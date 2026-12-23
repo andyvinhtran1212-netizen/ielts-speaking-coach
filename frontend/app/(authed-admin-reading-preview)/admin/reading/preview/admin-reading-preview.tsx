@@ -6,12 +6,24 @@ import { useSearchParams } from 'next/navigation';
 import { adminReadingPreviewReturnHref } from '@/lib/admin-reading-navigation.mjs';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, messageOf } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog as Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  Button,
+  PageState,
+  adminV2MessageOf as messageOf,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   READING_QUESTION_LABELS, diagramRole, imagePromptForQuestion,
   normalizeReadingAdminPreview, normalizeReadingImageDeleteAck, normalizeReadingImageUploadAck,
   questionsByPassage,
 } from '@/lib/admin-reading-preview-model.mjs';
+
+import styles from './admin-reading-preview.module.css';
 
 type Option = { label: string; text: string };
 type ImagePrompt = { id: string | null; type: string | null; qrange: string | null; prompt: string };
@@ -39,28 +51,47 @@ function Markdown({ value }: { value: string }) {
     };
     setHtml(''); render(); return () => { disposed = true; window.clearTimeout(timer); };
   }, [value]);
-  return html ? <div className="arp-markdown md-body" dangerouslySetInnerHTML={{ __html: html }}/> : <pre className="arp-markdown-fallback">{value}</pre>;
+  return html ? <div className="arp-markdown md-body" dangerouslySetInnerHTML={{ __html: html }} /> : <pre className={styles.markdownFallback}>{value}</pre>;
 }
 
 function AnswerList({ values, empty }: { values: string[]; empty: string }) {
-  return values.length ? <div className="arp-answer-chips">{values.map((value, index) => <code key={`${value}-${index}`}>{value}</code>)}</div> : <span className="arp-muted">{empty}</span>;
+  return values.length ? (
+    <div className={styles.answerChips}>
+      {values.map((value, index) => <code key={`${value}-${index}`} className={adminV2Styles.code}>{value}</code>)}
+    </div>
+  ) : <span className={styles.muted}>{empty}</span>;
 }
 
 function TemplateInspector({ question }: { question: Question }) {
   const template = question.template;
   if (!template.summaryText && template.choose == null && !template.paragraphLabels.length && !template.imageStoragePath && !Object.keys(template.extras).length) return null;
-  return <div className="arp-template"><strong>Mẫu đã phân tích</strong>{template.summaryText && <pre>{template.summaryText}</pre>}<dl>{template.choose != null && <div><dt>Số lựa chọn</dt><dd>{template.choose}</dd></div>}{template.paragraphLabels.length > 0 && <div><dt>Nhãn đoạn văn</dt><dd>{template.paragraphLabels.join(', ')}</dd></div>}{template.imageStoragePath && <div><dt>Đường dẫn ảnh</dt><dd><code>{template.imageStoragePath}</code></dd></div>}{Object.keys(template.extras).length > 0 && <div><dt>Dữ liệu bổ sung</dt><dd><code>{JSON.stringify(template.extras)}</code></dd></div>}</dl></div>;
+  return (
+    <div className={styles.templateBox}>
+      <strong>Mẫu đã phân tích</strong>
+      {template.summaryText ? <pre>{template.summaryText}</pre> : null}
+      <dl>
+        {template.choose != null ? <div><dt>Số lựa chọn</dt><dd>{template.choose}</dd></div> : null}
+        {template.paragraphLabels.length > 0 ? <div><dt>Nhãn đoạn văn</dt><dd>{template.paragraphLabels.join(', ')}</dd></div> : null}
+        {template.imageStoragePath ? <div><dt>Đường dẫn ảnh</dt><dd><code className={adminV2Styles.code}>{template.imageStoragePath}</code></dd></div> : null}
+        {Object.keys(template.extras).length > 0 ? <div><dt>Dữ liệu bổ sung</dt><dd><code className={adminV2Styles.code}>{JSON.stringify(template.extras)}</code></dd></div> : null}
+      </dl>
+    </div>
+  );
 }
 
 function SolutionInspector({ question }: { question: Question }) {
-  if (!question.explanation && !question.solutionSections.length) return <span className="arp-muted">Chưa có lời giải</span>;
-  return <div className="arp-solution">
-    {question.explanation && <p>{question.explanation}</p>}
-    {question.solutionSections.map((section) => <section key={section.key} aria-label={section.label}>
-      <strong>{section.label}</strong>
-      {section.values.length === 1 ? <p>{section.values[0]}</p> : <ul>{section.values.map((value, index) => <li key={index}>{value}</li>)}</ul>}
-    </section>)}
-  </div>;
+  if (!question.explanation && !question.solutionSections.length) return <span className={styles.muted}>Chưa có lời giải</span>;
+  return (
+    <div className={styles.solution}>
+      {question.explanation ? <p>{question.explanation}</p> : null}
+      {question.solutionSections.map((section) => (
+        <section key={section.key} aria-label={section.label}>
+          <strong>{section.label}</strong>
+          {section.values.length === 1 ? <p>{section.values[0]}</p> : <ul>{section.values.map((value, index) => <li key={index}>{value}</li>)}</ul>}
+        </section>
+      ))}
+    </div>
+  );
 }
 
 function QuestionCard({ question, passageQuestions, index, passage, busy, onUpload, onDelete }: { question: Question; passageQuestions: Question[]; index: number; passage: Passage; busy: boolean; onUpload(question: Question, file: File): void; onDelete(question: Question): void }) {
@@ -74,23 +105,75 @@ function QuestionCard({ question, passageQuestions, index, passage, busy, onUplo
       if (promptNode) window.getSelection()?.selectAllChildren(promptNode);
     }
   };
-  return <article className="arp-question" id={`q${question.qNum}`} data-question={question.qNum}>
-    <header className="arp-question__head"><span className="arp-qnum">Q{question.qNum}</span><div><strong>{questionLabels[question.type] || question.type}</strong><code>{question.type}</code></div>{question.skillTag && <span className="arp-skill">{question.skillTag}</span>}</header>
-    <div className="arp-question__body"><p className="arp-prompt">{question.prompt || <em>Không có prompt</em>}</p>
-      {(question.instruction || question.wordLimit) && <dl className="arp-rubric">
-        {question.instruction && <div><dt>Hướng dẫn</dt><dd>{question.instruction}</dd></div>}
-        {question.wordLimit && <div><dt>Giới hạn trả lời</dt><dd>{question.wordLimit}</dd></div>}
-      </dl>}
-      {question.options.length > 0 && <ol className="arp-options">{question.options.map((option, optionIndex) => <li key={`${option.label}-${optionIndex}`}><strong>{option.label}</strong><span>{option.text}</span></li>)}</ol>}
-      <TemplateInspector question={question}/>
-      {role && !role.lead && <p className="arp-shared-image">Dùng chung ảnh sơ đồ với Q{role.leadQNum}; quản lý ảnh ở câu đầu block.</p>}
-      {role?.lead && <section className="arp-image-workflow" aria-label={`Ảnh sơ đồ cho câu ${question.qNum}`}><div className="arp-image-workflow__head"><div><strong>Ảnh dùng cho block câu hỏi</strong><span>{question.template.imageStoragePath ? 'Đã có ảnh canonical' : 'Chưa có ảnh; student view dùng fallback văn bản'}</span></div>{canManageImage && <div><label className="adm-btn-secondary adm-btn-sm arp-file-label">{busy ? 'Đang xử lý…' : question.template.imageStoragePath ? 'Thay ảnh' : 'Tải ảnh'}<input className="arp-file-input" type="file" aria-label={`${question.template.imageStoragePath ? 'Thay' : 'Tải'} ảnh sơ đồ cho câu ${question.qNum}`} accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) onUpload(question, file); event.currentTarget.value = ''; }}/></label>{question.template.imageStoragePath && <button className="adm-btn-danger adm-btn-sm" type="button" disabled={busy} onClick={() => onDelete(question)}>Xóa ảnh</button>}</div>}</div>
-        {question.imageUrl ? <img src={question.imageUrl} alt={`Sơ đồ cho block bắt đầu tại câu ${question.qNum}`}/> : question.template.imageStoragePath ? <div className="arp-image-unavailable">Metadata ảnh tồn tại nhưng signed preview chưa khả dụng.</div> : null}
-        {prompt && <details className="arp-imgprompt"><summary>Prompt tạo ảnh được trích từ file</summary><div><code>{[prompt.id, prompt.type, prompt.qrange && `Q${prompt.qrange}`].filter(Boolean).join(' · ')}</code><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void copyPrompt()}>Sao chép prompt</button></div><pre id={`arp-imgprompt-${question.qNum}`}>{prompt.prompt}</pre></details>}
-      </section>}
-    </div>
-    <dl className="arp-keys"><div><dt>Đáp án canonical</dt><dd><AnswerList values={question.answers} empty="Thiếu đáp án"/></dd></div><div><dt>Đáp án thay thế</dt><dd><AnswerList values={question.alternatives} empty="Không có"/></dd></div><div className="is-wide"><dt>Lời giải</dt><dd><SolutionInspector question={question}/></dd></div></dl>
-  </article>;
+  return (
+    <article className={cx('arp-question', styles.question)} id={`q${question.qNum}`} data-question={question.qNum}>
+      <header className={styles.questionHead}>
+        <span className={styles.qnum}>Q{question.qNum}</span>
+        <div className={styles.questionTitle}>
+          <strong>{questionLabels[question.type] || question.type}</strong>
+          <code className={adminV2Styles.code}>{question.type}</code>
+        </div>
+        {question.skillTag ? <span className={adminV2Styles.pill}>{question.skillTag}</span> : null}
+      </header>
+      <p className={styles.prompt}>{question.prompt || <em>Không có prompt</em>}</p>
+      {(question.instruction || question.wordLimit) ? (
+        <dl className={styles.rubric}>
+          {question.instruction ? <div><dt>Hướng dẫn</dt><dd>{question.instruction}</dd></div> : null}
+          {question.wordLimit ? <div><dt>Giới hạn trả lời</dt><dd>{question.wordLimit}</dd></div> : null}
+        </dl>
+      ) : null}
+      {question.options.length > 0 ? (
+        <ol className={styles.options}>
+          {question.options.map((option, optionIndex) => (
+            <li key={`${option.label}-${optionIndex}`}><strong>{option.label}</strong><span>{option.text}</span></li>
+          ))}
+        </ol>
+      ) : null}
+      <TemplateInspector question={question} />
+      {role && !role.lead ? <p className={styles.sharedImage}>Dùng chung ảnh sơ đồ với Q{role.leadQNum}; quản lý ảnh ở câu đầu block.</p> : null}
+      {role?.lead ? (
+        <section className={styles.imageWorkflow} aria-label={`Ảnh sơ đồ cho câu ${question.qNum}`}>
+          <div className={styles.imageWorkflowHead}>
+            <div>
+              <strong>Ảnh dùng cho block câu hỏi</strong>
+              <span>{question.template.imageStoragePath ? 'Đã có ảnh canonical' : 'Chưa có ảnh; student view dùng fallback văn bản'}</span>
+            </div>
+            {canManageImage ? (
+              <div className={styles.imageActions}>
+                <label className={cx('arp-file-label', styles.fileLabel)}>
+                  {busy ? 'Đang xử lý…' : question.template.imageStoragePath ? 'Thay ảnh' : 'Tải ảnh'}
+                  <input className="arp-file-input" type="file" aria-label={`${question.template.imageStoragePath ? 'Thay' : 'Tải'} ảnh sơ đồ cho câu ${question.qNum}`} accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) onUpload(question, file); event.currentTarget.value = ''; }} />
+                </label>
+                {question.template.imageStoragePath ? (
+                  <Button variant="danger" size="sm" type="button" disabled={busy} onClick={() => onDelete(question)}>Xóa ảnh</Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {question.imageUrl ? (
+            <img src={question.imageUrl} alt={`Sơ đồ cho block bắt đầu tại câu ${question.qNum}`} />
+          ) : question.template.imageStoragePath ? (
+            <div className={styles.imageUnavailable}>Metadata ảnh tồn tại nhưng signed preview chưa khả dụng.</div>
+          ) : null}
+          {prompt ? (
+            <details className={styles.imgPrompt}>
+              <summary>Prompt tạo ảnh được trích từ file</summary>
+              <div className={styles.imgPromptHead}>
+                <code className={adminV2Styles.code}>{[prompt.id, prompt.type, prompt.qrange && `Q${prompt.qrange}`].filter(Boolean).join(' · ')}</code>
+                <Button variant="secondary" size="sm" type="button" onClick={() => void copyPrompt()}>Sao chép prompt</Button>
+              </div>
+              <pre id={`arp-imgprompt-${question.qNum}`}>{prompt.prompt}</pre>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+      <dl className={styles.keys}>
+        <div><dt>Đáp án canonical</dt><dd><AnswerList values={question.answers} empty="Thiếu đáp án" /></dd></div>
+        <div><dt>Đáp án thay thế</dt><dd><AnswerList values={question.alternatives} empty="Không có" /></dd></div>
+        <div className={styles.keysWide}><dt>Lời giải</dt><dd><SolutionInspector question={question} /></dd></div>
+      </dl>
+    </article>
+  );
 }
 
 export function AdminReadingPreview() {
@@ -178,22 +261,150 @@ export function AdminReadingPreview() {
     } finally { if (scope.current === owner) setBusyQuestion(null); }
   };
 
-  if (!testId) return <main className="arp-shell"><div className="arp-state is-error" role="alert"><strong>Không có đề để xem trước</strong><p>URL cần tham số <code>test_id</code>. Hãy quay lại thư viện và chọn “Xem trước”.</p><a className="adm-btn-primary" href={returnHref}>Về thư viện Reading</a></div></main>;
-  return <main className="arp-shell">
-    <header className="arp-hero"><div><p className="arp-eyebrow">Reading · Kiểm định đề thi</p><h1>{test?.title || 'Kiểm định đề Reading'}</h1><p>{test ? `${test.testId} · ${test.module || 'module chưa đặt'}` : `Đang đọc ${testId}`}</p></div><div className="arp-hero__actions"><a className="adm-btn-primary" href={returnHref}>Về thư viện</a></div></header>
-    <div className="arp-mode-note"><strong>Chế độ kiểm định admin</strong><span>Đáp án, alternatives và lời giải được mở để rà nội dung. Đây không phải mô phỏng lượt làm của học viên.</span></div>
-    {banner && <div className={`arp-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><div><strong>{banner.title}</strong><span>{banner.detail}</span></div><button type="button" aria-label="Đóng thông báo" onClick={() => setBanner(null)}>×</button></div>}
-    {loadError && <div className="arp-banner is-error" role="alert"><div><strong>{current ? 'Đang giữ snapshot cũ' : 'Không tải được đề'}</strong><span>{loadError}{current ? ` · đọc lúc ${timeText(current.readAt)}` : ''}</span></div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void load()} disabled={loading}>Thử lại</button></div>}
-    {current?.issues.length ? <section className="arp-contract" aria-labelledby="arp-contract-title"><div><strong id="arp-contract-title">{current.issues.length} vấn đề contract cần rà</strong><span>Preview chỉ hiển thị các record đủ identity; không suy diễn dữ liệu bị thiếu.</span></div><ul>{current.issues.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}</ul></section> : null}
-    {!current ? <div className="arp-state" role="status"><span className="arp-spinner"/><strong>{loading ? 'Đang đọc đề và answer key…' : 'Chưa có snapshot canonical'}</strong></div> : <>
-      <section className="arp-metrics" aria-label="Tổng quan đề"><div><span>Bài đọc</span><strong>{test!.passageCount}</strong></div><div><span>Câu hỏi</span><strong>{test!.totalQuestions}</strong></div><div><span>Thời lượng</span><strong>{test!.timeLimitMinutes ? `${test!.timeLimitMinutes}′` : '—'}</strong></div><div><span>Trạng thái</span><strong className={`is-${test!.status || 'unknown'}`}>{test!.status || 'unknown'}</strong></div><div><span>Vấn đề kiểm định</span><strong>{current.issues.length}</strong></div></section>
-      {!test!.passages.length ? <div className="arp-state is-error"><strong>Không có passage hợp lệ</strong><p>Không thể kiểm định câu hỏi cho tới khi payload được sửa.</p></div> : <div className="arp-workspace">
-        <aside className="arp-nav" aria-label="Điều hướng passage"><div className="arp-nav__head"><span>Cấu trúc đề</span><button type="button" onClick={() => void load()} disabled={loading || Boolean(busyQuestion)}>{loading ? 'Đang tải…' : 'Làm mới'}</button></div>{test!.passages.map((item) => { const count = questionsByPassage(test, item.id).length; return <button type="button" className={item.id === passage?.id ? 'is-active' : ''} aria-current={item.id === passage?.id ? 'true' : undefined} key={item.id} onClick={() => { setActivePassage(item.id); window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}><span>Passage {item.order}</span><strong>{item.title}</strong><small>{count} câu · {item.wordCount ?? '—'} từ</small></button>; })}<a href={`/reading/review?admin_test_id=${encodeURIComponent(testId)}`} target="_blank" rel="noreferrer">Xem như học viên ↗</a></aside>
-        {passage && <div className="arp-main"><section className="arp-passage"><header><div><p className="arp-eyebrow">Passage {passage.order}</p><h2>{passage.title}</h2><div><code>{passage.slug}</code>{passage.status && <span>{passage.status}</span>}{passage.wordCount != null && <span>{passage.wordCount} từ</span>}</div></div><span>{passageQuestions.length} câu</span></header><Markdown value={passage.bodyMarkdown}/></section>
-          <section className="arp-questions" aria-labelledby="arp-questions-title"><header><div><p className="arp-eyebrow">Soát từng câu hỏi</p><h2 id="arp-questions-title">Đáp án & lời giải</h2></div><span>Q{passageQuestions[0]?.qNum ?? '—'}–Q{passageQuestions.at(-1)?.qNum ?? '—'}</span></header>{passageQuestions.length ? passageQuestions.map((question, index) => <QuestionCard key={question.id || question.qNum} question={question} passageQuestions={passageQuestions} index={index} passage={passage} busy={Boolean(question.id) && busyQuestion === question.id} onUpload={(row, file) => void upload(row, file)} onDelete={(row) => setDeleteAction({ question: row })}/>) : <div className="arp-state"><strong>Passage này chưa có câu hỏi hợp lệ</strong></div>}</section>
-        </div>}
-      </div>}
-    </>}
-    <Dialog open={deleteAction !== null} title={`Xóa ảnh block Q${deleteAction?.question.qNum || ''}?`} description="Ảnh trong Storage và metadata canonical sẽ bị xóa. Student view quay về fallback văn bản; thao tác chỉ được báo thành công sau readback." onClose={() => setDeleteAction(null)} busy={Boolean(busyQuestion)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDeleteAction(null)} disabled={Boolean(busyQuestion)}>Hủy</button><button className="adm-btn-danger" type="button" onClick={() => void removeImage()} disabled={Boolean(busyQuestion)}>{busyQuestion ? 'Đang đối chiếu…' : 'Xóa ảnh'}</button></>}/>
-  </main>;
+  if (!testId) {
+    return (
+      <AdminV2Page className={cx('arp-shell', styles.shell)}>
+        <PageState
+          kind="error"
+          title="Không có đề để xem trước"
+          body={<>URL cần tham số <code className={adminV2Styles.code}>test_id</code>. Hãy quay lại thư viện và chọn “Xem trước”.</>}
+          action={<a className={cx(adminV2Styles.actionLink, adminV2Styles.actionPrimary)} href={returnHref}>Về thư viện Reading</a>}
+        />
+      </AdminV2Page>
+    );
+  }
+
+  return (
+    <AdminV2Page className={cx('arp-shell', styles.shell)}>
+      <AdminV2Header
+        eyebrow="Reading · Kiểm định đề thi"
+        title={test?.title || 'Kiểm định đề Reading'}
+        subtitle={test ? `${test.testId} · ${test.module || 'module chưa đặt'}` : `Đang đọc ${testId}`}
+        actions={<a className={cx(adminV2Styles.actionLink, adminV2Styles.actionPrimary)} href={returnHref}>Về thư viện</a>}
+      />
+      <div className={styles.modeNote}>
+        <strong>Chế độ kiểm định admin</strong>
+        <span>Đáp án, alternatives và lời giải được mở để rà nội dung. Đây không phải mô phỏng lượt làm của học viên.</span>
+      </div>
+      {banner ? (
+        <div
+          className={cx(styles.banner, banner.kind === 'error' ? styles.bannerError : banner.kind === 'warning' ? styles.bannerWarning : banner.kind === 'success' ? styles.bannerSuccess : '')}
+          role={banner.kind === 'error' ? 'alert' : 'status'}
+        >
+          <div className={styles.bannerBody}><strong>{banner.title}</strong><span>{banner.detail}</span></div>
+          <button className={styles.bannerClose} type="button" aria-label="Đóng thông báo" onClick={() => setBanner(null)}>×</button>
+        </div>
+      ) : null}
+      {loadError ? (
+        <div className={cx(styles.banner, styles.bannerError)} role="alert">
+          <div className={styles.bannerBody}>
+            <strong>{current ? 'Đang giữ snapshot cũ' : 'Không tải được đề'}</strong>
+            <span>{loadError}{current ? ` · đọc lúc ${timeText(current.readAt)}` : ''}</span>
+          </div>
+          <Button variant="secondary" size="sm" type="button" onClick={() => void load()} disabled={loading}>Thử lại</Button>
+        </div>
+      ) : null}
+      {current?.issues.length ? (
+        <AdminV2Section id="arp-contract-title" eyebrow="Kiểm định" title={`${current.issues.length} vấn đề contract cần rà`}>
+          <p className={styles.muted}>Preview chỉ hiển thị các record đủ identity; không suy diễn dữ liệu bị thiếu.</p>
+          <ul className={styles.contractList}>
+            {current.issues.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}
+          </ul>
+        </AdminV2Section>
+      ) : null}
+      {!current ? (
+        <PageState kind={loading ? 'loading' : 'error'} title={loading ? 'Đang đọc đề và answer key…' : 'Chưa có snapshot canonical'} />
+      ) : (
+        <>
+          <section className={styles.metrics} aria-label="Tổng quan đề">
+            <div className={styles.metricCard}><span>Bài đọc</span><strong>{test!.passageCount}</strong></div>
+            <div className={styles.metricCard}><span>Câu hỏi</span><strong>{test!.totalQuestions}</strong></div>
+            <div className={styles.metricCard}><span>Thời lượng</span><strong>{test!.timeLimitMinutes ? `${test!.timeLimitMinutes}′` : '—'}</strong></div>
+            <div className={styles.metricCard}><span>Trạng thái</span><strong>{test!.status || 'unknown'}</strong></div>
+            <div className={styles.metricCard}><span>Vấn đề kiểm định</span><strong>{current.issues.length}</strong></div>
+          </section>
+          {!test!.passages.length ? (
+            <PageState kind="error" title="Không có passage hợp lệ" body="Không thể kiểm định câu hỏi cho tới khi payload được sửa." />
+          ) : (
+            <div className={cx('arp-workspace', styles.workspace)}>
+              <aside className={cx('arp-nav', styles.nav)} aria-label="Điều hướng passage">
+                <div className={styles.navHead}>
+                  <span>Cấu trúc đề</span>
+                  <Button variant="secondary" size="sm" type="button" onClick={() => void load()} disabled={loading || Boolean(busyQuestion)}>
+                    {loading ? 'Đang tải…' : 'Làm mới'}
+                  </Button>
+                </div>
+                {test!.passages.map((item) => {
+                  const count = questionsByPassage(test, item.id).length;
+                  const active = item.id === passage?.id;
+                  return (
+                    <button
+                      type="button"
+                      className={cx(styles.navItem, active && styles.navItemActive)}
+                      aria-current={active ? 'true' : undefined}
+                      key={item.id}
+                      onClick={() => { setActivePassage(item.id); window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}
+                    >
+                      <span>Passage {item.order}</span>
+                      <strong>{item.title}</strong>
+                      <small>{count} câu · {item.wordCount ?? '—'} từ</small>
+                    </button>
+                  );
+                })}
+                <a className={styles.navLink} href={`/reading/review?admin_test_id=${encodeURIComponent(testId)}`} target="_blank" rel="noreferrer">Xem như học viên ↗</a>
+              </aside>
+              {passage ? (
+                <div className={styles.mainCol}>
+                  <AdminV2Section eyebrow={`Passage ${passage.order}`} title={passage.title} aside={<span className={adminV2Styles.pill}>{passageQuestions.length} câu</span>}>
+                    <div className={styles.passageMeta}>
+                      <code className={adminV2Styles.code}>{passage.slug}</code>
+                      {passage.status ? <span className={adminV2Styles.pill}>{passage.status}</span> : null}
+                      {passage.wordCount != null ? <span>{passage.wordCount} từ</span> : null}
+                    </div>
+                    <Markdown value={passage.bodyMarkdown} />
+                  </AdminV2Section>
+                  <AdminV2Section id="arp-questions-title" eyebrow="Soát từng câu hỏi" title="Đáp án & lời giải" aside={<span className={adminV2Styles.pill}>Q{passageQuestions[0]?.qNum ?? '—'}–Q{passageQuestions.at(-1)?.qNum ?? '—'}</span>}>
+                    {passageQuestions.length ? (
+                      passageQuestions.map((question, index) => (
+                        <QuestionCard
+                          key={question.id || question.qNum}
+                          question={question}
+                          passageQuestions={passageQuestions}
+                          index={index}
+                          passage={passage}
+                          busy={Boolean(question.id) && busyQuestion === question.id}
+                          onUpload={(row, file) => void upload(row, file)}
+                          onDelete={(row) => setDeleteAction({ question: row })}
+                        />
+                      ))
+                    ) : (
+                      <PageState kind="empty" title="Passage này chưa có câu hỏi hợp lệ" />
+                    )}
+                  </AdminV2Section>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </>
+      )}
+      <Dialog
+        open={deleteAction !== null}
+        title={`Xóa ảnh block Q${deleteAction?.question.qNum || ''}?`}
+        onClose={() => setDeleteAction(null)}
+        busy={Boolean(busyQuestion)}
+        actions={
+          <div className={styles.rowActions}>
+            <Button variant="secondary" type="button" onClick={() => setDeleteAction(null)} disabled={Boolean(busyQuestion)}>Hủy</Button>
+            <Button variant="danger" type="button" onClick={() => void removeImage()} disabled={Boolean(busyQuestion)}>
+              {busyQuestion ? 'Đang đối chiếu…' : 'Xóa ảnh'}
+            </Button>
+          </div>
+        }
+      >
+        <p className={styles.dialogCopy}>
+          Ảnh trong Storage và metadata canonical sẽ bị xóa. Student view quay về fallback văn bản; thao tác chỉ được báo thành công sau readback.
+        </p>
+      </Dialog>
+    </AdminV2Page>
+  );
 }
