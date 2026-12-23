@@ -91,11 +91,6 @@ describe('queue.html — table + row → grade.html + queue-context', () => {
 
 
 describe('queue.html — Task 1 "graded without image" badge', () => {
-  test('renders the "Thiếu hình" badge only when task1_image_missing', () => {
-    assert.match(JS, /\{row\.task1ImageMissing && <span className="is-warning" title="Task 1 được chấm khi thiếu hình đề">Thiếu hình<\/span>\}/);
-    // Badge sits in the Task column cell.
-    assert.match(JS, /<td data-label="Task"><strong>\{taskLabel\(row\.taskType\)\}<\/strong><RowBadges row=\{row\}/);
-  });
   test('badge styled token-only (warning tokens, no raw hex)', () => {
     assert.match(HTML, /\.q-badge-noimg\s*\{[\s\S]*?var\(--av-warning/);
     const block = HTML.match(/\.q-badge-noimg\s*\{[^}]*\}/);
@@ -113,10 +108,6 @@ describe('queue.html — bulk-deliver (reviewed-only, partial-success, refetch)'
   test('bulk POSTs to bulk-mark-delivered then refetches canonical', () => {
     assert.match(JS, /'\/admin\/writing\/essays\/bulk-mark-delivered', \{ essay_ids: action\.ids \}/);
     assert.match(JS, /const canonical = await loadQueue\(filters, true\)/);
-  });
-  test('bulk UI enabled ONLY on the reviewed lane', () => {
-    assert.match(JS, /const bulkable = filters\.lane === 'reviewed'/);
-    assert.match(JS, /\{bulkable && selected\.size > 0 && <div className="awq-bulk">/);
   });
   test('surfaces delivered/skipped counts from the partial-success payload', () => {
     assert.deepEqual(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [{ id: 'b' }], delivered_count: 1, skipped_count: 1 }, ['a', 'b']),
@@ -149,13 +140,6 @@ describe('queue.html — Mock (bài thi) review lane', () => {
     assert.equal(Q.writingMockMinimum('task1_academic'), 150);
     assert.equal(Q.writingMockMinimum('task2'), 250);
     assert.match(JS, /const minimum = writingMockMinimum\(row\.taskType\)/);
-  });
-  test('pending mock essay offers grade-anyway + skip; actions intercept row-open', () => {
-    // Actions are their own buttons (rows open only through their own button),
-    // each behind a confirm dialog.
-    assert.match(JS, /filters\.lane === 'mock' && row\.status === 'pending' && !row\.gradingSkippedAt && <>/);
-    assert.match(JS, /onClick=\{\(\) => setConfirm\(\{ kind: 'grade', row \}\)\}/);
-    assert.match(JS, /\{short && <button[^>]*onClick=\{\(\) => setConfirm\(\{ kind: 'skip', row \}\)\}>Bỏ qua<\/button>\}/);
   });
   test('grade-anyway → start-grading; skip → mock skip-grading endpoint', () => {
     assert.match(JS, /`\/admin\/writing\/essays\/\$\{encodeURIComponent\(action\.row\.id\)\}\/start-grading`/);

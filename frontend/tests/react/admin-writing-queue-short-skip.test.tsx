@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetQueuePage = vi.fn();
 const mockGetCohorts = vi.fn();
@@ -23,6 +23,13 @@ vi.mock('@/lib/admin-writing-queue-api', () => ({
 }));
 
 import { AdminWritingQueue } from '@/app/(authed-admin-writing-queue)/admin/writing/queue/admin-writing-queue';
+
+beforeEach(() => {
+  // jsdom has no modal dialogs.
+  const dialog = HTMLDialogElement.prototype;
+  dialog.showModal = function showModal() { this.setAttribute('open', ''); };
+  dialog.close = function close() { this.removeAttribute('open'); };
+});
 
 afterEach(() => {
   cleanup();

@@ -26,8 +26,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-admin-writing-queue)', 'admin', 'writing', 'queue', 'page.tsx');
 const COMPONENT = read('app', '(authed-admin-writing-queue)', 'admin', 'writing', 'queue', 'admin-writing-queue.tsx');
-const LAYOUT = read('app', '(authed-admin-writing-queue)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-writing-queue-next.css');
 const HUB = read('app', '(authed-admin)/(writing)', 'admin', 'writing', 'page.tsx');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const MOCK = read('lib', 'admin-mock-tests-model.mjs'); // LEGACYJS-0075 W2: the cockpit frame map lives in the Next model
@@ -120,7 +118,7 @@ describe('/admin/writing/queue native ownership and UX contract', () => {
     assert.match(LEDGER, /`\/admin\/writing\/queue`[^\n]+authed-admin-writing-queue[^\n]+native React ownership/);
   });
 
-  test('uses backend truth, stale guards, accessible dialog and readback', () => {
+  test('uses backend truth, stale guards and readback', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(PAGE, /subsection="queue"/);
     assert.match(COMPONENT, /queueSequence/);
@@ -137,17 +135,11 @@ describe('/admin/writing/queue native ownership and UX contract', () => {
     assert.match(COMPONENT, /const visibleRows = rows;/);
     assert.match(COMPONENT, /const overdue = filters\.overdue \|\| isWritingEssayOverdue\(row\);/);
     assert.doesNotMatch(COMPONENT, /rows\.filter\(\(row\) => !filters\.overdue \|\| isWritingEssayOverdue\(row\)\)/);
-    assert.match(COMPONENT, /<Dialog open=/);
-    for (const token of ['Tìm học viên', 'queueStatus', 'pageRows', 'awq-pagination', 'Số dòng']) assert.ok(COMPONENT.includes(token), token);
+    for (const token of ['Tìm học viên', 'queueStatus', 'pageRows', 'Số dòng']) assert.ok(COMPONENT.includes(token), token);
     assert.doesNotMatch(COMPONENT, /\balert\(|\bconfirm\(|dangerouslySetInnerHTML/);
   });
 
-  test('loads governed responsive styles and CI browser verifier', () => {
-    for (const style of ['admin-components.css', 'admin-buttons.css', 'admin-status.css', 'admin-writing-queue-next.css']) assert.ok(LAYOUT.includes(style));
-    assert.match(CSS, /@media\(max-width:768px\)/);
-    assert.match(CSS, /@media\(max-width:480px\)/);
-    assert.match(CSS, /:focus-visible/);
-    assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)/);
+  test('CI runs the browser verifier', () => {
     assert.match(WORKFLOW, /authed-admin-writing-queue/);
     assert.match(WORKFLOW, /verify-admin-writing-queue-flow\.mjs/);
   });

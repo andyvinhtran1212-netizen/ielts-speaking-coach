@@ -30,6 +30,10 @@ import { AdminWritingQueue } from '@/app/(authed-admin-writing-queue)/admin/writ
 const postMock = vi.fn();
 
 beforeEach(() => {
+  // jsdom has no modal dialogs.
+  const dialog = HTMLDialogElement.prototype;
+  dialog.showModal = function showModal() { this.setAttribute('open', ''); };
+  dialog.close = function close() { this.removeAttribute('open'); };
   nav.search = 'status=reviewed';
   nav.replace.mockReset();
   apiMocks.getAdminCohorts.mockReset().mockResolvedValue({ cohorts: [] });

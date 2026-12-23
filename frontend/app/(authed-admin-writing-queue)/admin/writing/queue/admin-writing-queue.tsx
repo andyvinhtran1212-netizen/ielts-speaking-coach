@@ -7,7 +7,18 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import { getAdminWritingQueuePage } from '@/lib/admin-writing-queue-api';
-import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2StatusBanner,
+  Button,
+  Notice,
+  PageState,
+  adminV2MessageOf as messageOf,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   isWritingEssayOverdue,
   normalizeBulkDelivery,
@@ -25,6 +36,7 @@ import {
   writingQueueSearch,
 } from '@/lib/admin-writing-queue-model.mjs';
 
+import styles from './admin-writing-queue.module.css';
 import type { QueueBanner, QueueCohort, QueueConfirm, QueueFilters, QueueLane, QueueRow } from './admin-writing-queue-types';
 
 const LANES: { id: QueueLane; label: string; description: string }[] = [
@@ -65,17 +77,19 @@ function statusLabel(status: string) {
 }
 
 function StatusPill({ status }: { status: string }) {
-  return <span className={`awq-status is-${status}`}>{statusLabel(status)}</span>;
+  const tone = status === 'delivered' ? adminV2Styles.pillOk
+    : status === 'graded' || status === 'failed' ? adminV2Styles.pillWarn : undefined;
+  return <span className={cx(adminV2Styles.pill, tone)}>{statusLabel(status)}</span>;
 }
 
 function RowBadges({ row, mock }: { row: QueueRow; mock: boolean }) {
   const minimum = writingMockMinimum(row.taskType);
   const short = row.wordCount < minimum;
-  return <div className="awq-badges">
+  return <div className={styles.badges}>
     {row.isSelfPractice && <span title="Bài tự luyện từ Kho đề">Tự luyện</span>}
     {row.analysisLevel != null && <span title="Cấp độ phân tích AI">L{row.analysisLevel}</span>}
-    {row.task1ImageMissing && <span className="is-warning" title="Task 1 được chấm khi thiếu hình đề">Thiếu hình</span>}
-    {mock && <span className={short ? 'is-warning' : ''} title={`Tối thiểu ${minimum} từ`}>{row.wordCount} từ{short ? ` / ${minimum}` : ''}</span>}
+    {row.task1ImageMissing && <span className={styles.badgeWarn} title="Task 1 được chấm khi thiếu hình đề">Thiếu hình</span>}
+    {mock && <span className={short ? styles.badgeWarn : undefined} title={`Tối thiểu ${minimum} từ`}>{row.wordCount} từ{short ? ` / ${minimum}` : ''}</span>}
   </div>;
 }
 
@@ -335,77 +349,80 @@ export function AdminWritingQueue() {
       ? { title: 'Bỏ qua chấm bài Writing này?', description: 'Học viên vẫn nhận band Writing do giám khảo nhập nhưng không có bài chữa cho phần này. Chỉ bài Mock pending và dưới mức từ tối thiểu mới được phép bỏ qua.', button: 'Bỏ qua chấm' }
       : { title: 'Đưa bài vào hàng chấm?', description: 'Thao tác này bắt đầu một lượt chấm AI tiêu chuẩn. Với bài ngắn, đây là quyết định chấm dù chưa đạt số từ IELTS tối thiểu.', button: 'Bắt đầu chấm' };
 
-  return <main className={`awq-shell${filters.embed ? ' is-embedded' : ''}`}>
-    {!filters.embed && <header className="awq-header">
-      <div><p className="awq-eyebrow">Writing · Quality control</p><h1>Hàng chờ chấm</h1><p>Điều phối từng bài từ AI grading đến review và phát hành — không trộn bài Mock vào hàng thường.</p></div>
-      <Link className="awq-hub-link" href="/admin/writing">Writing workspace <span aria-hidden="true">↗</span></Link>
-    </header>}
+  // The `awq-*` classes carry no styles; tooling/verify-admin-writing-queue-flow.mjs finds blocks by them.
+  return <AdminV2Page className={cx('awq-shell', filters.embed && styles.embedded)}>
+    {!filters.embed && <AdminV2Header
+      eyebrow="Writing · Quality control"
+      title="Hàng chờ chấm"
+      subtitle="Điều phối từng bài từ AI grading đến review và phát hành — không trộn bài Mock vào hàng thường."
+      actions={<Link className={cx(adminV2Styles.actionLink, styles.hubLink)} href="/admin/writing">Writing workspace <span aria-hidden="true">↗</span></Link>}
+    />}
 
-    <StatusBanner banner={banner} />
-    {loadError && <div className="awq-warning" role="alert"><strong>{stale ? 'Đang hiển thị snapshot gần nhất.' : 'Không tải được hàng chờ.'}</strong><span>{loadError}</span><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void loadQueue(filters)}>Tải lại</button></div>}
-    {hasSnapshot && !totalComplete && <div className="awq-warning" role="status"><strong>Số lượng chưa đầy đủ.</strong><span>Máy chủ đang dùng danh sách tương thích có giới hạn. Bộ lọc hiện tại vẫn được áp dụng cho dữ liệu đã đọc; hãy tải lại để có tổng chính xác.</span></div>}
-    {cohortError && <div className="awq-warning" role="alert"><strong>Không đọc được danh sách lớp.</strong><span>Bộ lọc lớp có thể thiếu dữ liệu: {cohortError}</span><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void loadCohorts()}>Thử lại</button></div>}
-    {(malformed > 0 || (cohortSnapshot?.account === profile.id && cohortSnapshot.malformed > 0)) && <div className="awq-warning" role="alert"><strong>Dữ liệu chưa đầy đủ.</strong><span>{malformed > 0 ? `${malformed} bài sai định dạng đã được loại khỏi bảng. ` : ''}{cohortSnapshot?.malformed ? `${cohortSnapshot.malformed} lớp sai định dạng đã được loại khỏi bộ lọc.` : ''}</span></div>}
+    <AdminV2StatusBanner banner={banner} />
+    {loadError && <Notice kind="error" title={stale ? 'Đang hiển thị snapshot gần nhất.' : 'Không tải được hàng chờ.'} action={<Button variant="secondary" size="sm" onClick={() => void loadQueue(filters)}>Tải lại</Button>}>{loadError}</Notice>}
+    {hasSnapshot && !totalComplete && <Notice kind="warning" live="status" title="Số lượng chưa đầy đủ.">Máy chủ đang dùng danh sách tương thích có giới hạn. Bộ lọc hiện tại vẫn được áp dụng cho dữ liệu đã đọc; hãy tải lại để có tổng chính xác.</Notice>}
+    {cohortError && <Notice kind="warning" title="Không đọc được danh sách lớp." action={<Button variant="secondary" size="sm" onClick={() => void loadCohorts()}>Thử lại</Button>}>Bộ lọc lớp có thể thiếu dữ liệu: {cohortError}</Notice>}
+    {(malformed > 0 || (cohortSnapshot?.account === profile.id && cohortSnapshot.malformed > 0)) && <Notice kind="warning" title="Dữ liệu chưa đầy đủ.">{malformed > 0 ? `${malformed} bài sai định dạng đã được loại khỏi bảng. ` : ''}{cohortSnapshot?.malformed ? `${cohortSnapshot.malformed} lớp sai định dạng đã được loại khỏi bộ lọc.` : ''}</Notice>}
 
-    {!filters.embed && <nav className="awq-lanes" aria-label="Luồng trạng thái Writing">
-      {LANES.map((lane) => <button key={lane.id} type="button" disabled={Boolean(busyId)} className={lane.id === filters.lane ? 'is-active' : ''} aria-current={lane.id === filters.lane ? 'page' : undefined} onClick={() => setLane(lane.id)}><strong>{lane.label}</strong><span>{lane.description}</span></button>)}
+    {!filters.embed && <nav className={cx('awq-lanes', styles.lanes)} aria-label="Luồng trạng thái Writing">
+      {LANES.map((lane) => <button key={lane.id} type="button" disabled={Boolean(busyId)} aria-current={lane.id === filters.lane ? 'page' : undefined} onClick={() => setLane(lane.id)}><strong>{lane.label}</strong><span>{lane.description}</span></button>)}
     </nav>}
 
-    <section className="awq-workspace" aria-labelledby="awq-workspace-title">
-      <header className="awq-workspace__head">
-        <div><p className="awq-eyebrow">Đang xem</p><h2 id="awq-workspace-title">{activeLane.label}</h2><p>{activeLane.description}{shouldPollWritingQueue(filters) ? ' · tự làm mới mỗi 8 giây khi tab đang mở' : ''}</p></div>
-        <div className="awq-count"><strong>{totalComplete ? total : '—'}</strong><span>{totalComplete ? (filters.overdue ? 'bài quá hạn' : 'bài khớp bộ lọc') : 'tổng chưa xác nhận'}</span></div>
+    <section className={adminV2Styles.section} aria-labelledby="awq-workspace-title">
+      <header className={adminV2Styles.sectionHead}>
+        <div><p className={adminV2Styles.eyebrow}>Đang xem</p><h2 id="awq-workspace-title" className={adminV2Styles.sectionTitle}>{activeLane.label}</h2><p className={adminV2Styles.muted}>{activeLane.description}{shouldPollWritingQueue(filters) ? ' · tự làm mới mỗi 8 giây khi tab đang mở' : ''}</p></div>
+        <div className={cx('awq-count', styles.count)}><strong>{totalComplete ? total : '—'}</strong><span>{totalComplete ? (filters.overdue ? 'bài quá hạn' : 'bài khớp bộ lọc') : 'tổng chưa xác nhận'}</span></div>
       </header>
 
-      <div className={`awq-toolbar${filters.embed ? ' is-embedded' : ''}`}>
-        <label className="awq-search"><span>Tìm học viên</span><input type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên hoặc mã học viên…" /></label>
-        <label><span>Lớp học</span><select value={filters.cohortId} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(busyId || (cohortError && !cohorts.length))}><option value="">Tất cả lớp</option>{!selectedCohortKnown && <option value={filters.cohortId}>Lớp không còn trong danh mục · {filters.cohortId}</option>}{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label>
-        {filters.lane === 'mock' && <label><span>Trạng thái</span><select value={filters.queueStatus || 'all'} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
-        {filters.lane !== 'mock' && <label><span>Nguồn bài</span><select aria-label="Lọc nguồn bài" value={filters.selfPractice || 'all'} disabled={Boolean(busyId)} onChange={(event) => navigate({ ...filters, selfPractice: event.target.value as QueueFilters['selfPractice'] })}><option value="all">Tất cả</option><option value="only">Chỉ tự luyện</option><option value="exclude">Chỉ bài giao</option></select></label>}
-        <label className="awq-overdue"><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Đã quá hạn, chưa trả bài</small></span></label>
-        <button type="button" className="adm-btn-secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</button>
+      <div className={cx('awq-toolbar', styles.toolbar)}>
+        <label className={cx(styles.field, styles.search)}><span>Tìm học viên</span><input className={styles.control} type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên hoặc mã học viên…" /></label>
+        <label className={styles.field}><span>Lớp học</span><select className={styles.control} value={filters.cohortId} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(busyId || (cohortError && !cohorts.length))}><option value="">Tất cả lớp</option>{!selectedCohortKnown && <option value={filters.cohortId}>Lớp không còn trong danh mục · {filters.cohortId}</option>}{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label>
+        {filters.lane === 'mock' && <label className={styles.field}><span>Trạng thái</span><select className={styles.control} value={filters.queueStatus || 'all'} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+        {filters.lane !== 'mock' && <label className={styles.field}><span>Nguồn bài</span><select className={styles.control} aria-label="Lọc nguồn bài" value={filters.selfPractice || 'all'} disabled={Boolean(busyId)} onChange={(event) => navigate({ ...filters, selfPractice: event.target.value as QueueFilters['selfPractice'] })}><option value="all">Tất cả</option><option value="only">Chỉ tự luyện</option><option value="exclude">Chỉ bài giao</option></select></label>}
+        <label className={cx('awq-overdue', styles.overdue)}><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Đã quá hạn, chưa trả bài</small></span></label>
+        <Button variant="secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</Button>
       </div>
 
-      {bulkable && selected.size > 0 && <div className="awq-bulk"><span aria-live="polite"><strong>{selected.size} bài đã chọn</strong><small>Hệ thống sẽ kiểm lại trạng thái từng bài.</small></span><button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'deliver', ids: [...selected] })}>Trả bài đã chọn</button></div>}
-      {loading && !hasSnapshot && <div className="awq-state" role="status"><span className="awq-spinner" aria-hidden="true" /><strong>Đang tải hàng chờ…</strong><span>Đang đọc bài viết từ máy chủ.</span></div>}
-      {!loading && !hasSnapshot && loadError && <div className="awq-state is-error"><strong>Chưa có dữ liệu để hiển thị</strong><span>Khắc phục lỗi phía trên rồi thử tải lại.</span></div>}
-      {hasSnapshot && !visibleRows.length && <div className="awq-state"><strong>{totalComplete ? 'Mục này đang trống' : 'Chưa thấy bài trong phần dữ liệu đã đọc'}</strong><span>{totalComplete ? (filters.overdue ? 'Không có bài quá hạn trong phạm vi đã chọn.' : 'Không có bài nào khớp lớp và trạng thái hiện tại.') : 'Trang yêu cầu có thể nằm ngoài danh sách tương thích. Giữ nguyên trang để thử lại khi máy chủ mới sẵn sàng.'}</span></div>}
+      {bulkable && selected.size > 0 && <div className={styles.bulk}><span aria-live="polite"><strong>{selected.size} bài đã chọn</strong><small>Hệ thống sẽ kiểm lại trạng thái từng bài.</small></span><Button disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'deliver', ids: [...selected] })}>Trả bài đã chọn</Button></div>}
+      {loading && !hasSnapshot && <PageState kind="loading" title="Đang tải hàng chờ… Đang đọc bài viết từ máy chủ." />}
+      {!loading && !hasSnapshot && loadError && <PageState kind="error" title="Chưa có dữ liệu để hiển thị" body="Khắc phục lỗi phía trên rồi thử tải lại." />}
+      {hasSnapshot && !visibleRows.length && <PageState kind="empty" title={totalComplete ? 'Mục này đang trống' : 'Chưa thấy bài trong phần dữ liệu đã đọc'} body={totalComplete ? (filters.overdue ? 'Không có bài quá hạn trong phạm vi đã chọn.' : 'Không có bài nào khớp lớp và trạng thái hiện tại.') : 'Trang yêu cầu có thể nằm ngoài danh sách tương thích. Giữ nguyên trang để thử lại khi máy chủ mới sẵn sàng.'} />}
 
-      {hasSnapshot && visibleRows.length > 0 && <div className="awq-table-wrap">
-        <table className="awq-table">
+      {hasSnapshot && visibleRows.length > 0 && <div className={cx(adminV2Styles.tableWrap, styles.tableWrap)}>
+        <table className={cx('awq-table', adminV2Styles.table, styles.table)}>
           <thead><tr>
-            {bulkable && <th className="awq-check"><input type="checkbox" aria-label="Chọn tất cả bài đang hiển thị" checked={allSelected} onChange={(event) => toggleAll(event.target.checked)} /></th>}
+            {bulkable && <th className={styles.check}><input type="checkbox" aria-label="Chọn tất cả bài đang hiển thị" checked={allSelected} onChange={(event) => toggleAll(event.target.checked)} /></th>}
             <th>Học viên</th><th>Task</th><th>Trạng thái</th><th>Band</th><th>Đã nộp</th><th>Hạn trả</th><th>Thao tác</th>
           </tr></thead>
           <tbody>{pageRows.map((row) => {
             const overdue = filters.overdue || isWritingEssayOverdue(row);
             const minimum = writingMockMinimum(row.taskType);
             const short = row.wordCount < minimum;
-            return <tr key={row.id} className={overdue ? 'is-overdue' : ''}>
-              {bulkable && <td className="awq-check" data-label="Chọn"><input type="checkbox" aria-label={`Chọn bài của ${row.studentName || row.studentCode || 'học viên không rõ'}`} checked={selected.has(row.id)} onChange={(event) => toggleOne(row.id, event.target.checked)} /></td>}
-              <td data-label="Học viên"><div className="awq-student"><strong>{row.studentName || 'Không rõ học viên'}</strong><span>{row.studentCode || row.studentId || 'Không có mã'}</span></div></td>
-              <td data-label="Task"><strong>{taskLabel(row.taskType)}</strong><RowBadges row={row} mock={filters.lane === 'mock'} /></td>
-              <td data-label="Trạng thái"><StatusPill status={row.status} />{row.gradingSkippedAt && <small className="awq-resolved">Đã bỏ qua chấm</small>}{row.status === 'failed' && row.errorMessage && <small className="awq-error-copy">{row.errorMessage}</small>}</td>
-              <td data-label="Band"><strong className="awq-band">{row.band == null ? '—' : row.band.toFixed(1)}</strong></td>
-              <td data-label="Đã nộp"><span>{ageLabel(row.createdAt)}</span><small>{formatDate(row.createdAt)}</small></td>
-              <td data-label="Hạn trả"><span className={overdue ? 'awq-deadline' : ''}>{formatDate(row.deadline)}{overdue ? ' · Quá hạn' : ''}</span></td>
-              <td data-label="Thao tác"><div className="awq-actions">
+            return <tr key={row.id} className={overdue ? styles.overdueRow : undefined}>
+              {bulkable && <td className={styles.check} data-label="Chọn"><input type="checkbox" aria-label={`Chọn bài của ${row.studentName || row.studentCode || 'học viên không rõ'}`} checked={selected.has(row.id)} onChange={(event) => toggleOne(row.id, event.target.checked)} /></td>}
+              <td data-label="Học viên"><div className={styles.student}><strong>{row.studentName || 'Không rõ học viên'}</strong><span>{row.studentCode || row.studentId || 'Không có mã'}</span></div></td>
+              <td data-label="Task"><div><strong>{taskLabel(row.taskType)}</strong><RowBadges row={row} mock={filters.lane === 'mock'} /></div></td>
+              <td data-label="Trạng thái"><div><StatusPill status={row.status} />{row.gradingSkippedAt && <small>Đã bỏ qua chấm</small>}{row.status === 'failed' && row.errorMessage && <small className={styles.errorCopy}>{row.errorMessage}</small>}</div></td>
+              <td data-label="Band"><strong className={styles.band}>{row.band == null ? '—' : row.band.toFixed(1)}</strong></td>
+              <td data-label="Đã nộp"><div><span>{ageLabel(row.createdAt)}</span><small>{formatDate(row.createdAt)}</small></div></td>
+              <td data-label="Hạn trả"><span className={overdue ? cx('awq-deadline', styles.deadline) : undefined}>{formatDate(row.deadline)}{overdue ? ' · Quá hạn' : ''}</span></td>
+              <td data-label="Thao tác"><div className={styles.actions}>
                 {filters.lane === 'mock' && row.status === 'pending' && !row.gradingSkippedAt && <>
-                  <button className="adm-btn-primary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'grade', row })}>{short ? 'Chấm dù ngắn' : 'Bắt đầu chấm'}</button>
-                  {short && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'skip', row })}>Bỏ qua</button>}
+                  <Button size="sm" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'grade', row })}>{short ? 'Chấm dù ngắn' : 'Bắt đầu chấm'}</Button>
+                  {short && <Button variant="secondary" size="sm" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'skip', row })}>Bỏ qua</Button>}
                 </>}
-                <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => openRow(row)}>{(row.status === 'pending' && !row.gradingSkippedAt) || row.status === 'grading' ? 'Xem tiến trình' : 'Mở bài'}</button>
+                <Button variant="secondary" size="sm" disabled={Boolean(busyId)} onClick={() => openRow(row)}>{(row.status === 'pending' && !row.gradingSkippedAt) || row.status === 'grading' ? 'Xem tiến trình' : 'Mở bài'}</Button>
               </div></td>
             </tr>;
           })}</tbody>
         </table>
       </div>}
-      {hasSnapshot && (visibleRows.length > 0 || !totalComplete && page > 1) && <div className="awq-pagination" aria-label="Phân trang hàng chờ"><span>{totalComplete ? `Hiển thị ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, total)} / ${total} bài` : `Trang ${page} · tổng chưa xác nhận`}</span><label><span>Số dòng</span><select value={pageSize} onChange={(event) => { setBanner(null); navigate({ ...filters, pageSize: Number(event.target.value) }); }}><option value={25}>25</option><option value={50}>50</option></select></label><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setBanner(null); changePage(page - 1); }} disabled={page === 1}>Trang trước</button><span>Trang {page}{totalComplete ? `/${pageCount}` : ''}</span><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setBanner(null); changePage(page + 1); }} disabled={totalComplete ? page === pageCount : rows.length < pageSize}>Trang sau</button></div></div>}
+      {hasSnapshot && (visibleRows.length > 0 || !totalComplete && page > 1) && <div className={styles.pager} role="group" aria-label="Phân trang hàng chờ"><span>{totalComplete ? `Hiển thị ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, total)} / ${total} bài` : `Trang ${page} · tổng chưa xác nhận`}</span><label><span>Số dòng</span><select className={styles.control} value={pageSize} onChange={(event) => { setBanner(null); navigate({ ...filters, pageSize: Number(event.target.value) }); }}><option value={25}>25</option><option value={50}>50</option></select></label><div><Button variant="secondary" size="sm" onClick={() => { setBanner(null); changePage(page - 1); }} disabled={page === 1}>Trang trước</Button><span>Trang {page}{totalComplete ? `/${pageCount}` : ''}</span><Button variant="secondary" size="sm" onClick={() => { setBanner(null); changePage(page + 1); }} disabled={totalComplete ? page === pageCount : rows.length < pageSize}>Trang sau</Button></div></div>}
     </section>
 
-    <Dialog open={Boolean(confirm && hasSnapshot)} title={confirmCopy.title} description={confirmCopy.description} busy={Boolean(busyId)} onClose={() => setConfirm(null)} actions={<>
-      <button className="adm-btn-secondary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm(null)}>Hủy</button>
-      <button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => void runMutation()}>{busyId ? 'Đang xử lý…' : confirmCopy.button}</button>
-    </>} />
-  </main>;
+    <AdminV2Dialog open={Boolean(confirm && hasSnapshot)} size="md" title={confirmCopy.title} busy={Boolean(busyId)} onClose={() => setConfirm(null)} actions={<>
+      <Button variant="secondary" disabled={Boolean(busyId)} onClick={() => setConfirm(null)}>Hủy</Button>
+      <Button disabled={Boolean(busyId)} onClick={() => void runMutation()}>{busyId ? 'Đang xử lý…' : confirmCopy.button}</Button>
+    </>}><p>{confirmCopy.description}</p></AdminV2Dialog>
+  </AdminV2Page>;
 }

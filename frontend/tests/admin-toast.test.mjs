@@ -86,10 +86,9 @@ describe('migration — mechanical, timing preserved', () => {
   });
   // The Next speaking-sessions and writing-queue pages keep the banner until the
   // next action (no 5 s auto-dismiss); errors still persist.
-  test('Next speaking-sessions + writing-queue report through StatusBanner, no timer', () => {
+  test('Next speaking-sessions reports through StatusBanner, no timer', () => {
     for (const f of [
       ['app', '(authed-admin)', '(speaking-sessions)', 'admin', 'speaking', 'sessions', 'admin-speaking-sessions.tsx'],
-      ['app', '(authed-admin-writing-queue)', 'admin', 'writing', 'queue', 'admin-writing-queue.tsx'],
     ]) {
       const src = read(...f);
       assert.match(src, /<StatusBanner banner=\{banner\} \/>/, f.at(-1));

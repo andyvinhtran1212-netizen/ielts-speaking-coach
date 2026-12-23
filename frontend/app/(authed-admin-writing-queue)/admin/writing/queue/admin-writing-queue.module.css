@@ -1,0 +1,378 @@
+/*
+ * V2 content styles for /admin/writing/queue (mục 676 · D-799).
+ * Uses ONLY --av2-* tokens. Classes are doubled to outrank `.av2-root` element
+ * rules and legacy `admin-surface.css`.
+ */
+
+.control.control {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  margin: 0;
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) / var(--av2-lh-body) var(--av2-font-sans);
+}
+
+.control.control::placeholder {
+  color: var(--av2-muted);
+}
+
+.control.control:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+}
+
+.control.control:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.field.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+/* Inside the mock exam hub iframe the hub already draws the page frame. */
+.embedded.embedded {
+  max-width: none;
+  gap: var(--av2-space-6);
+  padding: var(--av2-space-5);
+}
+
+.hubLink.hubLink.hubLink {
+  min-height: var(--av2-control-md);
+  border-color: var(--av2-ink);
+}
+
+.lanes.lanes {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.lanes.lanes button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+  min-height: 60px;
+  margin: 0;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--av2-muted);
+  font: var(--av2-fw-regular) var(--av2-fs-12) / 1.4 var(--av2-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lanes.lanes button strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+}
+
+.lanes.lanes button:hover:not(:disabled) {
+  background: var(--av2-tint);
+}
+
+.lanes.lanes button[aria-current='page'] {
+  border-bottom-color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.lanes.lanes button:disabled {
+  cursor: not-allowed;
+}
+
+.lanes.lanes button:focus-visible,
+.overdue.overdue input:focus-visible,
+.check.check input:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.count.count {
+  display: flex;
+  align-items: baseline;
+  gap: var(--av2-space-3);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.count.count strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-24);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.toolbar.toolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) repeat(2, minmax(140px, 1fr)) auto auto;
+  align-items: end;
+  gap: var(--av2-space-5);
+}
+
+.overdue.overdue {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  box-sizing: border-box;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  cursor: pointer;
+}
+
+.overdue.overdue > span,
+.bulk.bulk > span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.overdue.overdue strong {
+  font-size: var(--av2-fs-14);
+}
+
+.overdue.overdue small,
+.bulk.bulk small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.overdue.overdue input,
+.check.check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--av2-accent);
+}
+
+.bulk.bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-6);
+  flex-wrap: wrap;
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+}
+
+/* Tripled where the shared v2 table class (also doubled) sets the same property. */
+.table.table.table th,
+.table.table.table td {
+  padding-inline: var(--av2-space-4);
+}
+
+.table.table small {
+  display: block;
+  margin-top: var(--av2-space-1);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.table.table .errorCopy {
+  max-width: 200px;
+  color: var(--av2-danger);
+  overflow-wrap: anywhere;
+}
+
+.table.table .overdueRow {
+  box-shadow: inset 3px 0 0 var(--av2-mark);
+}
+
+.table.table .check {
+  width: 24px;
+}
+
+.student.student {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.student.student span {
+  color: var(--av2-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+}
+
+.badges.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  margin-top: var(--av2-space-2);
+}
+
+.badges.badges span {
+  padding: 1px var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  white-space: nowrap;
+}
+
+.badges.badges .badgeWarn {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+}
+
+.band.band {
+  font-size: var(--av2-fs-18);
+  font-variant-numeric: tabular-nums;
+}
+
+.deadline.deadline {
+  color: var(--av2-mark);
+  font-weight: var(--av2-fw-strong);
+}
+
+.actions.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+}
+
+.pager.pager,
+.pager.pager label,
+.pager.pager > div {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.pager.pager {
+  justify-content: space-between;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  font-variant-numeric: tabular-nums;
+}
+
+.pager.pager .control {
+  width: auto;
+  min-width: 76px;
+}
+
+/* Rows become cards, so the actions never sit behind a sideways scroll. */
+@media (max-width: 1100px) {
+  .lanes.lanes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .toolbar.toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .toolbar.toolbar .search {
+    grid-column: 1 / -1;
+  }
+
+  .tableWrap.tableWrap.tableWrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .table.table.table {
+    display: block;
+  }
+
+  .table.table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .table.table tbody {
+    display: grid;
+    gap: var(--av2-space-6);
+  }
+
+  .table.table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: var(--av2-rule-w) solid var(--av2-rule);
+    border-radius: var(--av2-radius);
+    background: var(--av2-surface);
+  }
+
+  .table.table.table tbody tr:nth-child(n) td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--av2-space-6);
+    width: auto;
+    min-width: 0;
+    padding: var(--av2-space-4) var(--av2-space-5);
+    border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  }
+
+  .table.table.table tbody tr:nth-child(n) td:first-child,
+  .table.table.table tbody tr:nth-child(n) td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .table.table.table tbody tr:nth-child(n) td:last-child {
+    border-bottom: 0;
+  }
+
+  .table.table tbody td::before {
+    flex: none;
+    color: var(--av2-muted);
+    content: attr(data-label);
+    font-size: var(--av2-fs-12);
+    font-weight: var(--av2-fw-strong);
+  }
+
+  .table.table tbody td > * {
+    min-width: 0;
+    text-align: right;
+  }
+
+  .badges.badges,
+  .actions.actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 768px) {
+  .lanes.lanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .toolbar.toolbar,
+  .table.table tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .table.table.table tbody tr:nth-child(n) td {
+    grid-column: auto;
+  }
+}
