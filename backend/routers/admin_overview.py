@@ -313,11 +313,8 @@ def _has_committed_essay_cols_sync() -> bool:
         raise
 
 
-@router.get("/admin/overview", response_model=AdminOverviewOut)
-async def get_admin_overview(authorization: str | None = Header(default=None)):
-    """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
-    await require_admin(authorization)
-
+def _build_admin_overview() -> JSONResponse:
+    """Synchronous body of GET /admin/overview, run on a single worker thread."""
     now = datetime.now(timezone.utc)
     snapshot_to = now.isoformat()
     iso_7d  = (now - timedelta(days=7)).isoformat()
@@ -361,7 +358,7 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
     from services.writing_self_practice import apply_committed_essay_filter
 
     try:
-        has_sp_cols = await run_in_threadpool(_has_committed_essay_cols_sync)
+        has_sp_cols = _has_committed_essay_cols_sync()
     except Exception as exc:
         for key in ("essays_recent", "essays_total", "essays_pending"):
             _record_partial(partial_failures, key, exc)
@@ -402,9 +399,12 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
     # Identity lookup failures must omit Listening data, never read unfiltered rows.
     try:
         listening_recent = _safe_select(
-            (await run_in_threadpool(blackeye.exclude_tests, supabase_admin, supabase_admin.table("listening_test_attempts")
-            .select("id, user_id, test_id, status, score, grading_details, "
-                    "created_at, submitted_at")))
+            blackeye.exclude_tests(
+                supabase_admin,
+                supabase_admin.table("listening_test_attempts")
+                .select("id, user_id, test_id, status, score, grading_details, "
+                        "created_at, submitted_at"),
+            )
             .gte("created_at", iso_30d),
             "listening_recent", partial_failures,
         )
@@ -413,8 +413,11 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         listening_recent = []
     try:
         listening_total = _safe_count(
-            (await run_in_threadpool(blackeye.exclude_tests, supabase_admin, supabase_admin.table("listening_test_attempts")
-            .select("id", count="exact", head=True))),
+            blackeye.exclude_tests(
+                supabase_admin,
+                supabase_admin.table("listening_test_attempts")
+                .select("id", count="exact", head=True),
+            ),
             "listening_total", partial_failures,
         )
     except Exception as exc:
@@ -459,9 +462,7 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         .eq("is_archived", False),
         "vocab_learning", partial_failures,
     )
-    # The new query runs off the event loop (Repo Guard: no extra sync I/O).
-    vocab_mastered = await run_in_threadpool(
-        _safe_count,
+    vocab_mastered = _safe_count(
         supabase_admin.table("flashcard_reviews")
         .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
         .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)
@@ -782,3 +783,10 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         content=response.model_dump(mode="json"),
         headers={"Cache-Control": f"max-age={_CACHE_MAX_AGE_SECONDS}"},
     )
+
+
+@router.get("/admin/overview", response_model=AdminOverviewOut)
+async def get_admin_overview(authorization: str | None = Header(default=None)):
+    """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_build_admin_overview)
