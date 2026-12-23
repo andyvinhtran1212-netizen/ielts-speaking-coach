@@ -1,0 +1,45 @@
+/* Item 679: pacing of one sitting on the v2 content UI. Only --av2-*. */
+.back.back { margin: 0; }
+.back.back a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
+
+.meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); }
+.time { color: var(--av2-muted); font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--av2-space-6); }
+.kpis > div { display: grid; align-content: start; gap: var(--av2-space-2); }
+.kpis span,
+.kpis small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.kpis strong { font-size: var(--av2-fs-20); font-variant-numeric: tabular-nums; }
+.kpis .warning strong { color: var(--av2-mark); }
+
+/* The strip scrolls in its own box; a column stays wide enough for its question number. */
+.strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-height: 132px;
+  padding: var(--av2-space-4) var(--av2-space-3) 26px;
+  overflow-x: auto;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.strip:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.bar { position: relative; flex: 1 0 18px; max-width: 32px; min-height: 4px; background: var(--av2-accent); }
+.long { background: var(--av2-mark); }
+.cleared {
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: repeating-linear-gradient(45deg, var(--av2-ink) 0 2px, transparent 2px 6px);
+}
+.bar span {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -20px;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
