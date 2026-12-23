@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from database import supabase_admin
 from services import grammar_quiz_session
+from services.learner_text_clean import strip_trap_code
 
 from ._common import (
     COURSE_COMPLETION_MASTERY,
@@ -342,8 +343,10 @@ def course_answer_report(*, user_id: str, bank_id: str,
             "answer_text": opts[correct] if (correct is not None and 0 <= correct < len(opts)) else None,
             "is_correct": ok,
             # Vì sao phương án EM CHỌN sai — thứ có ích hơn hẳn lời giải chung.
-            "why_wrong": ((q.get("why_wrong") or {}).get(str(picked))
-                          if picked is not None and not ok else None),
+            "why_wrong": (
+                strip_trap_code((q.get("why_wrong") or {}).get(str(picked)))
+                if picked is not None and not ok else None
+            ),
             "explain":   q.get("explain"),
             "seconds":   (round(a["response_time_ms"] / 1000, 1)
                           if isinstance(a.get("response_time_ms"), (int, float))

@@ -12,6 +12,7 @@ from services import course_outline
 from services import course_writing_grader
 from services import grammar_quiz_session
 from services import sentence_lab_grader
+from services.learner_text_clean import strip_trap_code
 from services.class_archive_service import COHORT_ARCHIVED_CODE
 from services.class_assignment_service import (
     _at,
@@ -1304,7 +1305,7 @@ def _course_attempt_feedback(*, bank_id: str, session_id: str, user_id: str,
             "client_id": str(row.get("client_id")),
             "is_correct": correct,
             "answer": answer if isinstance(answer, int) else None,
-            "why_wrong": str(trap) if trap else None,
+            "why_wrong": strip_trap_code(str(trap)) if trap else None,
             "explain": str(question.get("explain") or "") or None,
         })
     return feedback

@@ -15,6 +15,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from services.learner_text_clean import strip_trap_code
+
 
 CONTENT_ROOT = Path(__file__).resolve().parents[1] / "content"
 PRACTICE_ROOT = CONTENT_ROOT / "master30-assigned-practice"
@@ -181,7 +183,10 @@ def public_lesson(
                     "explanation": row["explanation"],
                 })
                 if row.get("distractor_explanations"):
-                    question["distractor_explanations"] = row["distractor_explanations"]
+                    question["distractor_explanations"] = [
+                        strip_trap_code(item) if isinstance(item, str) else item
+                        for item in row["distractor_explanations"]
+                    ]
         questions.append(question)
     return {
         "focus": lesson["focus"],
