@@ -1,0 +1,336 @@
+/*
+ * V2 content styles for /admin/listening/audit (mục 664 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ * Classes are doubled to outrank `.av2-root` and legacy `admin-surface.css`.
+ */
+
+.boundary.boundary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.boundaryCard.boundaryCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.boundaryCard.boundaryCard span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.boundaryCard.boundaryCard strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-16);
+}
+
+.boundaryCard.boundaryCard small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.summary.summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.summary.summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.summary.summary span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.summary.summary strong {
+  color: var(--av2-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary.summary small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.summaryError.summaryError {
+  border-color: var(--av2-danger);
+  background: var(--av2-error-bg);
+}
+
+.summaryWarn.summaryWarn,
+.summaryLookup.summaryLookup {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+}
+
+.filters.filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) repeat(3, minmax(140px, 0.8fr)) auto;
+  align-items: end;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.filterActions.filterActions {
+  display: flex;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+}
+
+.control.control {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+}
+
+.control.control:focus-visible,
+.tableWrap.tableWrap:focus-visible,
+.rowActions.rowActions a:focus-visible,
+.rowActions.rowActions button:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.progress.progress {
+  display: grid;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.progress.progress > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--av2-fs-14);
+}
+
+.progressBar.progressBar {
+  height: 8px;
+  border-radius: var(--av2-radius);
+  background: var(--av2-off);
+  overflow: hidden;
+}
+
+.progressBar.progressBar span {
+  display: block;
+  height: 100%;
+  background: var(--av2-accent);
+}
+
+.tableWrap.tableWrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.table.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av2-fs-14);
+}
+
+.table.table th {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table.table td {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
+  vertical-align: top;
+}
+
+.table.table td strong,
+.table.table td small {
+  display: block;
+}
+
+.table.table td small {
+  margin-top: var(--av2-space-1);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.testLink.testLink {
+  color: var(--av2-link);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pillFail.pillFail {
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
+  border-color: var(--av2-danger);
+}
+
+.rowActions.rowActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--av2-space-2);
+}
+
+.rowActions.rowActions a,
+.rowActions.rowActions button {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-link);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rowActions.rowActions a:hover,
+.rowActions.rowActions button:hover:not(:disabled) {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.rowActions.rowActions button:disabled {
+  color: var(--av2-muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.state.state {
+  display: grid;
+  justify-items: center;
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-w) dashed var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-muted);
+  text-align: center;
+}
+
+.state.state strong {
+  color: var(--av2-ink);
+}
+
+@media (max-width: 1080px) {
+  .summary.summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filters.filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .boundary.boundary,
+  .summary.summary,
+  .filters.filters {
+    grid-template-columns: 1fr;
+  }
+
+  .tableWrap.tableWrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .table.table,
+  .table.table tbody {
+    display: grid;
+    gap: var(--av2-space-4);
+  }
+
+  .table.table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .table.table tr {
+    display: grid;
+    border: var(--av2-rule-w) solid var(--av2-rule);
+    border-radius: var(--av2-radius);
+    background: var(--av2-surface);
+    overflow: hidden;
+  }
+
+  .table.table td {
+    display: grid;
+    grid-template-columns: minmax(96px, 34%) minmax(0, 1fr);
+    gap: var(--av2-space-3);
+    padding: var(--av2-space-4);
+  }
+
+  .table.table td::before {
+    content: attr(data-label);
+    color: var(--av2-muted);
+    font-size: var(--av2-fs-12);
+    font-weight: var(--av2-fw-strong);
+  }
+
+  .rowActions.rowActions a,
+  .rowActions.rowActions button {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+}

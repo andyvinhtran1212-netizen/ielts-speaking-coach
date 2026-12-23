@@ -2,9 +2,11 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
 import HydratedSignal from '@/components/hydrated-signal';
 
 import { AdminListeningAudit } from './admin-listening-audit';
+import styles from './admin-listening-audit.module.css';
 
 export const metadata: Metadata = {
   title: 'Audit chất lượng · Admin Listening',
@@ -17,7 +19,7 @@ export default function AdminListeningAuditPage() {
     <HydratedSignal />
     <aver-admin-chrome active="listening" subsection="audit">
       <AdminAccessGate>
-        <Suspense fallback={<main className="alqa-shell"><div className="alqa-state" role="status">Đang mở quality audit…</div></main>}>
+        <Suspense fallback={<AdminV2Page className="alqa-shell"><div className={styles.state} role="status">Đang mở quality audit…</div></AdminV2Page>}>
           <AdminListeningAudit />
         </Suspense>
       </AdminAccessGate>

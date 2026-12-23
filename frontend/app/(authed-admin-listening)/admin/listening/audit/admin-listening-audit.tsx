@@ -6,6 +6,15 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import {
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
+import {
   LISTENING_AUDIT_HEALTH_LABEL,
   LISTENING_AUDIT_SAVED_LABEL,
   LISTENING_AUDIT_TYPE_LABEL,
@@ -20,6 +29,8 @@ import {
   normalizeListeningAuditUnsupported,
   summarizeListeningAuditRows,
 } from '@/lib/admin-listening-audit-model.mjs';
+
+import styles from './admin-listening-audit.module.css';
 
 type TestType = 'all' | 'full' | 'mini' | 'drill' | 'practice';
 type HealthFilter = 'all' | 'error' | 'warning' | 'clean' | 'lookup' | 'unverified';
@@ -39,8 +50,8 @@ const TYPE_OPTIONS = Object.entries(LISTENING_AUDIT_TYPE_LABEL) as Array<[TestTy
 const HEALTH_OPTIONS = Object.entries(LISTENING_AUDIT_HEALTH_LABEL) as Array<[HealthFilter, string]>;
 const SAVED_OPTIONS = Object.entries(LISTENING_AUDIT_SAVED_LABEL) as Array<[SavedStatus, string]>;
 const testStatusLabel = { draft: 'Nháp', published: 'Đã phát hành', archived: 'Đã lưu trữ' };
-const testStatusClass = (status: TestRow['status']) => status === 'published' ? 'is-live' : status === 'archived' ? 'is-failed' : 'is-muted';
-const savedStatusClass = (status: Exclude<SavedStatus, 'all'>) => status === 'passed' || status === 'fixed' ? 'is-live' : status === 'has_issues' ? 'is-failed' : 'is-muted';
+const testStatusTone = (status: TestRow['status']) => status === 'published' ? adminV2Styles.pillOk : status === 'archived' ? styles.pillFail : undefined;
+const savedStatusTone = (status: Exclude<SavedStatus, 'all'>) => status === 'passed' || status === 'fixed' ? adminV2Styles.pillOk : status === 'has_issues' ? styles.pillFail : undefined;
 
 export function AdminListeningAudit() {
   const profile = useAdminProfile();
@@ -175,59 +186,81 @@ export function AdminListeningAudit() {
   const healthHint = !hasInventory ? 'Chưa có inventory hoàn tất'
     : !healthComplete ? 'Chưa đọc xong live health' : inventoryError ? 'Theo snapshot trước' : 'Theo lần đọc live hiện tại';
 
-  return <main className="alqa-shell">
-    <header className="alqa-hero">
-      <div><p className="alc-eyebrow">Listening · Kiểm soát chất lượng</p><h1>Audit chất lượng toàn bộ kho test</h1><p>Đọc nhanh cấu trúc và audio hiện tại cho từng test, đồng thời giữ riêng kết quả full audit đã lưu. Lookup failure không bao giờ bị diễn giải thành “sạch”.</p></div>
-      <div className="alqa-hero__actions"><a className="adm-btn-secondary" href="/admin/listening/tests">Kho test</a></div>
-    </header>
+  return <AdminV2Page className="alqa-shell">
+    <AdminV2Header
+      eyebrow="Listening · Kiểm soát chất lượng"
+      title="Audit chất lượng toàn bộ kho test"
+      subtitle="Đọc nhanh cấu trúc và audio hiện tại cho từng test, đồng thời giữ riêng kết quả full audit đã lưu. Lookup failure không bao giờ bị diễn giải thành “sạch”."
+      actions={<a className={adminV2Styles.actionLink} href="/admin/listening/tests">Kho test</a>}
+    />
 
-    <section className="alqa-boundary" aria-labelledby="alqa-boundary-title">
-      <div><p className="alc-eyebrow">Ranh giới đối chiếu</p><h2 id="alqa-boundary-title">Hai kết quả, hai thời điểm khác nhau</h2></div>
-      <div><span>Kiểm tra trực tiếp</span><strong>GET vừa đọc</strong><small>Cấu trúc + audio bounds, không gọi LLM</small></div>
-      <div><span>Kiểm tra đã lưu</span><strong>Snapshot đã lưu</strong><small>Structural + LLM từ lần chạy gần nhất</small></div>
-    </section>
+    <AdminV2Section id="alqa-boundary-title" eyebrow="Ranh giới đối chiếu" title="Hai kết quả, hai thời điểm khác nhau">
+      <div className={styles.boundary}>
+        <div className={styles.boundaryCard}><span>Kiểm tra trực tiếp</span><strong>GET vừa đọc</strong><small>Cấu trúc + audio bounds, không gọi LLM</small></div>
+        <div className={styles.boundaryCard}><span>Kiểm tra đã lưu</span><strong>Snapshot đã lưu</strong><small>Structural + LLM từ lần chạy gần nhất</small></div>
+      </div>
+    </AdminV2Section>
 
-    <section className="alqa-summary" aria-label="Tổng quan audit">
+    <section className={cx('alqa-summary', styles.summary)} aria-label="Tổng quan audit">
       <div><span>Tổng đề đã đọc</span><strong>{hasInventory ? summary.total : '—'}</strong><small>{inventoryLabel}{inventoryAt ? ` · Đọc ${formatListeningAuditDate(inventoryAt)}` : ''}</small></div>
-      <div className={summary.error ? 'is-error' : ''}><span>Test có lỗi live</span><strong>{healthComplete ? summary.error : '—'}</strong><small>{healthHint}</small></div>
-      <div className={summary.warning ? 'is-warning' : ''}><span>Test có cảnh báo</span><strong>{healthComplete ? summary.warning : '—'}</strong><small>{healthHint}</small></div>
-      <div className={summary.lookup ? 'is-lookup' : ''}><span>Không tra được</span><strong>{healthComplete ? summary.lookup : '—'}</strong><small>{healthComplete ? 'Không kết luận health cho các lookup thất bại' : healthHint}</small></div>
+      <div className={summary.error ? styles.summaryError : undefined}><span>Test có lỗi live</span><strong>{healthComplete ? summary.error : '—'}</strong><small>{healthHint}</small></div>
+      <div className={summary.warning ? styles.summaryWarn : undefined}><span>Test có cảnh báo</span><strong>{healthComplete ? summary.warning : '—'}</strong><small>{healthHint}</small></div>
+      <div className={summary.lookup ? styles.summaryLookup : undefined}><span>Không tra được</span><strong>{healthComplete ? summary.lookup : '—'}</strong><small>{healthComplete ? 'Không kết luận health cho các lookup thất bại' : healthHint}</small></div>
     </section>
 
-    <section className="alqa-library" aria-labelledby="alqa-list-title" aria-busy={inventoryLoading || scanning}>
-      <div className="alqa-section-head"><div><p>Phạm vi đã đọc</p><h2 id="alqa-list-title">Danh sách kiểm tra chất lượng</h2><span>{hasInventory ? `${visible.length}/${summary.total} test · ${activeFilterCount} bộ lọc · ${summary.savedPending} chưa full audit · ${summary.unverified} chưa xác minh` : inventoryLoading ? 'Đang đọc từ backend…' : 'Chưa có snapshot inventory hoàn tất'}</span></div><div><button className="adm-btn-secondary" type="button" disabled={inventoryLoading || scanning} onClick={() => void load()}>{inventoryLoading ? 'Đang tải…' : inventoryError ? 'Thử lại inventory' : 'Làm mới toàn bộ'}</button>{failedTests.length > 0 && <button className="adm-btn-secondary" type="button" disabled={inventoryLoading || scanning} onClick={retryFailed}>Thử lại {failedTests.length} mục lỗi</button>}</div></div>
-
-      <form className="alqa-filters" onSubmit={applyFilters}>
-        <label><span>Test</span><input type="search" value={draft.search} placeholder="Test ID hoặc tiêu đề" onChange={(event) => setDraft((value) => ({ ...value, search: event.target.value }))} /></label>
-        <label><span>Loại</span><select value={draft.type} onChange={(event) => setDraft((value) => ({ ...value, type: event.target.value as TestType }))}>{TYPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <label><span>Trạng thái trực tiếp</span><select value={draft.health} onChange={(event) => setDraft((value) => ({ ...value, health: event.target.value as HealthFilter }))}>{HEALTH_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <label><span>Full audit đã lưu</span><select value={draft.saved} onChange={(event) => setDraft((value) => ({ ...value, saved: event.target.value as SavedStatus }))}>{SAVED_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <div className="alqa-filter-actions"><button className="adm-btn-primary" type="submit">Áp dụng</button>{activeFilterCount > 0 && <button className="adm-btn-secondary" type="button" onClick={() => router.push('/admin/listening/audit')}>Xóa lọc</button>}</div>
+    <AdminV2Section
+      id="alqa-list-title"
+      eyebrow="Phạm vi đã đọc"
+      title="Danh sách kiểm tra chất lượng"
+      aside={
+        <div className={adminV2Styles.actions}>
+          <span className={adminV2Styles.muted}>{hasInventory ? `${visible.length}/${summary.total} test · ${activeFilterCount} bộ lọc · ${summary.savedPending} chưa full audit · ${summary.unverified} chưa xác minh` : inventoryLoading ? 'Đang đọc từ backend…' : 'Chưa có snapshot inventory hoàn tất'}</span>
+          <Button variant="secondary" size="sm" disabled={inventoryLoading || scanning} onClick={() => void load()}>{inventoryLoading ? 'Đang tải…' : inventoryError ? 'Thử lại inventory' : 'Làm mới toàn bộ'}</Button>
+          {failedTests.length > 0 && <Button variant="secondary" size="sm" disabled={inventoryLoading || scanning} onClick={retryFailed}>Thử lại {failedTests.length} mục lỗi</Button>}
+        </div>
+      }
+    >
+      <form className={styles.filters} onSubmit={applyFilters}>
+        <AdminV2Field label="Test"><input className={styles.control} type="search" value={draft.search} placeholder="Test ID hoặc tiêu đề" onChange={(event) => setDraft((value) => ({ ...value, search: event.target.value }))} /></AdminV2Field>
+        <AdminV2Field label="Loại"><select className={styles.control} value={draft.type} onChange={(event) => setDraft((value) => ({ ...value, type: event.target.value as TestType }))}>{TYPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></AdminV2Field>
+        <AdminV2Field label="Trạng thái trực tiếp"><select className={styles.control} value={draft.health} onChange={(event) => setDraft((value) => ({ ...value, health: event.target.value as HealthFilter }))}>{HEALTH_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></AdminV2Field>
+        <AdminV2Field label="Full audit đã lưu"><select className={styles.control} value={draft.saved} onChange={(event) => setDraft((value) => ({ ...value, saved: event.target.value as SavedStatus }))}>{SAVED_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></AdminV2Field>
+        <div className={styles.filterActions}>
+          <Button variant="primary" size="md" type="submit">Áp dụng</Button>
+          {activeFilterCount > 0 && <Button variant="secondary" size="md" onClick={() => router.push('/admin/listening/audit')}>Xóa lọc</Button>}
+        </div>
       </form>
 
-      {inventoryError && <div className="alc-banner is-error" role="alert"><strong>Inventory chưa khép kín</strong><span>{inventoryError}</span></div>}
-      {summary.lookup > 0 && <div className="alc-banner is-warning" role="alert"><strong>{summary.lookup} test không đọc được audit</strong><span>Các hàng này được đánh dấu Không tra được và không tính là sạch. Retry chỉ phát GET, không tạo hoặc sửa dữ liệu.</span></div>}
-      {notice && !scanning && <div className="alc-banner is-success" role="status"><strong>Live scan hoàn tất</strong><span>{notice}</span></div>}
-      {scanning && <div className="alqa-progress"><div><strong>Đang đọc live health</strong><span aria-hidden="true">{progress.complete}/{progress.total} test</span></div><div role="progressbar" aria-label="Tiến độ đọc audit" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent} aria-valuetext={`${progress.complete} trên ${progress.total} test`}><span style={{ width: `${progressPercent}%` }} /></div></div>}
-      {inventoryLoading && !tests.length && <div className="alqa-state" role="status">Đang phân trang toàn bộ kho test…</div>}
-      {!inventoryLoading && !inventoryError && !tests.length && <div className="alqa-state"><strong>Kho test đang trống</strong><span>Import một test trước khi chạy quality audit.</span></div>}
-      {tests.length > 0 && !visible.length && <div className="alqa-state"><strong>Không có test khớp bộ lọc</strong><span>Xóa bớt filter hoặc tìm theo Test ID khác.</span></div>}
-      {visible.length > 0 && <div className="alqa-table-wrap" role="region" aria-label="Bảng quality audit Listening" tabIndex={0}><table className="alqa-table"><thead><tr><th>Test</th><th>Cấu trúc</th><th>Kiểm tra trực tiếp</th><th>Kiểm tra đã lưu</th><th>Thao tác</th></tr></thead><tbody>{visible.map((row) => <AuditRow key={row.test.id} row={row} busy={inventoryLoading || scanning} onRetry={retryOne} />)}</tbody></table></div>}
-    </section>
-  </main>;
+      {inventoryError && <Notice kind="error"><strong>Inventory chưa khép kín</strong> <span>{inventoryError}</span></Notice>}
+      {summary.lookup > 0 && <Notice kind="warning"><strong>{summary.lookup} test không đọc được audit</strong> <span>Các hàng này được đánh dấu Không tra được và không tính là sạch. Retry chỉ phát GET, không tạo hoặc sửa dữ liệu.</span></Notice>}
+      {notice && !scanning && <Notice kind="success"><strong>Live scan hoàn tất</strong> <span>{notice}</span></Notice>}
+      {scanning && <div className={styles.progress}><div><strong>Đang đọc live health</strong><span aria-hidden="true">{progress.complete}/{progress.total} test</span></div><div className={styles.progressBar} role="progressbar" aria-label="Tiến độ đọc audit" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent} aria-valuetext={`${progress.complete} trên ${progress.total} test`}><span style={{ width: `${progressPercent}%` }} /></div></div>}
+      {inventoryLoading && !tests.length && <div className={styles.state} role="status">Đang phân trang toàn bộ kho test…</div>}
+      {!inventoryLoading && !inventoryError && !tests.length && <div className={styles.state}><strong>Kho test đang trống</strong><span>Import một test trước khi chạy quality audit.</span></div>}
+      {tests.length > 0 && !visible.length && <div className={styles.state}><strong>Không có test khớp bộ lọc</strong><span>Xóa bớt filter hoặc tìm theo Test ID khác.</span></div>}
+      {visible.length > 0 && (
+        <div className={styles.tableWrap} role="region" aria-label="Bảng quality audit Listening" tabIndex={0}>
+          <table className={cx('alqa-table', styles.table)}>
+            <thead><tr><th>Test</th><th>Cấu trúc</th><th>Kiểm tra trực tiếp</th><th>Kiểm tra đã lưu</th><th>Thao tác</th></tr></thead>
+            <tbody>{visible.map((row) => <AuditRow key={row.test.id} row={row} busy={inventoryLoading || scanning} onRetry={retryOne} />)}</tbody>
+          </table>
+        </div>
+      )}
+    </AdminV2Section>
+  </AdminV2Page>;
 }
 
 function AuditRow({ row, busy, onRetry }: { row: CombinedRow; busy: boolean; onRetry: (test: TestRow) => void }) {
   const { test, audit } = row;
   const health = classifyListeningAudit(audit) as 'loading' | 'lookup' | 'error' | 'warning' | 'clean' | 'unverified';
   const healthLabel = health === 'unverified' ? 'Chưa xác minh' : health === 'loading' ? 'Đang đọc' : health === 'lookup' ? 'Không tra được' : health === 'error' ? `${audit.phase === 'ready' ? audit.value.live.errorCount : 0} lỗi` : health === 'warning' ? `${audit.phase === 'ready' ? audit.value.live.warningCount : 0} cảnh báo` : 'Sạch';
-  const healthClass = health === 'clean' ? 'is-live' : health === 'error' || health === 'lookup' ? 'is-failed' : health === 'warning' ? 'is-warning' : 'is-muted';
+  const healthTone = health === 'clean' ? adminV2Styles.pillOk : health === 'error' || health === 'lookup' ? styles.pillFail : health === 'warning' ? adminV2Styles.pillWarn : undefined;
   const saved = audit.phase === 'ready' || audit.phase === 'unverified' ? audit.value.saved : null;
   return <tr data-test-id={test.id}>
-    <td data-label="Test"><a className="alqa-test" href={`/admin/listening/tests/${encodeURIComponent(test.id)}`}>{test.testId}</a><strong>{test.title}</strong><small><span className={`adm-status-pill ${testStatusClass(test.status)}`}>{testStatusLabel[test.status]}</span> · {LISTENING_AUDIT_TYPE_LABEL[test.type]}</small></td>
+    <td data-label="Test"><a className={styles.testLink} href={`/admin/listening/tests/${encodeURIComponent(test.id)}`}>{test.testId}</a><strong>{test.title}</strong><small><span className={cx('adm-status-pill', adminV2Styles.pill, testStatusTone(test.status))}>{testStatusLabel[test.status]}</span> · {LISTENING_AUDIT_TYPE_LABEL[test.type]}</small></td>
     <td data-label="Cấu trúc"><strong>{audit.phase === 'ready' ? `${audit.value.questionCount} câu` : `${test.sectionCount} section`}</strong><small>{audit.phase === 'ready' ? `${audit.value.sectionCount} section đã lưu` : `${test.audioReadyCount}/${test.sectionCount} section có audio`}</small></td>
-    <td data-label="Kiểm tra trực tiếp"><span className={`adm-status-pill ${healthClass}`}>{healthLabel}</span>{audit.phase === 'ready' && <small>{audit.value.live.errorCount} lỗi · {audit.value.live.warningCount} cảnh báo</small>}{audit.phase === 'error' && <small>{audit.message}</small>}{audit.phase === 'unverified' && <small>{audit.value.message}</small>}</td>
-    <td data-label="Kiểm tra đã lưu">{saved ? <><span className={`adm-status-pill ${savedStatusClass(saved.status)}`}>{LISTENING_AUDIT_SAVED_LABEL[saved.status]}</span><small>{saved.auditedAt ? `Chạy ${formatListeningAuditDate(saved.auditedAt)}` : saved.status === 'pending' ? 'Chưa có full run đã lưu' : 'Đã chạy · không rõ thời điểm'}</small></> : <><span className="adm-status-pill is-muted">Chưa xác định</span><small>Chờ live GET</small></>}</td>
-    <td data-label="Thao tác"><div className="alqa-actions"><a href={listeningAuditDetailHref(test.id)}>Mở audit detail ↗</a><a href={`/admin/listening/tests/${encodeURIComponent(test.id)}`}>Mở test</a>{audit.phase !== 'unverified' && <button type="button" disabled={busy} onClick={() => onRetry(test)}>Đọc lại GET</button>}</div></td>
+    <td data-label="Kiểm tra trực tiếp"><span className={cx('adm-status-pill', adminV2Styles.pill, healthTone)}>{healthLabel}</span>{audit.phase === 'ready' && <small>{audit.value.live.errorCount} lỗi · {audit.value.live.warningCount} cảnh báo</small>}{audit.phase === 'error' && <small>{audit.message}</small>}{audit.phase === 'unverified' && <small>{audit.value.message}</small>}</td>
+    <td data-label="Kiểm tra đã lưu">{saved ? <><span className={cx('adm-status-pill', adminV2Styles.pill, savedStatusTone(saved.status))}>{LISTENING_AUDIT_SAVED_LABEL[saved.status]}</span><small>{saved.auditedAt ? `Chạy ${formatListeningAuditDate(saved.auditedAt)}` : saved.status === 'pending' ? 'Chưa có full run đã lưu' : 'Đã chạy · không rõ thời điểm'}</small></> : <><span className={cx('adm-status-pill', adminV2Styles.pill)}>Chưa xác định</span><small>Chờ live GET</small></>}</td>
+    <td data-label="Thao tác"><div className={cx('alqa-actions', styles.rowActions)}><a href={listeningAuditDetailHref(test.id)}>Mở audit detail ↗</a><a href={`/admin/listening/tests/${encodeURIComponent(test.id)}`}>Mở test</a>{audit.phase !== 'unverified' && <button type="button" disabled={busy} onClick={() => onRetry(test)}>Đọc lại GET</button>}</div></td>
   </tr>;
 }
