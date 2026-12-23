@@ -31,22 +31,73 @@ def _src(rel: str) -> str:
 # ── The builder is shared, not duplicated ─────────────────────────────
 
 
-def test_the_student_review_body_was_extracted_not_copied():
+def test_the_student_review_body_was_extracted_not_copied(monkeypatch):
     """If the preview rebuilt the payload itself, the two would drift silently.
-    The student endpoint must now be a one-line delegation to the shared
-    builder — that is the proof there is only one renderer. LEARNERCORE-0063
-    FR-109 adds the caller's ``my_flagged_q_nums`` to the builder's dict; the
-    body itself is still the single shared call."""
+    For Reading (711 PR 2), prove by execution that both the student review
+    route and the admin preview route return the payload produced by the single
+    shared ``_assemble_reading_review`` builder. Listening keeps its delegation
+    check until it is similarly refactored."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    import routers.admin_reading as AR
     import routers.listening as L
     import routers.reading_student as R
+    from services import review_notes
 
-    for fn, helper in ((L.get_listening_test_attempt_review, "_assemble_listening_review"),
-                       (R.review_reading_test_attempt, "_assemble_reading_review")):
-        src = inspect.getsource(fn)
-        pattern = rf"review\s*=\s*(?:await\s+asyncio\.to_thread\(\s*{helper}\s*,|{helper}\()\s*attempt\s*,\s*attempt_id"
-        assert re.search(pattern, src), fn.__name__
-        assert src.count(helper) == 1, fn.__name__
-        assert src.rstrip().endswith("return review"), fn.__name__
+    # Listening half (unchanged).
+    src = inspect.getsource(L.get_listening_test_attempt_review)
+    pattern = r"review\s*=\s*(?:await\s+asyncio\.to_thread\(\s*_assemble_listening_review\s*,|_assemble_listening_review\()\s*attempt\s*,\s*attempt_id"
+    assert re.search(pattern, src), L.get_listening_test_attempt_review.__name__
+    assert src.count("_assemble_listening_review") == 1
+    assert src.rstrip().endswith("return review")
+
+    # Reading half (behavioural, 711 PR 2).
+    attempt_id = uuid.uuid4()
+    test_uuid = "11111111-1111-1111-1111-111111111111"
+    user_id = "00000000-0000-0000-0000-0000000000a1"
+    sentinel_calls = []
+
+    def fake_assemble(attempt, aid, **kwargs):
+        sentinel_calls.append((attempt.get("_admin_preview", False), aid))
+        return {"sentinel": "shared-reading-builder", "preview_flag": bool(attempt.get("_admin_preview"))}
+
+    class _Query:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def in_(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): return SimpleNamespace(data=self._rows)
+
+    class _FakeDB:
+        def table(self, name):
+            if name == "reading_tests":
+                return _Query([{"id": test_uuid, "module": "academic"}])
+            return _Query([])
+
+    async def fake_auth(_auth): return {"id": user_id, "email": "s@example.com"}
+    async def fake_not_admin(_auth): return False
+    async def fake_require_admin(_auth): return {"id": "admin-1"}
+
+    monkeypatch.setattr(R, "_optional_auth", fake_auth)
+    monkeypatch.setattr(R, "_is_admin", fake_not_admin)
+    monkeypatch.setattr(R, "_fetch_attempt_owned", lambda *_a, **_k: {
+        "id": str(attempt_id), "test_id": test_uuid, "user_id": user_id, "status": "submitted", "grading_details": [],
+    })
+    monkeypatch.setattr(R, "_assemble_reading_review", fake_assemble)
+    monkeypatch.setattr(review_notes, "my_flagged_q_nums", lambda *_a, **_k: [3])
+    monkeypatch.setattr(AR, "require_admin", fake_require_admin)
+    monkeypatch.setattr(AR, "supabase_admin", _FakeDB())
+
+    student_out = asyncio.run(R.review_reading_test_attempt(attempt_id, authorization="Bearer u1"))
+    admin_out = asyncio.run(AR.admin_preview_reading_test("TST-SHARED", authorization="Bearer admin"))
+
+    assert student_out == {"sentinel": "shared-reading-builder", "preview_flag": False, "my_flagged_q_nums": [3]}
+    assert admin_out == {"sentinel": "shared-reading-builder", "preview_flag": True, "preview": True}
+    assert sentinel_calls == [(False, str(attempt_id)), (True, None)]
 
 
 def test_the_previews_call_that_same_builder():
@@ -54,19 +105,56 @@ def test_the_previews_call_that_same_builder():
     assert "_assemble_reading_review(synthetic, None)" in _src("routers/admin_reading.py")
 
 
-def test_the_builders_authorise_nothing_themselves():
+def test_the_builders_authorise_nothing_themselves(monkeypatch):
     """The split moved the ownership/seal gates OUT of the shared code, so the
     student endpoint must still hold them — otherwise extracting the body would
-    have quietly opened a sealed mock paper to its owner mid-exam.
+    have quietly opened a sealed mock paper or another learner's attempt.
 
     Listening's gates now live in ``_listening_review_gate`` and are checked by
     behaviour (``test_listening_review_endpoint.py::
     test_map_signing_runs_only_after_existing_review_guards`` and
-    ``test_listening_review_recheck.py``); see docs/TEST_INVARIANT_LEDGER.md."""
+    ``test_listening_review_recheck.py``); Reading's sealed/confidence gates are
+    checked in ``test_reading_room_offloop_p2.py``. Here we verify a different
+    learner gets 403 and ``_assemble_reading_review`` is never called.
+    See docs/TEST_INVARIANT_LEDGER.md."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
     import routers.reading_student as R
 
-    rd = inspect.getsource(R.review_reading_test_attempt)
-    assert "_fetch_attempt_owned" in rd and "is_sealed" in rd
+    attempt_id = uuid.uuid4()
+    assembled = []
+
+    class _Query:
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self):
+            return SimpleNamespace(data=[{
+                "id": str(attempt_id),
+                "user_id": "owner-user",
+                "anon_id": None,
+                "status": "submitted",
+                "grading_details": [],
+            }])
+
+    class _FakeDB:
+        def table(self, _name): return _Query()
+
+    async def fake_other_user(_auth): return {"id": "other-user", "email": "other@example.com"}
+    async def fake_not_admin(_auth): return False
+
+    monkeypatch.setattr(R, "supabase_admin", _FakeDB())
+    monkeypatch.setattr(R, "_optional_auth", fake_other_user)
+    monkeypatch.setattr(R, "_is_admin", fake_not_admin)
+    monkeypatch.setattr(R, "_assemble_reading_review", lambda *a, **k: assembled.append(a))
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(R.review_reading_test_attempt(attempt_id, authorization="Bearer other"))
+    assert exc.value.status_code == 403
+    assert assembled == []
 
 
 # ── Nothing is created ────────────────────────────────────────────────
