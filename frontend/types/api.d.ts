@@ -28384,6 +28384,8 @@ export interface components {
             audio_url?: unknown;
             /** Article Url */
             article_url?: unknown;
+            /** Option Order */
+            option_order?: number[] | null;
             /** Grammar Article Slug */
             grammar_article_slug?: unknown;
             /** Answer */

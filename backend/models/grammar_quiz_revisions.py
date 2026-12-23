@@ -166,6 +166,8 @@ class StudentQuizQuestion(_StrictModel):
     order: Any = None
     audio_url: Any = None
     article_url: Any = None
+    # Course only: display order of `options`; null keeps the authored order.
+    option_order: list[int] | None = None
     grammar_article_slug: Any = None
     answer: Any = None
     accept: Any = None

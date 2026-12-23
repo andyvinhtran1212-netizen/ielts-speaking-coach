@@ -12,6 +12,7 @@ module (see __init__.py).
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import logging
 import re
 import uuid
@@ -132,9 +133,10 @@ _STUDENT_QUESTION_COLUMNS = (
     "grammar_article_slug, answer, accept, explain, why_wrong, hint"
 )
 _STUDENT_BANK_FIELDS = frozenset(c.strip() for c in _STUDENT_BANK_COLUMNS.split(","))
-# `article_url` is derived on the server from `grammar_article_slug`.
+# Derived on the server: `article_url` from `grammar_article_slug`, and
+# `option_order` for Course choice questions.
 _STUDENT_QUESTION_FIELDS = frozenset(
-    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {"article_url"}
+    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {"article_url", "option_order"}
 # A Course bank is graded on the server for every completion mode, so none of
 # these leave it: keys, explanations, per-option traps, hints and the
 # key-bearing parts of match/missing-letter/syllable rows.
@@ -205,11 +207,63 @@ def _bank_has_writing_for_play(bank_id: str, version) -> bool | None:
         return None
 
 
+# Text that names a choice by its letter ("(A)", "phương án B", "D sai") only
+# makes sense in the authored order. A bare B or D is enough; a bare A or C is
+# not, because "a", "ô C" (complement) and similar are ordinary lesson text.
+_NAMES_A_CHOICE = re.compile(
+    r"(?<!\w)[BD](?![\w'’])|\([A-Da-d]\)"
+    r"|(?:phương án|đáp án|lựa chọn|câu|phần|bản|option)\s+\**[AC](?!\w)"
+    r"|(?:phương án|đáp án|câu)\s+(?:trên|dưới|đầu|cuối|khác)(?!\w)|of the above"
+    r"|(?<!\w)[A-D]\s*[–—-]\s*[A-D](?!\w)"
+    r"|^\W*[AC]\s+(?:đúng|sai|không|là đáp án)"
+    r"|(?<!\w)[Ff]rom A to D"
+    r"|(?<!\w)(?:chọn|key|loại|cả)\s+\**[AC](?!\w)"
+    r"|(?:[Pp]hương án|[Đđ]áp án|[Ll]ựa chọn|[Oo]ption)\s*(?:là|:|đúng là)?\s*\**[A-Da-d](?![\w'’])"
+)
+
+
+def course_option_order(row: dict) -> list[int] | None:
+    """Display order for a Course choice question: `order[shown] = authored`.
+
+    Some banks repeat one key pattern (A, B, C, D, A, ...), so tapping round the
+    letters passes without reading. The order depends on `qid` only: every
+    learner, a reload, the report and the teacher preview agree on the letters.
+    `None` keeps the authored order. Answers are always stored as authored.
+    """
+    options = row.get("options")
+    if row.get("type") not in (None, "mcq") or not isinstance(options, list) or len(options) < 3:
+        return None
+    traps = row.get("why_wrong")
+    texts = [row.get("prompt"), row.get("explain"), *options,
+             *(traps.values() if isinstance(traps, dict) else [])]
+    if any(_NAMES_A_CHOICE.search(str(text or "")) for text in texts):
+        return None
+    qid = str(row.get("qid") or "")
+    return sorted(range(len(options)),
+                  key=lambda i: hashlib.sha256(f"{qid}:{i}".encode()).digest())
+
+
+def course_question_as_shown(row: dict) -> dict:
+    """The authored row with options, key and traps in the learner's order."""
+    order = course_option_order(row)
+    if order is None:
+        return row
+    answer, traps = row.get("answer"), row.get("why_wrong")
+    return {
+        **row,
+        "options": [row["options"][i] for i in order],
+        "answer": order.index(answer) if type(answer) is int and answer in order else answer,
+        "why_wrong": ({str(shown): traps[str(i)] for shown, i in enumerate(order)
+                       if str(i) in traps} if isinstance(traps, dict) else traps),
+    }
+
+
 def _student_question(row: dict, *, course: bool) -> dict:
     out = {k: v for k, v in row.items() if k in _STUDENT_QUESTION_FIELDS}
     if course:
         for field in _COURSE_WITHHELD_FIELDS:
             out.pop(field, None)
+        out["option_order"] = course_option_order(row)
     return out
 
 
