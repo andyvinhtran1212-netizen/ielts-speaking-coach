@@ -119,6 +119,7 @@ class _FakeRPC:
 
     def execute(self):
         self.db.events.append(f"rpc:{self.fn}")
+        self.db.rpc_calls.append((self.fn, dict(self.params)))
         if self.db.gate:
             self.db.gate.hit(f"rpc:{self.fn}")
         if self.fn == "fn_claim_writing_assignment_renderer_affinity":
@@ -133,6 +134,7 @@ class _FakeDB:
         self.handler = handler
         self.gate = gate
         self.events: list[str] = []
+        self.rpc_calls: list[tuple[str, dict]] = []
 
     def table(self, name: str):
         return _FakeQuery(self, name)
@@ -400,6 +402,36 @@ def test_request_regrade_duplicate_unique_violation_returns_409(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(ws.request_regrade(EID, ws.RegradeRequestBody(reason="r" * 60), student=STUDENT))
     assert exc.value.status_code == 409
+
+
+def test_claim_affinity_passes_authenticated_student_id_to_rpc(monkeypatch):
+    def _handler(q: _FakeQuery):
+        if q.table == "writing_assignments":
+            return SimpleNamespace(data=[_assignment_row()])
+        return SimpleNamespace(data=[])
+
+    db = _FakeDB(_handler)
+    monkeypatch.setattr(ws, "supabase_admin", db)
+    monkeypatch.setattr(ws, "_require_class_accepts_work", lambda *_a: None)
+    monkeypatch.setattr(ws, "_refresh_writing_renderer_lease", lambda *_a: None)
+
+    spoofed = ws.WritingAssignmentRendererAffinityRequest.model_validate(
+        {"renderer_affinity": "next", "student_id": "attacker-student-id"}
+    )
+    out = asyncio.run(
+        ws.claim_writing_assignment_renderer_affinity(AID, spoofed, student=STUDENT)
+    )
+    assert out["renderer_affinity"] == "next"
+    assert db.rpc_calls == [
+        (
+            "fn_claim_writing_assignment_renderer_affinity",
+            {
+                "p_assignment_id": AID,
+                "p_student_id": STUDENT["id"],
+                "p_renderer_affinity": "next",
+            },
+        )
+    ]
 
 
 # ── start_assignment: LoopGate + Bind Order + Concurrent Double-Click ──

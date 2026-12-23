@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 709 (D-835) — TESTPOLICY-0057 replacement — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/writing-assignment-affinity.test.mjs` | Retired line 69 source regex `assert.match(ROUTER, /"p_student_id": student\["id"\]/)` (`TESTPOLICY-0057`). | `backend/tests/test_writing_room_offloop_709.py::test_claim_affinity_passes_authenticated_student_id_to_rpc` (calls route with spoofed `student_id` in body and verifies RPC receives `p_student_id == STUDENT["id"]`). |
+
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
 Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:

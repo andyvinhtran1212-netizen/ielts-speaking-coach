@@ -66,7 +66,8 @@ describe('Writing assignment affinity foundation', () => {
   test('backend exposes canonical affinity on list/detail and claims via owner-scoped RPC', () => {
     assert.match(ROUTER, /renderer_affinity,[\s\S]*writing_prompts/);
     assert.match(ROUTER, /fn_claim_writing_assignment_renderer_affinity/);
-    assert.match(ROUTER, /"p_student_id": student\["id"\]/);
+    // p_student_id binding to the authenticated student is verified behaviorally
+    // in backend/tests/test_writing_room_offloop_709.py (TESTPOLICY-0057).
     assert.match(ROUTER, /assignment\["status"\] not in _ACTIVE_ASSIGNMENT_STATES/);
     assert.match(ROUTER, /if affinity not in \("legacy", "next"\)/);
   });
