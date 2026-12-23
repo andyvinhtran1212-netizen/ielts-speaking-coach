@@ -30,7 +30,7 @@ const stored = (part: string, accountId?: string) => readDraft(window.localStora
 const KEPT = 'Câu đang gõ được giữ tạm trên máy này trong 7 ngày. Đăng xuất hoặc đổi máy thì không còn.';
 
 let done: string[];
-let extra: { progress?: object; rewrite?: object; listening?: object; accepting?: boolean };
+let extra: { progress?: object; rewrite?: object; listening?: object; practice?: object; accepting?: boolean };
 let writes: { path: string; body: any }[];
 let reply: (path: string, body: any) => any;
 
@@ -42,7 +42,7 @@ const lesson = () => ({
   lesson: {
     lesson_id: 'ADV-T01', title: 'Family',
     vocabulary: [{ lexeme_id: 'l1', headword: 'strict', pronunciation: '/s/', part_of_speech: 'adj', level: 'C1', definition_vi: 'n', definition_en: 'm', example: 'e', collocations: [] }],
-    practice: { practice_1: [], practice_2: [] },
+    practice: { practice_1: [], practice_2: [], ...extra.practice },
     activities: {
       reading: { title: 'Text', passages: [{ paragraph: 'A', text: 'P' }], question_material: [], questions: words(3) },
       controlled_rewrite: { content: { prompts: REWRITES.map((id, i) => ({ item_id: id, prompt: `${i + 1}. Prompt ${id}.` })), ...extra.rewrite } },
@@ -337,6 +337,23 @@ describe('old look: learner-facing labels', () => {
     codes.forEach((_, i) => expect(screen.getByText(`Câu ${i + 1}`)).toBeTruthy());
     expect(document.body.textContent).not.toMatch(/[a-z]_[a-z]|mcq|map labelling/i);
     expect(screen.getByText('Vừa nghe vừa nhìn sơ đồ này để trả lời câu hỏi về bản đồ.')).toBeTruthy();
+  });
+
+  it.each([
+    ['practice_1', 1, /Luyện nhận diện/, 'Nhận diện'],
+    ['practice_2', 2, /Luyện vận dụng/, 'Vận dụng'],
+  ] as const)('%s shows the question and the count, never the stored skill code', async (stage, steps, part, heading) => {
+    done = STEPS.slice(0, steps);
+    extra = { practice: { [stage]: [
+      { item_id: 'q1', skill: 'word_form', prompt: 'Điền dạng đúng của strict.', type: 'text' },
+      { item_id: 'q2', skill: 'recall', prompt: 'Câu sau.', type: 'text' },
+    ] } };
+    await openLesson(part);
+    expect(screen.getByRole('heading', { name: 'Điền dạng đúng của strict.' })).toBeTruthy();
+    expect(screen.getByText(heading)).toBeTruthy();
+    expect(screen.getByText('1 / 2')).toBeTruthy();
+    expect(screen.getByRole('textbox')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/word_form|recall/i);
   });
 
   it('Reading keeps its question type label', async () => {
