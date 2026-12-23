@@ -10,7 +10,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const CLIENT = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'admin-reading-attempts.tsx');
 const PAGE = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'page.tsx');
-const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(reading-attempts)', 'layout.tsx');
 const CSS = read('public', 'css', 'admin-reading-attempts-next.css');
 const ROLLBACK = read('public', 'js', 'admin-reading-attempts.js');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
@@ -41,7 +40,6 @@ describe('/admin/dashboard/reading-attempts native contract', () => {
     assert.match(CLIENT, /snapshot\?\.key === currentKey/);
     assert.match(CLIENT, /router\.replace\(target, \{ scroll: false \}\)/);
     assert.doesNotMatch(CLIENT, /history\.replaceState/);
-    assert.match(LAYOUT, /admin-reading-attempts-next\.css/);
     assert.match(CHROME, /href:\s*'\/admin\/dashboard\/reading-attempts'/);
     assert.match(OVERVIEW, /href="\/admin\/dashboard\/reading-attempts"/);
   });

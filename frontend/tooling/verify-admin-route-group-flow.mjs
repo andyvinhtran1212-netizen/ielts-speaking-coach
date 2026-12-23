@@ -26,7 +26,7 @@ const PAGE_SPEC = {
   '/admin/foot-traffic': { active: 'foot-traffic', sheets: ['/css/admin-foot-traffic-next.css'] },
   '/admin/ai-models': { active: 'ai-models', sheets: ['/css/admin-ai-models-next.css'] },
   '/admin/qa-tools': { active: 'qa-tools', sheets: ['/css/admin-qa-tools-next.css'] },
-  '/admin/usage': { active: 'usage', sheets: ['/css/admin-usage-next.css'] },
+  '/admin/usage': { active: 'usage', sheets: [] },
   '/admin': { active: 'overview', sheets: ['/css/aver-design/admin-hub.css', '/css/admin-overview.css'] },
   '/admin/users': { active: 'users', sheets: ['/css/admin-users-next.css'] },
   // #2644's code ledger lives in the (users) group: same shell, same page sheet.
@@ -45,7 +45,7 @@ const PAGE_SPEC = {
   '/admin/speaking/sessions': { active: 'speaking', sheets: ['/css/admin-speaking-sessions-next.css'] },
   '/admin/speaking/topics': { active: 'speaking', sheets: ['/css/admin-speaking-topics-next.css'] },
   '/admin/reading': { active: 'reading', sheets: ['/css/admin-reading-hub-next.css'] },
-  '/admin/dashboard/reading-attempts': { active: 'overview', sheets: ['/css/admin-reading-attempts-next.css'] },
+  '/admin/dashboard/reading-attempts': { active: 'overview', sheets: [] },
   '/admin/mock-exams': { active: 'mock-tests', sheets: ['/css/admin-mock-exams-next.css', '/css/admin-exam-ops-next.css', '/css/admin-mock-corrections.css'] },
   '/admin/mock-live': { active: 'mock-tests', sheets: ['/css/admin-mock-live-next.css', '/css/admin-exam-ops-next.css'] },
   '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: ['/css/admin-mock-reviews-next.css', '/css/admin-exam-ops-next.css'] },

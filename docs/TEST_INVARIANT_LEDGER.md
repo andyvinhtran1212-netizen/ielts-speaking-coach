@@ -87,6 +87,13 @@ read-only inventory; it grants no deletion approval.
 | `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
 | `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
 
+## Mục 670 (D-799) — test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-usage-next-behavior.test.mjs` | Retired legacy `admin-usage-next.css` layout-link source regex after v2 CSS-module migration (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-route-group-flow.mjs` (`/admin/usage` `sheets: []`) and `admin-usage.module.css` (`--av2-*` only, `hex=0`, `legacy_av=0`). |
+| `frontend/tests/admin-reading-attempts-next-behavior.test.mjs` | Retired legacy `admin-reading-attempts-next.css` layout-link source regex after v2 CSS-module migration (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-route-group-flow.mjs` (`/admin/dashboard/reading-attempts` `sheets: []`) and `admin-reading-attempts.module.css` (`--av2-*` only, `hex=0`, `legacy_av=0`). |
+
 ## Mục 655 — Admin overview partial_failures contract — 2026-12-23
 
 | Test file | Retired check | Covered by |
