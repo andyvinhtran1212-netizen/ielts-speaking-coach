@@ -367,7 +367,7 @@ try {
       await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 12000 });
     }
     // The last area is /listening/ielts, which leads on to the programme.
-    await page.getByRole('region', { name: 'Bộ luyện 80 ngày' }).getByRole('link').click();
+    await page.locator('main a[href="/listening/ielts/80-days"]').click();
     await page.waitForURL(`${BASE}/listening/ielts/80-days`, { timeout: 12000 });
     await page.locator('a[data-status="today"]', { hasText: 'Day 54' }).waitFor({ timeout: 12000 });
     console.log(`PASS new learner reaches the Listening areas ${width}px`);
