@@ -99,7 +99,7 @@ import {
   readLocalDraft,
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
-import { saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
+import { DRAFT_SAVE_TIMEOUT_MS, saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
 import {
   dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, isClosedByArchive, refusedNotice, releaseRefusedReceipt,
   retainedDraftsHint, showsRetainedDraft,
@@ -1951,8 +1951,6 @@ function flushPendingAutoSave(ms: ModalState, unloading: boolean) {
   if (unloading) void saveSelfPracticeDraft(ms, spHooks(), true);
   else void saveDraft(ms);
 }
-
-const DRAFT_SAVE_TIMEOUT_MS = 30_000;
 
 async function saveDraft(ms: ModalState) {
   if (ms.selfPractice) return saveSelfPracticeDraft(ms, spHooks());

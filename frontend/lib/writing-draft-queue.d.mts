@@ -17,6 +17,8 @@ export type DraftQueue = {
   idle(accountId: string, assignmentId: string, timeoutMs: number): Promise<void>;
 };
 
+export const DRAFT_SAVE_TIMEOUT_MS: number;
+
 export function saveDraftRevision(input: {
   text: string;
   base: string | null;
