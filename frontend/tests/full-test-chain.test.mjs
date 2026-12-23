@@ -150,6 +150,9 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
   const transitionEnd = SRC.indexOf('  function _finishTestAndShowResults()', transitionStart);
   assert.ok(helperStart !== -1 && helperEnd > helperStart);
   assert.ok(transitionStart !== -1 && transitionEnd > transitionStart);
+  const cacheStart = SRC.indexOf('  function _cacheFtPart(sessionId, sessionData, questions) {');
+  const cacheEnd = SRC.indexOf('  function _questionIdOf(', cacheStart);
+  assert.ok(cacheStart !== -1 && cacheEnd > cacheStart);
 
   for (const [part, renderer] of [
     [2, 'legacy'],
@@ -201,6 +204,7 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
       _currentIdx: 0,
       _showPrep: () => { prepCalls += 1; },
       showError: (message) => errors.push(message),
+      _ftPartCache: {},
       _updateNativeView(section, patch) {
         assert.equal(section, 'frame');
         messages.push(patch.loadingMessage);
@@ -211,6 +215,7 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
     const names = Object.keys(environment);
     const makeTransition = new Function(...names, `
       ${SRC.slice(helperStart, helperEnd)}
+      ${SRC.slice(cacheStart, cacheEnd)}
       ${SRC.slice(transitionStart, transitionEnd)}
       return _startNextPartInFullTest;
     `);

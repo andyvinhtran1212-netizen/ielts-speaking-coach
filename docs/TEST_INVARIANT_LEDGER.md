@@ -87,6 +87,17 @@ read-only inventory; it grants no deletion approval.
 | `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
 | `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
 
+## Chuyến A (PR #3607) — TESTPOLICY-0057 replacement — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-assign-subgroup.test.mjs` | Retired line 58 source-string check (`HW.includes("${openDuplicate ? 'Vẫn g' : 'G'}...")`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-class-give-dup-warn.test.tsx` (`updates submit button recipient count for subgroup selection with and without duplicate warning`). |
+## LIBRARY-FRAME-REMOUNT-1 (mục 661 / PR #3599) — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/library-shelves.test.mjs` | Retired source-reading assertions `assert.match(frame, /<SessionShell /)` and `assert.match(frame, /from '@\/components\/ui\/shell\/session-shell'/)` per `TESTPOLICY-0057`. | `frontend/tests/react/ui/session-shell-remount-661.test.tsx` (behavioral verification of `LibraryFrame` single `SessionShell` mount preservation across hydration/same-user refresh and remount on session boundaries). |
+
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
 Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:
@@ -1394,6 +1405,15 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
 
+## Grammar check-up boot guards — 2026-12-22 (mục 481 / D-561)
+
+The check-up and review routes moved their loading into hooks shared by the old and v2 pages, so regexes over the component text no longer matched. Per `TESTPOLICY-0057` they were retired; the behaviour they stood for is executed:
+
+| Retired source check (`frontend/tests/route-auth-guard-inventory.test.mjs`) | Replacement |
+|---|---|
+| "grammar review route reads its report only once signed in" (two regexes) and the review loading-state regex | `frontend/tests/react/learner-route-auth-boot.test.tsx` "reads its report exactly once, only after sign-in" and "signed-out shows no error box and redirects" |
+| Four `/course/grammar-checkup` regexes (account key, boot once per account, effect deps, neutral loading state) | `frontend/tests/react/learner-route-auth-boot.test.tsx` "/grammar-checkup direct load boots exactly once after sign-in" and "signed-out shows no content or error"; `frontend/tests/react/grammar-checkup-account-switch.test.tsx` for a different account |
+
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
@@ -1410,3 +1430,28 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Admin Vietnamese label sweep (Chuyến G) — 2026-12-23 (TESTPOLICY-0057)
+
+Per `TESTPOLICY-0057`, source-reading assertions that chased renamed Vietnamese labels were removed; each row below records its actual coverage status:
+
+| Retired source check | Replacement / disposition |
+|---|---|
+| `frontend/tests/admin-mock-exams-next-model.test.mjs` (`Không có dữ liệu tiến độ đã tải; thao tác chuyển phần đã bị khóa`) | `frontend/tests/react/admin-mock-exams-labels-s076.test.tsx` (renders `AdminMockExams`) |
+| `frontend/tests/admin-mock-exams-next-model.test.mjs` (`chưa xác nhận được trạng thái hệ thống`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`retestSkillRefusal ... Bảng đã được đọc lại từ hệ thống.`) | `frontend/tests/react/admin-mock-reviews-retest-skills.test.tsx` |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`Hệ thống không xác nhận`) | `frontend/tests/react/admin-mock-reviews-labels-s076.test.tsx` (renders `AdminMockReviews`) |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`Hệ thống không xác nhận lượt này đã được chốt`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+| `frontend/tests/admin-mock-tests-next-behavior.test.mjs` (`dữ liệu đã tải`) | `frontend/tests/react/admin-mock-tests-labels-s076.test.tsx` ("shows localized stale-refresh banner without snapshot jargon (#138)") |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`không gửi lại yêu cầu`) | `frontend/tests/react/admin-writing-instructor-queue-h1-s101.test.tsx` ("shows plain Vietnamese copy without jargon across queue, release dialog, claim_ack, reconcile, and 403 banners (#110)") |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`Chưa nhận được bài`, `danh sách cũ`) | `frontend/tooling/verify-admin-writing-instructor-queue-flow.mjs` (Playwright verify script) |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`Bài đã sang bước khác`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`\(mã: queue_shape\)`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+
+## `/reading/review` reload token — 2026-12-22 (mục 491 / D-571)
+
+The review effect now also depends on `reloadToken`, so **Thử lại** in the new tree can load again after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
+|---|---|
+| `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |

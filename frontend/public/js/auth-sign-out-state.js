@@ -17,6 +17,7 @@ export const SIGNED_OUT_SESSION_KEY = 'aver-signed-out-session';
 
 // supabase-js default storage keys: sb-<project-ref>-auth-token[-suffix].
 const SUPABASE_AUTH_STORAGE_KEY = /^sb-.+-auth-token(?:-code-verifier|-user)?$/;
+const SUPABASE_SESSION_KEY = /^sb-.+-auth-token$/;
 
 // When privacy settings deny Web Storage, the window.sessionStorage /
 // window.localStorage getters themselves throw SecurityError. Every helper
@@ -74,16 +75,36 @@ export function clearPersistedAuthSession(storage) {
   } catch (e) { /* storage unavailable: nothing persisted to clear */ }
 }
 
-const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
+/**
+ * True while a supabase-js session is still stored: a null session then means
+ * the network or the auth library failed, not a sign-out. Unreadable storage
+ * counts as no session.
+ */
+export function hasPersistedAuthSession(storage) {
+  try {
+    const store = persistentStorage(storage);
+    for (let i = 0; i < store.length; i += 1) {
+      if (SUPABASE_SESSION_KEY.test(store.key(i) || '')) return true;
+    }
+  } catch (e) { /* storage unavailable */ }
+  return false;
+}
 
-/** Remove every tab-scoped Writing local draft on explicit logout (H98). */
+const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
+/** Unsent answers of /course/grammar-lesson (lib/grammar-lesson-unsent.mjs). */
+export const UNSENT_GRAMMAR_PREFIX = 'av-grammar-lesson-unsent:';
+
+/**
+ * Remove every tab-scoped Writing local draft on explicit logout (H98), and
+ * the unsent grammar-lesson answers with them.
+ */
 export function clearWritingLocalDrafts(storage) {
   try {
     const store = tabStorage(storage);
     const keys = [];
     for (let i = 0; i < store.length; i += 1) {
       const key = store.key(i);
-      if (key && key.startsWith(WRITING_LOCAL_DRAFT_PREFIX)) keys.push(key);
+      if (key && (key.startsWith(WRITING_LOCAL_DRAFT_PREFIX) || key.startsWith(UNSENT_GRAMMAR_PREFIX))) keys.push(key);
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }

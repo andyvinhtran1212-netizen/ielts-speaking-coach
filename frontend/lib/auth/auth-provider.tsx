@@ -35,6 +35,7 @@ import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
 import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
+import { clearUnsentGrammarAnswers } from '@/lib/grammar-lesson-unsent.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/lib/auth/learner-v2-hint.mjs';
@@ -184,6 +185,7 @@ export function AuthProvider({
       setInactiveOpenAccount(null);
     }
     try { clearCoreOperationIntents(window.sessionStorage, session?.user?.id || null); } catch { /* auth must proceed */ }
+    clearUnsentGrammarAnswers(nextAccount);
     // EXAMROOM-0066 FR-035 (Scenario 6a): an account signing in drops every
     // exam-room local copy of another owner, decided from the key alone,
     // without reading it. A null session (expired, refresh failed) clears
