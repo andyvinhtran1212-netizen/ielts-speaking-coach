@@ -99,6 +99,65 @@ export function getLearnerOverview(ref: string, signal?: AbortSignal) {
   return getBrowserJsonAt('/admin/learners/{ref}/overview', `${refPath(ref)}/overview`, signal);
 }
 
+export type LearnerLogWire = ApiGetJson<'/admin/learners/{ref}/log'>;
+export type LearnerLogItemWire = LearnerLogWire['items'][number];
+export type LearnerLogSourceWire = LearnerLogItemWire['source'];
+
+export function getLearnerLog(
+  ref: string,
+  params: { kind?: string; cursor?: string } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams();
+  if (params.kind) query.set('kind', params.kind);
+  if (params.cursor) query.set('cursor', params.cursor);
+  const qs = query.toString();
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/log',
+    `${refPath(ref)}/log${qs ? `?${qs}` : ''}`,
+    signal,
+  );
+}
+
+export type LearnerAttemptsWire = ApiGetJson<'/admin/learners/{ref}/attempts'>;
+export type LearnerAttemptItemWire = LearnerAttemptsWire['items'][number];
+export type LearnerAttemptSkillWire = LearnerAttemptItemWire['skill'];
+export type LearnerAttemptStateWire = LearnerAttemptItemWire['state'];
+
+export function getLearnerAttempts(
+  ref: string,
+  params: { skill?: string; state?: string; cursor?: string } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams();
+  if (params.skill) query.set('skill', params.skill);
+  if (params.state) query.set('state', params.state);
+  if (params.cursor) query.set('cursor', params.cursor);
+  const qs = query.toString();
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/attempts',
+    `${refPath(ref)}/attempts${qs ? `?${qs}` : ''}`,
+    signal,
+  );
+}
+
+// Chi phí AI của học viên (ADMINIA-0074 FR-026; mục 426; D-463).
+export type LearnerAiCostWire = ApiGetJson<'/admin/learners/{ref}/ai-cost'>;
+export type AiCostWindowDays = LearnerAiCostWire['window_days'];
+
+export function getLearnerAiCost(
+  ref: string,
+  windowDays: AiCostWindowDays = 30,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ window: String(windowDays) });
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/ai-cost',
+    `${refPath(ref)}/ai-cost?${query.toString()}`,
+    signal,
+  );
+}
+
 export function resolveLearnerGoal(ref: string, use: 'admin' | 'learner', seen: GoalSeenWire) {
   return postBrowserJsonAt('/admin/learners/{ref}/goal/resolve', `${refPath(ref)}/goal/resolve`, { use, seen });
 }
@@ -112,6 +171,45 @@ export function removeFromCohort(cohortId: string, studentId: string) {
   return deleteBrowserJsonAt(
     '/admin/cohorts/{cohort_id}/students/{student_id}',
     `/admin/cohorts/${encodeURIComponent(cohortId)}/students/${encodeURIComponent(studentId)}`,
+    undefined,
+    { rejectUnauthorized: true },
+  );
+}
+
+// Ghi chú chăm sóc tab (ADMINIA-0074 FR-032; mục 425; mig 442).
+export type CareNotesWire = ApiGetJson<'/admin/learners/{ref}/care-notes'>;
+export type CareNoteWire = CareNotesWire['items'][number];
+export type CareNoteInWire = components['schemas']['CareNoteIn'];
+export type CareNotePatchWire = components['schemas']['CareNotePatch'];
+
+export function getCareNotes(ref: string, signal?: AbortSignal) {
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/care-notes',
+    `${refPath(ref)}/care-notes`,
+    signal,
+  );
+}
+
+export function addCareNote(ref: string, body: CareNoteInWire) {
+  return postBrowserJsonAtWith(
+    '/admin/learners/{ref}/care-notes',
+    `${refPath(ref)}/care-notes`,
+    body,
+  );
+}
+
+export function patchCareNote(noteId: string, body: CareNotePatchWire) {
+  return patchBrowserJsonAt(
+    '/admin/care-notes/{note_id}',
+    `/admin/care-notes/${encodeURIComponent(noteId)}`,
+    body,
+  );
+}
+
+export function deleteCareNote(noteId: string) {
+  return deleteBrowserJsonAt(
+    '/admin/care-notes/{note_id}',
+    `/admin/care-notes/${encodeURIComponent(noteId)}`,
     undefined,
     { rejectUnauthorized: true },
   );
