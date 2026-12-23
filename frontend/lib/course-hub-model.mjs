@@ -68,6 +68,30 @@ export function normalizeCourse(value) {
   };
 }
 
+// What each `degraded` name empties in the answer. Granted courses and the
+// server's choice come with the learner's own grants (`online`); the catalogue
+// leaves out the owned courses, which it cannot do when that read failed.
+const COURSE_PARTS = {
+  online: ['online', 'granted', 'selected', 'others'],
+  other_products: ['others'],
+  class: ['klass', 'hasClass'],
+  assigned_open: ['assignedOpen'],
+};
+
+/**
+ * Item 696: a quiet re-read laid over the page on screen, part by part. A part
+ * that failed this time keeps what is shown; every other part is the new one.
+ */
+export function mergeCourse(shown, fresh) {
+  const merged = { ...fresh, degraded: new Set(fresh.degraded) };
+  for (const [part, fields] of Object.entries(COURSE_PARTS)) {
+    if (!fresh.degraded.has(part) || shown.degraded.has(part)) continue;
+    for (const field of fields) merged[field] = shown[field];
+    merged.degraded.delete(part);
+  }
+  return merged;
+}
+
 /**
  * FR-035: a class learner with no online grant at all goes to the assigned
  * work, unless `?course=` names a course granted to them (D-681).

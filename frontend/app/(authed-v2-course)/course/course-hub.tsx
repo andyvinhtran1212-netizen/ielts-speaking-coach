@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -25,6 +26,7 @@ import {
   assignedCardLabel,
   classMeta,
   lessonsFailure,
+  mergeCourse,
   normalizeCourse,
   normalizeLessons,
   onlineMeta,
@@ -86,14 +88,6 @@ type LessonsPhase =
 
 function courseHref(code: string): string {
   return `/course?course=${encodeURIComponent(code)}`;
-}
-
-function BlockError({ title }: { title: string }) {
-  return (
-    <Notice kind="warning" title={title} live="none">
-      Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.
-    </Notice>
-  );
 }
 
 function Group({ title, note, collapsed, onToggle, children }: {
@@ -362,37 +356,48 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   const lessonsRef = useRef<AbortController | null>(null);
   useEffect(() => () => { loadRef.current?.abort(); lessonsRef.current?.abort(); }, []);
 
-  const load = useCallback(async () => {
+  // What is on screen, for the merge below.
+  const shownRef = useRef<Course | null>(null);
+
+  // `quiet` ("Thử lại" in a failed block, item 696): the page stays as it is
+  // until an answer comes, and stays when the read fails. Resolves to false
+  // when this read never reached the screen.
+  const load = useCallback(async (quiet = false): Promise<boolean> => {
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setPhase({ kind: 'loading' });
+    const fail = () => { if (!quiet) setPhase({ kind: 'error' }); return true; };
+    if (!quiet) setPhase({ kind: 'loading' });
     const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (course)');
-    if (stale()) return;
-    if (!ok) { setPhase({ kind: 'error' }); return; }
+    if (stale()) return false;
+    if (!ok) return fail();
     try {
       const raw: unknown = await getBrowserJson('/api/student/course', undefined, controller.signal);
-      if (stale()) return;
-      const course = normalizeCourse(raw);
-      if (!course) { setPhase({ kind: 'error' }); return; }
+      if (stale()) return false;
+      const fresh = normalizeCourse(raw);
+      if (!fresh) return fail();
+      const course = quiet && shownRef.current ? mergeCourse(shownRef.current, fresh) : fresh;
       if (shouldRedirectToAssigned(course, requestedRef.current)) {
         // FR-035: replace, before any group is drawn. `/course/assigned` is in the
         // legacy tree (v1), so this is a full document replacement (FR-015).
         replaceAcrossTrees(router, ASSIGNED_HREF);
-        return;
+        return false;
       }
       setPhase({ kind: 'ready', course, owner });
+      return true;
     } catch {
-      if (stale()) return;
-      setPhase({ kind: 'error' });
+      if (stale()) return false;
+      return fail();
     }
   }, [accountId, router]);
 
   useEffect(() => { void load(); }, [load]);
+  const retryBlocks = useCallback(() => load(true), [load]);
 
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase.course : null;
+  shownRef.current = owned;
   const current = owned ? selectedCourse(owned, requested, requestedProduct) : null;
 
   const loadLessons = useCallback(async (code: string) => {
@@ -499,7 +504,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
             : 'Khoá online bạn đã đăng ký và khoá của lớp do giáo viên hoặc quản trị viên mở cho bạn, xếp thành hai nhóm. Bài giáo viên giao cho lớp nằm ở thẻ bên cạnh.'}
         </p>
       </header>
-      {body}
+      <BlockRetry key={accountId} read={retryBlocks}>{body}</BlockRetry>
     </div>
   );
 }

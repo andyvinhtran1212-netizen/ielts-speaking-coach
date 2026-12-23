@@ -24,6 +24,7 @@ export type CourseLessons = {
 };
 
 export function normalizeCourse(value: unknown): CourseHub | null;
+export function mergeCourse(shown: CourseHub, fresh: CourseHub): CourseHub;
 export function shouldRedirectToAssigned(course: CourseHub, requested?: string | null): boolean;
 export function assignedCardLabel(count: number): string;
 export function onlineMeta(row: CourseOnlineRow): string;
