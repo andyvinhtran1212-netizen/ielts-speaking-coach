@@ -512,3 +512,53 @@ def test_four_loops_mark_read_failed_and_ignore_single_item_failures(monkeypatch
         assert len(db.writes) == 0
 
     asyncio.run(_run_all())
+
+
+def test_course_timer_reaper_marks_read_failed_on_student_and_session_read_errors(monkeypatch):
+    from services.quiz_service import sentence_lab
+
+    assignments = [{
+        "id": "a-1",
+        "content_id": "bank-1",
+        "status": "published",
+        "due_at": "2026-12-20T00:00:00+00:00",
+        "content_config": {"time_limit_minutes": 10},
+    }]
+    items = [{
+        "id": "item-1",
+        "assignment_id": "a-1",
+        "student_id": "stu-1",
+        "opened_at": "2026-12-19T00:00:00+00:00",
+        "timed_limit_minutes": 10,
+        "timed_expires_at": "2026-12-19T00:10:00+00:00",
+    }]
+
+    def _fake_pages_student_fail(table, *_a, **_k):
+        if table == "class_assignments":
+            return assignments
+        if table == "class_assignment_items":
+            return items
+        if table == "students":
+            raise RuntimeError("students read down")
+        raise AssertionError(f"unexpected table {table}")
+
+    monkeypatch.setattr(sentence_lab, "_report_pages", _fake_pages_student_fail)
+    res_student = sentence_lab.reap_expired_course_assessments()
+    assert res_student["failed"] == 1
+    assert res_student.get("read_failed") is True
+
+    def _fake_pages_session_fail(table, *_a, **_k):
+        if table == "class_assignments":
+            return assignments
+        if table == "class_assignment_items":
+            return items
+        if table == "students":
+            return [{"id": "stu-1", "user_id": "user-1"}]
+        if table == "quiz_sessions":
+            raise RuntimeError("quiz_sessions read down")
+        raise AssertionError(f"unexpected table {table}")
+
+    monkeypatch.setattr(sentence_lab, "_report_pages", _fake_pages_session_fail)
+    res_session = sentence_lab.reap_expired_course_assessments()
+    assert res_session["failed"] == 1
+    assert res_session.get("read_failed") is True
