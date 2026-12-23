@@ -91,4 +91,39 @@ describe('AdminClassHomework open duplicate warning (#122)', () => {
     expect(msg.textContent).not.toContain('(hạn');
     expect(screen.queryByRole('button', { name: 'Mở bài cũ' })).toBeNull();
   });
+
+  it('updates submit button recipient count for subgroup selection with and without duplicate warning', async () => {
+    mockHomeworkApi('2026-12-30T12:00:00Z');
+    const members = [
+      { student_id: 's1', student_code: 'S01', name: 'An Nguyễn', user_id: 'u1', sessions: 0, sessions_completed: 0, last_active: null, ai_cost_usd: null },
+      { student_id: 's2', student_code: 'S02', name: 'Bình Trần', user_id: null, sessions: 0, sessions_completed: 0, last_active: null, ai_cost_usd: null },
+    ];
+    render(<AdminClassHomework cohortId="cohort" members={members} refreshKey={0} onMutation={vi.fn()} />);
+    await screen.findByText('Listening đề cũ');
+    fireEvent.click(screen.getByRole('button', { name: 'Giao bài lớp' }));
+    fireEvent.change(screen.getByLabelText('Kỹ năng'), { target: { value: 'listening' } });
+    await screen.findByRole('option', { name: /Synthetic paper A/ });
+
+    // Without duplicate warning: switching to subgroup counts selected recipients.
+    fireEvent.change(screen.getByLabelText('Đề'), { target: { value: 'other' } });
+    fireEvent.change(screen.getByLabelText('Giao cho'), { target: { value: 'subset' } });
+    expect(screen.getByRole('button', { name: 'Giao cho 0 học viên' })).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(/An Nguyễn/));
+    expect(screen.getByRole('button', { name: 'Giao cho 1 học viên' })).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(/Bình Trần/));
+    expect(screen.getByRole('button', { name: 'Giao cho 2 học viên' })).toBeTruthy();
+
+    // With duplicate warning: keeps selected count and adds "Vẫn " prefix.
+    fireEvent.change(screen.getByLabelText('Đề'), { target: { value: 'exam' } });
+    expect(await screen.findByRole('button', { name: 'Vẫn giao cho 2 học viên' })).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(/Bình Trần/));
+    expect(screen.getByRole('button', { name: 'Vẫn giao cho 1 học viên' })).toBeTruthy();
+
+    // Switching back to class keeps "Vẫn " prefix while duplicate is selected.
+    fireEvent.change(screen.getByLabelText('Giao cho'), { target: { value: 'class' } });
+    expect(screen.getByRole('button', { name: 'Vẫn giao cho cả lớp' })).toBeTruthy();
+  });
 });
