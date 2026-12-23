@@ -1,5 +1,6 @@
 """Align AI-authored overall-band claims after deterministic band rounding."""
 
+import json
 import math
 import re
 
@@ -48,6 +49,38 @@ _TARGET_BAND = re.compile(
 
 _SENTENCE_START = re.compile(r"[.!?]\s+|[\r\n]")
 _WARNING = "⚠️"
+_HIDDEN_SCORE_SUMMARY_FALLBACK = (
+    "Hãy dựa vào nhận xét theo từng tiêu chí để chọn điểm cần cải thiện."
+)
+# Shared attained-band mention detector (used by both student hidden-score
+# redaction and mock blind grading so the two paths never drift apart).
+# Unit exclusions apply ONLY to bare integer matches in the num2 branch
+# ("bài được 4 đoạn"); explicit band/score/điểm (num1), x/9 (num3), and
+# any .5/,5 decimal score always match regardless of following words.
+_BAND_MENTION_RE = re.compile(
+    r"(?:"
+    r"\b(?:ielts\s*)?(?:overall\s*)?(?:band(?:\s*điểm)?(?:\s*tổng(?:\s*thể)?)?|score|điểm(?:\s*số|\s*tổng(?:\s*thể)?)?)\s*(?:score\s*)?"
+    r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*(?P<num1>[0-9](?:[.,][05])?)(?!\w|[.,]\d)"
+    r"|\b(?:bài(?:\s+(?:viết|làm))?(?:\s+(?:này|của\s+(?:em|bạn)))?|em|bạn)\s+(?:hiện\s+)?(?:đạt|được|ở(?:\s+mức)?)\s*(?:khoảng|tầm|band|điểm|mức|:|\s){0,3}\s*"
+    r"(?P<num2>[0-9][.,][05](?!\w|[.,]\d)|[0-9](?!\w|[.,]\d|\s*(?:phút|câu|từ|đoạn|lần|ý|ví\s+dụ|minutes?|words?|sentences?|paragraphs?|"
+    r"ideas?|reasons?|examples?|arguments?|issues?|errors?|mistakes?|"
+    r"ý\s+chính|luận\s+điểm|lỗi)\b))"
+    r"|\b(?P<num3>[0-9](?:[.,][05])?)\s*/\s*9(?:[.,]0)?(?!\w|[.,]\d)"
+    r")",
+    re.IGNORECASE,
+)
+_HIDDEN_SCORE_ROW_KEYS = (
+    "overall_band_score",
+    "band_main_criterion",
+    "band_coherence_cohesion",
+    "band_lexical_resource",
+    "band_grammatical_range",
+)
+_HIDDEN_SCORE_JSON_KEYS = (
+    "overallBandScore",
+    "bandTrajectoryAnalysis",
+)
+_HIDDEN_CRITERION_SCORE_KEYS = ("bandScore", "band")
 
 
 def _targets(sentence: str, overall: float) -> set[int]:
@@ -98,6 +131,245 @@ def _without_stale_claim(sentence: str, overall: float) -> str | None:
     return _as_sentence("; ".join(advice)) if advice else None
 
 
+def _band_mention_end(match: re.Match[str]) -> int:
+    for group in ("num1", "num2", "num3"):
+        if match.group(group) is not None:
+            return match.end(group)
+    return match.end()
+
+
+def _has_band_mention(sentence: str, *, keep_target_advice: bool) -> bool:
+    if keep_target_advice:
+        if _claims(sentence, 0.0):
+            return True
+        target_ends = _targets(sentence, 0.0)
+        return any(
+            _band_mention_end(m) not in target_ends
+            for m in _BAND_MENTION_RE.finditer(sentence)
+        )
+    return bool(_BAND_MENTION_RE.search(sentence))
+
+
+def _without_attained_claim(sentence: str, *, keep_target_advice: bool = True) -> str | None:
+    """Drop any sentence claiming an attained band; keep pure ';' target advice."""
+    if not _has_band_mention(sentence, keep_target_advice=keep_target_advice):
+        return sentence
+    if not keep_target_advice:
+        return None
+    advice = [
+        clause.strip() for clause in sentence.split(";")
+        if _targets(clause, 0.0) and not _has_band_mention(clause, keep_target_advice=True)
+    ]
+    return _as_sentence("; ".join(advice)) if advice else None
+
+
+def _split_missing_image_caveat(summary: str) -> tuple[str, str]:
+    """Separate the canonical missing-image caveat from narrative body text."""
+    caveat = (
+        GeminiWritingGrader._MISSING_IMAGE_CAVEAT
+        if summary_flags_missing_image(summary) else ""
+    )
+    body = summary
+    leading = []
+    while summary_flags_missing_image(body):
+        body = body.lstrip()[len(_WARNING):]
+        marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
+        start = max(
+            (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
+        )
+        if body[:start].strip():
+            leading.append(_as_sentence(body[:start]))
+        marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
+        end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
+        body = body[marker_end + end.end():].lstrip() if end else ""
+    body = " ".join(part for part in [*leading, body] if part)
+    return caveat, body
+
+
+def strip_band_claims_text(
+    text: object,
+    *,
+    empty_fallback: str = "",
+    keep_caveat: bool = False,
+    keep_target_advice: bool = False,
+) -> str:
+    """Unified band-claim stripper for both student redaction and blind grading.
+
+    Splits paragraphs on blank lines, lines on ``\\r?\\n``, and sentences on
+    sentence-ending punctuation so newline-separated advice is preserved.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return empty_fallback
+    caveat, body = _split_missing_image_caveat(text.strip())
+    kept_caveat = caveat if keep_caveat else ""
+
+    def _clean_line(line: str) -> str:
+        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
+        kept: list[str] = []
+        changed = False
+        for sentence in parts:
+            if keep_target_advice:
+                cleaned = _without_attained_claim(sentence, keep_target_advice=True)
+            else:
+                cleaned = _without_stale_claim(sentence, -1.0)
+                if cleaned is not None and _BAND_MENTION_RE.search(cleaned):
+                    cleaned = None
+            if cleaned is None or not cleaned.strip():
+                changed = True
+                continue
+            if cleaned.strip() != sentence.strip():
+                changed = True
+            kept.append(cleaned.strip())
+        if not changed:
+            return line
+        return " ".join(kept)
+
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body) if body else []
+    cleaned_paragraphs: list[str] = []
+    for paragraph in paragraphs:
+        lines = re.split(r"\r?\n", paragraph)
+        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
+        if cleaned_lines:
+            cleaned_paragraphs.append("\n".join(cleaned_lines))
+    qualitative = "\n\n".join(cleaned_paragraphs)
+    if not kept_caveat and qualitative == body and not caveat:
+        return text
+    return kept_caveat + (qualitative or empty_fallback)
+
+
+def strip_attained_band_sentences(
+    summary: str | None,
+    *,
+    empty_fallback: str | None = None,
+) -> str:
+    """Remove attained-band claims from student-facing feedback text at read time.
+
+    Reuses the shared ``strip_band_claims_text`` engine, keeping missing-image
+    caveats and pure target advice (e.g. ``"để lên band 7"``). Never mutates input.
+    """
+    if not summary or not isinstance(summary, str):
+        return ""
+    fallback = _HIDDEN_SCORE_SUMMARY_FALLBACK if empty_fallback is None else empty_fallback
+    return strip_band_claims_text(
+        summary,
+        empty_fallback=fallback,
+        keep_caveat=True,
+        keep_target_advice=True,
+    )
+
+
+def strip_prose_tree(
+    value: object,
+    *,
+    strip_fn,
+    pop_keys: tuple[str, ...] = (),
+    null_keys: tuple[str, ...] = (),
+) -> object:
+    """Recursively copy nested prose structures while stripping band claims."""
+    if isinstance(value, str):
+        return strip_fn(value)
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            redacted = strip_prose_tree(
+                item, strip_fn=strip_fn, pop_keys=pop_keys, null_keys=null_keys,
+            )
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+        return out
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, val in value.items():
+            if key in pop_keys:
+                continue
+            if key in null_keys:
+                cleaned[key] = None
+            else:
+                cleaned[key] = strip_prose_tree(
+                    val, strip_fn=strip_fn, pop_keys=pop_keys, null_keys=null_keys,
+                )
+        return cleaned
+    return value
+
+
+def _strip_criteria_band_scores(criteria: object) -> object:
+    """Copy ``criteriaFeedback`` dropping numeric band fields and prose claims."""
+    def _clean_entry(value: dict) -> dict:
+        entry = dict(value)
+        for score_key in _HIDDEN_CRITERION_SCORE_KEYS:
+            entry.pop(score_key, None)
+        for prose_key in ("explanation", "feedback"):
+            if isinstance(entry.get(prose_key), str):
+                entry[prose_key] = strip_attained_band_sentences(
+                    entry[prose_key], empty_fallback="",
+                )
+        return entry
+
+    if isinstance(criteria, dict):
+        return {
+            key: (_clean_entry(value) if isinstance(value, dict) else value)
+            for key, value in criteria.items()
+        }
+    if isinstance(criteria, list):
+        return [
+            (_clean_entry(item) if isinstance(item, dict) else item)
+            for item in criteria
+        ]
+    return criteria
+
+
+def redact_hidden_scores_for_student(
+    feedback_row: dict | None,
+    *,
+    hide_scores: bool,
+) -> dict | None:
+    """Return a copy of a student feedback row with hidden band data removed.
+
+    Read-time only: never mutates ``feedback_row``, nested dicts, or DB rows.
+    Handles ``feedback_json`` stored as either a dict or a JSON string.
+    """
+    if feedback_row is None or not hide_scores:
+        return feedback_row
+    out = dict(feedback_row)
+    for col in _HIDDEN_SCORE_ROW_KEYS:
+        out.pop(col, None)
+
+    fj = out.get("feedback_json")
+    was_str = isinstance(fj, str)
+    parsed: dict | None = None
+    if isinstance(fj, dict):
+        parsed = dict(fj)
+    elif was_str:
+        try:
+            loaded = json.loads(fj)
+        except Exception:
+            loaded = None
+        if isinstance(loaded, dict):
+            parsed = dict(loaded)
+
+    if parsed is not None:
+        for key in _HIDDEN_SCORE_JSON_KEYS:
+            parsed.pop(key, None)
+        if "keyTakeaways" in parsed and parsed["keyTakeaways"] is not None:
+            parsed["keyTakeaways"] = strip_prose_tree(
+                parsed["keyTakeaways"],
+                strip_fn=lambda s: strip_attained_band_sentences(s, empty_fallback=""),
+            )
+        if "criteriaFeedback" in parsed:
+            parsed["criteriaFeedback"] = _strip_criteria_band_scores(
+                parsed["criteriaFeedback"]
+            )
+        if isinstance(parsed.get("overallBandScoreSummary"), str):
+            parsed["overallBandScoreSummary"] = strip_attained_band_sentences(
+                parsed["overallBandScoreSummary"]
+            )
+        out["feedback_json"] = (
+            json.dumps(parsed, ensure_ascii=False) if was_str else parsed
+        )
+    return out
+
+
 def _band(value: object) -> float | None:
     """Trajectory is an untyped model dict; an unusable band is also stale."""
     if isinstance(value, bool):
@@ -137,26 +409,7 @@ def align_overall_band_feedback(feedback: dict, overall: float) -> None:
         summary = feedback["overallBandScoreSummary"]
         # Replace complete score-bearing sentences, rather than substituting
         # numbers inside historical/target comparisons. Keep qualitative advice.
-        caveat = (
-            GeminiWritingGrader._MISSING_IMAGE_CAVEAT
-            if summary_flags_missing_image(summary) else ""
-        )
-        # Cut only the leading ⚠️ and the sentence/line holding the marker;
-        # sentences written before the marker are content, not caveat.
-        body = summary
-        leading = []
-        while summary_flags_missing_image(body):
-            body = body.lstrip()[len(_WARNING):]
-            marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
-            start = max(
-                (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
-            )
-            if body[:start].strip():
-                leading.append(_as_sentence(body[:start]))
-            marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
-            end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
-            body = body[marker_end + end.end():].lstrip() if end else ""
-        body = " ".join(part for part in [*leading, body] if part)
+        caveat, body = _split_missing_image_caveat(summary)
         sentences = re.split(r"(?<=[.!?])\s+", body)
         kept = [
             sentence for sentence in
@@ -172,8 +425,7 @@ def align_overall_band_feedback(feedback: dict, overall: float) -> None:
             qualitative = " ".join(kept)
             feedback["overallBandScoreSummary"] = (
                 caveat + (f"Bài viết đạt band {overall:.1f}. " if add_band else "")
-                + (qualitative or
-                   "Hãy dựa vào nhận xét theo từng tiêu chí để chọn điểm cần cải thiện.")
+                + (qualitative or _HIDDEN_SCORE_SUMMARY_FALLBACK)
             )
 
     if not isinstance(trajectory, dict):
