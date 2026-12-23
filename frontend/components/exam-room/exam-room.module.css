@@ -231,7 +231,8 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
   margin-bottom: var(--av2-space-6);
 }
 .sheetGrid .cell { width: 44px; }
-.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+/* Twice: `.av2-root h3` sets margin 0 and 20px with a higher weight than one class. */
+.sheetHeading.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
 .submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
 .reason { font-size: var(--av2-fs-13); color: var(--av2-muted); }

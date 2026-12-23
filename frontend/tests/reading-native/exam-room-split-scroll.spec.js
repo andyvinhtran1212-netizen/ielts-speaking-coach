@@ -107,6 +107,8 @@ test('1280x720: the keyboard scrolls a column, and another passage starts at its
   await passage(page).focus();
   await page.keyboard.press('PageDown');
   await expect.poll(() => scrolled(passage(page))).toBeGreaterThan(200);
+  // PageDown scrolls over several frames; changing the passage before it ends leaves the last frame's pixel.
+  await expect.poll(async () => { const at = await scrolled(passage(page)); await page.waitForTimeout(120); return (await scrolled(passage(page))) - at; }).toBe(0);
   await page.getByRole('button', { name: /^Passage 2\b/ }).first().click();
   await expect.poll(() => scrolled(passage(page))).toBe(0);
 });
@@ -141,6 +143,15 @@ test('390x844: after a jump to a question of another passage, that passage opens
   await page.getByRole('tab', { name: 'Questions' }).click();
   await page.getByRole('tab', { name: 'Reading passage' }).click();
   expect(await scrolled(passage(page))).toBe(250);
+});
+
+test('390x844: in the question sheet each passage name stands clear of its questions', async ({ page }) => {
+  await openRoom(page, { width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  const heading = page.getByRole('dialog').getByRole('heading', { level: 3 }).first();
+  const [name, first] = [await heading.boundingBox(), await page.getByRole('dialog').locator('button[data-q="1"]').boundingBox()];
+  expect(first.y - (name.y + name.height)).toBeGreaterThanOrEqual(4);
+  expect(await heading.evaluate((node) => getComputedStyle(node).fontSize)).toBe('14px');
 });
 
 test('844x390: a window this low keeps the page scrolling', async ({ page }) => {
