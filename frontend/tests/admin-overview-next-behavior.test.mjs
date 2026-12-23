@@ -198,14 +198,6 @@ describe('admin overview model — hostile/partial payloads', () => {
 });
 
 describe('admin overview model — partial_failures (PC-J216)', () => {
-  const ROUTER = read('..', 'backend', 'routers', 'admin_overview.py');
-  const backendBlocks = () => {
-    const blocks = new Set();
-    for (const match of ROUTER.matchAll(/"([a-z0-9_]+)",\s*partial_failures/g)) blocks.add(match[1]);
-    for (const match of ROUTER.matchAll(/_record_partial\(failures, "([a-z0-9_]+)"/g)) blocks.add(match[1]);
-    return [...blocks];
-  };
-
   test('normalizes to de-duplicated strings in order', () => {
     const value = normalizeOverviewPayload({
       partial_failures: ['sessions_recent', 'sessions_recent', 'x', 3, null, ''],
@@ -216,16 +208,17 @@ describe('admin overview model — partial_failures (PC-J216)', () => {
     assert.deepEqual(normalizeOverviewPayload(null).partialFailures, []);
   });
 
-  test('maps every block the backend can report', () => {
-    const blocks = backendBlocks();
-    assert.ok(blocks.length >= 20, `parsed only ${blocks.length} backend blocks`);
-    assert.deepEqual([...blocks].sort(), [...KNOWN_PARTIAL_FAILURE_BLOCKS].sort());
-    for (const block of blocks) {
+  test('maps every known block to Vietnamese labels without raw fallbacks', () => {
+    // Backend emission of every block (including reading_recent and access_codes)
+    // is verified behaviorally by backend/tests/test_admin_overview.py::TestPartialFailuresContract655
+    // (TESTPOLICY-0057).
+    assert.ok(KNOWN_PARTIAL_FAILURE_BLOCKS.length >= 22);
+    for (const block of KNOWN_PARTIAL_FAILURE_BLOCKS) {
       const labels = partialFailureTiles([block]);
       assert.ok(labels.length > 0, block);
       assert.ok(!labels.includes(block), `${block} fell back to its raw name`);
     }
-    for (const stat of partialFailureStats(blocks)) {
+    for (const stat of partialFailureStats(KNOWN_PARTIAL_FAILURE_BLOCKS)) {
       assert.ok(PARTIAL_FAILURE_STAT_LABELS[stat], stat);
     }
   });
