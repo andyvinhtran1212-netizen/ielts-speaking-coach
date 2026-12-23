@@ -1117,6 +1117,12 @@ async def startup_event():
             settings.ROW_GROWTH_ALERT_THRESHOLD,
         )
 
+    # Lesson content kept out of the public repo: copy it from private Storage
+    # to disk in a background thread. Requests never call Storage for it.
+    if settings.PRIVATE_CONTENT_SYNC_ENABLED:
+        from services.private_content import store as _private_content
+        _private_content.start()
+
 
 async def shutdown_event():
     # Perf (B) — release the shared token-verification keep-alive pool cleanly.

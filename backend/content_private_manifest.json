@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "roots": [
+    "listening"
+  ],
+  "files": {
+    "listening/80-days-audio-variants-v1.json": {
+      "sha256": "08130cebfa122ade8fd18b38ad20891d8f35a8b970964027768722fc0a0d0339",
+      "size": 143806
+    },
+    "listening/80-days-explanations-v2.json": {
+      "sha256": "2ef3a1ec307dd932a3e3883c56e12059ea7d0459e59065be39c010fed44acc47",
+      "size": 385475
+    },
+    "listening/80-days-generated-figures-v1.json": {
+      "sha256": "19de2fc30fe50efafda71b2c53cc9ded0b1dd8a516861d251b62a1387dd78bbe",
+      "size": 16042
+    },
+    "listening/80-days-native-v1.json": {
+      "sha256": "7ba1a4f8e2cf45ee31463add2440285e4cfc6f11473a7acad073a99d5a3b7d67",
+      "size": 1424180
+    },
+    "listening/80-days-original-clips-v1.json": {
+      "sha256": "8ed66165e469d0bb24b1eff78f4f20c106cc8831c009cb7a7dcd3a07752f4024",
+      "size": 1490558
+    },
+    "listening/80-days-supplements-v1.json": {
+      "sha256": "31bd229dba3c9f046305a8a8c17aaffa4964b4bf9daa5b0b8d733d448e8f7841",
+      "size": 35868
+    },
+    "listening/80-days-text-overrides-v1.json": {
+      "sha256": "9785670ca14646a62bf76d91852ef36af036cceb65326f2707b9123a6cca749f",
+      "size": 2841
+    }
+  }
+}

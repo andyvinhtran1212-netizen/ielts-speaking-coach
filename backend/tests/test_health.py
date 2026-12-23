@@ -130,6 +130,7 @@ def test_health_runtime_anonymous_gets_status_only(monkeypatch):
         "service_name": redacted,
         "environment_name": redacted,
         "grammar_mappings": redacted,
+        "private_content": redacted,
     }
     assert out["timestamp"]
     body = repr(out)
