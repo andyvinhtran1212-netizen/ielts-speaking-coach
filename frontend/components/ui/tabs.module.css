@@ -22,7 +22,8 @@
 .tab.tab { color: var(--av2-muted); text-decoration: none; }
 .tab.tab:hover { color: var(--av2-ink); }
 .tab.active.active { color: var(--av2-ink); font-weight: var(--av2-fw-strong); border-bottom-color: var(--av2-ink); }
-.tab:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-focus-offset)); }
+/* Beats `.av2-root a:focus-visible` too; the whole 3px ring stays inside, since .tabs clips. */
+.tab.tab:focus-visible { outline: var(--av2-focus); outline-offset: -3px; }
 
 .panel { padding-top: var(--av2-space-7); }
 .panel:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
