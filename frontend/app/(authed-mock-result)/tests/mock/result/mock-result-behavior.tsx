@@ -497,7 +497,9 @@ export function ResultContent({ data, sittingId, sittings = null, v2 = false }: 
           ) : null}
           {weakest ? (
             <p className="trf-next-hints__weakest" data-testid="mock-weakest-skill">
-              Kỹ năng thấp nhất: {weakest.label} ({weakest.bandText}) ·{' '}
+              {weakest.allTied
+                ? null
+                : `${weakest.tiedCount > 1 ? 'Một trong các kỹ năng' : 'Kỹ năng'} thấp nhất: ${weakest.label} (${weakest.bandText}) · `}
               <a className="trf-next-hints__link" href={weakest.href}>
                 Luyện {weakest.label} →
               </a>

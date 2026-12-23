@@ -22,6 +22,8 @@ test('weakestSkill — selects lowest banded skill and breaks ties in L-R-W-S or
     band: 5.5,
     bandText: '5.5',
     href: '/reading?hub=1',
+    tiedCount: 1,
+    allTied: false,
   });
 
   // L-R tie -> Listening
