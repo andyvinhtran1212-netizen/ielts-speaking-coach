@@ -42,7 +42,7 @@ MANIFEST_PATH = _BACKEND_ROOT / "content_private_manifest.json"
 REPO_CONTENT_ROOT = _BACKEND_ROOT / "content"
 
 _FIRST_RETRY_SECONDS = 5.0
-_MAX_RETRY_SECONDS = 900.0
+_MAX_RETRY_SECONDS = 120.0
 # Stop a pass early when Storage itself is down (or the bucket does not exist
 # yet) instead of sending one failing request per file.
 _MAX_CONSECUTIVE_FAILURES = 3

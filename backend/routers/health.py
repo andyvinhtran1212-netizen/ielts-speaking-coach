@@ -335,8 +335,7 @@ async def health_runtime(authorization: str | None = Header(default=None)) -> di
     The route stays unauthenticated so probes can reach it, but anonymous
     callers get only ``status`` and ``timestamp``; the Railway deployment
     identifiers (git SHA, branch, deployment/service/env names) and the
-    ``grammar_mappings`` inventory (counts, sentinel ids) and the
-    ``private_content`` copy counts are redacted and
+    ``grammar_mappings`` inventory (counts, sentinel ids) are redacted and
     returned only to admins (an admin curl with a Bearer token still gets
     them).  The block was renamed from ``mappings`` because that name was
     misread as a migration count (PC-1028-12).
@@ -352,7 +351,6 @@ async def health_runtime(authorization: str | None = Header(default=None)) -> di
             "service_name":     _REDACTED,
             "environment_name": _REDACTED,
             "grammar_mappings": _REDACTED,
-            "private_content":  _REDACTED,
         }
 
     mappings_by_slug = grammar_service._load_mappings()  # cached on service
