@@ -134,6 +134,8 @@ describe('standard runner', () => {
     readBack = async () => reply;
     await openAndAnswer(); await clickSubmit();
     expect((await screen.findByRole('alert')).textContent).toContain(UNCERTAIN);
+    // The submit button just lost the focus by being disabled: the next step takes it (654).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Kiểm tra lại lần nộp' }));
     expect(submitButton().disabled).toBe(true); expect(navigate).not.toHaveBeenCalled();
     expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
   });

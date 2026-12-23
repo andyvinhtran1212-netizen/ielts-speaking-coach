@@ -93,6 +93,15 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   // The 80-day lesson page (`embedded`) uses the room too, in the shell's `bare` mode:
   // no second top bar (FR-011); only the active runner holds the box and the lock.
   const [roomOn] = useState(() => examRoomEnabled(LISTENING_PRACTICE_SURFACE));
+  // Page without the room: the notice sits below the last question, often off screen, and the
+  // submit button that had the focus is now disabled. Bring its action into view and focus it.
+  const submitNoticeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const action = roomOn ? null : submitNoticeRef.current?.querySelector<HTMLElement>('button, a');
+    if (!action) return;
+    action.scrollIntoView?.({ block: 'center' });
+    action.focus({ preventScroll: true });
+  }, [roomOn, submitUncertainFor, submitClosedFor]);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [session, setSession] = useState<ExamRoomSession>('active');
   const [ask, setAsk] = useState<ProgrammeAskItem[]>([]);
@@ -687,9 +696,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   {mode === 'guided' ? <nav className="programme-step-actions" aria-label="Chuyển câu hỏi"><button type="button" disabled={selectedGroup === 0} onClick={() => moveToGroup(selectedGroup - 1)}>Câu trước</button><span>Có thể quay lại và sửa câu trả lời bất cứ lúc nào.</span><button type="button" disabled={selectedGroup >= groups.length - 1} onClick={() => moveToGroup(selectedGroup + 1)}>Câu tiếp theo</button></nav> : null}
 </section>;
   const submitUncertain = submitUncertainFor === state.attemptId
-    ? <div className="programme-submit-uncertain" role="alert"><p>Chưa xác nhận được bài đã nộp hay chưa. Câu trả lời của bạn vẫn được giữ trên máy này.{submitRecheck === 'failed' ? ' Vẫn chưa kiểm tra được, hãy thử lại sau ít phút.' : ''}</p><button type="button" disabled={submitRecheck === 'checking'} onClick={() => void recheckSubmit()}>{submitRecheck === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra lại lần nộp'}</button></div>
+    ? <div ref={submitNoticeRef} className="programme-submit-uncertain" role="alert"><p>Chưa xác nhận được bài đã nộp hay chưa. Câu trả lời của bạn vẫn được giữ trên máy này.{submitRecheck === 'failed' ? ' Vẫn chưa kiểm tra được, hãy thử lại sau ít phút.' : ''}</p><button type="button" disabled={submitRecheck === 'checking'} onClick={() => void recheckSubmit()}>{submitRecheck === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra lại lần nộp'}</button></div>
     : submitClosedFor === state.attemptId
-      ? <div className="programme-submit-uncertain" role="alert"><p>Lượt làm này đã đóng nên không nộp được nữa. Câu trả lời của bạn vẫn được giữ trên máy này.</p><a href={lessonHref}>Về bài học</a></div>
+      ? <div ref={submitNoticeRef} className="programme-submit-uncertain" role="alert"><p>Lượt làm này đã đóng nên không nộp được nữa. Câu trả lời của bạn vẫn được giữ trên máy này.</p><a href={lessonHref}>Về bài học</a></div>
       : null;
   if (roomOn) {
     // EXAMLISTENP-0069 FR-001: the one branch point, after every hook.
