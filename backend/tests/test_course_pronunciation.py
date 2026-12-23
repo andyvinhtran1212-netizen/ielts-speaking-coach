@@ -336,3 +336,91 @@ async def test_two_retries_cannot_both_spend_azure_calls(monkeypatch):
         )
     assert caught.value.status_code == 409
     grade.assert_not_awaited()
+
+
+# ── Mục 773 (D-964): deduplicate & sort weakest words in pronunciation summary ──
+
+def _azure_payload(words: list[dict], *, pron: float = 70.0, fluency: float = 72.0) -> dict:
+    return {
+        "NBest": [{
+            "PronScore": pron,
+            "FluencyScore": fluency,
+            "AccuracyScore": 71.0,
+            "CompletenessScore": 90.0,
+            "Words": words,
+        }]
+    }
+
+
+def _word(text: str, score: float | None, err: str = "None") -> dict:
+    item: dict = {"Word": text, "ErrorType": err}
+    if score is not None:
+        item["AccuracyScore"] = score
+    return item
+
+
+def test_m773_dedups_case_insensitively_lowest_first_and_keeps_scores_words():
+    from services import azure_pronunciation as az
+
+    payload = _azure_payload([
+        _word("the", 40),
+        _word("think", 50),
+        _word("the", 45),
+        _word("the", 30),
+        _word("The", 55),
+        _word("weather", 58),
+    ])
+    out = az._normalize(payload)
+    line = next(x for x in out["short_summary"] if "luyện phát âm các từ:" in x)
+    assert line == 'Bạn nên dành thêm thời gian luyện phát âm các từ: "the", "think", "weather".'
+    assert out["pronunciation_score"] == 70.0
+    assert out["fluency_score"] == 72.0
+    assert out["accuracy_score"] == 71.0
+    assert out["completeness_score"] == 90.0
+    assert [w["word"] for w in out["words"]] == ["the", "think", "the", "the", "The", "weather"]
+    assert out["weak_phonemes"] == az.extract_weak_phonemes(payload)
+
+
+def test_m773_skips_blank_words_and_omits_line_when_none_remain():
+    from services import azure_pronunciation as az
+
+    only_blank = az._normalize(_azure_payload([
+        _word("", 20, err="Mispronunciation"),
+        _word("   ", 10, err="Mispronunciation"),
+    ]))
+    assert not any("luyện phát âm các từ:" in x for x in only_blank["short_summary"])
+
+    no_weak = az._normalize(_azure_payload([_word("hello", 95)]))
+    assert not any("luyện phát âm các từ:" in x for x in no_weak["short_summary"])
+
+    mixed = az._normalize(_azure_payload([
+        _word("   ", 5, err="Mispronunciation"),
+        _word("think", 42),
+    ]))
+    line = next(x for x in mixed["short_summary"] if "luyện phát âm các từ:" in x)
+    assert line == 'Bạn nên dành thêm thời gian luyện phát âm các từ: "think".'
+
+
+def test_m773_unscored_last_ties_preserve_spoken_order_and_limit_4():
+    from services import azure_pronunciation as az
+
+    payload = _azure_payload([
+        _word("omitted", None, err="Omission"),
+        _word("alpha", 55),
+        _word("beta", 40),
+        _word("gamma", 40),
+        _word("delta", 20),
+        _word("epsilon", 50),
+        _word("zeta", 35),
+    ])
+    out = az._normalize(payload)
+    line = next(x for x in out["short_summary"] if "luyện phát âm các từ:" in x)
+    # Lowest 4 distinct: delta(20), zeta(35), beta(40), gamma(40) — spoken order on tie.
+    assert line == 'Bạn nên dành thêm thời gian luyện phát âm các từ: "delta", "zeta", "beta", "gamma".'
+
+    unscored_tail = az._normalize(_azure_payload([
+        _word("omitted", None, err="Omission"),
+        _word("alpha", 50),
+    ]))
+    tail_line = next(x for x in unscored_tail["short_summary"] if "luyện phát âm các từ:" in x)
+    assert tail_line == 'Bạn nên dành thêm thời gian luyện phát âm các từ: "alpha", "omitted".'
