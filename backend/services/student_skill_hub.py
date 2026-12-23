@@ -594,7 +594,13 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             or []
         )
         rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
-        delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
+        # Fail-closed (#526): writing_essays already selects "*"; only explicit
+        # hide_subbands=False exposes band in history.
+        delivered = [
+            str(r["id"])
+            for r in rows
+            if r.get("status") == "delivered" and r.get("hide_subbands") is False
+        ]
         bands: Dict[str, float] = {}
         if delivered:
             for fb in (sb.table("writing_feedback_current").select("essay_id, overall_band_score")
