@@ -8,7 +8,7 @@ import { Icon } from '@/components/ui/icon/icon';
 import { useLearnerShellPanel } from '@/components/ui/shell/learner-panel';
 import {
   markAllNotificationsRead,
-  markNotificationRead,
+  markNotificationReadBestEffort,
   type NotificationItem,
   type NotificationSummaryResponse,
 } from '@/lib/notifications-client';
@@ -33,7 +33,7 @@ export function NotificationBell({
   const [open, setOpen] = useLearnerShellPanel('notifications');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ message: string; retry: () => void } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const drawerId = useId();
@@ -91,27 +91,30 @@ export function NotificationBell({
     setActionError(null);
     try {
       if (!item.read_at) {
-        await markNotificationRead(item.id);
-        onRefresh();
+        const updated = await markNotificationReadBestEffort(item.id);
+        if (updated) onRefresh();
       }
       setOpen(false);
       navigate(notificationTargetHref(item.target));
-    } catch {
-      setActionError('Chưa đánh dấu đã đọc được. Bạn vui lòng thử lại.');
     } finally {
       setBusyId(null);
     }
   };
 
   const handleMarkAll = async () => {
-    if (markingAll || summary.unread <= 0) return;
+    if (markingAll || hasError || summary.unread <= 0) return;
     setMarkingAll(true);
     setActionError(null);
     try {
       await markAllNotificationsRead();
       onRefresh();
     } catch {
-      setActionError('Chưa đánh dấu đã đọc tất cả được. Bạn vui lòng thử lại.');
+      setActionError({
+        message: 'Chưa đánh dấu đã đọc tất cả được. Bạn vui lòng thử lại.',
+        retry: () => {
+          void handleMarkAll();
+        },
+      });
     } finally {
       setMarkingAll(false);
     }
@@ -159,20 +162,31 @@ export function NotificationBell({
           </div>
 
           <div className={styles.drawerBody}>
-            {hasError || actionError ? (
+            {hasError ? (
               <div className={styles.errorState} role="alert">
-                <p>{actionError || 'Chưa tải được thông báo. Bạn vui lòng thử lại.'}</p>
+                <p>Chưa tải được thông báo. Bạn vui lòng thử lại.</p>
                 <button type="button" className={styles.retryButton} onClick={onRefresh}>
                   <Icon name="refresh" size={16} />
                   Thử lại
                 </button>
               </div>
             ) : (
-              <NotificationList
-                items={summary.latest.slice(0, 6)}
-                onSelect={handleSelect}
-                busyId={busyId}
-              />
+              <>
+                {actionError ? (
+                  <div className={styles.inlineError} role="alert">
+                    <p>{actionError.message}</p>
+                    <button type="button" className={styles.retryButton} onClick={actionError.retry}>
+                      <Icon name="refresh" size={16} />
+                      Thử lại
+                    </button>
+                  </div>
+                ) : null}
+                <NotificationList
+                  items={summary.latest.slice(0, 6)}
+                  onSelect={handleSelect}
+                  busyId={busyId}
+                />
+              </>
             )}
           </div>
 
@@ -180,7 +194,7 @@ export function NotificationBell({
             <button
               type="button"
               className={styles.textButton}
-              disabled={markingAll || summary.unread <= 0}
+              disabled={markingAll || hasError || summary.unread <= 0}
               onClick={handleMarkAll}
             >
               Đánh dấu đã đọc tất cả

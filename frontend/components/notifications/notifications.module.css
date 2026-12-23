@@ -5,7 +5,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--av2-space-2);
-  min-height: var(--av2-control-sm);
+  min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-mark);
   border-radius: var(--av2-radius);
@@ -246,6 +246,23 @@
   font-size: var(--av2-fs-14);
 }
 
+.inlineError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-mark);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+}
+
+.inlineError p {
+  margin: 0;
+}
+
 .textButton,
 .primaryLink,
 .retryButton,
@@ -340,9 +357,6 @@
 }
 
 @media (max-width: 767px) {
-  .overdueBadge {
-    min-height: var(--av2-control-md);
-  }
   .drawer {
     display: none;
   }

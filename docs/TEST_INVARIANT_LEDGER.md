@@ -1438,3 +1438,7 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+
+## `skill-hub.test.tsx` Speaking card fetch assertion — 2026-12-24 (Mục 750 PR 4 / NOTIFY-0079)
+
+`LearnerFrame` now fetches `/api/notifications/summary` for the header bell and overdue badge on every v2 learner screen, including `/speaking`. Updated the loading and error branches of `SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do not render or fetch the 3 Speaking cards` in `frontend/tests/react/skill-hub.test.tsx` from `expect(getWith).not.toHaveBeenCalled()` to `expect(getWith.mock.calls.filter(([url]) => String(url).startsWith('/api/speaking/'))).toHaveLength(0)`, matching the existing assertion on the blocked and other-skill branches so the invariant continues to verify that no Speaking card API is requested.

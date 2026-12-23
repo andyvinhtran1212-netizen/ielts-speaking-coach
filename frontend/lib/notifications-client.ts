@@ -9,11 +9,15 @@ import type { components } from '@/types/api';
 
 export type NotificationItem = components['schemas']['NotificationOut'];
 export type NotificationListResponse = components['schemas']['NotificationListOut'];
-export type NotificationSummaryResponse = components['schemas']['NotificationSummaryOut'];
+// PR 2 returns `overdue: number | null` when overdue counting fails or is stale (keep bell intact).
+export type NotificationSummaryResponse = Omit<components['schemas']['NotificationSummaryOut'], 'overdue'> & {
+  overdue: number | null;
+};
 export type NotificationReadResponse = components['schemas']['NotificationReadOut'];
 export type NotificationReadAllResponse = components['schemas']['NotificationReadAllOut'];
 
 const DEFAULT_POLL_SECONDS = 60;
+const READ_BEFORE_NAV_TIMEOUT_MS = 1500;
 
 export function getNotifyPollMs(): number {
   if (typeof window === 'undefined') return DEFAULT_POLL_SECONDS * 1000;
@@ -46,6 +50,30 @@ export function markNotificationRead(id: string): Promise<NotificationReadRespon
   );
 }
 
+/**
+ * Best-effort mark-as-read before navigating to a notification target.
+ * Never blocks navigation longer than `timeoutMs` and swallows network/5xx errors.
+ */
+export function markNotificationReadBestEffort(
+  id: string,
+  timeoutMs = READ_BEFORE_NAV_TIMEOUT_MS,
+): Promise<NotificationReadResponse | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: NotificationReadResponse | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    markNotificationRead(id).then(
+      (res) => finish(res),
+      () => finish(null),
+    );
+  });
+}
+
 export function markAllNotificationsRead(): Promise<NotificationReadAllResponse> {
   return postBrowserJsonAt('/api/notifications/read-all', '/api/notifications/read-all', {});
 }
@@ -53,8 +81,21 @@ export function markAllNotificationsRead(): Promise<NotificationReadAllResponse>
 export type NotificationsSummaryState =
   | { status: 'idle'; summary: null; error: false }
   | { status: 'loading'; summary: null; error: false }
-  | { status: 'ready'; summary: NotificationSummaryResponse; error: false }
+  | { status: 'ready'; summary: NotificationSummaryResponse; error: boolean }
   | { status: 'error'; summary: null; error: true };
+
+function keepPreviousOnError(
+  prev: { accountId: string; state: NotificationsSummaryState } | null,
+  accountId: string,
+): { accountId: string; state: NotificationsSummaryState } {
+  if (prev?.accountId === accountId && prev.state.status === 'ready') {
+    return {
+      accountId,
+      state: { status: 'ready', summary: prev.state.summary, error: true },
+    };
+  }
+  return { accountId, state: { status: 'error', summary: null, error: true } };
+}
 
 /**
  * Poll `/api/notifications/summary` for the signed-in learner while the tab is visible.
@@ -86,15 +127,16 @@ export function useNotificationsSummary(accountId: string | null): {
       fetchNotificationsSummary(abort.signal).then(
         (data) => {
           if (!active || abort.signal.aborted) return;
-          if (!data || typeof data.enabled !== 'boolean' || typeof data.overdue !== 'number') {
-            setRecord({ accountId, state: { status: 'error', summary: null, error: true } });
+          const validOverdue = data?.overdue === null || typeof data?.overdue === 'number';
+          if (!data || typeof data.enabled !== 'boolean' || !validOverdue) {
+            setRecord((prev) => keepPreviousOnError(prev, accountId));
             return;
           }
           setRecord({ accountId, state: { status: 'ready', summary: data, error: false } });
         },
         () => {
           if (!active || abort.signal.aborted) return;
-          setRecord({ accountId, state: { status: 'error', summary: null, error: true } });
+          setRecord((prev) => keepPreviousOnError(prev, accountId));
         },
       );
     };

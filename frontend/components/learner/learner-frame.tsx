@@ -90,8 +90,9 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
     email,
     initials: learnerInitials(displayName, email),
   };
-  const overdueSlot = notifState.status === 'ready' && notifState.summary.overdue > 0
-    ? <OverdueBadge count={notifState.summary.overdue} />
+  const overdueCount = notifState.status === 'ready' && !notifState.error ? notifState.summary.overdue : null;
+  const overdueSlot = typeof overdueCount === 'number' && overdueCount > 0
+    ? <OverdueBadge count={overdueCount} />
     : undefined;
   const notificationsSlot = notifState.status === 'ready' && notifState.summary.enabled
     ? (

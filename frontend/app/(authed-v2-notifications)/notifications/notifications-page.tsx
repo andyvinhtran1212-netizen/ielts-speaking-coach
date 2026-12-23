@@ -2,7 +2,9 @@
 
 // /notifications — full learner notification feed (NOTIFY-0079 / G11-T11).
 // Reachable without activation gate (FR-010). Signed-out visitors redirect to /login.
-import { useCallback, useEffect, useState } from 'react';
+// Note: `?open=` handling for `broadcast`/`survey` targets is deferred to a follow-up PR
+// until those notification producers ship.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { NotificationList } from '@/components/notifications/notification-list';
@@ -12,7 +14,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import {
   fetchNotificationsList,
   markAllNotificationsRead,
-  markNotificationRead,
+  markNotificationReadBestEffort,
   useNotificationsSummary,
   type NotificationItem,
 } from '@/lib/notifications-client';
@@ -22,22 +24,38 @@ import {
 } from '@/lib/notification-target-model.mjs';
 import styles from '@/components/notifications/notifications.module.css';
 
+type InlineActionError = {
+  message: string;
+  retry: () => void;
+};
+
 export function NotificationsPage() {
   const { status, user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const activeKind = searchParams?.get('kind') ?? '';
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  const activeKey = `${accountId ?? ''}\u0000${activeKind}`;
 
   const { state: summaryState, refresh: refreshSummary } = useNotificationsSummary(accountId);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<InlineActionError | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+
+  // Monotonic generation + active filter/account refs prevent late "Xem thêm"
+  // responses from mixing into a newly selected filter or account.
+  const requestGenRef = useRef(0);
+  const activeKeyRef = useRef(activeKey);
+  const loadedKeyRef = useRef<string | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+
+  activeKeyRef.current = activeKey;
 
   useEffect(() => {
     if (status === 'signed-out') window.location.replace('/login');
@@ -45,23 +63,41 @@ export function NotificationsPage() {
 
   useEffect(() => {
     if (!accountId) return undefined;
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    requestGenRef.current += 1;
+    const gen = requestGenRef.current;
+    const key = `${accountId}\u0000${activeKind}`;
     const abort = new AbortController();
+
+    if (loadedKeyRef.current !== key) {
+      setItems([]);
+      setNextCursor(null);
+      loadedKeyRef.current = key;
+    }
     setLoading(true);
-    setError(null);
+    setLoadingMore(false);
+    setLoadError(null);
+    setActionError(null);
+
     fetchNotificationsList({ kind: activeKind || undefined, limit: 20 }, abort.signal).then(
       (res) => {
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted || gen !== requestGenRef.current || activeKeyRef.current !== key) return;
         setItems(res.items ?? []);
         setNextCursor(res.next_cursor ?? null);
         setLoading(false);
       },
       () => {
-        if (abort.signal.aborted) return;
-        setError('Chưa tải được danh sách thông báo. Bạn vui lòng thử lại.');
+        if (abort.signal.aborted || gen !== requestGenRef.current || activeKeyRef.current !== key) return;
+        setLoadError('Chưa tải được danh sách thông báo. Bạn vui lòng thử lại.');
         setLoading(false);
       },
     );
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+    };
   }, [accountId, activeKind, reloadTick]);
 
   const reload = useCallback(() => {
@@ -69,66 +105,91 @@ export function NotificationsPage() {
     refreshSummary();
   }, [refreshSummary]);
 
-  const handleLoadMore = async () => {
-    if (!nextCursor || loadingMore) return;
+  const handleLoadMore = useCallback(async () => {
+    if (!accountId || !nextCursor || loadingMore) return;
+    const gen = requestGenRef.current;
+    const key = activeKeyRef.current;
+    const cursor = nextCursor;
+    const kind = activeKind || undefined;
+    const abort = new AbortController();
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = abort;
+
     setLoadingMore(true);
-    setError(null);
+    setActionError(null);
     try {
-      const res = await fetchNotificationsList({
-        kind: activeKind || undefined,
-        cursor: nextCursor,
-        limit: 20,
-      });
+      const res = await fetchNotificationsList({ kind, cursor, limit: 20 }, abort.signal);
+      if (abort.signal.aborted || gen !== requestGenRef.current || activeKeyRef.current !== key) return;
       setItems((prev) => [...prev, ...(res.items ?? [])]);
       setNextCursor(res.next_cursor ?? null);
     } catch {
-      setError('Chưa tải thêm được thông báo. Bạn vui lòng thử lại.');
+      if (abort.signal.aborted || gen !== requestGenRef.current || activeKeyRef.current !== key) return;
+      setActionError({
+        message: 'Chưa tải thêm được thông báo. Bạn vui lòng thử lại.',
+        retry: () => {
+          void handleLoadMore();
+        },
+      });
     } finally {
-      setLoadingMore(false);
+      if (loadMoreAbortRef.current === abort) {
+        loadMoreAbortRef.current = null;
+      }
+      if (!abort.signal.aborted && gen === requestGenRef.current && activeKeyRef.current === key) {
+        setLoadingMore(false);
+      }
     }
-  };
+  }, [accountId, activeKind, loadingMore, nextCursor]);
 
   const handleSelect = async (item: NotificationItem) => {
     setBusyId(item.id);
-    setError(null);
+    setActionError(null);
     try {
       if (!item.read_at) {
-        const updated = await markNotificationRead(item.id);
-        setItems((prev) =>
-          prev.map((row) => (row.id === item.id ? { ...row, read_at: updated.read_at } : row)),
-        );
-        refreshSummary();
+        const updated = await markNotificationReadBestEffort(item.id);
+        if (updated) {
+          setItems((prev) =>
+            prev.map((row) => (row.id === item.id ? { ...row, read_at: updated.read_at } : row)),
+          );
+          refreshSummary();
+        }
       }
       window.location.assign(notificationTargetHref(item.target));
-    } catch {
-      setError('Chưa đánh dấu đã đọc được. Bạn vui lòng thử lại.');
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleMarkAll = async () => {
+  const handleMarkAll = useCallback(async () => {
     if (markingAll) return;
     setMarkingAll(true);
-    setError(null);
+    setActionError(null);
     try {
       await markAllNotificationsRead();
       reload();
     } catch {
-      setError('Chưa đánh dấu đã đọc tất cả được. Bạn vui lòng thử lại.');
+      setActionError({
+        message: 'Chưa đánh dấu đã đọc tất cả được. Bạn vui lòng thử lại.',
+        retry: () => {
+          void handleMarkAll();
+        },
+      });
     } finally {
       setMarkingAll(false);
     }
-  };
+  }, [markingAll, reload]);
 
   const handleFilter = (kind: string) => {
     router.push(kind ? `/notifications?kind=${encodeURIComponent(kind)}` : '/notifications');
   };
 
-  const unread = summaryState.status === 'ready'
+  const unread = summaryState.status === 'ready' && !summaryState.error
     ? summaryState.summary.unread
     : items.filter((i) => !i.read_at).length;
-  const overdue = summaryState.status === 'ready' ? summaryState.summary.overdue : 0;
+  const overdue = summaryState.status === 'ready'
+    && !summaryState.error
+    && typeof summaryState.summary.overdue === 'number'
+    ? summaryState.summary.overdue
+    : 0;
 
   return (
     <section className={styles.page} aria-label="Thông báo">
@@ -173,9 +234,9 @@ export function NotificationsPage() {
       </div>
 
       <div className={styles.card}>
-        {error ? (
+        {loadError ? (
           <div className={styles.errorState} role="alert">
-            <p>{error}</p>
+            <p>{loadError}</p>
             <button type="button" className={styles.retryButton} onClick={reload}>
               <Icon name="refresh" size={16} />
               Thử lại
@@ -186,7 +247,18 @@ export function NotificationsPage() {
             <p>Đang tải thông báo…</p>
           </div>
         ) : (
-          <NotificationList items={items} onSelect={handleSelect} busyId={busyId} />
+          <>
+            {actionError ? (
+              <div className={styles.inlineError} role="alert">
+                <p>{actionError.message}</p>
+                <button type="button" className={styles.retryButton} onClick={actionError.retry}>
+                  <Icon name="refresh" size={16} />
+                  Thử lại
+                </button>
+              </div>
+            ) : null}
+            <NotificationList items={items} onSelect={handleSelect} busyId={busyId} />
+          </>
         )}
       </div>
 
