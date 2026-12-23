@@ -160,6 +160,7 @@ draft -> approved -> implementing -> verified -> shipped
 | LISTENLEASE-0105 | A resumed Listening test keeps every recovered answer and the recording volume control | approved | high | [spec](0105-listening-answer-write-lease/spec.md) |
 | WRITINGSELF-0106 | Học viên có mã Writing tự chọn đề trong Kho đề, tự nộp bài để AI chấm, tối đa 3 bài mỗi ngày | approved | high | [spec](0106-writing-self-practice/spec.md) |
 | CONTENTCODES-0107 | Canonical content codes, registry, aliases, classification columns, and D-031 rules across all four skills | draft | high | [spec](0107-content-codes-registry/spec.md) |
+| SERVERCHECK-0108 | Self-study quiz answers are graded on the server one question at a time and self-study banks ship without answer keys (Phase 1 of SERVERCHECK-0046) | approved | high | [spec](0108-quiz-server-check-phase1/spec.md) |
 
 Progress and remaining acceptance are reconciled in [the implementation status ledger](IMPLEMENTATION_STATUS.md). A deployed application does not by itself close a feature acceptance gate.
 

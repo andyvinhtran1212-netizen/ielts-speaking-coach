@@ -12,6 +12,7 @@ Status: **draft, not approved**. Job 1j2 (PC-J412 + addendum PC-J412R2 +
 Leader addenda 30/10 21:27, 22:12, 22:14) writes the spec only. Build (step 2)
 starts only after Vinh approves this spec on `staging` and is queued by the
 Leader as a separate job.
+Đợt 1 đã duyệt riêng (`D-913`, `T001, T002, T003, T005, T006`, `0` migration) được tách sang [`SERVERCHECK-0108`](../0108-quiz-server-check-phase1/spec.md); `0046` giữ nguyên `draft` cho đợt 2.
 Spec number: **0046**, allocated by FD on 02/11 09:35 (spec number register,
 `/workspace/cc-jobs/spec-number-register.md`).
 Origin: SA-BANK-ANSWERS (`/workspace/qa/sa-bank-answers/report.md` §5 items
