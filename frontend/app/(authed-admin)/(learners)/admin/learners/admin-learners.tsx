@@ -208,7 +208,16 @@ export function AdminLearners() {
     setBusy(true); setBanner(null); setCsvErrors([]);
     try {
       const out = await importDirectoryLearners(file);
-      const errors = out.errors.map((e) => (typeof e === 'string' ? e : JSON.stringify(e)));
+      const errors = out.errors.map((e) => {
+        if (typeof e === 'string') return e;
+        if (e && typeof e === 'object') {
+          const item = e as { row?: unknown; code?: unknown; error?: unknown };
+          const head = [item.row != null && item.row !== '' ? `Dòng ${item.row}` : '', item.code ? String(item.code) : ''].filter(Boolean).join(' · ');
+          const reason = item.error != null ? String(item.error) : JSON.stringify(e);
+          return head ? `${head}: ${reason}` : reason;
+        }
+        return String(e);
+      });
       setCsvErrors(errors);
       await reload(`Đã import ${out.imported} học viên${errors.length ? `; ${errors.length} dòng cần kiểm tra.` : '.'}`);
     } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }

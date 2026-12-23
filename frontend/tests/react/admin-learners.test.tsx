@@ -180,7 +180,28 @@ describe('AdminLearners', () => {
     await act(async () => { fireEvent.change(input, { target: { files: [file] } }); });
     expect(api.upload).toHaveBeenCalledTimes(2);
     expect(await screen.findByText('Đã import 1 học viên; 1 dòng cần kiểm tra.')).toBeTruthy();
-    expect(screen.getByText(/Already exists/)).toBeTruthy();
+    expect(screen.getByText('Dòng 3: Already exists')).toBeTruthy();
+  });
+
+  it('formats structured CSV import errors in Vietnamese instead of raw JSON', async () => {
+    api.upload.mockResolvedValueOnce({
+      imported: 1,
+      errors: [
+        { row: 3, code: 'HV012', error: 'target_band phải từ 0 đến 9.' },
+        { row: 5, code: '', error: 'Thiếu student_code hoặc full_name.' },
+        'Lỗi chung',
+      ],
+    });
+    render(<AdminLearners />);
+    await screen.findByText('Người u-1');
+    const file = new File(['student_code,full_name\nHV-1,Một học viên'], 'learners.csv', { type: 'text/csv' });
+    const input = screen.getByLabelText('Chọn tệp CSV học viên') as HTMLInputElement;
+    await act(async () => { fireEvent.change(input, { target: { files: [file] } }); });
+    expect(await screen.findByText('Đã import 1 học viên; 3 dòng cần kiểm tra.')).toBeTruthy();
+    expect(screen.getByText('Dòng 3 · HV012: target_band phải từ 0 đến 9.')).toBeTruthy();
+    expect(screen.getByText('Dòng 5: Thiếu student_code hoặc full_name.')).toBeTruthy();
+    expect(screen.getByText('Lỗi chung')).toBeTruthy();
+    expect(screen.queryByText(/"row":/)).toBeNull();
   });
 
   it('hides reminder actions in the bulk bar and quick drawer until /admin/notifications is live (K-D52-S027)', async () => {
