@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   buildFulltestImportReceipt,
@@ -22,6 +24,8 @@ import {
   routeFulltestFile,
   validateFulltestFiles,
 } from '@/lib/admin-listening-fulltest-import-model.mjs';
+
+import styles from './admin-listening-fulltest-import.module.css';
 
 type Field = 'questionPaper' | 'solution' | 'timings' | 'audio';
 type Files = Record<Field, File | null>;
@@ -121,6 +125,8 @@ function uploadCommit(files: Files, mini: boolean, token: string, progress: (loa
 
 export function AdminListeningFulltestImport() {
   const profile = useAdminProfile();
+  const publishDescId = useId();
+  const discardDescId = useId();
   const [files, setFiles] = useState<Files>(EMPTY_FILES);
   const [mini, setMini] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -410,72 +416,84 @@ export function AdminListeningFulltestImport() {
     catch { if (activeAccount.current === account) setError('Trình duyệt không cho phép copy IMG-PROMPT.'); }
   };
 
-  return <main className="alfi-shell">
-    <nav className="alfi-breadcrumb" aria-label="Điều hướng phân cấp"><a href="/admin/listening/tests">Kho test</a><span>/</span><span>Nhập đề đầy đủ</span></nav>
-    <header className="alfi-hero">
-      <div><p className="alc-eyebrow">Listening · Nhập liệu có kiểm soát</p><h1>Import một test, giữ trọn bằng chứng</h1><p>Bốn file đi qua cùng một dấu vân tay, dry-run fail-loud và canonical readback. Upload chỉ tạo <strong>Draft</strong>; phát hành là một quyết định riêng.</p></div>
-      <div className="alfi-hero__truth"><span className={`adm-status-pill ${canonical?.status === 'published' ? 'is-live' : canonical ? 'is-new' : 'is-muted'}`}>{canonical ? canonical.status : 'Chưa ghi dữ liệu'}</span><small>{busy ? sleepLabel[busy] : 'Không dùng JWT nhập tay'}</small></div>
+  return <AdminV2Page className="alfi-shell">
+    <nav className={cx('alfi-breadcrumb', styles.breadcrumb)} aria-label="Điều hướng phân cấp"><a href="/admin/listening/tests">Kho test</a><span aria-hidden="true">/</span><span>Nhập đề đầy đủ</span></nav>
+    <header className={cx('alfi-hero', styles.hero)}>
+      <div><p className={adminV2Styles.eyebrow}>Listening · Nhập liệu có kiểm soát</p><h1 className={styles.heroTitle}>Import một test, giữ trọn bằng chứng</h1><p className={styles.heroCopy}>Bốn file đi qua cùng một dấu vân tay, dry-run fail-loud và canonical readback. Upload chỉ tạo <strong>Draft</strong>; phát hành là một quyết định riêng.</p></div>
+      <div className={cx('alfi-hero__truth', styles.heroTruth)}><span className={cx('adm-status-pill', adminV2Styles.pill, canonical?.status === 'published' ? adminV2Styles.pillOk : canonical ? adminV2Styles.pillWarn : undefined)}>{canonical ? canonical.status : 'Chưa ghi dữ liệu'}</span><small>{busy ? sleepLabel[busy] : 'Không dùng JWT nhập tay'}</small></div>
     </header>
 
-    <ol className="alfi-steps" aria-label="Tiến trình import">
-      <li className={!preview ? 'is-current' : 'is-done'}><span>1</span><div><strong>Khóa pack</strong><small>4 file + SHA-256</small></div></li>
-      <li className={preview && !canonical ? 'is-current' : canonical ? 'is-done' : ''}><span>2</span><div><strong>Kiểm định</strong><small>Cấu trúc + mốc giờ + đáp án</small></div></li>
-      <li className={canonical ? 'is-current' : ''}><span>3</span><div><strong>Đọc lại</strong><small>Bản nháp → Đã phát hành</small></div></li>
+    <ol className={cx('alfi-steps', styles.steps)} aria-label="Tiến trình import">
+      <li className={cx(styles.step, !preview ? styles.stepCurrent : styles.stepDone)}><span className={styles.stepNum}>1</span><div className={styles.stepBody}><strong>Khóa pack</strong><small>4 file + SHA-256</small></div></li>
+      <li className={cx(styles.step, preview && !canonical ? styles.stepCurrent : canonical ? styles.stepDone : undefined)}><span className={styles.stepNum}>2</span><div className={styles.stepBody}><strong>Kiểm định</strong><small>Cấu trúc + mốc giờ + đáp án</small></div></li>
+      <li className={cx(styles.step, canonical ? styles.stepCurrent : undefined)}><span className={styles.stepNum}>3</span><div className={styles.stepBody}><strong>Đọc lại</strong><small>Bản nháp → Đã phát hành</small></div></li>
     </ol>
 
-    {pending && <section className="alfi-receipt" aria-labelledby="alfi-receipt-title">
-      <div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="alfi-receipt-title">Lượt import {pending.testId} cần đối chiếu</h2><p>Receipt được tạo lúc {new Date(pending.startedAt).toLocaleString('vi-VN')}. Không chọn lại file hoặc gửi POST lần hai cho tới khi backend chứng minh kết quả.</p></div>
-      <div><button className="adm-btn-primary" type="button" disabled={Boolean(busy)} onClick={() => void reconcile()}>Đối chiếu canonical</button><a className="adm-btn-secondary" href={fulltestTestsHref(pending.testId)}>Mở Kho test</a><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => setDialog('discard-receipt')}>Bỏ receipt…</button></div>
+    {pending && <section className={cx('alfi-receipt', styles.receipt)} aria-labelledby="alfi-receipt-title">
+      <div><p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p><h2 id="alfi-receipt-title" className={styles.receiptTitle}>Lượt import {pending.testId} cần đối chiếu</h2><p className={styles.receiptCopy}>Receipt được tạo lúc {new Date(pending.startedAt).toLocaleString('vi-VN')}. Không chọn lại file hoặc gửi POST lần hai cho tới khi backend chứng minh kết quả.</p></div>
+      <div className={styles.receiptActions}><Button variant="primary" size="md" className="adm-btn-primary" disabled={Boolean(busy)} onClick={() => void reconcile()}>Đối chiếu canonical</Button><Button variant="secondary" size="md" href={fulltestTestsHref(pending.testId)}>Mở Kho test</Button><Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => setDialog('discard-receipt')}>Bỏ receipt…</Button></div>
     </section>}
 
-    {error && <div className="alc-banner is-error" role="alert"><strong>Cần kiểm tra</strong><span>{error}</span></div>}
-    {notice && <div className="alc-banner is-success" role="status"><strong>Đã đối chiếu</strong><span>{notice}</span></div>}
+    {error && <Notice kind="error" className="alc-banner is-error"><strong>Cần kiểm tra</strong> <span>{error}</span></Notice>}
+    {notice && <Notice kind="success" className="alc-banner is-success"><strong>Đã đối chiếu</strong> <span>{notice}</span></Notice>}
 
-    <div className="alfi-workspace">
-      <div className="alfi-main">
-        <section className="alfi-card" aria-labelledby="alfi-pack-title">
-          <div className="alfi-card__head"><div><p className="alc-eyebrow">01 · Thành phần gói đề</p><h2 id="alfi-pack-title">Chọn đủ bốn nguồn</h2><p>Kéo cả pack vào một ô để tự phân loại, hoặc chọn từng file. Đổi bất kỳ file nào sẽ hủy kết quả dry-run cũ.</p></div><span>{Object.values(files).filter(Boolean).length}/4 file</span></div>
-          <div className="alfi-file-grid">
+    <div className={cx('alfi-workspace', styles.workspace)}>
+      <div className={cx('alfi-main', styles.main)}>
+        <section className={cx('alfi-card', styles.card)} aria-labelledby="alfi-pack-title">
+          <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>01 · Thành phần gói đề</p><h2 id="alfi-pack-title" className={styles.cardTitle}>Chọn đủ bốn nguồn</h2><p className={styles.cardCopy}>Kéo cả pack vào một ô để tự phân loại, hoặc chọn từng file. Đổi bất kỳ file nào sẽ hủy kết quả dry-run cũ.</p></div><span className={styles.cardCount}>{Object.values(files).filter(Boolean).length}/4 file</span></div>
+          <div className={styles.fileGrid}>
             {FILE_SLOTS.map((slot) => <FileSlot key={slot.field} field={slot.field} label={SLOT_COPY[slot.field].label} file={files[slot.field]} disabled={locked} error={attempted ? validation.errors[slot.field] : null} onFiles={assign} />)}
           </div>
-          <div className="alfi-pack-footer">
-            <label className="alfi-switch"><input type="checkbox" checked={mini} disabled={locked} onChange={(event) => { setMini(event.target.checked); invalidate(); }} /><span><strong>Pack này là Mini test</strong><small>Mini hợp lệ phải đúng 1 section; UI kiểm lại ở dry-run và canonical GET.</small></span></label>
-            <div className="alfi-templates"><span>Tệp mẫu</span><a href="/templates/listening/ILR_LIS_001_Question_Paper.md" download>Mẫu đề thi</a><a href="/templates/listening/ILR_LIS_001_Solution.md" download>Mẫu đáp án</a><a href="/templates/listening/timings.json" download>timings.json</a></div>
+          <div className={styles.packFooter}>
+            <label className={styles.switchLabel}><input type="checkbox" checked={mini} disabled={locked} onChange={(event) => { setMini(event.target.checked); invalidate(); }} /><span><strong>Pack này là Mini test</strong><small>Mini hợp lệ phải đúng 1 section; UI kiểm lại ở dry-run và canonical GET.</small></span></label>
+            <div className={styles.templates}><span>Tệp mẫu</span><a href="/templates/listening/ILR_LIS_001_Question_Paper.md" download>Mẫu đề thi</a><a href="/templates/listening/ILR_LIS_001_Solution.md" download>Mẫu đáp án</a><a href="/templates/listening/timings.json" download>timings.json</a></div>
           </div>
         </section>
 
-        {preview && <section className="alfi-card" aria-labelledby="alfi-preview-title">
-          <div className="alfi-card__head"><div><p className="alc-eyebrow">02 · Kết quả kiểm định</p><h2 id="alfi-preview-title">{preview.ok ? 'Parser đã đọc trọn pack' : 'Pack chưa qua cổng kiểm định'}</h2><p>{preview.testId || 'Chưa xác định Test ID'} · {preview.sectionCount ?? '—'} section · {preview.questionCount ?? '—'} câu · {imageBlocks.length} block cần ảnh</p></div><span className={`adm-status-pill ${preview.ok ? preview.duplicate ? 'is-warning' : 'is-live' : 'is-failed'}`}>{preview.ok ? preview.duplicate ? 'Trùng Test ID' : 'Hợp lệ' : 'Có lỗi'}</span></div>
-          {!!preview.errors.length && <div className="alfi-findings is-error"><strong>Lỗi chặn import</strong><ul>{preview.errors.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></div>}
-          {!!preview.warnings.length && <div className="alfi-findings is-warning"><strong>Cảnh báo cần đọc</strong><ul>{preview.warnings.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></div>}
-          {preview.duplicate && <div className="alfi-duplicate"><div><strong>Không archive trong lúc upload</strong><p>Mở Kho test, archive bản đang active bằng flow có xác nhận và GET readback, rồi quay lại chạy dry-run mới.</p></div><a className="adm-btn-secondary" href={fulltestTestsHref(preview.testId)}>Xử lý {preview.testId}</a></div>}
-          {!!sections.length && <div className="alfi-sections">{sections.map((section) => <details key={section.number} open={section.number === 1}><summary><span>Phần {section.number}</span><small>{section.questions.length} câu</small></summary><div className="alfi-question-list">{section.questions.map((question) => <article key={question.number}><span className="alfi-qnum">{question.number}</span><div><p>{question.prompt || 'Không có prompt hiển thị'}</p>{!!question.options.length && <ol>{question.options.map((option, index) => <li key={`${question.number}-${index}`}><b>{option.label || String.fromCharCode(65 + index)}.</b> {option.text}</li>)}</ol>}<small>{question.questionType ? <>{question.questionType} · </> : null}Đáp án <strong>{question.answer || '—'}</strong></small></div></article>)}</div>{imageBlocks.filter((block) => block.section === section.number).map((block) => { const key = `${block.section}-${block.first}-${block.last}`; return <div className="alfi-image-prompt" key={key}><div><strong>IMG-PROMPT · câu {block.first}{block.last === block.first ? '' : `–${block.last}`}</strong><button type="button" onClick={() => void copyPrompt(key, block.prompt)}>{copied === key ? 'Đã sao chép' : 'Sao chép prompt'}</button></div><pre>{block.prompt}</pre></div>; })}</details>)}</div>}
+        {preview && <section className={cx('alfi-card', styles.card)} aria-labelledby="alfi-preview-title">
+          <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>02 · Kết quả kiểm định</p><h2 id="alfi-preview-title" className={styles.cardTitle}>{preview.ok ? 'Parser đã đọc trọn pack' : 'Pack chưa qua cổng kiểm định'}</h2><p className={styles.cardCopy}>{preview.testId || 'Chưa xác định Test ID'} · {preview.sectionCount ?? '—'} section · {preview.questionCount ?? '—'} câu · {imageBlocks.length} block cần ảnh</p></div><span className={cx('adm-status-pill', adminV2Styles.pill, preview.ok ? preview.duplicate ? adminV2Styles.pillWarn : adminV2Styles.pillOk : styles.pillFail)}>{preview.ok ? preview.duplicate ? 'Trùng Test ID' : 'Hợp lệ' : 'Có lỗi'}</span></div>
+          {!!preview.errors.length && <div className={cx(styles.findings, styles.findingsError)}><strong>Lỗi chặn import</strong><ul>{preview.errors.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></div>}
+          {!!preview.warnings.length && <div className={cx(styles.findings, styles.findingsWarning)}><strong>Cảnh báo cần đọc</strong><ul>{preview.warnings.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></div>}
+          {preview.duplicate && <div className={styles.duplicate}><div><strong>Không archive trong lúc upload</strong><p>Mở Kho test, archive bản đang active bằng flow có xác nhận và GET readback, rồi quay lại chạy dry-run mới.</p></div><Button variant="secondary" size="sm" href={fulltestTestsHref(preview.testId)}>Xử lý {preview.testId}</Button></div>}
+          {!!sections.length && <div className={styles.sections}>{sections.map((section) => <details key={section.number} open={section.number === 1}><summary><span>Phần {section.number}</span><small>{section.questions.length} câu</small></summary><div className={styles.questionList}>{section.questions.map((question) => <article key={question.number}><span className={styles.qnum}>{question.number}</span><div><p>{question.prompt || 'Không có prompt hiển thị'}</p>{!!question.options.length && <ol>{question.options.map((option, index) => <li key={`${question.number}-${index}`}><b>{option.label || String.fromCharCode(65 + index)}.</b> {option.text}</li>)}</ol>}<small>{question.questionType ? <>{question.questionType} · </> : null}Đáp án <strong>{question.answer || '—'}</strong></small></div></article>)}</div>{imageBlocks.filter((block) => block.section === section.number).map((block) => { const key = `${block.section}-${block.first}-${block.last}`; return <div className={styles.imagePrompt} key={key}><div className={styles.imagePromptHead}><strong>IMG-PROMPT · câu {block.first}{block.last === block.first ? '' : `–${block.last}`}</strong><Button variant="secondary" size="sm" onClick={() => void copyPrompt(key, block.prompt)}>{copied === key ? 'Đã sao chép' : 'Sao chép prompt'}</Button></div><pre>{block.prompt}</pre></div>; })}</details>)}</div>}
         </section>}
 
-        {canonical && <section className="alfi-card alfi-result" aria-labelledby="alfi-result-title">
-          <div className="alc-banner is-warning" role="status"><span>{PUBLIC_VISIBILITY_WARNING} <a href={fulltestTestsHref(canonical.testId)}>Mở Kho test</a></span></div>
-          <div className="alfi-card__head"><div><p className="alc-eyebrow">03 · Kết quả xác nhận</p><h2 id="alfi-result-title">{canonical.testId} đã được backend xác nhận</h2><p>{canonical.title} · {canonical.type === 'mini' ? 'Mini test' : 'Full test'} · {canonical.sectionCount} section</p></div><span className={`adm-status-pill ${canonical.status === 'published' ? 'is-live' : canonical.status === 'archived' ? 'is-failed' : 'is-new'}`}>{canonical.status}</span></div>
-          {commitAck && <dl className="alfi-metrics"><div><dt>Số phần</dt><dd>{commitAck.sectionsCreated}</dd></div><div><dt>Khối bài tập</dt><dd>{commitAck.exercisesCreated}</dd></div><div><dt>Âm thanh</dt><dd>{formatFulltestBytes(commitAck.sizeBytes)}</dd></div><div><dt>Thời lượng</dt><dd>{Math.round(commitAck.durationSeconds / 60)} phút</dd></div></dl>}
-          <div className="alfi-result-actions"><a className="adm-btn-secondary" href={`/admin/listening/tests/${encodeURIComponent(canonical.id)}`}>Mở trang chi tiết đề</a><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => void refreshCanonical()}>Đọc lại trạng thái</button>{canonical.status === 'draft' && <button className="adm-btn-primary" type="button" disabled={Boolean(busy)} onClick={() => setDialog('publish')}>Phát hành…</button>}<button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={reset}>Nhập gói khác</button></div>
+        {canonical && <section className={cx('alfi-card alfi-result', styles.card)} aria-labelledby="alfi-result-title">
+          <Notice kind="warning" live="status" className="alc-banner is-warning"><span>{PUBLIC_VISIBILITY_WARNING} <a className={styles.warningLink} href={fulltestTestsHref(canonical.testId)}>Mở Kho test</a></span></Notice>
+          <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>03 · Kết quả xác nhận</p><h2 id="alfi-result-title" className={styles.cardTitle}>{canonical.testId} đã được backend xác nhận</h2><p className={styles.cardCopy}>{canonical.title} · {canonical.type === 'mini' ? 'Mini test' : 'Full test'} · {canonical.sectionCount} section</p></div><span className={cx('adm-status-pill', adminV2Styles.pill, canonical.status === 'published' ? adminV2Styles.pillOk : canonical.status === 'archived' ? styles.pillFail : adminV2Styles.pillWarn)}>{canonical.status}</span></div>
+          {commitAck && <dl className={styles.metrics}><div><dt>Số phần</dt><dd>{commitAck.sectionsCreated}</dd></div><div><dt>Khối bài tập</dt><dd>{commitAck.exercisesCreated}</dd></div><div><dt>Âm thanh</dt><dd>{formatFulltestBytes(commitAck.sizeBytes)}</dd></div><div><dt>Thời lượng</dt><dd>{Math.round(commitAck.durationSeconds / 60)} phút</dd></div></dl>}
+          <div className={styles.resultActions}><Button variant="secondary" size="md" href={`/admin/listening/tests/${encodeURIComponent(canonical.id)}`}>Mở trang chi tiết đề</Button><Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => void refreshCanonical()}>Đọc lại trạng thái</Button>{canonical.status === 'draft' && <Button variant="primary" size="md" className="adm-btn-primary" disabled={Boolean(busy)} onClick={() => setDialog('publish')}>Phát hành…</Button>}<Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={reset}>Nhập gói khác</Button></div>
         </section>}
       </div>
 
-      <aside className="alfi-side" aria-label="Điều khiển import">
-        <section className="alfi-side-card"><p className="alc-eyebrow">Điều kiện sẵn sàng</p><h2>{preview?.ok && !preview.duplicate ? 'Sẵn sàng lưu Bản nháp' : validation.ok ? 'Sẵn sàng kiểm định' : 'Gói tệp chưa hoàn chỉnh'}</h2><ul><li className={validation.ok ? 'is-done' : ''}>Đủ bốn file đúng loại/kích thước</li><li className={preview?.ok ? 'is-done' : ''}>Parser xác nhận cấu trúc và đáp án</li><li className={preview && !preview.duplicate ? 'is-done' : ''}>Test ID không trùng bản active</li><li className={canonical ? 'is-done' : ''}>Canonical GET xác nhận bản ghi</li></ul></section>
-        <section className="alfi-side-card"><p className="alc-eyebrow">Danh sách tệp đã chọn</p><dl>{FILE_SLOTS.map((slot) => <div key={slot.field}><dt>{SLOT_COPY[slot.field].label}</dt><dd>{files[slot.field] ? <>{files[slot.field]!.name}<small>{formatFulltestBytes(files[slot.field]!.size)}</small></> : 'Chưa chọn'}</dd></div>)}</dl></section>
-        {!canonical && <section className="alfi-action-card"><button className="adm-btn-secondary" type="button" disabled={Boolean(busy) || Boolean(pending) || !accountReady || !validation.ok} onClick={() => void dryRun()}>{busy === 'hashing' || busy === 'validating' ? sleepLabel[busy] : preview ? 'Kiểm tra lại pack' : 'Kiểm tra pack'}</button><button className="adm-btn-primary" type="button" disabled={Boolean(busy) || Boolean(pending) || !accountReady || !preview?.ok || preview.duplicate || !previewFingerprint || !modeCompatible} onClick={() => void commit()}>{busy === 'preflight' ? 'Đang kiểm tra trùng…' : busy === 'uploading' ? 'Đang upload…' : 'Ghi thành Draft'}</button>{busy === 'uploading' && <div className="alfi-progress"><div role="progressbar" aria-label="Tiến độ upload audio" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0} aria-valuetext={`${formatFulltestBytes(progress.loaded)} trên ${formatFulltestBytes(progress.total)}`}><span style={{ width: `${progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0}%` }} /></div><small aria-hidden="true">{formatFulltestBytes(progress.loaded)} / {formatFulltestBytes(progress.total)}</small></div>}<p>Không hỗ trợ “Lưu trữ & Nhập đè”. Trường hợp trùng mã đề được xử lý riêng để tránh mất bản đang chạy.</p></section>}
+      <aside className={cx('alfi-side', styles.side)} aria-label="Điều khiển import">
+        <section className={cx('alfi-side-card', styles.sideCard)}><p className={adminV2Styles.eyebrow}>Điều kiện sẵn sàng</p><h2 className={styles.sideTitle}>{preview?.ok && !preview.duplicate ? 'Sẵn sàng lưu Bản nháp' : validation.ok ? 'Sẵn sàng kiểm định' : 'Gói tệp chưa hoàn chỉnh'}</h2><ul className={styles.checkList}><li className={validation.ok ? styles.checkDone : undefined}>Đủ bốn file đúng loại/kích thước</li><li className={preview?.ok ? styles.checkDone : undefined}>Parser xác nhận cấu trúc và đáp án</li><li className={preview && !preview.duplicate ? styles.checkDone : undefined}>Test ID không trùng bản active</li><li className={canonical ? styles.checkDone : undefined}>Canonical GET xác nhận bản ghi</li></ul></section>
+        <section className={cx('alfi-side-card', styles.sideCard)}><p className={adminV2Styles.eyebrow}>Danh sách tệp đã chọn</p><dl className={styles.manifest}>{FILE_SLOTS.map((slot) => <div key={slot.field}><dt>{SLOT_COPY[slot.field].label}</dt><dd>{files[slot.field] ? <>{files[slot.field]!.name}<small>{formatFulltestBytes(files[slot.field]!.size)}</small></> : 'Chưa chọn'}</dd></div>)}</dl></section>
+        {!canonical && <section className={cx('alfi-action-card', styles.actionCard)}><Button variant="secondary" size="md" disabled={Boolean(busy) || Boolean(pending) || !accountReady || !validation.ok} onClick={() => void dryRun()}>{busy === 'hashing' || busy === 'validating' ? sleepLabel[busy] : preview ? 'Kiểm tra lại pack' : 'Kiểm tra pack'}</Button><Button variant="primary" size="md" className="adm-btn-primary" disabled={Boolean(busy) || Boolean(pending) || !accountReady || !preview?.ok || preview.duplicate || !previewFingerprint || !modeCompatible} onClick={() => void commit()}>{busy === 'preflight' ? 'Đang kiểm tra trùng…' : busy === 'uploading' ? 'Đang upload…' : 'Ghi thành Draft'}</Button>{busy === 'uploading' && <div className={styles.progress}><div className={styles.progressTrack} role="progressbar" aria-label="Tiến độ upload audio" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0} aria-valuetext={`${formatFulltestBytes(progress.loaded)} trên ${formatFulltestBytes(progress.total)}`}><span style={{ width: `${progress.total ? Math.min(100, Math.round(progress.loaded / progress.total * 100)) : 0}%` }} /></div><small aria-hidden="true">{formatFulltestBytes(progress.loaded)} / {formatFulltestBytes(progress.total)}</small></div>}<p className={styles.actionNote}>Không hỗ trợ “Lưu trữ & Nhập đè”. Trường hợp trùng mã đề được xử lý riêng để tránh mất bản đang chạy.</p></section>}
       </aside>
     </div>
 
-    <Dialog open={dialog === 'publish'} title={`Phát hành ${canonical?.testId || 'test'}?`} description={`Backend sẽ kiểm cổng audio rồi chuyển test sang Published. UI chỉ báo thành công sau GET đúng UUID xác nhận trạng thái. ${PUBLIC_VISIBILITY_WARNING}`} busy={busy === 'publishing'} onClose={() => setDialog(null)} actions={<><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => setDialog(null)}>Giữ Draft</button><button className="adm-btn-primary" type="button" disabled={Boolean(busy)} onClick={() => void publish()}>{busy === 'publishing' ? 'Đang đối chiếu…' : 'Xác nhận phát hành'}</button></>} />
-    <Dialog open={dialog === 'discard-receipt'} title="Bỏ receipt cục bộ?" description="Thao tác này không hủy hay thay đổi request trên backend. Chỉ bỏ receipt sau khi bạn đã kiểm tra Kho test và chắc chắn không có lượt import đang hoàn tất." busy={false} onClose={() => setDialog(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDialog(null)}>Tiếp tục đối chiếu</button><button className="adm-btn-danger" type="button" onClick={discardReceipt}>Tôi đã kiểm tra, bỏ receipt</button></>} />
-  </main>;
+    <AdminV2Dialog open={dialog === 'publish'} title={`Phát hành ${canonical?.testId || 'test'}?`} describedBy={publishDescId} onClose={() => setDialog(null)}>
+      <p id={publishDescId} className={styles.cardCopy}>{`Backend sẽ kiểm cổng audio rồi chuyển test sang Published. UI chỉ báo thành công sau GET đúng UUID xác nhận trạng thái. ${PUBLIC_VISIBILITY_WARNING}`}</p>
+      <div className={styles.dialogActions}>
+        <Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => setDialog(null)}>Giữ Draft</Button>
+        <Button variant="primary" size="md" disabled={Boolean(busy)} onClick={() => void publish()}>{busy === 'publishing' ? 'Đang đối chiếu…' : 'Xác nhận phát hành'}</Button>
+      </div>
+    </AdminV2Dialog>
+    <AdminV2Dialog open={dialog === 'discard-receipt'} title="Bỏ receipt cục bộ?" describedBy={discardDescId} onClose={() => setDialog(null)}>
+      <p id={discardDescId} className={styles.cardCopy}>Thao tác này không hủy hay thay đổi request trên backend. Chỉ bỏ receipt sau khi bạn đã kiểm tra Kho test và chắc chắn không có lượt import đang hoàn tất.</p>
+      <div className={styles.dialogActions}>
+        <Button variant="secondary" size="md" onClick={() => setDialog(null)}>Tiếp tục đối chiếu</Button>
+        <Button variant="danger" size="md" onClick={discardReceipt}>Tôi đã kiểm tra, bỏ receipt</Button>
+      </div>
+    </AdminV2Dialog>
+  </AdminV2Page>;
 }
 
 function FileSlot({ field, label, file, disabled, error, onFiles }: { field: Field; label: string; file: File | null; disabled: boolean; error?: string | null; onFiles: (field: Field, files: FileList | File[]) => void }) {
   const slot = FILE_SLOTS.find((item) => item.field === field)!;
-  return <label className={`alfi-file ${file ? 'is-set' : ''} ${error ? 'is-error' : ''}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onFiles(field, event.dataTransfer.files); }}>
+  return <label className={cx('alfi-file', styles.fileSlot, file && styles.fileSet, error && styles.fileError)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onFiles(field, event.dataTransfer.files); }}>
     <input type="file" accept={slot.accept} disabled={disabled} onChange={(event) => event.target.files && onFiles(field, event.target.files)} />
-    <span className="alfi-file__step">{SLOT_COPY[field].step}</span><span className="alfi-file__icon" aria-hidden="true">{file ? '✓' : '＋'}</span><strong>{label}</strong><small>{file ? `${file.name} · ${formatFulltestBytes(file.size)}` : SLOT_COPY[field].hint}</small>{error && <em>{error}</em>}
+    <span className={styles.fileStep}>{SLOT_COPY[field].step}</span><span className={styles.fileIcon} aria-hidden="true">{file ? '✓' : '＋'}</span><strong>{label}</strong><small>{file ? `${file.name} · ${formatFulltestBytes(file.size)}` : SLOT_COPY[field].hint}</small>{error && <em>{error}</em>}
   </label>;
 }
