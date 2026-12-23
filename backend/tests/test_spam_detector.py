@@ -89,10 +89,9 @@ def test_repeated_phrase_detected():
 
 
 def test_keyboard_mash_detected():
-    """A 5+ consonant-only token surrounded by word boundaries trips
-    keyboard_mash. We use `qwrtpz` (six consonants, no vowel) so the
-    test isn't sensitive to the exact regex's tolerance for vowels."""
-    text = "qwrtpz is a token of pure consonants. " + _LONG_CLEAN
+    """Three or more distinct lowercase 5+ consonant-only tokens trip
+    keyboard_mash (Mục 763 · D-948)."""
+    text = "qwrtpz sdfgh zxcvb are tokens of pure consonants. " + _LONG_CLEAN
     flags = detect_flags(text)
     assert "keyboard_mash" in flags
 
@@ -118,10 +117,10 @@ def test_toxic_en_detected():
 
 
 def test_toxic_vi_detected():
-    """A Vietnamese profanity from the seed list trips toxic_language.
-    We use the diacriticless transliteration `du` because Python's
-    `re.IGNORECASE` Unicode handling is well-defined for ASCII words."""
-    text = "Some long enough essay that contains the word du in it. " + _LONG_CLEAN
+    """An accented Vietnamese profanity from the seed list trips toxic_language.
+    Diacriticless transliterations were removed in Mục 763 · D-948 to avoid
+    false positives on names like Nguyen Du and Mr. Lon."""
+    text = "Some long enough essay that contains the word đụ in it. " + _LONG_CLEAN
     flags = detect_flags(text)
     assert "toxic_language" in flags
 
@@ -182,3 +181,54 @@ def test_format_explanation_unknown_flag_ignored():
     msg = format_flag_explanation_vi(["future_flag_we_dont_know"])
     assert isinstance(msg, str)
     assert len(msg) > 0
+
+
+# ── False-positive regressions (Mục 763 · D-948) ─────────────────────
+
+
+@pytest.mark.parametrize(
+    ("name", "snippet"),
+    [
+        ("nguyen_du", "We studied the poet Nguyen Du in literature class."),
+        ("cirque_du_soleil", "Many tourists enjoy watching Cirque du Soleil."),
+        ("mr_lon", "The letter was addressed to Mr. Lon yesterday."),
+        ("tphcm_upper", "Students living in TPHCM often commute by bus."),
+        ("https_upper", "Every modern website should enable HTTPS by default."),
+        ("https_link", "Source reference: https://a.com is easy to read."),
+        ("leading_spaces_15", f"\n{' ' * 15}An indented paragraph remains valid prose."),
+        ("leading_tabs_15", "\n" + "\t" * 15 + "A tab-indented paragraph remains valid prose."),
+        ("dashed_line", "\n" + "-" * 40 + "\n"),
+        ("and_so_on_dots_16", "People buy food, books, clothes, and so on" + "." * 16),
+        ("very_four_times", "very " * 4),
+        ("more_and_more_four_times", "more and more and more and more"),
+        ("zeros_run", "0" * 30),
+        ("strngth_typo", "Building physical strngth takes consistent practice."),
+        ("thnks_once", "She wrote thnks at the end of her note."),
+        ("thnks_three_times_apart", "He wrote thnks first, later thnks again, and finally thnks."),
+        ("tphcm_lower_three_times", "People travel from tphcm to Da Lat, back to tphcm, and leave tphcm."),
+        ("single_mash_token", "A single typo like qwrtpz should not block grading."),
+        ("two_mash_tokens", "Two typos like qwrtpz and sdfgh should not block grading."),
+        ("boundary_19x3_57", "abcdefghijklmnopqrs" * 3),
+    ],
+)
+def test_763_clean_samples_return_no_flags(name, snippet):
+    assert detect_flags(f"{_LONG_CLEAN} {snippet}") == [], name
+
+
+@pytest.mark.parametrize(
+    ("name", "snippet", "expected_flag"),
+    [
+        ("hello_30x", "hello " * 30, "repeated_phrase"),
+        ("hello_world_30x", "hello world " * 30, "repeated_phrase"),
+        ("char_a_80x", "a" * 80, "repeated_phrase"),
+        ("boundary_20x3_60", "abcdefghijklmnopqrst" * 3, "repeated_phrase"),
+        ("very_prefix_plus_garbage_repeat", ("very " * 4) + _LONG_CLEAN + " " + ("hello world " * 10), "repeated_phrase"),
+        ("three_distinct_mash_tokens", "qwrtpz sdfgh zxcvb", "keyboard_mash"),
+        ("toxic_vi_accented", "Từ bị chặn: đụ", "toxic_language"),
+        ("toxic_en", "This sentence contains fuck once.", "toxic_language"),
+    ],
+)
+def test_763_spam_and_toxic_samples_still_flagged(name, snippet, expected_flag):
+    text = snippet if name == "very_prefix_plus_garbage_repeat" else f"{snippet} {_LONG_CLEAN}"
+    flags = detect_flags(text)
+    assert expected_flag in flags, (name, flags)

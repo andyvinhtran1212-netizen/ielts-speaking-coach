@@ -12,11 +12,15 @@ Five reason codes:
 
   • too_short_chars  — text shorter than MIN_CHARS bytes after strip.
   • too_short_words  — fewer than MIN_WORDS whitespace-separated words.
-  • repeated_phrase  — the same 5–30 char chunk appears 3+ times back
-                       to back (covers `hello hello hello hello…`).
-  • keyboard_mash    — a token of 5+ consecutive consonants with no
-                       vowel (covers `qwerty`, `asdfg`, `bcdfgh`).
-  • toxic_language   — a word from the seed list (Vietnamese or
+  • repeated_phrase  — a 5–30 char chunk containing at least one letter
+                       repeats 3+ times back to back with a total match
+                       span of at least MIN_REPEATED_SPAN chars (covers
+                       `hello hello hello…`, ignores punctuation lines,
+                       indentation, and short natural emphasis).
+  • keyboard_mash    — at least MIN_KEYBOARD_MASH_DISTINCT distinct
+                       lowercase tokens of 5+ consecutive consonants with
+                       no vowel (ignoring ALL-CAPS acronyms and "https").
+  • toxic_language   — a word from the seed list (accented Vietnamese or
                        English) appears anywhere in the text.
 
 Order of checks matters for cost: length first (cheap), then the
@@ -43,30 +47,39 @@ logger = logging.getLogger(__name__)
 
 MIN_CHARS = 50
 MIN_WORDS = 100
+# Total length of a single `_REPEATED_PHRASE_RE` match span (all repeated copies
+# matched by the regex, not the base unit length) required to flag `repeated_phrase`.
+MIN_REPEATED_SPAN = 60
+# Distinct lowercase consonant-only tokens (excluding ALL-CAPS acronyms and "https")
+# required to flag `keyboard_mash`.
+MIN_KEYBOARD_MASH_DISTINCT = 3
 
 
 # ── Pattern rules ────────────────────────────────────────────────────
 
 # Same 5-to-30 char chunk repeated 3+ times back-to-back. The {2,}
 # back-reference plus the captured group means we need three total
-# occurrences (the original + two copies).
+# occurrences (the original + two copies). Callers iterate with finditer
+# and also require total span >= MIN_REPEATED_SPAN plus at least one letter
+# in group(1).
 _REPEATED_PHRASE_RE = re.compile(r"(.{5,30})\1{2,}", re.IGNORECASE)
 
 # Word boundary + 5+ consecutive Latin consonants only. \b matches
 # transition between word and non-word, so this fires on any token
-# that's 5+ consonants surrounded by punctuation/whitespace.
+# that's 5+ consonants surrounded by punctuation/whitespace. Callers
+# ignore ALL-CAPS acronyms and "https", and require at least
+# MIN_KEYBOARD_MASH_DISTINCT distinct lowercase matches.
 _KEYBOARD_MASH_RE = re.compile(
     r"\b[bcdfghjklmnpqrstvwxz]{5,}\b",
     re.IGNORECASE,
 )
 
 # Vietnamese profanity seed (sanitised). Andy extends per moderation
-# policy. Listed without diacritic variants because Python's `re`
-# without `re.UNICODE` won't match across Unicode equivalent forms —
-# the patterns below cover the common ASCII transliterations too.
+# policy. Diacriticless forms (dit, du, deo, lon, cac) were intentionally
+# removed because case-insensitive matching caused false positives on
+# benign text such as "Nguyen Du", "Cirque du Soleil", and "Mr. Lon".
 _TOXIC_VI = {
     "địt", "đụ", "đéo", "lồn", "cặc", "buồi", "đĩ",
-    "dit", "du",  "deo", "lon", "cac",
 }
 
 # English profanity seed.
@@ -117,9 +130,18 @@ def detect_flags(text: Optional[str]) -> list[str]:
     # there are noise (every 1-word essay is technically a "repeated
     # phrase" of itself if the test happens to repeat).
     if char_count >= MIN_CHARS:
-        if _REPEATED_PHRASE_RE.search(text_stripped):
+        if any(
+            len(m.group(0)) >= MIN_REPEATED_SPAN and any(ch.isalpha() for ch in m.group(1))
+            for m in _REPEATED_PHRASE_RE.finditer(text_stripped)
+        ):
             flags.append("repeated_phrase")
-        if _KEYBOARD_MASH_RE.search(text_stripped):
+        mash_tokens = {
+            tok.lower()
+            for m in _KEYBOARD_MASH_RE.finditer(text_stripped)
+            for tok in (m.group(0),)
+            if not tok.isupper() and tok.lower() != "https"
+        }
+        if len(mash_tokens) >= MIN_KEYBOARD_MASH_DISTINCT:
             flags.append("keyboard_mash")
 
     # Toxic check runs regardless of length — a 3-word slur is still
