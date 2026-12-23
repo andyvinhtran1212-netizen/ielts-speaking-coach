@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListeningReviewWorkspace } from '@/app/(authed-listening-review)/listening/review/listening-review-workspace';
+import { ReadingReviewWorkspace } from '@/app/(reading-review)/reading/review/reading-review-workspace';
 import { REVIEW_V2_ON, ReviewV2Context } from '@/components/review-v2/review-v2-context';
 
 const auth = vi.hoisted(() => ({ value: {} as any }));
@@ -57,7 +58,7 @@ const rateAll = () => {
 };
 const saveButton = () => screen.getByRole('button', { name: 'Save and view review' });
 
-describe.each([['listening', ListeningReviewWorkspace]] as const)('%s', (skill, Workspace) => {
+describe.each([['listening', ListeningReviewWorkspace], ['reading', ReadingReviewWorkspace]] as const)('%s', (skill, Workspace) => {
   describe.each([['old page', false], ['new page', true]] as const)('%s', (_name, isNew) => {
     // The new page's shell owns <main> and the page's h1.
     const tree = () => (isNew
