@@ -1,0 +1,324 @@
+/*
+ * Mục 666 · D-799 — /admin/listening/content/[contentId]/edit v2 styles.
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ */
+
+.shell.shell {
+  gap: var(--av2-space-7);
+}
+
+.breadcrumb.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.breadcrumb.breadcrumb a {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+}
+
+.breadcrumb.breadcrumb a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.heroTruth {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--av2-space-2);
+}
+
+.heroTruth strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.heroTruth small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.receipt.receipt {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+}
+
+.receiptConflict.receiptConflict {
+  border-color: var(--av2-err);
+  background: var(--av2-err-bg);
+}
+
+.receiptCopy {
+  margin: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.receiptActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--av2-space-6);
+  align-items: start;
+}
+
+.formCol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+}
+
+.fieldLabel {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.field :is(input, select, textarea) {
+  width: 100%;
+  min-height: var(--av2-control);
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.field textarea {
+  min-height: 220px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.field :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--av2-accent);
+  outline-offset: 2px;
+}
+
+.field :is(input, select, textarea):disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.field small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.fieldError :is(input, select, textarea) {
+  border-color: var(--av2-err);
+}
+
+.errorMsg {
+  color: var(--av2-err);
+  font-size: var(--av2-fs-13);
+  font-style: normal;
+  font-weight: var(--av2-fw-strong);
+}
+
+.tagsPreview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+  align-items: center;
+}
+
+.tagsPreview em {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.switchRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  cursor: pointer;
+}
+
+.switchRow input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--av2-accent);
+  flex: 0 0 auto;
+}
+
+.switchText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+}
+
+.switchText strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+
+.switchText small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.switchError {
+  border-color: var(--av2-err);
+}
+
+.sideCol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+}
+
+.sideList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  margin: 0;
+}
+
+.sideList div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+}
+
+.sideList dt {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sideList dd {
+  margin: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  overflow-wrap: anywhere;
+}
+
+.sideNote {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+}
+
+.changedList {
+  margin: 0;
+  padding-left: var(--av2-space-6);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.actionsBar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-6) var(--av2-space-7);
+  background: var(--av2-surface);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+}
+
+.actionsStatus {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+}
+
+.actionsStatus strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+
+.actionsStatus span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.actionsButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--av2-space-4);
+}
+
+.dialogCopy {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+@media (max-width: 1024px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .heroTruth {
+    align-items: flex-start;
+  }
+
+  .grid2,
+  .grid3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actionsBar {
+    padding: var(--av2-space-5);
+  }
+}

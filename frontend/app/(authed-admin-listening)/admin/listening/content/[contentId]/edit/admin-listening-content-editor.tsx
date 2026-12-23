@@ -3,7 +3,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog as Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  Button,
+  Notice,
+  PageState,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   buildListeningContentPatch, listeningContentDetailHref, listeningContentDraft,
@@ -11,6 +21,8 @@ import {
   normalizeListeningContentEditor, normalizePendingListeningContentEdit,
   parseListeningTopicTags, validateListeningContentDraft,
 } from '@/lib/admin-listening-content-editor-model.mjs';
+
+import styles from './admin-listening-content-editor.module.css';
 
 type Snapshot = { id: string; title: string; transcript: string; accent: string; cefr: string | null; ieltsSection: number | null; topicTags: string[]; isPremium: boolean; externalLicense: string | null; externalSourceUrl: string | null; status: 'draft' | 'published' | 'archived'; sourceType: string | null; audioStoragePath: string | null; updatedAt: string };
 type Draft = { title: string; transcript: string; accent: string; cefr: string | null; ieltsSection: number | null; topicTags: string[]; isPremium: boolean; externalLicense: string; externalSourceUrl: string };
@@ -161,37 +173,224 @@ export function AdminListeningContentEditor({ contentId }: { contentId: string }
     setConfirm(null);
   };
 
-  if (loading) return <main className="alme-shell"><div className="alme-state" role="status"><span className="alme-spinner"/><strong>Đang tải dữ liệu nội dung…</strong></div></main>;
-  if (loadError || !baseline || !draft) return <main className="alme-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được trình chỉnh sửa</strong><span>{loadError || 'Không có dữ liệu hợp lệ.'}</span></div><button className="adm-btn-secondary" type="button" onClick={() => void load()}>Thử lại</button></main>;
+  if (loading) {
+    return (
+      <AdminV2Page className={cx('alme-shell', styles.shell)}>
+        <PageState kind="loading" title="Đang tải dữ liệu nội dung…" />
+      </AdminV2Page>
+    );
+  }
+  if (loadError || !baseline || !draft) {
+    return (
+      <AdminV2Page className={cx('alme-shell', styles.shell)}>
+        <PageState
+          kind="error"
+          title="Không mở được trình chỉnh sửa"
+          body={loadError || 'Không có dữ liệu hợp lệ.'}
+          action={<Button variant="secondary" type="button" onClick={() => void load()}>Thử lại</Button>}
+        />
+      </AdminV2Page>
+    );
+  }
 
   const changed = build?.changedFields || [];
-  return <main className="alme-shell">
-    <nav className="alme-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening">Nội dung Listening</a><span aria-hidden="true">/</span><a href={listeningContentDetailHref(contentId)}>Chi tiết</a><span aria-hidden="true">/</span><span>Sửa metadata</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.title}</strong><span>{banner.text}</span></div>}
-    <header className="alme-hero"><div><p className="alc-eyebrow">Listening · Trình chỉnh sửa</p><h1>Sửa metadata</h1><p>Chỉ gửi các trường thay đổi; máy chủ khóa theo phiên bản và đọc lại trước khi báo thành công.</p><code>{baseline.id}</code></div><div className="alme-hero__truth"><span className={`adm-status-pill ${baseline.status === 'published' ? 'is-live' : baseline.status === 'archived' ? 'is-failed' : 'is-new'}`}>{STATUS_COPY[baseline.status]}</span><strong>{dirty ? `${changed.length || 'Có'} thay đổi chưa lưu` : 'Đã đồng bộ với máy chủ'}</strong><small>Phiên bản {new Date(baseline.updatedAt).toLocaleString('vi-VN')}</small></div></header>
-    {pending && <section className="alme-receipt" aria-labelledby="alme-pending"><div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="alme-pending">Lượt lưu cần đối chiếu</h2><p>Biên nhận {new Date(pending.startedAt).toLocaleString('vi-VN')} chỉ cho phép GET; không tự phát lại PATCH.</p></div><div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void reconcile()}>{busy ? 'Đang đọc…' : 'Đối chiếu canonical'}</button><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận & tải lại</button></div></section>}
-    {conflict && <section className="alme-receipt is-conflict" aria-labelledby="alme-conflict"><div><p className="alc-eyebrow">Xung đột phiên bản</p><h2 id="alme-conflict">Canonical đã thay đổi ở nơi khác</h2><p>Không có dữ liệu nào từ biểu mẫu này được ghi đè. Tải dữ liệu mới trước khi tiếp tục.</p></div><button className="adm-btn-primary" type="button" onClick={() => setConfirm('reload')}>Tải canonical mới</button></section>}
-    <form className="alme-layout" onSubmit={(event) => void save(event)} noValidate>
-      <div className="alme-form">
-        <section className="alme-card" aria-labelledby="alme-core"><div className="alme-card__head"><div><p className="alc-eyebrow">Nội dung cốt lõi</p><h2 id="alme-core">Tên và transcript</h2></div><span>Bắt buộc</span></div>
-          <Field label="Tiêu đề" htmlFor="alme-title" error={fieldErrors.title}><input id="alme-title" value={draft.title} maxLength={200} disabled={locked} onChange={(event) => setDraft({ ...draft, title: event.target.value })}/><small>{draft.title.length}/200</small></Field>
-          <Field label="Transcript" htmlFor="alme-transcript" error={fieldErrors.transcript}><textarea id="alme-transcript" value={draft.transcript} maxLength={20_000} disabled={locked} onChange={(event) => setDraft({ ...draft, transcript: event.target.value })}/><small>{draft.transcript.length.toLocaleString('vi-VN')}/20.000 ký tự · giữ nguyên xuống dòng</small></Field>
-        </section>
-        <section className="alme-card" aria-labelledby="alme-classify"><div className="alme-card__head"><div><p className="alc-eyebrow">Phân loại</p><h2 id="alme-classify">Giọng đọc và độ khó</h2></div><span>Không tự gán mặc định</span></div><div className="alme-grid-3">
-          <Field label="Giọng đọc" htmlFor="alme-accent" error={fieldErrors.accent}><select id="alme-accent" value={draft.accent} disabled={locked} onChange={(event) => setDraft({ ...draft, accent: event.target.value })}>{Object.entries(ACCENT_COPY).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
-          <Field label="CEFR" htmlFor="alme-cefr" error={fieldErrors.cefr}><select id="alme-cefr" value={draft.cefr || ''} disabled={locked} onChange={(event) => setDraft({ ...draft, cefr: event.target.value || null })}><option value="">Chưa phân loại</option>{['A2', 'B1', 'B2', 'C1', 'C2'].map((value) => <option key={value}>{value}</option>)}</select></Field>
-          <Field label="Phần thi IELTS" htmlFor="alme-section" error={fieldErrors.ieltsSection}><select id="alme-section" value={draft.ieltsSection || ''} disabled={locked} onChange={(event) => setDraft({ ...draft, ieltsSection: event.target.value ? Number(event.target.value) : null })}><option value="">Chưa gán</option>{[1, 2, 3, 4].map((value) => <option key={value} value={value}>Section {value}</option>)}</select></Field>
-        </div></section>
-        <section className="alme-card" aria-labelledby="alme-discovery"><div className="alme-card__head"><div><p className="alc-eyebrow">Khả năng tìm thấy</p><h2 id="alme-discovery">Thẻ chủ đề</h2></div><span>{parseListeningTopicTags(tagsText).length} thẻ</span></div><Field label="Phân cách bằng dấu phẩy" htmlFor="alme-tags" error={fieldErrors.topicTags}><input id="alme-tags" value={tagsText} disabled={locked} placeholder="travel, work, environment" onChange={(event) => setTagsText(event.target.value)}/></Field><div className="alme-tags" aria-label="Xem trước thẻ chủ đề">{parseListeningTopicTags(tagsText).map((tag) => <span key={tag.toLocaleLowerCase('vi-VN')}>{tag}</span>)}{!parseListeningTopicTags(tagsText).length && <em>Chưa có thẻ</em>}</div></section>
-        <section className="alme-card" aria-labelledby="alme-rights"><div className="alme-card__head"><div><p className="alc-eyebrow">Quyền sử dụng</p><h2 id="alme-rights">Bản quyền và gói trả phí</h2></div><span>Quy định ghi nguồn</span></div><label className={`alme-switch${fieldErrors.isPremium ? ' is-error' : ''}`}><input type="checkbox" checked={draft.isPremium} disabled={locked} onChange={(event) => setDraft({ ...draft, isPremium: event.target.checked })}/><span><strong>Nội dung trả phí</strong><small>Chỉ bật khi giấy phép cho phép khai thác thương mại.</small></span></label>{fieldErrors.isPremium && <span className="alme-error" role="alert">{fieldErrors.isPremium}</span>}<div className="alme-grid-2"><Field label="Giấy phép nguồn ngoài" htmlFor="alme-license" error={fieldErrors.externalLicense}><input id="alme-license" value={draft.externalLicense} maxLength={120} disabled={locked} placeholder="CC BY 4.0" onChange={(event) => setDraft({ ...draft, externalLicense: event.target.value })}/></Field><Field label="URL nguồn ngoài" htmlFor="alme-source" error={fieldErrors.externalSourceUrl}><input id="alme-source" type="url" value={draft.externalSourceUrl} maxLength={500} disabled={locked} placeholder="https://…" onChange={(event) => setDraft({ ...draft, externalSourceUrl: event.target.value })}/></Field></div></section>
-      </div>
-      <aside className="alme-side"><section className="alme-side-card"><p className="alc-eyebrow">Thông tin chỉ đọc</p><h2>Nguồn kỹ thuật</h2><dl><div><dt>Loại nguồn</dt><dd>{baseline.sourceType || '—'}</dd></div><div><dt>Audio</dt><dd>{baseline.audioStoragePath ? 'Đã lưu tệp âm thanh' : 'Chưa có'}</dd></div><div><dt>Trạng thái</dt><dd>{STATUS_COPY[baseline.status]}</dd></div><div><dt>Phiên bản</dt><dd><code>{baseline.updatedAt}</code></dd></div></dl><p>Âm thanh, thời lượng, đường dẫn lưu trữ và đồng bộ câu chữ không sửa ở màn này.</p></section><section className="alme-side-card"><p className="alc-eyebrow">Xem trước thay đổi</p><h2>{changed.length ? `${changed.length} trường sẽ cập nhật` : dirty ? 'Dữ liệu chưa hợp lệ' : 'Chưa có thay đổi'}</h2><ul>{changed.map((key) => <li key={key}>{fieldNames[key] || key}</li>)}</ul></section></aside>
-      <footer className="alme-actions"><div><strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ với máy chủ'}</strong><span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : changed.length ? changed.map((key) => fieldNames[key] || key).join(' · ') : 'Không gửi cập nhật nếu chưa có thay đổi'}</span></div><div><button className="adm-btn-secondary" type="button" disabled={!dirty || locked} onClick={() => setConfirm('reset')}>Hoàn tác biểu mẫu</button><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(listeningContentDetailHref(contentId))}>Về chi tiết</button><button className="adm-btn-primary" type="submit" disabled={!dirty || locked}>{busy ? 'Đang đối chiếu…' : 'Lưu thay đổi'}</button></div></footer>
-    </form>
-    <Dialog open={confirm !== null} title={confirm === 'leave' ? 'Rời trình chỉnh sửa và bỏ thay đổi?' : confirm === 'reset' ? 'Hoàn tác toàn bộ biểu mẫu?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : 'Tải dữ liệu chuẩn mới?'} description={confirm === 'discard-pending' ? 'Chỉ thực hiện sau khi bạn đã kiểm tra bản ghi; biên nhận trong thẻ này sẽ bị xóa.' : 'Thay đổi chưa lưu trong biểu mẫu sẽ không thể khôi phục.'} busy={false} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)}>Tiếp tục sửa</button><button className="adm-btn-danger" type="button" onClick={applyConfirm}>{confirm === 'leave' ? 'Rời khỏi đây' : confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reset' ? 'Hoàn tác' : 'Tải lại'}</button></>}/>
-  </main>;
+  const statusPillTone = baseline.status === 'published' ? adminV2Styles.pillOk : baseline.status === 'archived' ? adminV2Styles.pillWarn : '';
+
+  return (
+    <AdminV2Page className={cx('alme-shell', styles.shell)}>
+      <nav className={cx('alme-breadcrumb', styles.breadcrumb)} aria-label="Breadcrumb">
+        <a href="/admin/listening">Nội dung Listening</a>
+        <span aria-hidden="true">/</span>
+        <a href={listeningContentDetailHref(contentId)}>Chi tiết</a>
+        <span aria-hidden="true">/</span>
+        <span>Sửa metadata</span>
+      </nav>
+      {banner ? (
+        <Notice kind={banner.kind}>
+          <strong>{banner.title}</strong> <span>{banner.text}</span>
+        </Notice>
+      ) : null}
+      <AdminV2Header
+        eyebrow="Listening · Trình chỉnh sửa"
+        title="Sửa metadata"
+        subtitle={
+          <>
+            Chỉ gửi các trường thay đổi; máy chủ khóa theo phiên bản và đọc lại trước khi báo thành công.{' '}
+            <code className={adminV2Styles.code}>{baseline.id}</code>
+          </>
+        }
+        actions={
+          <div className={styles.heroTruth}>
+            <span className={cx('adm-status-pill', baseline.status === 'published' ? 'is-live' : baseline.status === 'archived' ? 'is-failed' : 'is-new', adminV2Styles.pill, statusPillTone)}>
+              {STATUS_COPY[baseline.status]}
+            </span>
+            <strong>{dirty ? `${changed.length || 'Có'} thay đổi chưa lưu` : 'Đã đồng bộ với máy chủ'}</strong>
+            <small>Phiên bản {new Date(baseline.updatedAt).toLocaleString('vi-VN')}</small>
+          </div>
+        }
+      />
+      {pending ? (
+        <AdminV2Section
+          id="alme-pending"
+          eyebrow="Biên nhận chờ đối chiếu"
+          title="Lượt lưu cần đối chiếu"
+          className={styles.receipt}
+          aside={
+            <div className={styles.receiptActions}>
+              <Button variant="primary" type="button" disabled={busy} onClick={() => void reconcile()}>
+                {busy ? 'Đang đọc…' : 'Đối chiếu canonical'}
+              </Button>
+              <Button variant="secondary" type="button" disabled={busy} onClick={() => setConfirm('discard-pending')}>
+                Bỏ biên nhận & tải lại
+              </Button>
+            </div>
+          }
+        >
+          <p className={styles.receiptCopy}>
+            Biên nhận {new Date(pending.startedAt).toLocaleString('vi-VN')} chỉ cho phép GET; không tự phát lại PATCH.
+          </p>
+        </AdminV2Section>
+      ) : null}
+      {conflict ? (
+        <AdminV2Section
+          id="alme-conflict"
+          eyebrow="Xung đột phiên bản"
+          title="Canonical đã thay đổi ở nơi khác"
+          className={cx(styles.receipt, styles.receiptConflict)}
+          aside={
+            <Button variant="primary" type="button" onClick={() => setConfirm('reload')}>
+              Tải canonical mới
+            </Button>
+          }
+        >
+          <p className={styles.receiptCopy}>
+            Không có dữ liệu nào từ biểu mẫu này được ghi đè. Tải dữ liệu mới trước khi tiếp tục.
+          </p>
+        </AdminV2Section>
+      ) : null}
+
+      <form className={styles.layout} onSubmit={(event) => void save(event)} noValidate>
+        <div className={styles.formCol}>
+          <AdminV2Section id="alme-core" eyebrow="Nội dung cốt lõi" title="Tên và transcript" aside={<span className={adminV2Styles.pill}>Bắt buộc</span>}>
+            <Field label="Tiêu đề" htmlFor="alme-title" error={fieldErrors.title}>
+              <input id="alme-title" value={draft.title} maxLength={200} disabled={locked} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+              <small>{draft.title.length}/200</small>
+            </Field>
+            <Field label="Transcript" htmlFor="alme-transcript" error={fieldErrors.transcript}>
+              <textarea id="alme-transcript" value={draft.transcript} maxLength={20_000} disabled={locked} onChange={(event) => setDraft({ ...draft, transcript: event.target.value })} />
+              <small>{draft.transcript.length.toLocaleString('vi-VN')}/20.000 ký tự · giữ nguyên xuống dòng</small>
+            </Field>
+          </AdminV2Section>
+
+          <AdminV2Section id="alme-classify" eyebrow="Phân loại" title="Giọng đọc và độ khó" aside={<span className={adminV2Styles.muted}>Không tự gán mặc định</span>}>
+            <div className={styles.grid3}>
+              <Field label="Giọng đọc" htmlFor="alme-accent" error={fieldErrors.accent}>
+                <select id="alme-accent" value={draft.accent} disabled={locked} onChange={(event) => setDraft({ ...draft, accent: event.target.value })}>
+                  {Object.entries(ACCENT_COPY).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </Field>
+              <Field label="CEFR" htmlFor="alme-cefr" error={fieldErrors.cefr}>
+                <select id="alme-cefr" value={draft.cefr || ''} disabled={locked} onChange={(event) => setDraft({ ...draft, cefr: event.target.value || null })}>
+                  <option value="">Chưa phân loại</option>
+                  {['A2', 'B1', 'B2', 'C1', 'C2'].map((value) => <option key={value}>{value}</option>)}
+                </select>
+              </Field>
+              <Field label="Phần thi IELTS" htmlFor="alme-section" error={fieldErrors.ieltsSection}>
+                <select id="alme-section" value={draft.ieltsSection || ''} disabled={locked} onChange={(event) => setDraft({ ...draft, ieltsSection: event.target.value ? Number(event.target.value) : null })}>
+                  <option value="">Chưa gán</option>
+                  {[1, 2, 3, 4].map((value) => <option key={value} value={value}>Section {value}</option>)}
+                </select>
+              </Field>
+            </div>
+          </AdminV2Section>
+
+          <AdminV2Section id="alme-discovery" eyebrow="Khả năng tìm thấy" title="Thẻ chủ đề" aside={<span className={adminV2Styles.pill}>{parseListeningTopicTags(tagsText).length} thẻ</span>}>
+            <Field label="Phân cách bằng dấu phẩy" htmlFor="alme-tags" error={fieldErrors.topicTags}>
+              <input id="alme-tags" value={tagsText} disabled={locked} placeholder="travel, work, environment" onChange={(event) => setTagsText(event.target.value)} />
+            </Field>
+            <div className={styles.tagsPreview} aria-label="Xem trước thẻ chủ đề">
+              {parseListeningTopicTags(tagsText).map((tag) => <span key={tag.toLocaleLowerCase('vi-VN')} className={adminV2Styles.pill}>{tag}</span>)}
+              {!parseListeningTopicTags(tagsText).length ? <em>Chưa có thẻ</em> : null}
+            </div>
+          </AdminV2Section>
+
+          <AdminV2Section id="alme-rights" eyebrow="Quyền sử dụng" title="Bản quyền và gói trả phí" aside={<span className={adminV2Styles.muted}>Quy định ghi nguồn</span>}>
+            <label className={cx(styles.switchRow, fieldErrors.isPremium && styles.switchError)}>
+              <input type="checkbox" checked={draft.isPremium} disabled={locked} onChange={(event) => setDraft({ ...draft, isPremium: event.target.checked })} />
+              <span className={styles.switchText}>
+                <strong>Nội dung trả phí</strong>
+                <small>Chỉ bật khi giấy phép cho phép khai thác thương mại.</small>
+              </span>
+            </label>
+            {fieldErrors.isPremium ? <span className={styles.errorMsg} role="alert">{fieldErrors.isPremium}</span> : null}
+            <div className={styles.grid2}>
+              <Field label="Giấy phép nguồn ngoài" htmlFor="alme-license" error={fieldErrors.externalLicense}>
+                <input id="alme-license" value={draft.externalLicense} maxLength={120} disabled={locked} placeholder="CC BY 4.0" onChange={(event) => setDraft({ ...draft, externalLicense: event.target.value })} />
+              </Field>
+              <Field label="URL nguồn ngoài" htmlFor="alme-source" error={fieldErrors.externalSourceUrl}>
+                <input id="alme-source" type="url" value={draft.externalSourceUrl} maxLength={500} disabled={locked} placeholder="https://…" onChange={(event) => setDraft({ ...draft, externalSourceUrl: event.target.value })} />
+              </Field>
+            </div>
+          </AdminV2Section>
+        </div>
+
+        <aside className={styles.sideCol}>
+          <AdminV2Section eyebrow="Thông tin chỉ đọc" title="Nguồn kỹ thuật">
+            <dl className={styles.sideList}>
+              <div><dt>Loại nguồn</dt><dd>{baseline.sourceType || '—'}</dd></div>
+              <div><dt>Audio</dt><dd>{baseline.audioStoragePath ? 'Đã lưu tệp âm thanh' : 'Chưa có'}</dd></div>
+              <div><dt>Trạng thái</dt><dd>{STATUS_COPY[baseline.status]}</dd></div>
+              <div><dt>Phiên bản</dt><dd><code className={adminV2Styles.code}>{baseline.updatedAt}</code></dd></div>
+            </dl>
+            <p className={styles.sideNote}>Âm thanh, thời lượng, đường dẫn lưu trữ và đồng bộ câu chữ không sửa ở màn này.</p>
+          </AdminV2Section>
+          <AdminV2Section eyebrow="Xem trước thay đổi" title={changed.length ? `${changed.length} trường sẽ cập nhật` : dirty ? 'Dữ liệu chưa hợp lệ' : 'Chưa có thay đổi'}>
+            <ul className={styles.changedList}>
+              {changed.map((key) => <li key={key}>{fieldNames[key] || key}</li>)}
+            </ul>
+          </AdminV2Section>
+        </aside>
+
+        <footer className={styles.actionsBar}>
+          <div className={styles.actionsStatus}>
+            <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ với máy chủ'}</strong>
+            <span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : changed.length ? changed.map((key) => fieldNames[key] || key).join(' · ') : 'Không gửi cập nhật nếu chưa có thay đổi'}</span>
+          </div>
+          <div className={styles.actionsButtons}>
+            <Button variant="secondary" type="button" disabled={!dirty || locked} onClick={() => setConfirm('reset')}>Hoàn tác biểu mẫu</Button>
+            <Button variant="secondary" type="button" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(listeningContentDetailHref(contentId))}>Về chi tiết</Button>
+            <Button variant="primary" type="submit" disabled={!dirty || locked}>{busy ? 'Đang đối chiếu…' : 'Lưu thay đổi'}</Button>
+          </div>
+        </footer>
+      </form>
+
+      <Dialog open={confirm !== null}
+        title={confirm === 'leave' ? 'Rời trình chỉnh sửa và bỏ thay đổi?' : confirm === 'reset' ? 'Hoàn tác toàn bộ biểu mẫu?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : 'Tải dữ liệu chuẩn mới?'}
+        busy={false}
+        onClose={() => setConfirm(null)}
+        actions={
+          <div className={styles.dialogActions}>
+            <Button variant="secondary" type="button" onClick={() => setConfirm(null)}>Tiếp tục sửa</Button>
+            <Button variant="danger" type="button" onClick={applyConfirm}>
+              {confirm === 'leave' ? 'Rời khỏi đây' : confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reset' ? 'Hoàn tác' : 'Tải lại'}
+            </Button>
+          </div>
+        }
+      >
+        <p className={styles.dialogCopy}>
+          {confirm === 'discard-pending' ? 'Chỉ thực hiện sau khi bạn đã kiểm tra bản ghi; biên nhận trong thẻ này sẽ bị xóa.' : 'Thay đổi chưa lưu trong biểu mẫu sẽ không thể khôi phục.'}
+        </p>
+      </Dialog>
+    </AdminV2Page>
+  );
 }
 
 function Field({ label, htmlFor, error, children }: { label: string; htmlFor: string; error?: string; children: React.ReactNode }) {
-  return <label className={`alme-field${error ? ' is-error' : ''}`} htmlFor={htmlFor}><span>{label}</span>{children}{error && <em role="alert">{error}</em>}</label>;
+  return (
+    <label className={cx(styles.field, error && styles.fieldError)} htmlFor={htmlFor}>
+      <span className={styles.fieldLabel}>{label}</span>
+      {children}
+      {error ? <em className={styles.errorMsg} role="alert">{error}</em> : null}
+    </label>
+  );
 }
