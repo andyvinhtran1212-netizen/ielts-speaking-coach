@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import { messageOf } from '@/components/admin-directory-ui';
+import { getBrowserJsonAt } from '@/lib/browser-api';
 import {
   SPEAKING_DAILY_DAYS_OPTIONS,
   defaultSpeakingDailyDays,
@@ -25,13 +26,6 @@ type Props = {
 
 function isAbortError(caught: unknown): boolean {
   return (caught as { name?: unknown } | null)?.name === 'AbortError';
-}
-
-function fetchWithSignal(path: string, signal: AbortSignal): Promise<unknown> {
-  if (typeof window !== 'undefined' && window.api && typeof window.api.getWith === 'function') {
-    return window.api.getWith<unknown>(path, undefined, { signal });
-  }
-  return window.api.get<unknown>(path);
 }
 
 function formatBand(value: number | null): string {
@@ -137,7 +131,8 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
     setPerfError(null);
     setPerfOpenedWithoutDaily(withoutDaily);
     try {
-      const value = await fetchWithSignal(
+      const value = await getBrowserJsonAt(
+        '/admin/cohorts/{cohort_id}/speaking-performance',
         `/admin/cohorts/${encodeURIComponent(cohortId)}/speaking-performance`,
         controller.signal,
       );
@@ -168,7 +163,8 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
     setDailyError(null);
     let succeeded = false;
     try {
-      const value = await fetchWithSignal(
+      const value = await getBrowserJsonAt(
+        '/admin/cohorts/{cohort_id}/speaking-daily',
         `/admin/cohorts/${encodeURIComponent(cohortId)}/speaking-daily?days=${encodeURIComponent(String(wantedDays))}`,
         controller.signal,
       );
