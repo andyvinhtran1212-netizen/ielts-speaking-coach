@@ -341,7 +341,7 @@ export function AdminVocabContent() {
                 <div className={styles.previewStat}><span>Từ</span><strong>{importSummary.total}</strong></div>
                 <div className={styles.previewStat}><span>Thêm mới</span><strong>{importSummary.created}</strong></div>
                 <div className={styles.previewStat}><span>Cập nhật</span><strong>{importSummary.updated}</strong></div>
-                <div className={cx(styles.previewStat, (importSummary.errors || crossFileDuplicates.length) && styles.previewStatError)}>
+                <div className={cx(styles.previewStat, (importSummary.errors > 0 || crossFileDuplicates.length > 0) && styles.previewStatError)}>
                   <span>Lỗi</span>
                   <strong>{importSummary.errors + crossFileDuplicates.length}</strong>
                 </div>
@@ -354,7 +354,7 @@ export function AdminVocabContent() {
               ) : null}
               <div className={styles.previewList}>
                 {importResults.flatMap((result, fileIndex) => result.blocks.map((block) => (
-                  <article key={`${fileIndex}-${block.index}`} className={cx(styles.previewItem, block.errors.length && styles.previewItemError)}>
+                  <article key={`${fileIndex}-${block.index}`} className={cx(styles.previewItem, block.errors.length > 0 && styles.previewItemError)}>
                     <div className={styles.previewItemMeta}>
                       <strong>#{block.index + 1} · {block.headword || '(thiếu headword)'}</strong>
                       <small>{block.category}/{block.slug || '—'}</small>
