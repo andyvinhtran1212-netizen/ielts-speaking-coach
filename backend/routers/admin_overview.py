@@ -42,6 +42,7 @@ activity (PC-J155: a 42703 on `sessions.created_at` blanked Speaking from
 from __future__ import annotations
 
 from services import listening_blackeye as blackeye
+from services import supabase_paging
 
 import logging
 from collections import Counter
@@ -537,12 +538,29 @@ def _build_admin_overview() -> JSONResponse:
         "errors_7d", partial_failures,
     )
 
-    # Access codes — counts by type + active total.
-    ac_rows = _safe_select(
-        supabase_admin.table("access_codes")
-        .select("id, code_type, is_active, is_revoked"),
-        "access_codes", partial_failures,
-    )
+    # Access codes — counts by type + active total. Paginated via fetch_all ordered
+    # by id so >1,000 codes are never silently truncated; hitting the 20-page cap
+    # marks partial_failures rather than returning incomplete totals.
+    ac_page = _READING_ATTEMPT_PAGE
+    ac_max_pages = 20
+    try:
+        ac_rows = supabase_paging.fetch_all(
+            lambda: (
+                supabase_admin.table("access_codes")
+                .select("id, code_type, is_active, is_revoked")
+                .order("id")
+            ),
+            page=ac_page,
+            max_pages=ac_max_pages,
+            label="admin_overview.access_codes",
+        )
+        if len(ac_rows) >= ac_page * ac_max_pages:
+            raise ValueError(
+                f"access_codes pagination reached cap ({ac_page * ac_max_pages} rows)"
+            )
+    except Exception as exc:
+        _record_partial(partial_failures, "access_codes", exc)
+        ac_rows = []
     ac_active = sum(
         1 for r in ac_rows
         if r.get("is_active") and not r.get("is_revoked")

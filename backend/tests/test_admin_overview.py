@@ -194,12 +194,12 @@ class _TableQuery:
         count = len(matched) if self._count_mode else None
         if self.limit_n is not None:
             matched = matched[: self.limit_n]
-        if self.fake.response_cap is not None:
-            matched = matched[: self.fake.response_cap]
-        self.fake.executions.append((self.table_name, self._head, len(matched)))
         if hasattr(self, "page_range"):
             start, end = self.page_range
             matched = matched[start:end + 1]
+        if self.fake.response_cap is not None:
+            matched = matched[: self.fake.response_cap]
+        self.fake.executions.append((self.table_name, self._head, len(matched)))
         data = [] if self._head else matched
         return _Resp(data, count)
 
@@ -1159,3 +1159,39 @@ class TestOverviewWindowPagination655:
         assert len(writing_ors) == 2
         assert any("self_practice_committed" in expr for expr in writing_ors)
         assert any("and(created_at.eq." in expr for expr in writing_ors)
+
+
+class TestAccessCodesPagination655:
+    def test_1200_access_codes_counted_past_1000_cap(self, client, fake_db):
+        rows = []
+        for i in range(1200):
+            code_type = "mass" if i < 600 else ("direct" if i < 1000 else "staff")
+            revoked = i % 10 == 0
+            rows.append({
+                "id": f"ac-{i:04d}",
+                "code_type": code_type,
+                "is_active": True,
+                "is_revoked": revoked,
+            })
+        fake_db.tables["access_codes"] = rows
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        # 10% revoked across each slice -> active = 540 + 360 + 180 = 1080
+        assert body["access_codes"]["active"] == 1080
+        assert body["access_codes"]["by_type"] == {"mass": 540, "direct": 360, "staff": 180}
+
+    def test_access_codes_cap_hit_records_partial_failure(self, client, fake_db):
+        from routers import admin_overview
+
+        fake_cap = [
+            {"id": f"ac-{i:05d}", "code_type": "mass", "is_active": True, "is_revoked": False}
+            for i in range(20_000)
+        ]
+        with patch.object(admin_overview.supabase_paging, "fetch_all", return_value=fake_cap):
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert "access_codes" in body["partial_failures"]
+        assert body["access_codes"]["active"] == 0
+        assert body["access_codes"]["by_type"] == {"mass": 0, "direct": 0, "staff": 0}
