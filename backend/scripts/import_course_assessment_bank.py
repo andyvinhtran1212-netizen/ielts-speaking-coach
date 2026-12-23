@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -35,6 +36,25 @@ from services.course_assessment_import import (
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("import-course-assessment")
 MAX_LISTED_ERRORS = 50
+_LESSON_CODE_RE = re.compile(r"B[0-9]{2}")
+
+
+def _lesson_metadata(
+    raw: list[dict], rows: list[dict],
+) -> tuple[dict[str, str], dict[str, int]]:
+    """Build validated ``meta.lesson_map`` and sorted ``meta.lesson_counts`` (FR-002)."""
+    if len(raw) != len(rows):
+        raise ValueError("Số dòng nguồn và dòng đã chuẩn hoá không khớp.")
+    lesson_map: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    for source, mapped in zip(raw, rows):
+        qid = mapped["qid"]
+        lesson = str(source.get("lesson_primary") or "").strip()
+        if not _LESSON_CODE_RE.fullmatch(lesson):
+            raise ValueError(f"[{qid}] mã buổi không hợp lệ: {lesson!r}.")
+        lesson_map[qid] = lesson
+        counts[lesson] = counts.get(lesson, 0) + 1
+    return lesson_map, dict(sorted(counts.items()))
 
 
 def _course(db, code: str) -> dict:
@@ -73,6 +93,7 @@ def _commit_bank(db, *, existing: list[dict], payload: dict,
 def _bank_payload(*, course: dict, code: str, title: str, kind: str, scope: str,
                   expected_count: int, path: Path, raw: list[dict],
                   rows: list[dict]) -> dict:
+    lesson_map, lesson_counts = _lesson_metadata(raw, rows)
     return {
         "code": code,
         "title": title,
@@ -91,6 +112,8 @@ def _bank_payload(*, course: dict, code: str, title: str, kind: str, scope: str,
             "expected_question_count": expected_count,
             "sections": ["quiz"],
             "source_sha256": source_sha256(raw),
+            "lesson_map": lesson_map,
+            "lesson_counts": lesson_counts,
         },
     }
 

@@ -375,3 +375,125 @@ def test_cli_summary_logs_the_canonical_scope_stored_in_metadata(
     summary = next(record.getMessage() for record in caplog.records
                    if record.getMessage().startswith("Bank:"))
     assert "· phạm vi B01-B20 ·" in summary
+
+
+# ── FR-002 / AC8 (LESSONREPORT-0043): meta.lesson_map & meta.lesson_counts ───
+
+def test_bank_payload_stores_lesson_map_and_sorted_counts(tmp_path):
+    from scripts.import_course_assessment_bank import _bank_payload
+
+    raw = _scoped_rows("B20", "B01", "B02", "B01")
+    raw[1]["id"] = " MID-002 "
+    raw[1]["lesson_primary"] = " B01 "
+    rows = normalize_assessment_rows(raw, expected_count=4, scope="B01-B20")
+    payload = _bank_payload(
+        course={"id": "course-1", "code": "C1"}, code="C1-FINAL-B01-B20-4",
+        title="Cuối khoá", kind="final", scope="B01-B20",
+        expected_count=4, path=tmp_path / "FINAL.json", raw=raw, rows=rows,
+    )
+    assert payload["meta"]["lesson_map"] == {
+        "MID-001": "B20",
+        "MID-002": "B01",
+        "MID-003": "B02",
+        "MID-004": "B01",
+    }
+    assert list(payload["meta"]["lesson_counts"].items()) == [
+        ("B01", 2), ("B02", 1), ("B20", 1),
+    ]
+    assert sum(payload["meta"]["lesson_counts"].values()) == len(rows)
+    # Rows themselves stay completely unchanged (no lesson column added).
+    assert all("lesson_primary" not in row and "lesson_tag" not in row for row in rows)
+
+
+def test_lesson_metadata_rejects_mismatched_lengths_or_invalid_code():
+    from scripts.import_course_assessment_bank import _lesson_metadata
+
+    raw = _scoped_rows("B01", "B02")
+    rows = normalize_assessment_rows(raw, expected_count=2, scope="B01-B20")
+    with pytest.raises(ValueError, match="không khớp"):
+        _lesson_metadata(raw[:1], rows)
+    bad_raw = copy.deepcopy(raw)
+    bad_raw[0]["lesson_primary"] = "B1"
+    with pytest.raises(ValueError, match="mã buổi không hợp lệ"):
+        _lesson_metadata(bad_raw, rows)
+
+
+@pytest.mark.parametrize("existing_banks,rpc_name", [
+    ([], "quiz_create_course_assessment_bank"),
+    ([{"id": "bank-old", "code": "C1-FINAL"}], "quiz_replace_course_assessment_bank"),
+])
+def test_cli_commit_persists_lesson_map_and_counts_matching_dry_run(
+        tmp_path, monkeypatch, caplog, existing_banks, rpc_name):
+    import logging
+    import sys as _sys
+    import types
+
+    lessons = [f"B{((i % 20) + 1):02d}" for i in range(300)]
+    raw = _scoped_rows(*lessons)
+
+    class _CliDb:
+        def __init__(self):
+            self.rpc_calls = []
+
+        def table(self, name):
+            class _Q:
+                def select(self, *_a): return self
+                def eq(self, *_a): return self
+                def limit(self, *_a): return self
+                def execute(self):
+                    if name == "courses":
+                        return MagicMock(data=[{"id": "course-1", "code": "C1", "name": "Course 1"}])
+                    if name == "quiz_banks":
+                        return MagicMock(data=existing_banks)
+                    return MagicMock(data=[])
+            return _Q()
+
+        def rpc(self, name, params):
+            db = self
+            class _Rpc:
+                def execute(self):
+                    db.rpc_calls.append((name, params))
+                    data = 300 if existing_banks else [{"bank_id": "bank-new", "written": 300}]
+                    return MagicMock(data=data)
+            return _Rpc()
+
+    caplog.set_level(logging.INFO, logger="import-course-assessment")
+    assert _run_cli(monkeypatch, tmp_path, raw, "--scope", "B01-B20") == 0
+    dry_lines = [record.getMessage() for record in caplog.records]
+    coverage_line = next(line for line in dry_lines if line.startswith("Phủ bài: "))
+
+    db = _CliDb()
+    monkeypatch.setitem(_sys.modules, "database",
+                        types.SimpleNamespace(supabase_admin=db))
+    caplog.clear()
+    assert _run_cli(monkeypatch, tmp_path, raw, "--scope", "B01-B20", "--commit") == 0
+    commit_lines = [record.getMessage() for record in caplog.records]
+    assert commit_lines[:3] == dry_lines[:3]
+
+    assert len(db.rpc_calls) == 1
+    called_rpc, params = db.rpc_calls[0]
+    assert called_rpc == rpc_name
+    meta = params["p_payload"]["meta"]
+    assert len(meta["lesson_map"]) == 300
+    assert meta["lesson_map"]["MID-001"] == "B01"
+    assert meta["lesson_map"]["MID-020"] == "B20"
+    assert meta["lesson_map"]["MID-300"] == "B20"
+    expected_line = "Phủ bài: " + ", ".join(
+        f"{key}×{value}" for key, value in meta["lesson_counts"].items()
+    )
+    assert expected_line == coverage_line
+
+
+def test_cli_dry_run_output_is_byte_identical_to_before_fr002(tmp_path, monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="import-course-assessment")
+    raw = _scoped_rows("B01", "B20", "B01")
+    assert _run_cli(monkeypatch, tmp_path, raw, "--scope", "B01-B20") == 0
+    lines = [record.getMessage() for record in caplog.records]
+    assert lines == [
+        "Bank: C1-FINAL · Cuối khoá · final · phạm vi B01-B20 · 3 câu trắc nghiệm × 5 đáp án",
+        "Phủ bài: B01×2, B20×1",
+        "Section phụ: 0 · audio bắt buộc: 0",
+        "THỬ KHÔ PASS. Thêm --commit để ghi thật.",
+    ]
