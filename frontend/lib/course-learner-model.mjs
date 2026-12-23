@@ -242,6 +242,9 @@ export function headingIds(markdown) {
   return tableOfContents(markdown).map((h) => h.id);
 }
 
+/** Browser tab of a lesson page before its name is known, or when it cannot be opened. */
+export const LESSON_TAB_TITLE = 'Bài giảng — Aver Learning';
+
 /** `/course/learn/<course>/<lesson>`, encoded. */
 export function lessonHref(courseCode, lessonCode) {
   return `/course/learn/${encodeURIComponent(courseCode)}/${encodeURIComponent(lessonCode)}`;
