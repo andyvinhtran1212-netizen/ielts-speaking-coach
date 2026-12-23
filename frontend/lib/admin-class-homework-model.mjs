@@ -103,6 +103,31 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
   });
 }
 
+/**
+ * CLASS-GIVE-DUP-WARN-1 (#122 · D-473): find the first open (published) class
+ * assignment targeting the exact same content as the current editor draft.
+ * Returns null for lesson/speaking/course/grammar Diagnostic, archived rows,
+ * null/missing assignments, or unselected content.
+ */
+export function openDuplicateOf(assignments, draft) {
+  if (!Array.isArray(assignments) || !draft || draft.kind !== 'daily') return null;
+  const skill = text(draft.skill);
+  const contentId = text(draft.contentId);
+  if (!contentId || !['reading', 'listening', 'grammar_lesson'].includes(skill)) return null;
+  for (const row of assignments) {
+    if (!row || row.status !== 'published') continue;
+    if (skill === 'grammar_lesson') {
+      const cfg = object(row.content_config);
+      if (row.skill === 'grammar' && cfg.assignment_type === 'grammar_lesson' && text(cfg.lesson_id) === contentId) {
+        return row;
+      }
+    } else if (row.skill === skill && text(row.content_id) === contentId) {
+      return row;
+    }
+  }
+  return null;
+}
+
 export function defaultVietnamDueDate(at = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false,
