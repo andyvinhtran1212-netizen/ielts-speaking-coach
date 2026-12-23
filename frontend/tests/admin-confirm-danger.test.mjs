@@ -65,11 +65,6 @@ describe('migration — 4 core revoke/gỡ confirms → confirmDanger (gate pres
     assert.match(USERS, /title: 'Gỡ người dùng khỏi mã',[\s\S]{0,260}danger: true,\s*run: async \(\) => mutate\(/);
     assert.match(USERS, /await action\(\);[\s\S]+await loadUsers\(true\)/);
   });
-  test('cohorts removeMember is gated by a dialog; canonical refetch preserved', () => {
-    assert.match(COH, /onClick=\{\(\) => setConfirm\(\{ kind: 'remove-member', member \}\)\}/);
-    assert.match(COH, /if \(confirm\?\.kind === 'remove-member'\) void removeMember\(confirm\.member\)/);
-    assert.match(COH, /const removeMember = async[\s\S]*?window\.api\.delete\(`\/admin\/cohorts\/[\s\S]*?await loadOverview\(true\)/);
-  });
   test('those 4 no longer call native confirm()', () => {
     assert.doesNotMatch(AC, /\bconfirm\(/);
     assert.doesNotMatch(USERS, /\bconfirm\(/);

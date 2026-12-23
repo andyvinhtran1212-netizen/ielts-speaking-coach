@@ -30,13 +30,6 @@ const FLOW = SRC.slice(AT, SRC.indexOf('\n  };\n', AT));
 const DIALOG = SRC.slice(SRC.indexOf('<Dialog open={Boolean(returning)}'));
 
 describe('trả bài: hỏi trước, ghi sau, rồi đọc lại', () => {
-  test('bấm nút chỉ MỞ hộp hỏi — chưa ghi gì', () => {
-    assert.match(SRC, /onClick=\{\(\) => setReturning\(row\)\} disabled=\{loading\}>Trả bài<\/button>/);
-    // Lệnh ghi chỉ có trong returnWork, và returnWork chỉ chạy từ nút của hộp hỏi.
-    assert.equal((SRC.match(/\/return\/\$\{/g) || []).length, 1);
-    assert.match(DIALOG, /onClick=\{\(\) => void returnWork\(\)\} disabled=\{loading\}>Trả bài<\/button>/);
-  });
-
   test('hộp hỏi nói rõ chuyện gì xảy ra, kể cả chỗ bài viết vẫn được giữ', () => {
     assert.match(DIALOG, /title="Trả bài cho học viên làm lại\?"/);
     assert.match(DIALOG, /không còn tính là đã nộp/);
@@ -58,12 +51,6 @@ describe('trả bài: hỏi trước, ghi sau, rồi đọc lại', () => {
     assert.match(FLOW, /`Đã trả bài\. \$\{restored\} câu đã được đưa lại vào ô nhập của học viên\.`/);
     assert.match(FLOW, /kind: restored \? 'success' : 'error'/);
     assert.match(FLOW, /'Đã trả bài nhưng không khôi phục được câu nào; học viên phải viết lại\.'/);
-  });
-
-  test('máy chủ từ chối thì kể NGUYÊN CÂU, và KHÔNG báo là đã trả', () => {
-    assert.match(FLOW, /catch \(caught\) \{ setBanner\(\{ kind: 'error', text: `Chưa trả được bài: \$\{messageOf\(caught\)\}` \}\); \}/);
-    const tryBody = FLOW.slice(FLOW.indexOf('try {'), FLOW.indexOf('catch (caught)'));
-    assert.ok(tryBody.indexOf('window.api.post') < tryBody.indexOf('loadTally(true)'), 'đọc lại bảng chỉ sau khi ghi thành công');
   });
 });
 

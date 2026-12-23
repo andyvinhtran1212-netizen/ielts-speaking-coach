@@ -3,57 +3,58 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--av-border-subtle);
-  border-left: 4px solid var(--av-warning);
-  border-radius: 10px;
-  background: var(--av-warning-soft);
-  color: var(--av-text-primary);
-  margin: 0 0 14px;
+  gap: var(--av2-space-6);
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 3px solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-ink);
+  margin: 0 0 var(--av2-space-6);
 }
 
 .acv-banner p {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
 }
 
 .acv-counts {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--av-text-primary);
+  margin: 0 0 var(--av2-space-6);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
 }
 
 .acv-table-wrap {
   max-height: 240px;
   overflow: auto;
-  border: 1px solid var(--av-border-subtle);
-  border-radius: 8px;
-  margin-bottom: 14px;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  margin-bottom: var(--av2-space-6);
 }
 
 .acv-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--av2-fs-13);
 }
 
 .acv-table th,
 .acv-table td {
-  padding: 8px 10px;
+  padding: var(--av2-space-4) var(--av2-space-5);
   text-align: left;
-  border-bottom: 1px solid var(--av-border-subtle);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
 }
 
 .acv-table th {
   position: sticky;
   top: 0;
-  background: var(--av-surface-sunken);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--av-text-secondary);
+  background: var(--av2-paper);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-muted);
 }
 
 .acv-table tbody tr:last-child td {
@@ -61,25 +62,27 @@
 }
 
 .acv-effect-note {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--av-warning-soft);
-  color: var(--av-text-primary);
-  font-size: 13px;
+  margin: var(--av2-space-4) 0 0;
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 3px solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
 }
 
 .acv-outcome-list {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  font-size: 13px;
+  margin: var(--av2-space-3) 0 0;
+  padding-left: var(--av2-space-8);
+  font-size: var(--av2-fs-13);
 }
 
 .acv-outcome-list li + li {
-  margin-top: 4px;
+  margin-top: var(--av2-space-2);
 }
 
 .acv-grant-extra-link {
   display: inline-block;
-  margin-top: 6px;
+  margin-top: var(--av2-space-3);
 }

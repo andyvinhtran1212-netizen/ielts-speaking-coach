@@ -11,7 +11,9 @@ import { getConvertClassPreview } from '@/lib/admin-class-convert-api';
 import { convertBannerLine, type ConvertClassPreview } from '@/lib/admin-class-convert-model.mjs';
 import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
+import { AdminV2Page } from '@/components/admin/v2';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import styles from '../admin-classes-v2.module.css';
 import {
   STUDENT_SEARCH_DEBOUNCE_MS,
   STUDENT_SEARCH_LIMIT,
@@ -147,6 +149,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const [studentsError, setStudentsError] = useState('');
   const [selectedStudent, setSelectedStudent] = useState('');
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [lessonsLoading, setLessonsLoading] = useState(false);
   const [lessonsError, setLessonsError] = useState<string | null>(null);
@@ -621,15 +624,16 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   };
 
   const removeMember = async (member: Member) => {
-    setConfirm(null); setBusy(true); setBanner(null);
+    setBusy(true); setBanner(null); setConfirmError(null);
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/students/${encodeURIComponent(member.student_id)}`);
+      setConfirm(null);
       const canonical = await loadOverview(true);
       invalidateProgress();
       setBanner(canonical
         ? { kind: 'success', text: `Đã gỡ ${member.name} khỏi lớp. Tài khoản và mã đăng nhập không thay đổi.` }
         : { kind: 'error', text: 'Đã gỡ học viên nhưng chưa đọc lại được sổ điểm danh chuẩn.' });
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) { setConfirmError(messageOf(caught)); }
     finally { setBusy(false); }
   };
 
@@ -657,28 +661,29 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   };
 
   const deleteLesson = async (lesson: Lesson) => {
-    setConfirm(null); setBusy(true); setBanner(null);
+    setBusy(true); setBanner(null); setConfirmError(null);
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/lessons/${encodeURIComponent(lesson.id)}`);
+      setConfirm(null);
       const canonical = await loadLessons(true);
       setBanner(canonical
         ? { kind: 'success', text: 'Đã xóa buổi học. Bài tập từng gắn với buổi này vẫn được giữ.' }
         : { kind: 'error', text: 'Đã xóa buổi học nhưng chưa đọc lại được dòng thời gian chuẩn.' });
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) { setConfirmError(messageOf(caught)); }
     finally { setBusy(false); }
   };
 
-  if (!roster && rosterLoading) return <main className="acd-shell"><EmptyState title="Đang mở lớp…" text="Đang tải hồ sơ và sổ điểm danh chuẩn." /></main>;
+  if (!roster && rosterLoading) return <AdminV2Page className={`acd-shell ${styles.page}`}><EmptyState title="Đang mở lớp…" text="Đang tải hồ sơ và sổ điểm danh chuẩn." /></AdminV2Page>;
 
   if (!roster && rosterError) return (
-    <main className="acd-shell">
+    <AdminV2Page className={`acd-shell ${styles.page}`}>
       <Link className="acx-back" href="/admin/classes">← Quay lại danh sách lớp</Link>
       <EmptyState title="Không mở được lớp" text={rosterError} action={<button className="adm-btn-secondary" type="button" onClick={() => void loadOverview()}>Thử lại</button>} />
-    </main>
+    </AdminV2Page>
   );
 
   return (
-    <main className="acd-shell acx-shell">
+    <AdminV2Page className={`acd-shell acx-shell ${styles.page}`}>
       <nav className="acx-breadcrumb" aria-label="Đường dẫn"><Link href="/admin/classes">Lớp & Học viên</Link><span>/</span><strong aria-current="page">{roster?.cohort.name}</strong></nav>
 
       <header className="acx-hero">
@@ -766,7 +771,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
                 <td><code>{member.student_code || '—'}</code></td>
                 <td>{member.sessions == null ? <span className="acd-unknown">Không đọc được</span> : `Phiên nói: ${member.sessions_completed == null ? '—' : member.sessions_completed.toLocaleString('vi-VN')} xong / ${member.sessions.toLocaleString('vi-VN')} đã mở`}</td>
                 <td>{formatActivity(member.last_active)}</td><td>{formatMoney(member.ai_cost_usd)}</td>
-                <td><div className="acx-row-actions"><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openStudentWork({ student_id: member.student_id, name: member.name, student_code: member.student_code, user_id: member.user_id })} disabled={busy}>Xem bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'remove-member', member })} disabled={busy}>Gỡ khỏi lớp</button></div></td>
+                <td><div className="acx-row-actions"><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openStudentWork({ student_id: member.student_id, name: member.name, student_code: member.student_code, user_id: member.user_id })} disabled={busy}>Xem bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setConfirmError(null); setConfirm({ kind: 'remove-member', member }); }} disabled={busy}>Gỡ khỏi lớp</button></div></td>
               </tr>)}
             </tbody></table></div>
           )}
@@ -870,7 +875,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           {lessonsLoading && !lessons ? <EmptyState title="Đang tải buổi học…" text="Đang đọc dòng thời gian nội dung chuẩn." /> : lessons && !lessons.length ? <EmptyState title="Chưa có buổi học" text="Thêm buổi đầu tiên và lưu nháp trước khi đăng cho học viên." /> : lessons ? <div className="acx-lessons">
             {lessons.map((lesson) => <article className="acx-lesson" key={lesson.id}>
               <div className="acx-lesson-marker"><span>{lesson.lesson_no != null ? `Buổi ${lesson.lesson_no}` : 'Chưa số'}</span><i /></div>
-              <div className="acx-lesson-card"><div className="acx-lesson-head"><div><div className="acx-lesson-title"><h3>{lesson.title}</h3><span className={`adm-status-pill ${lesson.is_published ? 'is-active' : 'is-archived'}`}>{lesson.is_published ? 'Đã đăng' : 'Bản nháp'}</span></div><p>{formatDate(lesson.lesson_date)}</p></div><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setLessonEditor(lessonDraft(lesson) as LessonDraft)} disabled={busy}>Sửa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete-lesson', lesson })} disabled={busy}>Xóa</button></div></div>
+              <div className="acx-lesson-card"><div className="acx-lesson-head"><div><div className="acx-lesson-title"><h3>{lesson.title}</h3><span className={`adm-status-pill ${lesson.is_published ? 'is-active' : 'is-archived'}`}>{lesson.is_published ? 'Đã đăng' : 'Bản nháp'}</span></div><p>{formatDate(lesson.lesson_date)}</p></div><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setLessonEditor(lessonDraft(lesson) as LessonDraft)} disabled={busy}>Sửa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setConfirmError(null); setConfirm({ kind: 'delete-lesson', lesson }); }} disabled={busy}>Xóa</button></div></div>
                 {lesson.body_md && <p className="acx-lesson-body">{lesson.body_md}</p>}
                 {lesson.attachments.length > 0 && <div className="acx-files">{lesson.attachments.map((file, index) => file.is_safe ? <a key={`${file.url}-${index}`} href={file.url} target="_blank" rel="noopener noreferrer">{file.label}</a> : <span className="acx-file-legacy" key={`${file.url}-${index}`}>{file.label || 'Tài liệu chưa đặt tên'} · liên kết cũ không mở được</span>)}</div>}
               </div>
@@ -985,7 +990,9 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
         }}
       />
 
-      <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>} />
-    </main>
+      <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => { setConfirm(null); setConfirmError(null); }} actions={<><button className="adm-btn-secondary" type="button" onClick={() => { setConfirm(null); setConfirmError(null); }} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>}>
+        {confirmError ? <div className="acd-inline-error" role="alert">{confirmError}</div> : null}
+      </Dialog>
+    </AdminV2Page>
   );
 }

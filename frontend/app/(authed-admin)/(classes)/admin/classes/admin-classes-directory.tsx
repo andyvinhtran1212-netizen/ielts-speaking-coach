@@ -7,7 +7,9 @@ import { useSearchParams } from 'next/navigation';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts, getCohortArchivePreview, getPendingLegacyClassConversions } from '@/lib/admin-cohorts-api';
 import { getAdminCourses } from '@/lib/admin-courses-api';
+import { AdminV2Page } from '@/components/admin/v2';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import styles from './admin-classes-v2.module.css';
 import {
   cohortDraft,
   cohortSummary,
@@ -434,7 +436,7 @@ export function AdminClassesDirectory() {
   };
 
   return (
-    <main className="acd-shell">
+    <AdminV2Page className={`acd-shell ${styles.page}`}>
       <header className="acd-header">
         <div>
           <p className="acd-eyebrow">Vận hành lớp học</p>
@@ -628,6 +630,6 @@ export function AdminClassesDirectory() {
           <div className="acd-warning" role="alert">Chưa đếm được số học viên và bài đang mở. Bạn có thể thử lại hoặc vẫn lưu trữ — hệ thống sẽ tự đếm lại khi lưu.</div>
         )}
       </Dialog>
-    </main>
+    </AdminV2Page>
   );
 }
