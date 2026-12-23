@@ -212,7 +212,7 @@ export function AdminListeningGist({ contentId, requestedExerciseId }: { content
   if (loadError || !content || !collection) {
     return (
       <AdminV2Page className="alge-shell">
-        <Notice kind="error"><strong>Không mở được trình biên tập Gist</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
+        <Notice className={styles.notice} kind="error"><strong>Không mở được trình biên tập Gist</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
         <div className={styles.stateActions}>
           <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
           <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
@@ -230,7 +230,7 @@ export function AdminListeningGist({ contentId, requestedExerciseId }: { content
         <span aria-hidden="true">/</span>
         <span>Biên tập Gist</span>
       </nav>
-      {banner && <Notice kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
+      {banner && <Notice className={styles.notice} kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
       <header className={styles.hero}>
         <div>
           <p className={adminV2Styles.eyebrow}>Listening · Soạn câu hỏi ý chính</p>
@@ -279,7 +279,7 @@ export function AdminListeningGist({ contentId, requestedExerciseId }: { content
               {content.audioUrl ? (
                 <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
               ) : (
-                <Notice kind="error"><strong>Không có signed audio URL</strong> <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi publish.</span></Notice>
+                <Notice className={styles.notice} kind="error"><strong>Không có signed audio URL</strong> <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi publish.</span></Notice>
               )}
             </div>
             <details className={styles.transcript}>
@@ -373,7 +373,7 @@ export function AdminListeningGist({ contentId, requestedExerciseId }: { content
           </section>
         </aside>
       </section>
-      <footer className={cx('alge-actions', styles.actions)}>
+      <footer className={styles.actions}>
         <div className={styles.actionsStatus}>
           <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
           <span>{pending ? 'Đang chờ đối chiếu receipt' : conflict ? 'Phải tải version mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span>

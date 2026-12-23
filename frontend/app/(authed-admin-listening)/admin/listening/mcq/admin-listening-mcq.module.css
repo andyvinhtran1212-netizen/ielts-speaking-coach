@@ -33,7 +33,7 @@
   margin: var(--av2-space-2) 0 var(--av2-space-3);
   color: var(--av2-ink);
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-32);
+  font-size: var(--av2-fs-24);
   font-weight: var(--av2-fw-strong);
   line-height: var(--av2-lh-tight);
 }
@@ -53,7 +53,7 @@
   border-radius: var(--av2-radius);
   background: var(--av2-off);
   color: var(--av2-ink);
-  font-family: var(--av2-font-mono);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--av2-fs-12);
   overflow-wrap: anywhere;
 }
@@ -83,7 +83,7 @@
 .heroStats.heroStats dd {
   margin: var(--av2-space-2) 0 0;
   color: var(--av2-ink);
-  font-family: var(--av2-font-mono);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
   font-variant-numeric: tabular-nums;
@@ -104,7 +104,7 @@
 
 .receiptConflict.receiptConflict {
   border-color: var(--av2-danger);
-  background: var(--av2-danger-bg);
+  background: var(--av2-error-bg);
 }
 
 .receiptTitle.receiptTitle {
@@ -307,9 +307,17 @@
 
 .fieldError.fieldError {
   display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--av2-danger);
   font-size: var(--av2-fs-13);
   font-weight: var(--av2-fw-strong);
+}
+
+.notice.notice,
+.notice.notice p {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .optionsFieldset.optionsFieldset {

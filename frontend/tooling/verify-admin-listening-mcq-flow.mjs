@@ -115,14 +115,14 @@ check('reorder ngược khôi phục thứ tự mà không làm mất focus',
   && await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Đưa câu 2 xuống'));
 await page.getByRole('button', { name: 'Xóa câu 2' }).click();
 check('minimum một câu khóa xóa nhưng vẫn cho thêm',
-  await page.locator('.almc-questions > li').count() === 1
+  await page.getByRole('button', { name: /^Xóa câu \d+$/ }).count() === 1
   && await page.getByRole('button', { name: 'Xóa câu 1' }).isDisabled()
   && !(await page.getByRole('button', { name: '+ Thêm câu hỏi' }).isDisabled()));
 await page.getByRole('button', { name: 'Hoàn tác' }).click();
 await page.getByRole('button', { name: '+ Thêm câu hỏi' }).click();
-check('thêm câu thứ ba mở quyền xóa', await page.locator('.almc-questions > li').count() === 3 && !(await page.getByRole('button', { name: 'Xóa câu 3' }).isDisabled()));
+check('thêm câu thứ ba mở quyền xóa', await page.getByRole('button', { name: /^Xóa câu \d+$/ }).count() === 3 && !(await page.getByRole('button', { name: 'Xóa câu 3' }).isDisabled()));
 await page.getByRole('button', { name: 'Xóa câu 3' }).click();
-check('xóa câu mới khôi phục form canonical', await page.locator('.almc-questions > li').count() === 2 && await page.getByRole('button', { name: 'Lưu bản nháp' }).isDisabled());
+check('xóa câu mới khôi phục form canonical', await page.getByRole('button', { name: /^Xóa câu \d+$/ }).count() === 2 && await page.getByRole('button', { name: 'Lưu bản nháp' }).isDisabled());
 
 await page.locator('#almc-block').selectOption('exercise-3');
 check('block archived giữ nguyên trạng thái và không bị đánh dấu dirty', await page.getByRole('radio', { name: /Đã lưu trữ/ }).isChecked() && await page.getByRole('button', { name: 'Lưu bản lưu trữ' }).isDisabled());
@@ -130,7 +130,31 @@ await page.locator('#almc-block').selectOption('exercise-1');
 
 await page.locator('#almc-stem-0').fill('Edited question.');
 await page.getByRole('radio', { name: 'Chọn D làm đáp án đúng câu 1' }).check();
-await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
+const saveBtn = page.getByRole('button', { name: 'Lưu bản nháp' });
+const saveContrast = await saveBtn.evaluate((button) => {
+  const parseRgb = (raw) => {
+    const match = raw && raw.match(/rgba?\(([^)]+)\)/);
+    if (!match) return [0, 0, 0, 0];
+    const parts = match[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+    return [parts[0] || 0, parts[1] || 0, parts[2] || 0, parts[3] === undefined ? 1 : parts[3]];
+  };
+  const lum = ([r, g, b]) => {
+    const ch = [r, g, b].map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  };
+  const label = [...button.querySelectorAll('span')].find((s) => s.getAttribute('aria-hidden') !== 'true' && s.textContent?.trim()) || button;
+  const fg = parseRgb(getComputedStyle(label).color);
+  let node = button; let bg = [255, 255, 255, 1];
+  while (node && node !== document.documentElement.parentElement) {
+    const candidate = parseRgb(getComputedStyle(node).backgroundColor);
+    if (candidate[3] > 0.95) { bg = candidate; break; }
+    node = node.parentElement;
+  }
+  const l1 = lum(fg), l2 = lum(bg);
+  return { ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05), fg: getComputedStyle(label).color, bg: getComputedStyle(button).backgroundColor };
+});
+check('nút Lưu bản nháp đạt tương phản >= 4.5', saveContrast.ratio >= 4.5, `${saveContrast.ratio.toFixed(2)} (${saveContrast.fg} trên ${saveContrast.bg})`);
+await saveBtn.click();
 await page.getByText('Đã lưu bản nháp', { exact: true }).waitFor();
 const firstPost = postBodies[0];
 check('POST update mang exact exercise_id, order và version', firstPost.exercise_id === 'exercise-1' && firstPost.order_num === 1 && firstPost.expected_updated_at === '2026-08-14T00:00:00+00:00');
@@ -208,8 +232,9 @@ await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
 await page.getByText('Không thể tạo biên nhận an toàn', { exact: true }).waitFor();
 check('sessionStorage hỏng chặn trước POST', postBodies.length === postCountBeforeStorageFailure && !(await page.locator('#almc-stem-0').isDisabled()));
 
-const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth, actionHeight: parseFloat(getComputedStyle(document.querySelector('.almc-actions button:last-of-type')).minHeight) }));
-check('mobile không tràn ngang và action đạt touch target', mobile.scrollWidth <= mobile.innerWidth && mobile.actionHeight >= 44, JSON.stringify(mobile));
+const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth }));
+const actionHeight = await page.getByRole('button', { name: 'Lưu bản nháp' }).evaluate((el) => parseFloat(getComputedStyle(el).minHeight));
+check('mobile không tràn ngang và action đạt touch target', mobile.scrollWidth <= mobile.innerWidth && actionHeight >= 44, JSON.stringify({ ...mobile, actionHeight }));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop có workspace editor + provenance rail', await page.evaluate(() => getComputedStyle(document.querySelector('.almc-workspace')).gridTemplateColumns.split(' ').length >= 2));
 check('không có lỗi JavaScript', errors.length === 0, errors.join(' | '));

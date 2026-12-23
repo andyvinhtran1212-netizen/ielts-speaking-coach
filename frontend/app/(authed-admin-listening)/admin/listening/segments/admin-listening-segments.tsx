@@ -235,7 +235,7 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
   if (loadError || !content || !collection) {
     return (
       <AdminV2Page className="alse-shell">
-        <Notice kind="error"><strong>Không mở được trình phân câu</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
+        <Notice className={styles.notice} kind="error"><strong>Không mở được trình phân câu</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
         <div className={styles.stateActions}>
           <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
           <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
@@ -253,8 +253,8 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
         <span aria-hidden="true">/</span>
         <span>Phân câu Dictation</span>
       </nav>
-      {banner && <Notice kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
-      {collection.malformedCount > 0 && <Notice kind="error"><strong>Editor đã khóa vì canonical sai contract</strong> <span>Có {collection.malformedCount} Dictation row không đọc được. Không thể tạo hoặc cập nhật block cho tới khi dữ liệu được sửa.</span></Notice>}
+      {banner && <Notice className={styles.notice} kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
+      {collection.malformedCount > 0 && <Notice className={styles.notice} kind="error"><strong>Editor đã khóa vì canonical sai contract</strong> <span>Có {collection.malformedCount} Dictation row không đọc được. Không thể tạo hoặc cập nhật block cho tới khi dữ liệu được sửa.</span></Notice>}
       <header className={styles.hero}>
         <div>
           <p className={adminV2Styles.eyebrow}>Listening · Soạn bài chép chính tả</p>
@@ -303,7 +303,7 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
               {content.audioUrl ? (
                 <audio-player ref={(node) => { audioRef.current = node as AudioElement | null; }} src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
               ) : (
-                <Notice kind="error"><strong>Không có signed audio URL</strong> <span>Không thể đánh dấu timestamp an toàn; thử tải lại content.</span></Notice>
+                <Notice className={styles.notice} kind="error"><strong>Không có signed audio URL</strong> <span>Không thể đánh dấu timestamp an toàn; thử tải lại content.</span></Notice>
               )}
             </div>
           </section>
@@ -325,7 +325,7 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
               <div><p className={adminV2Styles.eyebrow}>3 · Kiểm tra ranh giới</p><h2 id="alse-segments" className={styles.cardTitle}>Danh sách câu</h2></div>
               <Button variant="secondary" size="sm" disabled={locked || draft.length >= MAX_LISTENING_SEGMENTS} onClick={() => { const previous = semantic(draft).at(-1)?.endSec || 0; const end = Math.min(content.durationSeconds, previous + 2); setDraft([...draft, { transcript: '', startText: formatListeningSegmentTime(previous), endText: end > previous ? formatListeningSegmentTime(end) : '' }]); }}>Thêm câu</Button>
             </div>
-            {rowErrors.form && <Notice kind="error"><strong>Danh sách chưa hợp lệ</strong> <span>{rowErrors.form}</span></Notice>}
+            {rowErrors.form && <Notice className={styles.notice} kind="error"><strong>Danh sách chưa hợp lệ</strong> <span>{rowErrors.form}</span></Notice>}
             <ol className={cx('alse-segments', styles.segments)}>
               {draft.map((item, index) => (
                 <li key={index} className={cx(styles.segmentItem, rowErrors[index] && styles.segmentError)}>
@@ -387,7 +387,7 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
           </section>
         </aside>
       </section>
-      <footer className={cx('alse-actions', styles.actions)}>
+      <footer className={styles.actions}>
         <div className={styles.actionsStatus}>
           <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
           <span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `${draft.length} câu · ${STATUS_LABEL[targetStatus]}`}</span>

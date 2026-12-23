@@ -354,7 +354,7 @@ export function AdminListeningMcq({ contentId, requestedExerciseId }: { contentI
   if (!content || !collection || loadError) {
     return (
       <AdminV2Page className="almc-shell">
-        <Notice kind="error"><strong>Không mở được trình biên tập Multiple Choice</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
+        <Notice className={styles.notice} kind="error"><strong>Không mở được trình biên tập Multiple Choice</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
         <div className={styles.stateActions}>
           <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
           <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
@@ -372,8 +372,8 @@ export function AdminListeningMcq({ contentId, requestedExerciseId }: { contentI
         <span aria-hidden="true">/</span>
         <span>Biên tập Multiple Choice</span>
       </nav>
-      {banner && <Notice kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
-      {collection.importedCount > 0 && <Notice kind="warning"><strong>{collection.importedCount} MCQ block thuộc kho đề</strong> <span>Các block importer ở order {collection.importedOrders.join(', ')} được quản lý trong Listening Tests và không bị editor standalone đọc hoặc ghi đè.</span></Notice>}
+      {banner && <Notice className={styles.notice} kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
+      {collection.importedCount > 0 && <Notice className={styles.notice} kind="warning"><strong>{collection.importedCount} MCQ block thuộc kho đề</strong> <span>Các block importer ở order {collection.importedOrders.join(', ')} được quản lý trong Listening Tests và không bị editor standalone đọc hoặc ghi đè.</span></Notice>}
       <header className={styles.hero}>
         <div>
           <p className={adminV2Styles.eyebrow}>Listening · Soạn câu hỏi trắc nghiệm</p>
@@ -422,7 +422,7 @@ export function AdminListeningMcq({ contentId, requestedExerciseId }: { contentI
               {content.audioUrl ? (
                 <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
               ) : (
-                <Notice kind="error"><strong>Chưa có liên kết phát audio</strong> <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi xuất bản.</span></Notice>
+                <Notice className={styles.notice} kind="error"><strong>Chưa có liên kết phát audio</strong> <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi xuất bản.</span></Notice>
               )}
             </div>
             <details className={styles.transcript}>
@@ -523,7 +523,7 @@ export function AdminListeningMcq({ contentId, requestedExerciseId }: { contentI
           </section>
         </aside>
       </section>
-      <footer className={cx('almc-actions', styles.actions)}>
+      <footer className={styles.actions}>
         <div className={styles.actionsStatus}>
           <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
           <span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span>
