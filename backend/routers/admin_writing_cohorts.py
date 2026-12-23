@@ -32,6 +32,7 @@ from services.class_membership_service import (
     active_students_for_cohort,
     student_is_active_in_cohort,
 )
+from services.supabase_paging import fetch_in_chunks
 from services.writing_give_status import writing_give_timing
 
 logger = logging.getLogger(__name__)
@@ -100,32 +101,44 @@ def _fetch_bands_by_essay_ids(essay_ids: list[str]) -> dict[str, float | None]:
     essays table never had (that mismatch 500-ed the class-list endpoints)."""
     if not essay_ids:
         return {}
-    rows = (
-        # GV-1a: current version per essay (via the writing_feedback_current view)
-        supabase_admin.table("writing_feedback_current")
-        .select("essay_id, overall_band_score")
-        .in_("essay_id", essay_ids)
-        .execute()
-    ).data or []
+    rows = fetch_in_chunks(
+        lambda chunk: (
+            # GV-1a: current version per essay (via the writing_feedback_current view)
+            supabase_admin.table("writing_feedback_current")
+            .select("essay_id, overall_band_score")
+            .in_("essay_id", chunk)
+        ),
+        essay_ids,
+        cursor_col="essay_id",
+    )
     return {r["essay_id"]: r.get("overall_band_score") for r in rows}
 
 
-def _fetch_essays_by_ids(essay_ids: list[str]) -> dict[str, dict]:
+def _fetch_essays_no_bands_by_ids(essay_ids: list[str]) -> dict[str, dict]:
     if not essay_ids:
         return {}
-    rows = (
-        supabase_admin.table("writing_essays")
-        .select("id, status, is_flagged")
-        .in_("id", essay_ids)
-        .is_("deleted_at", "null")          # exclude soft-deleted from cohort stats
-        .execute()
-    ).data or []
+    rows = fetch_in_chunks(
+        lambda chunk: (
+            supabase_admin.table("writing_essays")
+            .select("id, status, is_flagged")
+            .in_("id", chunk)
+            .is_("deleted_at", "null")          # exclude soft-deleted from cohort stats
+        ),
+        essay_ids,
+    )
+    return {e["id"]: e for e in rows}
+
+
+def _fetch_essays_by_ids(essay_ids: list[str]) -> dict[str, dict]:
+    essays = _fetch_essays_no_bands_by_ids(essay_ids)
+    if not essays:
+        return {}
     # Merge the band from writing_feedback (its canonical home) under the
     # same key callers already read.
-    bands = _fetch_bands_by_essay_ids([e["id"] for e in rows])
-    for e in rows:
-        e["overall_band_score"] = bands.get(e["id"])
-    return {e["id"]: e for e in rows}
+    bands = _fetch_bands_by_essay_ids(list(essays))
+    for essay_id, row in essays.items():
+        row["overall_band_score"] = bands.get(essay_id)
+    return essays
 
 
 @router.get("")
@@ -159,13 +172,18 @@ def _list_cohorts_sync(admin: dict):
 
     assignments = []
     if student_ids:
-        assignments = (
-            supabase_admin.table("writing_assignments")
-            .select("student_id, cohort_id, essay_id, status")
-            .in_("student_id", student_ids)
-            .execute()
-        ).data or []
-    essays = _fetch_essays_by_ids([a["essay_id"] for a in assignments if a.get("essay_id")])
+        assignments = fetch_in_chunks(
+            lambda chunk: (
+                supabase_admin.table("writing_assignments")
+                .select("id, student_id, cohort_id, essay_id, status")
+                .in_("student_id", chunk)
+            ),
+            student_ids,
+        )
+    # 659 (D-794): list view never reads scores — skip writing_feedback_current.
+    essays = _fetch_essays_no_bands_by_ids(
+        [a["essay_id"] for a in assignments if a.get("essay_id")],
+    )
 
     summary = {cid: {"student_count": 0, "active_assignments": 0,
                      "essays_pending": 0, "essays_delivered": 0} for cid in cohort_ids}
@@ -231,28 +249,34 @@ def _cohort_detail_sync(cohort_id: UUID):
 
     assignments = []
     if student_ids:
-        assignments = (
-            supabase_admin.table("writing_assignments")
-            .select("id, student_id, cohort_id, prompt_id, essay_id, status, deadline, submitted_at, created_at, updated_at, assignment_group_id, name")
-            .in_("student_id", student_ids)
-            .or_(f"cohort_id.eq.{cohort_id},cohort_id.is.null")
-            .order("created_at")
-            .execute()
-        ).data or []
+        assignments = fetch_in_chunks(
+            lambda chunk: (
+                supabase_admin.table("writing_assignments")
+                .select("id, student_id, cohort_id, prompt_id, essay_id, status, deadline, submitted_at, created_at, updated_at, assignment_group_id, name")
+                .in_("student_id", chunk)
+                .or_(f"cohort_id.eq.{cohort_id},cohort_id.is.null")
+            ),
+            student_ids,
+        )
         # Defense in depth for non-PostgREST callers/test doubles. NULL means
         # legacy data whose original cohort was never persisted.
         assignments = [a for a in assignments
                        if not a.get("cohort_id") or str(a["cohort_id"]) == str(cohort_id)]
+        # 659 (D-794): chunked keyset reads order by id, so re-sort by
+        # (created_at, id) before column building and matrix last-write-wins.
+        assignments.sort(key=lambda a: (a.get("created_at") or "", str(a.get("id") or "")))
 
     prompt_ids = sorted({a["prompt_id"] for a in assignments if a.get("prompt_id")})
     prompts = {}
     if prompt_ids:
-        prows = (
-            supabase_admin.table("writing_prompts")
-            .select("id, title, task_type")
-            .in_("id", prompt_ids)
-            .execute()
-        ).data or []
+        prows = fetch_in_chunks(
+            lambda chunk: (
+                supabase_admin.table("writing_prompts")
+                .select("id, title, task_type")
+                .in_("id", chunk)
+            ),
+            prompt_ids,
+        )
         prompts = {p["id"]: p for p in prows}
     essays = _fetch_essays_by_ids([a["essay_id"] for a in assignments if a.get("essay_id")])
 

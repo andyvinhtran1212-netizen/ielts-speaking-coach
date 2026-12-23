@@ -17079,6 +17079,11 @@ export interface components {
             permissions: string[];
             /** Has Active Code */
             has_active_code: boolean;
+            /**
+             * Lookup Failed
+             * @default false
+             */
+            lookup_failed: boolean;
         };
         /** AdminUserCodeSummaryRowOut */
         AdminUserCodeSummaryRowOut: {
@@ -17119,7 +17124,7 @@ export interface components {
             /** Role */
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
-            sessions_today: number;
+            sessions_today?: number | null;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */

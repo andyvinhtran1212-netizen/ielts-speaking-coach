@@ -27,6 +27,7 @@ class AdminUserCodeSummaryOut(_StrictOut):
     code_type: str | None = None
     permissions: list[str]
     has_active_code: bool
+    lookup_failed: bool = False
 
 
 class AdminUserDirectoryRowOut(_StrictOut):
@@ -38,7 +39,7 @@ class AdminUserDirectoryRowOut(_StrictOut):
     # `user` is a validated legacy database value; the frontend deliberately
     # normalizes it to the learner-facing `student` role.
     role: Literal["user", "student", "instructor", "admin"] | None = None
-    sessions_today: int = Field(ge=0)
+    sessions_today: int | None = Field(default=None, ge=0)
     cohort_name: str | None = None
     cohort_names: list[str]
     cohort_lookup_failed: bool

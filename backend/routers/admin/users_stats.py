@@ -20,6 +20,7 @@ from services.class_membership_service import active_memberships_for_students, a
 from services import admin_dashboard, ai_usage_logger, class_archive_service, test_data_visibility
 from services import staff_guard, staff_security
 from services.request_context import current_request_id
+from services.supabase_paging import fetch_in_chunks, fetch_keyset_all
 from services.access_code_permissions import (
     get_completed_session_counts,
     get_users_code_summary,
@@ -302,23 +303,31 @@ def _demotion_may_be_unrevoked(target: str, role: str) -> bool:
         before.get("role"), after.get("role"))
 
 
-@router.get("/users", response_model=list[AdminUserDirectoryRowOut])
-async def list_users(authorization: str | None = Header(default=None)):
-    """List all users with today's session count appended."""
-    admin = await require_admin(authorization)
+def _user_sort_timestamp(value: object) -> tuple[int, datetime]:
+    if isinstance(value, datetime):
+        return (1, value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc))
+    if isinstance(value, str) and value:
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return (1, dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+        except ValueError:
+            pass
+    return (0, datetime.min.replace(tzinfo=timezone.utc))
 
+
+def _list_users_sync(admin: dict) -> list[dict]:
     try:
-        users_res = (
-            supabase_admin.table("users")
-            .select("id, email, display_name, created_at, is_active, role")
-            .order("created_at", desc=True)
-            .execute()
+        users = fetch_keyset_all(
+            lambda: supabase_admin.table("users")
+            .select("id, email, display_name, created_at, is_active, role"),
+            cursor_col="id",
         )
     except Exception as exc:
         logger.error("[admin] list users failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải danh sách users. Vui lòng thử lại.") from None
 
-    users = users_res.data or []
+    users.sort(key=lambda u: str(u.get("id") or ""), reverse=True)
+    users.sort(key=lambda u: _user_sort_timestamp(u.get("created_at")), reverse=True)
     if test_data_visibility.hide_for(email=admin.get("email"), is_admin=True):
         users = [u for u in users if not test_data_visibility.is_test_email(u.get("email"))]
 
@@ -326,22 +335,23 @@ async def list_users(authorization: str | None = Header(default=None)):
     from services.study_day import vn_day_start_utc
 
     today_start = vn_day_start_utc().isoformat()
+    today_counts: dict[str, int] | None = {}
     try:
-        sessions_today_res = (
-            supabase_admin.table("sessions")
-            .select("user_id")
-            .gte("started_at", today_start)
-            .execute()
+        session_rows = fetch_keyset_all(
+            lambda: supabase_admin.table("sessions")
+            .select("id, user_id")
+            .gte("started_at", today_start),
+            cursor_col="id",
         )
-        today_counts: dict[str, int] = {}
-        for s in (sessions_today_res.data or []):
+        for s in session_rows:
             uid = s["user_id"]
             today_counts[uid] = today_counts.get(uid, 0) + 1
-    except Exception:
-        today_counts = {}
+    except Exception as exc:
+        logger.warning("list_users: sessions_today lookup failed: %s", exc)
+        today_counts = None
 
     for u in users:
-        u["sessions_today"] = today_counts.get(u["id"], 0)
+        u["sessions_today"] = None if today_counts is None else today_counts.get(u["id"], 0)
 
     # Class labels per user from the canonical active membership roster. Keep
     # cohort_name as the compatibility primary label; cohort_names is complete.
@@ -351,12 +361,14 @@ async def list_users(authorization: str | None = Header(default=None)):
     user_ids = [u["id"] for u in users]
     if user_ids:
         try:
-            srows = (
-                supabase_admin.table("students")
+            srows = fetch_in_chunks(
+                lambda chunk: supabase_admin.table("students")
                 .select("id, user_id, cohort_id")
-                .in_("user_id", user_ids)
-                .execute()
-            ).data or []
+                .in_("user_id", chunk),
+                user_ids,
+                chunk_size=100,
+                cursor_col="id",
+            )
             try:
                 memberships = active_memberships_for_students(
                     supabase_admin, [s.get("id") for s in srows])
@@ -373,15 +385,17 @@ async def list_users(authorization: str | None = Header(default=None)):
             for student in srows:
                 if not membership_ids_by_student.get(student.get("id")) and student.get("cohort_id"):
                     membership_ids_by_student[student["id"]] = [student["cohort_id"]]
-            cohort_ids = list({cid for ids in membership_ids_by_student.values() for cid in ids})
+            cohort_ids = sorted({cid for ids in membership_ids_by_student.values() for cid in ids})
             names: dict[str, str] = {}
             if cohort_ids:
-                cr = (
-                    supabase_admin.table("cohorts")
+                cr = fetch_in_chunks(
+                    lambda chunk: supabase_admin.table("cohorts")
                     .select("id, name")
-                    .in_("id", cohort_ids)
-                    .execute()
-                ).data or []
+                    .in_("id", chunk),
+                    cohort_ids,
+                    chunk_size=100,
+                    cursor_col="id",
+                )
                 names = {c["id"]: (c.get("name") or "") for c in cr}
             for s in srows:
                 uid = s.get("user_id")
@@ -412,10 +426,17 @@ async def list_users(authorization: str | None = Header(default=None)):
         u["code_summary"] = code_summary.get(
             u["id"],
             {"codes": [], "code_count": 0, "code_type": None,
-             "permissions": [], "has_active_code": False},
+             "permissions": [], "has_active_code": False, "lookup_failed": False},
         )
 
     return users
+
+
+@router.get("/users", response_model=list[AdminUserDirectoryRowOut])
+async def list_users(authorization: str | None = Header(default=None)):
+    """List all users with today's session count appended."""
+    admin = await require_admin(authorization)
+    return await asyncio.to_thread(_list_users_sync, admin)
 
 
 @router.get("/test-data/visibility", response_model=AdminTestDataVisibilityOut)
