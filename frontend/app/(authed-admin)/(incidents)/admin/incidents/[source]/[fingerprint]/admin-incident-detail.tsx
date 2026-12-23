@@ -3,6 +3,8 @@
 // One incident group (ADMINIA-0074 FR-071…FR-072; plan 5.4; G09-T16).
 import { useCallback, useEffect, useState } from 'react';
 
+import { AdminV2Page } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   fetchIncidentGroup,
   postIncidentBulk,
@@ -21,6 +23,8 @@ import {
   formatWhen,
   learnerHref,
 } from '@/lib/admin-incidents-model.mjs';
+
+import styles from './admin-incident-detail.module.css';
 
 type Banner = { kind: 'success' | 'error'; text: string } | null;
 
@@ -69,34 +73,34 @@ export function AdminIncidentDetail({ source, fingerprint }: { source: string; f
   const back = `/admin/incidents?source=${encodeURIComponent(source)}`;
   if (loadError) {
     return (
-      <main className="inc-shell">
-        <p><a href={back}>← Hộp thư sự cố</a></p>
-        <div className="inc-warning" role="alert">
+      <AdminV2Page className={cx('inc-shell', styles.shell)}>
+        <p className={styles.back}><a href={back}>← Hộp thư sự cố</a></p>
+        <div className={cx('inc-warning', styles.warning)} role="alert">
           Chưa tải được nhóm sự cố: {loadError}{' '}
           <button type="button" onClick={() => void load()}>Tải lại</button>
         </div>
-      </main>
+      </AdminV2Page>
     );
   }
-  if (!group) return <main className="inc-shell"><p className="inc-empty">Đang tải…</p></main>;
+  if (!group) return <AdminV2Page className={cx('inc-shell', styles.shell)}><p className={cx('inc-empty', styles.empty)}>Đang tải…</p></AdminV2Page>;
 
   return (
-    <main className="inc-shell">
-      <p><a href={back}>← Hộp thư sự cố</a></p>
-      <header className="inc-header">
-        <h1>{group.title}</h1>
-        <p className="subtitle">
-          {SOURCE_LABEL[group.source]}{group.area ? ` · ${group.area}` : ''} ·{' '}
-          <span className={`inc-chip is-${group.status}`}>{STATUS_LABEL[group.status]}</span>
-          {group.overdue ? <span className="inc-chip is-overdue">Quá hạn</span> : null}
+    <AdminV2Page className={cx('inc-shell', styles.shell)}>
+      <p className={styles.back}><a href={back}>← Hộp thư sự cố</a></p>
+      <header className={cx('inc-header', styles.header)}>
+        <h1 className={styles.title}>{group.title}</h1>
+        <p className={cx('subtitle', styles.subtitle)}>
+          <span>{SOURCE_LABEL[group.source]}{group.area ? ` · ${group.area}` : ''}</span>
+          <span className={cx(`inc-chip is-${group.status}`, styles.chip)}>{STATUS_LABEL[group.status]}</span>
+          {group.overdue ? <span className={cx('inc-chip is-overdue', styles.chip)}>Quá hạn</span> : null}
         </p>
       </header>
 
-      <p className="inc-description">{group.description}</p>
+      <p className={cx('inc-description', styles.description)}>{group.description}</p>
       {group.source === 'feedback' ? (
-        <p className="inc-note">Trả lời học viên ở <a href={REVIEW_QUEUE_HREF}>trang Phản hồi</a>; ở đây chỉ đổi trạng thái nhóm.</p>
+        <p className={cx('inc-note', styles.note)}>Trả lời học viên ở <a href={REVIEW_QUEUE_HREF}>trang Phản hồi</a>; ở đây chỉ đổi trạng thái nhóm.</p>
       ) : null}
-      <dl className="inc-facts">
+      <dl className={cx('inc-facts', styles.facts)}>
         <div><dt>Số lần</dt><dd>{formatCount(group.count)}</dd></div>
         <div><dt>Học viên bị ảnh hưởng</dt><dd>{formatCount(group.learners)}</dd></div>
         <div><dt>Lần đầu</dt><dd>{formatWhen(group.first_at)}</dd></div>
@@ -104,48 +108,48 @@ export function AdminIncidentDetail({ source, fingerprint }: { source: string; f
         {group.claimed_by_name ? <div><dt>Người nhận</dt><dd>{group.claimed_by_name}</dd></div> : null}
       </dl>
 
-      {banner ? <div className={`inc-banner is-${banner.kind}`} role="status">{banner.text}</div> : null}
+      {banner ? <div className={cx(`inc-banner is-${banner.kind}`, styles.banner)} role="status">{banner.text}</div> : null}
 
-      <section className="inc-actions" aria-label="Xử lý nhóm">
+      <section className={cx('inc-actions', styles.actions)} aria-label="Xử lý nhóm">
         <label htmlFor="inc-note">Ghi chú kèm thao tác (không bắt buộc)</label>
         <textarea id="inc-note" maxLength={2000} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
-        <div className="inc-buttons">
+        <div className={cx('inc-buttons', styles.buttons)}>
           {actionsFor(group.status).map((action) => (
             <button key={action} type="button" disabled={busy} onClick={() => void act(action)}>{ACTION_LABEL[action]}</button>
           ))}
         </div>
       </section>
 
-      <section aria-labelledby="inc-learners">
-        <h2 id="inc-learners">Học viên bị ảnh hưởng</h2>
+      <section className={styles.section} aria-labelledby="inc-learners">
+        <h2 id="inc-learners" className={styles.sectionTitle}>Học viên bị ảnh hưởng</h2>
         {group.learner_list.length ? (
-          <ul className="inc-learners">
+          <ul className={cx('inc-learners', styles.learners)}>
             {group.learner_list.map((p) => <li key={p.ref}><a href={learnerHref(p.ref)}>{p.name}</a></li>)}
           </ul>
-        ) : <p className="inc-empty">Không có học viên nào gắn với nhóm này.</p>}
+        ) : <p className={cx('inc-empty', styles.empty)}>Không có học viên nào gắn với nhóm này.</p>}
         {group.learners > group.learner_list.length ? (
-          <p className="inc-note">Hiện {formatCount(group.learner_list.length)} / {formatCount(group.learners)} học viên.</p>
+          <p className={cx('inc-note', styles.note)}>Hiện {formatCount(group.learner_list.length)} / {formatCount(group.learners)} học viên.</p>
         ) : null}
       </section>
 
-      <section aria-labelledby="inc-notes">
-        <h2 id="inc-notes">Ghi chú</h2>
+      <section className={styles.section} aria-labelledby="inc-notes">
+        <h2 id="inc-notes" className={styles.sectionTitle}>Ghi chú</h2>
         {group.notes.length ? (
-          <ol className="inc-notes">
+          <ol className={cx('inc-notes', styles.notes)}>
             {group.notes.map((n, i) => (
               <li key={i} className={n.auto ? 'is-auto' : undefined}>
-                <span className="inc-area">{formatWhen(n.created_at ?? null)} · {n.auto ? 'Hệ thống' : (n.actor_name || 'Quản trị viên')}</span>
+                <span className={cx('inc-area', styles.area)}>{formatWhen(n.created_at ?? null)} · {n.auto ? 'Hệ thống' : (n.actor_name || 'Quản trị viên')}</span>
                 <p>{n.body}</p>
               </li>
             ))}
           </ol>
-        ) : <p className="inc-empty">Chưa có ghi chú.</p>}
+        ) : <p className={cx('inc-empty', styles.empty)}>Chưa có ghi chú.</p>}
       </section>
 
-      <details className="inc-technical">
+      <details className={cx('inc-technical', styles.technical)}>
         <summary>Chi tiết kỹ thuật</summary>
         <pre>{JSON.stringify(group.technical, null, 2)}</pre>
       </details>
-    </main>
+    </AdminV2Page>
   );
 }
