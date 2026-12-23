@@ -59,6 +59,11 @@ Success 200 (`QuizCheckResponse`, `extra='forbid'`):
 | `why_wrong` | string \| null | entry for the picked option only |
 | `replayed` | bool | true when the row already existed |
 
+Errors (no key field in any error body): 404 not owned / missing; 409
+`session_ended`, `check_not_for_course`, `client_id_conflict`, managed
+Grammar refusals as in `/progress`; 422 unknown qid, malformed body,
+ungradable question; 500 storage error (row not stored, no key).
+
 Order inside `check_answer`: ownership (404) → Course/Advanced Vocabulary
 refusal (FR-002; before any read of `quiz_attempts`) → replay read-back by
 `client_id` (FR-004; returns the stored verdict even if the session has since
@@ -67,6 +72,18 @@ lookup → grade → store → respond. Review (FR-016): after the qid lookup, o
 read `quiz_attempts` (user, bank, qid, limit 1); none → 409
 `review_needs_attempt`; else grade and respond with `replayed=false`, no
 write, no KP evidence.
+
+Write path per session kind:
+
+- legacy self-study: `quiz_attempts.upsert(on_conflict='client_id',
+  ignore_duplicates=True)`; inserted row from `RETURNING`; on an empty
+  return, read back by `client_id` + `user_id` + `session_id` (as #2091's
+  `_course_attempt_feedback`); not found under this session → 409.
+- managed Grammar: `grammar_quiz_session.progress(..., attempts=[row],
+  stats=[])` (same serialized boundary, reset and revision checks); key
+  returned only when the row is in `newly_inserted_attempts` or read back.
+- KP evidence: `_record_quiz_kp_evidence` for newly inserted rows only, as
+  in `/progress`.
 
 ### Server grader parity
 
@@ -77,12 +94,24 @@ both `frontend/tests/quiz-grader-parity.test.mjs` and
 
 ### Payload (FR-009)
 
-- Step A (`T001`, before `T005` deploys): add `answer_word_count: int | None`
-  and `text_match_eligible: bool` on every bank while keys remain present.
-- Step B (`T006`, separate PR after `T005` is live): remove key fields from
-  self-study play projection and require `quiz_contract=server-check-v1`
-  (missing/unknown returns 409 `quiz_client_refresh_required`, no questions or
-  key fields). Course requests and admission remain unchanged.
+Derived fields, step A (T001, before T005 deploys): `answer_word_count:
+int | None` and `text_match_eligible: bool` are added for every bank,
+computed in `get_bank_for_play` from the row the server read, while the
+self-study keys are still in the payload. `text_match_eligible` is computed
+with the same rule `quiz-text-match-policy.js` applies to `accept` today
+(`input` is `text`, `type` in `TEXT_TYPES`, a valid `accept` list), so
+on the intermediate deployment the FR-010 validator accepts exactly the
+policy entries the old one did. The FR-010 validator then reads only the
+derived field.
+
+Key removal, step B (T006, separate PR after `T005` is live): remove key
+fields from self-study play projection and require
+`quiz_contract=server-check-v1`. With FR-009, after existing auth/access
+checks and before building the play payload, the server rejects a missing or
+unknown marker with 409 and `{detail: {code: 'quiz_client_refresh_required',
+message: 'Bài luyện tập đã cập nhật. Hãy tải lại trang để tiếp tục.'}}`.
+The error contains no questions or key fields. Course requests and admission
+remain unchanged.
 
 ### Compatibility
 
