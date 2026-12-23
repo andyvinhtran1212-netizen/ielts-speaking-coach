@@ -622,7 +622,7 @@ check('Topics chỉ nhận deep-link sau scoped canonical list', requests.findIn
 check('Topics escape title/card độc hại', await page.locator('.avv-topic-console script, .avv-topic-console img').count() === 0);
 failNextTopicBundle = true;
 await page.getByRole('button', { name: /Travel/ }).click();
-await page.getByRole('alert').getByText(/Không tải được topic/).waitFor();
+await page.getByRole('heading', { name: 'Không tải được chi tiết chủ đề.' }).waitFor();
 check('Topics không hiện form cũ khi bundle topic mới lỗi', new URL(page.url()).searchParams.get('topic') === contentTopicIdB && await page.locator('.avv-topic-form').count() === 0 && await page.getByRole('button', { name: 'Xóa topic' }).count() === 0);
 await page.getByRole('button', { name: /Work <script>/ }).click();
 await page.locator('.avv-topic-form').waitFor();
@@ -740,7 +740,7 @@ check('Content import mở sẵn nhưng admin vẫn có thể đóng', await pag
 await page.getByLabel('Chọn mitigate<script>').check();
 failNextContentList = true;
 await page.locator('.avv-content-filters > label select').selectOption('travel');
-await page.getByText(/Không tải được kho từ/).waitFor();
+await page.getByRole('heading', { name: 'Không tải được kho từ.' }).waitFor();
 check('Content xoá dữ liệu và selection cũ khi filtered GET lỗi', await page.getByText('mitigate<script>', { exact: true }).count() === 0 && await page.getByRole('button', { name: 'Xóa (0)' }).isDisabled());
 await page.locator('.avv-content-filters > label select').selectOption('');
 await page.getByText('mitigate<script>', { exact: true }).first().waitFor();

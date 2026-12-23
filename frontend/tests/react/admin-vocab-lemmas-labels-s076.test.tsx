@@ -112,4 +112,19 @@ describe('K-D52-S076 AdminVocabLemmas Vietnamese labels', () => {
     expect(await screen.findByText('Chưa có ánh xạ phù hợp.')).toBeTruthy();
     expect(screen.queryByText('Chưa có override phù hợp.')).toBeNull();
   });
+
+  it('shows em-dash count instead of 0/0 when lemma list fails to load', async () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(() => Promise.reject(new Error('503 lemmas down'))),
+        post: vi.fn(),
+        delete: vi.fn(),
+      },
+    });
+    render(<AdminVocabLemmas />);
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(screen.getByText('—')).toBeTruthy();
+    expect(screen.queryByText('0/0')).toBeNull();
+  });
 });
