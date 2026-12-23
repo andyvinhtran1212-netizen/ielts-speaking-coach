@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-import { scrubSentryEvent } from '../lib/sentry-client.mjs';
+import { scrubSentryEvent, SENTRY_DATA_COLLECTION } from '../lib/sentry-client.mjs';
 import * as server from '../lib/sentry-server.mjs';
 
 const require = createRequire(import.meta.url);
@@ -72,11 +72,10 @@ test('node and edge configs share privacy hooks, existing tags and error-only op
     assert.equal(options.dsn, DSN);
     assert.equal(options.environment, 'staging');
     assert.equal(options.release, 'j677');
-    assert.equal(options.sendDefaultPii, false);
     assert.equal(options.tracesSampleRate, null);
     assert.deepEqual(options.tracePropagationTargets, []);
     assert.equal(options.enableLogs, false);
-    assert.deepEqual(options.dataCollection, { urlQueryParams: false });
+    assert.equal(options.dataCollection, SENTRY_DATA_COLLECTION);
     assert.equal(options.beforeSend, server.scrubSentryServerEvent);
     assert.equal(options.beforeBreadcrumb, server.filterSentryServerBreadcrumb);
     if (file === 'sentry.server.config.ts') {

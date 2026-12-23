@@ -1,7 +1,7 @@
 // PC-J597: browser error reporting (@sentry/browser via lib/sentry-sdk.mjs).
 //
 // Off unless NEXT_PUBLIC_SENTRY_DSN is built in: otherwise the SDK chunk is
-// never requested. When on: no replay, no feedback widget, no default PII, low
+// never requested. When on: no replay, no feedback widget, no collected PII, low
 // trace sampling, no trace headers on any request (the API's CORS allowlist has
 // no sentry-trace/baggage), and every event is scrubbed before it is sent — no
 // user, cookies, request body or query string, only the User-Agent header, and
@@ -9,10 +9,32 @@
 // Postgres row/key values removed from every string. Console breadcrumbs are dropped: console.* lines carry free
 // text (API error bodies, learner input) the patterns cannot recognise
 // (PC-J601 C2).
+// With SDK 11 these rules rest on three options: `dataCollection` (what the SDK
+// may collect), `traceLifecycle: 'static'` (spans travel inside a transaction and
+// so through beforeSendTransaction) and `beforeSendSpan` (each span as well).
 // connect-src lists the DSN origin (tooling/content-security-policy.mjs).
 
 export const TRACES_SAMPLE_RATE = 0.05;
 const ALLOWED_HEADERS = new Set(['user-agent']);
+// Everything the SDK would collect by itself is off. Off for every key, because
+// an omitted key means "collect". Only the User-Agent header stays, as in
+// ALLOWED_HEADERS: Sentry derives the browser and its version from it. `userInfo:
+// false` also tells Sentry not to infer the visitor's IP address.
+export const SENTRY_DATA_COLLECTION = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: { request: { allow: ['user-agent'] }, response: false },
+  httpBodies: [],
+  urlQueryParams: false,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+  frameContextLines: 0,
+};
+const QUERY_DATA_KEY = /query|fragment/i;
 const DROPPED_INTEGRATIONS = /replay|feedback/i;
 
 const URL_QUERY = /(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/g;
@@ -79,10 +101,34 @@ export function scrubSentryEvent(event) {
       }
       copy.request = request;
     }
-    return scrub(copy);
+    const clean = scrub(copy);
+    // A transaction: its own span is contexts.trace, the others are in `spans`.
+    if (clean.contexts?.trace) clean.contexts = { ...clean.contexts, trace: dropQueryFields(clean.contexts.trace) };
+    if (Array.isArray(clean.spans)) clean.spans = clean.spans.map(dropQueryFields);
+    return clean;
   } catch {
     return null;
   }
+}
+
+/**
+ * beforeSendSpan. A span field such as url.query holds a bare query string
+ * that the text patterns cannot recognise, so those fields are dropped. The SDK
+ * sends the span unmodified when this callback throws or returns nothing; keep
+ * only its ids and times then.
+ */
+export function scrubSentrySpan(span) {
+  try {
+    return dropQueryFields(scrub(span));
+  } catch {
+    const { span_id, trace_id, parent_span_id, start_timestamp, timestamp } = span;
+    return { span_id, trace_id, parent_span_id, start_timestamp, timestamp, data: {} };
+  }
+}
+
+function dropQueryFields(span) {
+  if (!span || !span.data || typeof span.data !== 'object') return span;
+  return { ...span, data: Object.fromEntries(Object.entries(span.data).filter(([key]) => !QUERY_DATA_KEY.test(key))) };
 }
 
 /** beforeBreadcrumb: drop console breadcrumbs, keep the rest (scrubbed with the event). */
@@ -98,8 +144,10 @@ export function sentryClientOptions({ dsn, environment, release } = {}) {
     dsn: value,
     environment: environment || 'development',
     ...(release ? { release } : {}),
-    sendDefaultPii: false,
+    dataCollection: SENTRY_DATA_COLLECTION,
     tracesSampleRate: TRACES_SAMPLE_RATE,
+    // Required by beforeSendTransaction (see the header).
+    traceLifecycle: 'static',
     tracePropagationTargets: [],
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 0,
@@ -125,6 +173,8 @@ export function initSentryClient(config, loadSdk) {
       const extra = typeof Sentry.browserTracingIntegration === 'function' ? [Sentry.browserTracingIntegration()] : [];
       Sentry.init({
         ...options,
+        // Without this marker the SDK ignores the callback for static spans.
+        beforeSendSpan: Sentry.withStaticSpan(scrubSentrySpan),
         integrations: (defaults) => [
           ...defaults.filter((integration) => !DROPPED_INTEGRATIONS.test(integration.name)),
           ...extra,

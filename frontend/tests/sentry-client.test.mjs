@@ -9,6 +9,8 @@ import {
   filterSentryBreadcrumb,
   initSentryClient,
   scrubSentryEvent,
+  scrubSentrySpan,
+  SENTRY_DATA_COLLECTION,
   scrubText,
   sentryClientOptions,
   TRACES_SAMPLE_RATE,
@@ -32,7 +34,8 @@ test('with a DSN: no PII, no replay or feedback, low sampling, no trace headers'
   assert.equal(options.dsn, DSN);
   assert.equal(options.environment, 'staging');
   assert.equal(options.release, 'abc');
-  assert.equal(options.sendDefaultPii, false);
+  assert.equal(options.dataCollection, SENTRY_DATA_COLLECTION);
+  assert.equal(options.traceLifecycle, 'static');
   assert.ok(options.tracesSampleRate > 0 && options.tracesSampleRate <= 0.05);
   assert.equal(options.tracesSampleRate, TRACES_SAMPLE_RATE);
   assert.deepEqual(options.tracePropagationTargets, []);
@@ -44,11 +47,12 @@ test('with a DSN: no PII, no replay or feedback, low sampling, no trace headers'
   assert.equal(sentryClientOptions({ dsn: DSN }).environment, 'development');
 
   const inits = [];
-  const sdk = { init: (o) => inits.push(o), browserTracingIntegration: () => ({ name: 'BrowserTracing' }) };
+  const sdk = { withStaticSpan: (callback) => callback, init: (o) => inits.push(o), browserTracingIntegration: () => ({ name: 'BrowserTracing' }) };
   assert.equal(await initSentryClient({ dsn: DSN, environment: 'staging' }, async () => sdk), true);
   assert.equal(inits.length, 1);
   assert.equal(inits[0].dsn, DSN);
   assert.equal(inits[0].beforeSend, scrubSentryEvent);
+  assert.equal(inits[0].beforeSendSpan, scrubSentrySpan);
   const kept = inits[0].integrations([
     { name: 'GlobalHandlers' }, { name: 'Replay' }, { name: 'ReplayCanvas' }, { name: 'Feedback' }, { name: 'Dedupe' },
   ]).map((integration) => integration.name);
@@ -216,13 +220,37 @@ test('console breadcrumbs are dropped; other breadcrumbs are kept', () => {
   assert.equal(filterSentryBreadcrumb(navigation), navigation);
 });
 
+test('every kind of automatic collection is off, except the User-Agent header', () => {
+  const { httpHeaders, ...rest } = SENTRY_DATA_COLLECTION;
+  assert.deepEqual(httpHeaders, { request: { allow: ['user-agent'] }, response: false });
+  const leaves = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.values(value).flatMap(leaves) : [value]);
+  for (const value of leaves(rest)) assert.ok(value === false || value === 0 || (Array.isArray(value) && value.length === 0), String(value));
+});
+
+test('a span is scrubbed like an event and loses its query and fragment fields', () => {
+  const span = {
+    span_id: 's', trace_id: 't', description: 'GET https://api.example/x?q=PRIVATE',
+    data: { 'url.full': 'https://api.example/x?q=PRIVATE#F', 'url.query': 'q=PRIVATE', 'url.fragment': 'F', 'http.response.status_code': 200 },
+  };
+  const clean = { span_id: 's', trace_id: 't', description: 'GET https://api.example/x', data: { 'url.full': 'https://api.example/x', 'http.response.status_code': 200 } };
+  assert.deepEqual(scrubSentrySpan(span), clean);
+  const transaction = scrubSentryEvent({ type: 'transaction', contexts: { trace: span }, spans: [span] });
+  assert.deepEqual(transaction, { type: 'transaction', contexts: { trace: clean }, spans: [clean] });
+});
+
+test('a span that cannot be scrubbed keeps only its ids and times', () => {
+  const span = { span_id: 's', trace_id: 't', parent_span_id: 'p', start_timestamp: 1, timestamp: 2, data: { a: 'PRIVATE' } };
+  Object.defineProperty(span, 'description', { enumerable: true, get() { throw new Error('boom'); } });
+  assert.deepEqual(scrubSentrySpan(span), { span_id: 's', trace_id: 't', parent_span_id: 'p', start_timestamp: 1, timestamp: 2, data: {} });
+});
+
 test('an event that cannot be scrubbed is dropped, not sent raw', () => {
   const event = { request: { headers: {} } };
   Object.defineProperty(event.request, 'url', { enumerable: true, get() { throw new Error('boom'); } });
   assert.equal(scrubSentryEvent(event), null);
 });
 
-test('instrumentation-client loads the SDK lazily from the built-in DSN, after the polyfills', () => {
+test('instrumentation-client loads the SDK lazily from the built-in DSN, after the polyfills', async () => {
   const source = readFileSync(path.join(ROOT, 'instrumentation-client.ts'), 'utf8');
   assert.match(source, /process\.env\.NEXT_PUBLIC_SENTRY_DSN/);
   assert.match(source, /\(\) => import\('\.\/lib\/sentry-sdk\.mjs'\)/);
@@ -230,7 +258,8 @@ test('instrumentation-client loads the SDK lazily from the built-in DSN, after t
   assert.ok(source.indexOf("import './lib/polyfills/legacy-safari.js'") < source.indexOf('initSentryClient'));
   // Named re-exports only, so the lazy chunk carries no replay/feedback code.
   const sdk = readFileSync(path.join(ROOT, 'lib/sentry-sdk.mjs'), 'utf8');
-  assert.match(sdk, /^export \{ browserTracingIntegration, captureException, init \} from '@sentry\/browser';$/m);
+  assert.deepEqual(Object.keys(await import('../lib/sentry-sdk.mjs')).sort(),
+    ['browserTracingIntegration', 'captureException', 'init', 'withStaticSpan']);
   const code = sdk.split('\n').filter((line) => !line.startsWith('//')).join('\n');
   assert.doesNotMatch(code, /export \*|import\(|^import /m);
   // No build plugin: withSentryConfig would add source map upload and tunnel routes.

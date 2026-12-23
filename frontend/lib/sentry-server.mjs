@@ -1,6 +1,6 @@
 // Runtime-neutral privacy rules are shared with the browser. This module never
 // imports its lazy browser SDK and is only reached from server instrumentation.
-import { filterSentryBreadcrumb, scrubSentryEvent } from './sentry-client.mjs';
+import { filterSentryBreadcrumb, scrubSentryEvent, SENTRY_DATA_COLLECTION } from './sentry-client.mjs';
 
 // Server fetches carry learner input in the query (grammar search q=...). The
 // SDK puts it in breadcrumb data fields (http.query, http.fragment), not the
@@ -57,7 +57,6 @@ export function sentryServerOptions({ dsn, environment, release } = {}) {
     dsn: value,
     environment: environment || 'development',
     ...(release ? { release } : {}),
-    sendDefaultPii: false,
     // Tracing off, not sampled at 0: a rate of 0 still enables spans, and a
     // sampled incoming sentry-trace header then ships them without beforeSend
     // (PC-J677 R3 P1-1). null also stops SENTRY_TRACES_SAMPLE_RATE re-enabling
@@ -65,8 +64,9 @@ export function sentryServerOptions({ dsn, environment, release } = {}) {
     tracesSampleRate: null,
     tracePropagationTargets: [],
     enableLogs: false,
-    // Fetch/http integrations then record no query string at all.
-    dataCollection: { urlQueryParams: false },
+    // No user, IP, cookie, body or variable; fetch/http integrations then record
+    // no query string at all.
+    dataCollection: SENTRY_DATA_COLLECTION,
     beforeSend: scrubSentryServerEvent,
     beforeBreadcrumb: filterSentryServerBreadcrumb,
   };
