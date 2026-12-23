@@ -1,0 +1,336 @@
+// WR-RESUBMIT-OLD-TEXT-1 (D-902): after a submission that got no answer, the
+// learner edits and submits again. The new text must be the one sent, and when
+// the server refuses it the words must stay reachable. The whole page runs here
+// with both editors (the exam room and the old one), the real receipt store and
+// a fake server that answers like routers/writing_student.py.
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(''), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
+const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'u-1' } }));
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({ useLearnerV2: () => ({ state: 'off', accountId: 'u-1' }) }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: '' }));
+
+import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
+import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
+import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
+import { resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
+import { readWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
+// Installs the real receipt store on `window`, as the page's layout does.
+import '../../public/js/writing-submit-receipt.js';
+
+const receipts = (window as any).WritingSubmitReceipt;
+const ME = 'u-1';
+const A = 'asg-1';
+const PATH = `/api/writing/my-assignments/${A}`;
+const PROMPT = { id: 'p-1', task_type: 'task2', title: 'Urban Parks', prompt_text: 'Discuss parks.' };
+const essay = (word: string) => Array.from({ length: 260 }, (_, i) => `${word}${i}`).join(' ');
+const OLD = essay('old');
+const NEW = essay('new');
+const KEPT = 'Bản bạn vừa viết chưa được nộp; bạn có thể sao chép lại ở mục Bản viết dở chưa được nộp.';
+const CHANGED = 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.';
+const OTHER_TAB = 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.';
+const ARCHIVED = { code: 'cohort_archived', message: 'Lớp đã lưu trữ, bài này không nhận bài nộp mới.' };
+
+type Sent = { essay_text: string; request_id: string };
+const lost = () => new Error('Failed to fetch');
+const refused = (status: number, detail?: unknown) => Object.assign(new Error('refused'), { status, detail });
+
+let sent: Sent[];
+let replies: Array<unknown>;
+let row: Record<string, unknown>;
+let timer: Record<string, unknown>;
+let accepted: string | null;
+let openRefusal: unknown;
+
+/** Each submit takes the next reply; a missing one is an acceptance. An Error is thrown. */
+function accept(requestId: string) {
+  accepted = requestId;
+  row = { ...row, status: 'submitted' };
+}
+const ack = () => ({ essay_id: 'e-1', assignment_id: A, status: 'submitted' });
+
+beforeEach(() => {
+  sent = []; replies = []; accepted = null; openRefusal = null;
+  row = { id: A, name: 'Bài lớp', status: 'in_progress', renderer_affinity: 'next', writing_prompts: PROMPT };
+  timer = { is_timed: false };
+  localStorage.clear(); sessionStorage.clear();
+  receipts.list(ME).forEach((r: any) => receipts.remove(ME, r.assignmentId));
+  resetDraftSavers();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  vi.stubGlobal('confirm', () => true);
+  vi.stubGlobal('WritingSubmitReceipt', receipts);
+  vi.stubGlobal('WC', { escapeHtml: (value: unknown) => String(value ?? '') });
+  const read = async (path: string) => {
+    if (path === '/api/student/permissions') return { writing: true };
+    if (path === '/api/writing/my-assignments') return { student: { full_name: 'A' }, assignments: [row] };
+    if (path === PATH) return { assignment: row, draft: { draft_text: '', updated_at: '2026-12-23T08:00:00Z' }, timer };
+    if (path.startsWith(`${PATH}/submission`)) {
+      if (!accepted) throw refused(404);
+      if (!path.endsWith(accepted)) throw refused(409);
+      return ack();
+    }
+    if (path === '/api/writing/my-essays') return { essays: [] };
+    if (path === '/api/writing/prompt-bank') return { enabled: true, prompts: [PROMPT] };
+    return {};
+  };
+  const write = async (path: string, body?: any) => {
+    if (path.endsWith('/renderer-affinity')) {
+      if (openRefusal) throw openRefusal;
+      return { renderer_affinity: 'next' };
+    }
+    if (path.endsWith('/start')) return { started: true, timer };
+    if (path === `${PATH}/submit`) {
+      sent.push(body);
+      const reply = replies.shift();
+      if (typeof reply === 'function') return reply(body);
+      if (reply) throw reply;
+      accept(body.request_id);
+      return ack();
+    }
+    return {};
+  };
+  vi.stubGlobal('api', {
+    get: read, getWith: read, post: write, postWith: write,
+    patch: vi.fn(async () => ({})), patchWith: vi.fn(async () => ({ assignment_id: A })),
+  });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const box = () => document.querySelector('#modal-essay-textarea') as HTMLTextAreaElement;
+const pageNotice = () => document.getElementById('writing-submit-notice')?.textContent ?? '';
+const said = () => `${pageNotice()} ${document.querySelector('[data-writing-exam-room-root]')?.textContent ?? ''}`;
+const retained = () => document.querySelector<HTMLTextAreaElement>('#retained-drafts textarea')?.value ?? null;
+const tabCopy = () => readLocalDraft(sessionStorage, ME, A)?.text ?? null;
+
+describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, surfaces) => {
+  const isRoom = surfaces.length > 0;
+  const editorOpen = () => (isRoom
+    ? document.querySelector('[data-writing-exam-room-root]') !== null
+    : document.getElementById('submit-modal')?.classList.contains('hidden') === false);
+
+  /** Loads the page as a fresh visit; `at` opens the assignment straight away. */
+  function load(at = `?assignment_id=${A}`) {
+    window.history.replaceState(null, '', `/writing/dashboard${at}`);
+    vi.stubGlobal('__AVER_RUNTIME_CONFIG__', { environment: 'test', examRoomSurfaces: surfaces });
+    return render(<><WritingShell /><WritingBehavior /></>);
+  }
+  async function openEditor() {
+    const view = load();
+    await waitFor(() => {
+      expect(editorOpen()).toBe(true);
+      expect(isRoom ? box().readOnly : document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false);
+    });
+    return view;
+  }
+  async function submit(text: string) {
+    const before = sent.length;
+    if (box().value !== text) fireEvent.change(box(), { target: { value: text } });
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+    if (isRoom) {
+      await waitFor(() => expect(document.querySelector('[data-exam-room-submit-confirm]')).toBeTruthy());
+      fireEvent.click(document.querySelector('[data-exam-room-submit-confirm]')!);
+    }
+    await waitFor(() => expect(sent.length).toBe(before + 1));
+    // The answer has been dealt with: the editor can be used again, or it is gone.
+    await waitFor(() => expect(!editorOpen() || !(document.getElementById('modal-btn-submit') as HTMLButtonElement | null)?.disabled).toBe(true));
+  }
+  /** One submission without an answer, then an edited one with `reply`. */
+  async function resubmitEdited(reply: unknown, first: unknown = lost()) {
+    replies = [first, reply];
+    const view = await openEditor();
+    await submit(OLD);
+    await submit(NEW);
+    return view;
+  }
+
+  it.each([['the connection drops', lost()], ['the server answers 503', refused(503)]])(
+    'after %s, an edited essay is sent as a new submission', async (_why, first) => {
+      await resubmitEdited(undefined, first);
+      expect(sent.map((s) => s.essay_text)).toEqual([OLD, NEW]);
+      expect(sent[1].request_id).not.toBe(sent[0].request_id);
+      await waitFor(() => expect(said()).toMatch(/Đã gửi bài thành công/));
+      expect(receipts.list(ME)).toEqual([]);
+      expect(retained()).toBeNull();
+    });
+
+  it.each([['the same text', OLD], ['only a space added at the end', `${OLD} `]])(
+    '%s keeps the request id, so a lost reply is replayed', async (_what, second) => {
+      replies = [lost()];
+      await openEditor();
+      await submit(OLD);
+      await submit(second);
+      expect(sent[1]).toEqual(sent[0]);
+      await waitFor(() => expect(receipts.list(ME)).toEqual([]));
+      expect(retained()).toBeNull();
+    });
+
+  it('when the first one had arrived, the refused new text is shown under "Bản viết dở" and nothing claims success', async () => {
+    await resubmitEdited(() => { accept(sent[0].request_id); throw refused(409); });
+    await waitFor(() => expect(editorOpen()).toBe(false));
+    await waitFor(() => expect(retained()).toBe(NEW));
+    expect(pageNotice()).toContain(`${CHANGED} ${KEPT}`);
+    expect(document.body.textContent).not.toMatch(/thành công/);
+    expect(receipts.list(ME)).toEqual([]);
+  });
+
+  it('when both replies were lost, reloading the page still shows the new text', async () => {
+    const view = await resubmitEdited(lost());
+    view.unmount();
+    sessionStorage.removeItem(`aver:writing-local-draft:v1:${ME}:${A}`); // the receipt is the only copy left
+    accept(sent[0].request_id);
+    load('');
+    await waitFor(() => expect(retained()).toBe(NEW));
+    expect(pageNotice()).toContain(`${OTHER_TAB} ${KEPT}`);
+    expect(document.body.textContent).not.toMatch(/thành công/);
+  });
+
+  it('opening the assignment again keeps the unanswered text too', async () => {
+    receipts.begin(ME, A, NEW);
+    openRefusal = refused(409);
+    load();
+    await waitFor(() => expect(tabCopy()).toBe(NEW));
+    expect(receipts.list(ME)).toEqual([]);
+    await waitFor(() => expect(pageNotice()).toContain(`${OTHER_TAB} ${KEPT}`));
+  });
+
+  it('words typed after the unanswered submission are not replaced by its text', async () => {
+    receipts.begin(ME, A, OLD);
+    keepLocalDraft(sessionStorage, { accountId: ME, assignmentId: A, text: NEW, now: Date.now() + 1000 });
+    accept('another-request');
+    load('');
+    await waitFor(() => expect(retained()).toBe(NEW));
+  });
+
+  it('an archived class: the server sentence, the receipt stays, and the open assignment shows the text', async () => {
+    await resubmitEdited(() => { row = { ...row, class_archived: true, archive_finish_allowed: false }; throw refused(409, ARCHIVED); });
+    await waitFor(() => expect(retained()).toBe(NEW));
+    expect(pageNotice()).toContain(ARCHIVED.message);
+    expect(pageNotice()).not.toContain(CHANGED);
+    expect(receipts.read(ME, A)?.essayText).toBe(NEW);
+    expect(document.getElementById('retained-drafts')!.textContent).toContain('chưa được nộp. Hãy sao chép nếu bạn cần.');
+    expect(document.getElementById('retained-drafts')!.textContent).not.toContain('Bài đã được nộp');
+  });
+
+  it('an archive found when opening keeps the receipt and shows its text', async () => {
+    receipts.begin(ME, A, NEW);
+    openRefusal = refused(409, ARCHIVED);
+    load();
+    await waitFor(() => expect(tabCopy()).toBe(NEW));
+    expect(receipts.read(ME, A)?.essayText).toBe(NEW);
+    await waitFor(() => expect(pageNotice()).toContain(ARCHIVED.message));
+    expect(pageNotice()).not.toContain('tab khác');
+  });
+
+  it('when this browser cannot keep the copy, the editor stays open with the text and promises nothing', async () => {
+    replies = [lost(), refused(409)];
+    await openEditor();
+    await submit(OLD);
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function guarded(this: Storage, key: string, value: string) {
+      if (key.startsWith('aver:writing-local-draft:')) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    await submit(NEW);
+    await waitFor(() => expect(said()).toContain(CHANGED));
+    expect(said()).not.toContain(KEPT);
+    expect(editorOpen()).toBe(true);
+    expect(box().value).toBe(NEW);
+    expect(receipts.read(ME, A)?.essayText).toBe(NEW);
+  });
+
+  it('402 right after the text changed: the earlier submission may hold the credit, so no link to buy', async () => {
+    const outOfCredits = refused(402, { error_code: 'insufficient_credits', credit_source: 'online' });
+    await resubmitEdited(outOfCredits);
+    const text = 'Lần nộp trước có thể vẫn đang giữ lượt chấm. Bài của bạn vẫn được giữ; hãy đợi ít phút rồi nộp lại.';
+    await waitFor(() => expect(said()).toContain(text));
+    expect(screen.queryByRole('link', { name: 'Xem khoá học và lượt AI' })).toBeNull();
+    expect(box().value).toBe(NEW);
+  });
+
+  it('a 402 with no earlier submission keeps its own sentence', async () => {
+    replies = [refused(402, { error_code: 'insufficient_credits', credit_source: 'online' })];
+    await openEditor();
+    await submit(NEW);
+    expect(said()).not.toContain('Lần nộp trước có thể');
+    if (isRoom) expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' })).toBeTruthy();
+  });
+
+  it('time runs out with an older submission unanswered: the last text is the one sent', async () => {
+    receipts.begin(ME, A, OLD);
+    timer = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 2, is_expired: false };
+    await openEditor();
+    fireEvent.change(box(), { target: { value: NEW } });
+    await waitFor(() => expect(sent.length).toBe(1), { timeout: 4000 });
+    expect(sent[0].essay_text).toBe(NEW);
+  });
+});
+
+describe('exam room controller', () => {
+  const scope = { ownerKey: ME, assignmentId: A };
+  async function room(overrides: Partial<RoomHost> = {}) {
+    const host: RoomHost = {
+      api: (window as any).api, accountId: ME, isDead: () => false,
+      preflight: async () => ({ kind: 'ready', data: { assignment: row, draft: null, timer }, timer }),
+      reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+      storage: () => localStorage, tabStorage: () => sessionStorage, ...overrides,
+    };
+    const controller = createWritingRoomController(host, A, () => {});
+    controller.start();
+    await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+    controller.setWriteRight(true);
+    return controller;
+  }
+
+  it('the automatic retries after time ran out all carry the final text and one request id', async () => {
+    vi.useFakeTimers();
+    const old = receipts.begin(ME, A, OLD);
+    replies = [lost(), lost(), lost(), lost()];
+    const controller = await room();
+    controller.setText(NEW);
+    void controller.expire();
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(sent.map((s) => s.essay_text)).toEqual([NEW, NEW, NEW, NEW]);
+    expect(new Set(sent.map((s) => s.request_id)).size).toBe(1);
+    expect(sent[0].request_id).not.toBe(old.requestId);
+    expect(controller.getSnapshot().outcome).toBe('unconfirmed_manual');
+    controller.dispose();
+  });
+
+  it('a saved draft does not drop the device copy while a submission of another text is unanswered', async () => {
+    receipts.begin(ME, A, OLD);
+    const controller = await room();
+    controller.setText(NEW);
+    controller.flushCopy();
+    controller.saveNow();
+    await vi.waitFor(() => expect(controller.isDirty()).toBe(false));
+    expect(readWritingCopy(localStorage, scope)?.text).toBe(NEW);
+
+    receipts.remove(ME, A);
+    controller.setText(`${NEW} end`);
+    controller.flushCopy();
+    controller.saveNow();
+    await vi.waitFor(() => expect(controller.isDirty()).toBe(false));
+    expect(readWritingCopy(localStorage, scope)).toBeNull();
+    controller.dispose();
+  });
+
+  it('a refusal for another reason leaves the text in the room copy, so an assignment still open gives it back', async () => {
+    replies = [refused(409)];
+    const controller = await room();
+    controller.setText(NEW);
+    await controller.submit();
+    expect(controller.getSnapshot().phase).toBe('closed');
+    expect(readWritingCopy(localStorage, scope)?.text).toBe(NEW);
+    const again = await room();
+    expect(again.getText()).toBe(NEW);
+    again.dispose();
+  });
+});

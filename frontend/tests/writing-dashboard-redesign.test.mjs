@@ -228,10 +228,7 @@ describe('/writing/dashboard — idempotent submit and account lifecycle', () =>
     assert.match(behavior, /show\('assignments-loading'\)/);
   });
 
-  test('a superseded receipt is cleared and canonical lists are reloaded', () => {
-    assert.match(behavior, /statusCode\(err\) === 409/);
-    assert.match(behavior, /helper\.remove\(accountId, receipt\.assignmentId\)/);
-    assert.match(behavior, /Bài đã được nộp ở một tab khác/);
+  test('the retired page clears a superseded receipt (the live page: tests/react/writing-resubmit-new-text.test.tsx)', () => {
     assert.match(html, /WritingSubmitReceipt\.remove\(accountId, pending\[i\]\.assignmentId\)/);
   });
 

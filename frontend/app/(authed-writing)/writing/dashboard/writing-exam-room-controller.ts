@@ -15,7 +15,11 @@ import {
   clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, recoverableWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
+import { settleSubmittedLocalDraft } from '@/lib/writing-local-draft.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
+import {
+  EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, refusedNotice, releaseRefusedReceipt, sameEssayText,
+} from '@/lib/writing-submit-conflict.mjs';
 
 import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
 
@@ -27,6 +31,7 @@ const COPY_COALESCE_MS = 1000;
 const AUTOSAVE_MS = 3000;
 const SYNC_MS = 30000;
 const SUBMIT_RETRY_MS = 5000;
+const ARCHIVED_CLASS = 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.';
 
 export type RoomSubmitOutcome = 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual';
 export type RoomSaveView = 'idle' | 'saving' | 'saved' | 'retrying' | 'failed';
@@ -151,7 +156,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     },
     onAck: (acked) => {
       // FR-008: the copy goes only when the server acked exactly the text in the box.
-      if (acked === text) removeWritingCopy(host.storage(), scope);
+      if (acked !== text) return;
+      // An unanswered submission of another text may still land and make the server drop this draft: keep the copy.
+      const pending = helper()?.read(host.accountId, assignmentId);
+      if (pending && !sameEssayText(pending.essayText, acked)) return;
+      removeWritingCopy(host.storage(), scope);
     },
     onFatal: (err) => {
       if (!live()) return;
@@ -308,10 +317,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     submitting = true;
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
     const submitted = text;
+    const earlier = helper().read(host.accountId, assignmentId);
     const receipt = helper().begin(host.accountId, assignmentId, submitted);
-    publish({ outcome: 'submitting', locked: true, notice: receipt.essayText !== submitted
-      ? { kind: 'warning', text: 'Đang có một lần nộp chưa xác nhận với nội dung trước đó. Hệ thống sẽ đối chiếu lần đó trước.' } : null });
+    // The text changed after an unanswered submission: that one may still hold the last credit.
+    const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId;
+    publish({ outcome: 'submitting', locked: true, notice: null });
     const finishWith = async (kind: 'success' | 'warning', message: string, closeRoom: boolean) => {
+      settleSubmittedLocalDraft(host.tabStorage?.(), host.accountId, assignmentId, receipt.essayText);
       helper().remove(host.accountId, assignmentId);
       removeWritingCopy(host.storage(), scope);
       queue.stop();
@@ -354,9 +366,23 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         awaitingOnline = true;
         publish({ outcome: 'unconfirmed' });
       } else if (status === 409) {
-        helper().remove(host.accountId, assignmentId);
-        host.pageNotice('warning', 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.');
-        finish(true);
+        // Archived class: nothing was submitted, so the receipt stays, as when opening the assignment.
+        const archived = isArchivedClassError(err);
+        const outcome = releaseRefusedReceipt({
+          storage: host.tabStorage?.(), receipts: helper(), accountId: host.accountId, assignmentId, text, keepReceipt: archived,
+        });
+        // The assignment may still be open: the room reads its own copy when it opens again.
+        writeCopyNow();
+        const message = archived
+          ? (err as any).detail.message || ARCHIVED_CLASS
+          : refusedNotice('Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.', outcome);
+        if (outcome === 'failed') {
+          // This browser could not keep the text: the box is its only place, so the room stays.
+          publish({ outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto, notice: { kind: 'warning', text: message } });
+        } else {
+          host.pageNotice('warning', message);
+          finish(true);
+        }
         await host.refreshLists();
       } else if (status === 401) {
         markSessionExpired();
@@ -364,7 +390,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       } else if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) {
         helper().remove(host.accountId, assignmentId);
         // D-324: credits and entitlement are told apart by error_code, not by the bare status.
-        const credit = submitCreditNotice(err, status);
+        const credit = status === 402 && replacesEarlier
+          ? { text: EARLIER_SUBMIT_HOLDS_CREDIT } : submitCreditNotice(err, status);
         const text402 = status === 402 ? 'Bạn đã hết lượt chấm. Bài và bản nháp của bạn vẫn được giữ.' : null;
         publish({
           outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto,

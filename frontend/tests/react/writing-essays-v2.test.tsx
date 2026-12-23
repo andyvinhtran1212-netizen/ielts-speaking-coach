@@ -225,13 +225,26 @@ it('a submission still unanswered is kept, with a link to that very assignment',
   expect(screen.queryByRole('region', { name: 'Bản viết dở chưa được nộp' })).toBeNull();
 });
 
-it('a submission replaced from another tab is dropped and the lists are read again', async () => {
+it('a submission replaced from another tab is dropped, its text is offered for copying and the lists are read again', async () => {
   unsure('gui');
   answers = { [`${ASSIGNMENTS}/gui/submission`]: httpError(409) };
   open([essay('a')]);
-  expect(await screen.findByText('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.')).toBeTruthy();
+  expect(await screen.findByText('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại. '
+    + 'Bản bạn vừa viết chưa được nộp; bạn có thể sao chép lại ở mục Bản viết dở chưa được nộp.')).toBeTruthy();
+  const block = await screen.findByRole('region', { name: 'Bản viết dở chưa được nộp' });
+  expect(block.querySelector('textarea')!.value).toBe('Bài đã gửi');
   expect(receipts().list(ME)).toHaveLength(0);
   expect(calls(ESSAYS)).toBe(2);
+});
+
+it('text of an assignment whose class was archived before it was handed in is shown as not submitted', async () => {
+  unsure('gui');
+  kept('gui', 'Chưa kịp nộp');
+  answers = { [`${ASSIGNMENTS}/gui/submission`]: httpError(404) };
+  open([essay('a')], { assignments: [{ id: 'gui', status: 'in_progress', name: 'Bài tuần 5', class_archived: true, archive_finish_allowed: false }] });
+  const block = await screen.findByRole('region', { name: 'Bản viết dở chưa được nộp' });
+  expect(block.querySelector('textarea')!.value).toBe('Chưa kịp nộp');
+  expect(block.textContent).not.toContain('Bài đã được nộp');
 });
 
 it('another account stops the check halfway and never sees the previous essays', async () => {

@@ -83,7 +83,7 @@ function receiptHelper(essayText?: string) {
     read: (acc?: string, asg?: string) => (acc && asg ? (rows.get(key(acc, asg)) ?? null) : ([...rows.values()][0] ?? null)),
     begin: vi.fn((acc: string, asg: string, text: string) => {
       const existing = rows.get(key(acc, asg));
-      if (existing) return existing;
+      if (existing && existing.essayText.trim() === text.trim()) return existing;
       const next = {
         account: acc,
         assignmentId: asg,
@@ -116,16 +116,17 @@ const open = (ms: any, text: string) => renderModal(
 const stored = () => readLocalDraft(window.sessionStorage, ACCOUNT, ASSIGNMENT);
 const panel = () => document.getElementById('retained-drafts');
 
-it('P1: retrying an old receipt keeps text typed after it, because only the receipt text was acknowledged', async () => {
-  const { ms } = setup();
+it('P1: submitting again after an unanswered submission sends the text in the editor and keeps no copy of it (D-902)', async () => {
+  const { ms, api } = setup();
   open(ms, 'Old.');
-  receiptHelper('Old.');
+  receiptHelper().begin(ACCOUNT, ASSIGNMENT, 'Old.');
   (document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value = 'Old. And more typed after the ambiguous submit.';
   keepModalLocalDraft(ms);
 
   await submitFromModal(ms, true);
 
-  expect(stored()?.text).toBe('Old. And more typed after the ambiguous submit.');
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe('Old. And more typed after the ambiguous submit.');
+  expect(stored()).toBeNull();
 });
 
 it('control: a copy that is exactly the acknowledged text is dropped', async () => {

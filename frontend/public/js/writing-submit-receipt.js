@@ -80,13 +80,16 @@
   }
 
   function begin(account, assignmentId, essayText) {
+    var text = String(essayText == null ? '' : essayText);
     var existing = read(account, assignmentId);
-    if (existing) return existing;
+    // Same text: the same request, so a lost reply replays. Edited text is a
+    // new submission and needs its own id; the server strips both ends too.
+    if (existing && existing.essayText.trim() === text.trim()) return existing;
     return write({
       account: account,
       assignmentId: assignmentId,
       requestId: randomId(),
-      essayText: String(essayText == null ? '' : essayText),
+      essayText: text,
       createdAt: new Date().toISOString(),
     });
   }

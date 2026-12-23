@@ -201,7 +201,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
-      window: { WritingSubmitReceipt: { begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
+      window: { WritingSubmitReceipt: { read: () => receipt, begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
         api: { postWith: async (...args) => {
           calls.push(args); if (calls.length === 1) throw Error('lost reply'); return { accepted: true };
         } } },

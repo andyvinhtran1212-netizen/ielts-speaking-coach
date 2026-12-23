@@ -100,6 +100,10 @@ import {
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
 import {
+  EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, isClosedByArchive, refusedNotice, releaseRefusedReceipt,
+  retainedDraftsHint, showsRetainedDraft,
+} from '@/lib/writing-submit-conflict.mjs';
+import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
   recordSelfPracticePaste,
@@ -796,17 +800,30 @@ async function reconcileSubmission(receipt: any, api: any, requestOptions: Recor
   }
 }
 
+const ARCHIVED_CLASS_MESSAGE = 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.';
+
+/** Opening an assignment was refused (409) while an earlier submission is unanswered; null when there is none. */
+function keepPendingReceiptText(accountId: string, assignmentId: string, keepReceipt = false) {
+  const receipts = (window as any).WritingSubmitReceipt;
+  if (!receipts?.read(accountId, assignmentId)) return null;
+  return releaseRefusedReceipt({ storage: draftStorage(), receipts, accountId, assignmentId, keepReceipt });
+}
+
 async function reconcilePendingSubmissions(accountId: string, api: any, ms: ModalState) {
   const helper = (window as any).WritingSubmitReceipt;
   const pending = helper?.list(accountId) || [];
   let confirmed = 0;
   let superseded = 0;
+  let textKept = false;
   for (const receipt of pending) {
     try {
       if (await reconcileSubmission(receipt, api)) confirmed += 1;
     } catch (err) {
       if (statusCode(err) === 409) {
-        helper.remove(accountId, receipt.assignmentId);
+        const outcome = releaseRefusedReceipt({
+          storage: draftStorage(), receipts: helper, accountId, assignmentId: receipt.assignmentId,
+        });
+        if (outcome === 'kept') textKept = true;
         superseded += 1;
       }
       // Preserve ambiguous receipts and surface one truthful warning below.
@@ -818,7 +835,7 @@ async function reconcilePendingSubmissions(accountId: string, api: any, ms: Moda
       confirmed > 0 ? 'success' : 'warning',
       confirmed > 0
         ? 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.'
-        : 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.'
+        : refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', textKept ? 'kept' : null)
     );
     await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
   } else if (pending.length > 0) {
@@ -1737,7 +1754,8 @@ const RETAINED_DRAFTS_ID = 'retained-drafts';
  * H99: unsent Writing text that outlived its assignment (auto-submit while a
  * competing copy was unchosen, or typing after an ambiguous submit). Read-only:
  * it never reopens the submitted assignment. Only this account's copies, only
- * for assignments that are no longer open and have no pending receipt.
+ * for assignments that are no longer open and have no pending receipt, or whose
+ * class was archived before they were handed in.
  */
 function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   document.getElementById(RETAINED_DRAFTS_ID)?.remove();
@@ -1748,9 +1766,7 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   const byId = new Map<string, any>((assignments || []).map((a: any) => [String(a.id), a]));
   const items = listLocalDrafts(draftStorage(), accountId).filter((copy) => {
     if (copy.assignmentId === SCRATCHPAD_DRAFT_ID) return false;
-    const listed = byId.get(copy.assignmentId);
-    if (listed && ACTIVE_ASSIGNMENT_STATES.includes(listed.status)) return false;
-    return !helper?.read(accountId, copy.assignmentId);
+    return showsRetainedDraft(byId.get(copy.assignmentId), Boolean(helper?.read(accountId, copy.assignmentId)));
   });
   if (!items.length) return;
 
@@ -1763,7 +1779,7 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   title.textContent = 'Bản viết dở chưa được nộp';
   panel.appendChild(title);
   const hint = document.createElement('p');
-  hint.textContent = 'Bài đã được nộp, nhưng máy này còn giữ đoạn chữ bên dưới. Hãy sao chép nếu bạn cần.';
+  hint.textContent = retainedDraftsHint(items.some((copy) => isClosedByArchive(byId.get(copy.assignmentId))));
   panel.appendChild(hint);
 
   items.forEach((copy, index) => {
@@ -2194,7 +2210,10 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
 
   text = textarea ? textarea.value : text;
   const helper = (window as any).WritingSubmitReceipt;
+  const earlier = helper.read(accountId, assignmentId);
   const receipt = helper.begin(accountId, assignmentId, text);
+  // The text changed after an unanswered submission: that one may still hold the last credit.
+  const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId;
   const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
   const choiceButtons = ms.draftRecovery === 'offered'
@@ -2210,13 +2229,6 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     ms.autoSaveTimer = null;
   }
 
-  if (receipt.essayText !== text) {
-    showSubmissionNotice(
-      'warning',
-      'Đang có một lần nộp chưa xác nhận với nội dung trước đó. Hệ thống sẽ đối chiếu lần đó trước.'
-    );
-  }
-
   try {
     const raw = await (window as any).api.postWith(
       '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/submit',
@@ -2227,7 +2239,7 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     const result = helper.normalizeAck(raw, assignmentId);
     if (!result) throw new Error('Phản hồi nộp bài không khớp assignment.');
     // H99: the server acknowledged `receipt.essayText`. Drop the tab copy only
-    // when it is exactly that text; anything else stays for the recovery list.
+    // when it is that text; anything else stays for the recovery list.
     settleSubmittedLocalDraft(draftStorage(), accountId, assignmentId, receipt.essayText);
     helper.remove(accountId, assignmentId);
 
@@ -2258,14 +2270,25 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       closeModal(ms);
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (statusCode(err) === 409) {
-      helper.remove(accountId, assignmentId);
-      showSubmissionNotice('warning', 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.');
-      closeModal(ms);
+      // Archived class: nothing was submitted, so the receipt stays, as when opening the assignment.
+      const archived = isArchivedClassError(err);
+      const outcome = releaseRefusedReceipt({
+        storage: draftStorage(), receipts: helper, accountId, assignmentId,
+        text: textarea ? textarea.value : text, base: ms.draftBase, keepReceipt: archived,
+        // The box shows the server text while another copy waits for the learner's choice: that copy stays.
+        keepExistingCopy: ms.draftRecovery !== null,
+      });
+      showSubmissionNotice('warning', archived
+        ? err.detail.message || ARCHIVED_CLASS_MESSAGE
+        : refusedNotice('Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.', outcome));
+      // This browser could not keep the text: the box is its only place, so the editor stays open.
+      if (outcome !== 'failed') closeModal(ms);
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (isDefinitiveSubmitRejection(err)) {
       helper.remove(accountId, assignmentId);
       const rejection = learnerErrorMessage(err, 'yêu cầu bị từ chối');
-      if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
+      if (statusCode(err) === 402 && replacesEarlier) showSubmissionNotice('error', EARLIER_SUBMIT_HOLDS_CREDIT);
+      else if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
     } else {
       if (ms.draftRecovery === 'offered') {
         ms.draftRecovery = 'receipt_pending';
@@ -2816,12 +2839,13 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
         if (!isCurrent()) return { kind: 'done' };
         if (err?.writingAdmission) {
           showSubmissionNotice('warning', err.message);
-        } else if (err?.detail?.code === 'cohort_archived') {
-          showSubmissionNotice('warning', err.detail.message || 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.');
+        } else if (isArchivedClassError(err)) {
+          keepPendingReceiptText(accountId, id, true);
+          showSubmissionNotice('warning', err.detail.message || ARCHIVED_CLASS_MESSAGE);
           await refreshLists();
         } else if (statusCode(err) === 409) {
-          (window as any).WritingSubmitReceipt?.remove(accountId, id);
-          showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
+          const outcome = keepPendingReceiptText(accountId, id);
+          showSubmissionNotice('warning', refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', outcome));
           await refreshLists();
         } else {
           showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
@@ -2975,14 +2999,15 @@ async function openSubmitModal(
       // A baseline/admission conflict is NOT a submission acknowledgment and
       // must never discard a pending WritingSubmitReceipt or learner text.
       showSubmissionNotice('warning', err.message);
-    } else if (err?.detail?.code === 'cohort_archived') {
+    } else if (isArchivedClassError(err)) {
       // Archived after the read: nothing was written. The receipt is not a
       // submission, so it is kept and the learner is told why.
-      showSubmissionNotice('warning', err.detail.message || 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.');
+      keepPendingReceiptText(accountId, assignmentId, true);
+      showSubmissionNotice('warning', err.detail.message || ARCHIVED_CLASS_MESSAGE);
       await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
     } else if (statusCode(err) === 409) {
-      (window as any).WritingSubmitReceipt?.remove(accountId, assignmentId);
-      showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
+      const outcome = keepPendingReceiptText(accountId, assignmentId);
+      showSubmissionNotice('warning', refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', outcome));
       await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
     } else {
       showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));

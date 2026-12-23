@@ -576,3 +576,83 @@ def test_inactive_account_cannot_submit(monkeypatch):
     assert exc.value.status_code == 403
     assert not any(rec[1]["table"] == "writing_essays" for rec in client.calls)
     bg.add_task.assert_not_called()
+
+
+def test_two_submissions_with_different_text_at_once_accept_one_and_return_the_other_credit(monkeypatch):
+    """D-902: an edited essay is resubmitted under a new request id while the
+    earlier request may still be running. Both pass the preflight; exactly one
+    is accepted, graded and paid for, and the other gets a 409."""
+    client = _Client(assignment_status="in_progress")
+    monkeypatch.setattr(ws_module, "supabase_admin", client)
+
+    essays: dict[str, str] = {}
+    scheduled: list[str] = []
+
+    def create_row(**kwargs):
+        essay_id = f"essay-{len(essays) + 1}"
+        essays[essay_id] = kwargs["data"]["essay_text"]
+        return {"essay_id": essay_id, "eta_seconds": 60}
+
+    def schedule(**kwargs):
+        scheduled.append(kwargs["essay_id"])
+        return {"job_id": _JOB_ID, "eta_seconds": 60}
+
+    _patch_saga_service(monkeypatch)
+    monkeypatch.setattr(ws_module.essay_service, "create_essay_row_only", create_row)
+    monkeypatch.setattr(ws_module.essay_service, "schedule_grading_job", schedule)
+
+    async def metered(*_a, **_kw):
+        return ws_module.credits.ChargePlan(True, "entitlement")
+
+    both_holding = asyncio.Event()
+    held: list[str] = []
+    released: list[str] = []
+
+    async def reserve(_user_id, essay_id, *_a, **_kw):
+        held.append(essay_id)
+        if len(held) == 2:
+            both_holding.set()
+        await both_holding.wait()  # neither has claimed the assignment yet
+        return essay_id
+
+    async def release(hold, _reason):
+        released.append(hold)
+
+    monkeypatch.setattr(ws_module.credits, "acharge_plan", metered)
+    monkeypatch.setattr(ws_module.credits, "release_if_open", release)
+    monkeypatch.setattr(ws_module.essay_service, "reserve_writing_credit", reserve)
+
+    background = MagicMock()
+
+    def submit(text, request_id):
+        return submit_my_assignment(
+            assignment_id=_ASSIGNMENT_ID,
+            body=SubmitEssay(essay_text=text, request_id=request_id),
+            background_tasks=background,
+            student=_student(),
+        )
+
+    async def both():
+        return await asyncio.wait_for(asyncio.gather(
+            submit(_LONG, "11111111-1111-4111-8111-111111111111"),
+            submit(_LONG + "Edited ending.", "22222222-2222-4222-8222-222222222222"),
+            return_exceptions=True,
+        ), timeout=10)
+
+    results = _run(both())
+
+    accepted = [r for r in results if isinstance(r, dict)]
+    refused = [r for r in results if isinstance(r, HTTPException)]
+    assert len(accepted) == 1 and len(refused) == 1, results
+    assert refused[0].status_code == 409
+    winner = accepted[0]["essay_id"]
+    (loser,) = set(essays) - {winner}
+    assert client._essay_id == winner
+    assert scheduled == [winner]
+    background.add_task.assert_called_once()
+    assert released == [loser]
+    deleted = [
+        dict(rec["filters"]).get("id") for _kind, rec in client.calls
+        if rec["table"] == "writing_essays" and rec["action"] == "delete"
+    ]
+    assert deleted == [loser]

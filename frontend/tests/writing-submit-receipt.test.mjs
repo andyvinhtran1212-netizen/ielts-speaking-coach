@@ -16,7 +16,7 @@ const legacyHtml = readFileSync(
   'utf8',
 );
 
-test('Writing receipt falls back to memory when sessionStorage rejects writes', () => {
+test('Writing receipt falls back to memory when sessionStorage rejects writes, and only the same text keeps its id', () => {
   const storage = {
     get length() { return 0; },
     getItem() { return null; },
@@ -24,8 +24,9 @@ test('Writing receipt falls back to memory when sessionStorage rejects writes', 
     removeItem() { throw new Error('SecurityError'); },
     setItem() { throw new Error('QuotaExceededError'); },
   };
+  const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
   const window = {
-    crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' },
+    crypto: { randomUUID: () => ids.shift() },
   };
   vm.runInNewContext(receiptSource, {
     Array,
@@ -41,12 +42,14 @@ test('Writing receipt falls back to memory when sessionStorage rejects writes', 
   });
 
   const first = window.WritingSubmitReceipt.begin('student-1', 'assignment-1', 'Exact essay');
-  const retry = window.WritingSubmitReceipt.begin('student-1', 'assignment-1', 'Changed essay');
-  assert.equal(first.requestId, retry.requestId);
-  assert.equal(retry.essayText, 'Exact essay');
+  const retry = window.WritingSubmitReceipt.begin('student-1', 'assignment-1', 'Exact essay \n');
+  assert.deepEqual(retry, first);
+  const changed = window.WritingSubmitReceipt.begin('student-1', 'assignment-1', 'Changed essay');
+  assert.notEqual(changed.requestId, first.requestId);
+  assert.equal(changed.essayText, 'Changed essay');
   assert.deepEqual(
     JSON.parse(JSON.stringify(window.WritingSubmitReceipt.list('student-1'))),
-    [JSON.parse(JSON.stringify(first))],
+    [JSON.parse(JSON.stringify(changed))],
   );
 
   window.WritingSubmitReceipt.remove('student-1', 'assignment-1');

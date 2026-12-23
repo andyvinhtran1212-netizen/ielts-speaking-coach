@@ -8,11 +8,14 @@ import { getWithTimeout } from '@/lib/request-with-timeout.mjs';
 import { isWritingUnassignedProfileError } from '@/lib/writing-empty-profile.mjs';
 import type { WritingEssay } from '@/lib/writing-essay-list.mjs';
 import { settleSubmittedLocalDraft } from '@/lib/writing-local-draft.mjs';
+import { releaseRefusedReceipt } from '@/lib/writing-submit-conflict.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 export interface WritingAssignment {
   id: string;
   status: string;
+  class_archived?: boolean;
+  archive_finish_allowed?: boolean;
   name?: string | null;
   writing_prompts?: { title?: string | null } | null;
 }
@@ -34,6 +37,8 @@ export type EssaysPhase =
 export interface Reconciled {
   /** What the server said about the submissions this tab was unsure of. */
   outcome: 'confirmed' | 'superseded' | null;
+  /** Words of a superseded submission were moved to the retained-drafts block. */
+  textKept: boolean;
   /** Still unanswered: the learner opens each one again to check or resend. */
   unanswered: string[];
 }
@@ -65,6 +70,7 @@ function failure(error: unknown): EssaysPhase {
 /** Asks about each unanswered submission in turn; stops as soon as the page has gone. */
 async function reconcile(accountId: string, store: ReceiptStore, alive: () => boolean): Promise<Reconciled> {
   let outcome: Reconciled['outcome'] = null;
+  let textKept = false;
   const unanswered: string[] = [];
   for (const receipt of store.list(accountId)) {
     if (!alive()) break;
@@ -83,14 +89,14 @@ async function reconcile(accountId: string, store: ReceiptStore, alive: () => bo
       if (!alive()) break;
       if (statusOf(error) === 409) {
         // Handed in from another tab under another request.
-        store.remove(accountId, assignmentId);
+        if (releaseRefusedReceipt({ storage: tabStorage(), receipts: store, accountId, assignmentId }) === 'kept') textKept = true;
         outcome ??= 'superseded';
       } else {
         unanswered.push(assignmentId);
       }
     }
   }
-  return { outcome, unanswered };
+  return { outcome, textKept, unanswered };
 }
 
 export function useWritingEssays(accountId: string) {
@@ -129,7 +135,7 @@ export function useWritingEssays(accountId: string) {
     await whenGlobalReady(() => receiptStore() !== null, 'WritingSubmitReceipt (bài viết của tôi)');
     const store = receiptStore();
     if (!alive()) return;
-    const result = store ? await reconcile(accountId, store, alive) : { outcome: null, unanswered: [] };
+    const result = store ? await reconcile(accountId, store, alive) : { outcome: null, textKept: false, unanswered: [] };
     if (!alive()) return;
     // The lists on screen were read before the server settled these.
     if (result.outcome) await readLists();

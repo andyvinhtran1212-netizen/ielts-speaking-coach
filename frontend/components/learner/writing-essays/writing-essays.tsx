@@ -24,6 +24,7 @@ import {
   type EssayFilter,
   type WritingEssay,
 } from '@/lib/writing-essay-list.mjs';
+import { refusedNotice } from '@/lib/writing-submit-conflict.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { downloadEssay } from './download-essay';
@@ -114,7 +115,7 @@ function WritingEssaysPage({ accountId }: { accountId: string }) {
 }
 
 function ReconciledNotice({ reconciled, assignments }: { reconciled: Reconciled; assignments: WritingAssignment[] | null }) {
-  const { outcome, unanswered } = reconciled;
+  const { outcome, textKept, unanswered } = reconciled;
   return (
     <>
       {outcome === 'confirmed' ? (
@@ -122,7 +123,7 @@ function ReconciledNotice({ reconciled, assignments }: { reconciled: Reconciled;
       ) : null}
       {outcome === 'superseded' ? (
         <Notice kind="warning" live="status" className={styles.notice}>
-          Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.
+          {refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', textKept ? 'kept' : null)}
         </Notice>
       ) : null}
       {unanswered.map((assignmentId) => {
