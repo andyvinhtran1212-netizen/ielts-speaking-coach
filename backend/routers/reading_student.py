@@ -1246,6 +1246,13 @@ def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_i
     return {"test": test, "in_progress": in_progress}
 
 
+def _unlock_reading_test_sync(test_id: str, password: str | None) -> dict:
+    """Read-only body of unlock_reading_test; runs in a worker thread."""
+    test = _fetch_published_test(test_id)
+    _require_test_unlocked(test, password)
+    return {"ok": True}
+
+
 @router.post("/test/{test_id}/unlock")
 async def unlock_reading_test(
     test_id: str,
@@ -1257,9 +1264,9 @@ async def unlock_reading_test(
     the boot/fetch/start calls); wrong/absent password → 403. Unlocked tests
     return ok:true immediately."""
     await _require_auth(authorization)
-    test = _fetch_published_test(test_id)
-    _require_test_unlocked(test, (body or {}).get("password"))
-    return {"ok": True}
+    return await asyncio.to_thread(
+        _unlock_reading_test_sync, test_id, (body or {}).get("password")
+    )
 
 
 # ── reading-access-tracking Part B — anonymous share-link access ──────
@@ -1595,20 +1602,13 @@ def _fetch_attempt_or_404(attempt_id: str, user_id: str) -> dict:
     return row
 
 
-@router.post("/test/attempts/{attempt_id}/renderer-affinity")
-async def claim_reading_attempt_renderer_affinity(
+def _claim_reading_attempt_renderer_affinity_sync(
     attempt_id: UUID,
-    body: _ReadingAttemptRendererAffinityRequest,
-    authorization: str | None = Header(default=None),
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Claim a stable Reading player on first boot; never move it later.
-
-    Both account-owned and anonymous share attempts use the same canonical
-    column. Ownership is checked before the RPC for precise HTTP errors and is
-    repeated inside the atomic UPDATE so a claim can never cross owners.
-    """
-    user = await _optional_auth(authorization)
+    renderer_affinity: str,
+    user: Optional[dict],
+    x_reading_anon: str | None,
+) -> dict:
+    """Sync body of claim_reading_attempt_renderer_affinity; runs in a worker thread."""
     owned_attempt = _fetch_attempt_owned(str(attempt_id), user, x_reading_anon)
     require_resume_active(owned_attempt)
     owner_user_id = owned_attempt.get("user_id")
@@ -1619,14 +1619,14 @@ async def claim_reading_attempt_renderer_affinity(
                 "p_attempt_id": str(attempt_id),
                 "p_user_id": owner_user_id,
                 "p_anon_id": x_reading_anon if owner_user_id is None else None,
-                "p_renderer_affinity": body.renderer_affinity,
+                "p_renderer_affinity": renderer_affinity,
             },
         ).execute()
     except Exception as exc:
         logger.error(
             "[reading-renderer-affinity] claim failed attempt=%s renderer=%s: %s",
             attempt_id,
-            body.renderer_affinity,
+            renderer_affinity,
             exc,
         )
         if is_active_player_expired_error(exc):
@@ -1643,6 +1643,29 @@ async def claim_reading_attempt_renderer_affinity(
     if affinity not in {"legacy", "next"}:
         raise HTTPException(500, "Attempt chưa có renderer hợp lệ")
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
+
+
+@router.post("/test/attempts/{attempt_id}/renderer-affinity")
+async def claim_reading_attempt_renderer_affinity(
+    attempt_id: UUID,
+    body: _ReadingAttemptRendererAffinityRequest,
+    authorization: str | None = Header(default=None),
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Claim a stable Reading player on first boot; never move it later.
+
+    Both account-owned and anonymous share attempts use the same canonical
+    column. Ownership is checked before the RPC for precise HTTP errors and is
+    repeated inside the atomic UPDATE so a claim can never cross owners.
+    """
+    user = await _optional_auth(authorization)
+    return await asyncio.to_thread(
+        _claim_reading_attempt_renderer_affinity_sync,
+        attempt_id,
+        body.renderer_affinity,
+        user,
+        x_reading_anon,
+    )
 
 
 class _SubmitAnswerItem(BaseModel):
@@ -2132,36 +2155,18 @@ def _assemble_reading_review(
         "context_source": context_reference(snapshot),
     }
 
-@router.get("/test/attempts/{attempt_id}/review")
-async def review_reading_test_attempt(
-    attempt_id: UUID,
-    authorization: str | None = Header(default=None),
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Post-submit solution review ("chữa bài"). Returns, ONLY for a SUBMITTED
-    attempt owned by the caller: the score/band/skill breakdown, the per-Q
-    grading (user vs correct), and — now REVEALED — each question's rich
-    `payload.solution` (steps / source / vocab / paraphrase / trap / tips) plus
-    the passage bodies + VI translation.
+def _review_reading_test_attempt_sync(
+    attempt_id: str,
+    user: Optional[dict],
+    is_admin: bool,
+    x_reading_anon: str | None,
+) -> dict:
+    """Read-only body of review_reading_test_attempt; runs in a worker thread.
 
-    Ownership = auth user_id OR the anon_id capability token (anonymous share-
-    link attempts can review THEIR OWN attempt only — another anon_id 403s;
-    reading-access-tracking B).
-
-    Security boundary (reading-rich Part A): the solution is stripped from the
-    DURING-test fetch; this endpoint is the only place it surfaces, and it
-    HARD-gates on status == 'submitted' (409 otherwise) so an in-progress or
-    abandoned attempt can never leak the answers.
-
-    Admin bypass (2026-07-12): an admin may open ANY submitted attempt's
-    review — including a still-sealed 4-skill mock — so the mock-review
-    console can show the same rich chữa-bài while the admin is deciding the
-    band, before they release results. Ownership + the seal gate still apply
-    to everyone else (the student can't see it early just by being an admin
-    of a DIFFERENT sitting)."""
-    user = await _optional_auth(authorization)
-    is_admin = await _is_admin(authorization)
-    attempt_id = str(attempt_id)
+    Order invariant: ownership/admin lookup -> submitted check (409) -> sealed
+    4-skill mock gate (403) -> confidence-required gate (409) -> assemble review
+    -> attach caller's flagged question numbers.
+    """
     if is_admin:
         res = supabase_admin.table("reading_test_attempts").select("*").eq(
             "id", attempt_id,
@@ -2193,8 +2198,7 @@ async def review_reading_test_attempt(
                 409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
             )
 
-    review = await asyncio.to_thread(
-        _assemble_reading_review,
+    review = _assemble_reading_review(
         attempt,
         attempt_id,
         check_self_practice=not is_admin,
@@ -2205,10 +2209,47 @@ async def review_reading_test_attempt(
     # (a share-link taker by its anon_id capability token).
     from services.review_notes import my_flagged_q_nums
     anon_id = None if user else ((x_reading_anon or "").strip() or None)
-    review["my_flagged_q_nums"] = await asyncio.to_thread(
-        my_flagged_q_nums, supabase_admin, attempt_id=attempt_id,
-        user_id=user["id"] if user else None, anon_id=anon_id)
+    review["my_flagged_q_nums"] = my_flagged_q_nums(
+        supabase_admin,
+        attempt_id=attempt_id,
+        user_id=user["id"] if user else None,
+        anon_id=anon_id,
+    )
     return review
+
+
+@router.get("/test/attempts/{attempt_id}/review")
+async def review_reading_test_attempt(
+    attempt_id: UUID,
+    authorization: str | None = Header(default=None),
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Post-submit solution review ("chữa bài"). Returns, ONLY for a SUBMITTED
+    attempt owned by the caller: the score/band/skill breakdown, the per-Q
+    grading (user vs correct), and — now REVEALED — each question's rich
+    `payload.solution` (steps / source / vocab / paraphrase / trap / tips) plus
+    the passage bodies + VI translation.
+
+    Ownership = auth user_id OR the anon_id capability token (anonymous share-
+    link attempts can review THEIR OWN attempt only — another anon_id 403s;
+    reading-access-tracking B).
+
+    Security boundary (reading-rich Part A): the solution is stripped from the
+    DURING-test fetch; this endpoint is the only place it surfaces, and it
+    HARD-gates on status == 'submitted' (409 otherwise) so an in-progress or
+    abandoned attempt can never leak the answers.
+
+    Admin bypass (2026-07-12): an admin may open ANY submitted attempt's
+    review — including a still-sealed 4-skill mock — so the mock-review
+    console can show the same rich chữa-bài while the admin is deciding the
+    band, before they release results. Ownership + the seal gate still apply
+    to everyone else (the student can't see it early just by being an admin
+    of a DIFFERENT sitting)."""
+    user = await _optional_auth(authorization)
+    is_admin = await _is_admin(authorization)
+    return await asyncio.to_thread(
+        _review_reading_test_attempt_sync, str(attempt_id), user, is_admin, x_reading_anon
+    )
 
 
 # ── EXAMREAD-0067 FR-012 — abandon a self-selected attempt ────────────
@@ -2329,6 +2370,19 @@ async def abandon_reading_test_attempt(
 # ── Sprint 20.6 — resilience: in-progress lookup + auto-save PATCH ────
 
 
+def _get_in_progress_reading_attempt_sync(
+    test_id: str,
+    user_id: str,
+    class_item: str | None,
+    sitting_id: UUID | None,
+) -> dict:
+    """Read-only body of get_in_progress_reading_attempt; runs in a worker thread."""
+    test = _fetch_published_test(test_id)
+    return _fetch_in_progress_payload(
+        user_id, test_id, test, raise_on_missing=True, class_item=class_item, sitting_id=sitting_id
+    )
+
+
 @router.get("/test/{test_id}/attempts/in-progress")
 async def get_in_progress_reading_attempt(
     test_id: str,
@@ -2344,9 +2398,8 @@ async def get_in_progress_reading_attempt(
     start fresh. The Q7 invariant (≤1 active attempt per user+test) makes
     this lookup unambiguous."""
     user = await _require_auth(authorization)
-    test = _fetch_published_test(test_id)
-    return _fetch_in_progress_payload(
-        user["id"], test_id, test, raise_on_missing=True, class_item=class_item, sitting_id=sitting_id
+    return await asyncio.to_thread(
+        _get_in_progress_reading_attempt_sync, test_id, user["id"], class_item, sitting_id
     )
 
 
