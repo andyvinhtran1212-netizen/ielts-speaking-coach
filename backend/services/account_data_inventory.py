@@ -118,6 +118,7 @@ _DELETE_INTERNAL = _many(
     trial_accounts.user_id trial_usage.user_id
     trial_writing_submissions.user_id trial_speaking_results.user_id
     writing_self_practice_daily_quota.user_id writing_self_practice_quota_events.user_id
+    learner_notifications.user_id notification_email_prefs.user_id
     """,
     note="internal operational rows, not part of the download",
 )
@@ -188,6 +189,7 @@ _STAFF_ACTOR = _many(
     writing_essays.last_edited_by writing_essays.last_regraded_by
     writing_essays.submitted_by_admin writing_prompts.created_by writing_tips.created_by
     writing_score_pairs.reviewer_id
+    notification_broadcasts.created_by
     """,
 )
 
@@ -229,6 +231,10 @@ JSON_PATHS: tuple[JsonPath, ...] = (
     JsonPath("ai_usage_logs", "metadata", "prompt_id", "keep", "content id"),
     JsonPath("ai_usage_logs", "metadata", "error_detail", "keep",
              "ai_router.rejection_detail: field paths and error types, never model output"),
+    # notification_event_keys has no user column; dedupe_key embeds ids and is
+    # purged automatically by fn_notifications_purge(p_days) after p_days + 30 days.
+    JsonPath("notification_broadcasts", "audience", "ids", "keep",
+             "id only; target cohort or learner ids for staff broadcasts"),
 )
 
 # Free-text columns of kept tables that can hold a learner's words or name
