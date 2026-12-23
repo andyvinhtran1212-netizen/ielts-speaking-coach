@@ -153,6 +153,8 @@ _RESUME_KINDS = {"speaking": ("speaking",), "listening": ("listening", "dictatio
 
 
 def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.reading_deadline import drop_expired_reading
+
     kinds = _RESUME_KINDS[skill]
     items: List[Tuple[datetime, Dict[str, Any]]] = []
     for kind, table, extra in today._RESUME_SOURCES:
@@ -167,11 +169,14 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
-            .limit(RESUME_LIMIT)
+            .limit(fetch_limit)
             .execute()
         ).data or []
+        if kind == "reading":
+            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
@@ -607,7 +612,13 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             or []
         )
         rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
-        delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
+        # Fail-closed (#526): writing_essays already selects "*"; only explicit
+        # hide_subbands=False exposes band in history.
+        delivered = [
+            str(r["id"])
+            for r in rows
+            if r.get("status") == "delivered" and r.get("hide_subbands") is False
+        ]
         bands: Dict[str, float] = {}
         if delivered:
             for fb in (sb.table("writing_feedback_current").select("essay_id, overall_band_score")

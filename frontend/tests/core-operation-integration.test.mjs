@@ -28,6 +28,8 @@ function actualHandler(file, name, scope) {
     examRoomRef: { current: false },
     nonRoomCanSubmitRef: { current: () => true },
     nonRoomSubmittingRef: { current: false },
+    submitOwnerRef: { current: null },
+    readAttemptStatus: async () => ({ status: 'unknown' }),
     ...scope,
   };
   const source = readFileSync(new URL(files[file], import.meta.url), 'utf8');
