@@ -16,7 +16,7 @@ export type ConvertClassPreview = {
   cohort: { id: string; name: string | null; course_code: string | null };
   product: ConvertClassProduct | null;
   products: ConvertClassProduct[];
-  suggested_credits: number;
+  suggested_credits: number | null;
   members: ConvertClassMember[];
   counts: Record<ConvertMemberState, number>;
 };

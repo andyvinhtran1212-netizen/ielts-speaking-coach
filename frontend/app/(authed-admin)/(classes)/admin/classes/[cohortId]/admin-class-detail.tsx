@@ -7,7 +7,7 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { ClassConvertLegacyDialog } from '@/components/admin/class-convert-legacy-dialog';
 import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
-import { getConvertClassPending, getConvertClassPreview } from '@/lib/admin-class-convert-api';
+import { getConvertClassPreview } from '@/lib/admin-class-convert-api';
 import { convertBannerLine, type ConvertClassPreview } from '@/lib/admin-class-convert-model.mjs';
 import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
@@ -982,7 +982,6 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           setBanner({ kind: 'success', text: summaryText });
           void loadOverview(true);
           void loadConvertPreview();
-          void getConvertClassPending().catch(() => {});
         }}
       />
 

@@ -486,7 +486,7 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
     ).toBeTruthy();
   });
 
-  it('refetches roster, preview, and /pending after converting via admin-class-detail banner', async () => {
+  it('keeps outcome dialog and member names after admin-class-detail refetches preview, and skips unused /pending', async () => {
     convertApiMocks.getConvertClassPreview
       .mockResolvedValueOnce(makePreview())
       .mockResolvedValueOnce(makePreview({ counts: { to_convert: 0, already_metered: 3, no_account: 1 } }));
@@ -510,15 +510,93 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
 
     await screen.findByRole('dialog', { name: 'Kết quả cấp lượt cho lớp cũ' });
     await waitFor(() => {
-      expect(convertApiMocks.getConvertClassPending).toHaveBeenCalledTimes(1);
       expect(convertApiMocks.getConvertClassPreview).toHaveBeenCalledTimes(2);
       const membersCallsAfter = api.get.mock.calls.filter(([p]) => String(p).endsWith('/members')).length;
       expect(membersCallsAfter).toBe(membersCallsBefore + 1);
-    });
-
-    await waitFor(() => {
       expect(screen.queryByText(/dùng mã cũ, chưa tính lượt/)).toBeNull();
     });
+    expect(convertApiMocks.getConvertClassPending).not.toHaveBeenCalled();
+
+    // After the second preview resolves, the outcome dialog MUST remain open with member names.
+    const resultDialog = screen.getByRole('dialog', { name: 'Kết quả cấp lượt cho lớp cũ' });
+    expect(within(resultDialog).getByText(/Nguyễn Minh An/)).toBeTruthy();
+    expect(within(resultDialog).getByText(/Lê Hoàng Dũng/)).toBeTruthy();
+    expect(within(resultDialog).queryByText('Lớp này đã đo lượt')).toBeNull();
+  });
+
+  it('keeps dialog locked and reuses the same request_key when initialPreview changes mid-send', async () => {
+    let rejectFirst!: (err: unknown) => void;
+    api.post
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectFirst = reject;
+      }))
+      .mockResolvedValueOnce({
+        status: 'converted',
+        converted: [{ user_id: U1, entitlement_id: 'e-1', expires_at: null, balance: 40 }],
+        skipped: [],
+      });
+
+    const firstPreview = makePreview();
+    const { rerender } = render(
+      <ClassConvertLegacyDialog
+        open
+        cohortId={COHORT_ID}
+        cohortName="Lớp IELTS Cũ 6.5"
+        initialPreview={firstPreview}
+        onClose={() => {}}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Cấp lượt cho lớp cũ' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
+
+    // A late preview update arrives while the POST is still in flight.
+    rerender(
+      <ClassConvertLegacyDialog
+        open
+        cohortId={COHORT_ID}
+        cohortName="Lớp IELTS Cũ 6.5"
+        initialPreview={makePreview({ suggested_credits: 99, counts: { to_convert: 1, already_metered: 2, no_account: 1 } })}
+        onClose={() => {}}
+      />,
+    );
+
+    const creditsInput = within(dialog).getByRole('textbox', { name: /Số lượt mỗi người/ }) as HTMLInputElement;
+    expect(creditsInput.disabled).toBe(true);
+    expect(creditsInput.value).toBe('40');
+
+    rejectFirst(Object.assign(new Error('timeout'), { status: 503 }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Chưa rõ đã cấp chưa, bấm Gửi lại (không cấp trùng)');
+    expect(creditsInput.disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi lại' }));
+    await screen.findByRole('dialog', { name: 'Kết quả cấp lượt cho lớp cũ' });
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post.mock.calls[1][1].request_key).toBe(api.post.mock.calls[0][1].request_key);
+    expect(api.post.mock.calls[1][1].credits_per_member).toBe(40);
+  });
+
+  it('shows why "Tiếp tục" is disabled when course has no class product and accepts null suggested_credits', async () => {
+    render(
+      <ClassConvertLegacyDialog
+        open
+        cohortId={COHORT_ID}
+        cohortName="Lớp IELTS Cũ 6.5"
+        initialPreview={makePreview({ product: null, products: [], suggested_credits: null })}
+        onClose={() => {}}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Cấp lượt cho lớp cũ' });
+    const nextButton = within(dialog).getByRole('button', { name: 'Tiếp tục' }) as HTMLButtonElement;
+    expect(nextButton.disabled).toBe(true);
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'Khoá của lớp chưa có sản phẩm loại lớp. Tạo sản phẩm ở trang Khoá học trước.',
+    );
+    const creditsInput = within(dialog).getByRole('textbox', { name: /Số lượt mỗi người/ }) as HTMLInputElement;
+    expect(creditsInput.value).toBe('');
   });
 
   it('shows "Cấp lượt cho lớp cũ…" link in ClassGrantExtraDialog when skipped has no_class_entitlement and opens legacy dialog', async () => {

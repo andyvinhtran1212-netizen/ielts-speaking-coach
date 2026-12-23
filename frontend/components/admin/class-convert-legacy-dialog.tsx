@@ -61,6 +61,10 @@ export function ClassConvertLegacyDialog({
   const frozenBodyRef = useRef<ConvertClassBody | null>(null);
   const openSessionRef = useRef(0);
   const mountedRef = useRef(true);
+  const initialPreviewRef = useRef<ConvertClassPreview | null>(initialPreview);
+  initialPreviewRef.current = initialPreview;
+  const prevOpenRef = useRef(false);
+  const prevCohortRef = useRef(cohortId);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const errorAlertRef = useRef<HTMLParagraphElement>(null);
   const outcomeCloseRef = useRef<HTMLButtonElement>(null);
@@ -73,13 +77,23 @@ export function ClassConvertLegacyDialog({
   }, []);
 
   useEffect(() => {
-    openSessionRef.current += 1;
-    const session = openSessionRef.current;
+    const wasOpen = prevOpenRef.current;
+    const prevCohort = prevCohortRef.current;
+    prevOpenRef.current = open;
+    prevCohortRef.current = cohortId;
+
     if (!open) {
+      openSessionRef.current += 1;
       requestKeyRef.current = '';
       frozenBodyRef.current = null;
       return;
     }
+    // Only initialize on closed -> open or when cohortId changes while open.
+    // Ignore late initialPreview updates so an active send or outcome stays intact.
+    if (wasOpen && prevCohort === cohortId) return;
+
+    openSessionRef.current += 1;
+    const session = openSessionRef.current;
     requestKeyRef.current = newConvertClassRequestKey();
     frozenBodyRef.current = null;
     setStep('form');
@@ -94,14 +108,17 @@ export function ClassConvertLegacyDialog({
       setPreview(data);
       const defaultProduct = data.product?.id || (data.products.length === 1 ? data.products[0].id : '');
       setProductId(defaultProduct);
-      const suggested = Number.isInteger(data.suggested_credits) && data.suggested_credits > 0
+      const suggested = typeof data.suggested_credits === 'number'
+        && Number.isInteger(data.suggested_credits)
+        && data.suggested_credits > 0
         ? String(data.suggested_credits)
         : '';
       setCredits(suggested);
     };
 
-    if (initialPreview) {
-      applyPreview(initialPreview);
+    const seededPreview = initialPreviewRef.current;
+    if (seededPreview) {
+      applyPreview(seededPreview);
       setLoading(false);
       return;
     }
@@ -124,7 +141,7 @@ export function ClassConvertLegacyDialog({
       }
     })();
     return () => abort.abort();
-  }, [open, cohortId, initialPreview]);
+  }, [open, cohortId]);
 
   useEffect(() => {
     if (open && outcome) outcomeCloseRef.current?.focus();
@@ -143,6 +160,7 @@ export function ClassConvertLegacyDialog({
   );
   const controlsDisabled = busy || locked || step === 'confirm';
   const showProductPicker = Boolean(preview && !preview.product && preview.products.length > 1);
+  const hasNoClassProduct = Boolean(preview && toConvert > 0 && !preview.product && preview.products.length === 0);
   const displayCohortName = preview?.cohort?.name || cohortName;
 
   const handleReview = () => {
@@ -343,6 +361,8 @@ export function ClassConvertLegacyDialog({
             </Field>
           ) : preview.product ? (
             <p className="acd-muted">Sản phẩm: <strong>{preview.product.title || preview.product.id}</strong></p>
+          ) : hasNoClassProduct && !validation.ok ? (
+            <p className="acd-banner is-error" role="alert">{validation.error}</p>
           ) : null}
 
           <Field label="Số lượt mỗi người" hint="Số nguyên dương từ 1 đến 100.000 lượt.">
