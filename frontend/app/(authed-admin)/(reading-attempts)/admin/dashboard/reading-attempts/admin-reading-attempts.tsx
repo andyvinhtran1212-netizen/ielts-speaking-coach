@@ -44,7 +44,7 @@ function Distribution({ rows, partial, submittedWindow }: { rows: Payload['bands
     {rows.map((row) => <div className={styles.bar} key={row.band}>
       <span>Band {row.band}</span><div aria-hidden="true"><i style={{ width: `${Math.max(3, Math.round(row.count / max * 100))}%` }} /></div><strong>{formatReadingCount(row.count, partial)}</strong>
     </div>)}
-    <table className="ara-sr-table"><caption>Phân bố band</caption><thead><tr><th>Band</th><th>Lượt</th></tr></thead><tbody>{rows.map((row) => <tr key={row.band}><td>{row.band}</td><td>{formatReadingCount(row.count, partial)}</td></tr>)}</tbody></table>
+    <table className={`${styles.srTable} ara-sr-table`}><caption>Phân bố band</caption><thead><tr><th>Band</th><th>Lượt</th></tr></thead><tbody>{rows.map((row) => <tr key={row.band}><td>{row.band}</td><td>{formatReadingCount(row.count, partial)}</td></tr>)}</tbody></table>
   </div>;
 }
 
@@ -192,7 +192,7 @@ export function AdminReadingAttempts() {
                 <tbody>
                   {payload.perTest.map((row) => (
                     <tr key={row.testId}>
-                      <td data-label="Đề"><strong>{row.title}</strong><small>{row.testId}</small></td>
+                      <td data-label="Đề"><div className={styles.testCell}><strong>{row.title}</strong><small>{row.testId}</small></div></td>
                       <td data-label="Lượt">{formatReadingCount(row.attempts, lowerBound)}</td>
                       <td data-label="Đăng nhập">{formatReadingCount(row.auth, lowerBound)}</td>
                       <td data-label="Ẩn danh">{formatReadingCount(row.anon, lowerBound)}</td>

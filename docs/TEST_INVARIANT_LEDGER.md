@@ -1423,3 +1423,12 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Admin reports v2 hidden table & mobile label checks — 2026-12-23 (Mục 670 / D-799)
+
+Both screens now apply CSS-module visually-hidden rules (`.srTable` and `.mobileLabel`) instead of relying on retired legacy stylesheets. Per `TESTPOLICY-0057`, the two stale source regexes were retired and replaced by executed geometry checks in the Playwright verify scripts:
+
+| Retired source check | Replacement (executed browser check) |
+|---|---|
+| `frontend/tests/admin-reading-attempts-next-behavior.test.mjs` `/className="ara-sr-table"/` | `frontend/tooling/verify-admin-reading-attempts-flow.mjs` asserts `.ara-sr-table` width `<= 1px` at `390px` and `1280px` |
+| `frontend/tests/admin-usage-next-behavior.test.mjs` `/className="aus-mobile-label">Phiên nói \(xong \/ mở\)/` | `frontend/tooling/verify-admin-usage-flow.mjs` asserts all row mobile-label spans (`.aus-table tbody td > span:first-child`) width `<= 1px` at `390px` and `1280px` |

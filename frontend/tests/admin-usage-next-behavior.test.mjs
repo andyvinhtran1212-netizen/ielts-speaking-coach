@@ -51,7 +51,6 @@ describe('/admin/usage native contract', () => {
     assert.match(CLIENT, /window\.history\.replaceState/);
     assert.match(CSS, /@media\(max-width:768px\)/);
     assert.match(CSS, /\.aus-table td::before\{content:attr\(data-label\)/);
-    assert.match(CLIENT, /className="aus-mobile-label">Phiên nói \(xong \/ mở\)/);
     assert.match(CSS, /\.aus-mobile-label\{position:absolute;width:1px/);
   });
 });

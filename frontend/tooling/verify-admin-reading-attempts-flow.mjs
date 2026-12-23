@@ -73,6 +73,7 @@ check('default URL gọi canonical 30-day snapshot', requests.some((item) => ite
 check('nội dung độc hại được React escape', await page.locator('.ara-shell script, .ara-shell iframe').count() === 0);
 check('mobile tables thành card và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ara-table')).display === 'grid' && document.documentElement.scrollWidth <= window.innerWidth));
 check('phân bố có vùng keyboard + bảng text thay thế', await page.evaluate(() => document.querySelector('.ara-bars')?.tabIndex === 0 && document.querySelectorAll('.ara-sr-table tbody tr').length === 2));
+check('bảng ẩn ara-sr-table rộng <= 1px ở 390px', await page.evaluate(() => { const el = document.querySelector('.ara-sr-table'); return !!el && el.getBoundingClientRect().width <= 1; }));
 
 refreshFails = true;
 await page.getByRole('button', { name: 'Làm mới' }).click();
@@ -111,6 +112,11 @@ if (!NEXT_ONLY) {
   check('rollback partial giữ tổng exact, split lower-bound và ẩn trung bình', (await page.locator('#rd-total-window').textContent()) === '2.350' && (await page.locator('#rd-split').textContent())?.includes('≥') && (await page.locator('#rd-anon-sources').textContent())?.includes('≈ ≥') && await page.locator('#rd-time-avg').textContent() === '—');
 }
 
+await page.setViewportSize({ width: 1280, height: 800 });
+await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
+await page.getByRole('heading', { name: 'Lượt làm bài Reading', exact: true }).waitFor({ state: 'visible' });
+await page.locator('.ara-table').first().waitFor({ state: 'visible' });
+check('bảng ẩn ara-sr-table rộng <= 1px ở 1280px', await page.evaluate(() => { const el = document.querySelector('.ara-sr-table'); return !!el && el.getBoundingClientRect().width <= 1; }));
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Lượt làm bài Reading', exact: true }).waitFor({ state: 'visible' });

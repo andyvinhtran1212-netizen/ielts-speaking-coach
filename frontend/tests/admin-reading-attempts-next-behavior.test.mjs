@@ -46,7 +46,6 @@ describe('/admin/dashboard/reading-attempts native contract', () => {
 
   test('has responsive/accessibility evidence and CI browser ownership', () => {
     assert.match(CLIENT, /aria-label=\{`Phân bố band/);
-    assert.match(CLIENT, /className="ara-sr-table"/);
     assert.match(CLIENT, /role="region" aria-label="Bảng lượt làm theo đề" tabIndex=\{0\}/);
     assert.match(CSS, /@media\(max-width:768px\)/);
     assert.match(CSS, /\.ara-table td::before\{content:attr\(data-label\)/);

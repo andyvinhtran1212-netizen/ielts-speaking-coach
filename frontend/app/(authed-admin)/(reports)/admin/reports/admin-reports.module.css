@@ -366,18 +366,52 @@
 }
 
 .feedWrap.feedWrap :global(.activity-row) {
-  display: flex;
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) 100px;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--av2-space-4);
   padding: var(--av2-space-4) 0;
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
   font-size: var(--av2-fs-14);
-  flex-wrap: wrap;
+}
+
+.feedWrap.feedWrap :global(.activity-row > span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .feedWrap.feedWrap :global(.activity-row:last-child) {
   border-bottom: 0;
+}
+
+.feedWrap.feedWrap :global(.skill-chip) {
+  display: inline-block;
+  padding: 1px var(--av2-space-4);
+  margin-right: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.feedWrap.feedWrap :global(.skill-chip.is-speaking) {
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+  border-color: var(--av2-ok);
+}
+
+.feedWrap.feedWrap :global(.skill-chip.is-writing) {
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+  border-color: var(--av2-accent);
+}
+
+.feedWrap.feedWrap :global(.skill-chip.is-listening) {
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  border-color: var(--av2-mark);
 }
 
 .feedWrap.feedWrap :global(.ts) {
@@ -387,6 +421,7 @@
 }
 
 .feedWrap.feedWrap :global(.score) {
+  text-align: right;
   color: var(--av2-ink);
   font-weight: var(--av2-fw-strong);
   font-variant-numeric: tabular-nums;
@@ -409,5 +444,14 @@
 
   .tiles.tiles {
     grid-template-columns: 1fr;
+  }
+
+  .feedWrap.feedWrap :global(.activity-row) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--av2-space-1);
+  }
+
+  .feedWrap.feedWrap :global(.score) {
+    text-align: left;
   }
 }

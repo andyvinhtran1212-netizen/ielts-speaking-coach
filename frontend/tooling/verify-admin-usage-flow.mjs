@@ -67,6 +67,7 @@ check('định danh độc hại được React escape', await page.locator('.au
 await page.getByLabel('Tìm người dùng').fill('');
 check('metric nguồn hỏng không bị đổi thành 0', await page.locator('td.is-unknown').count() >= 2 && await page.getByText(/dấu — không có nghĩa là 0/).count() === 1);
 check('mobile populated rows không tràn ngang', await page.evaluate(() => document.querySelectorAll('.aus-table tbody tr').length === 2 && document.documentElement.scrollWidth <= window.innerWidth));
+check('nhãn ẩn trong bảng rộng <= 1px ở 390px', await page.evaluate(() => { const spans = [...document.querySelectorAll('.aus-table tbody td > span:first-child')]; return spans.length >= 10 && spans.every((el) => el.getBoundingClientRect().width <= 1); }));
 await page.getByRole('button', { name: 'Làm mới' }).click();
 await page.getByText('Không thể làm mới — đang giữ dữ liệu cũ.', { exact: true }).waitFor({ state: 'visible' });
 check('refresh lỗi giữ snapshot canonical cũ', await page.getByText('An <script>alert(1)</script>', { exact: true }).count() === 1 && userReads === 2);
@@ -76,6 +77,8 @@ await page.getByRole('heading', { name: 'Hoạt động mã COURSE-1', exact: tr
 check('code view mã hóa ID và đọc đúng endpoint canonical', requests.some((item) => item.path === '/admin/access-codes/code%2Fwith%20space/usage'));
 check('code aggregate giữ tổng phiên unknown và cost thật', await page.getByText('—', { exact: true }).count() >= 1 && await page.getByText('$0.5000', { exact: true }).count() >= 1);
 check('code context và đường quay lại Access Codes đúng', await page.getByText('20', { exact: true }).count() >= 1 && await page.getByRole('link', { name: '← Mã kích hoạt' }).getAttribute('href') === '/admin/activation-codes');
+await page.setViewportSize({ width: 1280, height: 800 });
+check('nhãn ẩn trong bảng rộng <= 1px ở 1280px', await page.evaluate(() => { const spans = [...document.querySelectorAll('.aus-table tbody td > span:first-child')]; return spans.length >= 5 && spans.every((el) => el.getBoundingClientRect().width <= 1); }));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop dùng bảng và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.aus-table')).display === 'table' && document.documentElement.scrollWidth <= window.innerWidth));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
