@@ -420,7 +420,7 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
             lambda extra, flt: (
                 apply_committed_essay_filter(
                     sb.table("writing_essays")
-                    .select(f"id{extra}")
+                    .select(f"id, hide_subbands{extra}")
                     .eq("student_id", student_id)
                     .eq("status", "delivered")
                     .is_("deleted_at", "null"),          # exclude soft-deleted
@@ -432,7 +432,9 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
             )
         )
         delivered_rows = filter_committed_essays(delivered_res.data or [])
-        if delivered_rows:
+        # Fail-closed (#526): if the latest delivered essay hides scores (or the
+        # flag is missing/null), return last_band=None without falling back to an older essay.
+        if delivered_rows and delivered_rows[0].get("hide_subbands") is False:
             essay_id = delivered_rows[0]["id"]
             fb_res = (
                 sb.table("writing_feedback_current")   # GV-1a: current version
