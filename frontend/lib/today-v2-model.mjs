@@ -12,7 +12,7 @@ import { normalizeClassAssignment } from './my-class-model.mjs';
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
 const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
-const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
+const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation', 'writing']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
 const RETURNING_SKILLS = new Set(['speaking', 'reading', 'listening', 'writing']);
 const SKILL_HUBS = {
@@ -464,6 +464,7 @@ export function accessBannerView(today) {
 
 const RESUME_LABELS = {
   speaking: 'Speaking', reading: 'Reading', listening: 'Listening', dictation: 'Chép chính tả',
+  writing: 'Writing · bản nháp',
 };
 
 export function resumeKindCopy(kind) {
