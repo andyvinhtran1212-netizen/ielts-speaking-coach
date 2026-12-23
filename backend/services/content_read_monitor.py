@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 3600
 ALERT_THRESHOLD = 40
+STAFF_CHECK_THRESHOLD = 10
 ALERT_COOLDOWN_SECONDS = 6 * 3600
+ROLE_LOOKUP_RETRY_SECONDS = 5 * 60
 MAX_TRACKED_USERS = 5000
 STAFF_CACHE_TTL_SECONDS = 3600
 ALERT_MESSAGE = "Một tài khoản mở nhiều bài khác nhau trong một giờ"
@@ -42,6 +44,8 @@ _USER_OPENS: OrderedDict[str, dict[tuple[str, str], float]] = OrderedDict()
 _LAST_ALERT_AT: OrderedDict[str, float] = OrderedDict()
 # user_id -> (is_staff, expires_at_epoch_seconds)
 _STAFF_CACHE: OrderedDict[str, tuple[bool, float]] = OrderedDict()
+# user_ids with an in-flight background role lookup
+_STAFF_LOOKUP_INFLIGHT: set[str] = set()
 # Daily peak distinct-item count per user (no user_id is ever logged)
 _CURRENT_DAY: Optional[str] = None
 _DAILY_PEAKS: OrderedDict[str, int] = OrderedDict()
@@ -114,6 +118,35 @@ def emit_daily_summary(now: Optional[float] = None) -> None:
         _emit_daily_summary_locked(day)
 
 
+def _lookup_and_cache_role(
+    user_id: str,
+    role_lookup: Callable[[str], Optional[str]],
+    now: float,
+) -> Optional[bool]:
+    """Lookup user role once, cache it, and purge staff from peaks/opens.
+
+    Returns ``True`` (staff), ``False`` (non-staff), or ``None`` if lookup failed.
+    """
+    try:
+        role = role_lookup(user_id)
+        is_staff = bool(role and role.strip().lower() in _STAFF_ROLES)
+        with _LOCK:
+            _STAFF_CACHE[user_id] = (is_staff, now + STAFF_CACHE_TTL_SECONDS)
+            _STAFF_CACHE.move_to_end(user_id)
+            _prune_bounded(_STAFF_CACHE, MAX_TRACKED_USERS)
+            if is_staff:
+                _USER_OPENS.pop(user_id, None)
+                _DAILY_PEAKS.pop(user_id, None)
+                _LAST_ALERT_AT.pop(user_id, None)
+        return is_staff
+    except Exception as exc:  # noqa: BLE001 — monitoring must never fail a learner
+        logger.warning("[content_read_monitor] role lookup failed: %s", exc.__class__.__name__)
+        return None
+    finally:
+        with _LOCK:
+            _STAFF_LOOKUP_INFLIGHT.discard(user_id)
+
+
 def _maybe_report_burst(
     user_id: str,
     payload: dict,
@@ -125,16 +158,15 @@ def _maybe_report_burst(
 ) -> None:
     try:
         if not role_known:
-            role = role_lookup(user_id)
-            is_staff = bool(role and role.strip().lower() in _STAFF_ROLES)
-            with _LOCK:
-                _STAFF_CACHE[user_id] = (is_staff, now + STAFF_CACHE_TTL_SECONDS)
-                _STAFF_CACHE.move_to_end(user_id)
-                _prune_bounded(_STAFF_CACHE, MAX_TRACKED_USERS)
-                if is_staff:
-                    _USER_OPENS.pop(user_id, None)
-                    _DAILY_PEAKS.pop(user_id, None)
-                    _LAST_ALERT_AT.pop(user_id, None)
+            is_staff = _lookup_and_cache_role(user_id, role_lookup, now)
+            if is_staff is None:
+                # Transient role lookup failure: retry after a short cooldown instead
+                # of suppressing alerts for the full 6-hour window.
+                with _LOCK:
+                    _LAST_ALERT_AT[user_id] = now - ALERT_COOLDOWN_SECONDS + ROLE_LOOKUP_RETRY_SECONDS
+                    _LAST_ALERT_AT.move_to_end(user_id)
+                    _prune_bounded(_LAST_ALERT_AT, MAX_TRACKED_USERS)
+                return
             if is_staff:
                 return
         writer(payload)
@@ -177,6 +209,7 @@ def note_open(
         ts = time.time() if now is None else float(now)
         cutoff = ts - WINDOW_SECONDS
         alert_payload: Optional[dict] = None
+        should_check_role = False
         role_known = norm_role is not None
 
         with _LOCK:
@@ -235,11 +268,31 @@ def note_open(
                             "pid": os.getpid(),
                         },
                     }
+            if (
+                alert_payload is None
+                and not role_known
+                and unique_count >= STAFF_CHECK_THRESHOLD
+                and uid not in _STAFF_LOOKUP_INFLIGHT
+            ):
+                _STAFF_LOOKUP_INFLIGHT.add(uid)
+                should_check_role = True
+
+        lookup_fn = role_lookup or _default_lookup_role
+        if should_check_role:
+            if background:
+                thread = threading.Thread(
+                    target=_lookup_and_cache_role,
+                    args=(uid, lookup_fn, ts),
+                    daemon=True,
+                    name="content-read-role-check",
+                )
+                thread.start()
+            else:
+                _lookup_and_cache_role(uid, lookup_fn, ts)
 
         if alert_payload is None:
             return False
 
-        lookup_fn = role_lookup or _default_lookup_role
         write_fn = writer or _default_insert_error_log
         if background:
             thread = threading.Thread(
@@ -277,5 +330,6 @@ def reset_for_tests() -> None:
         _USER_OPENS.clear()
         _LAST_ALERT_AT.clear()
         _STAFF_CACHE.clear()
+        _STAFF_LOOKUP_INFLIGHT.clear()
         _DAILY_PEAKS.clear()
         _CURRENT_DAY = None

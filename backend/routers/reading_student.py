@@ -43,13 +43,13 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
-from services import content_read_monitor
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from config import settings
 from database import supabase_admin
+from services import content_read_monitor
 from services.maintenance_guard import ablock_new_work, block_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (

@@ -240,3 +240,71 @@ def test_bounded_user_cap_and_thread_safety():
     assert errors == []
     assert len(rows) == 1
     assert rows[0]["extra"]["unique_count"] == 41
+
+
+def test_admin_35_opens_excluded_from_daily_peaks_at_10_opens(caplog):
+    caplog.set_level(logging.INFO, logger=mon.__name__)
+    day1 = 1_700_000_000.0
+    day2 = day1 + 86400.0
+    rows: list[dict] = []
+    lookups = 0
+
+    def lookup_admin(_uid: str) -> str:
+        nonlocal lookups
+        lookups += 1
+        return "admin"
+
+    for i in range(35):
+        assert mon.note_open(
+            "db-admin-35", "reading_test", f"t-{i}",
+            now=day1 + i, background=False, writer=rows.append, role_lookup=lookup_admin,
+        ) is False
+
+    assert lookups == 1
+    assert rows == []
+    assert "db-admin-35" not in mon._USER_OPENS
+    assert "db-admin-35" not in mon._DAILY_PEAKS
+
+    # Rollover emits zero for every ge_* bucket.
+    mon.note_open("learner-day2", "reading_test", "x-1", role="student", now=day2, background=False, writer=rows.append)
+    summary_lines = [r.getMessage() for r in caplog.records if "content_read_burst_daily" in r.getMessage()]
+    assert len(summary_lines) == 1
+    line = summary_lines[0]
+    assert "ge_10=0" in line
+    assert "ge_20=0" in line
+    assert "ge_30=0" in line
+    assert "ge_40=0" in line
+
+
+def test_transient_role_lookup_failure_uses_short_retry_cooldown():
+    rows: list[dict] = []
+    base = 1_700_000_000.0
+    fail = True
+
+    def flaky_lookup(_uid: str) -> str:
+        if fail:
+            raise RuntimeError("transient db error")
+        return "student"
+
+    for i in range(41):
+        mon.note_open(
+            "flaky-user", "reading_test", f"t-{i}",
+            now=base + i, background=False, writer=rows.append, role_lookup=flaky_lookup,
+        )
+    assert rows == []
+
+    # Immediately (within 5m) still suppressed.
+    mon.note_open(
+        "flaky-user", "reading_test", "t-42",
+        now=base + 60, background=False, writer=rows.append, role_lookup=flaky_lookup,
+    )
+    assert rows == []
+
+    # After 5m retry cooldown, role lookup succeeds and emits the alert.
+    fail = False
+    assert mon.note_open(
+        "flaky-user", "reading_test", "t-43",
+        now=base + mon.ROLE_LOOKUP_RETRY_SECONDS + 41,
+        background=False, writer=rows.append, role_lookup=flaky_lookup,
+    ) is True
+    assert len(rows) == 1

@@ -23,14 +23,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from uuid import UUID
-from services import content_read_monitor
 from typing import Literal
 
 from fastapi import APIRouter, Header, Query, Response
 from pydantic import BaseModel, Field
 
 from routers.auth import get_supabase_user
-from services import quiz_service
+from services import content_read_monitor, quiz_service
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from models.grammar_quiz_revisions import (Sha256,TextMatchPolicy,QuizBankPlayResponse,QuizSessionStartResponse,
     QuizSessionProgressResponse,QuizSessionEndResponse)
