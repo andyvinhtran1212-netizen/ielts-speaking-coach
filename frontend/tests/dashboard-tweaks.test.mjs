@@ -101,8 +101,7 @@ describe('Item 3 — responsive filter/refresh', () => {
     assert.match(css, /\.db-card\.is-loading/);
     assert.match(css, /db-shimmer/);
     assert.match(css, /\.db-refresh:disabled/);
-    assert.match(tsx, /className=\{`db-card\$\{loading \? ' is-loading' : ''\}/);
-    assert.match(tsx, /className="db-refresh" type="button" disabled=\{anyLoading\}/);
+    // Rendered shimmer class, aria-busy, and disabled refresh verified in tests/react/admin-overview-dashboard-671.test.tsx (TESTPOLICY-0057).
   });
 
   test('refresh reloads everything; both re-fetch immediately', () => {

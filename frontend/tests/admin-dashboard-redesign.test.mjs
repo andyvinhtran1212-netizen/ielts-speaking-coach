@@ -125,7 +125,7 @@ describe('dashboard page — tiles + sparklines + trends + attention (Next owner
     assert.match(tsx, /series=\{trends\?\.practices \|\| \[\]\}/);
     assert.match(tsx, /series=\{trends\?\.tokens \|\| \[\]\}/);
     assert.match(tsx, /\{series && <Delta values=\{series\} \/>\}/);
-    assert.match(tsx, /\{series && <div className="db-card__spark"><Sparkline values=\{series\} \/><\/div>\}/);
+    // Behavioral DOM assertion lives in tests/react/admin-overview-dashboard-671.test.tsx (TESTPOLICY-0057).
   });
 
   test('trends panel with chart host + series tabs', () => {
@@ -142,12 +142,14 @@ describe('dashboard page — tiles + sparklines + trends + attention (Next owner
   });
 
   test('reuses design primitives + tokens; no non-existent --av-color-error', () => {
-    // ADMINGROUP-0077 (#2480): the base sheets come from the (authed-admin) parent layout.
+    // ADMINGROUP-0077 (#2480): base sheets come from (authed-admin) parent layout;
+    // mục 671 moved /admin styles to admin-overview.module.css (--av2-* tokens).
     assert.match(read('frontend/app/(authed-admin)/layout.tsx'), /admin-components\.css/);
-    assert.match(layout, /admin-overview\.css/);
-    const live = css.replace(/\/\*[\s\S]*?\*\//g, '');
-    assert.ok(!/--av-color-error/.test(live), 'the banner must use --av-error, not the non-existent --av-color-error');
-    assert.match(css, /\.db-banner[\s\S]{0,200}var\(--av-error\)/);
+    assert.match(layout, /av2FontClass/);
+    const v2Css = read('frontend/app/(authed-admin)/(overview)/admin/admin-overview.module.css');
+    const live = v2Css.replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(!/--av-color-error/.test(live), 'the banner must use --av2-danger, not the non-existent --av-color-error');
+    assert.match(live, /\.banner\s*\{[\s\S]{0,260}var\(--av2-danger\)/);
   });
 });
 

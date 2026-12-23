@@ -100,9 +100,9 @@ describe('migration — mechanical, timing preserved', () => {
   });
   test('persist preserved: overview load error stays until the next load', () => {
     const o = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
-    assert.match(o, /\{opsError && <div className="db-banner" role="alert">\{opsError\}<\/div>\}/);
     assert.equal((o.match(/setOpsError\(null\)/g) || []).length, 1, 'only a new load clears the error');
     assert.doesNotMatch(o, /setTimeout\([^)]*setOpsError/);
+    // Rendered alert persistence + retry clearing verified in tests/react/admin-overview-dashboard-671.test.tsx (TESTPOLICY-0057).
   });
   test('hideBanner/clearBanner now clear toasts', () => {
     assert.match(read('js', 'admin-reading-attempts.js'), /function clearBanner[\s\S]*?clearToasts\(\)/);

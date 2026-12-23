@@ -1424,3 +1424,15 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Admin Overview v2 source-regex retirements — 2026-12-23 (671 · D-799 / TESTPOLICY-0057)
+
+After `/admin` migrated to `admin-overview.module.css` (`--av2-*`), five exact JSX className/stylesheet regex assertions broke because classes are composed with `cx(...)`. Per `TESTPOLICY-0057`, each retired regex is replaced by behavioral Vitest/RTL checks rendering `AdminOverview`:
+
+| Retired source check | Replacement (`frontend/tests/react/admin-overview-dashboard-671.test.tsx`) |
+|---|---|
+| `frontend/tests/admin-dashboard-redesign.test.mjs` `className="db-card__spark"` regex in "sparkline + delta slots" | "renders sparkline SVG and delta slots on the three trend-having tiles" asserts real `.db-card__spark svg.av-spark` and `.db-delta` (`▲`) on all 3 tiles |
+| `frontend/tests/admin-dashboard-redesign.test.mjs` (`:144`) `admin-overview.css` + `.db-banner ... var(--av-error)` | Retargeted to `av2FontClass` + `admin-overview.module.css` `.banner` using `var(--av2-danger)` and forbidding `--av-color-error` |
+| `frontend/tests/admin-toast.test.mjs:101` `<div className="db-banner" role="alert">` literal regex | "persists overview load error banner until the next load clears it" rejects overview fetch, verifies persistent `role="alert"` `.db-banner`, then verifies refresh clears it |
+| `frontend/tests/dashboard-tweaks.test.mjs:97` `className={\`db-card...` and `className="db-refresh"` literal regexes | "shows shimmer loading class, aria-busy, and disables refresh while fetching" holds fetch pending and verifies `.db-card.is-loading`, `aria-busy="true"`, and disabled `.db-refresh` |
+| `frontend/tests/viewers-anonymous.test.mjs:56` `<div className="db-card__split">` literal regex | "renders total visitors and inline honestly-unit-labelled auth/anon split" verifies total `7` and `.db-card__split` `"3 đăng nhập · 4 lượt ẩn danh"` |

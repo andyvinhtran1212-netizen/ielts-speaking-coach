@@ -114,6 +114,7 @@
 
 .table {
   width: 100%;
+  min-width: 640px;
   border-collapse: collapse;
   font-size: var(--av2-fs-14);
 }

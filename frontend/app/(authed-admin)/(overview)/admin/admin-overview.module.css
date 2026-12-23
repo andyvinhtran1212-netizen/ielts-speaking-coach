@@ -626,7 +626,7 @@
   align-items: center;
 }
 
-.statusPill {
+.statusPill.statusPill {
   display: inline-flex;
   align-items: center;
   min-height: 22px;
@@ -836,6 +836,7 @@ a.activityRow.activityRow:hover {
 
 .table {
   width: 100%;
+  min-width: 640px;
   border-collapse: collapse;
   font-size: var(--av2-fs-14);
 }
@@ -925,6 +926,9 @@ a.activityRow.activityRow:hover {
 }
 
 .linkButton.linkButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-sm);
   padding: 0;
   border: 0;
   background: transparent;
@@ -1022,6 +1026,10 @@ a.activityRow.activityRow:hover {
 
   .header.header {
     align-items: flex-start;
+  }
+
+  .linkButton.linkButton {
+    min-height: var(--av2-control-md);
   }
 
   .select.select,

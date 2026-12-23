@@ -337,6 +337,9 @@
 }
 
 .newCount {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   min-height: 24px;
@@ -412,24 +415,26 @@
   text-underline-offset: 2px;
 }
 
-.statusPill {
+.statusPill.statusPill {
   display: inline-flex;
   align-items: center;
   min-height: 22px;
   padding: 0 var(--av2-space-3);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
+  background: var(--av2-off);
+  color: var(--av2-ink);
   font-size: var(--av2-fs-12);
   font-weight: var(--av2-fw-strong);
 }
 
-.statusPill:global(.is-pending) {
+.statusPill.statusPill:global(.is-pending) {
   border-color: var(--av2-mark);
   background: var(--av2-warn-bg);
   color: var(--av2-mark);
 }
 
-.statusPill:global(.is-active) {
+.statusPill.statusPill:global(.is-active) {
   border-color: var(--av2-ok);
   background: var(--av2-ok-bg);
   color: var(--av2-ok);
@@ -525,6 +530,11 @@
     grid-template-columns: 1fr;
     gap: var(--av2-space-4);
     padding: var(--av2-space-5);
+  }
+
+  .btnPrimary.btnPrimary,
+  .btnSecondary.btnSecondary {
+    min-height: var(--av2-control-md);
   }
 
   .itemAction button {

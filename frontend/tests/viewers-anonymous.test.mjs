@@ -58,8 +58,8 @@ describe('frontend — tile total + inline auth/anon split', () => {
     assert.match(html, /id="m-visitors-split"/);
     assert.match(html, /\.db-card__split/);
     assert.match(tsx, /value=\{formatInteger\(ops\?\.visitors\?\.count\)\}/);
-    assert.match(tsx, /<div className="db-card__split">/);
     assert.match(css, /\.db-card__split/);   // styled
+    // Rendered total + split subline verified in tests/react/admin-overview-dashboard-671.test.tsx (TESTPOLICY-0057).
   });
 
   test('controller renders total + an honestly-unit-labelled split', () => {
