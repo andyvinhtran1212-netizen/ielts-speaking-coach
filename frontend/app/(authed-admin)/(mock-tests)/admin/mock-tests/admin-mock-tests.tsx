@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Header, AdminV2Page, Button, Notice, adminV2MessageOf, adminV2Styles } from '@/components/admin/v2';
+import { ExamWorkflowSteps } from '@/components/admin/exam-workflow-steps';
+import { cx } from '@/components/ui/cx';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
   filterMockExams,
@@ -19,6 +21,8 @@ import {
   mockTestsTab,
   normalizeMockExamList,
 } from '@/lib/admin-mock-tests-model.mjs';
+
+import styles from './admin-mock-tests.module.css';
 
 type Exam = {
   id: string;
@@ -47,6 +51,7 @@ const STAGES: { id: Stage; label: string }[] = [
   { id: 'closed', label: 'Đã đóng' },
   { id: 'archived', label: 'Lưu trữ' },
 ];
+const STAGE_PILL: Record<string, string> = { live: adminV2Styles.pillOk, closed: adminV2Styles.pillWarn };
 const STAGE_LABEL: Record<string, string> = { draft: 'Nháp', live: 'Đang thi', closed: 'Đã đóng', archived: 'Lưu trữ' };
 const FRAME_TITLE: Record<Tab, string> = {
   manage: 'Quản lý đề Mock Test',
@@ -72,6 +77,7 @@ export function AdminMockTests() {
   const accountRef = useRef(profile.id);
   const requestRef = useRef(0);
   const loadingRef = useRef(false);
+  const reloadRef = useRef<() => void>(() => {});
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   accountRef.current = profile.id;
 
@@ -109,7 +115,7 @@ export function AdminMockTests() {
         setError(null);
       } catch (caught) {
         if (!dead && accountRef.current === account && request === requestRef.current) {
-          setError(messageOf(caught));
+          setError(adminV2MessageOf(caught));
         }
       } finally {
         if (request === requestRef.current) loadingRef.current = false;
@@ -117,6 +123,7 @@ export function AdminMockTests() {
       }
     };
 
+    reloadRef.current = () => { void load(); };
     void load();
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load(true);
@@ -152,9 +159,11 @@ export function AdminMockTests() {
   const liveDraftBlocked = tab === 'live' && Boolean(selected) && selected?.status !== 'published';
   const frame = liveDraftBlocked ? null : mockTestsFrame(tab, selectedId);
   const railVisible = tab !== 'writing';
-  const noOpenRoom = tab === 'live' && !selected && counts.live === 0;
+  // Not read yet, or not readable: never say there is nothing.
+  const listUnknown = !exams.length && (loading || Boolean(error));
+  const noOpenRoom = tab === 'live' && !selected && counts.live === 0 && !listUnknown;
   const unknownReviewEligibility = exams.some(mockReviewEligibilityUnknown);
-  const noActionableReview = tab === 'review' && !selected && !unknownReviewEligibility && !exams.some(mockReviewEligible);
+  const noActionableReview = !listUnknown && tab === 'review' && !selected && !unknownReviewEligibility && !exams.some(mockReviewEligible);
 
   useEffect(() => {
     const node = frameRef.current;
@@ -247,59 +256,54 @@ export function AdminMockTests() {
   };
 
   return (
-    <main className="mts-shell">
-      <header className="mts-hero">
-        <div>
-          <p className="mts-eyebrow">Vận hành khảo thí</p>
-          <h1>Trung tâm vận hành Mock Test</h1>
-          <p>Một luồng xuyên suốt từ soạn và giao đề đến coi thi, thu bài, chấm nháp và trả kết quả.</p>
-        </div>
-        <a className="adm-btn-secondary" href="/admin">Tổng quan Admin</a>
-      </header>
+    <AdminV2Page className={cx('mts-shell', styles.console)}>
+      <AdminV2Header
+        eyebrow="Vận hành khảo thí"
+        title="Trung tâm vận hành Mock Test"
+        subtitle="Một luồng xuyên suốt từ soạn và giao đề đến coi thi, thu bài, chấm nháp và trả kết quả."
+        actions={<Button variant="secondary" href="/admin">Tổng quan Admin</Button>}
+      />
 
-      <section className="mts-overview" aria-label="Tổng quan đề thi">
-        <div><span>Tổng số đề</span><strong>{exams.length}</strong></div>
-        <div><span>Đang soạn</span><strong>{counts.draft}</strong></div>
-        <div className={counts.live ? 'is-live' : ''}><span>Đang mở phòng</span><strong>{counts.live}</strong></div>
-        <div><span>Đã đóng</span><strong>{counts.closed}</strong></div>
+      <section className={styles.stats} aria-label="Tổng quan đề thi">
+        <div><span>Tổng số đề</span><strong>{listUnknown ? '—' : exams.length}</strong></div>
+        <div><span>Đang soạn</span><strong>{listUnknown ? '—' : counts.draft}</strong></div>
+        <div><span>Đang mở phòng</span><strong>{listUnknown ? '—' : counts.live}</strong></div>
+        <div><span>Đã đóng</span><strong>{listUnknown ? '—' : counts.closed}</strong></div>
       </section>
 
-      <nav className="aop-workflow" aria-label="Quy trình vận hành đề thi">
-        {[
-          ['01', 'Soạn đề', 'Nội dung & thời lượng', 'manage'],
-          ['02', 'Giao đề', 'Phát hành & gán lớp', 'manage'],
-          ['03', 'Phòng trực tiếp', 'Mở phần & theo dõi', 'live'],
-          ['04', 'Thu bài', 'Quét thu & đối chiếu', 'live'],
-          ['05', 'Chấm nháp', 'Nhận hồ sơ & chốt band', 'review'],
-          ['06', 'Trả kết quả', 'Công bố kết quả đã duyệt', 'review'],
-        ].map(([number, label, description, owner]) => <div className={`aop-workflow__step${tab === owner ? ' is-current' : ''}`} key={number}><b>{number}</b><span><strong>{label}</strong><small>{description}</small></span></div>)}
-      </nav>
+      <ExamWorkflowSteps stage={tab} notes={{ '04': 'Quét thu & đối chiếu', '06': 'Công bố kết quả đã duyệt' }} />
 
-      {error && <div className="mts-alert is-error" role="alert"><strong>{exams.length ? 'Không làm mới được; đang giữ snapshot cũ.' : 'Không tải được danh sách đề.'}</strong><span>{error}</span></div>}
-      {notice && <div className="mts-alert is-warning" role="alert">{notice}</div>}
-      {tab === 'review' && unknownReviewEligibility && <div className="mts-alert is-warning" role="status">Trạng thái bài cần duyệt của một số đề chưa xác định. Bạn vẫn có thể chọn đề trong danh sách; hãy tải lại sau khi hệ thống cập nhật.</div>}
+      {error && (
+        <Notice
+          kind="error"
+          title={exams.length ? 'Không làm mới được; đang giữ snapshot cũ.' : 'Không tải được danh sách đề.'}
+          action={<Button size="sm" variant="secondary" onClick={() => reloadRef.current()}>Thử lại</Button>}
+        >{error}</Notice>
+      )}
+      {notice && <Notice kind="warning">{notice}</Notice>}
+      {tab === 'review' && unknownReviewEligibility && <Notice kind="warning" live="status">Trạng thái bài cần duyệt của một số đề chưa xác định. Bạn vẫn có thể chọn đề trong danh sách; hãy tải lại sau khi hệ thống cập nhật.</Notice>}
 
       <div className={`mts-cockpit${railVisible ? '' : ' is-wide'}`}>
         {railVisible && <aside className="mts-rail" aria-label="Danh sách đề thi">
           <div className="mts-rail__head">
-            <div><span>Đề thi</span><small>{shown.length}/{exams.length}</small></div>
+            <div><h2>Đề thi</h2><small>{listUnknown ? '—' : `${shown.length}/${exams.length}`}</small></div>
             <span className="mts-live-dot" aria-label="Tự làm mới mỗi 15 giây">TRỰC TIẾP</span>
           </div>
           <div className="mts-filters" aria-label="Lọc trạng thái đề">
             {STAGES.map((item) => <button key={item.id} type="button" className={stage === item.id ? 'is-active' : ''} aria-pressed={stage === item.id} onClick={() => setStage(item.id)}>{item.label}</button>)}
           </div>
-          <label className="mts-search"><span className="aop-visually-hidden">Tìm đề thi</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm mã hoặc tên đề…" /></label>
-          {selectionHidden && <div className="mts-alert is-warning" role="status">Đề đang thao tác bị ẩn bởi bộ lọc. Chọn một đề đang hiển thị để đổi phạm vi.</div>}
+          <label className="mts-search"><span className={styles.hidden}>Tìm đề thi</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm mã hoặc tên đề…" /></label>
+          {selectionHidden && <Notice kind="warning" live="status">Đề đang thao tác bị ẩn bởi bộ lọc. Chọn một đề đang hiển thị để đổi phạm vi.</Notice>}
           {loading && !exams.length
             ? <div className="mts-rail__state" role="status">Đang tải đề thi…</div>
             : !shown.length
-              ? <div className="mts-rail__state">{exams.length ? 'Không có đề khớp bộ lọc.' : 'Chưa có đề nào.'}</div>
+              ? <div className="mts-rail__state">{exams.length ? 'Không có đề khớp bộ lọc.' : error ? 'Không tải được danh sách đề.' : 'Chưa có đề nào.'}</div>
               : <ul className="mts-list">{shown.map((exam) => {
                 const examStage = mockExamStage(exam);
                 const reviewNote = tab === 'review'
                   ? mockReviewEligibilityUnknown(exam) ? 'Chưa xác định bài cần duyệt' : mockReviewEligible(exam) ? 'Có bài cần duyệt' : 'Chưa có bài cần duyệt'
                   : mockSectionLabel(exam.activeSection);
-                return <li key={exam.id}><button type="button" className={exam.id === selectedId ? 'is-active' : ''} aria-current={exam.id === selectedId ? 'true' : undefined} onClick={() => selectExam(exam.id)}><span className="mts-exam__top"><strong>{exam.code || 'Chưa có mã'}</strong><span className={`mts-stage is-${examStage}`}>{STAGE_LABEL[examStage]}</span></span><span className="mts-exam__title">{exam.title || 'Chưa có tiêu đề'}</span><small>{exam.examMode === 'retake' ? 'Thi lại theo học viên' : 'Thi tuần tự theo lớp'} · {reviewNote}</small></button></li>;
+                return <li key={exam.id}><button type="button" className={exam.id === selectedId ? 'is-active' : ''} aria-current={exam.id === selectedId ? 'true' : undefined} onClick={() => selectExam(exam.id)}><span className="mts-exam__top"><strong>{exam.code || 'Chưa có mã'}</strong><span className={cx('mts-stage', adminV2Styles.pill, STAGE_PILL[examStage])}>{STAGE_LABEL[examStage]}</span></span><span className="mts-exam__title">{exam.title || 'Chưa có tiêu đề'}</span><small>{exam.examMode === 'retake' ? 'Thi lại theo học viên' : 'Thi tuần tự theo lớp'} · {reviewNote}</small></button></li>;
               })}</ul>}
         </aside>}
 
@@ -311,11 +315,11 @@ export function AdminMockTests() {
           {activeTab.needsExam && selected && <div className="mts-context"><span>Đang thao tác trên</span><strong>{selected.code || selected.id}</strong><span>{selected.title}</span></div>}
           <div id="mts-panel" className="mts-frame-wrap" role="tabpanel" aria-labelledby={`mts-tab-${tab}`} tabIndex={0}>
             {!frame
-              ? <div className="mts-need-exam"><strong>{liveDraftBlocked ? 'Đề chưa được phát hành' : noOpenRoom ? 'Không có phòng thi đang mở' : noActionableReview ? 'Chưa có bài thi cần duyệt' : unknownReviewEligibility && tab === 'review' ? 'Chưa xác định bài thi cần duyệt' : 'Chưa chọn đề thi'}</strong><span>{liveDraftBlocked ? 'Publish đề trong tab Quản lý trước khi mở phòng thi trực tiếp.' : noOpenRoom ? 'Mở một kỳ thi từ không gian Quản lý & giao đề, sau đó quay lại đây để điều hành.' : noActionableReview ? 'Khi có bài thi hoàn tất cần chấm hoặc trả kết quả, đề sẽ xuất hiện tại đây.' : unknownReviewEligibility && tab === 'review' ? 'Hãy chọn đề trong danh sách hoặc tải lại sau khi hệ thống cập nhật.' : `Chọn một đề ở danh sách bên trái để ${tab === 'live' ? 'mở phòng thi trực tiếp' : 'duyệt bài thi'}.`}</span>{(noOpenRoom || noActionableReview) && <button className="adm-btn-primary" type="button" onClick={() => activateTab('manage')}>Đến Quản lý & giao đề</button>}</div>
+              ? <div className="mts-need-exam"><strong>{listUnknown ? (loading ? 'Đang tải đề thi…' : 'Không tải được danh sách đề.') : liveDraftBlocked ? 'Đề chưa được phát hành' : noOpenRoom ? 'Không có phòng thi đang mở' : noActionableReview ? 'Chưa có bài thi cần duyệt' : unknownReviewEligibility && tab === 'review' ? 'Chưa xác định bài thi cần duyệt' : 'Chưa chọn đề thi'}</strong><span>{listUnknown ? null : liveDraftBlocked ? 'Publish đề trong tab Quản lý trước khi mở phòng thi trực tiếp.' : noOpenRoom ? 'Mở một kỳ thi từ không gian Quản lý & giao đề, sau đó quay lại đây để điều hành.' : noActionableReview ? 'Khi có bài thi hoàn tất cần chấm hoặc trả kết quả, đề sẽ xuất hiện tại đây.' : unknownReviewEligibility && tab === 'review' ? 'Hãy chọn đề trong danh sách hoặc tải lại sau khi hệ thống cập nhật.' : `Chọn một đề ở danh sách bên trái để ${tab === 'live' ? 'mở phòng thi trực tiếp' : 'duyệt bài thi'}.`}</span>{(noOpenRoom || noActionableReview) && <Button onClick={() => activateTab('manage')}>Đến Quản lý & giao đề</Button>}</div>
               : <iframe ref={frameRef} key={`${frame}:${frameEpoch}`} className="mts-frame" src={frame} title={FRAME_TITLE[tab]} />}
           </div>
         </section>
       </div>
-    </main>
+    </AdminV2Page>
   );
 }
