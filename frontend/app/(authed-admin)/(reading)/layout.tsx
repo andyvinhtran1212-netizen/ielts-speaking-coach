@@ -1,6 +1,8 @@
 import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { ReactNode } from 'react';
 
+import { av2FontClass } from '@/styles/av2/fonts';
+
 // ADMINGROUP-0077: the admin shell and base sheets come from (authed-admin)/layout.tsx.
 export default function AdminReadingLayout({ children }: { children: ReactNode }) {
   return (
@@ -12,7 +14,7 @@ export default function AdminReadingLayout({ children }: { children: ReactNode }
           <link rel="stylesheet" href="/css/admin-reading-content-next.css" />
         </>
       )}
-      {children}
+      <div className={av2FontClass}>{children}</div>
     </>
   );
 }

@@ -63,6 +63,20 @@ export function listeningTestListHref(input = {}) {
   return `/admin/listening/tests${query.size ? `?${query}` : ''}`;
 }
 
+export function listeningTestViewHref(input = {}) {
+  const view = ['active', 'draft', 'published', 'archived', 'copies', 'all'].includes(input.status) ? input.status : 'active';
+  const type = TEST_TYPE_FILTERS.has(input.type) ? input.type : 'all';
+  const search = textOf(input.search).slice(0, 80);
+  const parsedPage = integer(input.page);
+  const page = parsedPage != null && parsedPage >= 1 ? parsedPage : 1;
+  const query = new URLSearchParams();
+  if (view !== 'active') query.set('status', view);
+  if (type !== 'all') query.set('type', type);
+  if (search) query.set('search', search);
+  if (page > 1) query.set('page', String(page));
+  return `/admin/listening/tests${query.size ? `?${query}` : ''}`;
+}
+
 export function normalizeListeningTestItem(raw) {
   const value = objectOf(raw);
   const id = textOf(value?.id);
@@ -107,7 +121,9 @@ export function normalizeListeningTestList(raw, expected = {}) {
     const typeMatches = !expected.type || expected.type === 'all'
       || (expected.type === 'exam' ? ['full', 'mini', 'drill'].includes(row?.type) : row?.type === expected.type);
     const searchMatches = !expected.search || row?.testId.toLocaleLowerCase().includes(expected.search.toLocaleLowerCase());
-    if (row && (!expected.status || expected.status === 'all' || row.status === expected.status) && typeMatches && searchMatches) rows.push(row);
+    const statusMatches = !expected.status || expected.status === 'all' || expected.status === 'copies'
+      || (expected.status === 'active' ? row?.status !== 'archived' : row?.status === expected.status);
+    if (row && statusMatches && typeMatches && searchMatches) rows.push(row);
     else malformedCount += 1;
   }
   return { rows, malformedCount, limit, offset, total };

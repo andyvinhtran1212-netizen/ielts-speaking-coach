@@ -1,166 +1,174 @@
-.shell {
+.shell.shell {
   display: grid;
-  gap: 20px;
-  max-width: 1200px;
+  gap: var(--av2-space-5);
+  max-width: 1240px;
+  width: 100%;
+  min-width: 0;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: var(--av2-space-5) var(--av2-space-6) var(--av2-space-10);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
 }
 
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.eyebrow {
-  margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--av-text-muted);
-}
-
-.title {
-  margin: 0;
-  font-size: clamp(22px, 2.5vw, 28px);
-  line-height: 1.2;
-}
-
-.subtitle {
-  margin: 6px 0 0;
-  color: var(--av-text-muted);
-  max-width: 68ch;
-}
-
-.headerActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  border-bottom: 1px solid var(--av-border-default);
-  padding-bottom: 10px;
-}
-
-.tab {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 8px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--av-border-default);
-  background: var(--av-surface-card);
-  color: var(--av-text-primary);
-  text-decoration: none;
-  font-weight: 600;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.tab:hover {
-  background: var(--av-surface-sunken);
-}
-
-.tabActive {
-  border-color: var(--av-primary);
-  background: var(--av-primary-soft);
-  color: var(--av-primary);
-}
-
-.tab:focus-visible,
-.subtab:focus-visible,
-.cardLink:focus-visible {
-  outline: 2px solid var(--av-primary);
-  outline-offset: 2px;
-}
-
-.subtabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.subtab {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--av-border-default);
-  background: var(--av-surface-card);
-  color: var(--av-text-primary);
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.subtabActive {
-  border-color: var(--av-primary);
-  background: var(--av-primary-soft);
-  color: var(--av-primary);
-}
-
-.panel {
+.header.header {
   min-width: 0;
 }
 
-.emptyCard,
-.gridCard {
-  border: 1px solid var(--av-border-default);
-  border-radius: 14px;
-  padding: 20px;
-  background: var(--av-surface-card);
+.headerActions.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  align-items: center;
+  min-width: 0;
 }
 
-.emptyCard h2,
-.gridCard h3 {
-  margin: 0 0 8px;
+.tabs.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  padding-bottom: var(--av2-space-3);
+  min-width: 0;
 }
 
-.emptyCard p,
-.gridCard p {
-  margin: 0 0 12px;
-  color: var(--av-text-muted);
-  max-width: 68ch;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-}
-
-.cardLink {
+.tab.tab {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  font-weight: 600;
-  color: var(--av-primary);
+  min-height: var(--av2-control-md);
+  padding: var(--av2-space-2) var(--av2-space-4);
+  border-radius: var(--av2-radius);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
   text-decoration: none;
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+  overflow-wrap: anywhere;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.tab.tab:hover {
+  background: var(--av2-tint);
+}
+
+.tabActive.tabActive {
+  border-color: var(--av2-accent);
+  background: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.tabActive.tabActive:hover {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+}
+
+.tab.tab:focus-visible,
+.subtab.subtab:focus-visible,
+.cardLink.cardLink:focus-visible {
+  outline: 2px solid var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.subtabs.subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  align-items: center;
+  margin-bottom: var(--av2-space-4);
+  min-width: 0;
+}
+
+.subtab.subtab {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  padding: var(--av2-space-2) var(--av2-space-4);
+  border-radius: var(--av2-radius);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  text-decoration: none;
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.subtab.subtab:hover {
+  background: var(--av2-tint);
+}
+
+.subtabActive.subtabActive {
+  border-color: var(--av2-accent);
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+}
+
+.panel.panel {
+  min-width: 0;
+}
+
+.emptyCard.emptyCard,
+.gridCard.gridCard {
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  padding: var(--av2-space-5);
+  background: var(--av2-surface);
+  min-width: 0;
+}
+
+.emptyCard.emptyCard h2,
+.gridCard.gridCard h3 {
+  margin: 0 0 var(--av2-space-2);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  line-height: var(--av2-lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.emptyCard.emptyCard p,
+.gridCard.gridCard p {
+  margin: 0 0 var(--av2-space-3);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+
+.grid.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--av2-space-4);
+  min-width: 0;
+}
+
+.cardLink.cardLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @media (max-width: 720px) {
-  .shell {
-    padding: 16px;
+  .shell.shell {
+    padding: var(--av2-space-4);
   }
 
-  .tab,
-  .subtab {
+  .tab.tab,
+  .subtab.subtab {
     flex: 1 1 auto;
     justify-content: center;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tab {
+  .tab.tab {
     transition: none;
   }
 }

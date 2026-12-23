@@ -13,6 +13,7 @@ import { AdminReadingContent } from '@/app/(authed-admin-reading-content)/admin/
 import { AdminSpeakingTopics } from '@/app/(authed-admin)/(speaking-topics)/admin/speaking/topics/admin-speaking-topics';
 import { AdminWritingPrompts } from '@/app/(authed-admin-writing-prompts)/admin/writing/prompts/admin-writing-prompts';
 import { AdminWritingTips } from '@/app/(authed-admin-writing-tips)/admin/writing/tips/admin-writing-tips';
+import { AdminV2Header, AdminV2Page, Button } from '@/components/admin/v2';
 import {
   CONTENT_SKILL_TABS,
   contentSkillHref,
@@ -87,24 +88,25 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
   const meta = SKILL_META[skill];
 
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>Nội dung · {skill.toUpperCase()}</p>
-          <h1 className={styles.title}>{meta.title}</h1>
-          <p className={styles.subtitle}>{meta.subtitle}</p>
-        </div>
-        <div className={styles.headerActions}>
-          {meta.secondaryLinks.map((item) => (
-            <a className="adm-btn-secondary" href={item.href} key={item.href}>
-              {item.label}
-            </a>
-          ))}
-          <a className="adm-btn-secondary" href={meta.learnerHref} target="_blank" rel="noreferrer">
-            Xem phía học viên ↗
-          </a>
-        </div>
-      </header>
+    <AdminV2Page as="div" className={styles.shell}>
+      <AdminV2Header
+        className={styles.header}
+        eyebrow={`Nội dung · ${skill.toUpperCase()}`}
+        title={meta.title}
+        subtitle={meta.subtitle}
+        actions={(
+          <div className={styles.headerActions}>
+            {meta.secondaryLinks.map((item) => (
+              <Button key={item.href} variant="secondary" size="sm" href={item.href}>
+                {item.label}
+              </Button>
+            ))}
+            <Button variant="secondary" size="sm" href={meta.learnerHref} target="_blank" rel="noreferrer">
+              Xem phía học viên ↗
+            </Button>
+          </div>
+        )}
+      />
 
       <nav className={styles.tabs} aria-label={`Mục ${meta.title}`}>
         {CONTENT_SKILL_TABS.map((item) => {
@@ -215,18 +217,18 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
               xem phản hồi trực tiếp từ học viên tại Hộp thư sự cố.
             </p>
             <div className={styles.headerActions}>
-              <a className="adm-btn-secondary" href="/admin/incidents?source=feedback">
+              <Button variant="secondary" size="sm" href="/admin/incidents?source=feedback">
                 Mở phản hồi học viên
-              </a>
+              </Button>
               {skill === 'listening' && (
-                <a className="adm-btn-secondary" href="/admin/listening/audit">
+                <Button variant="secondary" size="sm" href="/admin/listening/audit">
                   Mở audit Listening
-                </a>
+                </Button>
               )}
             </div>
           </div>
         </section>
       )}
-    </div>
+    </AdminV2Page>
   );
 }

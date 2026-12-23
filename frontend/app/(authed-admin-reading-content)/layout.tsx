@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { AuthedShell } from '@/components/authed-shell';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 export default function AdminReadingContentLayout({ children }: { children: ReactNode }) {
   return <AuthedShell
@@ -16,7 +17,7 @@ export default function AdminReadingContentLayout({ children }: { children: Reac
       '/css/aver-design/admin-status.css',
       '/css/admin-reading-content-next.css',
     ]}
-  >{children}</AuthedShell>;
+  ><div className={av2FontClass}>{children}</div></AuthedShell>;
 }
 
 // Per-request render for the CSP nonce (PC-J38); see components/authed-shell.tsx.

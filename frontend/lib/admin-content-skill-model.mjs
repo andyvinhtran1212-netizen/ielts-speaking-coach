@@ -57,9 +57,50 @@ export function embedSkillHref(skill, childHref, baseExtras = {}) {
   return contentSkillHref(skill, 'items', merged);
 }
 
+export const CONTENT_VIEW_TABS = Object.freeze([
+  { id: 'active', label: 'Đang dùng' },
+  { id: 'draft', label: 'Nháp' },
+  { id: 'published', label: 'Đã đăng' },
+  { id: 'archived', label: 'Đã cất' },
+  { id: 'copies', label: 'Bản sao kỳ thi' },
+  { id: 'all', label: 'Tất cả' },
+]);
+
+const CONTENT_VIEW_TAB_IDS = new Set(CONTENT_VIEW_TABS.map((tab) => tab.id));
+
+/** @param {string | null | undefined} raw */
+export function normalizeContentViewTab(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return CONTENT_VIEW_TAB_IDS.has(value) ? value : 'active';
+}
+
+/**
+ * Maps a 6-tab inventory view (`726 PR B`) to canonical query parameters for
+ * `/admin/reading/content` and `/admin/listening/tests`.
+ * @param {'active' | 'draft' | 'published' | 'archived' | 'copies' | 'all'} view
+ * @returns {Record<string, string>}
+ */
+export function contentViewApiParams(view) {
+  switch (normalizeContentViewTab(view)) {
+    case 'draft':
+      return { status: 'draft', include_exam_copies: 'false' };
+    case 'published':
+      return { status: 'published', include_exam_copies: 'false' };
+    case 'archived':
+      return { status: 'archived', include_exam_copies: 'false' };
+    case 'copies':
+      return { include_exam_copies: 'true', exam_copies_only: 'true' };
+    case 'all':
+      return { include_exam_copies: 'true' };
+    case 'active':
+    default:
+      return { status: 'active', include_exam_copies: 'false' };
+  }
+}
+
 const PRESERVED_INVENTORY_QUERY_KEYS = Object.freeze({
   listening: ['type', 'status', 'test_type', 'search', 'page'],
-  reading: ['library', 'page'],
+  reading: ['library', 'status', 'identity', 'page'],
   writing: ['type', 'task_type', 'difficulty', 'status', 'visibility', 'course', 'published', 'q'],
   speaking: ['part', 'q', 'topic'],
 });
