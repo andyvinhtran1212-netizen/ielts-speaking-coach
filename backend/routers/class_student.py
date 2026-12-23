@@ -657,8 +657,9 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # Một khối riêng cho mỗi bộ đối chiếu: chúng đọc hai nguồn bằng chứng rời
     # nhau, nên gộp chung nghĩa là bộ này hỏng thì bộ kia không được thử.
     stale = False
-    # The new assigned route repairs only the authenticated student's ledger.
-    # Existing callers keep their original repair scope.
+    # Student-facing routes (/my-assignments, /me, /api/student/assigned) pass
+    # reconcile_student_only=True so opening a class page only repairs the
+    # authenticated student's own ledger rows, never a classmate's.
     course_repair_ids = [
         aid for aid, row in by_id.items() if row.get("skill") == "course"
     ]
@@ -715,18 +716,8 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     return out, stale
 
 
-@router.get("/my-assignments")
-async def my_assignments(authorization: str | None = Header(default=None)):
-    """Bài tập của học viên đang đăng nhập.
-
-    A user with no linked student row, or a student in no class, gets an empty
-    list and `has_class: false` — not a 404. Not being in a class is an ordinary
-    state, and the home page needs to tell the two apart to decide whether to
-    show the class card at all.
-    """
-    auth_user = await get_supabase_user(authorization)
-    from services.student_service import account_display_name
-    student = _student_for_user(auth_user["id"], account_display_name(auth_user))
+def _my_assignments_sync(user_id: str, display_name: str | None) -> Dict[str, Any]:
+    student = _student_for_user(user_id, display_name)
 
     if not student:
         return {"has_class": False, "assignments": []}
@@ -743,7 +734,9 @@ async def my_assignments(authorization: str | None = Header(default=None)):
 
     now = datetime.now(timezone.utc)
     try:
-        rows, stale = _visible_assignments(student, now, cohort_ids)
+        rows, stale = _visible_assignments(
+            student, now, cohort_ids, reconcile_student_only=True,
+        )
         out: Dict[str, Any] = {
             "has_class": True, "class_count": len(cohort_ids), "assignments": rows,
         }
@@ -753,6 +746,22 @@ async def my_assignments(authorization: str | None = Header(default=None)):
     except Exception as exc:
         logger.error("[class] my assignments failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải bài tập. Vui lòng thử lại.") from None
+
+
+@router.get("/my-assignments")
+async def my_assignments(authorization: str | None = Header(default=None)):
+    """Bài tập của học viên đang đăng nhập.
+
+    A user with no linked student row, or a student in no class, gets an empty
+    list and `has_class: false` — not a 404. Not being in a class is an ordinary
+    state, and the home page needs to tell the two apart to decide whether to
+    show the class card at all.
+    """
+    auth_user = await get_supabase_user(authorization)
+    from services.student_service import account_display_name
+    return await asyncio.to_thread(
+        _my_assignments_sync, auth_user["id"], account_display_name(auth_user),
+    )
 
 
 class SelfPracticeSessionParams(BaseModel):
@@ -1193,35 +1202,12 @@ async def start_assignment(
     }
 
 
-@router.get("/me")
-async def my_class(
-    summary: bool = False,
-    authorization: str | None = Header(default=None),
-):
-    """Trang lớp của học viên — lớp, buổi học, bài tập, tiến độ, trong một lượt gọi.
-
-    `summary=true` trả bản GỌN cho thẻ ở trang chủ: chỉ tên lớp, khoá, và các con
-    số tiến độ. Thẻ đó chỉ đọc bấy nhiêu, nhưng bản đầy đủ kéo về MỌI buổi học đã
-    đăng — kể cả `body_md` không giới hạn độ dài và danh sách tài liệu — nên mỗi
-    lần mở trang chủ lại nặng thêm theo lượng nội dung giảng viên soạn. Bản gọn
-    bỏ hẳn phần buổi học và không trả mảng bài tập, chỉ trả phần đếm.
-
-    Shaped for the page rather than the tables: one round-trip, because the class
-    page shows all four together and three sequential fetches would make it
-    flash through three half-states.
-
-    `has_class: false` is an ordinary answer, not a 404 — most learners are on a
-    mass code and belong to no class. The page shows a plain explanation and the
-    home card hides itself.
-
-    Each block is built independently and a failure downgrades only that block
-    (`degraded: [...]`), mirroring services/student_home_aggregator: a class page
-    that 500s because the lessons query hiccuped would hide the homework too,
-    which is the part the student actually needs.
-    """
-    auth_user = await get_supabase_user(authorization)
-    from services.student_service import account_display_name
-    student = _student_for_user(auth_user["id"], account_display_name(auth_user))
+def _my_class_sync(
+    user_id: str,
+    display_name: str | None,
+    summary: bool,
+) -> Dict[str, Any]:
+    student = _student_for_user(user_id, display_name)
 
     if not student:
         return {"has_class": False}
@@ -1237,8 +1223,9 @@ async def my_class(
         cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
     except Exception as exc:
         logger.warning("[class] archived-class filter read failed: %s", exc)
-        cohort_ids = await asyncio.to_thread(
-            active_cohort_ids_for_student, supabase_admin, student, include_archived=True)
+        cohort_ids = active_cohort_ids_for_student(
+            supabase_admin, student, include_archived=True,
+        )
         degraded.append("class")
     if not cohort_ids:
         return {"has_class": False}
@@ -1273,7 +1260,7 @@ async def my_class(
     # LEARNERCORE-0063 FR-120 (OQ17): teacher and weekly schedule from mig 441.
     # A failed read empties both fields and says so through `class_meta`; it
     # never reads as "this class has no teacher".
-    meta, meta_ok = await asyncio.to_thread(_class_meta_for, [row.get("id") for row in cohorts])
+    meta, meta_ok = _class_meta_for([row.get("id") for row in cohorts])
     for row in cohorts:
         instructor, schedule = meta.get(str(row.get("id") or ""), (None, []))
         row["instructor"] = instructor
@@ -1306,7 +1293,9 @@ async def my_class(
 
     assignments: list = []
     try:
-        assignments, homework_stale = _visible_assignments(student, now, cohort_ids)
+        assignments, homework_stale = _visible_assignments(
+            student, now, cohort_ids, reconcile_student_only=True,
+        )
         for row in assignments:
             assignment = row.get("assignment") or {}
             assignment["cohort_name"] = cohort_names.get(
@@ -1338,6 +1327,39 @@ async def my_class(
     if degraded:
         result["degraded"] = degraded
     return result
+
+
+@router.get("/me")
+async def my_class(
+    summary: bool = False,
+    authorization: str | None = Header(default=None),
+):
+    """Trang lớp của học viên — lớp, buổi học, bài tập, tiến độ, trong một lượt gọi.
+
+    `summary=true` trả bản GỌN cho thẻ ở trang chủ: chỉ tên lớp, khoá, và các con
+    số tiến độ. Thẻ đó chỉ đọc bấy nhiêu, nhưng bản đầy đủ kéo về MỌI buổi học đã
+    đăng — kể cả `body_md` không giới hạn độ dài và danh sách tài liệu — nên mỗi
+    lần mở trang chủ lại nặng thêm theo lượng nội dung giảng viên soạn. Bản gọn
+    bỏ hẳn phần buổi học và không trả mảng bài tập, chỉ trả phần đếm.
+
+    Shaped for the page rather than the tables: one round-trip, because the class
+    page shows all four together and three sequential fetches would make it
+    flash through three half-states.
+
+    `has_class: false` is an ordinary answer, not a 404 — most learners are on a
+    mass code and belong to no class. The page shows a plain explanation and the
+    home card hides itself.
+
+    Each block is built independently and a failure downgrades only that block
+    (`degraded: [...]`), mirroring services/student_home_aggregator: a class page
+    that 500s because the lessons query hiccuped would hide the homework too,
+    which is the part the student actually needs.
+    """
+    auth_user = await get_supabase_user(authorization)
+    from services.student_service import account_display_name
+    return await asyncio.to_thread(
+        _my_class_sync, auth_user["id"], account_display_name(auth_user), summary,
+    )
 
 
 _START_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")

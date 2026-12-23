@@ -564,9 +564,9 @@ BACKEND = Path(__file__).resolve().parents[1]
 # path::function → mode. "filtered" hides archived classes (the default);
 # "include_archived" passes include_archived=True for history.
 EXPECTED_CALLERS = {
-    "routers/class_student.py::my_assignments": "filtered",
-    "routers/class_student.py::my_class": "filtered",
-    "routers/class_student.py::my_class#fallback": "include_archived",
+    "routers/class_student.py::_my_assignments_sync": "filtered",
+    "routers/class_student.py::_my_class_sync": "filtered",
+    "routers/class_student.py::_my_class_sync#fallback": "include_archived",
     "services/mock_exam_service.py::_user_in_cohort": "filtered",
     "services/mock_exam_service.py::_user_in_archived_cohort": "include_archived",
     # Membership still owns the item (results stay readable); the archive lane
