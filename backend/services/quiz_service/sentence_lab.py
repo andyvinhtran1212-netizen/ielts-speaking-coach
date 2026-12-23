@@ -1374,7 +1374,7 @@ def reap_expired_course_assessments(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("[course-timer-reaper] assignment read failed: %s", exc)
-        return {**result, "failed": 1}
+        return {**result, "failed": 1, "read_failed": True}
 
     timed = {
         row["id"]: row for row in assignments
@@ -1400,7 +1400,7 @@ def reap_expired_course_assessments(
             ))
     except Exception as exc:  # noqa: BLE001
         logger.warning("[course-timer-reaper] item read failed: %s", exc)
-        return {**result, "failed": 1}
+        return {**result, "failed": 1, "read_failed": True}
     if not items:
         return result
 

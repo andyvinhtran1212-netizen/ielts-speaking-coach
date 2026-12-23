@@ -1022,7 +1022,10 @@ async def startup_event():
                 await _asyncio_reaper.sleep(settings.WRITING_REAPER_INTERVAL_SECONDS)
                 try:
                     res = await essay_service.reap_stuck_grading_jobs()
-                    background_loops.record_ok("writing_reaper")
+                    if res.get("read_failed"):
+                        background_loops.record_error("writing_reaper", "ReadFailed")
+                    else:
+                        background_loops.record_ok("writing_reaper")
                     if res.get("requeued") or res.get("failed"):
                         logger.info("[writing-reaper] sweep %s", res)
                 except _asyncio_reaper.CancelledError:
@@ -1066,7 +1069,10 @@ async def startup_event():
                         _mock_svc.reap_expired_retake_sittings,
                         settings.RETAKE_REAPER_GRACE_SECONDS,
                     )
-                    background_loops.record_ok("retake_reaper")
+                    if res.get("read_failed"):
+                        background_loops.record_error("retake_reaper", "ReadFailed")
+                    else:
+                        background_loops.record_ok("retake_reaper")
                     if res.get("collected"):
                         logger.info("[retake-reaper] sweep %s", res)
                 except _asyncio_retake.CancelledError:
@@ -1112,7 +1118,10 @@ async def startup_event():
                         _quiz_svc.reap_expired_course_assessments,
                         settings.COURSE_TIMER_REAPER_GRACE_SECONDS,
                     )
-                    background_loops.record_ok("course_timer_reaper")
+                    if res.get("read_failed"):
+                        background_loops.record_error("course_timer_reaper", "ReadFailed")
+                    else:
+                        background_loops.record_ok("course_timer_reaper")
                     if res.get("finalized") or res.get("failed"):
                         logger.info("[course-timer-reaper] sweep %s", res)
                 except _asyncio_course_timer.CancelledError:
@@ -1157,7 +1166,10 @@ async def startup_event():
                         _row_growth.run_row_growth_check,
                         threshold=settings.ROW_GROWTH_ALERT_THRESHOLD,
                     )
-                    background_loops.record_ok("row_growth_alert")
+                    if res.get("failed_tables"):
+                        background_loops.record_error("row_growth_alert", "TableReadFailed")
+                    else:
+                        background_loops.record_ok("row_growth_alert")
                     logger.info("[row-growth] check %s", res)
                 except _asyncio_row_growth.CancelledError:
                     raise

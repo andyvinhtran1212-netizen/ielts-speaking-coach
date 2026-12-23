@@ -32,6 +32,7 @@ from services.error_log_alert import alert_once as _shared_alert_once
 logger = logging.getLogger(__name__)
 
 FAILURE_ALERT_THRESHOLD = 3
+ALERT_RETRY_INTERVAL_SECONDS = 300.0
 MIN_STALE_SECONDS = 180.0
 ALERT_URL = "/internal/background-loops"
 
@@ -56,6 +57,9 @@ class LoopState:
     last_error_at: float | None = None
     last_error_type: str | None = None
     consecutive_failures: int = 0
+    last_alert_day: str | None = None
+    last_alert_attempt_day: str | None = None
+    last_alert_attempt_at: float | None = None
     task_exited: bool = False
     task: asyncio.Task[Any] | None = None
 
@@ -111,6 +115,7 @@ def register(
 
 async def _send_alert_safe(
     name: str,
+    day: str,
     key: str,
     day_start_iso: str,
     message: str,
@@ -124,6 +129,10 @@ async def _send_alert_safe(
             name,
             type(exc).__name__,
         )
+        return
+    state = _loops.get(name)
+    if state is not None and extra.get("reason") == "consecutive_failures":
+        state.last_alert_day = day
 
 
 def _schedule_alert(
@@ -162,7 +171,7 @@ def _schedule_alert(
             f"({err_cls}, pid={pid})"
         )
     task = loop.create_task(
-        _send_alert_safe(name, key, day_start_iso, message, extra),
+        _send_alert_safe(name, day, key, day_start_iso, message, extra),
         name=f"bg-loop-alert:{name}",
     )
     _alert_tasks.add(task)
@@ -229,7 +238,7 @@ def record_ok(name: str, *, now: float | None = None) -> None:
 
 
 def record_error(name: str, error_type: str, *, now: float | None = None) -> None:
-    """Record a failed loop iteration; alerts once when count hits threshold."""
+    """Record a failed loop iteration; alerts once per UTC day and retries failed sends."""
     state = _loops.get(name)
     if state is None:
         return
@@ -238,14 +247,26 @@ def record_error(name: str, error_type: str, *, now: float | None = None) -> Non
     state.last_error_at = ts
     state.last_error_type = err_cls
     state.consecutive_failures += 1
-    if state.consecutive_failures == FAILURE_ALERT_THRESHOLD:
-        _schedule_alert(
-            name,
-            error_type=err_cls,
-            consecutive_failures=state.consecutive_failures,
-            reason="consecutive_failures",
-            ts=ts,
-        )
+    if state.consecutive_failures < FAILURE_ALERT_THRESHOLD:
+        return
+    day, _day_start_iso = _utc_day_bounds(ts)
+    if state.last_alert_day == day:
+        return
+    if (
+        state.last_alert_attempt_day == day
+        and state.last_alert_attempt_at is not None
+        and (ts - state.last_alert_attempt_at) < ALERT_RETRY_INTERVAL_SECONDS
+    ):
+        return
+    state.last_alert_attempt_day = day
+    state.last_alert_attempt_at = ts
+    _schedule_alert(
+        name,
+        error_type=err_cls,
+        consecutive_failures=state.consecutive_failures,
+        reason="consecutive_failures",
+        ts=ts,
+    )
 
 
 def is_stale(state: LoopState, *, now: float | None = None) -> bool:
