@@ -2086,6 +2086,125 @@ async def upsert_my_draft(
     )
 
 
+def _check_submit_writing_permission_sync(user_id: str, student_id: str) -> None:
+    if (not has_writing_permission(get_user_access_code_permissions(user_id))
+            and not student_has_writing_assignment(student_id)):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
+                "Liên hệ admin để được hỗ trợ."
+            ),
+        )
+
+
+def _read_draft_fallback_sync(assignment_id: str) -> tuple[str, list]:
+    saved_draft_text = ""
+    paste_events: list = []
+    try:
+        d = (
+            supabase_admin.table("writing_drafts")
+            .select("draft_text, paste_events")
+            .eq("assignment_id", assignment_id)
+            .limit(1)
+            .execute()
+        )
+        if d.data:
+            saved_draft_text = (d.data[0].get("draft_text") or "").strip()
+            paste_events = d.data[0].get("paste_events") or []
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft fallback fetch failed "
+            "assignment=%s: %s",
+            assignment_id, exc,
+        )
+    return saved_draft_text, paste_events
+
+
+def _claim_assignment_for_submit_sync(
+    *,
+    assignment_id: str,
+    student_id: str,
+    claim_payload: dict,
+):
+    claim_observed_at = datetime.now(timezone.utc).isoformat()
+    return (
+        supabase_admin.table("writing_assignments")
+        .update(claim_payload)
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .in_("status", list(_ACTIVE_ASSIGNMENT_STATES))
+        .gt("renderer_affinity_expires_at", claim_observed_at)
+        .execute()
+    )
+
+
+def _handle_lost_submit_race_sync(
+    *,
+    assignment_id: str,
+    student_id: str,
+    request_id,
+    essay_text: str,
+) -> dict | None:
+    fresh = (
+        supabase_admin.table("writing_assignments")
+        .select(
+            "id, status, essay_id, student_submit_request_id, "
+            "student_submit_text_sha256, renderer_affinity, "
+            "renderer_affinity_claimed_at, renderer_affinity_expires_at"
+        )
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .limit(1)
+        .execute()
+    )
+    if fresh.data:
+        replay = _replay_committed_submission(
+            fresh.data[0],
+            request_id=request_id,
+            explicit_essay_text=essay_text,
+        )
+        if replay is not None:
+            return replay
+        if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
+            _require_writing_renderer_lease(fresh.data[0])
+    cur = fresh.data[0]["status"] if fresh.data else "unknown"
+    raise HTTPException(
+        409,
+        f"Không thể nộp — trạng thái bài là '{cur}' "
+        f"(có thể đã được nộp ở tab khác).",
+    )
+
+
+def _delete_draft_best_effort_sync(assignment_id: str) -> None:
+    try:
+        (
+            supabase_admin.table("writing_drafts")
+            .delete()
+            .eq("assignment_id", assignment_id)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft cleanup failed assignment=%s: %s",
+            assignment_id, exc,
+        )
+
+
+def _get_my_assignment_submission_sync(student_id: str, assignment_id: str, request_id: UUID) -> dict:
+    assignment = _resolve_active_assignment(student_id, assignment_id)
+    if assignment.get("status") in _ACTIVE_ASSIGNMENT_STATES:
+        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
+    receipt = _replay_committed_submission(
+        assignment,
+        request_id=request_id,
+        explicit_essay_text=None,
+    )
+    if receipt is None:  # defensive; active state returned above
+        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
+    return receipt
+
+
 @router.post("/my-assignments/{assignment_id}/submit")
 @observe_operation("writing_assignment", "submit", correlate_by=("assignment_id", "body"))
 async def submit_my_assignment(
@@ -2129,20 +2248,13 @@ async def submit_my_assignment(
     # both flows must pass the same check so neither becomes a backdoor.
     # WF entitlement bridge (c): OR having a writing assignment, consistent
     # with require_writing_permission so opening ≠ being able to submit.
-    if (not has_writing_permission(get_user_access_code_permissions(user_id))
-            and not student_has_writing_assignment(student_id)):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
-                "Liên hệ admin để được hỗ trợ."
-            ),
-        )
+    await asyncio.to_thread(_check_submit_writing_permission_sync, user_id, student_id)
 
-    assignment = _resolve_active_assignment(student_id, str(assignment_id))
+    assignment = await asyncio.to_thread(_resolve_active_assignment, student_id, str(assignment_id))
 
     bind_owned_attempt(assignment)
-    replay = _replay_committed_submission(
+    replay = await asyncio.to_thread(
+        _replay_committed_submission,
         assignment,
         request_id=body.request_id,
         explicit_essay_text=body.essay_text,
@@ -2153,25 +2265,9 @@ async def submit_my_assignment(
     # Read draft + paste audit before checking AI_KILL_SWITCH or doing any writes
     # so we only report work_saved=True when the submitted text is already persisted.
     explicit_essay_text = (body.essay_text or "").strip() if body.essay_text else ""
-    saved_draft_text = ""
-    paste_events: list = []
-    try:
-        d = (
-            supabase_admin.table("writing_drafts")
-            .select("draft_text, paste_events")
-            .eq("assignment_id", str(assignment_id))
-            .limit(1)
-            .execute()
-        )
-        if d.data:
-            saved_draft_text = (d.data[0].get("draft_text") or "").strip()
-            paste_events = d.data[0].get("paste_events") or []
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] draft fallback fetch failed "
-            "assignment=%s: %s",
-            assignment_id, exc,
-        )
+    saved_draft_text, paste_events = await asyncio.to_thread(
+        _read_draft_fallback_sync, str(assignment_id),
+    )
 
     essay_text = explicit_essay_text or saved_draft_text
     draft_persisted = (
@@ -2227,7 +2323,8 @@ async def submit_my_assignment(
     # below only handles the clean grading-bound submission.
     flags = detect_flags(essay_text)
     if flags:
-        return _persist_flagged_submission(
+        return await asyncio.to_thread(
+            _persist_flagged_submission,
             assignment_id    = assignment_id,
             assignment       = assignment,
             student_id       = student_id,
@@ -2263,7 +2360,9 @@ async def submit_my_assignment(
     # teaching from /instructor) into the instructor review queue by grading
     # them at the 'instructor' tier (see `_assignment_grading_tier`).
     # Admin writing tools/mass-code/self-practice → 'standard'.
-    grading_tier = _assignment_grading_tier({**assignment, "student_id": student_id})
+    grading_tier = await asyncio.to_thread(
+        _assignment_grading_tier, {**assignment, "student_id": student_id},
+    )
 
     # Sprint W-L3 — the AI pass DEPTH the teacher chose at assign time
     # (standard|deep). Used by `_grade_instructor` to pick _grade_standard vs
@@ -2280,7 +2379,8 @@ async def submit_my_assignment(
 
     # SAGA 1 — create the essay row with no grading job, no link.
     try:
-        row_info = essay_service.create_essay_row_only(
+        row_info = await asyncio.to_thread(
+            essay_service.create_essay_row_only,
             data={
                 "student_id":       student_id,
                 "task_type":        task_type,
@@ -2340,15 +2440,11 @@ async def submit_my_assignment(
                 "student_submit_request_id": str(body.request_id),
                 "student_submit_text_sha256": submit_text_sha256,
             })
-        claim_observed_at = datetime.now(timezone.utc).isoformat()
-        claim_resp = (
-            supabase_admin.table("writing_assignments")
-            .update(claim_payload)
-            .eq("id", str(assignment_id))
-            .eq("student_id", student_id)
-            .in_("status", list(_ACTIVE_ASSIGNMENT_STATES))
-            .gt("renderer_affinity_expires_at", claim_observed_at)
-            .execute()
+        claim_resp = await asyncio.to_thread(
+            _claim_assignment_for_submit_sync,
+            assignment_id=str(assignment_id),
+            student_id=student_id,
+            claim_payload=claim_payload,
         )
     except Exception as exc:
         # The UPDATE round-trip itself blew up — this may be a transient DB
@@ -2359,13 +2455,15 @@ async def submit_my_assignment(
             "essay=%s assignment=%s: %s",
             essay_id, assignment_id, exc,
         )
-        if not _recover_claim_after_transport_error(
+        recovered = await asyncio.to_thread(
+            _recover_claim_after_transport_error,
             assignment_id=assignment_id,
             student_id=student_id,
             essay_id=essay_id,
-        ):
+        )
+        if not recovered:
             await credits.release_if_open(credit_hold, "request_failed")
-            _rollback_orphan_essay(essay_id)
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
             raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
         logger.warning(
             "[writing-student] recovered committed claim after transport "
@@ -2386,40 +2484,25 @@ async def submit_my_assignment(
             essay_id, assignment_id,
         )
         await credits.release_if_open(credit_hold, "request_failed")
-        _rollback_orphan_essay(essay_id)
+        await asyncio.to_thread(_rollback_orphan_essay, essay_id)
         try:
-            fresh = (
-                supabase_admin.table("writing_assignments")
-                .select(
-                    "id, status, essay_id, student_submit_request_id, "
-                    "student_submit_text_sha256, renderer_affinity, "
-                    "renderer_affinity_claimed_at, renderer_affinity_expires_at"
-                )
-                .eq("id", str(assignment_id))
-                .eq("student_id", student_id)
-                .limit(1)
-                .execute()
+            replay = await asyncio.to_thread(
+                _handle_lost_submit_race_sync,
+                assignment_id=str(assignment_id),
+                student_id=student_id,
+                request_id=body.request_id,
+                essay_text=essay_text,
             )
-            if fresh.data:
-                replay = _replay_committed_submission(
-                    fresh.data[0],
-                    request_id=body.request_id,
-                    explicit_essay_text=essay_text,
-                )
-                if replay is not None:
-                    return replay
-                if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
-                    _require_writing_renderer_lease(fresh.data[0])
-            cur = fresh.data[0]["status"] if fresh.data else "unknown"
+            if replay is not None:
+                return replay
         except HTTPException:
             raise
         except Exception:
-            cur = "unknown"
-        raise HTTPException(
-            409,
-            f"Không thể nộp — trạng thái bài là '{cur}' "
-            f"(có thể đã được nộp ở tab khác).",
-        )
+            raise HTTPException(
+                409,
+                "Không thể nộp — trạng thái bài là 'unknown' "
+                "(có thể đã được nộp ở tab khác).",
+            )
 
     # SAGA 3 — schedule grading AFTER the link is committed. Failure
     # here does NOT fail the request: assignment is correctly linked
@@ -2431,7 +2514,8 @@ async def submit_my_assignment(
     job_id  = None
     eta     = row_info.get("eta_seconds")
     try:
-        job_info = essay_service.schedule_grading_job(
+        job_info = await asyncio.to_thread(
+            essay_service.schedule_grading_job,
             essay_id       = essay_id,
             analysis_level = level,
             selected_model = essay_service.default_grading_model(level),
@@ -2460,18 +2544,7 @@ async def submit_my_assignment(
     # Delete the draft now that it's been promoted to an essay.
     # Best-effort — a stale draft after submit is recoverable, but
     # showing it in the dashboard would be confusing.
-    try:
-        (
-            supabase_admin.table("writing_drafts")
-            .delete()
-            .eq("assignment_id", str(assignment_id))
-            .execute()
-        )
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] draft cleanup failed assignment=%s: %s",
-            assignment_id, exc,
-        )
+    await asyncio.to_thread(_delete_draft_best_effort_sync, str(assignment_id))
 
     return {
         "essay_id":      essay_id,
@@ -2491,17 +2564,12 @@ async def get_my_assignment_submission(
     student: dict = Depends(require_writing_permission),
 ):
     """Side-effect-free reconciliation for an ambiguous submit response."""
-    assignment = _resolve_active_assignment(student["id"], str(assignment_id))
-    if assignment.get("status") in _ACTIVE_ASSIGNMENT_STATES:
-        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
-    receipt = _replay_committed_submission(
-        assignment,
-        request_id=request_id,
-        explicit_essay_text=None,
+    return await asyncio.to_thread(
+        _get_my_assignment_submission_sync,
+        student["id"],
+        str(assignment_id),
+        request_id,
     )
-    if receipt is None:  # defensive; active state returned above
-        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
-    return receipt
 
 
 # ── Phase 2.3c-3 — IELTS-mode timer state ────────────────────────────
