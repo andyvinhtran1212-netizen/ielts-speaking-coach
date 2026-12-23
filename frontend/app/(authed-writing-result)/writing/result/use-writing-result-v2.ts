@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -27,6 +28,7 @@ export const REGRADE_MAX = 500;
 
 const messageOf = (caught: unknown, fallback: string) => (caught instanceof Error && caught.message ? caught.message : fallback);
 const essayPath = (essayId: string) => `/api/writing/my-essays/${encodeURIComponent(essayId)}`;
+const REGRADE_PATH = '/api/writing/essays/{essay_id}/regrade-request';
 const regradePath = (essayId: string) => `/api/writing/essays/${encodeURIComponent(essayId)}/regrade-request`;
 
 export function useWritingResult(essayId: string, accountId: string) {
@@ -53,7 +55,7 @@ export function useWritingResult(essayId: string, accountId: string) {
     let dead = false;
     void (async () => {
       const ready = await whenGlobalReady(
-        () => typeof window.api?.get === 'function' && Boolean((window as any).WritingRenderers),
+        () => typeof window.api?.getWith === 'function' && Boolean((window as any).WritingRenderers),
         'window.api + WritingRenderers (writing result v2)',
       );
       if (dead) return;
@@ -62,7 +64,7 @@ export function useWritingResult(essayId: string, accountId: string) {
         return;
       }
       try {
-        const payload = await window.api.get(essayPath(essayId));
+        const payload = await getBrowserJsonAt('/api/writing/my-essays/{essay_id}', essayPath(essayId));
         if (!dead) put(classifyWritingResult(payload) as WritingView);
       } catch (caught) {
         if (!dead) put({ kind: 'error', message: messageOf(caught, 'Có lỗi xảy ra. Vui lòng thử lại sau.') });
@@ -85,7 +87,7 @@ export function useRegradeRequest(essayId: string) {
 
   useEffect(() => {
     let dead = false;
-    window.api.get(regradePath(essayId)).then(
+    getBrowserJsonAt(REGRADE_PATH, regradePath(essayId)).then(
       (body: any) => { if (!dead) setRequest(body?.request || null); },
       () => {},
     );
@@ -103,7 +105,7 @@ export function useRegradeRequest(essayId: string) {
     setSending(true);
     setError('');
     try {
-      await window.api.post(regradePath(essayId), { reason: trimmed });
+      await postBrowserJsonAt(REGRADE_PATH, regradePath(essayId), { reason: trimmed });
       setRequest({ status: 'pending' });
       return true;
     } catch (caught) {
@@ -122,7 +124,7 @@ export function useWritingTips(taskType: unknown): WritingTip[] {
   const [tips, setTips] = useState<WritingTip[]>([]);
   useEffect(() => {
     let dead = false;
-    window.api.get('/api/writing/tips').then(
+    getBrowserJson('/api/writing/tips').then(
       (body: any) => { if (!dead) setTips(selectWritingTips(body?.tips, taskType as string) as WritingTip[]); },
       () => {},
     );

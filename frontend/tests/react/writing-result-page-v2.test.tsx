@@ -47,7 +47,7 @@ function delivered(essay: Record<string, unknown> = {}, extra: Record<string, un
   };
 }
 
-let get: ReturnType<typeof vi.fn>;
+let getWith: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
 let replies: Record<string, unknown>;
 
@@ -66,14 +66,14 @@ beforeEach(() => {
     const value = path in replies ? replies[path] : {};
     return value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
   };
-  get = vi.fn(reply);
+  getWith = vi.fn(reply);
   post = vi.fn(async () => ({}));
   const sandbox: any = { window: {} };
   for (const file of ['writing-renderers', 'writing-highlight']) {
     runInNewContext(readFileSync(resolve(process.cwd(), `public/js/${file}.js`), 'utf8'), sandbox);
   }
   const set = (key: string, value: unknown) => Object.defineProperty(window, key, { configurable: true, writable: true, value });
-  set('api', { base: 'http://api.test', get, getWith: vi.fn(reply), post });
+  set('api', { base: 'http://api.test', get: vi.fn(reply), getWith, post });
   set('WritingRenderers', sandbox.window.WritingRenderers);
   set('WritingHighlight', sandbox.window.WritingHighlight);
   set('matchMedia', () => ({ matches: false }));
@@ -165,7 +165,7 @@ it('shows the teacher note, the Task 1 chart and the grammar links of a Task 1 e
 
 it('says that a Task 1 chart could not load and reads the essay again', async () => {
   await mount(delivered({ task_type: 'task1_academic', prompt_image_url: null, prompt_image_lookup_failed: true }));
-  const reads = () => get.mock.calls.filter(([path]) => path === ESSAY_PATH).length;
+  const reads = () => getWith.mock.calls.filter(([path]) => path === ESSAY_PATH).length;
   expect(reads()).toBe(1);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Thử lại' })); });
   expect(reads()).toBe(2);
@@ -177,7 +177,7 @@ it('waiting essay: ordered steps, no band, no feedback requests, and a way to lo
   expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Đã nộp · xong', 'AI đã chấm · xong', 'Giáo viên đang duyệt', 'Trả kết quả']);
   expect(steps.querySelector('[aria-current=step]')!.textContent).toBe('Giáo viên đang duyệt');
   expect(screen.queryByTestId('overall')).toBeNull();
-  expect(get.mock.calls.map(([path]) => path)).toEqual([ESSAY_PATH]);
+  expect(getWith.mock.calls.map(([path]) => path)).toEqual([ESSAY_PATH]);
   replies[ESSAY_PATH] = delivered();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Xem lại trạng thái' })); });
   expect(screen.getByTestId('overall')).toBeTruthy();
