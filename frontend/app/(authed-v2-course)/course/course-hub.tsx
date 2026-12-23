@@ -24,10 +24,12 @@ import { replaceAcrossTrees } from '@/lib/tree-replace';
 import {
   assignedCardLabel,
   classMeta,
+  isFutureOnlineRow,
   lessonsFailure,
   normalizeCourse,
   normalizeLessons,
   onlineMeta,
+  onlineNextTermLine,
   selectedCourse,
   shouldRedirectToAssigned,
   type CourseHub as Course,
@@ -145,7 +147,9 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
     body = (
       <ul className={styles.list}>
         {course.online.map((row) => {
-          const renew = courseRenewAction(row, (href) => liveHref({ href, today: null }), () => {
+          const isFuture = isFutureOnlineRow(row);
+          const nextTerm = onlineNextTermLine(row);
+          const renew = isFuture ? null : courseRenewAction(row, (href) => liveHref({ href, today: null }), () => {
             if (!catalog) return null;
             const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
             return (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
@@ -153,13 +157,14 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
           // COURSE-RENEW-PENDING-ORDER-1: an open order is said first, active
           // or expired; a renew button only for an expired course without one.
           let note: string | null = null;
-          if (row.renewOrderCode) note = COURSE_RENEW_COPY.orderNote;
+          if (row.renewOrderCode && !isFuture) note = COURSE_RENEW_COPY.orderNote;
           else if (row.expired) note = row.canRenew ? 'Đăng ký lại để học tiếp từ bài đang dở.' : COURSE_RENEW_COPY.closedNote;
           return (
-          <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
+          <li key={row.code} className={styles.row} aria-current={!isFuture && row.code === current ? 'true' : undefined}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{row.title}</span>
               <span className={styles.meta}>{onlineMeta(row)}</span>
+              {nextTerm ? <span className={styles.meta}>{nextTerm}</span> : null}
               {note ? <span className={styles.meta}>{note}</span> : null}
               {!row.renewOrderCode && row.expired && !row.canRenew && HELP_HREF ? (
                 <a className={styles.meta} href={HELP_HREF}>Trợ giúp</a>
@@ -173,7 +178,7 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
                 {COURSE_ACCESS_ACTIONS.renew}
               </Button>
             ) : null}
-            {!row.expired && (row.code === current ? (
+            {!row.expired && !isFuture && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
               <Button variant="secondary" size="sm" onClick={() => onSelect(row.code)}>Xem bài học</Button>

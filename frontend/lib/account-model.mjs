@@ -19,12 +19,64 @@ const VN_DAY_MONTH = new Intl.DateTimeFormat('en-GB', {
   month: '2-digit',
 });
 
+const VN_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 /** dd/mm/yyyy in Vietnam time, or null for a missing or unreadable value. */
 export function formatVnDate(iso) {
   if (typeof iso !== 'string' || !iso) return null;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return null;
   return VN_DATE.format(new Date(ms));
+}
+
+/**
+ * Renewal term start formatted in Vietnam time (`Asia/Ho_Chi_Minh`) after
+ * adding 1 second (so `23:59:59.999999+07:00` after mig 518 displays the next
+ * calendar day as `00:00`). Midnight returns date only; non-midnight includes
+ * HH:MM (`"15:30, ngày 04/02"` / `"15:30, ngày 04/02/2027"`).
+ */
+export function formatRenewalStart(iso) {
+  if (typeof iso !== 'string') return null;
+  const raw = iso.trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [, year, month, day] = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return {
+      dayMonth: `${day}/${month}`,
+      fullDate: `${day}/${month}/${year}`,
+      short: `${day}/${month}`,
+      full: `${day}/${month}/${year}`,
+      isMidnight: true,
+    };
+  }
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return null;
+  const parts = VN_PARTS.formatToParts(new Date(ms + 1000));
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  const day = get('day');
+  const month = get('month');
+  const year = get('year');
+  const hour = get('hour');
+  const minute = get('minute');
+  if (!day || !month || !year || !hour || !minute) return null;
+  const dayMonth = `${day}/${month}`;
+  const fullDate = `${day}/${month}/${year}`;
+  const isMidnight = hour === '00' && minute === '00';
+  return {
+    dayMonth,
+    fullDate,
+    short: isMidnight ? dayMonth : `${hour}:${minute}, ngày ${dayMonth}`,
+    full: isMidnight ? fullDate : `${hour}:${minute}, ngày ${fullDate}`,
+    isMidnight,
+  };
 }
 
 /** dd/mm in Vietnam time (`Asia/Ho_Chi_Minh`), or null for a missing or unreadable value. */
@@ -66,6 +118,7 @@ function normalizeCourse(row) {
     title,
     kind: row.kind ?? null,
     state: row.state,
+    startsAt: typeof row.starts_at === 'string' ? row.starts_at : null,
     expiresAt: typeof row.expires_at === 'string' ? row.expires_at : null,
     daysLeft: int(row.days_left),
     canRenew: row.can_renew === true,
@@ -77,28 +130,52 @@ function normalizeCourse(row) {
   };
 }
 
-// Active first (fewest days left first, unlimited last), then expired (most
-// recently expired first). Revoked rows are not the learner's any more.
-function byUrgency(a, b) {
-  const rank = (c) => (c.state === 'active' ? 0 : 1);
-  if (rank(a) !== rank(b)) return rank(a) - rank(b);
-  if (a.state === 'active') {
-    const da = a.daysLeft ?? Number.POSITIVE_INFINITY;
-    const db = b.daysLeft ?? Number.POSITIVE_INFINITY;
-    return da - db;
-  }
-  return (Date.parse(b.expiresAt || '') || 0) - (Date.parse(a.expiresAt || '') || 0);
+function isFutureStart(iso, nowMs) {
+  if (typeof iso !== 'string' || !iso.trim()) return false;
+  const ms = Date.parse(iso.trim());
+  return Number.isFinite(ms) && ms > nowMs;
+}
+
+// Running first (fewest days left first, unlimited last), then future (earliest
+// start first), then expired (most recently expired first). Revoked rows are
+// not the learner's any more.
+function byUrgency(nowMs) {
+  return (a, b) => {
+    const rank = (c) => {
+      if (c.state !== 'active') return 2;
+      return isFutureStart(c.startsAt, nowMs) ? 1 : 0;
+    };
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (ra === 0) {
+      const da = a.daysLeft ?? Number.POSITIVE_INFINITY;
+      const db = b.daysLeft ?? Number.POSITIVE_INFINITY;
+      return da - db;
+    }
+    if (ra === 1) {
+      return (Date.parse(a.startsAt || '') || 0) - (Date.parse(b.startsAt || '') || 0);
+    }
+    return (Date.parse(b.expiresAt || '') || 0) - (Date.parse(a.expiresAt || '') || 0);
+  };
 }
 
 /**
  * `GET /api/me/courses` → the two groups of /account, or null when the payload
  * is not G04's shape (the API is not there yet, or the read failed).
  */
-export function normalizeMyCourses(raw) {
+export function normalizeMyCourses(raw, nowMs = Date.now()) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
   const rows = raw.items
     .map(normalizeCourse)
     .filter((c) => c && (c.state === 'active' || c.state === 'expired'));
+  const onlineRows = rows.filter((c) => c.kind === 'online');
+  const activeOnlineCodes = new Set(
+    onlineRows.filter((c) => c.state === 'active' && c.code).map((c) => c.code),
+  );
+  // Hide expired online terms when the same course already has a running or future term.
+  const visibleOnline = onlineRows.filter((c) => !(c.state === 'expired' && c.code && activeOnlineCodes.has(c.code)));
+  const sort = byUrgency(nowMs);
   const credits = raw.credits && typeof raw.credits === 'object' ? raw.credits : {};
   const byKind = credits.by_kind && typeof credits.by_kind === 'object' ? credits.by_kind : {};
   const bySkillRaw = credits.by_skill && typeof credits.by_skill === 'object' ? credits.by_skill : null;
@@ -106,10 +183,10 @@ export function normalizeMyCourses(raw) {
     ? { writing: int(bySkillRaw.writing), speaking: int(bySkillRaw.speaking) }
     : null;
   return {
-    online: rows.filter((c) => c.kind === 'online').sort(byUrgency),
+    online: visibleOnline.sort(sort),
     // `kind: null` is G04's class membership or a legacy class code: a class
     // course, never an online purchase (online rows always carry `kind`).
-    classes: rows.filter((c) => c.kind === 'class' || c.kind === 'repractice' || c.kind === null).sort(byUrgency),
+    classes: rows.filter((c) => c.kind === 'class' || c.kind === 'repractice' || c.kind === null).sort(sort),
     total: int(credits.total),
     byKind: { online: int(byKind.online), class: int(byKind.class) },
     bySkill,
@@ -117,9 +194,13 @@ export function normalizeMyCourses(raw) {
   };
 }
 
-/** "còn N ngày" / "Đã hết hạn ngày …"; null when G04 sent no date to print. */
-export function courseTimeLine(course) {
+/** "Bắt đầu DD/MM/YYYY" / "Còn N ngày" / "Đã hết hạn ngày …"; null when G04 sent no date. */
+export function courseTimeLine(course, nowMs = Date.now()) {
   if (course.state === 'active') {
+    if (isFutureStart(course.startsAt, nowMs)) {
+      const start = formatRenewalStart(course.startsAt);
+      return start ? `Bắt đầu ${start.full}` : null;
+    }
     if (course.daysLeft === null) return null;
     return course.daysLeft <= 0 ? 'Hết hạn hôm nay' : `Còn ${course.daysLeft} ngày`;
   }
@@ -135,8 +216,8 @@ export function courseCreditsLine(course, nowMs = Date.now()) {
     const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
     const ms = Date.parse(normalized);
     if (Number.isFinite(ms) && ms > nowMs) {
-      const from = formatVnDayMonth(raw);
-      if (from) return `${course.balance} lượt chấm AI · dùng được từ ${from}`;
+      const start = formatRenewalStart(raw);
+      if (start) return `${course.balance} lượt chấm AI · dùng được từ ${start.dayMonth}`;
     }
   }
   return `${course.balance} lượt chấm AI`;

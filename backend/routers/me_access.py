@@ -161,9 +161,13 @@ def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[s
             # ACCOUNT-LEGACY-CODE-LABEL-1: the skills the row opens, so /account can
             # name them on a legacy activation code. A new key only: the others stay.
             "features": list(item.features),
-            "can_renew": ent.can_renew(product=product, state=item.status, expires_at=item.expires_at,
-                                       has_open_order=bool(order_code),
-                                       window_days=settings.ENROLL_RENEW_WINDOW_DAYS, now=now)
+            "can_renew": (
+                False
+                if ent.has_later_entitlement(items, item)
+                else ent.can_renew(product=product, state=item.status, expires_at=item.expires_at,
+                                   has_open_order=bool(order_code),
+                                   window_days=settings.ENROLL_RENEW_WINDOW_DAYS, now=now)
+            )
             if item.is_entitlement else False,
             "renew_order_code": order_code if item.is_entitlement else None,
             "credits": _credits_block(by_entitlement.get(item.entitlement_id or "")),

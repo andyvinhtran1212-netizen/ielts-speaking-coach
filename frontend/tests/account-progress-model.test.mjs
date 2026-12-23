@@ -10,6 +10,7 @@ import {
   courseTimeLine,
   creditSkillLine,
   formatDelta,
+  formatRenewalStart,
   formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
@@ -129,6 +130,38 @@ describe('account model', () => {
     assert.equal(courseCreditsLine(activeCourse, nowMs), '4 lượt chấm AI');
     assert.equal(courseCreditsLine(zeroFuture, nowMs), '0 lượt chấm AI');
     assert.equal(courseCreditsLine(noCredits, nowMs), null);
+  });
+
+  test('formatRenewalStart adds 1s before VN time (mig 518) and normalizeMyCourses hides covered expired terms (611)', () => {
+    const nowMs = Date.parse('2027-02-01T03:00:00Z');
+    const midnight = formatRenewalStart('2027-02-05T23:59:59.999999+07:00');
+    assert.deepEqual(midnight, {
+      dayMonth: '06/02',
+      fullDate: '06/02/2027',
+      short: '06/02',
+      full: '06/02/2027',
+      isMidnight: true,
+    });
+    const midday = formatRenewalStart('2027-02-04T15:30:00+07:00');
+    assert.deepEqual(midday, {
+      dayMonth: '04/02',
+      fullDate: '04/02/2027',
+      short: '15:30, ngày 04/02',
+      full: '15:30, ngày 04/02/2027',
+      isMidnight: false,
+    });
+
+    const courses = normalizeMyCourses({
+      items: [
+        item({ course_code: 'W', state: 'expired', expires_at: '2026-12-01T00:00:00Z', can_renew: false }),
+        item({ course_code: 'W', title: 'Kỳ mới', state: 'active', starts_at: '2027-02-05T23:59:59.999999+07:00', expires_at: '2027-05-06T00:00:00Z', days_left: 95, credits: { balance: 40, usable_from: '2027-02-05T23:59:59.999999+07:00' } }),
+        item({ course_code: 'W', title: 'Kỳ đang chạy', state: 'active', starts_at: '2026-11-01T00:00:00Z', expires_at: '2027-02-05T23:59:59.999999+07:00', days_left: 5, credits: { balance: 2 } }),
+        item({ course_code: 'OLD', state: 'expired', expires_at: '2027-01-01T00:00:00Z', can_renew: true }),
+      ],
+    }, nowMs);
+    assert.deepEqual(courses.online.map((c) => c.title), ['Kỳ đang chạy', 'Kỳ mới', 'X']);
+    assert.equal(courseTimeLine(courses.online[1], nowMs), 'Bắt đầu 06/02/2027');
+    assert.equal(courseCreditsLine(courses.online[1], nowMs), '40 lượt chấm AI · dùng được từ 06/02');
   });
 
   test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {

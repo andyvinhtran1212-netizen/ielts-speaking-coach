@@ -2,6 +2,8 @@
 // Pure functions over `GET /api/student/course` and the COURSELESSON-0064
 // lessons response; the component only draws what these return.
 
+import { formatRenewalStart } from './account-model.mjs';
+
 const DEGRADABLE = new Set(['online', 'other_products', 'class', 'assigned_open']);
 const LESSON_STATES = { done: 'Đã xong', current: 'Đang học', next: 'Tiếp theo', todo: 'Chưa làm' };
 
@@ -28,11 +30,14 @@ function onlineRow(raw) {
     slug: text(raw.product_slug),
     title: text(raw.title) || code,
     expired: raw.state === 'expired',
+    startsAt: text(raw.starts_at),
     daysLeft: raw.state === 'active' ? int(raw.days_left) : null,
     canRenew: raw.can_renew === true,
     renewOrderCode: text(raw.renew_order_code),
     progress: done !== null && total !== null && total > 0 ? { done, total } : null,
     creditsLeft: int(raw.credits_left),
+    nextStartsAt: text(raw.next_starts_at),
+    nextCredits: int(raw.next_credits),
   };
 }
 
@@ -75,14 +80,36 @@ export function assignedCardLabel(count) {
   return count > 0 ? `Bài được giao (${count})` : 'Bài được giao';
 }
 
-/** One meta line of an online row (FR-031, FR-037). */
-export function onlineMeta(row) {
+/** True when an online course row only has a term starting in the future. */
+export function isFutureOnlineRow(row, nowMs = Date.now()) {
+  if (!row || row.expired || !row.startsAt) return false;
+  const ms = Date.parse(row.startsAt);
+  return Number.isFinite(ms) && ms > nowMs;
+}
+
+/** One meta line of an online row (FR-031, FR-037, COURSE-RENEWED-TWO-ROWS-1). */
+export function onlineMeta(row, nowMs = Date.now()) {
+  if (isFutureOnlineRow(row, nowMs)) {
+    const start = formatRenewalStart(row.startsAt);
+    return start ? `Mở từ ${start.short}` : 'Chưa mở';
+  }
   const parts = [];
   if (row.expired) parts.push('Đã hết hạn');
   else if (row.daysLeft !== null) parts.push(`còn ${row.daysLeft} ngày`);
   if (row.progress) parts.push(`${row.progress.done}/${row.progress.total} bài`);
   if (row.creditsLeft !== null) parts.push(`Còn ${row.creditsLeft} lượt chấm AI`);
   return parts.join(' · ');
+}
+
+/** Secondary line when a running course already has a registered next term. */
+export function onlineNextTermLine(row, nowMs = Date.now()) {
+  if (!row || row.expired || isFutureOnlineRow(row, nowMs) || !row.nextStartsAt) return null;
+  const start = formatRenewalStart(row.nextStartsAt);
+  if (!start) return null;
+  if (Number.isInteger(row.nextCredits) && row.nextCredits > 0) {
+    return `Đã đăng ký kỳ sau, từ ${start.short}: thêm ${row.nextCredits} lượt chấm AI.`;
+  }
+  return `Đã đăng ký kỳ sau, từ ${start.short}.`;
 }
 
 /** Class line: "Lớp A · giáo viên Cô Lan · IELTS 6.5", missing parts left out. */

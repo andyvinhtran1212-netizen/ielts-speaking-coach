@@ -639,9 +639,11 @@ def test_multi_entitlement_and_duplicate_course_codes_batch_lesson_progress_read
     )
     assert body["degraded"] == []
     assert queried_tables == ["courses", "course_lessons", "course_lesson_progress"]
+    # COURSE-RENEWED-TWO-ROWS-1 (611): C1 merges to one active row (expired hidden).
+    assert len([row for row in body["online"] if row["course_code"] == "C1"]) == 1
     by_pair = {(row["course_code"], row["state"]): row["progress"] for row in body["online"]}
     assert by_pair[("C1", "active")] == {"done": 1, "total": 2}
-    assert by_pair[("C1", "expired")] == {"done": 1, "total": 2}
+    assert ("C1", "expired") not in by_pair
     assert by_pair[("C2", "active")] == {"done": 0, "total": 1}
     assert by_pair[("C3", "active")] == {"done": 1, "total": 1}
     assert body["selected"] == "C3"

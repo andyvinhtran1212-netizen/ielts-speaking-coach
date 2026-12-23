@@ -63,6 +63,8 @@ type Renewal = {
   renewHref?: string;
   renewOrderHref?: string;
   renewCredits: number | null;
+  nextStartsAt?: string | null;
+  nextCredits?: number | null;
   contact: SiteContact | null;
 };
 
@@ -106,6 +108,8 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
     canRenew,
     renewHref: href ?? undefined,
     renewCredits: course?.renewCredits ?? null,
+    nextStartsAt: course?.nextStartsAt ?? null,
+    nextCredits: course?.nextCredits ?? null,
     contact: site ? normalizeSiteInfo(site).contact : null,
   };
 }
@@ -201,6 +205,8 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
           renewHref={renewal?.renewHref}
           renewOrderHref={renewal?.renewOrderHref}
           renewCredits={renewal?.renewCredits}
+          nextStartsAt={renewal?.nextStartsAt}
+          nextCredits={renewal?.nextCredits}
           contact={renewal?.contact}
           className={styles.credit}
         />

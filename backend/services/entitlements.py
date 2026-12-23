@@ -409,6 +409,23 @@ def days_left(expires_at: Optional[datetime], now: datetime) -> Optional[int]:
     return int(-(-seconds // 86400))
 
 
+def has_later_entitlement(items: Iterable[AccessItem], target: AccessItem) -> bool:
+    """True when the same course already has another unrevoked entitlement
+    with no expiry or ending strictly later than ``target``."""
+    if not target.course_id or target.status == "revoked" or target.expires_at is None:
+        return False
+    for other in items:
+        if not other.is_entitlement or other.status == "revoked":
+            continue
+        if other.entitlement_id == target.entitlement_id:
+            continue
+        if other.course_id != target.course_id:
+            continue
+        if other.expires_at is None or other.expires_at > target.expires_at:
+            return True
+    return False
+
+
 def can_renew(*, product: Optional[dict], state: str, expires_at: Optional[datetime], has_open_order: bool,
               window_days: int, now: datetime) -> bool:
     """Plan 5.9: an online course that has expired, or ends within the renew

@@ -19311,6 +19311,8 @@ export interface components {
             state: "active" | "expired";
             /** Days Left */
             days_left?: number | null;
+            /** Starts At */
+            starts_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /**
@@ -19323,6 +19325,10 @@ export interface components {
             progress?: components["schemas"]["CourseProgress"] | null;
             /** Credits Left */
             credits_left?: number | null;
+            /** Next Starts At */
+            next_starts_at?: string | null;
+            /** Next Credits */
+            next_credits?: number | null;
         };
         /** CourseOtherProduct */
         CourseOtherProduct: {

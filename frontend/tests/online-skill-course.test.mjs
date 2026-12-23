@@ -21,9 +21,9 @@ test('no course, or a payload that is not the courses shape: null', () => {
 });
 
 test('exactly one active online course with the skill: its renew data', () => {
-  assert.deepEqual(select([course()]), { canRenew: true, renewOrderCode: null, renewCredits: null });
+  assert.deepEqual(select([course()]), { canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
   assert.deepEqual(select([course({ can_renew: false, renew_order_code: 'AV-1' })]),
-    { canRenew: false, renewOrderCode: 'AV-1', renewCredits: null });
+    { canRenew: false, renewOrderCode: 'AV-1', renewCredits: null, nextStartsAt: null, nextCredits: null });
   assert.equal(select([course({ ai_credits: 20 })]).renewCredits, 20);
   assert.equal(select([course({ ai_credits: 0 })]).renewCredits, null);
   // Only a literal `true` offers a renewal.
@@ -41,7 +41,7 @@ test('an expired course is not counted', () => {
   assert.equal(select([course({ expires_at: '2026-12-01T00:00:00Z' })]), null);
   // An expired one beside a live one leaves the live one as the single answer.
   assert.deepEqual(select([course({ state: 'expired', can_renew: false }), course()]),
-    { canRenew: true, renewOrderCode: null, renewCredits: null });
+    { canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
   // No end date: still active.
   assert.equal(select([course({ expires_at: null })]).canRenew, true);
 });
@@ -52,7 +52,7 @@ test('a course without the skill, or not an online course, is not counted', () =
   assert.equal(select([course({ kind: 'class' })]), null);
   assert.equal(select([course({ kind: null })]), null);
   assert.deepEqual(select([course({ features: ['speaking'] }), course({ kind: 'class' }), course({ can_renew: false })]),
-    { canRenew: false, renewOrderCode: null, renewCredits: null });
+    { canRenew: false, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
   assert.equal(selectOnlineSkillCourse({ items: [course()] }, 'speaking', NOW).canRenew, true);
   assert.equal(selectOnlineSkillCourse({ items: [course({ features: ['writing'] })] }, 'speaking', NOW), null);
 });
@@ -100,4 +100,33 @@ test('renew order for a skill: read apart from the purchase rule, one code only'
   assert.equal(onlineSkillRenewOrder({ items: [row({ state: 'revoked', renew_order_code: 'AVER-A' })] }, 'writing'), null);
   assert.equal(onlineSkillRenewOrder({ items: [row({})] }, 'writing'), null);
   assert.equal(onlineSkillRenewOrder(null, 'writing'), null);
+});
+
+test('two terms of the same course collapse to one; future term exposes nextStartsAt and nextCredits (611)', () => {
+  const twoRunning = [
+    course({ course_code: 'W-65', starts_at: '2026-11-01T00:00:00Z', can_renew: false }),
+    course({ course_code: 'W-65', starts_at: '2026-12-01T00:00:00Z', can_renew: true }),
+  ];
+  assert.equal(onlineCoursesWithSkill({ items: twoRunning }, 'writing', NOW).length, 1);
+  assert.deepEqual(select(twoRunning), {
+    canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null,
+  });
+
+  const earlyRenew = [
+    course({ course_code: 'W-65', starts_at: '2026-11-01T00:00:00Z', can_renew: true }),
+    course({
+      course_code: 'W-65',
+      starts_at: '2027-02-05T23:59:59.999999+07:00',
+      expires_at: '2027-05-06T00:00:00Z',
+      can_renew: false,
+      credits: { balance: 40 },
+    }),
+  ];
+  assert.deepEqual(select(earlyRenew), {
+    canRenew: false,
+    renewOrderCode: null,
+    renewCredits: null,
+    nextStartsAt: '2027-02-05T23:59:59.999999+07:00',
+    nextCredits: 40,
+  });
 });
