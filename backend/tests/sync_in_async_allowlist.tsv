@@ -855,24 +855,6 @@ routers/vocabulary_bank.py::skip_vocab::routers.vocabulary_bank._fire_event	1	G3
 routers/vocabulary_bank.py::skip_vocab::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::update_vocab_status::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::update_vocab_status::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/writing_student.py::_prompt_bank_image_viewer::services.activation_gate.account_is_active	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::claim_writing_assignment_renderer_affinity::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::claim_writing_assignment_renderer_affinity::routers.writing_student._resolve_active_assignment	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::export_my_essay_docx::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::export_my_essay_docx::services.essay_service.get_essay_render_context	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::get_my_essay::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::get_my_essay::routers.writing_student._band_source	1	G2	Existing staging #2081 band_source lookup reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::get_my_essay::services.writing_image_access.attach_signed_image_urls	1	G2	Existing sync helper reaches Storage signing; offload caller in G2.
-routers/writing_student.py::get_my_regrade_request::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::get_prompt_bank::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::get_prompt_bank::services.test_data_visibility.hide_for	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/writing_student.py::get_prompt_bank::services.writing_image_access.attach_signed_image_urls	1	G2	Existing sync helper reaches Storage signing; offload caller in G2.
-routers/writing_student.py::get_published_tip::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::list_my_assignments::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::list_my_assignments::services.writing_image_access.attach_signed_image_urls	1	G2	Existing sync helper reaches Storage signing; offload caller in G2.
-routers/writing_student.py::list_my_essays::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::list_published_tips::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/writing_student.py::request_regrade::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
 services/course_pronunciation.py::submit::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._assignment_item	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._existing_by_client	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
