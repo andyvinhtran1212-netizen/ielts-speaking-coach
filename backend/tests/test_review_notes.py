@@ -453,15 +453,46 @@ def test_review_notes_responses_are_private_and_the_payload_is_bounded(db, monke
         app.dependency_overrides.pop(require_active_learner, None)
 
 
-def test_both_review_routes_return_my_flagged_q_nums():
+def test_both_review_routes_return_my_flagged_q_nums(monkeypatch):
+    import asyncio
+    import uuid
     import routers.listening as L
     import routers.reading_student as R
     from models.listening_programmes import ListeningAttemptReviewResponse
-    for fn in (L.get_listening_test_attempt_review, R.review_reading_test_attempt):
-        src = inspect.getsource(fn)
-        assert 'review["my_flagged_q_nums"] = await asyncio.to_thread(' in src, fn.__name__
-        assert "my_flagged_q_nums, supabase_admin, attempt_id=attempt_id" in src, fn.__name__
+    from services import review_notes as review_notes_svc
+
+    # Listening half (unchanged).
+    src = inspect.getsource(L.get_listening_test_attempt_review)
+    assert 'review["my_flagged_q_nums"] = await asyncio.to_thread(' in src
+    assert "my_flagged_q_nums, supabase_admin, attempt_id=attempt_id" in src
     assert ListeningAttemptReviewResponse().my_flagged_q_nums == []
+
+    # Reading half (behavioural, 711 PR 2): anonymous share-link caller passes anon_id, not user_id.
+    attempt_id = uuid.uuid4()
+    seen_calls = []
+
+    async def fake_no_auth(_auth): return None
+    async def fake_not_admin(_auth): return False
+
+    def fake_flagged(db_arg, *, attempt_id, user_id, anon_id):
+        seen_calls.append({"attempt_id": attempt_id, "user_id": user_id, "anon_id": anon_id})
+        return [4, 7]
+
+    monkeypatch.setattr(R, "_optional_auth", fake_no_auth)
+    monkeypatch.setattr(R, "_is_admin", fake_not_admin)
+    monkeypatch.setattr(R, "_fetch_attempt_owned", lambda *_a, **_k: {
+        "id": str(attempt_id),
+        "user_id": None,
+        "anon_id": "anon-cap-rn",
+        "status": "submitted",
+        "grading_details": [],
+    })
+    monkeypatch.setattr(R, "_assemble_reading_review", lambda *_a, **_k: {"attempt_id": str(attempt_id)})
+    monkeypatch.setattr(review_notes_svc, "my_flagged_q_nums", fake_flagged)
+
+    out = asyncio.run(R.review_reading_test_attempt(attempt_id, authorization=None, x_reading_anon="  anon-cap-rn  "))
+    assert out["my_flagged_q_nums"] == [4, 7]
+    assert seen_calls == [{"attempt_id": str(attempt_id), "user_id": None, "anon_id": "anon-cap-rn"}]
 
 
 # ── REVIEW-NOTES-UNAVAILABLE-1 (#106 / D-464) ─────────────────────────────
