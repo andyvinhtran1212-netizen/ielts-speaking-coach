@@ -798,14 +798,27 @@ async function reconcileSubmission(receipt: any, api: any, requestOptions: Recor
   }
 }
 
+function showNotGradedNotice(acks: any[]) {
+  const messages = new Set(acks.map((ack) => ack.message || 'Bài đã nộp nhưng không được chấm.'));
+  showSubmissionNotice('warning', [...messages, 'Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'].join(' '));
+}
+
+// The server has these essays. One it will not grade is told as in a normal submit, also among others.
+function showReconciledNotice(acks: any[]) {
+  const notGraded = acks.filter((ack) => ack.isFlagged);
+  if (notGraded.length) showNotGradedNotice(notGraded);
+  else showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+}
+
 async function reconcilePendingSubmissions(accountId: string, api: any, ms: ModalState) {
   const helper = (window as any).WritingSubmitReceipt;
   const pending = helper?.list(accountId) || [];
-  let confirmed = 0;
+  const confirmed: any[] = [];
   let superseded = 0;
   for (const receipt of pending) {
     try {
-      if (await reconcileSubmission(receipt, api)) confirmed += 1;
+      const ack = await reconcileSubmission(receipt, api);
+      if (ack) confirmed.push(ack);
     } catch (err) {
       if (statusCode(err) === 409) {
         helper.remove(accountId, receipt.assignmentId);
@@ -815,13 +828,9 @@ async function reconcilePendingSubmissions(accountId: string, api: any, ms: Moda
     }
   }
   if (ms.accountId !== accountId) return;
-  if (confirmed > 0 || superseded > 0) {
-    showSubmissionNotice(
-      confirmed > 0 ? 'success' : 'warning',
-      confirmed > 0
-        ? 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.'
-        : 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.'
-    );
+  if (confirmed.length > 0 || superseded > 0) {
+    if (confirmed.length > 0) showReconciledNotice(confirmed);
+    else showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
     await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
   } else if (pending.length > 0) {
     showSubmissionNotice(
@@ -2260,11 +2269,7 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     }
 
     if (result.isFlagged) {
-      showSubmissionNotice(
-        'warning',
-        (result.message || 'Bài đã nộp nhưng không được chấm.') +
-        ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'
-      );
+      showNotGradedNotice([result]);
     } else if (force) {
       showSubmissionNotice('success', 'Hết giờ. Bài của bạn đã được nộp.');
     } else {
@@ -2279,7 +2284,7 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     try { ack = await reconcileSubmission(receipt, (window as any).api); } catch (_) {}
     if (!isCurrent()) return;
     if (ack) {
-      showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+      showReconciledNotice([ack]);
       closeModal(ms);
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (statusCode(err) === 409) {
@@ -2739,7 +2744,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
           const ack = await reconcileSubmission(pending, api, { noRedirect: true });
           if (!isCurrent()) return { kind: 'done' };
           if (ack) {
-            showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+            showReconciledNotice([ack]);
             await refreshLists();
             return { kind: 'done' };
           }
@@ -2871,7 +2876,7 @@ async function openSubmitModal(
       const ack = await reconcileSubmission(pending, api);
       if (!isCurrent()) return;
       if (ack) {
-        showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+        showReconciledNotice([ack]);
         closeModal(ms);
         await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
         return;
