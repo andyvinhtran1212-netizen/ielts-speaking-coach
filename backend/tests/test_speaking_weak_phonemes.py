@@ -338,3 +338,31 @@ def test_route_registered_under_active_learner_in_main_app():
     body = res_ok.json()
     assert body["sample_count"] == 10
     assert [item["symbol"] for item in body["items"]] == ["ih", "th", "z"]
+
+
+@pytest.mark.asyncio
+async def test_h_and_hh_merge_to_single_h_row_and_count_once_per_sentence():
+    # Case 1: 10 sentences, 3 weak "h" -> one /h/ row with count 3.
+    marks_h = [_mark(f"s-{i}", ["h"]) for i in range(3)] + [
+        _mark(f"s-{i}", ["th"]) for i in range(3, 10)
+    ]
+    sessions = [_session(f"s-{i}") for i in range(10)]
+    out_h, _ = await _call(_FakeDB(marks_h, sessions))
+    assert out_h.sample_count == 10
+    h_items = [item for item in out_h.items if item.ipa == "h"]
+    assert len(h_items) == 1
+    assert h_items[0].symbol == "hh"
+    assert h_items[0].count == 3
+    assert h_items[0].examples == PHONEME_REF["h"]["examples"]
+    assert h_items[0].tip_vn == PHONEME_REF["hh"]["tip_vn"]
+
+    # Case 2: sentence with both "h" and "hh" counts only once.
+    marks_both = [
+        _mark("s-0", ["h", "hh"]),
+        _mark("s-1", ["h"]),
+        _mark("s-2", ["hh"]),
+    ] + [_mark(f"s-{i}", ["th"]) for i in range(3, 10)]
+    out_both, _ = await _call(_FakeDB(marks_both, sessions))
+    h_both = [item for item in out_both.items if item.ipa == "h"]
+    assert len(h_both) == 1
+    assert h_both[0].count == 3

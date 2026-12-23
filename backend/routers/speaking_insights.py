@@ -202,6 +202,8 @@ def _aggregate_weak_phonemes(
         seen_in_sentence: set[str] = set()
         for raw_symbol in phonemes:
             symbol = raw_symbol.strip()
+            if symbol == "h":
+                symbol = "hh"
             if not symbol or symbol in seen_in_sentence:
                 continue
             if symbol not in PHONEME_REF:

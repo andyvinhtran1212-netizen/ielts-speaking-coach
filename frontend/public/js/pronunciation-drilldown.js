@@ -44,6 +44,7 @@
     dh: { ipa: 'ð',  examples: ['this', 'mother', 'the'],    tip_vn: 'Lưỡi chạm răng trên, có rung — không thành "d"/"z".', tip_en: 'Voiced "th", tongue on teeth — not "d"/"z".' },
     f:  { ipa: 'f',  examples: ['fish', 'phone', 'laugh'],   tip_vn: 'Răng trên chạm môi dưới, thổi hơi.', tip_en: 'Top teeth on lower lip.' },
     g:  { ipa: 'g',  examples: ['go', 'bag', 'bigger'],      tip_vn: 'Cuống lưỡi chạm vòm mềm, có rung.', tip_en: 'Voiced back stop.' },
+    h:  { ipa: 'h',  examples: ['hat', 'who', 'behind'],     tip_vn: 'Thở nhẹ ra, không nghẹn cổ.', tip_en: 'Light breath, no throat catch.' },
     hh: { ipa: 'h',  examples: ['hat', 'who', 'behind'],     tip_vn: 'Thở nhẹ ra, không nghẹn cổ.', tip_en: 'Light breath, no throat catch.' },
     jh: { ipa: 'dʒ', examples: ['job', 'page', 'bridge'],    tip_vn: 'Âm "j" có rung, mạnh hơn "ch".', tip_en: 'Voiced "j".' },
     k:  { ipa: 'k',  examples: ['cat', 'book', 'school'],    tip_vn: 'Cuống lưỡi bật, có hơi.', tip_en: 'Aspirated back stop.' },
