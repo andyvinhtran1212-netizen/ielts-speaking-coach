@@ -4,13 +4,14 @@ Three contracts under test:
 
   1. **First attempt wires SRS.** A correct first attempt upserts
      flashcard_reviews with rating='good'; a wrong first attempt
-     upserts with rating='again' AND the gated demotion floor (7).
-     Sprint 10.3.1-hotfix flipped the wrong-path rating from 'hard'
-     to 'again' — SM-2 'hard' is slower-growth (×1.2), not demotion,
-     so layering it on top of floor=7 made the floor a no-op for
-     mastered cards. 'again' resets interval to 0 (then floor clamps
-     up to 7) AND bumps lapse_count, so a single wrong answer flips
-     mastery to 'learning' — the pedagogically intended outcome.
+     upserts with rating='again'. Under Mục 768 (D-953, narrowing
+     Sprint 10.3 Q3), the 7-day floor applies only when the prior
+     `interval_days >= 7` (both correct and wrong). New/learning words
+     (`interval_days < 7` or no prior row) use `floor=0` so wrong
+     answers reset to interval=0 (due immediately) and correct answers
+     follow normal SM-2. Sprint 10.3.1-hotfix flipped the wrong-path
+     rating from 'hard' to 'again' so `lapse_count` increments and
+     flips mastery to 'learning'.
 
   2. **Retry attempts skip SRS.** When a vocabulary_exercise_attempts
      row already exists for (user_id, exercise_id), the handler logs
@@ -36,6 +37,7 @@ calls `.insert(...).execute()` on vocabulary_exercise_attempts.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -237,23 +239,18 @@ def test_first_correct_attempt_upserts_srs_with_good_rating(monkeypatch):
     assert on_conflict == "user_id,vocabulary_id"
     assert row["user_id"] == "user-A"
     assert row["vocabulary_id"] == "v-target"
+    # Mục 768 (D-953): new word has no prior schedule → floor=0.
     # update_srs('good', prev defaults ease=2.5/interval=1) → int(1*2.5)=2.
-    # Floor=7 lifts to 7.
-    assert row["interval_days"] >= 7
+    assert row["interval_days"] == 2
 
 
-def test_first_wrong_attempt_upserts_srs_with_again_rating_and_floor(monkeypatch):
-    """Sprint 10.3.1-hotfix — wrong first attempt → rating='again'
-    (SM-2 reset) + floor=7. The 'again' rating sets new_interval=0
-    AND bumps lapse_count; the floor then clamps interval UP to 7.
-    Combined: any wrong-first-attempt lands the card at exactly
-    interval=7 with lapse_count+1, regardless of the prior interval.
+def test_first_wrong_attempt_on_learning_word_resets_to_zero(monkeypatch):
+    """Mục 768 (D-953) — wrong first attempt on a learning word
+    (interval_days=3 < 7) → rating='again' with floor=0, so interval
+    resets to 0 (due immediately) and lapse_count bumps to 1.
 
-    Pre-10.3.1 used 'hard' (slow growth ×1.2) under the misreading
-    that 'hard' was a softer demote than 'again'. SM-2 'hard' is
-    actually growth-attenuation, not demotion — wrong on
-    interval=25 grew to ~30 and the floor was a no-op. This test
-    catches a regression back to that mistake."""
+    Renamed from test_first_wrong_attempt_upserts_srs_with_again_rating_and_floor
+    after narrowing Sprint 10.3 Q3 so only prior interval >= 7 keeps floor=7."""
     canned = {
         "vocabulary_exercises": [_exercise_row()],
         "vocabulary_exercise_attempts": [],
@@ -279,8 +276,8 @@ def test_first_wrong_attempt_upserts_srs_with_again_rating_and_floor(monkeypatch
     fc_upserts = [u for u in client.upserts if u[0] == "flashcard_reviews"]
     assert len(fc_upserts) == 1
     _, row, _ = fc_upserts[0]
-    # SM-2 again on any interval → 0. Floor=7 lifts to 7.
-    assert row["interval_days"] == 7
+    # SM-2 again on interval < 7 → 0 (floor=0).
+    assert row["interval_days"] == 0
     # 'again' increments lapse_count (was 0 → 1).
     assert row["lapse_count"] == 1, (
         f"'again' must increment lapse_count; got {row['lapse_count']}"
@@ -328,6 +325,134 @@ def test_wrong_attempt_on_mastered_card_demotes_to_floor_with_lapse(monkeypatch)
     assert [u for u in client.updates if u[0] == "user_vocabulary"] == [], (
         "Post-Sprint 10.6 the handler must not write user_vocabulary.mastery_status."
     )
+
+
+# ── Mục 768 (D-953) — floor=7 only when prior interval_days >= 7 ─────
+
+
+@pytest.mark.parametrize(
+    "prior_interval,expected_interval",
+    [
+        (None, 0),
+        (0, 0),
+        (1, 0),
+        (3, 0),
+        (6, 0),
+        (7, 7),
+        (10, 7),
+        (30, 7),
+        (60, 7),
+    ],
+)
+def test_wrong_attempt_floor_boundary_via_submit(
+    monkeypatch, prior_interval: int | None, expected_interval: int,
+):
+    now = datetime.now(timezone.utc)
+    if prior_interval is None:
+        reviews = []
+    else:
+        last = now - timedelta(days=max(prior_interval, 1))
+        reviews = [{
+            "user_id": "user-A",
+            "vocabulary_id": "v-target",
+            "ease_factor": 2.5,
+            "interval_days": prior_interval,
+            "review_count": 1,
+            "lapse_count": 0,
+            "last_reviewed_at": last.isoformat(),
+            "next_review_at": now.isoformat(),
+        }]
+    canned = {
+        "vocabulary_exercises": [_exercise_row()],
+        "vocabulary_exercise_attempts": [],
+        "user_vocabulary": [_vocab_row()],
+        "flashcard_reviews": reviews,
+    }
+    client, authz = _patch(monkeypatch, canned)
+    resp = _run(ex.submit_d1_attempt(
+        exercise_id="ex-1", body=_attempt_body("wrong"), authorization=authz,
+    ))
+    assert resp["srs_updated"] is True
+    assert resp["srs_rating"] == "again"
+    _, row, _ = [u for u in client.upserts if u[0] == "flashcard_reviews"][0]
+    assert row["interval_days"] == expected_interval
+    assert row["lapse_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "prior_interval,expected_interval",
+    [
+        (None, 2),
+        (0, 1),
+        (1, 2),
+        (3, 7),
+        (6, 15),
+        (7, 17),
+        (30, 75),
+    ],
+)
+def test_correct_due_attempt_schedule_via_submit(
+    monkeypatch, prior_interval: int | None, expected_interval: int,
+):
+    now = datetime.now(timezone.utc)
+    if prior_interval is None:
+        reviews = []
+    else:
+        last = now - timedelta(days=max(prior_interval, 1))
+        reviews = [{
+            "user_id": "user-A",
+            "vocabulary_id": "v-target",
+            "ease_factor": 2.5,
+            "interval_days": prior_interval,
+            "review_count": 1,
+            "lapse_count": 0,
+            "last_reviewed_at": last.isoformat(),
+            "next_review_at": now.isoformat(),
+        }]
+    canned = {
+        "vocabulary_exercises": [_exercise_row()],
+        "vocabulary_exercise_attempts": [],
+        "user_vocabulary": [_vocab_row()],
+        "flashcard_reviews": reviews,
+    }
+    client, authz = _patch(monkeypatch, canned)
+    resp = _run(ex.submit_d1_attempt(
+        exercise_id="ex-1", body=_attempt_body("ephemeral"), authorization=authz,
+    ))
+    assert resp["srs_updated"] is True
+    assert resp["srs_rating"] == "good"
+    _, row, _ = [u for u in client.upserts if u[0] == "flashcard_reviews"][0]
+    assert row["interval_days"] == expected_interval
+
+
+@pytest.mark.parametrize("prior_interval", [1, 3, 6])
+def test_correct_same_day_review_keeps_interval_via_submit(
+    monkeypatch, prior_interval: int,
+):
+    now = datetime.now(timezone.utc)
+    canned = {
+        "vocabulary_exercises": [_exercise_row()],
+        "vocabulary_exercise_attempts": [],
+        "user_vocabulary": [_vocab_row()],
+        "flashcard_reviews": [{
+            "user_id": "user-A",
+            "vocabulary_id": "v-target",
+            "ease_factor": 2.5,
+            "interval_days": prior_interval,
+            "review_count": 1,
+            "lapse_count": 0,
+            "last_reviewed_at": now.isoformat(),
+            "next_review_at": (now + timedelta(days=prior_interval)).isoformat(),
+        }],
+    }
+    client, authz = _patch(monkeypatch, canned)
+    resp = _run(ex.submit_d1_attempt(
+        exercise_id="ex-1", body=_attempt_body("ephemeral"), authorization=authz,
+    ))
+    assert resp["srs_updated"] is True
+    assert resp["srs_rating"] == "good"
+    _, row, _ = [u for u in client.upserts if u[0] == "flashcard_reviews"][0]
+    assert row["interval_days"] == prior_interval
 
 
 # ── Retry attempts skip SRS ──────────────────────────────────────────

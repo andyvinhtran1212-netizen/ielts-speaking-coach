@@ -90,10 +90,11 @@ def _grade_d1(user_answer: str, correct_answer: str) -> bool:
     return (user_answer or "").strip().lower() == (correct_answer or "").strip().lower()
 
 
-# Sprint 10.3 — D1 → SRS wire-up floor. Wrong answers on a mastered
-# card should NOT push interval below the 1-week buffer. Andy Q3 lock,
-# 2026-05-15. Lifted to module-level constant so tests can pin the
-# value without re-implementing the rule.
+# Mục 768 (D-953) — D1 → SRS buffer threshold. Words already scheduled at
+# interval >= 7 days keep the 1-week buffer (Andy Q3 lock, 2026-05-15) so a
+# fill-blank miss doesn't drop a mature card below 7 days. New/learning words
+# (interval < 7 days or no prior schedule) use floor=0 so misses resurface
+# the same day and correct answers follow normal SM-2.
 _D1_SRS_FLOOR_DAYS = 7
 
 
@@ -209,11 +210,16 @@ def _prepare_d1_srs_state(
             ease_factor=2.5, interval_days=1, review_count=0, lapse_count=0,
         )
 
+    floor = (
+        _D1_SRS_FLOOR_DAYS
+        if int(previous.interval_days) >= _D1_SRS_FLOOR_DAYS
+        else 0
+    )
     try:
         new_state = update_srs(
             previous,
             rating,
-            floor=_D1_SRS_FLOOR_DAYS,
+            floor=floor,
             last_reviewed_at=current.get("last_reviewed_at") if isinstance(current, dict) else None,
             next_review_at=current.get("next_review_at") if isinstance(current, dict) else None,
         )
@@ -699,18 +705,16 @@ def _submit_d1_attempt_sync(
     #      "spam retry to recover rating" gaming. is_first_attempt was
     #      computed via the COUNT-before-insert pattern above.
     #
-    #   2. Gated demotion floor — wrong answers map to rating='again'
-    #      and the SRS update passes floor=7 so the SM-2 reset (which
-    #      drops interval to 0) is clamped UP to a 1-week buffer.
-    #      Sprint 10.3.1-hotfix correction: the original Sprint 10.3
-    #      Q4 lock chose 'hard' assuming it was a "softer demote", but
-    #      SM-2 'hard' is actually slower-growth (×1.2), not demotion
-    #      — a wrong on a mastered card (interval=25) grew to ~30 and
-    #      the floor was a no-op. With 'again', the floor is the
-    #      single safeguard at the right layer: any wrong → drop to
-    #      interval=7, lapse_count+1, mastery flips to 'learning'.
-    #      lapse_count++ is the desired side-effect of 'again' — it's
-    #      what gates the mastery threshold (Sprint 10.2 derivation).
+    #   2. Gated demotion floor (Mục 768 / D-953, narrowing Sprint 10.3 Q3) —
+    #      wrong answers map to rating='again' (SM-2 resets interval to 0 and
+    #      bumps lapse_count). Only cards whose previous interval_days >= 7
+    #      keep floor=7 so mature cards don't drop below the 1-week buffer.
+    #      New/learning cards (interval_days < 7 or no prior row) pass
+    #      floor=0 so wrong answers resurface the same day and correct
+    #      answers follow normal SM-2 (2 days on a new word at ease=2.5).
+    #      Sprint 10.3.1-hotfix correction: rating='again' (not 'hard',
+    #      which grows interval ×1.2) is what lets lapse_count++ flip
+    #      mastery to 'learning' (Sprint 10.2 derivation).
     #
     # Skip the wire-up entirely when:
     #   - target_vocab_id is null (exercise not bound to a user vocab row)
