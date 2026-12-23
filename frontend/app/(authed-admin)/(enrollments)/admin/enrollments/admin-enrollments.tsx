@@ -1,10 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, Field, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2StatusBanner,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import {
   cancelEnrollmentOrder,
   confirmEnrollmentOrder,
@@ -56,6 +65,8 @@ import {
 } from '@/lib/admin-enrollments-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import styles from './admin-enrollments.module.css';
+
 type Banner = { kind: 'success' | 'error'; text: string };
 type ActionDialogKind = 'confirm' | 'request_info' | 'cancel' | null;
 type LoadDetailResult = 'ok' | 'error' | 'superseded';
@@ -96,17 +107,18 @@ type CancelDraft = {
 const MAX_SEARCH_LENGTH = 254;
 
 function statusBadgeClass(status: string): string {
-  if (status === 'confirmed') return 'eo-badge eo-badge--ok';
-  if (status === 'cancelled' || status === 'expired') return 'eo-badge eo-badge--err';
-  if (status === 'transfer_reported' || status === 'needs_info') return 'eo-badge eo-badge--warn';
-  return 'eo-badge';
+  if (status === 'confirmed') return cx(adminV2Styles.pill, adminV2Styles.pillOk);
+  if (status === 'cancelled' || status === 'expired') return cx(adminV2Styles.pill, styles.pillErr);
+  if (status === 'transfer_reported' || status === 'needs_info') return cx(adminV2Styles.pill, adminV2Styles.pillWarn);
+  return adminV2Styles.pill;
 }
 
 function emailToneBadgeClass(tone: 'ok' | 'neutral' | 'warning' | 'danger'): string {
-  if (tone === 'ok') return 'eo-badge eo-email-badge eo-badge--ok';
-  if (tone === 'warning') return 'eo-badge eo-email-badge eo-badge--warn';
-  if (tone === 'danger') return 'eo-badge eo-email-badge eo-badge--err';
-  return 'eo-badge eo-email-badge';
+  const base = cx(adminV2Styles.pill, styles.emailPill);
+  if (tone === 'ok') return cx(base, adminV2Styles.pillOk);
+  if (tone === 'warning') return cx(base, adminV2Styles.pillWarn);
+  if (tone === 'danger') return cx(base, styles.pillErr);
+  return base;
 }
 
 function productLabel(order: AdminOrderView): string {
@@ -194,6 +206,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
 
   const [pageBanner, setPageBanner] = useState<Banner | null>(null);
 
+  const dialogId = useId();
   const [dialogKind, setDialogKind] = useState<ActionDialogKind>(null);
   const [dialogOrder, setDialogOrder] = useState<AdminOrderDetail | null>(null);
   const [dialogBusy, setDialogBusy] = useState<boolean>(false);
@@ -1294,14 +1307,13 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const canLoadMore = Boolean(nextCursor) && loadedQueryKey === currentQueryKey;
   const retryVerifyAction =
     dialogLockedAfterAmbiguousError && dialogAmbiguousTarget ? (
-      <button
-        type="button"
-        className="adm-btn-secondary"
+      <Button
+        variant="secondary"
         onClick={() => void verifyOrderAfterAmbiguousOutcome(dialogAmbiguousTarget)}
         disabled={dialogBusy || dialogVerifying}
       >
         {dialogVerifying ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
-      </button>
+      </Button>
     ) : null;
   const sweepAlerts = adminOrderSweepAlerts(counts);
   const todaySummary = formatTodayReconcileSummary(counts);
@@ -1322,83 +1334,85 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const detailPending = detailLoading || Boolean(selectedId && detail?.id !== selectedId && !detailError);
 
   return (
-    <div className="eo-shell">
-      <header className="eo-header">
-        <div>
-          <h1>Đơn đăng ký</h1>
-          <p className="eo-header__sub">
-            Đối soát chuyển khoản, yêu cầu bổ sung và kích hoạt quyền học từ dữ liệu máy chủ.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="adm-btn-secondary eo-compact-action"
-          onClick={() => void refreshWorkspace(selectedId)}
-          disabled={!apiReady || listLoading}
-        >
-          Làm mới
-        </button>
-      </header>
+    <AdminV2Page as="div">
+      <AdminV2Header
+        title="Đơn đăng ký"
+        subtitle="Đối soát chuyển khoản, yêu cầu bổ sung và kích hoạt quyền học từ dữ liệu máy chủ."
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            className={styles.compact}
+            onClick={() => void refreshWorkspace(selectedId)}
+            disabled={!apiReady || listLoading}
+          >
+            Làm mới
+          </Button>
+        }
+      />
 
       {configStrips.map((strip) => (
         <section
           key={strip.id}
-          className="eo-warning"
           aria-label={strip.title}
           data-config-strip={strip.id}
         >
-          <strong>{strip.title}</strong> — {strip.detail}
+          <Notice kind="warning" live="none">
+            <strong>{strip.title}</strong> — {strip.detail}
+          </Notice>
         </section>
       ))}
 
-      <StatusBanner
+      <AdminV2StatusBanner
         banner={pageBanner}
         action={
           pageBanner?.kind === 'error' ? (
-            <button
-              type="button"
-              className="adm-btn-secondary eo-compact-action"
+            <Button
+              variant="secondary"
+              size="sm"
+              className={styles.compact}
               onClick={() => void refreshWorkspace(selectedId)}
             >
               Thử lại
-            </button>
+            </Button>
           ) : undefined
         }
       />
 
       {sweepAlerts.length > 0 && (
-        <div className="eo-alerts" aria-label="Cảnh báo vận hành đơn đăng ký">
+        <div className={styles.alerts} aria-label="Cảnh báo vận hành đơn đăng ký">
           {sweepAlerts.map((alertItem) => (
-            <div key={alertItem.key} className="eo-warning" role="status">
+            <Notice key={alertItem.key} kind="warning" live="status">
               {alertItem.text}
-            </div>
+            </Notice>
           ))}
         </div>
       )}
 
       <OpenAlertsLine counts={counts} />
 
-      <section className="eo-panel eo-reconcile" aria-label="Hôm nay">
-        <div className="eo-reconcile__summary">
-          <h2 className="eo-reconcile__title">Hôm nay</h2>
+      <section className={cx('eo-reconcile', styles.panel, styles.reconcile)} aria-label="Hôm nay">
+        <div className={styles.reconcileSummary}>
+          <h2 className={styles.panelTitle}>Hôm nay</h2>
           {todaySummary?.kind === 'error' ? (
-            <p className="eo-warning" role="status">
+            <p className={styles.warn} role="status">
               {todaySummary.text}
             </p>
           ) : todaySummary?.kind === 'ready' ? (
             <>
-              <p className="eo-reconcile__line">{todaySummary.confirmedLine}</p>
-              <p className="eo-muted">{todaySummary.openLine}</p>
+              <p className={styles.line}>{todaySummary.confirmedLine}</p>
+              <p className={styles.muted}>{todaySummary.openLine}</p>
             </>
           ) : (
-            <p className="eo-muted">Tổng hợp đơn xác nhận theo ngày giờ VN (chưa trừ hoàn tiền).</p>
+            <p className={styles.muted}>Tổng hợp đơn xác nhận theo ngày giờ VN (chưa trừ hoàn tiền).</p>
           )}
         </div>
-        <div className="eo-reconcile__controls">
-          <div className="eo-reconcile__date">
-            <Field label="Ngày xác nhận (giờ VN)" hint={reconcileError ?? undefined}>
+        <div className={styles.reconcileControls}>
+          <div className={styles.reconcileDate}>
+            <AdminV2Field label="Ngày xác nhận (giờ VN)" hint={reconcileError ?? undefined}>
               <input
                 id="eo-reconcile-date"
+                className={styles.control}
                 type="date"
                 value={reconcileDate}
                 onChange={(event) => {
@@ -1406,52 +1420,55 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                   if (reconcileError) setReconcileError(null);
                 }}
               />
-            </Field>
+            </AdminV2Field>
           </div>
-          <button
-            type="button"
-            className="adm-btn-secondary eo-compact-action"
+          <Button
+            variant="secondary"
+            size="sm"
+            className={styles.compact}
             onClick={handleApplyConfirmedDate}
             disabled={!apiReady || listLoading}
           >
             Lọc ngày này
-          </button>
+          </Button>
           {appliedConfirmedDate && (
-            <button
-              type="button"
-              className="adm-btn-secondary eo-compact-action"
+            <Button
+              variant="secondary"
+              size="sm"
+              className={styles.compact}
               onClick={handleClearConfirmedDate}
               disabled={!apiReady || listLoading}
             >
               Bỏ lọc ngày ({appliedConfirmedDate})
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className="adm-btn-secondary eo-compact-action"
+          <Button
+            variant="secondary"
+            size="sm"
+            className={styles.compact}
             onClick={() => void handleDownloadCsv()}
             disabled={!apiReady || csvExporting}
           >
             {csvExporting ? 'Đang tạo CSV…' : 'Tải CSV'}
-          </button>
+          </Button>
         </div>
       </section>
 
       {sevenDayCard && (
-        <section className="eo-panel eo-seven-day" aria-label={sevenDayCard.title}>
-          <div className="eo-seven-day__header">
-            <h2 className="eo-reconcile__title">{sevenDayCard.title}</h2>
-            <span className="eo-muted">{sevenDayCard.windowLabel}</span>
+        <section className={cx('eo-seven-day', styles.panel)} aria-label={sevenDayCard.title}>
+          <div className={styles.sevenDayHead}>
+            <h2 className={styles.panelTitle}>{sevenDayCard.title}</h2>
+            <span className={styles.muted}>{sevenDayCard.windowLabel}</span>
           </div>
-          <div className="eo-seven-day__grid">
-            <div className="eo-seven-day__block" role="group" aria-label="Đơn theo khoá">
-              <h3 className="eo-seven-day__heading">Đơn theo khoá</h3>
+          <div className={styles.sevenDayGrid}>
+            <div className={styles.sevenDayBlock} role="group" aria-label="Đơn theo khoá">
+              <h3 className={styles.sevenDayHeading}>Đơn theo khoá</h3>
               {sevenDayCard.byCourse.kind === 'error' ? (
-                <p className="eo-warning" role="status">{sevenDayCard.byCourse.text}</p>
+                <p className={styles.warn} role="status">{sevenDayCard.byCourse.text}</p>
               ) : sevenDayCard.byCourse.rows.length === 0 ? (
-                <p className="eo-muted">Chưa có đơn nào trong cửa sổ.</p>
+                <p className={styles.muted}>Chưa có đơn nào trong cửa sổ.</p>
               ) : (
-                <ul className="eo-seven-day__list">
+                <ul className={styles.sevenDayList}>
                   {sevenDayCard.byCourse.rows.map((row) => (
                     <li key={row.product_id || row.product_title}>
                       <span>{row.product_title}</span>
@@ -1462,54 +1479,54 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               )}
             </div>
 
-            <div className="eo-seven-day__block" role="group" aria-label="Phễu đơn tạo trong cửa sổ">
-              <h3 className="eo-seven-day__heading">Phễu đơn tạo trong cửa sổ</h3>
+            <div className={styles.sevenDayBlock} role="group" aria-label="Phễu đơn tạo trong cửa sổ">
+              <h3 className={styles.sevenDayHeading}>Phễu đơn tạo trong cửa sổ</h3>
               {sevenDayCard.funnel.kind === 'error' ? (
-                <p className="eo-warning" role="status">{sevenDayCard.funnel.text}</p>
+                <p className={styles.warn} role="status">{sevenDayCard.funnel.text}</p>
               ) : (
                 <>
-                  <p className="eo-reconcile__line">{sevenDayCard.funnel.primaryLine}</p>
-                  <p className="eo-muted">{sevenDayCard.funnel.otherLine}</p>
-                  <p className="eo-muted">{sevenDayCard.funnel.moneyLine}</p>
+                  <p className={styles.line}>{sevenDayCard.funnel.primaryLine}</p>
+                  <p className={styles.muted}>{sevenDayCard.funnel.otherLine}</p>
+                  <p className={styles.muted}>{sevenDayCard.funnel.moneyLine}</p>
                   {sevenDayCard.funnel.priorLine && (
-                    <p className="eo-muted">{sevenDayCard.funnel.priorLine}</p>
+                    <p className={styles.muted}>{sevenDayCard.funnel.priorLine}</p>
                   )}
                 </>
               )}
             </div>
 
-            <div className="eo-seven-day__block" role="group" aria-label="Thời gian chờ xác nhận">
-              <h3 className="eo-seven-day__heading">Thời gian chờ xác nhận</h3>
+            <div className={styles.sevenDayBlock} role="group" aria-label="Thời gian chờ xác nhận">
+              <h3 className={styles.sevenDayHeading}>Thời gian chờ xác nhận</h3>
               {sevenDayCard.waitTime.kind === 'error' ? (
-                <p className="eo-warning" role="status">{sevenDayCard.waitTime.text}</p>
+                <p className={styles.warn} role="status">{sevenDayCard.waitTime.text}</p>
               ) : (
                 <>
-                  <p className="eo-reconcile__line">{sevenDayCard.waitTime.statsLine}</p>
-                  <p className="eo-muted">{sevenDayCard.waitTime.countLine}</p>
-                  <p className="eo-muted">{sevenDayCard.waitTime.definition}</p>
+                  <p className={styles.line}>{sevenDayCard.waitTime.statsLine}</p>
+                  <p className={styles.muted}>{sevenDayCard.waitTime.countLine}</p>
+                  <p className={styles.muted}>{sevenDayCard.waitTime.definition}</p>
                 </>
               )}
             </div>
 
-            <div className="eo-seven-day__block" role="group" aria-label="Người mua đã bắt đầu học">
-              <h3 className="eo-seven-day__heading">Người mua đã bắt đầu học</h3>
+            <div className={styles.sevenDayBlock} role="group" aria-label="Người mua đã bắt đầu học">
+              <h3 className={styles.sevenDayHeading}>Người mua đã bắt đầu học</h3>
               {sevenDayCard.learningStart.kind === 'error' ? (
-                <p className="eo-warning" role="status">{sevenDayCard.learningStart.text}</p>
+                <p className={styles.warn} role="status">{sevenDayCard.learningStart.text}</p>
               ) : (
                 <>
-                  <p className="eo-reconcile__line">{sevenDayCard.learningStart.primaryLine}</p>
+                  <p className={styles.line}>{sevenDayCard.learningStart.primaryLine}</p>
                   {sevenDayCard.learningStart.noteLine && (
-                    <p className="eo-muted">{sevenDayCard.learningStart.noteLine}</p>
+                    <p className={styles.muted}>{sevenDayCard.learningStart.noteLine}</p>
                   )}
                 </>
               )}
             </div>
           </div>
-          <p className="eo-muted eo-seven-day__channels">{sevenDayCard.channelsNote}</p>
+          <p className={styles.muted}>{sevenDayCard.channelsNote}</p>
         </section>
       )}
 
-      <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
+      <div className={cx('eo-tabs', styles.tabs)} role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
           const isActive = filterKey === tab.key;
           const countValue = tab.countKey ? counts[tab.countKey] : undefined;
@@ -1518,24 +1535,25 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               key={tab.key}
               type="button"
               aria-pressed={isActive}
-              className={`eo-tab${isActive ? ' is-active' : ''}`}
+              className={cx(styles.tab, isActive && styles.tabActive)}
               onClick={() => handleSelectFilterTab(tab.key)}
             >
               <span>{tab.label}</span>
-              {typeof countValue === 'number' && <span className="eo-tab__count">{countValue}</span>}
+              {typeof countValue === 'number' && <span className={styles.tabCount}>{countValue}</span>}
             </button>
           );
         })}
       </div>
 
-      <form className="eo-search" onSubmit={handleSearchSubmit}>
-        <div className="eo-search__field">
-          <Field
+      <form className={styles.search} onSubmit={handleSearchSubmit}>
+        <div className={styles.searchField}>
+          <AdminV2Field
             label="Tìm theo email chính xác hoặc mã đơn"
             hint={searchError ?? undefined}
           >
             <input
               id="eo-search-input"
+              className={styles.control}
               type="search"
               value={searchInput}
               onChange={(event) => {
@@ -1544,62 +1562,64 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               }}
               placeholder="Ví dụ: hocvien@example.com hoặc AVER-AB12CD"
             />
-          </Field>
+          </AdminV2Field>
         </div>
-        <button type="submit" className="adm-btn-primary eo-compact-action" disabled={!apiReady}>
+        <Button type="submit" size="sm" className={styles.compact} disabled={!apiReady}>
           Tìm
-        </button>
+        </Button>
         {appliedSearch && (
-          <button
-            type="button"
-            className="adm-btn-secondary eo-compact-action"
+          <Button
+            variant="secondary"
+            size="sm"
+            className={styles.compact}
             onClick={handleClearSearch}
           >
             Xoá lọc
-          </button>
+          </Button>
         )}
       </form>
 
-      <div ref={workspaceRef} className="eo-workspace">
-        <section className="eo-panel" aria-label="Danh sách đơn đăng ký">
-          <div className="eo-header">
+      <div ref={workspaceRef} className={cx('eo-workspace', styles.workspace)}>
+        <section className={styles.panel} aria-label="Danh sách đơn đăng ký">
+          <div className={styles.head}>
             <h2 ref={listHeadingRef} tabIndex={-1}>
               Danh sách đơn ({orders.length})
             </h2>
             {listLoading && orders.length > 0 && (
-              <span className="eo-muted" role="status">
+              <span className={styles.muted} role="status">
                 Đang cập nhật…
               </span>
             )}
           </div>
           {listLoading && orders.length === 0 ? (
-            <p className="eo-muted" role="status">
+            <p className={styles.muted} role="status">
               Đang tải danh sách đơn đăng ký…
             </p>
           ) : orders.length === 0 ? (
             !listOutcome?.ok ? null : !appliedSearch ? (
-              <p className="eo-muted">Chưa có đơn đăng ký phù hợp.</p>
+              <p className={styles.muted}>Chưa có đơn đăng ký phù hợp.</p>
             ) : filterKey === 'all' ? (
-              <p className="eo-muted" style={{ overflowWrap: 'anywhere' }}>
+              <p className={styles.muted} style={{ overflowWrap: 'anywhere' }}>
                 Không tìm thấy đơn nào với “{appliedSearch}”. Cần nhập đủ email, hoặc mã đơn dạng AVER-7K2QXM.
               </p>
             ) : (
               <>
-                <p className="eo-muted">
+                <p className={styles.muted}>
                   Không có trong mục “{ORDER_FILTER_TABS.find((tab) => tab.key === filterKey)?.label}”.
                 </p>
-                <button
-                  type="button"
-                  className="adm-btn-secondary eo-compact-action"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className={styles.compact}
                   onClick={() => searchAllOrders(appliedSearch)}
                 >
                   Tìm trong tất cả
-                </button>
+                </Button>
               </>
             )
           ) : (
-            <div className="eo-table-scroll">
-              <table className="eo-table">
+            <div className={adminV2Styles.tableWrap}>
+              <table className={cx('eo-table', adminV2Styles.table, styles.table)}>
                 <thead>
                   <tr>
                     <th scope="col">Mã đơn</th>
@@ -1612,31 +1632,31 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                   {orders.map((order) => {
                     const isSelected = selectedId === order.id;
                     return (
-                      <tr key={order.id} className={isSelected ? 'is-selected' : undefined}>
+                      <tr key={order.id} className={isSelected ? styles.selected : undefined}>
                         <td>
                           <button
                             type="button"
-                            className="eo-order-btn"
+                            className={cx('eo-order-btn', styles.orderBtn)}
                             data-order-id={order.id}
                             aria-pressed={isSelected}
                             onClick={() => openOrderFromList(order.id)}
                           >
                             {order.order_code}
                           </button>
-                          <span className="eo-sub">{productLabel(order)}</span>
+                          <span className={styles.sub}>{productLabel(order)}</span>
                         </td>
                         <td>
                           <span>{buyerNameLabel(order)}</span>
-                          <span className="eo-sub">{buyerEmailLabel(order)}</span>
+                          <span className={styles.sub}>{buyerEmailLabel(order)}</span>
                         </td>
                         <td>
-                          <span>{formatAdminVnd(order.tuition_vnd)}</span>
-                          <span className="eo-sub">{formatAdminDateTime(order.created_at)}</span>
+                          <span className={styles.money}>{formatAdminVnd(order.tuition_vnd)}</span>
+                          <span className={styles.sub}>{formatAdminDateTime(order.created_at)}</span>
                         </td>
                         <td>
                           <span className={statusBadgeClass(order.status)}>{orderStatusLabel(order.status)}</span>
                           {order.status === 'expired' && order.late_transfer_reported_at && (
-                            <span className="eo-sub">Báo chuyển khoản muộn</span>
+                            <span className={styles.sub}>Báo chuyển khoản muộn</span>
                           )}
                         </td>
                       </tr>
@@ -1648,75 +1668,83 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
           )}
 
           {canLoadMore && (
-            <div className="eo-pager">
+            <div className={styles.pager}>
               <span>Còn đơn tiếp theo</span>
-              <button
-                type="button"
-                className="adm-btn-secondary eo-compact-action"
+              <Button
+                variant="secondary"
+                size="sm"
+                className={styles.compact}
                 onClick={() => void handleLoadMore()}
                 disabled={loadingMore || listLoading || countsLoading}
               >
                 {loadingMore ? 'Đang tải…' : 'Tải thêm'}
-              </button>
+              </Button>
             </div>
           )}
         </section>
 
         <section
           ref={detailPanelRef}
-          className={`eo-panel eo-detail${detailActionable ? ' eo-panel--has-bar' : ''}${detailPending ? ' is-loading' : ''}`}
+          className={cx(
+            styles.panel,
+            styles.detail,
+            detailActionable && cx('eo-panel--has-bar', styles.hasBar),
+            detailPending && styles.detailLoading,
+          )}
           aria-label="Chi tiết đơn đăng ký"
         >
-          <div className="eo-header eo-detail__header">
+          <div className={cx(styles.head, styles.detailHead)}>
             <h2 ref={detailHeadingRef} tabIndex={-1}>
               Chi tiết đơn
             </h2>
             {selectedId && (
-              <button
-                type="button"
-                className="adm-btn-secondary eo-compact-action eo-back-to-list"
+              <Button
+                variant="secondary"
+                size="sm"
+                className={cx(styles.compact, styles.backToList)}
                 onClick={handleBackToList}
               >
                 Quay lại danh sách
-              </button>
+              </Button>
             )}
           </div>
           {!selectedId ? (
-            <p className="eo-muted">Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.</p>
+            <p className={styles.muted}>Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.</p>
           ) : detailLoading ? (
-            <p className="eo-muted" role="status">
+            <p className={styles.muted} role="status">
               Đang tải chi tiết đơn…
             </p>
           ) : detailError ? (
-            <StatusBanner
+            <AdminV2StatusBanner
               banner={detailError}
               action={
-                <button
-                  type="button"
-                  className="adm-btn-secondary eo-compact-action"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className={styles.compact}
                   onClick={() => void loadDetail(selectedId)}
                 >
                   Thử lại
-                </button>
+                </Button>
               }
             />
           ) : detail ? (
             <>
-              <div className="eo-header">
+              <div className={styles.head}>
                 <div>
                   <h3>{detail.order_code}</h3>
-                  <p className="eo-muted">{productLabel(detail)}</p>
+                  <p className={styles.muted}>{productLabel(detail)}</p>
                 </div>
                 <span className={statusBadgeClass(detail.status)}>{orderStatusLabel(detail.status)}</span>
               </div>
 
               {detail.other_open_order_code && (
-                <div className="eo-warning" role="alert">
+                <Notice kind="warning">
                   Học viên còn đơn mở khác: <strong>{detail.other_open_order_code}</strong>
-                </div>
+                </Notice>
               )}
 
-              <dl className="eo-facts">
+              <dl className={cx('eo-facts', styles.facts)}>
                 <div>
                   <dt>Học viên</dt>
                   <dd>{buyerNameLabel(detail)}</dd>
@@ -1740,10 +1768,10 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                   </div>
                 )}
                 {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
-                  <div className="eo-facts__wide">
+                  <div className={cx('eo-facts__wide', styles.factsWide)}>
                     <dt>Ghi chú của học viên</dt>
                     {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
-                    <dd className="eo-learner-note">{detail.learner_note}</dd>
+                    <dd className={styles.learnerNote}>{detail.learner_note}</dd>
                   </div>
                 ) : null}
                 <div>
@@ -1806,50 +1834,52 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                 )}
               </dl>
 
-              <div className={`eo-actions${detailActionable ? ' eo-actions--bar' : ''}`}>
-                {detailActionable && <p className="eo-actions__order">Đơn {detail.order_code}</p>}
+              <div className={cx('eo-actions', styles.actions, detailActionable && cx('eo-actions--bar', styles.actionsBar))}>
+                {detailActionable && <p className={cx('eo-actions__order', styles.actionsOrder)}>Đơn {detail.order_code}</p>}
                 {canConfirmOrder(detail) && (
-                  <button
-                    type="button"
-                    className="adm-btn-primary eo-compact-action"
+                  <Button
+                    size="sm"
+                    className={styles.compact}
                     onClick={() => openActionDialog('confirm')}
                   >
                     Xác nhận
-                  </button>
+                  </Button>
                 )}
                 {canRequestInfoOrder(detail) && (
-                  <button
-                    type="button"
-                    className="adm-btn-secondary eo-compact-action"
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className={styles.compact}
                     onClick={() => openActionDialog('request_info')}
                   >
                     Hỏi thêm
-                  </button>
+                  </Button>
                 )}
                 {canCancelOrder(detail) && (
-                  <button
-                    type="button"
-                    className="adm-btn-danger eo-compact-action"
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    className={styles.compact}
                     onClick={() => openActionDialog('cancel')}
                   >
                     Huỷ đơn
-                  </button>
+                  </Button>
                 )}
                 {!canConfirmOrder(detail) && !canRequestInfoOrder(detail) && !canCancelOrder(detail) && (
-                  <p className="eo-muted">Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.</p>
+                  <p className={styles.muted}>Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.</p>
                 )}
               </div>
 
               <div>
                 <h3>Thư đã gửi</h3>
                 {detail.emails_lookup_failed ? (
-                  <p className="eo-warning" role="alert">
+                  <p className={styles.warn} role="alert">
                     ⚠ không đọc được thư
                   </p>
                 ) : !Array.isArray(detail.emails) || detail.emails.length === 0 ? (
-                  <p className="eo-muted">Chưa có thư nào được tạo cho đơn này.</p>
+                  <p className={styles.muted}>Chưa có thư nào được tạo cho đơn này.</p>
                 ) : (
-                  <ul className="eo-events eo-emails">
+                  <ul className={cx('eo-events', styles.events)}>
                     {detail.emails.map((em, idx) => {
                       const statusView = orderEmailStatusView(em);
                       const timeText = em.sent_at
@@ -1864,7 +1894,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                       const subLine = [timeText, attemptsText].filter(Boolean).join(' · ');
                       return (
                         <li key={`${em.template}-${em.created_at || 'na'}-${idx}`}>
-                          <div className="eo-events__meta">
+                          <div className={styles.eventMeta}>
                             <strong>{orderEmailTemplateLabel(em.template)}</strong>
                             <span
                               className={emailToneBadgeClass(statusView.tone)}
@@ -1873,7 +1903,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                               {statusView.label}
                             </span>
                           </div>
-                          {subLine ? <div className="eo-sub">{subLine}</div> : null}
+                          {subLine ? <div className={styles.sub}>{subLine}</div> : null}
                         </li>
                       );
                     })}
@@ -1884,17 +1914,17 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               <div>
                 <h3>Lịch sử xử lý</h3>
                 {detail.events.length === 0 ? (
-                  <p className="eo-muted">Chưa có lịch sử xử lý.</p>
+                  <p className={styles.muted}>Chưa có lịch sử xử lý.</p>
                 ) : (
-                  <ul className="eo-events">
+                  <ul className={cx('eo-events', styles.events)}>
                     {detail.events.map((ev, idx) => (
                       <li key={`${ev.at || 'na'}-${ev.action}-${idx}`}>
-                        <div className="eo-events__meta">
+                        <div className={styles.eventMeta}>
                           <strong>{orderEventLabel(ev.action, ev)}</strong>
                           <span>{formatAdminDateTime(ev.at)}</span>
                         </div>
                         {(ev.from_status || ev.to_status) && (
-                          <div className="eo-sub">
+                          <div className={styles.sub}>
                             {ev.from_status ? orderStatusLabel(ev.from_status) : '—'} →{' '}
                             {ev.to_status ? orderStatusLabel(ev.to_status) : '—'}
                             {ev.actor_kind ? ` · ${ev.actor_kind}` : ''}
@@ -1911,209 +1941,219 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
         </section>
       </div>
 
-      <Dialog
+      <AdminV2Dialog
         open={dialogKind === 'confirm' && Boolean(dialogOrder)}
         title={`Xác nhận đơn ${dialogOrder?.order_code ?? ''}`}
-        description="Kích hoạt quyền học và cộng lượt AI ngay sau khi máy chủ xác nhận thành công."
+        size="md"
+        describedBy={`${dialogId}-confirm`}
         onClose={closeActionDialog}
         busy={dialogBusy || dialogVerifying}
         actions={
           <>
-            <button
-              type="button"
-              className="adm-btn-secondary"
+            <Button
+              variant="secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
               Đóng
-            </button>
+            </Button>
             {retryVerifyAction}
-            <button
-              type="button"
-              className="adm-btn-primary"
+            <Button
               onClick={() => void handleConfirmSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
               {dialogBusy ? 'Đang xác nhận…' : 'Xác nhận kích hoạt'}
-            </button>
+            </Button>
           </>
         }
       >
-        <StatusBanner banner={dialogError} />
-        <Field label={RECEIVED_TOTAL_LABEL} hint={RECEIVED_TOTAL_HINT}>
-          <input
-            id="eo-confirm-received"
-            type="text"
-            inputMode="numeric"
-            required
-            aria-required="true"
-            value={confirmDraft.receivedVndRaw}
-            onChange={(event) =>
-              setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
-            }
-          />
-        </Field>
-        {dialogTuition !== null && (
-          <button
-            type="button"
-            id="eo-confirm-received-tuition"
-            className="adm-btn-secondary"
-            onClick={() =>
-              setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: String(dialogTuition) }))
-            }
-          >
-            Đúng bằng học phí ({formatAdminVnd(dialogTuition)})
-          </button>
-        )}
-        {confirmStanding.state === 'below' && (
-          <p className="eo-warning" role="status">{belowTuitionWarning(dialogOrder)}</p>
-        )}
-        <Field label={confirmNoteRequired ? 'Ghi chú nội bộ (bắt buộc)' : 'Ghi chú nội bộ (tuỳ chọn)'}>
-          <textarea
-            id="eo-confirm-note"
-            rows={2}
-            value={confirmDraft.note}
-            onChange={(event) => setConfirmDraft((prev) => ({ ...prev, note: event.target.value }))}
-          />
-        </Field>
-        {dialogOrder?.status === 'expired' && (
-          <label className="eo-check">
+        <div className={styles.dialogBody}>
+          <p id={`${dialogId}-confirm`}>Kích hoạt quyền học và cộng lượt AI ngay sau khi máy chủ xác nhận thành công.</p>
+          <AdminV2StatusBanner banner={dialogError} />
+          <AdminV2Field label={RECEIVED_TOTAL_LABEL} hint={RECEIVED_TOTAL_HINT}>
             <input
-              type="checkbox"
-              checked={confirmDraft.allowExpired}
+              id="eo-confirm-received"
+              className={styles.control}
+              type="text"
+              inputMode="numeric"
+              required
+              aria-required="true"
+              value={confirmDraft.receivedVndRaw}
               onChange={(event) =>
-                setConfirmDraft((prev) => ({ ...prev, allowExpired: event.target.checked }))
+                setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
               }
             />
-            <span>Cho phép xác nhận đơn đã hết hạn</span>
-          </label>
-        )}
-      </Dialog>
+          </AdminV2Field>
+          {dialogTuition !== null && (
+            <Button
+              id="eo-confirm-received-tuition"
+              variant="secondary"
+              onClick={() =>
+                setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: String(dialogTuition) }))
+              }
+            >
+              Đúng bằng học phí ({formatAdminVnd(dialogTuition)})
+            </Button>
+          )}
+          {confirmStanding.state === 'below' && (
+            <Notice kind="warning" live="status">{belowTuitionWarning(dialogOrder)}</Notice>
+          )}
+          <AdminV2Field label={confirmNoteRequired ? 'Ghi chú nội bộ (bắt buộc)' : 'Ghi chú nội bộ (tuỳ chọn)'}>
+            <textarea
+              id="eo-confirm-note"
+              className={styles.control}
+              rows={2}
+              value={confirmDraft.note}
+              onChange={(event) => setConfirmDraft((prev) => ({ ...prev, note: event.target.value }))}
+            />
+          </AdminV2Field>
+          {dialogOrder?.status === 'expired' && (
+            <label className={styles.check}>
+              <input
+                type="checkbox"
+                checked={confirmDraft.allowExpired}
+                onChange={(event) =>
+                  setConfirmDraft((prev) => ({ ...prev, allowExpired: event.target.checked }))
+                }
+              />
+              <span>Cho phép xác nhận đơn đã hết hạn</span>
+            </label>
+          )}
+        </div>
+      </AdminV2Dialog>
 
-      <Dialog
+      <AdminV2Dialog
         open={dialogKind === 'request_info' && Boolean(dialogOrder)}
         title={`Hỏi thêm thông tin · ${dialogOrder?.order_code ?? ''}`}
-        description="Chuyển đơn sang trạng thái Cần bổ sung và gửi lời nhắn cho học viên."
+        size="md"
+        describedBy={`${dialogId}-request_info`}
         onClose={closeActionDialog}
         busy={dialogBusy || dialogVerifying}
         actions={
           <>
-            <button
-              type="button"
-              className="adm-btn-secondary"
+            <Button
+              variant="secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
               Đóng
-            </button>
+            </Button>
             {retryVerifyAction}
-            <button
-              type="button"
-              className="adm-btn-primary"
+            <Button
               onClick={() => void handleRequestInfoSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
               {dialogBusy ? 'Đang gửi…' : 'Gửi yêu cầu bổ sung'}
-            </button>
+            </Button>
           </>
         }
       >
-        <StatusBanner banner={dialogError} />
-        <Field label="Loại vấn đề">
-          <select
-            id="eo-info-kind"
-            value={requestInfoDraft.infoKind}
-            onChange={(event) =>
-              setRequestInfoDraft((prev) => ({ ...prev, infoKind: event.target.value }))
+        <div className={styles.dialogBody}>
+          <p id={`${dialogId}-request_info`}>Chuyển đơn sang trạng thái Cần bổ sung và gửi lời nhắn cho học viên.</p>
+          <AdminV2StatusBanner banner={dialogError} />
+          <AdminV2Field label="Loại vấn đề">
+            <select
+              id="eo-info-kind"
+              className={styles.control}
+              value={requestInfoDraft.infoKind}
+              onChange={(event) =>
+                setRequestInfoDraft((prev) => ({ ...prev, infoKind: event.target.value }))
+              }
+            >
+              <option value="underpaid">{ORDER_INFO_KIND_LABELS.underpaid}</option>
+              <option value="not_found">{ORDER_INFO_KIND_LABELS.not_found}</option>
+              <option value="other">{ORDER_INFO_KIND_LABELS.other}</option>
+            </select>
+          </AdminV2Field>
+          <AdminV2Field
+            label={RECEIVED_TOTAL_LABEL}
+            hint={
+              requestInfoDraft.infoKind === 'underpaid'
+                ? `${RECEIVED_TOTAL_HINT} Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
+                : `${RECEIVED_TOTAL_HINT} Tuỳ chọn.`
             }
           >
-            <option value="underpaid">{ORDER_INFO_KIND_LABELS.underpaid}</option>
-            <option value="not_found">{ORDER_INFO_KIND_LABELS.not_found}</option>
-            <option value="other">{ORDER_INFO_KIND_LABELS.other}</option>
-          </select>
-        </Field>
-        <Field
-          label={RECEIVED_TOTAL_LABEL}
-          hint={
-            requestInfoDraft.infoKind === 'underpaid'
-              ? `${RECEIVED_TOTAL_HINT} Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
-              : `${RECEIVED_TOTAL_HINT} Tuỳ chọn.`
-          }
-        >
-          <input
-            id="eo-info-received"
-            type="text"
-            inputMode="numeric"
-            value={requestInfoDraft.receivedVndRaw}
-            onChange={(event) =>
-              setRequestInfoDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
-            }
-          />
-        </Field>
-        <Field label="Lời nhắn gửi học viên">
-          <textarea
-            id="eo-info-message"
-            rows={3}
-            value={requestInfoDraft.message}
-            onChange={(event) =>
-              setRequestInfoDraft((prev) => ({ ...prev, message: event.target.value }))
-            }
-          />
-        </Field>
-      </Dialog>
+            <input
+              id="eo-info-received"
+              className={styles.control}
+              type="text"
+              inputMode="numeric"
+              value={requestInfoDraft.receivedVndRaw}
+              onChange={(event) =>
+                setRequestInfoDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
+              }
+            />
+          </AdminV2Field>
+          <AdminV2Field label="Lời nhắn gửi học viên">
+            <textarea
+              id="eo-info-message"
+              className={styles.control}
+              rows={3}
+              value={requestInfoDraft.message}
+              onChange={(event) =>
+                setRequestInfoDraft((prev) => ({ ...prev, message: event.target.value }))
+              }
+            />
+          </AdminV2Field>
+        </div>
+      </AdminV2Dialog>
 
-      <Dialog
+      <AdminV2Dialog
         open={dialogKind === 'cancel' && Boolean(dialogOrder)}
         title={`Huỷ đơn ${dialogOrder?.order_code ?? ''}`}
-        description="Hành động này sẽ huỷ đơn đăng ký. Hãy nhập lý do rõ ràng và xác nhận lại mã đơn."
+        size="md"
+        describedBy={`${dialogId}-cancel`}
         onClose={closeActionDialog}
         busy={dialogBusy || dialogVerifying}
         actions={
           <>
-            <button
-              type="button"
-              className="adm-btn-secondary"
+            <Button
+              variant="secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
               Đóng
-            </button>
+            </Button>
             {retryVerifyAction}
-            <button
-              type="button"
-              className="adm-btn-danger"
+            <Button
+              variant="danger"
               onClick={() => void handleCancelSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
               {dialogBusy ? 'Đang huỷ…' : 'Xác nhận huỷ đơn'}
-            </button>
+            </Button>
           </>
         }
       >
-        <StatusBanner banner={dialogError} />
-        <Field label="Lý do huỷ gửi học viên">
-          <textarea
-            id="eo-cancel-message"
-            rows={3}
-            value={cancelDraft.message}
-            onChange={(event) =>
-              setCancelDraft((prev) => ({ ...prev, message: event.target.value }))
-            }
-          />
-        </Field>
-        <Field label={`Nhập lại mã đơn (${dialogOrder?.order_code ?? ''})`}>
-          <input
-            id="eo-cancel-code"
-            type="text"
-            value={cancelDraft.confirmOrderCode}
-            onChange={(event) =>
-              setCancelDraft((prev) => ({ ...prev, confirmOrderCode: event.target.value }))
-            }
-            placeholder={dialogOrder?.order_code ?? ''}
-          />
-        </Field>
-      </Dialog>
-    </div>
+        <div className={styles.dialogBody}>
+          <p id={`${dialogId}-cancel`}>Hành động này sẽ huỷ đơn đăng ký. Hãy nhập lý do rõ ràng và xác nhận lại mã đơn.</p>
+          <AdminV2StatusBanner banner={dialogError} />
+          <AdminV2Field label="Lý do huỷ gửi học viên">
+            <textarea
+              id="eo-cancel-message"
+              className={styles.control}
+              rows={3}
+              value={cancelDraft.message}
+              onChange={(event) =>
+                setCancelDraft((prev) => ({ ...prev, message: event.target.value }))
+              }
+            />
+          </AdminV2Field>
+          <AdminV2Field label={`Nhập lại mã đơn (${dialogOrder?.order_code ?? ''})`}>
+            <input
+              id="eo-cancel-code"
+              className={styles.control}
+              type="text"
+              value={cancelDraft.confirmOrderCode}
+              onChange={(event) =>
+                setCancelDraft((prev) => ({ ...prev, confirmOrderCode: event.target.value }))
+              }
+              placeholder={dialogOrder?.order_code ?? ''}
+            />
+          </AdminV2Field>
+        </div>
+      </AdminV2Dialog>
+    </AdminV2Page>
   );
 }
 
@@ -2123,10 +2163,10 @@ function OpenAlertsLine({ counts }: { counts: AdminOrderCounts }) {
   const lines = openAlertLines(counts);
   if (!lines.failed && !lines.waiting && !lines.unsent) return null;
   return (
-    <div className="eo-open-alerts" role="status" data-testid="open-alerts-line">
-      {lines.failed ? <p className="eo-warning">Đang chờ mở: ⚠ chưa đếm được</p> : null}
-      {lines.waiting ? <p className="eo-muted">{lines.waiting}</p> : null}
-      {lines.unsent ? <p className="eo-warning">{lines.unsent}</p> : null}
+    <div className={styles.openAlerts} role="status" data-testid="open-alerts-line">
+      {lines.failed ? <p className={styles.warn}>Đang chờ mở: ⚠ chưa đếm được</p> : null}
+      {lines.waiting ? <p className={styles.muted}>{lines.waiting}</p> : null}
+      {lines.unsent ? <p className={styles.warn}>{lines.unsent}</p> : null}
     </div>
   );
 }

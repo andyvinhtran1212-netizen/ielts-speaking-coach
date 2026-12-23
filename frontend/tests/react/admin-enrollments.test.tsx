@@ -6,8 +6,16 @@ vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-1', role: 'admin' }),
 }));
 
+import button from '@/components/ui/button.module.css';
 import { AdminEnrollments } from '@/app/(authed-admin)/(enrollments)/admin/enrollments/admin-enrollments';
 import type { AdminOrderCounts, AdminOrderDetail, AdminOrderView } from '@/lib/admin-enrollments-model.mjs';
+
+// jsdom has no HTMLDialogElement.showModal/close (AdminV2Dialog is a native <dialog>).
+beforeEach(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 function makeOrder(overrides: Partial<AdminOrderView> = {}): AdminOrderView {
   return {
@@ -249,11 +257,11 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText('Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.')).toBeTruthy();
   });
 
-  it('uses the standard admin button classes everywhere on the screen (ADMIN-ORDERS-BUTTON-CLASS-1)', async () => {
+  it('uses the v2 buttons everywhere on the screen, one kind per action (ADMIN-ORDERS-BUTTON-CLASS-1, mục 675)', async () => {
     const view = render(<AdminEnrollments />);
     const noLegacyButtonClass = () => {
       const legacy = Array.from(document.body.querySelectorAll('[class]')).filter((el) =>
-        Array.from(el.classList).some((cls) => cls.startsWith('av-button')),
+        Array.from(el.classList).some((cls) => cls.startsWith('av-button') || cls.startsWith('adm-btn')),
       );
       expect(legacy).toEqual([]);
     };
@@ -261,20 +269,18 @@ describe('AdminEnrollments', () => {
     // Empty detail pane: copy no longer points "to the left" and list buttons are styled.
     expect(await screen.findByText('Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.')).toBeTruthy();
     expect(view.container.textContent).not.toContain('bên trái');
-    expect(screen.getByRole('button', { name: 'Tìm' }).classList.contains('adm-btn-primary')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Làm mới' }).classList.contains('adm-btn-secondary')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Tìm' }).classList.contains(button.primary)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Làm mới' }).classList.contains(button.secondary)).toBe(true);
     noLegacyButtonClass();
 
-    // Order detail actions: Xác nhận primary, Hỏi thêm secondary, Huỷ đơn danger, all compact.
+    // Order detail actions: Xác nhận primary, Hỏi thêm secondary, Huỷ đơn danger.
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
     const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận' });
-    expect(confirmBtn.classList.contains('adm-btn-primary')).toBe(true);
-    expect(confirmBtn.classList.contains('eo-compact-action')).toBe(true);
+    expect(confirmBtn.classList.contains(button.primary)).toBe(true);
     const askBtn = screen.getByRole('button', { name: 'Hỏi thêm' });
-    expect(askBtn.classList.contains('adm-btn-secondary')).toBe(true);
+    expect(askBtn.classList.contains(button.secondary)).toBe(true);
     const cancelBtn = screen.getByRole('button', { name: 'Huỷ đơn' });
-    expect(cancelBtn.classList.contains('adm-btn-danger')).toBe(true);
-    expect(cancelBtn.classList.contains('eo-compact-action')).toBe(true);
+    expect(cancelBtn.classList.contains(button.danger)).toBe(true);
     noLegacyButtonClass();
 
     // Dialogs: confirm is primary; cancel confirmation is the only danger button in its dialog.
@@ -282,16 +288,16 @@ describe('AdminEnrollments', () => {
     const cancelDialog = await screen.findByRole('dialog');
     const closeText = within(cancelDialog).getAllByRole('button', { name: 'Đóng' })
       .find((btn) => btn.textContent === 'Đóng') as HTMLElement;
-    expect(closeText.classList.contains('adm-btn-secondary')).toBe(true);
-    expect(within(cancelDialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }).classList.contains('adm-btn-danger')).toBe(true);
+    expect(closeText.classList.contains(button.secondary)).toBe(true);
+    expect(within(cancelDialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }).classList.contains(button.danger)).toBe(true);
     noLegacyButtonClass();
     fireEvent.click(closeText);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
     const confirmDialog = await screen.findByRole('dialog');
-    expect(confirmDialog.querySelectorAll('.adm-btn-primary').length).toBeGreaterThan(0);
-    expect(confirmDialog.querySelectorAll('.adm-btn-danger').length).toBe(0);
+    expect(confirmDialog.querySelectorAll(`.${button.primary}`).length).toBeGreaterThan(0);
+    expect(confirmDialog.querySelectorAll(`.${button.danger}`).length).toBe(0);
     noLegacyButtonClass();
   });
 

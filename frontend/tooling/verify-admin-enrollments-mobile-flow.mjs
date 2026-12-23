@@ -149,7 +149,10 @@ for (const theme of ['light', 'dark']) {
       return { position: style.position, bottom: Math.round(rect.bottom), inner: window.innerHeight, buttons, barHeight: rect.height };
     });
     check(`${label}: thanh Xác nhận / Hỏi thêm / Huỷ dính đáy, nút >= 44 px`, bar.position === 'fixed' && bar.bottom === bar.inner && bar.buttons.length === 3 && bar.buttons.every((b) => b.h >= 44), JSON.stringify(bar));
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    // The 7-day card (above the detail) and the v2 fonts arrive late and move the page, and with reduced motion
+    // every style change still runs as a 0.01 ms transition (the room kept for the bar): measure once all are done.
+    await page.locator('.eo-seven-day').waitFor();
+    await page.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))); window.scrollTo(0, document.documentElement.scrollHeight); });
     const end = await page.evaluate(() => {
       const last = [...document.querySelectorAll('.eo-events li')].pop().getBoundingClientRect(); const barTop = document.querySelector('.eo-actions--bar').getBoundingClientRect().top;
       return { lastBottom: Math.round(last.bottom), barTop: Math.round(barTop) };
@@ -231,7 +234,9 @@ await scenario('Step-up (403 step_up_required): hộp mã hiện, ô tiền gi�
     const r = panel.getBoundingClientRect(); const submit = panel.querySelector('button[type="submit"], .amfa-code__actions button'); const s = submit.getBoundingClientRect();
     const hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
     const bar = document.querySelector('.eo-actions--bar'); const input = panel.querySelector('input');
-    return { inside: r.left >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5, submitReachable: panel.contains(hit), barBehind: !bar || Number(getComputedStyle(bar).zIndex) < Number(getComputedStyle(panel.parentElement).zIndex),
+    // Native modals sit in the top layer, above any z-index: look at what is on top of the bar.
+    const barRect = bar?.getBoundingClientRect();
+    return { inside: r.left >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5, submitReachable: panel.contains(hit), barBehind: !bar || !bar.contains(document.elementFromPoint(barRect.left + barRect.width / 2, barRect.top + barRect.height / 2)),
       inputMode: input.getAttribute('inputmode'), autocomplete: input.getAttribute('autocomplete'), scroll: document.documentElement.scrollWidth <= window.innerWidth };
   });
   check(`${label}: hộp mã nằm gọn trong 390, nút bấm được, không bị thanh che`, geometry.inside && geometry.submitReachable && geometry.barBehind && geometry.scroll, JSON.stringify(geometry));
