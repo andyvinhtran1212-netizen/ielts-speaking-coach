@@ -16,6 +16,7 @@ sourced from user_vocabulary / flashcard_reviews on every call.  None of those e
 persisted in flashcard_stacks — that table only holds manual stacks.
 """
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -1291,9 +1292,23 @@ async def submit_review(
          operation ID + UPSERT the shared SRS row.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _submit_review_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        vocab_id,
+        body,
+    )
+
+
+def _submit_review_sync(
+    user_id: str,
+    token: str,
+    vocab_id: str,
+    body: ReviewRequest,
+):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     # A persisted key is a replay, so it must bypass the daily cap (otherwise a
     # lost ACK on review #500 could never be recovered). A reused key with
