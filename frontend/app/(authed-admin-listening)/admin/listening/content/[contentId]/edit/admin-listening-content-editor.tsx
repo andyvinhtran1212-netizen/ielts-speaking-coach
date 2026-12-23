@@ -183,12 +183,14 @@ export function AdminListeningContentEditor({ contentId }: { contentId: string }
   if (loadError || !baseline || !draft) {
     return (
       <AdminV2Page className={cx('alme-shell', styles.shell)}>
-        <PageState
-          kind="error"
-          title="Không mở được trình chỉnh sửa"
-          body={loadError || 'Không có dữ liệu hợp lệ.'}
-          action={<Button variant="secondary" type="button" onClick={() => void load()}>Thử lại</Button>}
-        />
+        <div role="alert">
+          <PageState
+            kind="error"
+            title="Không mở được trình chỉnh sửa"
+            body={loadError || 'Không có dữ liệu hợp lệ.'}
+            action={<Button variant="secondary" type="button" onClick={() => void load()}>Thử lại</Button>}
+          />
+        </div>
       </AdminV2Page>
     );
   }

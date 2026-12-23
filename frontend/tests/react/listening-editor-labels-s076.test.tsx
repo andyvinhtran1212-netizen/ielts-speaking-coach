@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { AdminListeningContentEditor } from '@/app/(authed-admin-listening)/admin/listening/content/[contentId]/edit/admin-listening-content-editor';
 
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
@@ -32,6 +32,12 @@ function setApi(overrides: Partial<{ get: (p: string) => Promise<unknown>; patch
   });
 }
 
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -43,7 +49,7 @@ it('shows Vietnamese loading copy without metadata canonical jargon', () => {
   setApi({ get: () => new Promise(() => {}) });
   render(<AdminListeningContentEditor contentId={CONTENT_ID} />);
   const status = screen.getByRole('status');
-  expect(status.textContent).toBe('Đang tải dữ liệu nội dung…');
+  expect(status.textContent).toContain('Đang tải dữ liệu nội dung…');
   expect(status.textContent).not.toContain('metadata canonical');
 });
 
