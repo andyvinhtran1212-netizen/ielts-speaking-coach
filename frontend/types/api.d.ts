@@ -20350,6 +20350,12 @@ export interface components {
          *     the dashboard fires `draft_text=""` once when the textarea opens
          *     fresh, which seeds a row so subsequent debounced saves are pure
          *     UPDATEs (no first-keystroke INSERT delay).
+         *
+         *     `base_updated_at` (WRITING-DRAFT-SERIAL-1): the `updated_at` of the draft
+         *     this text replaces, null when there was none. When sent, the save applies
+         *     only to that exact revision; otherwise 409 `draft_changed`. A request the
+         *     client gave up on therefore cannot land over a later save. Clients that
+         *     leave it out keep the unconditional write.
          */
         DraftUpsert: {
             /**
@@ -20357,6 +20363,8 @@ export interface components {
              * @default
              */
             draft_text: string;
+            /** Base Updated At */
+            base_updated_at?: string | null;
         };
         /** DrillPlaybackCheckpoint */
         DrillPlaybackCheckpoint: {
