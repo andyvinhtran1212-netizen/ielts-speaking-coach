@@ -472,3 +472,18 @@ it('marks cached grid stale and restores delay note after a failed reload, then 
   expect(getMissingCell().className).not.toContain('is-stale');
   expect(screen.queryByText('Số bài nộp có thể trễ vài phút so với bảng hằng ngày.')).toBeNull();
 });
+
+it('opening the daily grid after performance keeps the note until performance is read again', async () => {
+  const calls: string[] = [];
+  mockWindowApi(async (path) => { calls.push(path); return path.includes('speaking-daily') ? DAILY_SAMPLE : PERF_SAMPLE; });
+  render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-active'])} />);
+  fireEvent.click(screen.getByRole('button', { name: /Hiệu suất Speaking/ }));
+  await screen.findByText('Thiếu 2 bài liên tiếp');
+  fireEvent.click(screen.getByRole('button', { name: /Bài Speaking hằng ngày/ }));
+  await screen.findByRole('region', { name: /Lưới bài Speaking hằng ngày/ });
+  await waitFor(() => {
+    const reads = calls.filter((path) => path.includes('speaking-performance')).length;
+    const note = Boolean(screen.queryByText('Số bài nộp có thể trễ vài phút so với bảng hằng ngày.'));
+    expect({ reads, note }).not.toEqual({ reads: 1, note: false });
+  });
+});

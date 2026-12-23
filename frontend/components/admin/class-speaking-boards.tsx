@@ -99,6 +99,9 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
   const mountedRef = useRef(true);
   const dailyInFlightRef = useRef(false);
   const pendingPerfAfterDailyRef = useRef(false);
+  const perfNeedsRereadRef = useRef(false);
+
+  perfNeedsRereadRef.current = perfOpen && perfOpenedWithoutDaily;
 
   const cancelDaily = useCallback(() => {
     dailySeqRef.current += 1;
@@ -179,7 +182,7 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
       setDaily(normalized);
       const reconciled = normalized.stale === false;
       setDailyReconciled(reconciled);
-      if (reconciled) setPerfOpenedWithoutDaily(false);
+      if (reconciled && perfNeedsRereadRef.current) pendingPerfAfterDailyRef.current = true;
       succeeded = reconciled;
     } catch (caught) {
       if (!mountedRef.current || seq !== dailySeqRef.current || controller.signal.aborted || isAbortError(caught)) return;
