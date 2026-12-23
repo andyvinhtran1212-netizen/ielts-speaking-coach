@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Field, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   assignListeningAlignmentTimestamps, assignListeningProportionalTimestamps,
@@ -13,6 +15,8 @@ import {
   normalizeListeningSegmentContent, normalizePendingListeningSegmentSave,
   parseListeningSegmentTime, splitListeningTranscript,
 } from '@/lib/admin-listening-segments-model.mjs';
+
+import styles from './admin-listening-segments.module.css';
 
 type Content = { id: string; title: string; transcript: string; durationSeconds: number; status: 'draft' | 'published' | 'archived'; audioUrl: string | null; sourceType: string | null; alignment: unknown };
 type Segment = { transcript: string; startSec: number; endSec: number };
@@ -38,6 +42,7 @@ const fingerprint = (draft: SegmentInput[]) => JSON.stringify(draft.map((item) =
 
 export function AdminListeningSegments({ contentId, requestedExerciseId }: { contentId: string; requestedExerciseId: string | null }) {
   const profile = useAdminProfile();
+  const confirmDescId = useId();
   const requestOrder = useRef(0);
   const account = useRef(profile.id);
   const leaving = useRef(false);
@@ -226,25 +231,195 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
     setDeleteIndex(null); setSwitchTarget(null); setConfirm(null);
   };
 
-  if (loading) return <main className="alse-shell"><div className="alse-state" role="status">Đang đọc content và Dictation blocks…</div></main>;
-  if (loadError || !content || !collection) return <main className="alse-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được trình phân câu</strong><span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></div><div className="alse-state-actions"><a className="adm-btn-secondary" href="/admin/listening">Về Listening</a><button className="adm-btn-primary" type="button" onClick={() => void load()}>Thử lại</button></div></main>;
+  if (loading) return <AdminV2Page className="alse-shell"><div className={styles.state} role="status">Đang đọc content và Dictation blocks…</div></AdminV2Page>;
+  if (loadError || !content || !collection) {
+    return (
+      <AdminV2Page className="alse-shell">
+        <Notice kind="error"><strong>Không mở được trình phân câu</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
+        <div className={styles.stateActions}>
+          <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
+          <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
+        </div>
+      </AdminV2Page>
+    );
+  }
 
-  return <main className="alse-shell">
-    <nav className="alse-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening">Nội dung Listening</a><span aria-hidden="true">/</span><a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a><span aria-hidden="true">/</span><span>Phân câu Dictation</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.title}</strong><span>{banner.text}</span></div>}
-    {collection.malformedCount > 0 && <div className="alc-banner is-error" role="alert"><strong>Editor đã khóa vì canonical sai contract</strong><span>Có {collection.malformedCount} Dictation row không đọc được. Không thể tạo hoặc cập nhật block cho tới khi dữ liệu được sửa.</span></div>}
-    <header className="alse-hero"><div><p className="alc-eyebrow">Listening · Soạn bài chép chính tả</p><h1>Phân câu và khóa timestamp</h1><p>Nghe, đặt ranh giới từng câu, rồi lưu đúng một block bằng exact identity và canonical readback.</p><code>{content.id}</code></div><dl><div><dt>Âm thanh</dt><dd>{formatListeningSegmentTime(content.durationSeconds)}</dd></div><div><dt>Nội dung gốc</dt><dd>{STATUS_LABEL[content.status]}</dd></div><div><dt>Khối</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div><div><dt>Số câu</dt><dd>{draft.length}</dd></div></dl></header>
-    {pending && <section className="alse-receipt" aria-labelledby="alse-pending"><div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="alse-pending">Lượt lưu cần đối chiếu</h2><p>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p></div><div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</button><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận & tải lại</button></div></section>}
-    {conflict && <section className="alse-receipt is-conflict" aria-labelledby="alse-conflict"><div><p className="alc-eyebrow">Xung đột phiên bản</p><h2 id="alse-conflict">Block đã đổi ở nơi khác</h2><p>Form này không ghi đè canonical. Tải snapshot mới trước khi sửa tiếp.</p></div><button className="adm-btn-primary" type="button" onClick={() => setConfirm('reload')}>Tải canonical mới</button></section>}
-    <section className="alse-workspace">
-      <div className="alse-main">
-        <section className="alse-card" aria-labelledby="alse-audio"><div className="alse-card-head"><div><p className="alc-eyebrow">1 · Nghe nguồn</p><h2 id="alse-audio">Âm thanh chuẩn</h2></div><button className="adm-btn-secondary" type="button" onClick={fullTrack}>Nghe toàn bài</button></div>{content.audioUrl ? <audio-player ref={(node) => { audioRef.current = node as AudioElement | null; }} src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} /> : <div className="alc-banner is-error" role="alert"><strong>Không có signed audio URL</strong><span>Không thể đánh dấu timestamp an toàn; thử tải lại content.</span></div>}</section>
-        <section className="alse-card" aria-labelledby="alse-source"><div className="alse-card-head"><div><p className="alc-eyebrow">2 · Tạo nháp</p><h2 id="alse-source">Transcript canonical</h2></div><span>{splitListeningTranscript(transcriptText).length} câu dự kiến</span></div><label className="alse-field" htmlFor="alse-transcript"><span>Chỉ đọc · sửa transcript ở Metadata trước khi phân câu</span><textarea id="alse-transcript" value={transcriptText} readOnly aria-readonly="true" /></label><div className="alse-inline-actions"><button className="adm-btn-primary" type="button" disabled={locked || !transcriptText.trim()} onClick={() => draft.length ? setConfirm('parse') : parseTranscript()}>Phân tách & ước tính timestamp</button><small>{content.alignment ? 'Ưu tiên alignment canonical.' : transcriptText.trim() ? 'Không có alignment; dùng tỷ lệ ký tự.' : 'Chưa có transcript; hãy thêm câu thủ công và đánh dấu trên audio.'}</small></div></section>
-        <section className="alse-card" aria-labelledby="alse-segments"><div className="alse-card-head"><div><p className="alc-eyebrow">3 · Kiểm tra ranh giới</p><h2 id="alse-segments">Danh sách câu</h2></div><button className="adm-btn-secondary" type="button" disabled={locked || draft.length >= MAX_LISTENING_SEGMENTS} onClick={() => { const previous = semantic(draft).at(-1)?.endSec || 0; const end = Math.min(content.durationSeconds, previous + 2); setDraft([...draft, { transcript: '', startText: formatListeningSegmentTime(previous), endText: end > previous ? formatListeningSegmentTime(end) : '' }]); }}>Thêm câu</button></div>{rowErrors.form && <div className="alc-banner is-error" role="alert"><strong>Danh sách chưa hợp lệ</strong><span>{rowErrors.form}</span></div>}<ol className="alse-segments">{draft.map((item, index) => <li key={index} className={rowErrors[index] ? 'is-error' : ''}><div className="alse-segment-index"><strong>#{index + 1}</strong><button type="button" aria-label={`Nghe đoạn câu ${index + 1}`} disabled={locked} onClick={() => preview(index)}>Nghe đoạn</button></div><label><span>Bản chép lời</span><textarea value={item.transcript} disabled={locked} onChange={(event) => updateRow(index, { transcript: event.target.value })} /></label><div className="alse-time-grid"><label><span>Bắt đầu</span><input inputMode="decimal" value={item.startText} disabled={locked} onChange={(event) => updateRow(index, { startText: event.target.value })} /></label><button type="button" aria-label={`Đánh dấu start câu ${index + 1}`} disabled={locked} onClick={() => mark(index, 'startText')}>Đánh dấu start</button><label><span>Kết thúc</span><input inputMode="decimal" value={item.endText} disabled={locked} onChange={(event) => updateRow(index, { endText: event.target.value })} /></label><button type="button" aria-label={`Đánh dấu end câu ${index + 1}`} disabled={locked} onClick={() => mark(index, 'endText')}>Đánh dấu end</button></div>{rowErrors[index] && <p className="alse-row-error" role="alert">{rowErrors[index]}</p>}<button className="alse-delete" type="button" aria-label={`Xóa câu ${index + 1}`} disabled={locked} onClick={() => { setDeleteIndex(index); setConfirm('delete'); }}>Xóa câu</button></li>)}</ol>{!draft.length && <div className="alse-empty"><strong>Chưa có câu nào</strong><span>Dùng transcript nguồn để tạo nháp, hoặc thêm từng câu thủ công.</span></div>}</section>
-      </div>
-      <aside className="alse-side"><section><p className="alc-eyebrow">Định danh khối</p><h2>{collection.items.length ? `${collection.items.length} Dictation block` : 'Chưa có block'}</h2>{collection.items.length > 0 && <label className="alse-field" htmlFor="alse-block"><span>Block đang sửa</span><select id="alse-block" value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>{!baseline && <option value="">Block mới #{orderNum}</option>}{collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.segments.length} câu</option>)}</select></label>}<button className="adm-btn-secondary" type="button" disabled={locked || Math.max(0, ...collection.items.map((item) => item.orderNum)) >= 200} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm Dictation block</button><dl><div><dt>Mã bài tập</dt><dd><code>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div><div><dt>Thứ tự</dt><dd><code>#{orderNum}</code></dd></div><div><dt>Phiên bản</dt><dd><code>{baseline?.updatedAt || 'expected_absent'}</code></dd></div><div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div></dl></section><section><p className="alc-eyebrow">Xuất bản</p><fieldset className="alse-status-options"><legend>Trạng thái đích</legend><label className="alse-radio"><input type="radio" name="status" checked={targetStatus === 'draft'} disabled={locked} onChange={() => setTargetStatus('draft')} /><span><strong>Bản nháp</strong><small>Chưa phục vụ người học.</small></span></label><label className="alse-radio"><input type="radio" name="status" checked={targetStatus === 'published'} disabled={locked} onChange={() => setTargetStatus('published')} /><span><strong>Xuất bản</strong><small>Chỉ khả dụng khi content cha cũng published.</small></span></label><label className="alse-radio"><input type="radio" name="status" checked={targetStatus === 'archived'} disabled={locked} onChange={() => setTargetStatus('archived')} /><span><strong>Lưu trữ</strong><small>Giữ block nhưng không phục vụ người học.</small></span></label></fieldset></section></aside>
-    </section>
-    <footer className="alse-actions"><div><strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong><span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `${draft.length} câu · ${STATUS_LABEL[targetStatus]}`}</span></div><div><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</button><button className="adm-btn-secondary" type="button" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : setDraft([])}>Hoàn tác</button><button className="adm-btn-primary" type="button" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>{busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}</button></div></footer>
-    <Dialog open={confirm !== null} title={confirm === 'parse' ? 'Thay toàn bộ các câu hiện tại?' : confirm === 'delete' ? `Xóa câu #${(deleteIndex ?? 0) + 1}?` : confirm === 'leave' ? 'Rời editor và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'} description={confirm === 'discard-pending' ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.' : 'Thay đổi chưa lưu sẽ không thể khôi phục.'} busy={false} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)}>Tiếp tục sửa</button><button className="adm-btn-danger" type="button" onClick={applyConfirm}>{confirm === 'delete' ? 'Xóa câu' : confirm === 'parse' ? 'Thay các câu' : confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</button></>} />
-  </main>;
+  return (
+    <AdminV2Page className="alse-shell">
+      <nav className={styles.breadcrumb} aria-label="Breadcrumb">
+        <a href="/admin/listening">Nội dung Listening</a>
+        <span aria-hidden="true">/</span>
+        <a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a>
+        <span aria-hidden="true">/</span>
+        <span>Phân câu Dictation</span>
+      </nav>
+      {banner && <Notice kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
+      {collection.malformedCount > 0 && <Notice kind="error"><strong>Editor đã khóa vì canonical sai contract</strong> <span>Có {collection.malformedCount} Dictation row không đọc được. Không thể tạo hoặc cập nhật block cho tới khi dữ liệu được sửa.</span></Notice>}
+      <header className={styles.hero}>
+        <div>
+          <p className={adminV2Styles.eyebrow}>Listening · Soạn bài chép chính tả</p>
+          <h1 className={styles.heroTitle}>Phân câu và khóa timestamp</h1>
+          <p className={styles.heroCopy}>Nghe, đặt ranh giới từng câu, rồi lưu đúng một block bằng exact identity và canonical readback.</p>
+          <code className={styles.heroCode}>{content.id}</code>
+        </div>
+        <dl className={styles.heroStats}>
+          <div><dt>Âm thanh</dt><dd>{formatListeningSegmentTime(content.durationSeconds)}</dd></div>
+          <div><dt>Nội dung gốc</dt><dd>{STATUS_LABEL[content.status]}</dd></div>
+          <div><dt>Khối</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div>
+          <div><dt>Số câu</dt><dd>{draft.length}</dd></div>
+        </dl>
+      </header>
+      {pending && (
+        <section className={styles.receipt} aria-labelledby="alse-pending">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p>
+            <h2 id="alse-pending" className={styles.receiptTitle}>Lượt lưu cần đối chiếu</h2>
+            <p className={styles.receiptCopy}>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p>
+          </div>
+          <div className={styles.receiptActions}>
+            <Button variant="primary" size="md" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</Button>
+            <Button variant="secondary" size="md" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận &amp; tải lại</Button>
+          </div>
+        </section>
+      )}
+      {conflict && (
+        <section className={cx(styles.receipt, styles.receiptConflict)} aria-labelledby="alse-conflict">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Xung đột phiên bản</p>
+            <h2 id="alse-conflict" className={styles.receiptTitle}>Block đã đổi ở nơi khác</h2>
+            <p className={styles.receiptCopy}>Form này không ghi đè canonical. Tải snapshot mới trước khi sửa tiếp.</p>
+          </div>
+          <Button variant="primary" size="md" onClick={() => setConfirm('reload')}>Tải canonical mới</Button>
+        </section>
+      )}
+      <section className={cx('alse-workspace', styles.workspace)}>
+        <div className={styles.main}>
+          <section className={styles.card} aria-labelledby="alse-audio">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>1 · Nghe nguồn</p><h2 id="alse-audio" className={styles.cardTitle}>Âm thanh chuẩn</h2></div>
+              <Button variant="secondary" size="sm" onClick={fullTrack}>Nghe toàn bài</Button>
+            </div>
+            <div className={styles.audioWrap}>
+              {content.audioUrl ? (
+                <audio-player ref={(node) => { audioRef.current = node as AudioElement | null; }} src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
+              ) : (
+                <Notice kind="error"><strong>Không có signed audio URL</strong> <span>Không thể đánh dấu timestamp an toàn; thử tải lại content.</span></Notice>
+              )}
+            </div>
+          </section>
+          <section className={styles.card} aria-labelledby="alse-source">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>2 · Tạo nháp</p><h2 id="alse-source" className={styles.cardTitle}>Transcript canonical</h2></div>
+              <span className={styles.cardMeta}>{splitListeningTranscript(transcriptText).length} câu dự kiến</span>
+            </div>
+            <AdminV2Field label="Chỉ đọc · sửa transcript ở Metadata trước khi phân câu" htmlFor="alse-transcript">
+              <textarea id="alse-transcript" className={styles.textarea} value={transcriptText} readOnly aria-readonly="true" />
+            </AdminV2Field>
+            <div className={styles.inlineActions}>
+              <Button variant="primary" size="md" disabled={locked || !transcriptText.trim()} onClick={() => draft.length ? setConfirm('parse') : parseTranscript()}>Phân tách &amp; ước tính timestamp</Button>
+              <small>{content.alignment ? 'Ưu tiên alignment canonical.' : transcriptText.trim() ? 'Không có alignment; dùng tỷ lệ ký tự.' : 'Chưa có transcript; hãy thêm câu thủ công và đánh dấu trên audio.'}</small>
+            </div>
+          </section>
+          <section className={styles.card} aria-labelledby="alse-segments">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>3 · Kiểm tra ranh giới</p><h2 id="alse-segments" className={styles.cardTitle}>Danh sách câu</h2></div>
+              <Button variant="secondary" size="sm" disabled={locked || draft.length >= MAX_LISTENING_SEGMENTS} onClick={() => { const previous = semantic(draft).at(-1)?.endSec || 0; const end = Math.min(content.durationSeconds, previous + 2); setDraft([...draft, { transcript: '', startText: formatListeningSegmentTime(previous), endText: end > previous ? formatListeningSegmentTime(end) : '' }]); }}>Thêm câu</Button>
+            </div>
+            {rowErrors.form && <Notice kind="error"><strong>Danh sách chưa hợp lệ</strong> <span>{rowErrors.form}</span></Notice>}
+            <ol className={cx('alse-segments', styles.segments)}>
+              {draft.map((item, index) => (
+                <li key={index} className={cx(styles.segmentItem, rowErrors[index] && styles.segmentError)}>
+                  <div className={styles.segmentIndex}>
+                    <strong>#{index + 1}</strong>
+                    <Button variant="secondary" size="sm" aria-label={`Nghe đoạn câu ${index + 1}`} disabled={locked} onClick={() => preview(index)}>Nghe đoạn</Button>
+                  </div>
+                  <AdminV2Field label="Bản chép lời">
+                    <textarea className={styles.textarea} value={item.transcript} disabled={locked} onChange={(event) => updateRow(index, { transcript: event.target.value })} />
+                  </AdminV2Field>
+                  <div className={styles.timeGrid}>
+                    <AdminV2Field label="Bắt đầu">
+                      <input className={styles.control} inputMode="decimal" value={item.startText} disabled={locked} onChange={(event) => updateRow(index, { startText: event.target.value })} />
+                    </AdminV2Field>
+                    <Button variant="secondary" size="md" aria-label={`Đánh dấu start câu ${index + 1}`} disabled={locked} onClick={() => mark(index, 'startText')}>Đánh dấu start</Button>
+                    <AdminV2Field label="Kết thúc">
+                      <input className={styles.control} inputMode="decimal" value={item.endText} disabled={locked} onChange={(event) => updateRow(index, { endText: event.target.value })} />
+                    </AdminV2Field>
+                    <Button variant="secondary" size="md" aria-label={`Đánh dấu end câu ${index + 1}`} disabled={locked} onClick={() => mark(index, 'endText')}>Đánh dấu end</Button>
+                  </div>
+                  {rowErrors[index] && <p className={styles.rowError} role="alert">{rowErrors[index]}</p>}
+                  <div>
+                    <Button variant="danger" size="sm" aria-label={`Xóa câu ${index + 1}`} disabled={locked} onClick={() => { setDeleteIndex(index); setConfirm('delete'); }}>Xóa câu</Button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            {!draft.length && <div className={styles.empty}><strong>Chưa có câu nào</strong><span>Dùng transcript nguồn để tạo nháp, hoặc thêm từng câu thủ công.</span></div>}
+          </section>
+        </div>
+        <aside className={styles.side}>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Định danh khối</p>
+            <h2 className={styles.cardTitle}>{collection.items.length ? `${collection.items.length} Dictation block` : 'Chưa có block'}</h2>
+            {collection.items.length > 0 && (
+              <AdminV2Field label="Block đang sửa" htmlFor="alse-block">
+                <select id="alse-block" className={styles.control} value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>
+                  {!baseline && <option value="">Block mới #{orderNum}</option>}
+                  {collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.segments.length} câu</option>)}
+                </select>
+              </AdminV2Field>
+            )}
+            <Button className={styles.fullBtn} variant="secondary" size="md" disabled={locked || Math.max(0, ...collection.items.map((item) => item.orderNum)) >= 200} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm Dictation block</Button>
+            <dl className={styles.metaList}>
+              <div><dt>Mã bài tập</dt><dd><code className={adminV2Styles.code}>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div>
+              <div><dt>Thứ tự</dt><dd><code className={adminV2Styles.code}>#{orderNum}</code></dd></div>
+              <div><dt>Phiên bản</dt><dd><code className={adminV2Styles.code}>{baseline?.updatedAt || 'expected_absent'}</code></dd></div>
+              <div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div>
+            </dl>
+          </section>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Xuất bản</p>
+            <fieldset className={styles.statusFieldset}>
+              <legend>Trạng thái đích</legend>
+              <label className={styles.radioOption}><input type="radio" name="status" checked={targetStatus === 'draft'} disabled={locked} onChange={() => setTargetStatus('draft')} /><span><strong>Bản nháp</strong><small>Chưa phục vụ người học.</small></span></label>
+              <label className={styles.radioOption}><input type="radio" name="status" checked={targetStatus === 'published'} disabled={locked} onChange={() => setTargetStatus('published')} /><span><strong>Xuất bản</strong><small>Chỉ khả dụng khi content cha cũng published.</small></span></label>
+              <label className={styles.radioOption}><input type="radio" name="status" checked={targetStatus === 'archived'} disabled={locked} onChange={() => setTargetStatus('archived')} /><span><strong>Lưu trữ</strong><small>Giữ block nhưng không phục vụ người học.</small></span></label>
+            </fieldset>
+          </section>
+        </aside>
+      </section>
+      <footer className={cx('alse-actions', styles.actions)}>
+        <div className={styles.actionsStatus}>
+          <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
+          <span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `${draft.length} câu · ${STATUS_LABEL[targetStatus]}`}</span>
+        </div>
+        <div className={styles.actionsButtons}>
+          <Button variant="secondary" size="md" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</Button>
+          <Button variant="secondary" size="md" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : setDraft([])}>Hoàn tác</Button>
+          <Button className="adm-btn-primary" variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
+            {busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}
+          </Button>
+        </div>
+      </footer>
+      <AdminV2Dialog
+        open={confirm !== null}
+        size="sm"
+        title={confirm === 'parse' ? 'Thay toàn bộ các câu hiện tại?' : confirm === 'delete' ? `Xóa câu #${(deleteIndex ?? 0) + 1}?` : confirm === 'leave' ? 'Rời editor và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'}
+        describedBy={confirmDescId}
+        busy={false}
+        onClose={() => setConfirm(null)}
+        actions={
+          <>
+            <Button variant="secondary" size="md" onClick={() => setConfirm(null)}>Tiếp tục sửa</Button>
+            <Button variant="danger" size="md" onClick={applyConfirm}>{confirm === 'delete' ? 'Xóa câu' : confirm === 'parse' ? 'Thay các câu' : confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</Button>
+          </>
+        }
+      >
+        <p id={confirmDescId} className={styles.confirmDesc}>
+          {confirm === 'discard-pending'
+            ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.'
+            : 'Thay đổi chưa lưu sẽ không thể khôi phục.'}
+        </p>
+      </AdminV2Dialog>
+    </AdminV2Page>
+  );
 }

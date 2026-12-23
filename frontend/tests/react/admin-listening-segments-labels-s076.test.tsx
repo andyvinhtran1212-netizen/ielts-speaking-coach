@@ -1,9 +1,16 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminListeningSegments } from '@/app/(authed-admin-listening)/admin/listening/segments/admin-listening-segments';
 
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-s076' }) }));
+
+beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminV2Dialog wraps native <dialog>).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 afterEach(() => {
   cleanup();

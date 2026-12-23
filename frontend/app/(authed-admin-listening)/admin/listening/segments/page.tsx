@@ -3,11 +3,13 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
 import HydratedSignal from '@/components/hydrated-signal';
 import LegacyModule from '@/components/legacy-module';
 import { redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
 import { AdminListeningSegments } from './admin-listening-segments';
+import styles from './admin-listening-segments.module.css';
 
 export const metadata: Metadata = {
   title: 'Phân câu Dictation · Admin Listening',
@@ -26,5 +28,5 @@ async function SegmentsRoute({ searchParams }: { searchParams: Promise<{ content
 }
 
 export default function AdminListeningSegmentsPage({ searchParams }: { searchParams: Promise<{ content_id?: string | string[]; exercise_id?: string | string[] }> }) {
-  return <Suspense fallback={<main className="alse-shell"><div className="alse-state" role="status">Đang mở trình phân câu…</div></main>}><SegmentsRoute searchParams={searchParams} /></Suspense>;
+  return <Suspense fallback={<AdminV2Page className="alse-shell"><div className={styles.state} role="status">Đang mở trình phân câu…</div></AdminV2Page>}><SegmentsRoute searchParams={searchParams} /></Suspense>;
 }
