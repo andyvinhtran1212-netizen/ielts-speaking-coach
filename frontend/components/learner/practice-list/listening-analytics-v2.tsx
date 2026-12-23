@@ -14,6 +14,7 @@ import { DataTable } from '@/components/ui/data-table';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { StatCard, StatCardGrid } from '@/components/ui/stat-card';
+import { getBrowserJson } from '@/lib/browser-api';
 import { oneOf } from '@/lib/practice-list-model.mjs';
 
 import styles from './listening-analytics-v2.module.css';
@@ -259,7 +260,7 @@ export function ListeningAnalyticsV2({ accountId }: { accountId: string }) {
   const query = useListQuery();
   const range = oneOf(query.params.get('range'), RANGES.map(([key]) => key)) || DEFAULT_RANGE;
   const { state, retry } = useListLoad(`${accountId}:${range}`, async (signal) => normalizeAnalytics(
-    await window.api.getWith<unknown>(`/api/listening/analytics?range=${encodeURIComponent(range)}`, undefined, { signal }),
+    await getBrowserJson('/api/listening/analytics', new URLSearchParams({ range }), signal),
   ));
 
   return (
