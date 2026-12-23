@@ -1421,3 +1421,7 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+
+## `course_required_sections` live lookup `db` kwarg — 2026-12-23 (mục 712 PR 2)
+
+- `backend/tests/test_course_mastery_gate.py::test_legacy_required_sections_use_the_live_bank_shape_once_snapshot_is_absent`: updated mock lambda for `_course_live_required_sections` to accept the optional `db=` keyword argument (`lambda bank_id, *_a, **_k: ...`); assertion unchanged.

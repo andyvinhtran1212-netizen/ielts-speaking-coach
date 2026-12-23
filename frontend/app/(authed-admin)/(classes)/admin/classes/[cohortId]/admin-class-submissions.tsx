@@ -6,11 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import { advancedVocabularyStudentState, canReturnSubmission, findAdvancedVocabularyEvidence, formatLeftChip, groupReportQuestions, grammarLessonResult, normalizeAdvancedVocabularyResult, normalizeEffort, normalizeStudentReport, normalizeTally, normalizeWriting } from '@/lib/admin-class-submissions-model.mjs';
+import { classifyLessonReportError, normalizeLessonReport } from '@/lib/course-lesson-report-model.mjs';
 
 import type { Banner } from './admin-class-detail-types';
+import { AdminClassLessonReport, type CourseLessonLearnerRow, type CourseLessonReport, type LessonReportError } from './admin-class-lesson-report';
 import type { AdvancedVocabularyResult, AdvancedVocabularyRewriteSubmission, AdvancedVocabularyStudentResult, EffortPayload, StudentReport, SubmissionWorkspaceProps, TallyPayload, TallyStudent, WritingPayload } from './admin-class-submissions-types';
 
-type View = 'tally' | 'effort' | 'student';
+type View = 'tally' | 'effort' | 'lessons' | 'student';
 const STATUS = { 'no-account': 'Chưa kích hoạt', missing: 'Không nộp', pending: 'Chưa nộp', late: 'Nộp trễ', submitted: 'Đã nộp' } as Record<string, string>;
 const EFFORT_BASE = { stalled: 'Bỏ dở', completing_sections: 'Còn phần chưa xong', needs_retry: 'Chưa đạt · cần làm lại', doing: 'Đang làm', done: 'Đã đạt', untouched: 'Chưa mở', no_account: 'Chưa kích hoạt' } as Record<string, string>;
 const NEXT = { passed: 'Đã đạt', completed: 'Đã hoàn thành một lượt', retake: 'Revision ngắn', retry_full: 'Làm lại toàn bộ' } as Record<string, string>;
@@ -119,6 +121,11 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
   const [view, setView] = useState<View>('tally');
   const [tally, setTally] = useState<TallyPayload | null>(null);
   const [effort, setEffort] = useState<EffortPayload | null>(null);
+  const [lessonReport, setLessonReport] = useState<CourseLessonReport | null>(null);
+  const [lessonLoading, setLessonLoading] = useState(false);
+  const [lessonError, setLessonError] = useState<LessonReportError | null>(null);
+  const [lessonTabVisible, setLessonTabVisible] = useState(false);
+  const [studentBackTarget, setStudentBackTarget] = useState<'tally' | 'lessons'>('tally');
   const [report, setReport] = useState<StudentReport | null>(null);
   const [advancedReport, setAdvancedReport] = useState<AdvancedVocabularyStudentResult | null>(null);
   const [writing, setWriting] = useState<WritingPayload | null>(null);
@@ -128,13 +135,52 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
   const [banner, setBanner] = useState<Banner>(null);
   const [returning, setReturning] = useState<TallyStudent | null>(null);
   const sequence = useRef(0);
+  const lessonSequence = useRef(0);
+  const lessonReturnStudentId = useRef<string | null>(null);
+  const studentHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const shouldFocusStudentHeading = useRef(false);
+  const tabFocusRaf = useRef<number | null>(null);
   const bankId = assignment.skill === 'course' ? assignment.content_id : null;
   const runtime = assignment.content_config?.runtime;
   const isAdvancedVocabulary = Boolean(runtime && typeof runtime === 'object' && !Array.isArray(runtime) && (runtime as { kind?: unknown }).kind === 'advanced_vocab');
+  const canHaveLessonReport = Boolean(bankId && !isAdvancedVocabulary);
   const resultOnly = assignment.content_config?.completion_mode === 'single_attempt';
   const grammarLesson = assignment.content_config?.assignment_type === 'grammar_lesson';
   const EFFORT = isAdvancedVocabulary ? { ...EFFORT_BASE, done: 'Đã hoàn tất' } : EFFORT_BASE;
   const canReturnWork = canReturnSubmission(assignment.status, tally?.sealed);
+
+  const loadLessonReport = useCallback(async (force = false) => {
+    if (!canHaveLessonReport) return;
+    const requestId = ++lessonSequence.current;
+    if (force) {
+      setLessonLoading(true);
+      setLessonError(null);
+    }
+    try {
+      const normalized = normalizeLessonReport(
+        await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}/lesson-report`),
+      ) as CourseLessonReport | null;
+      if (requestId !== lessonSequence.current) return;
+      if (!normalized) {
+        setLessonReport(null);
+        setLessonError({ kind: 'network', message: 'Dữ liệu báo cáo theo buổi không đúng định dạng.' });
+        setLessonTabVisible(true);
+        setLessonLoading(false);
+        return;
+      }
+      setLessonReport(normalized);
+      setLessonError(null);
+      setLessonTabVisible(normalized.lesson_tags !== 'none');
+      setLessonLoading(false);
+    } catch (caught) {
+      if (requestId !== lessonSequence.current) return;
+      const classified = classifyLessonReportError(caught) as LessonReportError;
+      setLessonReport(null);
+      setLessonError(classified);
+      setLessonTabVisible(classified.kind !== 'not_applicable');
+      setLessonLoading(false);
+    }
+  }, [assignment.id, canHaveLessonReport, cohortId]);
 
   const loadTally = useCallback(async (silent = false) => {
     const requestId = ++sequence.current;
@@ -149,13 +195,31 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
   }, [assignment.id, cohortId]);
 
   useEffect(() => {
-    setView('tally'); setTally(null); setEffort(null); setReport(null); setAdvancedReport(null); setWriting(null); setSelected(null); setBanner(null);
+    setView('tally'); setTally(null); setEffort(null); setLessonReport(null); setLessonError(null); setLessonLoading(false); setLessonTabVisible(false); setStudentBackTarget('tally'); lessonReturnStudentId.current = null; shouldFocusStudentHeading.current = false; setReport(null); setAdvancedReport(null); setWriting(null); setSelected(null); setBanner(null);
     void (async () => {
       const canonical = await loadTally();
       if (canonical && initialStudent) await openStudent(initialStudent);
     })();
+    if (canHaveLessonReport) void loadLessonReport(false);
     return () => { sequence.current += 1; };
-  }, [assignment.id, initialStudent, loadTally]);
+  }, [assignment.id, canHaveLessonReport, initialStudent, loadLessonReport, loadTally]);
+
+  useEffect(() => {
+    return () => {
+      lessonSequence.current += 1;
+      if (tabFocusRaf.current !== null) {
+        window.cancelAnimationFrame(tabFocusRaf.current);
+        tabFocusRaf.current = null;
+      }
+    };
+  }, [assignment.id]);
+
+  useEffect(() => {
+    if (!loading && view === 'student' && selected && shouldFocusStudentHeading.current) {
+      shouldFocusStudentHeading.current = false;
+      studentHeadingRef.current?.focus();
+    }
+  }, [loading, selected, view]);
 
   const loadEffort = async (force = false) => {
     if (!bankId) return;
@@ -166,8 +230,21 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
     catch (caught) { if (requestId === sequence.current) setError(messageOf(caught)); } finally { if (requestId === sequence.current) setLoading(false); }
   };
 
-  async function openStudent(row: { student_id?: string | null; studentId?: string | null; user_id?: string | null; userId?: string | null; name: string; has_writing?: boolean; hasWriting?: boolean }) {
+  async function openStudent(row: { student_id?: string | null; studentId?: string | null; user_id?: string | null; userId?: string | null; name: string; has_writing?: boolean; hasWriting?: boolean }, options?: { fromLessons?: boolean }) {
     const requestId = ++sequence.current;
+    if (tabFocusRaf.current !== null) {
+      window.cancelAnimationFrame(tabFocusRaf.current);
+      tabFocusRaf.current = null;
+    }
+    if (options?.fromLessons) {
+      setStudentBackTarget('lessons');
+      lessonReturnStudentId.current = row.student_id ?? row.studentId ?? null;
+      shouldFocusStudentHeading.current = true;
+    } else {
+      setStudentBackTarget('tally');
+      lessonReturnStudentId.current = null;
+      shouldFocusStudentHeading.current = false;
+    }
     const failures: string[] = [];
     const studentId = row.student_id ?? row.studentId ?? null;
     const hasWriting = row.has_writing ?? row.hasWriting ?? false;
@@ -203,14 +280,53 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
     if (requestId === sequence.current) { setError(failures.length ? failures.join(' ') : null); setLoading(false); }
   }
 
+  const inspectFromLessonReport = (learner: CourseLessonLearnerRow) => {
+    const tallyRow = tally?.students.find((item) => item.student_id === learner.student_id);
+    void openStudent(
+      {
+        student_id: learner.student_id,
+        name: learner.name || learner.student_code || 'Học viên',
+        has_writing: Boolean(tallyRow?.has_writing),
+      },
+      { fromLessons: true },
+    );
+  };
+
+  const backFromStudent = () => {
+    if (studentBackTarget === 'lessons' && lessonTabVisible) {
+      const returnId = lessonReturnStudentId.current;
+      setView('lessons');
+      if (returnId) {
+        window.requestAnimationFrame(() => {
+          const target = Array.from(document.querySelectorAll<HTMLElement>('[data-lesson-learner]'))
+            .find((node) => node.getAttribute('data-lesson-learner') === returnId);
+          target?.focus();
+        });
+      }
+      return;
+    }
+    setView('tally');
+  };
+
+  const openLessonsTab = () => {
+    sequence.current += 1;
+    setLoading(false);
+    setError(null);
+    setView('lessons');
+    if (!lessonReport && !lessonError && !lessonLoading) void loadLessonReport(true);
+  };
+
   const retryCurrent = () => {
     if (view === 'tally') return void loadTally();
     if (view === 'effort') return void loadEffort();
-    if (selected) void openStudent({ student_id: selected.studentId, user_id: selected.userId, name: selected.name, has_writing: selected.hasWriting });
+    if (view === 'lessons') return void loadLessonReport(true);
+    if (selected) void openStudent({ student_id: selected.studentId, user_id: selected.userId, name: selected.name, has_writing: selected.hasWriting }, studentBackTarget === 'lessons' ? { fromLessons: true } : undefined);
   };
 
   const moveInnerTab = (event: KeyboardEvent<HTMLButtonElement>, current: View) => {
-    const available: View[] = bankId ? ['tally', 'effort', 'student'] : ['tally', 'student'];
+    const available: View[] = bankId
+      ? (lessonTabVisible ? ['tally', 'effort', 'lessons', 'student'] : ['tally', 'effort', 'student'])
+      : ['tally', 'student'];
     const enabled = available.filter((item) => item !== 'student' || selected);
     const index = enabled.indexOf(current);
     let next: View | null = null;
@@ -221,8 +337,13 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
     if (!next) return;
     event.preventDefault();
     if (next === 'effort') void loadEffort();
+    else if (next === 'lessons') openLessonsTab();
     else { sequence.current += 1; setLoading(false); setError(null); setView(next); }
-    window.requestAnimationFrame(() => document.getElementById(`acs-tab-${next}`)?.focus());
+    if (tabFocusRaf.current !== null) window.cancelAnimationFrame(tabFocusRaf.current);
+    tabFocusRaf.current = window.requestAnimationFrame(() => {
+      tabFocusRaf.current = null;
+      document.getElementById(`acs-tab-${next}`)?.focus();
+    });
   };
 
   const returnWork = async () => {
@@ -235,7 +356,7 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
     const row = returning; setReturning(null); setLoading(true); setBanner(null);
     try {
       const result = await window.api.post<{ draft_restored?: number; audit_logged?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}/return/${encodeURIComponent(row.student_id)}`, {});
-      const canonical = await loadTally(true); await onMutation(); setView('tally'); setSelected(null); setWriting(null); setReport(null); setAdvancedReport(null); setEffort(null);
+      const canonical = await loadTally(true); await onMutation(); setView('tally'); setSelected(null); setWriting(null); setReport(null); setAdvancedReport(null); setEffort(null); setLessonReport(null); setLessonError(null); if (canHaveLessonReport) void loadLessonReport(true);
       const restored = Number(result?.draft_restored || 0);
       setBanner(canonical ? { kind: restored ? 'success' : 'error', text: restored ? `Đã trả bài. ${restored} câu đã được đưa lại vào ô nhập của học viên.` : 'Đã trả bài nhưng không khôi phục được câu nào; học viên phải viết lại.' } : { kind: 'error', text: 'Đã trả bài nhưng chưa đọc lại được sổ chuẩn.' });
       if (result?.audit_logged === false) setBanner({ kind: 'error', text: 'Đã trả bài nhưng không ghi được nhật ký thao tác.' });
@@ -244,11 +365,12 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
 
   return <section id="acx-panel-homework" className="acd-workspace acs-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
     <button className="adm-btn-link acs-back" type="button" onClick={onBack}>← {backLabel}</button>
-    <header className="acx-section-head"><div><p className="acd-eyebrow">Không gian nhận & chấm bài</p><h2>{assignment.title}</h2><p>{isAdvancedVocabulary ? 'Theo dõi mức độ hoàn tất và bằng chứng từng tương tác; bài này không có điểm tổng mặc định.' : assignment.skill === 'course' ? 'Đọc tình trạng, mức độ làm bài, từng câu và phần tự luận từ các sổ chuẩn.' : 'Đọc tình trạng từng học viên và mở đúng bài làm đã nộp.'}</p></div><button className="adm-btn-secondary" type="button" onClick={() => view === 'effort' ? void loadEffort(true) : view === 'student' ? retryCurrent() : void loadTally()} disabled={loading}>Tải lại</button></header>
+    <header className="acx-section-head"><div><p className="acd-eyebrow">Không gian nhận & chấm bài</p><h2>{assignment.title}</h2><p>{isAdvancedVocabulary ? 'Theo dõi mức độ hoàn tất và bằng chứng từng tương tác; bài này không có điểm tổng mặc định.' : assignment.skill === 'course' ? 'Đọc tình trạng, mức độ làm bài, từng câu và phần tự luận từ các sổ chuẩn.' : 'Đọc tình trạng từng học viên và mở đúng bài làm đã nộp.'}</p></div><button className="adm-btn-secondary" type="button" onClick={() => view === 'effort' ? void loadEffort(true) : view === 'lessons' ? void loadLessonReport(true) : view === 'student' ? retryCurrent() : void loadTally()} disabled={view === 'lessons' ? lessonLoading : loading}>Tải lại</button></header>
     <StatusBanner banner={banner} />
-    <nav className="acs-tabs" role="tablist" aria-label="Cách xem bài nộp"><button id="acs-tab-tally" type="button" role="tab" aria-controls={view === 'tally' && !loading && !error ? 'acs-panel-tally' : undefined} aria-selected={view === 'tally'} tabIndex={view === 'tally' ? 0 : -1} className={view === 'tally' ? 'is-active' : ''} onKeyDown={(event) => moveInnerTab(event, 'tally')} onClick={() => { sequence.current += 1; setLoading(false); setError(null); setView('tally'); }}>{bankId ? 'Tổng kết' : 'Ai nộp'}</button>{bankId && <button id="acs-tab-effort" type="button" role="tab" aria-controls={view === 'effort' && !loading && !error ? 'acs-panel-effort' : undefined} aria-selected={view === 'effort'} tabIndex={view === 'effort' ? 0 : -1} className={view === 'effort' ? 'is-active' : ''} onKeyDown={(event) => moveInnerTab(event, 'effort')} onClick={() => void loadEffort()}>Tiến độ lớp</button>}<button id="acs-tab-student" type="button" role="tab" aria-controls={view === 'student' && !loading && selected ? 'acs-panel-student' : undefined} aria-selected={view === 'student'} tabIndex={view === 'student' ? 0 : -1} className={view === 'student' ? 'is-active' : ''} disabled={!selected} onKeyDown={(event) => moveInnerTab(event, 'student')} onClick={() => selected && setView('student')}>Inspect học viên</button></nav>
-    {error && view !== 'student' && <div className="acd-state is-error" role="alert"><strong>Không đọc được dữ liệu mới nhất</strong><span>{error}</span><button className="adm-btn-secondary" type="button" onClick={retryCurrent}>Thử lại</button></div>}
-    {loading && !error && <div className="acd-state" role="status"><strong>Đang đối chiếu bài nộp…</strong><span>Hệ thống đang đọc các lượt làm và sổ bài giao chuẩn.</span></div>}
+    <nav className="acs-tabs" role="tablist" aria-label="Cách xem bài nộp"><button id="acs-tab-tally" type="button" role="tab" aria-controls={view === 'tally' && !loading && !error ? 'acs-panel-tally' : undefined} aria-selected={view === 'tally'} tabIndex={view === 'tally' ? 0 : -1} className={view === 'tally' ? 'is-active' : ''} onKeyDown={(event) => moveInnerTab(event, 'tally')} onClick={() => { sequence.current += 1; setLoading(false); setError(null); setView('tally'); }}>{bankId ? 'Tổng kết' : 'Ai nộp'}</button>{bankId && <button id="acs-tab-effort" type="button" role="tab" aria-controls={view === 'effort' && !loading && !error ? 'acs-panel-effort' : undefined} aria-selected={view === 'effort'} tabIndex={view === 'effort' ? 0 : -1} className={view === 'effort' ? 'is-active' : ''} onKeyDown={(event) => moveInnerTab(event, 'effort')} onClick={() => void loadEffort()}>Tiến độ lớp</button>}{lessonTabVisible && <button id="acs-tab-lessons" type="button" role="tab" aria-controls={view === 'lessons' ? 'acs-panel-lessons' : undefined} aria-selected={view === 'lessons'} tabIndex={view === 'lessons' ? 0 : -1} className={view === 'lessons' ? 'is-active' : ''} onKeyDown={(event) => moveInnerTab(event, 'lessons')} onClick={openLessonsTab}>Theo buổi</button>}<button id="acs-tab-student" type="button" role="tab" aria-controls={view === 'student' && !loading && selected ? 'acs-panel-student' : undefined} aria-selected={view === 'student'} tabIndex={view === 'student' ? 0 : -1} className={view === 'student' ? 'is-active' : ''} disabled={!selected} onKeyDown={(event) => moveInnerTab(event, 'student')} onClick={() => selected && setView('student')}>Inspect học viên</button></nav>
+    {error && view !== 'student' && view !== 'lessons' && <div className="acd-state is-error" role="alert"><strong>Không đọc được dữ liệu mới nhất</strong><span>{error}</span><button className="adm-btn-secondary" type="button" onClick={retryCurrent}>Thử lại</button></div>}
+    {loading && !error && view !== 'lessons' && <div className="acd-state" role="status"><strong>Đang đối chiếu bài nộp…</strong><span>Hệ thống đang đọc các lượt làm và sổ bài giao chuẩn.</span></div>}
+    {view === 'lessons' && lessonTabVisible && <AdminClassLessonReport loading={lessonLoading} error={lessonError} report={lessonReport} onRetry={() => void loadLessonReport(true)} onInspectStudent={inspectFromLessonReport} />}
     {!loading && !error && view === 'tally' && tally && <div id="acs-panel-tally" role="tabpanel" aria-labelledby="acs-tab-tally" className="acs-tally">
       {bankId ? <section className="acs-outcomes" aria-label="Tổng kết kết quả học tập">
         <article data-kind="passed"><strong>{resultOnly ? tally.counts.completed : tally.counts.passed}</strong><span>{isAdvancedVocabulary || resultOnly ? 'Đã hoàn tất' : 'Đã đạt'}</span></article>
@@ -282,7 +404,7 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
       {!effort.students.length ? <div className="acd-state"><strong>{effort.stale ? 'Chưa đọc được danh sách lượt làm' : 'Chưa có ai mở bài này'}</strong><span>{effort.stale ? 'Không kết luận đây là danh sách rỗng; hãy tải lại.' : 'Bảng sẽ xuất hiện khi học viên bắt đầu làm bài.'}</span></div> : <><div className="acd-table-scroll" tabIndex={0}><table className="acd-table"><thead><tr><th>Học viên</th><th>Tình trạng</th><th>Hoàn thành</th><th>{effort.advanced_vocab ? 'Lượt tương tác' : 'Lượt đã chấm'}</th><th>{effort.advanced_vocab ? 'Chính sách điểm' : 'Điểm tổng gần nhất'}</th><th>Thời gian các lượt</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{effort.students.map((row) => { const rosterHasStudent = row.student_id != null && Object.prototype.hasOwnProperty.call(memberNames, row.student_id); const name = row.student_id ? memberNames[row.student_id] || (memberNamesAvailable ? 'Học viên đã rời lớp' : 'Không đọc được tên học viên') : 'Học viên đã rời lớp'; const tallyRow = row.student_id ? tally?.students.find((item) => item.student_id === row.student_id) : null; const unactivated = row.student_id != null && memberNamesAvailable && rosterHasStudent && memberUserIds[row.student_id] == null; const missing = row.missing_sections.map((section) => section.label).join(', '); const average = row.attempts && row.attempt_minutes ? Math.round(row.attempt_minutes / row.attempts) : null; return <tr key={row.student_id || row.user_id}><td>{name}{unactivated && <small className="acs-account-note">Chưa kích hoạt</small>}{row.flags.length > 0 && <small className="acs-row-flag">{row.flags[0].label}</small>}</td><td><span className={`adm-status-pill ${row.state === 'done' ? 'is-active' : row.state === 'stalled' || row.state === 'needs_retry' ? 'is-warning' : 'is-archived'}`}>{resultOnly && row.state === 'done' ? 'Đã hoàn thành' : EFFORT[row.state] || row.state}</span></td><td>{row.sections_total ? <>{row.sections_done}/{row.sections_total} phần{missing && <small>Thiếu {missing}</small>}</> : `${row.stages_done}${effort.stages_total ? `/${effort.stages_total}` : ''} chặng`}</td><td>{row.attempts}</td><td>{effort.advanced_vocab ? 'Không chấm' : row.combined_pct == null ? '—' : <>{Math.round(row.combined_pct)}%<small>{resultOnly ? 'Kết quả một lượt' : `Ngưỡng ${row.pass_pct ?? '—'}%`}</small></>}</td><td>{row.attempt_minutes ? <>{row.attempt_minutes}′ tổng{average != null && <small>≈ {average}′/lượt</small>}</> : row.minutes == null ? '—' : `${row.minutes}′`}</td><td><button className="adm-btn-secondary adm-btn-sm" type="button" disabled={!row.user_id} onClick={() => void openStudent({ student_id: row.student_id, user_id: row.user_id, name, has_writing: tallyRow?.has_writing || row.wrote })}>Inspect</button></td></tr>; })}</tbody></table></div><p className="acd-muted">Thời gian là tổng thời gian phần được mở trong từng lượt; phần “rời máy” chỉ là ước tính và không được dùng để kết luận gian lận.{effort.advanced_vocab ? ' Writing và Speaking chỉ là nội dung tham khảo, không nộp và không chấm mặc định.' : ''}</p></>}
       {effort.axes.length > 0 && <section className="acs-class-axes"><header><div><p className="acd-eyebrow">Misconception cấp lớp</p><h3>Cả lớp vướng ở đâu</h3></div><span>Dữ liệu trắc nghiệm lượt đầu</span></header>{effort.axes.map((axis) => <div key={axis.axis} data-sample={axis.sample_low ? 'low' : 'enough'}><span>{axis.axis}</span><strong>{axis.affected_students}/{axis.student_sample} học viên</strong><em>{axis.sample_low ? 'Mẫu nhỏ · chỉ tham khảo · ' : ''}{axis.attempted ? `${Math.round((axis.wrong_rate || 0) * 100)}% câu sai · ` : ''}{axis.median_sec == null ? '—' : `${axis.median_sec}s trung vị`}</em></div>)}</section>}
     </div>}
-    {!loading && view === 'student' && selected && <div id="acs-panel-student" role="tabpanel" aria-labelledby="acs-tab-student" className="acs-student"><header><div><p className="acd-eyebrow">Bài từng em</p><h3>{selected.name}</h3></div><button className="adm-btn-secondary" type="button" onClick={() => setView('tally')}>Về bảng tổng kết</button></header>{error && <div className="acd-warning" role="alert">{error} Phần đã đọc được vẫn hiển thị bên dưới.<button className="adm-btn-secondary" type="button" onClick={retryCurrent}>Thử lại</button></div>}{writing && <WritingReport data={writing} />}{advancedReport && <AdvancedVocabularyReport data={advancedReport} />}{report && <Report report={report} />}{!writing && !report && !advancedReport && <p className={effort?.stale ? 'acd-warning' : 'acd-muted'}>{effort?.stale ? 'Chưa đối chiếu được bài chi tiết từ dữ liệu hiện tại; hãy tải lại báo cáo.' : 'Chưa có bài chi tiết để đọc.'}</p>}</div>}
+    {!loading && view === 'student' && selected && <div id="acs-panel-student" role="tabpanel" aria-labelledby="acs-tab-student" className="acs-student"><header><div><p className="acd-eyebrow">Bài từng em</p><h3 id="acs-student-heading" ref={studentHeadingRef} tabIndex={-1}>{selected.name}</h3></div><button className="adm-btn-secondary" type="button" onClick={backFromStudent}>{studentBackTarget === 'lessons' && lessonTabVisible ? 'Quay lại' : 'Về bảng tổng kết'}</button></header>{error && <div className="acd-warning" role="alert">{error} Phần đã đọc được vẫn hiển thị bên dưới.<button className="adm-btn-secondary" type="button" onClick={retryCurrent}>Thử lại</button></div>}{writing && <WritingReport data={writing} />}{advancedReport && <AdvancedVocabularyReport data={advancedReport} />}{report && <Report report={report} />}{!writing && !report && !advancedReport && <p className={effort?.stale ? 'acd-warning' : 'acd-muted'}>{effort?.stale ? 'Chưa đối chiếu được bài chi tiết từ dữ liệu hiện tại; hãy tải lại báo cáo.' : 'Chưa có bài chi tiết để đọc.'}</p>}</div>}
     <Dialog open={Boolean(returning)} title="Trả bài cho học viên làm lại?" description="Lượt nộp hiện tại không còn tính là đã nộp. Bài cũ và bản chấm vẫn được giữ; câu đã viết sẽ được khôi phục nếu còn bản nháp hợp lệ. Chỉ thực hiện được khi bài còn nhận nộp." busy={loading} onClose={() => setReturning(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setReturning(null)} disabled={loading}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void returnWork()} disabled={loading}>Trả bài</button></>} />
   </section>;
 }
