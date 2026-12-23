@@ -85,9 +85,9 @@ describe('Library frame (FR-001, FR-002, FR-003)', () => {
     const code = LAYOUT.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
     const frame = FRAME.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
     // PublicLibraryLayout -> LibraryFrame -> PublicShell(active="library") rendering is
-    // verified behaviorally in frontend/tests/react/site-operator-shells.test.tsx (TESTPOLICY-0057).
-    assert.match(frame, /<SessionShell /);
-    assert.match(frame, /from '@\/components\/ui\/shell\/session-shell'/);
+    // verified behaviorally in frontend/tests/react/site-operator-shells.test.tsx and
+    // LibraryFrame's single SessionShell contract is verified in
+    // frontend/tests/react/ui/session-shell-remount-661.test.tsx (TESTPOLICY-0057).
     // Library reading never needs an activated account (FR-001).
     assert.match(frame, /<AuthProvider>/);
     assert.doesNotMatch(frame, /activationGate/);
