@@ -495,17 +495,20 @@ async def start_listening_test_attempt(
         raise HTTPException(422, "standalone cannot be combined with class_item")
 
     # Verify the test is published + has audio.
-    test_res = (
-        supabase_admin.table("listening_tests")
-        .select("id,test_id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
-                "assembled_audio_storage_path,scoring_policy,content_package_id,test_type,programme_id,metadata")
-        .eq("id", test_id)
-        .limit(1)
-        .execute()
-    )
-    if not test_res.data or test_res.data[0].get("status") != "published":
-        raise HTTPException(404, "Test bundle not found or not published")
-    test_row = test_res.data[0]
+    def _load_published_test():
+        res = (
+            supabase_admin.table("listening_tests")
+            .select("id,test_id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
+                    "assembled_audio_storage_path,scoring_policy,content_package_id,test_type,programme_id,metadata")
+            .eq("id", test_id)
+            .limit(1)
+            .execute()
+        )
+        if not res.data or res.data[0].get("status") != "published":
+            raise HTTPException(404, "Test bundle not found or not published")
+        return res.data[0]
+
+    test_row = await asyncio.to_thread(_load_published_test)
     if blackeye.is_blackeye(test_row):
         # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
         await ablock_new_work_unless_resuming(lambda: _has_blackeye_attempt(user["id"], test_id))
@@ -519,9 +522,17 @@ async def start_listening_test_attempt(
         return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "private, no-store"})
     if body and body.blackeye_binding is not None:
         raise HTTPException(422, "Black Eye binding does not match target.")
-    decision = _assert_listening_exam_content_allowed(test_row, user.get("id"), class_item,
-        purpose=body.purpose if body and body.purpose else "delivery",
-        sitting_id=body.mock_sitting_id if body else None, allow_admission=True)
+    def _check_exam_content_allowed():
+        return _assert_listening_exam_content_allowed(
+            test_row,
+            user.get("id"),
+            class_item,
+            purpose=body.purpose if body and body.purpose else "delivery",
+            sitting_id=body.mock_sitting_id if body else None,
+            allow_admission=True,
+        )
+
+    decision = await asyncio.to_thread(_check_exam_content_allowed)
     await run_in_threadpool(
         cambridge_access_gate.require_active_cohort_for_cambridge,
         supabase_admin,
@@ -536,13 +547,23 @@ async def start_listening_test_attempt(
         if standalone or class_item:
             raise HTTPException(422, "mock_delivery cannot be combined with standalone or class_item")
         from services.mock_paper_policy import admit_mock_attempt
+        from services.mock_attempt_flags import review_flag_state
         admit_start()
-        admitted = admit_mock_attempt(supabase_admin, "listening", test_id, user["id"],
-            decision["mock_sitting_id"], affinity_protocol=body.renderer_affinity_protocol if body else None)
+        admitted = await asyncio.to_thread(
+            admit_mock_attempt,
+            supabase_admin,
+            "listening",
+            test_id,
+            user["id"],
+            decision["mock_sitting_id"],
+            affinity_protocol=body.renderer_affinity_protocol if body else None,
+        )
         bind_owned_attempt({"id": admitted["attempt_id"], "test_id": test_id,
             "user_id": user["id"], "status": admitted["status"]}, started=not admitted.get("acquired_existing"))
-        from services.mock_attempt_flags import review_flag_state
-        return {**admitted, **review_flag_state(supabase_admin, "listening", {"id": admitted["attempt_id"]})}
+        flags = await asyncio.to_thread(
+            review_flag_state, supabase_admin, "listening", {"id": admitted["attempt_id"]},
+        )
+        return {**admitted, **flags}
 
     # FR-016 maintenance: the mock_delivery branch above is part of a running
     # sitting and already returned. Standalone programme forms resume-or-create,
@@ -562,7 +583,8 @@ async def start_listening_test_attempt(
 
     if class_item:
         try:
-            validate_class_item_for_test(
+            await asyncio.to_thread(
+                validate_class_item_for_test,
                 supabase_admin, user["id"], class_item,
                 skill="listening", test_id=test_id,
             )
@@ -578,8 +600,8 @@ async def start_listening_test_attempt(
     admit_start()
     affinity_aware = body is not None and body.renderer_affinity_protocol == "claim-v1"
     if standalone and test_row.get("scoring_policy") == "report_only":
-        try:
-            acquired = supabase_admin.rpc(
+        def _acquire_programme_attempt():
+            return supabase_admin.rpc(
                 "fn_acquire_listening_programme_attempt_v2",
                 {
                     "p_test_id": test_id,
@@ -589,6 +611,9 @@ async def start_listening_test_attempt(
                     ),
                 },
             ).execute()
+
+        try:
+            acquired = await asyncio.to_thread(_acquire_programme_attempt)
         except Exception as exc:
             if "listening_programme_new_starts_paused" in str(exc):
                 raise HTTPException(
@@ -621,13 +646,19 @@ async def start_listening_test_attempt(
             "renderer_affinity": acquired_row.get("attempt_renderer_affinity"),
         }
         bind_owned_attempt(observation_row, started=created)
-        canonical = _fetch_attempt_or_404(attempt_id, user["id"])
         from services.mock_paper_policy import attempt_receipt, guard_owned_attempt
         from services.mock_attempt_flags import review_flag_state
-        guard_owned_attempt(supabase_admin, "listening", canonical, purpose="resume")
+
+        def _load_guarded_programme_attempt():
+            canonical = _fetch_attempt_or_404(attempt_id, user["id"])
+            guard_owned_attempt(supabase_admin, "listening", canonical, purpose="resume")
+            flags = review_flag_state(supabase_admin, "listening", canonical)
+            return canonical, flags
+
+        canonical, flags = await asyncio.to_thread(_load_guarded_programme_attempt)
         return {
             **attempt_receipt(canonical),
-            **review_flag_state(supabase_admin, "listening", canonical),
+            **flags,
             "attempt_id": attempt_id,
             "status": observation_row["status"],
             "started_at": acquired_row.get("attempt_started_at"),
@@ -657,50 +688,68 @@ async def start_listening_test_attempt(
     # attempt, so refuse here and leave it open; legacy attempts restart as
     # before. The bulk UPDATE below also requires "not guarded" so an attempt
     # that becomes guarded after this check is left alone too.
-    column_known, guarded_open = await asyncio.to_thread(_open_guarded_attempts, _open_scope)
-    if guarded_open:
-        raise _lease_conflict("attempt_guarded")
-    abandon_query = _open_scope(
-        supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
-    if column_known:
-        abandon_query = abandon_query.is_("write_guard_at", "null")
-    abandoned_result = abandon_query.execute()
-    if column_known and (await asyncio.to_thread(_open_guarded_attempts, _open_scope))[1]:
-        raise _lease_conflict("attempt_guarded")
-    note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
-
-    attempt_id = str(uuid.uuid4())
-    started_at = datetime.now(timezone.utc).isoformat()
-    expires_at = resume_expires_at(started_at)
-    payload = {
-        "id":      attempt_id,
-        "test_id": test_id,
-        "user_id": user["id"],
-        "attempt_purpose": decision["attempt_purpose"],
-        "status":  "in_progress",
-        "answers": [],
-        "scoring_policy": test_row.get("scoring_policy") or "diagnostic",
-        "started_at": started_at,
-        "resume_expires_at": expires_at,
-    }
-    if affinity_aware:
-        payload["renderer_affinity"] = None
-    # Class homework: stamp WHICH task this is being done for, so the ledger
-    # never has to work it out afterwards (mig 181).
-    if class_item:
-        payload["class_assignment_item_id"] = class_item
-    inserted = (
-        supabase_admin.table("listening_test_attempts")
-        .insert(payload)
-        .execute()
-    )
-    bind_owned_attempt(payload, started=True)
     from services.mock_paper_policy import attempt_receipt
     from services.mock_attempt_flags import review_flag_state
-    canonical = inserted.data[0] if inserted.data else payload
+
+    def _abandon_and_insert_start():
+        column_known, guarded_open = _open_guarded_attempts(_open_scope)
+        if guarded_open:
+            raise _lease_conflict("attempt_guarded")
+        abandon_query = _open_scope(
+            supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
+        if column_known:
+            abandon_query = abandon_query.is_("write_guard_at", "null")
+        abandoned_result = abandon_query.execute()
+        if column_known and _open_guarded_attempts(_open_scope)[1]:
+            # Exact legacy behavior (C3): do not record abandoned evidence when
+            # the second lease check refuses before INSERT.
+            raise _lease_conflict("attempt_guarded")
+
+        new_attempt_id = str(uuid.uuid4())
+        new_started_at = datetime.now(timezone.utc).isoformat()
+        new_expires_at = resume_expires_at(new_started_at)
+        new_payload = {
+            "id":      new_attempt_id,
+            "test_id": test_id,
+            "user_id": user["id"],
+            "attempt_purpose": decision["attempt_purpose"],
+            "status":  "in_progress",
+            "answers": [],
+            "scoring_policy": test_row.get("scoring_policy") or "diagnostic",
+            "started_at": new_started_at,
+            "resume_expires_at": new_expires_at,
+        }
+        if affinity_aware:
+            new_payload["renderer_affinity"] = None
+        # Class homework: stamp WHICH task this is being done for, so the ledger
+        # never has to work it out afterwards (mig 181).
+        if class_item:
+            new_payload["class_assignment_item_id"] = class_item
+        try:
+            inserted = (
+                supabase_admin.table("listening_test_attempts")
+                .insert(new_payload)
+                .execute()
+            )
+        except Exception as insert_exc:
+            # C3: surface abandoned_result so the event loop still calls
+            # note_abandoned_exam_attempts before re-raising the INSERT error.
+            return abandoned_result, None, insert_exc
+        canonical = inserted.data[0] if inserted.data else new_payload
+        return abandoned_result, (new_payload, canonical, new_attempt_id, new_started_at, new_expires_at), None
+
+    abandoned_result, created_bundle, insert_exc = await asyncio.to_thread(_abandon_and_insert_start)
+    note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
+    if insert_exc is not None:
+        raise insert_exc
+    payload, canonical, attempt_id, started_at, expires_at = created_bundle
+    bind_owned_attempt(payload, started=True)
+    # Run review_flag_state AFTER bind_owned_attempt (F1 / C4 order): if it raises,
+    # both note_abandoned_exam_attempts and bind_owned_attempt have already fired.
+    flags = await asyncio.to_thread(review_flag_state, supabase_admin, "listening", canonical)
     return {
         **attempt_receipt(canonical),
-        **review_flag_state(supabase_admin, "listening", canonical),
+        **flags,
         "attempt_id": attempt_id,
         "status": "in_progress",
         "started_at": started_at,
@@ -1778,7 +1827,7 @@ async def submit_listening_test_attempt(
     from services import listening_test_grader as grader
 
     user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
     bind_owned_attempt(attempt)
     if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
         from fastapi.encoders import jsonable_encoder
@@ -1788,10 +1837,15 @@ async def submit_listening_test_attempt(
                             headers={"Cache-Control": "private, no-store"})
     if attempt.get("status") == "submitted":
         if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
-            exercise_rows = _practice_exercise_payloads(attempt["test_id"])
-            report = grader.grade_report_only_attempt(
-                attempt.get("answers") or [], exercise_rows, source_required=_source_required_for_test(attempt["test_id"]),
-            )
+            def _replay_report_only():
+                exercise_rows = _practice_exercise_payloads(attempt["test_id"])
+                return grader.grade_report_only_attempt(
+                    attempt.get("answers") or [],
+                    exercise_rows,
+                    source_required=_source_required_for_test(attempt["test_id"]),
+                )
+
+            report = await asyncio.to_thread(_replay_report_only)
             stored_summary = attempt.get("result_summary") or {}
             stored_details = attempt.get("grading_details") or []
             if stored_summary:
@@ -1807,7 +1861,9 @@ async def submit_listening_test_attempt(
         # Lost-ACK reconciliation for the 4-skill mock parent. Retrying a
         # committed sealed submit must return the same opaque receipt; normal
         # attempts keep the historical 422 and never expose a second result.
-        if _mock_sealed(attempt):
+        def _replay_sealed_receipt():
+            if not _mock_sealed(attempt):
+                return None
             receipt = {
                 "received": True, "sitting_id": attempt["sitting_id"], "sealed": True
             }
@@ -1818,6 +1874,10 @@ async def submit_listening_test_attempt(
             if capture:
                 receipt.update(capture)
             return receipt
+
+        sealed_receipt = await asyncio.to_thread(_replay_sealed_receipt)
+        if sealed_receipt is not None:
+            return sealed_receipt
         raise HTTPException(422, "Attempt đã submit rồi — không thể submit lại.")
     if attempt.get("status") != "in_progress":
         raise HTTPException(422, "Attempt status không hợp lệ.")
@@ -1827,10 +1887,10 @@ async def submit_listening_test_attempt(
     await asyncio.to_thread(
         require_class_attempt_accepts_work, supabase_admin, attempt, surface="listening")
     # An answer PATCH (fn_upsert_listening_answer) can commit while the gate
-    # above awaits. Grade the answers of this re-read (the last await before
-    # grading), and bind both finalize UPDATEs to exactly that array: a save
-    # landing after it misses the CAS and the submit 409s, never a grade that
-    # drops the answer.
+    # above awaits. Safety after this re-read comes from the conditional CAS
+    # UPDATE below (status='in_progress' + exact graded answers JSON +
+    # resume_expires_at > now + lease/guard token): a save landing after it
+    # misses the CAS and the submit 409s, never dropping the answer.
     attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
     if attempt.get("status") != "in_progress":
         raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
@@ -1847,53 +1907,115 @@ async def submit_listening_test_attempt(
         _require_current_lease_token(attempt, lease_bind)
     graded_answers = attempt.get("answers") or []
 
-    # Pull the test's exercises + extract the answer key.
+    # Block (1): guard, marking snapshot, sections/exercises, and source_required in one thread.
     test_id = attempt["test_id"]
+    is_report_only = (attempt.get("scoring_policy") or "diagnostic") == "report_only"
     from services.mock_paper_policy import load_marking_snapshot, guard_owned_attempt
-    guard_owned_attempt(supabase_admin, "listening", attempt, purpose="submit")
-    marking_snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
-    if marking_snapshot is not None:
-        from types import SimpleNamespace
-        ex_res = SimpleNamespace(data=marking_snapshot["marking_rows"])
-    else:
-        sec_res = (
-            supabase_admin.table("listening_content")
-            .select("id")
-            .eq("test_id", test_id)
-            .execute()
-        )
-        section_ids = [r["id"] for r in (sec_res.data or [])]
-        if not section_ids:
-            raise HTTPException(500, "Test bundle thiếu section rows.")
 
-        ex_res = (
-            supabase_admin.table("listening_exercises")
-            .select("payload")
-            .in_("content_id", section_ids)
-            .execute()
-        )
-    if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
-        report = grader.grade_report_only_attempt(
-            graded_answers, ex_res.data or [], source_required=_source_required_for_test(test_id),
-        )
-        summary = {
-            key: report[key] for key in (
-                "checked_count", "correct_count", "unscored_count",
-                "blank_count", "technical_error_count", "completion_count",
-                "item_count",
+    def _prepare_submit_inputs():
+        guard_owned_attempt(supabase_admin, "listening", attempt, purpose="submit")
+        marking_snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
+        if marking_snapshot is not None:
+            ex_rows = marking_snapshot["marking_rows"] or []
+        else:
+            sec_res = (
+                supabase_admin.table("listening_content")
+                .select("id")
+                .eq("test_id", test_id)
+                .execute()
             )
-        }
+            section_ids = [r["id"] for r in (sec_res.data or [])]
+            if not section_ids:
+                raise HTTPException(500, "Test bundle thiếu section rows.")
+            ex_rows = (
+                supabase_admin.table("listening_exercises")
+                .select("payload")
+                .in_("content_id", section_ids)
+                .execute()
+            ).data or []
+        source_required = _source_required_for_test(test_id) if is_report_only else False
+        return ex_rows, source_required
+
+    ex_rows, source_required = await asyncio.to_thread(_prepare_submit_inputs)
+    if is_report_only:
+        def _finalize_report_only():
+            report = grader.grade_report_only_attempt(
+                graded_answers, ex_rows, source_required=source_required,
+            )
+            summary = {
+                key: report[key] for key in (
+                    "checked_count", "correct_count", "unscored_count",
+                    "blank_count", "technical_error_count", "completion_count",
+                    "item_count",
+                )
+            }
+            # C2: compute now_iso inside the worker thread immediately before UPDATE.
+            now_iso = datetime.now(timezone.utc).isoformat()
+            finalized = (
+                supabase_admin.table("listening_test_attempts")
+                .update({
+                    "status": "submitted",
+                    "score": None,
+                    "band_estimate": None,
+                    "grading_details": report["per_question"],
+                    "trap_analytics": {},
+                    "result_summary": summary,
+                    "submitted_at": now_iso,
+                    **_lease_end_columns(guarded_submit),
+                })
+                .eq("id", attempt_id)
+                .eq("status", "in_progress")
+                .eq("answers", json.dumps(graded_answers))
+                .gt("resume_expires_at", now_iso)
+            )
+            if lease_bind is not None:
+                finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
+            elif legacy_bound:
+                finalized = finalized.is_("write_guard_at", "null")
+            finalized = finalized.execute()
+            if not finalized.data:
+                fresh = _fetch_attempt_or_404(attempt_id, user["id"])
+                if fresh.get("status") == "in_progress":
+                    require_resume_active(fresh)
+                    _raise_if_lease_replaced(fresh, lease_bind)
+                    if legacy_bound:
+                        _raise_if_became_guarded(fresh)
+                raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
+            return {
+                "attempt_id": attempt_id,
+                "scoring_policy": "report_only",
+                "status": "submitted",
+                **report,
+            }
+
+        res = await asyncio.to_thread(_finalize_report_only)
+        from services import learner_overdue
+        learner_overdue.invalidate_for_user(user["id"])
+        return res
+
+    from services import mock_correction_service
+    answer_key = await run_in_threadpool(_listening_answer_key_for_attempt, attempt, ex_rows)
+
+    new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+    result = grader.grade_attempt(
+        graded_answers, answer_key, number_forms=new_forms,
+        answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+
+    # C1: keep the CAS finalize UPDATE together with finalize_item_observations,
+    # _mock_sealed, and capture_required_envelope in ONE worker thread so a
+    # mid-flight cancel cannot leave a submitted row without item observations.
+    # C2: compute now_iso inside the worker thread immediately before UPDATE.
+    def _finalize_and_observe_diagnostic(holder: dict[str, Any]):
         now_iso = datetime.now(timezone.utc).isoformat()
         finalized = (
             supabase_admin.table("listening_test_attempts")
             .update({
-                "status": "submitted",
-                "score": None,
-                "band_estimate": None,
-                "grading_details": report["per_question"],
-                "trap_analytics": {},
-                "result_summary": summary,
-                "submitted_at": now_iso,
+                "status":          "submitted",
+                "score":           result["score"],
+                "grading_details": result["per_question"],
+                "trap_analytics":  result["trap_analytics"],
+                "band_estimate":   result["band_estimate"],
+                "submitted_at":    now_iso,
                 **_lease_end_columns(guarded_submit),
             })
             .eq("id", attempt_id)
@@ -1914,95 +2036,57 @@ async def submit_listening_test_attempt(
                 if legacy_bound:
                     _raise_if_became_guarded(fresh)
             raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
-        from services import learner_overdue
-        learner_overdue.invalidate_for_user(user["id"])
-        return {
-            "attempt_id": attempt_id,
-            "scoring_policy": "report_only",
+        holder["row"] = finalized.data[0]
+        submitted_attempt = {
+            **attempt,
             "status": "submitted",
-            **report,
-        }
-    from services import mock_correction_service
-    answer_key = await run_in_threadpool(_listening_answer_key_for_attempt, attempt, ex_res.data or [])
-
-    new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
-    result = grader.grade_attempt(
-        graded_answers, answer_key, number_forms=new_forms,
-        answer_forms=new_forms and grader.answer_forms_allowed(attempt))
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    finalized = (
-        supabase_admin.table("listening_test_attempts")
-        .update({
-            "status":          "submitted",
-            "score":           result["score"],
+            "score": result["score"],
             "grading_details": result["per_question"],
-            "trap_analytics":  result["trap_analytics"],
-            "band_estimate":   result["band_estimate"],
-            "submitted_at":    now_iso,
-            **_lease_end_columns(guarded_submit),
-        })
-        .eq("id", attempt_id)
-        .eq("status", "in_progress")
-        .eq("answers", json.dumps(graded_answers))
-        .gt("resume_expires_at", now_iso)
-    )
-    if lease_bind is not None:
-        finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
-    elif legacy_bound:
-        finalized = finalized.is_("write_guard_at", "null")
-    finalized = finalized.execute()
-    if not finalized.data:
-        fresh = _fetch_attempt_or_404(attempt_id, user["id"])
-        if fresh.get("status") == "in_progress":
-            require_resume_active(fresh)
-            _raise_if_lease_replaced(fresh, lease_bind)
-            if legacy_bound:
-                _raise_if_became_guarded(fresh)
-        raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
+            "trap_analytics": result["trap_analytics"],
+            "band_estimate": result["band_estimate"],
+            "submitted_at": now_iso,
+        }
+        performance_finalized = mock_correction_service.finalize_item_observations(
+            "listening", submitted_attempt, result["per_question"]
+        )
+        # Sealed 4-skill mock: grade + persist above (the admin's draft), but never
+        # expose the score to the student until the sitting is released.
+        if _mock_sealed(attempt):
+            receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
+            capture = mock_correction_service.capture_required_envelope(
+                "listening", submitted_attempt, result["per_question"]
+            )
+            if capture:
+                receipt.update(capture)
+            return receipt
 
-    note_persisted_exam_result(finalized.data[0], expected_questions=answer_key)
-    from services import learner_overdue
-    learner_overdue.invalidate_for_user(user["id"])
-    submitted_attempt = {
-        **attempt,
-        "status": "submitted",
-        "score": result["score"],
-        "grading_details": result["per_question"],
-        "trap_analytics": result["trap_analytics"],
-        "band_estimate": result["band_estimate"],
-        "submitted_at": now_iso,
-    }
-    performance_finalized = mock_correction_service.finalize_item_observations(
-        "listening", submitted_attempt, result["per_question"]
-    )
-    # Sealed 4-skill mock: grade + persist above (the admin's draft), but never
-    # expose the score to the student until the sitting is released.
-    if _mock_sealed(attempt):
-        receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
         capture = mock_correction_service.capture_required_envelope(
             "listening", submitted_attempt, result["per_question"]
         )
         if capture:
-            receipt.update(capture)
-        return receipt
+            capture["performance_finalized"] = performance_finalized
+            return capture
 
-    capture = mock_correction_service.capture_required_envelope(
-        "listening", submitted_attempt, result["per_question"]
-    )
-    if capture:
-        capture["performance_finalized"] = performance_finalized
-        return capture
+        return {
+            "attempt_id":        attempt_id,
+            **grader.score_fields(result["score"], result["per_question"]),
+            "band_estimate":     result["band_estimate"],
+            "section_breakdown": result["section_breakdown"],
+            "trap_analytics":    result["trap_analytics"],
+            "per_question":      result["per_question"],
+            "performance_finalized": performance_finalized,
+        }
 
-    return {
-        "attempt_id":        attempt_id,
-        **grader.score_fields(result["score"], result["per_question"]),
-        "band_estimate":     result["band_estimate"],
-        "section_breakdown": result["section_breakdown"],
-        "trap_analytics":    result["trap_analytics"],
-        "per_question":      result["per_question"],
-        "performance_finalized": performance_finalized,
-    }
+    holder: dict[str, Any] = {}
+    try:
+        return await asyncio.to_thread(_finalize_and_observe_diagnostic, holder)
+    finally:
+        # C1/C4: note_persisted_exam_result stays on the event loop and runs
+        # even if post-finalize steps (_mock_sealed / capture_required_envelope) raise.
+        if "row" in holder:
+            note_persisted_exam_result(holder["row"], expected_questions=answer_key)
+            from services import learner_overdue
+            learner_overdue.invalidate_for_user(user["id"])
 
 
 class ListeningAttemptAbandonResponse(BaseModel):

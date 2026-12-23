@@ -28,11 +28,14 @@ from services.quiz_service import (
 logger = logging.getLogger(__name__)
 
 OVERDUE_CACHE_TTL_SECONDS = 60.0
+_CACHE_PRUNE_THRESHOLD = 5000
 _ID_CHUNK = 100
 
 _lock = threading.Lock()
 # user_id -> (overdue_count, expires_at_monotonic)
 _cache: dict[str, tuple[int, float]] = {}
+# user_id -> monotonic invalidation generation (prevents stale in-flight writes)
+_generations: dict[str, int] = {}
 # student_id -> set[user_id] (reverse index for zero-query invalidation)
 _student_to_users: dict[str, set[str]] = {}
 
@@ -41,26 +44,35 @@ def clear_cache() -> None:
     """Clear the overdue counter cache (test hook)."""
     with _lock:
         _cache.clear()
+        _generations.clear()
         _student_to_users.clear()
 
 
+def _prune_expired_cache_locked(mono_now: float) -> None:
+    expired = [uid for uid, (_count, exp) in _cache.items() if exp <= mono_now]
+    for uid in expired:
+        _cache.pop(uid, None)
+
+
 def invalidate_for_user(user_id: str | None) -> None:
-    """Drop cached overdue count for ``user_id``."""
+    """Drop cached overdue count for ``user_id`` and advance its generation."""
     if not user_id:
         return
     uid = str(user_id)
     with _lock:
         _cache.pop(uid, None)
+        _generations[uid] = _generations.get(uid, 0) + 1
 
 
 def invalidate_for_student(student_id: str | None) -> None:
-    """Drop cached overdue counts for any user linked to ``student_id``."""
+    """Drop cached overdue counts and advance generation for linked users."""
     if not student_id:
         return
     sid = str(student_id)
     with _lock:
         for uid in _student_to_users.get(sid, ()):
             _cache.pop(uid, None)
+            _generations[uid] = _generations.get(uid, 0) + 1
 
 
 def _remember_student_links(user_id: str, student_ids: list[str]) -> None:
@@ -104,7 +116,7 @@ def _single_attempt_assignment_ids(course_assignment_ids: set[str]) -> set[str]:
     return excluded
 
 
-def _compute_overdue(user_id: str, now: datetime) -> int:
+def _compute_overdue(user_id: str, now: datetime) -> int | None:
     # Local import breaks the routers -> services cycle (plan 5.1.5 / tasks T09).
     from routers.class_student import _visible_assignments
 
@@ -121,9 +133,16 @@ def _compute_overdue(user_id: str, now: datetime) -> int:
         cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
         if not cohort_ids:
             continue
-        rows, _stale = _visible_assignments(
+        rows, stale = _visible_assignments(
             student, now, cohort_ids, read_only=True,
         )
+        if stale:
+            logger.warning(
+                "[learner_overdue] stale ledger while computing overdue user=%s student=%s",
+                user_id,
+                student.get("id"),
+            )
+            return None
         for row in rows:
             if not row.get("is_missing"):
                 continue
@@ -159,28 +178,35 @@ def count_overdue(
     *,
     now: datetime | None = None,
     bypass_cache: bool = False,
-) -> int:
+) -> int | None:
     """Count overdue unsubmitted open class items for ``user_id``.
 
-    Uses a 60-second in-process cache when ``now`` is omitted and
-    ``bypass_cache`` is False. Never caches exceptions.
+    Returns ``None`` when the underlying hand-in ledger reconciliation is stale
+    (never cached). Uses a 60-second in-process cache guarded by a per-user
+    generation counter so concurrent invalidations are never overwritten.
     """
     uid = str(user_id or "")
     if not uid:
         return 0
 
     use_cache = (now is None) and (not bypass_cache)
+    start_gen = 0
     if use_cache:
         mono_now = time.monotonic()
         with _lock:
             hit = _cache.get(uid)
             if hit is not None and hit[1] > mono_now:
                 return hit[0]
+            start_gen = _generations.get(uid, 0)
 
     ts = now if now is not None else datetime.now(timezone.utc)
     count = _compute_overdue(uid, ts)
 
-    if use_cache:
+    if use_cache and count is not None:
+        mono_now = time.monotonic()
         with _lock:
-            _cache[uid] = (count, time.monotonic() + OVERDUE_CACHE_TTL_SECONDS)
+            if len(_cache) > _CACHE_PRUNE_THRESHOLD:
+                _prune_expired_cache_locked(mono_now)
+            if _generations.get(uid, 0) == start_gen:
+                _cache[uid] = (count, mono_now + OVERDUE_CACHE_TTL_SECONDS)
     return count
