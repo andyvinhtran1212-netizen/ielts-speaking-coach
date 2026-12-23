@@ -6,6 +6,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const nav = vi.hoisted(() => ({ path: '/home' }));
 vi.mock('next/navigation', () => ({ usePathname: () => nav.path }));
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: '' }));
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: 'signed-in', user: { id: 'A', email: 'a@example.test' } }),
+}));
+vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({
+  LEARNER_V2_HINT_WAIT_MS: 1000,
+  useLocationSearch: () => '',
+  useLearnerV2HintWait: () => ({ state: 'loading', accountId: 'A', waiting: true }),
+}));
+
 const PATH = '/api/me/credits/summary';
 type Answer = { resolve: (body: unknown) => void; reject: (error: Error) => void };
 let answers: Answer[];
@@ -125,4 +135,22 @@ it('coming back to the tab reads again only after a minute; coming back from the
   await settle();
   expect(getWith).toHaveBeenCalledTimes(3);
   now.mockRestore();
+});
+
+const onTheBar = () => document.querySelector('header [data-credits]')?.textContent;
+
+it('the review frame puts the number on its bar', async () => {
+  const { default: ReviewV2Frame } = await import('@/components/review-v2/review-v2-frame');
+  render(<ReviewV2Frame accountId="A" learner={{ name: 'Minh Anh', email: 'a@example.test', initials: 'MA' }} isAdmin={false}><p>Bài chữa</p></ReviewV2Frame>);
+  await settle();
+  await answer(0, metered(7));
+  expect(onTheBar()).toContain('7');
+});
+
+it('a skill page that is still opening puts the number on its bar', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  render(<SkillHubSwitch skill="speaking"><p>Trang cũ</p></SkillHubSwitch>);
+  await settle();
+  await answer(0, metered(8));
+  expect(onTheBar()).toContain('8');
 });
