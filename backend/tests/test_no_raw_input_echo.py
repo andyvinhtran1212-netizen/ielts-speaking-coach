@@ -116,7 +116,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/sessions.py", "_complete_session_internal", "session_id; e"): (1, "background finalizer only; never reaches a response"),
     ("routers/sessions.py", "_resolve_full_test_attempt_id", "body.part - 1"): (1, TYPED_INT),
     ("routers/sessions.py", "_resolve_full_test_attempt_id", "body.part; body.part - 1"): (1, TYPED_INT),
-    ("routers/sessions.py", "create_session", "str(e)"): (2, "class-item gate errors are constants or name server-side task fields"),
+    ("routers/sessions.py", "_create_session_preflight_sync", "str(e)"): (2, "class-item gate errors are constants or name server-side task fields"),
     ("routers/vocab_units.py", "admin_set_vocab_pilot_cohort", "str(exc)"): (1, "constant message"),
     # Threaded closures of resolve_my_vocab_context_links and
     # open_my_vocab_recommendation; distinct names so one key = one site (PC-J508).
@@ -206,9 +206,9 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/sessions.py", "_complete_session_internal", "session_id"): (1, "background finalizer only; never reaches a response"),
     ("routers/sessions.py", "_require_permission", "required"): (1, CONSTANT_B + " (_MODE_SCOPE)"),
     ("routers/sessions.py", "_validate_full_test_chain", "sid; expected_part"): (1, "sid equals the id of a session row the owner query returned; part = position"),
-    ("routers/sessions.py", "create_session", "quota['limit']"): (1, SERVER_NUMBER),
+    ("routers/sessions.py", "_create_session_quota_sync", "quota['limit']"): (1, SERVER_NUMBER),
     ("routers/sessions.py", "create_session", "required; balance"): (1, SERVER_NUMBER),
-    ("routers/sessions.py", "create_session", "settings.MAX_SESSIONS_PER_USER_PER_DAY"): (1, SERVER_NUMBER),
+    ("routers/sessions.py", "_create_session_write_sync", "settings.MAX_SESSIONS_PER_USER_PER_DAY"): (1, SERVER_NUMBER),
     ("routers/sessions.py", "finalize_full_test", "status"): (1, DB_VALUE),
     ("routers/tts.py", "_enforce_daily_quota", "daily_limit"): (1, SERVER_NUMBER),
     ("routers/tts.py", "_throttle_ip", "str(retry_after)"): (1, SERVER_NUMBER),
