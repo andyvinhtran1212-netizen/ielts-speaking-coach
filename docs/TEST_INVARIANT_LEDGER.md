@@ -85,6 +85,7 @@ read-only inventory; it grants no deletion approval.
 |---|---|---|
 | `frontend/tests/admin-overview-next-behavior.test.mjs` | Retired legacy `public/css/admin-overview.css`, `admin-hub.css`, and `admin-todo-next.css` source regexes (`--av-warning-soft`, `calc(100vw - 328px)`, exact `className="ov-partial-banner"`) after migrating `/admin` to `admin-overview.module.css` (`TESTPOLICY-0057`). | `frontend/tests/react/admin-overview-partial-failures.test.tsx`, `frontend/tests/react/admin-todo.test.tsx`, `frontend/tooling/verify-admin-overview-flow.mjs`, and `frontend/tooling/verify-admin-route-group-flow.mjs` (`sheets: []`). |
 | `frontend/tests/react/admin-todo.test.tsx` | Replaced legacy `<link>` assertion for `admin-hub.css`/`admin-overview.css`/`admin-todo-next.css` with asserting zero legacy `<link>` tags and `av2FontClass` layout wrapper. | Same test file + `frontend/tooling/verify-admin-route-group-flow.mjs`. |
+| `frontend/tests/admin-feedback-next-behavior.test.mjs` | Retired legacy `public/css/admin-feedback-next.css` layout and `@media(max-width:640px)` / `min-height:44px` regexes after migrating `/admin/feedback` to `admin-feedback.module.css` (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-feedback-flow.mjs` (mobile `>= 44px` tap target and desktop grid check) and `frontend/tooling/verify-admin-route-group-flow.mjs` (`sheets: []`). |
 
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 

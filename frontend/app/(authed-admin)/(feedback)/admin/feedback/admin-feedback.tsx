@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   averageRating,
   feedbackDeepLink,
@@ -13,6 +15,7 @@ import {
   normalizeFeedbackInbox,
 } from '@/lib/admin-feedback-model.mjs';
 
+import styles from './admin-feedback.module.css';
 import type { FeedbackFilters, FeedbackInbox, FeedbackItem, FeedbackType } from './admin-feedback-types';
 
 const TYPE_LABEL: Record<FeedbackType, string> = {
@@ -33,7 +36,7 @@ function messageOf(caught: unknown) {
 }
 
 function Stars({ value }: { value: number }) {
-  return <span className="afd-stars" aria-label={`${value} trên 5 sao`}>
+  return <span className={cx('afd-stars', styles.stars)} aria-label={`${value} trên 5 sao`}>
     {Array.from({ length: 5 }, (_, index) => <span key={index} className={index < value ? '' : 'is-empty'} aria-hidden="true">★</span>)}
   </span>;
 }
@@ -51,23 +54,23 @@ function FeedbackRow({ item, pending, onToggle }: {
 }) {
   const href = feedbackDeepLink(item);
   const location = `${item.testId || 'Không rõ nội dung'}${item.questionNumber == null ? '' : ` · Câu ${item.questionNumber}`}`;
-  return <article className={`afd-item${item.status === 'resolved' ? ' is-resolved' : ''}`}>
-    <div className="afd-item__rail"><span className={`afd-type is-${item.type}`}>{TYPE_LABEL[item.type]}</span></div>
-    <div className="afd-item__content">
-      <div className="afd-item__title">
+  return <article className={cx(`afd-item${item.status === 'resolved' ? ' is-resolved' : ''}`, styles.item)}>
+    <div className={cx('afd-item__rail', styles.itemRail)}><span className={cx(`afd-type is-${item.type}`, styles.type)}>{TYPE_LABEL[item.type]}</span></div>
+    <div className={cx('afd-item__content', styles.itemContent)}>
+      <div className={cx('afd-item__title', styles.itemTitle)}>
         {href ? <a href={href}>{location}</a> : <span>{location}</span>}
-        <span className={`adm-status-pill${item.status === 'resolved' ? ' is-active' : ' is-pending'}`}>{item.status === 'resolved' ? 'Đã xử lý' : 'Mới'}</span>
+        <span className={cx(`adm-status-pill${item.status === 'resolved' ? ' is-active' : ' is-pending'}`, styles.statusPill)}>{item.status === 'resolved' ? 'Đã xử lý' : 'Mới'}</span>
       </div>
-      {item.type === 'rating' && <div className="afd-rating">
+      {item.type === 'rating' && <div className={cx('afd-rating', styles.rating)}>
         {item.ratingTest != null && <span>Chất lượng đề <Stars value={item.ratingTest} /></span>}
         {item.ratingAudio != null && <span>Audio <Stars value={item.ratingAudio} /></span>}
       </div>}
-      {item.type === 'report' && item.category && <p className="afd-category">{CATEGORY_LABEL[item.category] || item.category}</p>}
+      {item.type === 'report' && item.category && <p className={cx('afd-category', styles.category)}>{CATEGORY_LABEL[item.category] || item.category}</p>}
       {item.note && <blockquote>{item.note}</blockquote>}
-      <p className="afd-meta"><Identity item={item} /><span aria-hidden="true">·</span><time dateTime={item.createdAt || undefined}>{formatFeedbackTime(item.createdAt)}</time></p>
+      <p className={cx('afd-meta', styles.meta)}><Identity item={item} /><span aria-hidden="true">·</span><time dateTime={item.createdAt || undefined}>{formatFeedbackTime(item.createdAt)}</time></p>
     </div>
-    <div className="afd-item__action">
-      <button className={item.status === 'resolved' ? 'btn-secondary' : 'btn-primary'} type="button" disabled={pending} onClick={() => onToggle(item)}>
+    <div className={cx('afd-item__action', styles.itemAction)}>
+      <button className={item.status === 'resolved' ? cx('btn-secondary', styles.btnSecondary) : cx('btn-primary', styles.btnPrimary)} type="button" disabled={pending} onClick={() => onToggle(item)}>
         {pending ? 'Đang xác nhận…' : item.status === 'resolved' ? 'Mở lại' : 'Đánh dấu đã xử lý'}
       </button>
     </div>
@@ -177,14 +180,14 @@ export function AdminFeedback() {
   const average = averageRating((inbox?.items || []).map((item) => item.ratingTest));
   const lowerBound = inbox?.status === 'partial' ? '≥ ' : '';
 
-  return <main className="afd-shell">
-    <header className="afd-header">
-      <div><p className="afd-eyebrow">Vận hành · Chất lượng nội dung</p><h1>Phản hồi người học</h1><p>Phân loại đánh giá, báo lỗi đề và báo sai bài giải từ Reading, Listening và Vocabulary.</p></div>
-      <button className="btn-secondary" type="button" disabled={loading} onClick={() => void load(filters)}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button>
+  return <AdminV2Page className={cx('afd-shell', styles.shell)}>
+    <header className={cx('afd-header', styles.header)}>
+      <div><p className={cx('afd-eyebrow', styles.eyebrow)}>Vận hành · Chất lượng nội dung</p><h1>Phản hồi người học</h1><p>Phân loại đánh giá, báo lỗi đề và báo sai bài giải từ Reading, Listening và Vocabulary.</p></div>
+      <button className={cx('btn-secondary', styles.btnSecondary)} type="button" disabled={loading} onClick={() => void load(filters)}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button>
     </header>
 
-    <section className="afd-filters" aria-label="Bộ lọc phản hồi">
-      <div className="afd-types" role="group" aria-label="Loại phản hồi">
+    <section className={cx('afd-filters', styles.filters)} aria-label="Bộ lọc phản hồi">
+      <div className={cx('afd-types', styles.types)} role="group" aria-label="Loại phản hồi">
         {([['', 'Tất cả'], ['report', 'Báo lỗi đề'], ['flag', 'Flag bài giải'], ['rating', 'Đánh giá']] as const).map(([value, label]) =>
           <button type="button" key={value} aria-pressed={draft.type === value} onClick={() => apply({ ...draft, type: value })}>{label}</button>)}
       </div>
@@ -196,39 +199,39 @@ export function AdminFeedback() {
       </select></label>
     </section>
 
-    {banner && <div className={`afd-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}>{banner.text}</div>}
-    {error && <div className="afd-banner is-error" role="alert"><strong>{inbox ? 'Không thể làm mới — đang giữ bản đã xác nhận trước đó.' : 'Không tải được phản hồi.'}</strong><span>{error}</span><button className="btn-secondary" type="button" onClick={() => void load(filters)}>Thử lại</button></div>}
-    {loading && !inbox && <div className="afd-state" role="status">Đang tải hộp thư phản hồi…</div>}
-    {inbox?.status === 'unavailable' && <div className="afd-state is-error" role="alert"><strong>Dữ liệu phản hồi hiện không khả dụng</strong><span>Không hiển thị số 0 vì nguồn dữ liệu chưa đọc được.</span></div>}
-    {inbox?.status === 'partial' && <div className="afd-banner is-warning" role="status"><strong>Danh sách chưa đầy đủ.</strong><span>Các con số là cận dưới; hãy thu hẹp bộ lọc trước khi kết luận.</span></div>}
-    {!!inbox?.malformedCount && <div className="afd-banner is-warning" role="status"><strong>Có dữ liệu sai định dạng.</strong><span>{inbox.malformedCount} mục không an toàn đã bị loại khỏi danh sách.</span></div>}
+    {banner && <div className={cx(`afd-banner is-${banner.kind}`, styles.banner)} role={banner.kind === 'error' ? 'alert' : 'status'}>{banner.text}</div>}
+    {error && <div className={cx('afd-banner is-error', styles.banner)} role="alert"><strong>{inbox ? 'Không thể làm mới — đang giữ bản đã xác nhận trước đó.' : 'Không tải được phản hồi.'}</strong><span>{error}</span><button className={cx('btn-secondary', styles.btnSecondary)} type="button" onClick={() => void load(filters)}>Thử lại</button></div>}
+    {loading && !inbox && <div className={cx('afd-state', styles.state)} role="status">Đang tải hộp thư phản hồi…</div>}
+    {inbox?.status === 'unavailable' && <div className={cx('afd-state is-error', styles.state)} role="alert"><strong>Dữ liệu phản hồi hiện không khả dụng</strong><span>Không hiển thị số 0 vì nguồn dữ liệu chưa đọc được.</span></div>}
+    {inbox?.status === 'partial' && <div className={cx('afd-banner is-warning', styles.banner)} role="status"><strong>Danh sách chưa đầy đủ.</strong><span>Các con số là cận dưới; hãy thu hẹp bộ lọc trước khi kết luận.</span></div>}
+    {!!inbox?.malformedCount && <div className={cx('afd-banner is-warning', styles.banner)} role="status"><strong>Có dữ liệu sai định dạng.</strong><span>{inbox.malformedCount} mục không an toàn đã bị loại khỏi danh sách.</span></div>}
 
     {inbox && inbox.status !== 'unavailable' && <>
-      <section className="afd-summary" aria-label="Tổng quan phản hồi">
+      <section className={cx('afd-summary', styles.summary)} aria-label="Tổng quan phản hồi">
         <div><span>Tổng trong bộ lọc</span><strong>{lowerBound}{inbox.count?.toLocaleString('vi-VN')}</strong><small>Mốc dữ liệu UTC {new Date(inbox.snapshotTo).toLocaleString('vi-VN', { timeZone: 'UTC' })}</small></div>
         <div><span>Chưa xử lý</span><strong>{lowerBound}{newCount.toLocaleString('vi-VN')}</strong><small>Ưu tiên hành động</small></div>
         <div><span>Báo lỗi & báo sai</span><strong>{lowerBound}{issueCount.toLocaleString('vi-VN')}</strong><small>Không gồm đánh giá sao</small></div>
         <div><span>Điểm đề trung bình</span><strong>{inbox.status === 'partial' || average == null ? '—' : `${average}/5`}</strong><small>{inbox.status === 'partial' ? 'Không kết luận từ dữ liệu thiếu' : 'Chỉ các mục đánh giá hợp lệ'}</small></div>
       </section>
 
-      <div className="afd-list-head"><div><p>Hộp thư</p><h2>{filters.status === 'new' ? 'Cần xử lý' : filters.status === 'resolved' ? 'Đã xử lý' : 'Tất cả phản hồi'}</h2></div><span>{lowerBound}{groups.length} nhóm nội dung</span></div>
-      {!groups.length ? <div className="afd-empty"><strong>Không có phản hồi khớp bộ lọc</strong><span>Thử chọn trạng thái hoặc kỹ năng khác.</span></div> :
-        <div className="afd-groups">{groups.map((group) => {
+      <div className={cx('afd-list-head', styles.listHead)}><div><p>Hộp thư</p><h2>{filters.status === 'new' ? 'Cần xử lý' : filters.status === 'resolved' ? 'Đã xử lý' : 'Tất cả phản hồi'}</h2></div><span>{lowerBound}{groups.length} nhóm nội dung</span></div>
+      {!groups.length ? <div className={cx('afd-empty', styles.empty)}><strong>Không có phản hồi khớp bộ lọc</strong><span>Thử chọn trạng thái hoặc kỹ năng khác.</span></div> :
+        <div className={cx('afd-groups', styles.groups)}>{groups.map((group) => {
           const ratings = group.items.filter((item: FeedbackItem) => item.type === 'rating');
           const testAverage = inbox.status === 'partial' ? null : averageRating(ratings.map((item: FeedbackItem) => item.ratingTest));
           const audioAverage = inbox.status === 'partial' ? null : averageRating(ratings.map((item: FeedbackItem) => item.ratingAudio));
           const reports = group.items.filter((item: FeedbackItem) => item.type === 'report').length;
           const flags = group.items.filter((item: FeedbackItem) => item.type === 'flag').length;
           const groupBound = inbox.status === 'partial' ? '≥ ' : '';
-          return <section className="afd-group" key={`${group.skill}:${group.testId || ''}`}>
-            <header className="afd-group__header">
-              <div><span className={`afd-skill is-${group.skill}`}>{SKILL_LABEL[group.skill as keyof typeof SKILL_LABEL]}</span><h3>{group.testId || 'Không rõ nội dung'}</h3></div>
+          return <section className={cx('afd-group', styles.group)} key={`${group.skill}:${group.testId || ''}`}>
+            <header className={cx('afd-group__header', styles.groupHeader)}>
+              <div><span className={cx(`afd-skill is-${group.skill}`, styles.skill)}>{SKILL_LABEL[group.skill as keyof typeof SKILL_LABEL]}</span><h3>{group.testId || 'Không rõ nội dung'}</h3></div>
               <p>{[testAverage != null ? `Đề ${testAverage}★` : '', audioAverage != null ? `Audio ${audioAverage}★` : '', reports ? `${groupBound}${reports} báo lỗi` : '', flags ? `${groupBound}${flags} báo sai bài giải` : ''].filter(Boolean).join(' · ') || 'Chưa có thống kê phụ'}</p>
-              {!!group.newCount && <span className="afd-new-count">{groupBound}{group.newCount} mới</span>}
+              {!!group.newCount && <span className={cx('afd-new-count', styles.newCount)}>{groupBound}{group.newCount} mới</span>}
             </header>
             <div>{group.items.map((item: FeedbackItem) => <FeedbackRow key={item.id} item={item} pending={pending.has(item.id)} onToggle={toggleStatus} />)}</div>
           </section>;
         })}</div>}
     </>}
-  </main>;
+  </AdminV2Page>;
 }

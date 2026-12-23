@@ -18,7 +18,6 @@ const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const CLIENT = read('app', '(authed-admin)', '(feedback)', 'admin', 'feedback', 'admin-feedback.tsx');
 const PAGE = read('app', '(authed-admin)', '(feedback)', 'admin', 'feedback', 'page.tsx');
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(feedback)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-feedback-next.css');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 const VERCEL = read('vercel.json');
@@ -47,7 +46,8 @@ describe('/admin/feedback native ownership', () => {
     assert.match(CLIENT, /latestProfileId\.current !== mutationProfileId/);
     assert.match(CLIENT, /pendingIds\.current\.has\(item\.id\)/);
     assert.doesNotMatch(CLIENT, /setSnapshot\(\{[^}]*status:\s*nextStatus/);
-    assert.match(LAYOUT, /admin-feedback-next\.css/);
+    assert.match(LAYOUT, /av2FontClass/);
+    assert.doesNotMatch(LAYOUT, /admin-feedback-next\.css/);
     assert.match(CHROME, /section: 'feedback',[\s\S]*href: '\/admin\/feedback'/);
     assert.doesNotMatch(VERCEL, /"source": "\/admin\/feedback"/);
   });
@@ -60,8 +60,6 @@ describe('/admin/feedback native ownership', () => {
     assert.match(CLIENT, /status === 'partial'/);
     assert.match(CLIENT, /inbox\.status === 'partial' \|\| average == null \? '—'/);
     assert.match(CLIENT, /Không kết luận từ dữ liệu thiếu/);
-    assert.match(CSS, /@media\(max-width:640px\)/);
-    assert.match(CSS, /min-height:44px/);
     assert.match(WORKFLOW, /frontend\/app\/\(authed-admin\)\/\(feedback\)\/\*\*/);
     assert.match(WORKFLOW, /verify-admin-feedback-flow\.mjs/);
     assert.match(VERIFIER, /const desktopFilterResponse = page\.waitForResponse/);
