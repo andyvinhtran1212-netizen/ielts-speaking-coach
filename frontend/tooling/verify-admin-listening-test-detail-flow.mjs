@@ -113,7 +113,7 @@ await modeSelect.selectOption('full_premixed');
 await page.getByText('Đã đối chiếu backend: Full pre-mixed.', { exact: true }).waitFor();
 check('stale mode ACK bị bỏ qua, exact GET quyết định UI', await modeSelect.inputValue() === 'full_premixed' && detailReads >= 3 && audioReads >= 2);
 
-await page.locator('.altd-audio-panel input[type=file]').setInputFiles({ name: 'full.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('ID3 fixture audio bytes') });
+await page.locator('input[type="file"][accept=".mp3,audio/mpeg"]').first().setInputFiles({ name: 'full.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('ID3 fixture audio bytes') });
 await page.getByText('Full audio đã lưu và được backend xác nhận.', { exact: true }).waitFor();
 check('multipart audio upload chỉ thành công sau path readback', fullAudioPresent && writes.some((write) => write.path.endsWith('/audio/full') && write.contentType?.startsWith('multipart/form-data')) && await page.getByText('tests/t1/full.mp3', { exact: true }).count() >= 1);
 
@@ -130,7 +130,7 @@ await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận thay đ�
 await page.getByText('Đã xóa map của section 1.', { exact: true }).waitFor();
 check('xóa map được GET readback xác nhận', writes.some((write) => write.path.endsWith('/map-image')) && await page.getByText('Chưa có hình', { exact: true }).count() === 1);
 
-await page.locator('.altd-map-card input[type=file]').setInputFiles({ name: 'map.png', mimeType: 'image/png', buffer: Buffer.alloc(120, 1) });
+await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').first().setInputFiles({ name: 'map.png', mimeType: 'image/png', buffer: Buffer.alloc(120, 1) });
 await page.getByRole('button', { name: 'Xác nhận upload · $0' }).click();
 await page.getByText('Map section 1 đã lưu với chi phí API $0.', { exact: true }).waitFor();
 check('manual map upload dùng multipart và exact exercise readback', mapPresent && writes.some((write) => write.path.endsWith('/upload-map-image') && write.contentType?.startsWith('multipart/form-data')) && await page.getByText('Manual upload', { exact: true }).count() === 1);

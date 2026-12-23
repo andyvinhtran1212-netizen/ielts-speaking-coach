@@ -117,7 +117,7 @@ check('sessionStorage hỏng thì chặn trước PATCH và giữ form sửa đ�
 const mobileMetrics = await page.evaluate(() => ({
   scrollWidth: document.documentElement.scrollWidth,
   viewportWidth: innerWidth,
-  primaryMinHeight: parseFloat(getComputedStyle(document.querySelector('.alme-actions .adm-btn-primary')).minHeight),
+  primaryMinHeight: parseFloat(getComputedStyle(document.querySelector('footer button[type="submit"]')).minHeight),
   overflowing: [...document.querySelectorAll('body *')].flatMap((element) => {
     const rect = element.getBoundingClientRect();
     return rect.left < -0.5 || rect.right > innerWidth + 0.5
@@ -131,7 +131,7 @@ check(
   JSON.stringify(mobileMetrics),
 );
 await page.setViewportSize({ width: 1440, height: 900 });
-check('desktop dùng layout editor hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('.alme-layout')).gridTemplateColumns.split(' ').length >= 2));
+check('desktop dùng layout editor hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('main form')).gridTemplateColumns.split(' ').length >= 2));
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 
 await browser.close();

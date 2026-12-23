@@ -54,6 +54,7 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
   const [pollExhausted, setPollExhausted] = useState(false);
   const [pollEpoch, setPollEpoch] = useState(0);
   const [confirmStatus, setConfirmStatus] = useState<Status | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const current = content?.key === key ? content.value : null;
 
@@ -127,7 +128,7 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
     if (!confirmStatus || !current || busy) return;
     const target = confirmStatus; const request = sequence.current;
     if (pollTimer.current) { window.clearTimeout(pollTimer.current); pollTimer.current = null; }
-    setBusy(true); setBanner(null);
+    setBusy(true); setBanner(null); setConfirmError(null);
     let contentReadRestarted = false;
     try {
       await window.api.patch(`/admin/listening/content/${encodeURIComponent(contentId)}/status`, { status: target });
@@ -136,9 +137,10 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
       contentReadRestarted = true;
       if (request !== sequence.current) return;
       setConfirmStatus(null);
+      setConfirmError(null);
       setBanner({ kind: 'success', text: `Đã đối chiếu backend: ${LISTENING_STATUS_LABEL[target]}.` });
     } catch (caught) {
-      if (request === sequence.current) setBanner({ kind: 'error', text: `Không xác nhận được trạng thái canonical: ${messageOf(caught)}. Hãy đọc lại trước khi thao tác tiếp.` });
+      if (request === sequence.current) setConfirmError(`Không xác nhận được trạng thái canonical: ${messageOf(caught)}. Hãy đọc lại trước khi thao tác tiếp.`);
     } finally {
       if (request === sequence.current) {
         const refreshes: Promise<unknown>[] = [readExercises(request)];
@@ -250,7 +252,7 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
                 type="button"
                 variant={status === 'archived' ? 'danger' : status === 'published' ? 'primary' : 'secondary'}
                 disabled={busy || current.status === status}
-                onClick={() => setConfirmStatus(status)}
+                onClick={() => { setConfirmError(null); setConfirmStatus(status); }}
               >
                 {LISTENING_STATUS_LABEL[status]}
               </Button>
@@ -279,10 +281,10 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
       <Dialog open={Boolean(confirmStatus)}
         title={`Chuyển sang ${confirmStatus ? LISTENING_STATUS_LABEL[confirmStatus] : ''}?`}
         busy={busy}
-        onClose={() => { if (!busy) setConfirmStatus(null); }}
+        onClose={() => { if (!busy) { setConfirmError(null); setConfirmStatus(null); } }}
         actions={
           <div className={styles.dialogActions}>
-            <Button variant="secondary" type="button" disabled={busy} onClick={() => setConfirmStatus(null)}>Hủy</Button>
+            <Button variant="secondary" type="button" disabled={busy} onClick={() => { setConfirmError(null); setConfirmStatus(null); }}>Hủy</Button>
             <Button
               variant={confirmStatus === 'archived' ? 'danger' : 'primary'}
               type="button"
@@ -297,6 +299,7 @@ export function AdminListeningContentDetail({ contentId }: { contentId: string }
         <p className={styles.statusCopy}>
           {confirmStatus === 'published' ? 'Học viên sẽ thấy nội dung sau khi backend xác nhận.' : 'Nội dung sẽ bị ẩn khỏi thư viện học viên; lịch sử làm bài vẫn được giữ.'}
         </p>
+        {confirmError ? <p className={styles.errorText} role="alert">{confirmError}</p> : null}
       </Dialog>
     </AdminV2Page>
   );

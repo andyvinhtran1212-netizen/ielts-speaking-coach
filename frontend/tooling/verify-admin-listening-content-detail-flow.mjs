@@ -63,7 +63,11 @@ check('mobile detail không tràn ngang', await page.evaluate(() => document.doc
 await page.getByRole('button', { name: 'Đã phát hành', exact: true }).click();
 const dialog = page.getByRole('dialog');
 await dialog.waitFor();
-check('status mutation có dialog focus', await dialog.getAttribute('aria-modal') === 'true' && await dialog.evaluate((node) => node === document.activeElement));
+await page.waitForFunction(() => {
+  const dialog = document.querySelector('dialog');
+  return Boolean(dialog && dialog.matches(':modal') && dialog.contains(document.activeElement));
+});
+check('status mutation có dialog focus', await dialog.evaluate((node) => node.matches(':modal') && node.contains(document.activeElement)));
 await dialog.getByRole('button', { name: 'Xác nhận trạng thái' }).click();
 await page.getByText('Đã đối chiếu backend: Đã phát hành.', { exact: true }).waitFor();
 await page.getByText('Không đọc được exercise.', { exact: true }).waitFor();

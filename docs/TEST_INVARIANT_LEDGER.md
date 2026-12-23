@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 666 (D-799) — Listening detail & Reading preview v2 behavioral replacements — 2026-12-23
+
+| Test file | Retired source inspection | Covered by |
+|---|---|---|
+| `frontend/tests/admin-listening-test-detail-next-behavior.test.mjs` | Retired `<section id="sections" className=...` and `indexOf("if (!current && !banner) return ...")` source-order checks (`TESTPOLICY-0057`). | `frontend/tests/react/admin-666-dialogs-and-states.test.tsx` (loading/error states omit `"Xóa vĩnh viễn"`, `#sections` hash scrolls `#sections` after load, inline dialog errors across all 3 confirm dialogs). |
+
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |

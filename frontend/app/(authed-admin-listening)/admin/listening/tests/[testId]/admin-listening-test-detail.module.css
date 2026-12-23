@@ -65,9 +65,9 @@
 }
 
 .bannerError.bannerError {
-  background: var(--av2-err-bg);
-  border-color: var(--av2-err);
-  color: var(--av2-err);
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
 }
 
 .metaGrid {
@@ -102,10 +102,10 @@
 .inlineError {
   margin: 0;
   padding: var(--av2-space-4) var(--av2-space-5);
-  border: var(--av2-rule-w) solid var(--av2-err);
+  border: var(--av2-rule-w) solid var(--av2-danger);
   border-radius: var(--av2-radius);
-  background: var(--av2-err-bg);
-  color: var(--av2-err);
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
   font-size: var(--av2-fs-13);
   line-height: var(--av2-lh-body);
 }
@@ -124,7 +124,7 @@
 }
 
 .modeField select {
-  min-height: var(--av2-control);
+  min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
@@ -159,7 +159,6 @@
 .audioAsset p {
   margin: var(--av2-space-1) 0 0;
   color: var(--av2-muted);
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-12);
   overflow-wrap: anywhere;
 }
@@ -360,7 +359,7 @@
 }
 
 .dangerZone.dangerZone {
-  border-color: var(--av2-err);
+  border-color: var(--av2-danger);
 }
 
 .dangerGrid {
@@ -374,13 +373,13 @@
   flex-direction: column;
   gap: var(--av2-space-4);
   padding: var(--av2-space-6);
-  border: var(--av2-rule-w) solid var(--av2-err);
+  border: var(--av2-rule-w) solid var(--av2-danger);
   border-radius: var(--av2-radius);
-  background: var(--av2-err-bg);
+  background: var(--av2-error-bg);
 }
 
 .dangerCard strong {
-  color: var(--av2-err);
+  color: var(--av2-danger);
   font-size: var(--av2-fs-15);
 }
 
@@ -400,13 +399,12 @@
 }
 
 .confirmField input {
-  min-height: var(--av2-control);
+  min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
   color: var(--av2-ink);
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-14);
 }
 

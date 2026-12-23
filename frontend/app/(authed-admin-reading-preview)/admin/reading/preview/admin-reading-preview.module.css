@@ -54,9 +54,9 @@
 }
 
 .bannerError.bannerError {
-  background: var(--av2-err-bg);
-  border-color: var(--av2-err);
-  color: var(--av2-err);
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
 }
 
 .bannerClose {
@@ -327,7 +327,6 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-13);
 }
 
@@ -466,7 +465,6 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: var(--av2-font-mono);
   font-size: var(--av2-fs-12);
 }
 

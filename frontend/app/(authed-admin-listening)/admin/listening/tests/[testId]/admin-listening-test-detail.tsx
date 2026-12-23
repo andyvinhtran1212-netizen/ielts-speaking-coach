@@ -63,6 +63,7 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
   const [banner, setBanner] = useState<Banner>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [action, setAction] = useState<Action | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [hardDeleteText, setHardDeleteText] = useState('');
   const [modeDraft, setModeDraft] = useState<AudioMode | null>(null);
   const current = detail?.key === key ? detail.value : null;
@@ -207,7 +208,7 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
     if (!current || !action || busy) return;
     const request = sequence.current;
     const target = action;
-    setBusy(target.kind); setBanner(null);
+    setBusy(target.kind); setBanner(null); setActionError(null);
     try {
       if (target.kind === 'status') {
         await window.api.patch(`/admin/listening/tests/${encodeURIComponent(testId)}/status`, { status: target.status });
@@ -231,9 +232,9 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
         router.push('/admin/listening/tests');
         return;
       }
-      if (request === sequence.current) setAction(null);
+      if (request === sequence.current) { setAction(null); setActionError(null); }
     } catch (caught) {
-      if (request === sequence.current) setBanner({ kind: 'error', text: `Thao tác không được backend xác nhận: ${messageOf(caught)}` });
+      if (request === sequence.current) setActionError(`Thao tác không được backend xác nhận: ${messageOf(caught)}`);
     } finally { if (request === sequence.current) setBusy(null); }
   };
 
@@ -565,10 +566,10 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
         open={Boolean(action)}
         title={actionTitle(action, current.testId)}
         busy={Boolean(busy)}
-        onClose={() => { setAction(null); setHardDeleteText(''); }}
+        onClose={() => { setAction(null); setActionError(null); setHardDeleteText(''); }}
         actions={
           <div className={styles.rowActions}>
-            <Button variant="secondary" type="button" disabled={Boolean(busy)} onClick={() => { setAction(null); setHardDeleteText(''); }}>Hủy</Button>
+            <Button variant="secondary" type="button" disabled={Boolean(busy)} onClick={() => { setAction(null); setActionError(null); setHardDeleteText(''); }}>Hủy</Button>
             <Button
               variant={action?.kind === 'status' && action.status !== 'archived' ? 'primary' : 'danger'}
               type="button"
@@ -581,6 +582,7 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
         }
       >
         <p className={styles.dialogCopy}>{actionDescription(action)}</p>
+        {actionError ? <p className={styles.inlineError} role="alert">{actionError}</p> : null}
         {action?.kind === 'hard-delete' ? (
           <label className={styles.confirmField}>
             <span>Nhập chính xác <code className={adminV2Styles.code}>{current.testId}</code></span>

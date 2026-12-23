@@ -50,8 +50,8 @@
 }
 
 .receiptConflict.receiptConflict {
-  border-color: var(--av2-err);
-  background: var(--av2-err-bg);
+  border-color: var(--av2-danger);
+  background: var(--av2-error-bg);
 }
 
 .receiptCopy {
@@ -108,7 +108,7 @@
 
 .field :is(input, select, textarea) {
   width: 100%;
-  min-height: var(--av2-control);
+  min-height: var(--av2-control-md);
   padding: var(--av2-space-3) var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
@@ -142,11 +142,11 @@
 }
 
 .fieldError :is(input, select, textarea) {
-  border-color: var(--av2-err);
+  border-color: var(--av2-danger);
 }
 
 .errorMsg {
-  color: var(--av2-err);
+  color: var(--av2-danger);
   font-size: var(--av2-fs-13);
   font-style: normal;
   font-weight: var(--av2-fw-strong);
@@ -200,7 +200,7 @@
 }
 
 .switchError {
-  border-color: var(--av2-err);
+  border-color: var(--av2-danger);
 }
 
 .sideCol {

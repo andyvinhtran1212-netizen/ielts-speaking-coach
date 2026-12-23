@@ -107,9 +107,9 @@
 }
 
 .audioError {
-  background: var(--av2-err-bg);
-  border-color: var(--av2-err);
-  color: var(--av2-err);
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
 }
 
 .audioPlayer {
@@ -119,7 +119,7 @@
 
 .errorText {
   margin: 0;
-  color: var(--av2-err);
+  color: var(--av2-danger);
   font-size: var(--av2-fs-13);
   line-height: var(--av2-lh-body);
 }

@@ -178,7 +178,7 @@ function QuestionCard({ question, passageQuestions, index, passage, busy, onUplo
 
 export function AdminReadingPreview() {
   const profile = useAdminProfile(); const params = useSearchParams(); const testId = (params?.get('test_id') || '').trim(); const key = `${profile.id}:${testId}`;
-  const scope = useRef(key); const sequence = useRef(0); const [snapshot, setSnapshot] = useState<Snapshot | null>(null); const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState<string | null>(null); const [banner, setBanner] = useState<Banner | null>(null); const [activePassage, setActivePassage] = useState<string | null>(null); const [busyQuestion, setBusyQuestion] = useState<string | null>(null); const [deleteAction, setDeleteAction] = useState<DeleteAction>(null);
+  const scope = useRef(key); const sequence = useRef(0); const [snapshot, setSnapshot] = useState<Snapshot | null>(null); const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState<string | null>(null); const [banner, setBanner] = useState<Banner | null>(null); const [activePassage, setActivePassage] = useState<string | null>(null); const [busyQuestion, setBusyQuestion] = useState<string | null>(null); const [deleteAction, setDeleteAction] = useState<DeleteAction>(null); const [deleteError, setDeleteError] = useState<string | null>(null);
   const returnHref = adminReadingPreviewReturnHref(params || undefined);
   const current = snapshot?.key === key ? snapshot : null; const test = current?.test || null; const passage = test?.passages.find((item) => item.id === activePassage) || test?.passages[0] || null;
   const passageQuestions = useMemo(() => passage && test ? questionsByPassage(test, passage.id) as Question[] : [], [passage, test]);
@@ -222,7 +222,7 @@ export function AdminReadingPreview() {
     if (!question.id || busyQuestion) return;
     if (file.type && !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return setBanner({ kind: 'error', title: 'File không được hỗ trợ', detail: 'Chỉ chấp nhận PNG, JPEG hoặc WebP.' });
     if (file.size < 100 || file.size > 5 * 1024 * 1024) return setBanner({ kind: 'error', title: 'Kích thước ảnh không hợp lệ', detail: 'Ảnh phải từ 100 B đến 5 MB.' });
-    const owner = key; setBusyQuestion(question.id); setBanner(null); const form = new FormData(); form.append('image_file', file);
+    const owner = key; setBusyQuestion(question.id); setBanner(null); setDeleteError(null); const form = new FormData(); form.append('image_file', file);
     let acknowledgedPath: string | null = null;
     try {
       const ack = normalizeReadingImageUploadAck(await window.api.upload<unknown>(`/admin/reading/questions/${encodeURIComponent(question.id)}/upload-diagram-image`, form), question.id) as { path: string } | null;
@@ -246,18 +246,18 @@ export function AdminReadingPreview() {
 
   const removeImage = async () => {
     const question = deleteAction?.question; if (!question?.id || busyQuestion) return;
-    const owner = key; setBusyQuestion(question.id); setBanner(null);
+    const owner = key; setBusyQuestion(question.id); setBanner(null); setDeleteError(null);
     try {
       const ack = normalizeReadingImageDeleteAck(await window.api.delete<unknown>(`/admin/reading/questions/${encodeURIComponent(question.id)}/diagram-image`), question.id);
       if (scope.current !== owner) return;
       if (!ack) throw new Error('ACK xóa ảnh không khớp question identity.');
       const refreshed = await load(false); const canonical = refreshed?.test.questions.find((item) => item.id === question.id);
       if (!canonical || canonical.template.imageStoragePath) throw new Error('Canonical GET vẫn còn image metadata.');
-      setDeleteAction(null); setBanner({ kind: 'success', title: `Đã xóa ảnh Q${question.qNum}`, detail: 'Metadata canonical đã được xóa; student view sẽ dùng fallback.' });
+      setDeleteAction(null); setDeleteError(null); setBanner({ kind: 'success', title: `Đã xóa ảnh Q${question.qNum}`, detail: 'Metadata canonical đã được xóa; student view sẽ dùng fallback.' });
     } catch (caught) {
       if (scope.current !== owner) return; const refreshed = definitive(statusOf(caught)) ? null : await load(false); const canonical = refreshed?.test.questions.find((item) => item.id === question.id);
-      if (canonical && !canonical.template.imageStoragePath) { setDeleteAction(null); setBanner({ kind: 'success', title: `Đã đối chiếu xóa ảnh Q${question.qNum}`, detail: 'Mutation response không rõ nhưng canonical GET xác nhận ảnh đã được xóa.' }); }
-      else setBanner({ kind: definitive(statusOf(caught)) ? 'error' : 'warning', title: definitive(statusOf(caught)) ? 'Xóa ảnh bị từ chối' : 'Chưa xác minh được xóa ảnh', detail: `${messageOf(caught)} Không tự gửi lại mutation.` });
+      if (canonical && !canonical.template.imageStoragePath) { setDeleteAction(null); setDeleteError(null); setBanner({ kind: 'success', title: `Đã đối chiếu xóa ảnh Q${question.qNum}`, detail: 'Mutation response không rõ nhưng canonical GET xác nhận ảnh đã được xóa.' }); }
+      else setDeleteError(`${definitive(statusOf(caught)) ? 'Xóa ảnh bị từ chối' : 'Chưa xác minh được xóa ảnh'}: ${messageOf(caught)} Không tự gửi lại mutation.`);
     } finally { if (scope.current === owner) setBusyQuestion(null); }
   };
 
@@ -313,7 +313,7 @@ export function AdminReadingPreview() {
         </AdminV2Section>
       ) : null}
       {!current ? (
-        <PageState kind={loading ? 'loading' : 'error'} title={loading ? 'Đang đọc đề và answer key…' : 'Chưa có snapshot canonical'} />
+        loading ? <PageState kind="loading" title="Đang đọc đề và answer key…" /> : loadError ? null : <PageState kind="error" title="Chưa có snapshot canonical" />
       ) : (
         <>
           <section className={styles.metrics} aria-label="Tổng quan đề">
@@ -374,7 +374,7 @@ export function AdminReadingPreview() {
                           passage={passage}
                           busy={Boolean(question.id) && busyQuestion === question.id}
                           onUpload={(row, file) => void upload(row, file)}
-                          onDelete={(row) => setDeleteAction({ question: row })}
+                          onDelete={(row) => { setDeleteError(null); setDeleteAction({ question: row }); }}
                         />
                       ))
                     ) : (
@@ -390,11 +390,11 @@ export function AdminReadingPreview() {
       <Dialog
         open={deleteAction !== null}
         title={`Xóa ảnh block Q${deleteAction?.question.qNum || ''}?`}
-        onClose={() => setDeleteAction(null)}
+        onClose={() => { if (!busyQuestion) { setDeleteError(null); setDeleteAction(null); } }}
         busy={Boolean(busyQuestion)}
         actions={
           <div className={styles.rowActions}>
-            <Button variant="secondary" type="button" onClick={() => setDeleteAction(null)} disabled={Boolean(busyQuestion)}>Hủy</Button>
+            <Button variant="secondary" type="button" onClick={() => { setDeleteError(null); setDeleteAction(null); }} disabled={Boolean(busyQuestion)}>Hủy</Button>
             <Button variant="danger" type="button" onClick={() => void removeImage()} disabled={Boolean(busyQuestion)}>
               {busyQuestion ? 'Đang đối chiếu…' : 'Xóa ảnh'}
             </Button>
@@ -404,6 +404,7 @@ export function AdminReadingPreview() {
         <p className={styles.dialogCopy}>
           Ảnh trong Storage và metadata canonical sẽ bị xóa. Student view quay về fallback văn bản; thao tác chỉ được báo thành công sau readback.
         </p>
+        {deleteError ? <p className={styles.imageUnavailable} role="alert">{deleteError}</p> : null}
       </Dialog>
     </AdminV2Page>
   );
