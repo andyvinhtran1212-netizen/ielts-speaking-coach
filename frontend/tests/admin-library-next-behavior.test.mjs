@@ -89,7 +89,6 @@ describe('admin library wiring', () => {
   test('page sits in the (authed-admin) group behind the admin gate, noindex', () => {
     assert.match(PAGE, /<AdminAccessGate><AdminLibrary \/><\/AdminAccessGate>/);
     assert.match(PAGE, /robots: \{ index: false, follow: false \}/);
-    assert.match(LAYOUT, /\/css\/admin-library-next\.css/);
     assert.doesNotMatch(LAYOUT, /AuthedShell/); // the shell is owned by (authed-admin)/layout.tsx
   });
 

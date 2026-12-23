@@ -3,6 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import {
+  AdminV2Header,
+  AdminV2Page,
+  Button,
+  Notice,
+  PageState,
+  Tabs,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 
 import {
@@ -16,6 +26,8 @@ import {
   publishSummary,
   titleProblem,
 } from '@/lib/admin-library-model.mjs';
+
+import styles from './admin-library.module.css';
 
 type Shelf = 'writing' | 'speaking';
 type Blocker = { code: string; message: string };
@@ -119,22 +131,22 @@ function EditRow({ shelf, row, topics, onCancel, onSaved }: {
       setSaving(false);
     }
   };
-  return <div className="alb-edit" role="group" aria-label={`Sửa ${row.slug}`}>
-    <label>Tiêu đề tiếng Anh
-      <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} aria-invalid={problem ? true : undefined} disabled={saving} />
+  return <div className={styles.edit} role="group" aria-label={`Sửa ${row.slug}`}>
+    <label className={styles.field}><span>Tiêu đề tiếng Anh</span>
+      <input className={styles.control} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} aria-invalid={problem ? true : undefined} disabled={saving} />
     </label>
-    <label>Chủ đề
-      <select value={topic} onChange={(e) => setTopic(e.target.value)} disabled={saving}>
+    <label className={styles.field}><span>Chủ đề</span>
+      <select className={styles.control} value={topic} onChange={(e) => setTopic(e.target.value)} disabled={saving}>
         {shelf === 'speaking' && <option value="">Chủ đề khác</option>}
         {shelf === 'writing' && !row.topicSlug && <option value="">— Chọn chủ đề —</option>}
         {topics.map((t) => <option key={t.slug} value={t.slug}>{t.label}</option>)}
       </select>
     </label>
-    {problem && <p className="alb-field-error">{problem}</p>}
-    {error && <p className="alb-field-error" role="alert">{error}</p>}
-    <div className="alb-edit__actions">
-      <button type="button" className="adm-btn-primary" disabled={saving || Boolean(problem) || (shelf === 'writing' && !topic)} onClick={() => void save()}>{saving ? 'Đang lưu…' : 'Lưu'}</button>
-      <button type="button" className="adm-btn-secondary" disabled={saving} onClick={onCancel}>Huỷ</button>
+    {problem && <p className={styles.fieldError}>{problem}</p>}
+    {error && <p className={styles.fieldError} role="alert">{error}</p>}
+    <div className={styles.editActions}>
+      <Button size="sm" disabled={saving || Boolean(problem) || (shelf === 'writing' && !topic)} onClick={() => void save()}>{saving ? 'Đang lưu…' : 'Lưu'}</Button>
+      <Button variant="secondary" size="sm" disabled={saving} onClick={onCancel}>Huỷ</Button>
     </div>
   </div>;
 }
@@ -216,72 +228,72 @@ function ShelfPanel({ shelf }: { shelf: Shelf }) {
   const topicLabel = (slug: string | null) => (slug ? list?.topics.find((t) => t.slug === slug)?.label || slug : shelf === 'speaking' ? 'Chủ đề khác' : '—');
   const slugOf = (id: string) => list?.items.find((r) => r.id === id)?.slug || id;
 
-  return <section className="alb-panel" aria-labelledby={`alb-${shelf}-title`}>
-    <h2 id={`alb-${shelf}-title`} className="alb-visually-hidden">{shelf === 'writing' ? 'Bài mẫu Writing' : 'Đề Speaking'}</h2>
-    <div className="alb-filters">
-      <div className="alb-status" role="group" aria-label="Tình trạng đăng">
+  return <section className={styles.panel} aria-labelledby={`alb-${shelf}-title`}>
+    <h2 id={`alb-${shelf}-title`} className={styles.visuallyHidden}>{shelf === 'writing' ? 'Bài mẫu Writing' : 'Đề Speaking'}</h2>
+    <div className={styles.filters}>
+      <div className={styles.status} role="group" aria-label="Tình trạng đăng">
         {(['all', 'published', 'draft'] as const).map((status) => <button key={status} type="button" aria-pressed={filters.status === status} onClick={() => navigate({ status })}>
-          {STATUS_LABEL[status]}{list && <span className="alb-count">{list.counts[status]}</span>}
+          {STATUS_LABEL[status]}{list && <span className={styles.count}>{list.counts[status]}</span>}
         </button>)}
       </div>
       {shelf === 'writing'
-        ? <label>Task<select value={filters.task} onChange={(e) => navigate({ task: e.target.value })}><option value="">Tất cả</option><option value="task2">Task 2</option><option value="task1">Task 1</option></select></label>
-        : <label>Part<select value={filters.part} onChange={(e) => navigate({ part: e.target.value })}><option value="">Tất cả</option><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></label>}
-      <label>Chủ đề<select value={filters.topic} onChange={(e) => navigate({ topic: e.target.value })}><option value="">Tất cả</option>{(list?.topics || []).map((t) => <option key={t.slug} value={t.slug}>{t.label}</option>)}</select></label>
-      <form className="alb-search" role="search" onSubmit={(e) => { e.preventDefault(); navigate({ q: search.trim() }); }}>
-        <label>Tìm tiêu đề hoặc slug<input type="search" value={search} maxLength={100} onChange={(e) => setSearch(e.target.value)} /></label>
-        <button type="submit" className="adm-btn-secondary">Tìm</button>
+        ? <label className={styles.field}><span>Task</span><select className={styles.control} value={filters.task} onChange={(e) => navigate({ task: e.target.value })}><option value="">Tất cả</option><option value="task2">Task 2</option><option value="task1">Task 1</option></select></label>
+        : <label className={styles.field}><span>Part</span><select className={styles.control} value={filters.part} onChange={(e) => navigate({ part: e.target.value })}><option value="">Tất cả</option><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></label>}
+      <label className={styles.field}><span>Chủ đề</span><select className={styles.control} value={filters.topic} onChange={(e) => navigate({ topic: e.target.value })}><option value="">Tất cả</option>{(list?.topics || []).map((t) => <option key={t.slug} value={t.slug}>{t.label}</option>)}</select></label>
+      <form className={styles.search} role="search" onSubmit={(e) => { e.preventDefault(); navigate({ q: search.trim() }); }}>
+        <label className={styles.field}><span>Tìm tiêu đề hoặc slug</span><input className={styles.control} type="search" value={search} maxLength={100} onChange={(e) => setSearch(e.target.value)} /></label>
+        <Button type="submit" variant="secondary">Tìm</Button>
       </form>
     </div>
 
-    {banner && <div className={`alb-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}>
-      <p>{banner.text}</p>
-      {banner.rejected && banner.rejected.length > 0 && <ul className="alb-rejected">
+    {banner && <div className={styles.banner} role={banner.kind === 'error' ? 'alert' : 'status'}>
+      <Notice kind={banner.kind} live="none">{banner.text}</Notice>
+      {banner.rejected && banner.rejected.length > 0 && <ul className={styles.rejected}>
         {banner.rejected.map((r) => <li key={r.id}><strong>{r.slug || slugOf(r.id)}</strong>: {r.reasons.map((b) => b.message).join(' ')}</li>)}
       </ul>}
-      <button type="button" className="adm-btn-secondary" onClick={() => setBanner(null)}>Đóng</button>
+      <Button variant="secondary" size="sm" onClick={() => setBanner(null)}>Đóng</Button>
     </div>}
 
-    <div className="alb-bulk" aria-live="polite">
+    <div className={styles.bulk} aria-live="polite">
       <span>{selected.size ? `Đã chọn ${selected.size} mục (tối đa ${BULK_MAX})` : 'Chọn mục để đăng hoặc gỡ cùng lúc'}</span>
-      <button type="button" className="adm-btn-primary" disabled={busy || !selected.size} onClick={() => void publish([...selected], true)}>{busy ? 'Đang xử lý…' : 'Đăng mục đã chọn'}</button>
-      <button type="button" className="adm-btn-secondary" disabled={busy || !selected.size} onClick={() => void publish([...selected], false)}>Gỡ mục đã chọn</button>
+      <Button size="sm" disabled={busy || !selected.size} onClick={() => void publish([...selected], true)}>{busy ? 'Đang xử lý…' : 'Đăng mục đã chọn'}</Button>
+      <Button variant="secondary" size="sm" disabled={busy || !selected.size} onClick={() => void publish([...selected], false)}>Gỡ mục đã chọn</Button>
     </div>
 
-    {error && !list && <div className="alb-state is-error" role="alert"><p>Chưa tải được danh sách: {error}</p><button type="button" className="adm-btn-secondary" onClick={() => void load()}>Tải lại</button></div>}
-    {error && list && <div className="alb-banner is-error" role="alert"><p>Chưa làm mới được danh sách: {error}. Bảng dưới là lần tải trước.</p><button type="button" className="adm-btn-secondary" onClick={() => void load()}>Tải lại</button></div>}
+    {error && !list && <div role="alert"><PageState kind="error" title={`Chưa tải được danh sách: ${error}`} action={<Button variant="secondary" onClick={() => void load()}>Tải lại</Button>} /></div>}
+    {error && list && <div className={styles.banner} role="alert"><Notice kind="error" live="none">Chưa làm mới được danh sách: {error}. Bảng dưới là lần tải trước.</Notice><Button variant="secondary" size="sm" onClick={() => void load()}>Tải lại</Button></div>}
 
-    {!list && !error && <div className="alb-table" aria-busy="true">{Array.from({ length: 8 }, (_, i) => <div key={i} className="alb-row is-placeholder" aria-hidden="true" />)}</div>}
+    {!list && !error && <PageState kind="loading" title="Đang tải danh sách" />}
 
-    {list && list.items.length === 0 && <div className="alb-state"><p>{list.counts.all === 0 && !filters.q && !filters.topic ? 'Chưa có mục nào được nhập vào kệ này.' : 'Không có mục nào khớp bộ lọc.'}</p></div>}
+    {list && list.items.length === 0 && <PageState kind="empty" title={list.counts.all === 0 && !filters.q && !filters.topic ? 'Chưa có mục nào được nhập vào kệ này.' : 'Không có mục nào khớp bộ lọc.'} />}
 
-    {list && list.items.length > 0 && <div className={`alb-table${loading ? ' is-refreshing' : ''}`} aria-busy={loading}>
-      <div className="alb-row is-head" role="row">
-        <span /><span>Tiêu đề</span><span>{shelf === 'writing' ? 'Loại' : 'Part'}</span><span>Chủ đề</span><span>Tình trạng</span><span />
+    {list && list.items.length > 0 && <div className={cx(styles.table, loading && styles.refreshing)} role="table" aria-labelledby={`alb-${shelf}-title`} aria-busy={loading}>
+      <div className={cx(styles.row, styles.head)} role="row">
+        <span role="columnheader"><span className={styles.visuallyHidden}>Chọn</span></span><span role="columnheader">Tiêu đề</span><span role="columnheader">{shelf === 'writing' ? 'Loại' : 'Part'}</span><span role="columnheader">Chủ đề</span><span role="columnheader">Tình trạng</span><span role="columnheader"><span className={styles.visuallyHidden}>Thao tác</span></span>
       </div>
-      {list.items.map((row) => <div key={row.id} className={`alb-row${row.published ? ' is-published' : ''}`} role="row">
-        <span><input type="checkbox" aria-label={`Chọn ${row.slug}`} checked={selected.has(row.id)} disabled={busy || (!selected.has(row.id) && selected.size >= BULK_MAX)} onChange={() => toggle(row.id)} /></span>
-        <span className="alb-title">
+      {list.items.map((row) => <div key={row.id} className={styles.row} role="row">
+        <span role="cell"><input type="checkbox" aria-label={`Chọn ${row.slug}`} checked={selected.has(row.id)} disabled={busy || (!selected.has(row.id) && selected.size >= BULK_MAX)} onChange={() => toggle(row.id)} /></span>
+        <span role="cell" className={styles.title}>
           <strong>{row.titleEn}</strong>
           <code>{row.slug}</code>
           {row.titleVi && <small>{row.titleVi}</small>}
-          {row.blockers.length > 0 && <ul className="alb-blockers" aria-label="Chưa đủ điều kiện đăng">{row.blockers.map((b) => <li key={b.code}>{b.message}</li>)}</ul>}
+          {row.blockers.length > 0 && <ul className={styles.blockers} aria-label="Chưa đủ điều kiện đăng">{row.blockers.map((b) => <li key={b.code}>{b.message}</li>)}</ul>}
           {editing === row.id && <EditRow shelf={shelf} row={row} topics={list.topics} onCancel={() => setEditing(null)} onSaved={(next) => { setEditing(null); setBanner(next); void load(); }} />}
         </span>
-        <span>{kindLabel(shelf, row)}{shelf === 'speaking' && <small className="alb-media">{row.videoSource ? 'Có video' : row.hasAudio ? 'Audio' : 'Dạng chữ'}</small>}</span>
-        <span>{topicLabel(row.topicSlug)}</span>
-        <span><span className={`adm-status-pill${row.published ? ' is-active' : ' is-pending'}`}>{row.published ? 'Đã đăng' : 'Bản nháp'}</span><small className="alb-date">{row.published ? `Đăng ${formatDate(row.publishedAt)}` : `Sửa ${formatDate(row.updatedAt)}`}</small></span>
-        <span className="alb-actions">
-          <button type="button" className="adm-btn-secondary" disabled={busy || editing === row.id} onClick={() => setEditing(row.id)}>Sửa</button>
-          <button type="button" className={row.published ? 'adm-btn-secondary' : 'adm-btn-primary'} disabled={busy} onClick={() => void publish([row.id], !row.published)}>{row.published ? 'Gỡ' : 'Đăng'}</button>
+        <span role="cell">{kindLabel(shelf, row)}{shelf === 'speaking' && <small className={styles.meta}>{row.videoSource ? 'Có video' : row.hasAudio ? 'Audio' : 'Dạng chữ'}</small>}</span>
+        <span role="cell">{topicLabel(row.topicSlug)}</span>
+        <span role="cell"><span className={cx(adminV2Styles.pill, row.published && adminV2Styles.pillOk)}>{row.published ? 'Đã đăng' : 'Bản nháp'}</span><small className={styles.meta}>{row.published ? `Đăng ${formatDate(row.publishedAt)}` : `Sửa ${formatDate(row.updatedAt)}`}</small></span>
+        <span role="cell" className={styles.actions}>
+          <Button variant="secondary" size="sm" disabled={busy || editing === row.id} onClick={() => setEditing(row.id)}>Sửa</Button>
+          <Button variant={row.published ? 'secondary' : 'primary'} size="sm" disabled={busy} onClick={() => void publish([row.id], !row.published)}>{row.published ? 'Gỡ' : 'Đăng'}</Button>
         </span>
       </div>)}
     </div>}
 
-    {list && list.pageCount > 1 && <nav className="alb-pager" aria-label="Phân trang">
-      <button type="button" className="adm-btn-secondary" disabled={filters.page <= 1} onClick={() => navigate({ page: filters.page - 1 })}>Trang trước</button>
+    {list && list.pageCount > 1 && <nav className={styles.pager} aria-label="Phân trang">
+      <Button variant="secondary" size="sm" disabled={filters.page <= 1} onClick={() => navigate({ page: filters.page - 1 })}>Trang trước</Button>
       <span>Trang {list.page} / {list.pageCount} · {list.total} mục</span>
-      <button type="button" className="adm-btn-secondary" disabled={filters.page >= list.pageCount} onClick={() => navigate({ page: filters.page + 1 })}>Trang sau</button>
+      <Button variant="secondary" size="sm" disabled={filters.page >= list.pageCount} onClick={() => navigate({ page: filters.page + 1 })}>Trang sau</Button>
     </nav>}
   </section>;
 }
@@ -291,21 +303,17 @@ export function AdminLibrary() {
   const searchParams = useSearchParams();
   const tab = normalizeTab(searchParams?.get('tab') || undefined);
   const current = TABS.find((t) => t.id === tab);
-  return <main className="alb-shell">
-    <header className="alb-header">
-      <div>
-        <p className="alb-eyebrow">Nội dung · Thư viện công khai</p>
-        <h1>Thư viện công khai</h1>
-        <p>Sửa nhanh tiêu đề và chủ đề, đăng hoặc gỡ bài mẫu. Máy chủ kiểm lại điều kiện đăng cho từng mục; mục chưa đủ điều kiện bị loại kèm lý do và giữ nguyên tình trạng.</p>
-      </div>
-      <a className="adm-btn-secondary" href="/library">Xem Thư viện</a>
-    </header>
-    <div className="alb-tabs" role="tablist" aria-label="Thẻ Thư viện">
-      {TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => router.replace(`/admin/library?tab=${t.id}`)}>{t.label}</button>)}
-    </div>
+  return <AdminV2Page>
+    <AdminV2Header
+      eyebrow="Nội dung · Thư viện công khai"
+      title="Thư viện công khai"
+      subtitle="Sửa nhanh tiêu đề và chủ đề, đăng hoặc gỡ bài mẫu. Máy chủ kiểm lại điều kiện đăng cho từng mục; mục chưa đủ điều kiện bị loại kèm lý do và giữ nguyên tình trạng."
+      actions={<Button variant="secondary" href="/library">Xem Thư viện</Button>}
+    />
+    <Tabs items={TABS} active={tab} label="Thẻ Thư viện" onChange={(id) => router.replace(`/admin/library?tab=${id}`)} />
     {(tab === 'writing' || tab === 'speaking') && <ShelfPanel key={tab} shelf={tab} />}
     {/* Waits on the import-batch log written by the import script (G09-T36). */}
-    {tab === 'import' && <div className="alb-state" role="status"><p>Chưa có dữ liệu lô nhập.</p><small>Hệ thống chưa lưu bản ghi các lô nhập; khi có, thẻ này hiện lô gần nhất.</small></div>}
-    {current && !current.live && <div className="alb-state" role="status"><p>Chưa có ở đợt này.</p></div>}
-  </main>;
+    {tab === 'import' && <div className={styles.state} role="status"><p>Chưa có dữ liệu lô nhập.</p><small>Hệ thống chưa lưu bản ghi các lô nhập; khi có, thẻ này hiện lô gần nhất.</small></div>}
+    {current && !current.live && <div className={styles.state} role="status"><p>Chưa có ở đợt này.</p></div>}
+  </AdminV2Page>;
 }
