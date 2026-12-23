@@ -1,8 +1,10 @@
 // Unsent writing in an assigned grammar lesson (GRAMMAR-LESSON-WRITING-DRAFT-LOST-1).
 // The server keeps no draft of these questions, so this device is the only copy
 // until the answer is saved. One key per account, assignment and question.
+// Every logout button removes them (clearWritingLocalDrafts); an expired session
+// keeps them for their owner.
+import { GRAMMAR_DRAFT_PREFIX as DRAFT_PREFIX } from './auth/sign-out-state.mjs';
 
-export const DRAFT_PREFIX = 'av-grammar-lesson-draft:';
 /** Counted from the last keystroke. The page never promises this number. */
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 

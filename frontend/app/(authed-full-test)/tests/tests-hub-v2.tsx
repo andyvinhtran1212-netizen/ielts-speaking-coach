@@ -18,7 +18,9 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { getBrowserJson } from '@/lib/browser-api';
 import type { PendingMockSitting } from '@/lib/mock-pending-sittings-model.mjs';
+import type { ApiGetJson } from '@/lib/openapi-contract';
 import { useFullTestGate, useReportFullTestPhoneBlocked, type FullTestGateDecision } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -55,14 +57,16 @@ const MINI_TESTS = [
   { name: 'Reading', lead: 'Một phần ngắn, không quy ra band', href: '/reading/mini-test' },
 ];
 
-async function read(path: string, signal: AbortSignal): Promise<unknown> {
+type HubPath = '/api/student/tests' | '/api/mock-exams/my-sittings';
+
+async function read<Path extends HubPath>(path: Path, signal: AbortSignal, query?: URLSearchParams): Promise<ApiGetJson<Path>> {
   const ready = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (tests hub)', { signal });
   if (!ready) throw new Error('window.api is not available');
-  return window.api.getWith<unknown>(path, undefined, { signal });
+  return getBrowserJson(path, query, signal);
 }
 
 /** One read per mount and per retry; a withdrawn read never writes state. */
-function useRead<T>(path: string, parse: (raw: unknown) => T | null) {
+function useRead<T>(path: HubPath, parse: (raw: unknown) => T | null) {
   const [state, setState] = useState<Load<T>>({ kind: 'loading' });
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -294,7 +298,7 @@ export function TestsHubV2() {
     moreAbort.current = abort;
     setMore('loading');
     try {
-      const next = normalizeTests(await read(`/api/student/tests?cursor=${encodeURIComponent(cursor)}`, abort.signal));
+      const next = normalizeTests(await read('/api/student/tests', abort.signal, new URLSearchParams({ cursor })));
       if (abort.signal.aborted) return;
       if (!next || next.degraded.has('results')) { setMore('error'); return; }
       setState((now) => (now.kind === 'ready'
