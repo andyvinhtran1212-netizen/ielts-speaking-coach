@@ -19,7 +19,7 @@ Locks honoured (Sprint 14.8 commission):
   L3   Lazy init — LTBackend is constructed on first request (cold
        start ~5s, subsequent calls reuse). Module import is side-
        effect-free so tests + CI don't pay the cost.
-  L4   Cache by SHA256(transcript) with 24h TTL via the new
+  L4   Cache by SHA256(transcript) with 4h TTL via the new
        grammar_check_cache table (migration 075).
   L5/6 Errors are grouped by `category` and rendered with positional
        offsets so the frontend can underline the offending spans on
@@ -112,12 +112,81 @@ _YOURE_ADJ_CONTINUATIONS = frozenset({
 })
 
 
+_RULE_I_ARE = "LOCAL_I_ARE_IS_SHOULD_BE_AM"
+_RULE_EXPLAIN_ME = "LOCAL_EXPLAIN_ME_SUGGEST_ME_NO_ME"
+_RULE_PAST_MARKER = "LOCAL_PAST_TIME_MARKER_PRESENT_VERB"
+_RULE_CONTINUOUS = "LOCAL_CONTINUOUS_TENSE_BE_V_ING_MISSING"
+_RULE_IF_WILL = "LOCAL_IF_CLAUSE_WITH_WILL_TYPE_1"
+_RULE_HAVE_V2 = "LOCAL_HAVE_HAS_IRREGULAR_PAST_SHOULD_BE_V3_PAST_PARTICIPLE"
+_RULE_BORN = "LOCAL_MISSING_WAS_WITH_BORN"
+_RULE_MISSING_BE = "LOCAL_MISSING_TO_BE_BEFORE_ADJECTIVE"
+_RULE_PEOPLE_IS = "LOCAL_PLURAL_NOUN_IS_PEOPLE_POLICE_CATTLE_STAFF_EXCEPTIONS"
+_RULE_MANY_UNCOUNTABLE = "LOCAL_MANY_UNCOUNTABLE"
+
+# "When you are free, what do you do?": the question starts after the comma.
+_QUESTION_AFTER_COMMA_RE = re.compile(
+    r"[^.!?\n]*?,\s*(?:what|where|who|how|why|when|which|am|is|are|was|were|do|does|did"
+    r"|have|has|had|can|could|will|would|should)\b", re.IGNORECASE)
+_PAST_VERB_RE = re.compile(
+    r"\b(?:(?!(?:tired|bored|interested|excited|worried|married|need|indeed|crowded|scared|stressed|relaxed|hundred)\b)\w{2,}ed|was|were|had|did|went|came|saw|met|got|took|made|bought|ate|left|told|said|found|gave|thought|felt|knew|began|became|spent|lost|won|heard|wrote|ran|drove|slept|kept|taught|learnt|stood|sat|spoke|chose|broke|built|sent|paid|fell|grew|flew|swam|sang|wore|held|brought|caught|forgot|understood)\b", re.IGNORECASE)
+_PRONOUN = r"(?:I|you|he|she|it|we|they)"
+
+
+def _is_correct_english(rule_id: str, left: str, hit: str, right: str) -> bool:
+    """True when an over-broad asset rule fired on a correct sentence.
+
+    ``left``/``right`` are the transcript around the matched text ``hit``.
+    """
+    def ends(pattern: str) -> bool:
+        return re.search(rf"\b(?:{pattern})\s+$", left, re.IGNORECASE) is not None
+
+    def has(pattern: str, text: str = hit) -> bool:
+        return re.search(rf"\b(?:{pattern})\b", text, re.IGNORECASE) is not None
+
+    if rule_id == _RULE_QUESTION_INVERSION:
+        rest = _SENTENCE_REST_RE.match(right)
+        if rest.group(1) == "?":
+            return _QUESTION_AFTER_COMMA_RE.match(right) is not None
+        return hit.lower().startswith("when") or "," in rest.group(0)
+    if rule_id == _RULE_I_ARE:                      # "My sister and I are"
+        return ends("and|or")
+    if rule_id == _RULE_EXPLAIN_ME:                 # "describe me as", "introduce us at"
+        return has("describe|introduce|mention") and re.match(
+            r"\s*(?:$|[.,!?;]|(?:as|at|to|in|on|by|with|for|when|while|before|after|during|and|or|but)\b)",
+            right, re.IGNORECASE) is not None
+    if rule_id == _RULE_PAST_MARKER:                # "Last year we moved and now I live"
+        if has("now") or has(r"I\s+(?:think|know|feel)|you\s+(?:know|see)"):
+            return True
+        clause = re.split(r"[.!?\n]", left)[-1] + hit
+        return has("and|but|so|because|that|which|who|where") and _PAST_VERB_RE.search(clause) is not None
+    if rule_id == _RULE_CONTINUOUS:                 # "What I do is teach"
+        return ends("do|does|did")
+    if rule_id == _RULE_IF_WILL:                    # "if it rains I will", comma lost
+        return re.search(rf"^if\s+(?!tomorrow|today|tonight|next|later|one\s+day|someday|in\s+the\s+future)\w+\s+\w+.*\b{_PRONOUN}\s+will$", hit, re.IGNORECASE) is not None
+    if rule_id == _RULE_HAVE_V2:                    # "I have got a dog"
+        return hit.lower().endswith("got")
+    if rule_id in (_RULE_BORN, _RULE_MISSING_BE):   # "Where were you born", "Was I happy"
+        return ends("am|is|are|was|were")
+    if rule_id == _RULE_PEOPLE_IS:                  # "The number of people is"; American "the staff is"
+        return hit.lower().startswith("staff") or ends(
+            r"(?:(?:number|percentage|proportion|amount|group|population|crowd|life|lives|kind|type|way)\s+of"
+            r"|(?:meeting|helping|serving|teaching|seeing|watching|(?:talking|speaking|listening|working|living|chatting|spending\s+time)\s+(?:to|with))"
+            r")(?:\s+(?:the|new|other|many|old|older|young|poor|different|these|those|my|our|more))?")
+    if rule_id == _RULE_MANY_UNCOUNTABLE:           # "many coffee shops"
+        return re.match(r"\s*(?!(?:is|was|has|does|this|as|us|always|sometimes|perhaps|yes|unless|besides|towards|across)\b)[a-z]+s\b",
+                        right, re.IGNORECASE) is not None
+    return False
+
+
 def _suppress_local_false_positives(transcript: str, findings: list[dict]) -> list[dict]:
     kept: list[dict] = []
     for f in findings:
         rule_id = (f.get("ruleId") or "").upper()
         offset = int(f.get("offset") or 0)
         length = int(f.get("errorLength") or 0)
+        end = offset + length
+        if _is_correct_english(rule_id, transcript[:offset], transcript[offset:end], transcript[end:]):
+            continue
         if rule_id == _RULE_QUESTION_INVERSION:
             # Only a direct question starts a sentence with the wh-word.
             if not _SENTENCE_START_RE.search(transcript[:offset]):
@@ -309,7 +378,7 @@ def _cache_get(transcript_sha: str) -> Optional[GrammarCheckResult]:
         return None
 
     row = rows[0]
-    # TTL check — payload age vs 24h. created_at is ISO-8601 with timezone.
+    # TTL check — payload age vs 4h. created_at is ISO-8601 with timezone.
     try:
         from datetime import datetime, timedelta, timezone
         created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))

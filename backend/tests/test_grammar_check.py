@@ -678,3 +678,121 @@ def test_health_probe_bypasses_result_cache(monkeypatch):
     assert probe is not None and probe.total_count == 1
     assert normal is not None
     assert len(get_calls) == 1 and len(set_calls) == 1  # only the normal call touched the cache
+
+
+# ── Mục 780 (D-972): false-positive suppression for correct English ─────────
+
+_ASSET_DIR = Path(__file__).parent.parent / "assets" / "grammar-mindmap"
+
+
+def _load_real_grammar_checker():
+    if str(_ASSET_DIR) not in sys.path:
+        sys.path.insert(0, str(_ASSET_DIR))
+    import grammar_checker  # type: ignore[import-not-found]
+    return grammar_checker
+
+
+def _check_local_after_suppress(transcript: str) -> list[dict]:
+    checker = _load_real_grammar_checker()
+    raw = checker.run_local_rules(transcript)
+    return grammar_check._suppress_local_false_positives(transcript, raw)
+
+
+_M780_CORRECT_SENTENCES = [
+    "When I was a child, I usually went to the park.",
+    "When it is hot, I go swimming.",
+    "Where I am from, people love noodles.",
+    "When you are free, what do you do?",
+    "My sister and I are close.",
+    "My friends and I are students.",
+    "My friends describe me as a shy person.",
+    "They introduce us as a team.",
+    "I always mention him in my talks.",
+    "Last year my family moved to Hue, and now I live near the beach.",
+    "I watched it last night and I think it is great.",
+    "Yesterday I went there because I like the food.",
+    "I saw it last week, you know, with my sister.",
+    "In 2020 I moved to a city that I love.",
+    "What I do is teach English.",
+    "The best thing to do is take a bus.",
+    "If it rains I will stay home.",
+    "If I have free time I will visit my grandparents.",
+    "I have got a dog.",
+    "She has got two brothers.",
+    "Where were you born?",
+    "Was I nervous? Yes.",
+    "The number of people is growing.",
+    "Meeting new people is fun.",
+    "Talking to people is my hobby.",
+    "There are many coffee shops near my house.",
+    "There are many traffic jams in Hanoi.",
+    "When I was young I liked cartoons.",
+    "The staff is well trained.",
+]
+
+_M780_ERROR_SENTENCES = [
+    # From 780-cases.json:
+    "Where you are going?",
+    "What you are doing?",
+    "When you will come back?",
+    "Where you are going",
+    "What she does?",
+    "Yesterday I go to school.",
+    "Last year I have a dog.",
+    "Last month my family and me go to Hue, I eat a lot.",
+    "I are happy.",
+    "He explain me the lesson.",
+    "Please describe me the picture.",
+    "She introduce me her friend.",
+    "Can you suggest me a book?",
+    "I am study English.",
+    "She is go to school.",
+    "If it will rain, I stay home.",
+    "If my mother will come, I am happy.",
+    "He has went home.",
+    "I have saw it.",
+    "I born in 1990.",
+    "She was happy because I born there.",
+    "I tired.",
+    "People is friendly.",
+    "In my city people is kind.",
+    "I drink many coffee.",
+    "There is many traffic.",
+    "We was late.",
+    # Additional error sentences pinned in 780.md:
+    "Last week my mother and I go to the market.",
+    "Yesterday I am tired so I go to bed early.",
+    "A lot of people is friendly.",
+    "Every morning people is busy.",
+    "When I go to Hanoi people is friendly.",
+    "I have many homework this week.",
+    "Many money is wasted.",
+    "He introduce me new friend.",
+    "Please describe me one person.",
+    "If tomorrow it will rain, I stay home.",
+]
+
+
+@pytest.mark.parametrize("sentence", _M780_CORRECT_SENTENCES)
+def test_m780_correct_english_is_not_flagged(sentence: str):
+    out = _check_local_after_suppress(sentence)
+    assert out == [], (
+        f"Expected no false-positive for {sentence!r}, got "
+        f"{[(f.get('ruleId'), sentence[f['offset']:f['offset']+f['errorLength']]) for f in out]}"
+    )
+
+
+@pytest.mark.parametrize("sentence", _M780_ERROR_SENTENCES)
+def test_m780_real_errors_remain_flagged(sentence: str):
+    out = _check_local_after_suppress(sentence)
+    assert out, f"Expected error finding to be kept for {sentence!r}, got []"
+
+
+def test_m780_accepted_misses_documented():
+    """Pin the three accepted misses explicitly called out in 780.md."""
+    for sentence in (
+        "Yesterday I was tired so I go to bed early.",
+        "If I have money and I will buy a car.",
+        "When you will finish, call me.",
+    ):
+        assert _check_local_after_suppress(sentence) == []
