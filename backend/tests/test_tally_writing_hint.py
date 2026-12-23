@@ -14,7 +14,7 @@ import routers.admin_class_assignments as adm
 
 
 def _src():
-    return inspect.getsource(adm.assignment_tally)
+    return inspect.getsource(adm._assignment_tally_sync)
 
 
 def test_each_row_says_whether_the_task_even_has_writing():
