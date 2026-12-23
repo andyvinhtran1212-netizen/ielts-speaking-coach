@@ -82,8 +82,9 @@ from services.class_membership_service import (
     left_memberships_for_cohort,
     student_is_active_in_cohort,
 )
+from models.course_lesson_report import CourseLessonReport
 from models.listening_blackeye import BlackEyeActivityReview
-from services import listening_blackeye as blackeye
+from services import course_lesson_report, listening_blackeye as blackeye
 
 logger = logging.getLogger(__name__)
 
@@ -1723,6 +1724,37 @@ def _advanced_vocab_assignment_tally(
     if local_degraded:
         out_payload["degraded"] = local_degraded
     return out_payload
+
+
+def _assignment_lesson_report_sync(cohort_id: str, assignment_id: str) -> CourseLessonReport:
+    _require_cohort(cohort_id)
+    rows = (
+        supabase_admin.table("class_assignments").select("*")
+        .eq("id", assignment_id).eq("cohort_id", cohort_id)
+        .limit(1).execute().data
+    ) or []
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    return course_lesson_report.build_lesson_report(
+        cohort_id=cohort_id,
+        assignment_id=assignment_id,
+        assignment=rows[0],
+        db=supabase_admin,
+    )
+
+
+@router.get(
+    "/{cohort_id}/assignments/{assignment_id}/lesson-report",
+    response_model=CourseLessonReport,
+)
+async def assignment_lesson_report(
+    cohort_id: str,
+    assignment_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Read-only per-lesson report for one Course class assignment (LESSONREPORT-0043)."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_assignment_lesson_report_sync, cohort_id, assignment_id)
 
 
 @router.get("/{cohort_id}/assignments/{assignment_id}/tally")
