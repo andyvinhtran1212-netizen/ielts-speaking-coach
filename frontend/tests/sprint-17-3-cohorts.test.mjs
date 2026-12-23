@@ -37,7 +37,7 @@ describe('Sprint 17.3 — class wiring (Next directory + detail route)', () => {
   });
   test('create + archive/restore wired (PATCH is_active)', () => {
     assert.match(DIR, /window\.api\.post\('\/admin\/cohorts'/);
-    assert.match(DIR, /\{ is_active: current\.nextActive \}/);
+    // PATCH is_active payload is verified behaviorally in tests/react/admin-class-archive-preview.test.tsx (#429).
     assert.match(DIR, /is_active \? 'Lưu trữ' : 'Khôi phục'/);
   });
   test('renders member roster from students (student_code) + formatters', () => {
