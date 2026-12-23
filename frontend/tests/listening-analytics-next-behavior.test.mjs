@@ -69,7 +69,6 @@ describe('/listening/analytics — native React behavior', () => {
     assert.match(BEHAVIOR, /scoredCount \+= metric\.scoredCount/);
     assert.match(BEHAVIOR, /metric\.completion \* metric\.attemptsCount/);
     assert.match(BEHAVIOR, /attemptsCount \+= metric\.attemptsCount/);
-    assert.match(BEHAVIOR, /trong \$\{summary\.scoredCount\} bài đã nộp/);
   });
 
   test('trusts only a known backend weakest_mode and preserves all analytics surfaces', () => {

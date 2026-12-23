@@ -1385,3 +1385,11 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Listening analytics average caption — 2026-12-23 (STATS-COPY-TRUTH-1 / D-737)
+
+The caption under "Đúng trung bình" now says what the number counts. The source regex that pinned the old words was retired and replaced by an executed check:
+
+| Retired source check (`listening-analytics-next-behavior.test.mjs`, "weights score by submitted count…") | Replacement (`frontend/tests/react/listening-w5b-behavior.test.tsx`, renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| ``trong ${summary.scoredCount} bài đã nộp`` | "renders 4 canonical modes, weighted score/completion…": scored counts 2 and 1 give "trong 3 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem" |

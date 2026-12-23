@@ -283,6 +283,19 @@ it('chooser: hides the section when fewer than 2 items have a need label or summ
   expect(calls).toEqual([]);
 });
 
+it.each([
+  [['upcoming', 'upcoming'], true, '2 khoá sắp mở'],
+  [['open', 'open'], true, '2 khoá đang mở đăng ký'],
+  [['open', 'closed'], true, '1 khoá đang mở đăng ký · 1 khoá tạm đóng đăng ký'],
+  [['closed'], true, '1 khoá tạm đóng đăng ký'],
+  [['open', 'upcoming'], false, '1 khoá tạm dừng nhận đơn · 1 khoá sắp mở'],
+  [['upcoming', 'upcoming'], false, '2 khoá sắp mở'],
+])('the count line leaves out a part that is 0: %j, orders open %s', (statuses, ordersOpen, line) => {
+  const items = statuses.map((status, i) => ({ ...GUEST[i], status })) as CourseItem[];
+  render(<CourseCatalog initialItems={items} ordersOpen={ordersOpen} />);
+  expect(screen.getByRole('heading', { name: 'Danh sách khoá' }).nextElementSibling?.textContent).toBe(line);
+});
+
 it('a closed course reads "Tạm đóng đăng ký", is counted apart and never called "sắp mở"', () => {
   // Andy 23/11 ("duyệt 0059: khoá closed hiện Tạm đóng đăng ký").
   const items = GUEST.map((item, i) => (i === 1

@@ -357,7 +357,7 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
           <span className="stat-label">Đúng trung bình</span>
           <span className="stat-value" id="stat-avg">{percent(summary.average)}</span>
           <span className="stat-sub" id="stat-avg-sub">
-            {summary.average === null ? '' : `trong ${summary.scoredCount} bài đã nộp`}
+            {summary.average === null ? '' : `trong ${summary.scoredCount} đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem`}
           </span>
         </div>
         <div className="stat-card">

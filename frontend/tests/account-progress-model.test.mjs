@@ -301,7 +301,8 @@ describe('progress model (FR-077)', () => {
       degraded: [],
     }), { done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác', result: null });
     assert.equal(listeningRow(null), null);
-    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa có phiên Quick Check nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 9 }, recent_sessions: [] }), { done: '9 phiên Quick Check', result: null });
     assert.equal(vocabRow({}), null);
     assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {
       done: '3 lượt luyện',

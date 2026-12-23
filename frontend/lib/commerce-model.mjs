@@ -133,7 +133,8 @@ export function formatVnd(n) {
 
 /**
  * FR-023: "N khoá đang mở đăng ký · M khoá sắp mở", counted from the data;
- * `closed` courses are counted apart ("K khoá tạm đóng đăng ký").
+ * `closed` courses are counted apart ("K khoá tạm đóng đăng ký"). The page
+ * leaves out a part that counts 0.
  * @param {Array<{ status?: unknown }>} items
  */
 export function catalogCounts(items) {

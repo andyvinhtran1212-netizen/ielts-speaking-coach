@@ -133,22 +133,27 @@ export const listeningRow = (raw) => skillHubRow(raw, 'listening', 'Listening');
 export const readingRow = (raw) => skillHubRow(raw, 'reading', 'Reading');
 
 /** `GET /api/quiz/progress?skill_area=vocab|grammar` → row facts. */
-function quizProgressRow(raw) {
+function quizProgressRow(raw, doneCopy) {
   if (!raw || typeof raw !== 'object' || !raw.totals || typeof raw.totals !== 'object') return null;
   const done = count(raw.totals.sessions);
   const sessions = Array.isArray(raw.recent_sessions) ? raw.recent_sessions : [];
   const latest = sessions.find((s) => s && count(s.total_questions) > 0);
   return {
-    done: done ? `${done} lượt luyện` : 'Chưa luyện lượt nào',
+    done: doneCopy(done),
     result: latest ? `Đúng ${count(latest.total_correct)} trên ${count(latest.total_questions)} câu` : null,
   };
 }
 
-/** `GET /api/quiz/progress?skill_area=vocab` → row facts. */
-export const vocabRow = quizProgressRow;
+/**
+ * `GET /api/quiz/progress?skill_area=vocab` → row facts. Counts Quick Check
+ * sessions only, flashcard reviews are not in it, so the row says so.
+ */
+export const vocabRow = (raw) => quizProgressRow(raw, (done) => (
+  done ? `${done} phiên Quick Check` : 'Chưa có phiên Quick Check nào'));
 
 /** `GET /api/quiz/progress?skill_area=grammar` → row facts. */
-export const grammarRow = quizProgressRow;
+export const grammarRow = (raw) => quizProgressRow(raw, (done) => (
+  done ? `${done} lượt luyện` : 'Chưa luyện lượt nào'));
 
 /** Saved goal from `/auth/me`, as the form's string values. */
 export function goalFromMe(me) {
