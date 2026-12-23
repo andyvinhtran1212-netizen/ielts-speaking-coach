@@ -15,6 +15,7 @@ import { PageState } from '@/components/ui/page-state';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { SKILL_LABELS, wantsClassicView, type Skill } from '@/lib/skill-hub-model.mjs';
+import { useAiCredits } from '@/lib/use-ai-credits';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { LEARNER_V2_HINT_WAIT_MS, useLearnerV2HintWait, useLocationSearch } from './use-learner-v2';
@@ -39,6 +40,7 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
   const search = useLocationSearch();
   const forceClassic = wantsClassicView(search);
   const { state, accountId, waiting } = useLearnerV2HintWait(forceClassic);
+  const credits = useAiCredits(waiting ? accountId : null);
 
   if (state === 'on' && accountId && !forceClassic) {
     return <SkillHub skill={skill} accountId={accountId} />;
@@ -61,6 +63,7 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
         <LearnerShell
           user={{ name: email, email, initials: '' }}
           canSwitchToAdmin={false}
+          credits={credits}
         >
           <PageState kind="loading" title={`Đang mở ${SKILL_LABELS[skill]}`} />
         </LearnerShell>

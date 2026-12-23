@@ -13,20 +13,23 @@ import type { ReactNode } from 'react';
 
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
+import { useAiCredits } from '@/lib/use-ai-credits';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { REVIEW_V2_ON, ReviewV2Context } from './review-v2-context';
 
-export default function ReviewV2Frame({ learner, isAdmin, isInstructor = false, children }: {
+export default function ReviewV2Frame({ accountId, learner, isAdmin, isInstructor = false, children }: {
+  accountId: string;
   learner: LearnerUser;
   isAdmin: boolean;
   isInstructor?: boolean;
   children: ReactNode;
 }) {
+  const credits = useAiCredits(accountId);
   return (
     <ReviewV2Context.Provider value={REVIEW_V2_ON}>
       <div className={`av2-root rv2-root ${av2FontClass}`}>
-        <LearnerShell user={learner} canSwitchToAdmin={isAdmin} canSwitchToInstructor={isInstructor}>
+        <LearnerShell user={learner} canSwitchToAdmin={isAdmin} canSwitchToInstructor={isInstructor} credits={credits}>
           {children}
         </LearnerShell>
       </div>

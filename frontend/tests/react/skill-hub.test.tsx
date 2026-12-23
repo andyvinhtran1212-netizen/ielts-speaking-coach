@@ -769,7 +769,7 @@ it('SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do 
   const loadingView = render(<SkillHub skill="speaking" accountId="learner-1" />);
   expect(screen.getByText('Đang tải Speaking')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Theo dõi bài nói' })).toBeNull();
-  expect(getWith).not.toHaveBeenCalled();
+  expect(getWith.mock.calls.filter(([url]) => String(url).startsWith('/api/speaking/'))).toHaveLength(0);
   loadingView.unmount();
 
   // 3. Error hub
@@ -779,7 +779,7 @@ it('SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do 
   const errorView = render(<SkillHub skill="speaking" accountId="learner-1" />);
   expect(await screen.findByText('Chưa tải được trang Speaking.')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Theo dõi bài nói' })).toBeNull();
-  expect(getWith).not.toHaveBeenCalled();
+  expect(getWith.mock.calls.filter(([url]) => String(url).startsWith('/api/speaking/'))).toHaveLength(0);
   errorView.unmount();
 });
 
