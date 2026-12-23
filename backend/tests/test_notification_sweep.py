@@ -430,6 +430,7 @@ def test_handin_reconciliation_filters_submitted_and_fails_closed(monkeypatch):
     res1, code1 = sweep.run_sweep(db, now=NOW, only_step="overdue")
     assert code1 == 0
     assert res1["overdue"]["created"] == 1
+    assert res1["overdue"]["skipped_unverified"] == 0
     assert [i["dedupe_key"].split(":")[1] for i in db.emitted] == ["ir-miss"]
 
     # Reconciliation failure skips affected items (fail-closed: zero false overdue).
@@ -442,6 +443,7 @@ def test_handin_reconciliation_filters_submitted_and_fails_closed(monkeypatch):
     res2, code2 = sweep.run_sweep(db2, now=NOW, only_step="overdue")
     assert code2 == 0
     assert res2["overdue"]["created"] == 0
+    assert res2["overdue"]["skipped_unverified"] == 3
     assert db2.emitted == []
 
 

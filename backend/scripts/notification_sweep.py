@@ -247,6 +247,7 @@ def _empty_counts() -> dict[str, int]:
         "skipped_inactive": 0,
         "skipped_invalid": 0,
         "failed_items": 0,
+        "skipped_unverified": 0,
     }
 
 
@@ -439,15 +440,17 @@ def _filter_unsubmitted_reconciled(
     db: Any,
     rows: list[dict[str, Any]],
     assignments_by_id: dict[str, dict[str, Any]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     """Drop items already handed in via Reading/Listening/Course tables (mirrors _project_handed_in_items).
 
     Fail-closed on reconciliation errors: skip those affected items for this run
-    instead of notifying a learner that submitted work is due/overdue.
+    instead of notifying a learner that submitted work is due/overdue. The second
+    value counts those unverified items so the step line shows them.
     """
     if not rows:
-        return []
+        return [], 0
     skip_item_ids: set[str] = set()
+    unverified: set[str] = set()
 
     test_assignments = [
         a for a in assignments_by_id.values()
@@ -463,7 +466,7 @@ def _filter_unsubmitted_reconciled(
             skip_item_ids.update(str(iid) for iid in hits.keys())
         except Exception as exc:
             logger.warning("[notify] test hand-in check failed; skipping %d items: %s", len(test_rows), type(exc).__name__)
-            skip_item_ids.update(str(r["id"]) for r in test_rows if r.get("id"))
+            unverified.update(str(r["id"]) for r in test_rows if r.get("id"))
 
     course_by_student: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
@@ -480,16 +483,15 @@ def _filter_unsubmitted_reconciled(
             hits, stale = course_item_handins(db, c_ids, s_rows, student_id=sid)
             if stale:
                 logger.warning("[notify] course hand-in check stale; skipping %d items", len(s_rows))
-                skip_item_ids.update(str(r["id"]) for r in s_rows if r.get("id"))
+                unverified.update(str(r["id"]) for r in s_rows if r.get("id"))
             else:
                 skip_item_ids.update(str(iid) for iid in hits.keys())
         except Exception as exc:
             logger.warning("[notify] course hand-in check failed; skipping %d items: %s", len(s_rows), type(exc).__name__)
-            skip_item_ids.update(str(r["id"]) for r in s_rows if r.get("id"))
+            unverified.update(str(r["id"]) for r in s_rows if r.get("id"))
 
-    if not skip_item_ids:
-        return rows
-    return [r for r in rows if str(r.get("id") or "") not in skip_item_ids]
+    skip_item_ids |= unverified
+    return [r for r in rows if str(r.get("id") or "") not in skip_item_ids], len(unverified)
 
 
 def _assignment_item_events(
@@ -539,8 +541,9 @@ def _assignment_item_events(
             continue
         eligible_rows.append(row)
 
+    unverified = 0
     if reconcile_handins:
-        eligible_rows = _filter_unsubmitted_reconciled(db, eligible_rows, open_assignments)
+        eligible_rows, unverified = _filter_unsubmitted_reconciled(db, eligible_rows, open_assignments)
 
     items: list[dict[str, Any]] = []
     for row in eligible_rows:
@@ -549,7 +552,9 @@ def _assignment_item_events(
         cohort = cohorts[str(assignment["cohort_id"])]
         uid = str(student["user_id"])
         items.append(build_item(row, assignment, cohort, uid))
-    return _emit_items(db, items, dry_run=dry_run)
+    counts = _emit_items(db, items, dry_run=dry_run)
+    counts["skipped_unverified"] = unverified
+    return counts
 
 
 def step_assignment_new(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -1095,13 +1100,14 @@ def run_sweep(
             out = STEPS[name](client, ts, dry_run)
             results[name] = out
             logger.info(
-                "[notify] step=%s created=%s grouped=%s duplicate=%s skipped_invalid=%s failed_items=%s skipped=%s",
+                "[notify] step=%s created=%s grouped=%s duplicate=%s skipped_invalid=%s failed_items=%s skipped_unverified=%s skipped=%s",
                 name,
                 out.get("created", 0),
                 out.get("grouped", 0),
                 out.get("duplicate", 0),
                 out.get("skipped_invalid", 0),
                 out.get("failed_items", 0),
+                out.get("skipped_unverified", 0),
                 out.get("skipped", "-"),
             )
         except Exception as exc:
