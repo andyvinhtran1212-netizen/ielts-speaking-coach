@@ -34,7 +34,12 @@
  */
 
 import './lib/polyfills/legacy-safari.js';
+import { installBackGuard } from './lib/navigation-guard';
 import { initSentryClient } from './lib/sentry-client.mjs';
+
+// Item 623: Back asks before unsaved work is dropped. Here, not in a
+// component, because it has to be registered before Next's own listener.
+installBackGuard();
 
 // PC-J597: Sentry, only when NEXT_PUBLIC_SENTRY_DSN is built in; options and
 // scrubbing in lib/sentry-client.mjs. The SDK is a separate chunk, so a build
