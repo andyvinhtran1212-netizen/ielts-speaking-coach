@@ -1,9 +1,314 @@
 {
   "version": 1,
   "roots": [
+    "advanced_vocab",
     "listening"
   ],
   "files": {
+    "advanced_vocab/ADV-T01.json": {
+      "sha256": "c59760d7e9ffd4c880d7e6a756bde42450f2edaaeaa267f4a37f335d8b61a018",
+      "size": 560437
+    },
+    "advanced_vocab/ADV-T02.json": {
+      "sha256": "1fd23c1f096375ee2ea9f937041ba32c80cdc219e561b8aa89ef019c54217694",
+      "size": 547122
+    },
+    "advanced_vocab/ADV-T03.json": {
+      "sha256": "558722111cc878517a0f5d39a52b280f5fe15828dd6d7dd1ee2ff3c7105681a7",
+      "size": 552970
+    },
+    "advanced_vocab/ADV-T04.json": {
+      "sha256": "cafd3fbc1f3cd39379a532f9ad6b36bc745dc360ee87aafa5ebd9cd2a44171dc",
+      "size": 524018
+    },
+    "advanced_vocab/ADV-T05.json": {
+      "sha256": "4b3089b7d9a4a99b3165e1c4c6f45e6be3b52669d48dd4c53810f0f1a9db5b6e",
+      "size": 567495
+    },
+    "advanced_vocab/ADV-T06.json": {
+      "sha256": "046959a4f0259536fbf0e8254ce422d56d871d57eb7fffb1a5e8265785be8c45",
+      "size": 579148
+    },
+    "advanced_vocab/ADV-T07.json": {
+      "sha256": "daefc46df652affb3303fd909ef87ba17c4d9e1bd739b9e64442c7c76859acaf",
+      "size": 578025
+    },
+    "advanced_vocab/ADV-T08.json": {
+      "sha256": "57a52328d2ed30ce6fcb2d028fb64be013a00ec543917b5719f6085394070898",
+      "size": 561973
+    },
+    "advanced_vocab/ADV-T09.json": {
+      "sha256": "9a89ba51585b40aae35b72b322863f8ec06faaec7859798faf7669481936eac8",
+      "size": 564510
+    },
+    "advanced_vocab/ADV-T10.json": {
+      "sha256": "0839ad166eb53eda2fe48bf211daffb96d69eff8b39095addc11e57c0877d60c",
+      "size": 533674
+    },
+    "advanced_vocab/ADV-T11.json": {
+      "sha256": "49bf1eecf0b7957c443f59991ea5ed574e30478d2dafca260af9fa2ceb8b6155",
+      "size": 570845
+    },
+    "advanced_vocab/ADV-T12.json": {
+      "sha256": "37a40527157f8effb3b83d6d858d24f88a64c257c36a059a4e02cc22a5b212df",
+      "size": 579416
+    },
+    "advanced_vocab/ADV-T13.json": {
+      "sha256": "8fe6499f7817893f5907f5ced234b7407e326a5a07a7165632f0f7f5b04dab90",
+      "size": 585579
+    },
+    "advanced_vocab/ADV-T14.json": {
+      "sha256": "8b11918b8c8efb86bc13dcf0371f9b9a9a7c22b5f8dbe1c2870aec8d40797f4a",
+      "size": 557886
+    },
+    "advanced_vocab/ADV-T15.json": {
+      "sha256": "39df11e193158b38517b94335dddfbb490e4ac3d3e40f511daa2320863054301",
+      "size": 583640
+    },
+    "advanced_vocab/ADV-T16.json": {
+      "sha256": "764bd3cfd9345a8ef702b41f2841af25d3ac64f351dc71a1b28aecdee10c896e",
+      "size": 575841
+    },
+    "advanced_vocab/ADV-T17.json": {
+      "sha256": "f017731fcda679f36d97cfa777dc06a65cd59473573a1cd6f9e4547855755cbc",
+      "size": 568590
+    },
+    "advanced_vocab/ADV-T18.json": {
+      "sha256": "113d554196a3bca18d8bf4d91ec38a0aa72cd2fbfd294fc2e0547e20dff2b67a",
+      "size": 571644
+    },
+    "advanced_vocab/ADV-T19.json": {
+      "sha256": "81ee91def919e9712fc978bfc4f3d25a99eb24cc37f5daf587beda071e4c59ec",
+      "size": 569086
+    },
+    "advanced_vocab/ADV-T20.json": {
+      "sha256": "31e4966a994ec49b729926e9d0ef8e15293d4ae590a0ac38d3a07af9dea4dc8a",
+      "size": 554811
+    },
+    "advanced_vocab/ADV-T21.json": {
+      "sha256": "e7e164e8a107be16b4e7bd919594e7872e6600a11c136d9b2e66f2ff28ecfd73",
+      "size": 549627
+    },
+    "advanced_vocab/ADV-T22.json": {
+      "sha256": "2102838334d9fe27ba4d1a6257484e9b0dadd5168af3c8921075359c2c1848e7",
+      "size": 565355
+    },
+    "advanced_vocab/ADV-T23.json": {
+      "sha256": "34ccff0dcc2cd4f0c6e7b652145d7881e1690e9495b88441190ae6780eabc90a",
+      "size": 563578
+    },
+    "advanced_vocab/ADV-T24.json": {
+      "sha256": "c7df41a5b94183b25603a90c5a4d091d5c3aa49cbdc2d4abe462d61ea78f40e9",
+      "size": 569163
+    },
+    "advanced_vocab/ADV-T25.json": {
+      "sha256": "c7e0b94a729fa59072c9d929a6c856fad6d4bf3a367c72cb822f1c23658c0320",
+      "size": 576813
+    },
+    "advanced_vocab/ADV-T26.json": {
+      "sha256": "4722332fd9409cc339ad5bd0bb8d186ed2030cdc62c21de963f647b9980ca7b1",
+      "size": 563627
+    },
+    "advanced_vocab/ADV-T27.json": {
+      "sha256": "bddf1d43b411d2d6c98a709f05a171f0aed4fe4321095e8a87a2a475eaa827e6",
+      "size": 562766
+    },
+    "advanced_vocab/ADV-T28.json": {
+      "sha256": "647ededc10e4c8a7b120f762606005fed831ae0e1d7b9c0e06aed932b4c3d42f",
+      "size": 563383
+    },
+    "advanced_vocab/ADV-T29.json": {
+      "sha256": "0c0b58195c0b7f0ffd854cbfea0f554bf199820fdb946fc7b0aa7ff39a8f8d03",
+      "size": 560816
+    },
+    "advanced_vocab/ADV-T30.json": {
+      "sha256": "a34bb93020921b5075f432dcdd6d15a6e0768a831c0b38df48a4a0d2b6acf1bd",
+      "size": 555545
+    },
+    "advanced_vocab/core30-manifest.json": {
+      "sha256": "13bf6fcc45d48dba6a10bcaf0dbad5c7154c5411d63c8456670669bc7e40c89f",
+      "size": 18653
+    },
+    "advanced_vocab/reviews/R01.json": {
+      "sha256": "d9d2e1f1597754804e91b3365c9a977219c3bd3496c747eab074d2bff784b46a",
+      "size": 28757
+    },
+    "advanced_vocab/reviews/R02.json": {
+      "sha256": "057ac2ac4c292725fe5f7c41a57b0238ac1ef2281e4b94197e4a38e47f4b7ef9",
+      "size": 30966
+    },
+    "advanced_vocab/reviews/R03.json": {
+      "sha256": "657a26158a8f39bd3d9616d6e47ab256c1736652a6fe740bca4607a038166123",
+      "size": 33489
+    },
+    "advanced_vocab/reviews/R04.json": {
+      "sha256": "e8950d5a1791172b15437db4fa6a9e5ec22277c8f652df28e18dbd9ce1487e4e",
+      "size": 34641
+    },
+    "advanced_vocab/reviews/R05.json": {
+      "sha256": "2e9a3a773757d5028d8781fee1ca979583b7b0f094837a157dd143fe9bcd6a81",
+      "size": 34144
+    },
+    "advanced_vocab/reviews/R06.json": {
+      "sha256": "1bb5da772c9b031743033febf9c5351b08ca2b4436883cfea9b5bae50207d772",
+      "size": 32830
+    },
+    "advanced_vocab/source-inputs-manifest.json": {
+      "sha256": "c4540e13a5e86e849d26e1831a9c0daa2c84ed1bf2ec7aa114a7ef8346c30c93",
+      "size": 587800
+    },
+    "advanced_vocab/sources/advanced_vocab_common_error_overrides.json": {
+      "sha256": "1991740467ad9569f7c9c236e281a442a8bce8896cdd63b9497e36314747fad6",
+      "size": 19348
+    },
+    "advanced_vocab/versions/ADV-T01/80073c72fccd801768be109a1d99b3767b4e0f4a9050d3ce0b90250e5ac9cc2b.json": {
+      "sha256": "c59760d7e9ffd4c880d7e6a756bde42450f2edaaeaa267f4a37f335d8b61a018",
+      "size": 560437
+    },
+    "advanced_vocab/versions/ADV-T02/48c82be21ab3fedc612f5a353faf642d1ed77c013b2e0a21784725cb8000e6d4.json": {
+      "sha256": "1fd23c1f096375ee2ea9f937041ba32c80cdc219e561b8aa89ef019c54217694",
+      "size": 547122
+    },
+    "advanced_vocab/versions/ADV-T03/411ca9c6e819ce1054a129c8f1bddef503eb3a30c308cbfa26e557f1b8a1e54a.json": {
+      "sha256": "558722111cc878517a0f5d39a52b280f5fe15828dd6d7dd1ee2ff3c7105681a7",
+      "size": 552970
+    },
+    "advanced_vocab/versions/ADV-T04/562654925d17c788e2ae3d861165fed656d254cedac7c88c8e20c44113be5a12.json": {
+      "sha256": "cafd3fbc1f3cd39379a532f9ad6b36bc745dc360ee87aafa5ebd9cd2a44171dc",
+      "size": 524018
+    },
+    "advanced_vocab/versions/ADV-T05/6e68761a1c9b8d13f96e9cfbfbbc1d69aba4451b21026fbba1a57667050332f4.json": {
+      "sha256": "4b3089b7d9a4a99b3165e1c4c6f45e6be3b52669d48dd4c53810f0f1a9db5b6e",
+      "size": 567495
+    },
+    "advanced_vocab/versions/ADV-T06/a17c0e06d351e111a007359cc777dddbae4aaab79a88203e5524dc6ddf9800f3.json": {
+      "sha256": "046959a4f0259536fbf0e8254ce422d56d871d57eb7fffb1a5e8265785be8c45",
+      "size": 579148
+    },
+    "advanced_vocab/versions/ADV-T07/a804b364c6d4f77e8e2ce171d1656ff5ddb26c7115de874f935a2688c39e30bd.json": {
+      "sha256": "daefc46df652affb3303fd909ef87ba17c4d9e1bd739b9e64442c7c76859acaf",
+      "size": 578025
+    },
+    "advanced_vocab/versions/ADV-T08/1dcae7a3e1ea9bca7a9ac7eedf70b10e7fef69e14496fa7bea87c9e7ef62b8ce.json": {
+      "sha256": "57a52328d2ed30ce6fcb2d028fb64be013a00ec543917b5719f6085394070898",
+      "size": 561973
+    },
+    "advanced_vocab/versions/ADV-T09/74ffc036255dcf1b1b56fb67eba6534a7a9f7aa7abaa140e40a7fa2e22d3e96b.json": {
+      "sha256": "9a89ba51585b40aae35b72b322863f8ec06faaec7859798faf7669481936eac8",
+      "size": 564510
+    },
+    "advanced_vocab/versions/ADV-T10/112beb9ab5aafb3998bece87f5d69e7406df18963db267d6b326b66d98f5bff5.json": {
+      "sha256": "0839ad166eb53eda2fe48bf211daffb96d69eff8b39095addc11e57c0877d60c",
+      "size": 533674
+    },
+    "advanced_vocab/versions/ADV-T11/a03819b4c5f8b9a4ed446caa36cbc63bbbe652e4b81b00c752961692fd5b3026.json": {
+      "sha256": "cc60f7a9832254e15dbdec9527d9142853d8a06d5e7db7287cf941ac81f005c1",
+      "size": 570845
+    },
+    "advanced_vocab/versions/ADV-T11/ad18d1aee5c819fc02913870f6f02c9fd95b1a95193efba74eb4c074981b92fa.json": {
+      "sha256": "49bf1eecf0b7957c443f59991ea5ed574e30478d2dafca260af9fa2ceb8b6155",
+      "size": 570845
+    },
+    "advanced_vocab/versions/ADV-T12/6e0d92a8b7121d29ceaf0da6aba60f92802bb3e0ad8f0b008dbc47925dafbe66.json": {
+      "sha256": "37a40527157f8effb3b83d6d858d24f88a64c257c36a059a4e02cc22a5b212df",
+      "size": 579416
+    },
+    "advanced_vocab/versions/ADV-T13/1cef90572a87c5bf5fc1e4a47558023e29cd3a67be91a219a6c1eeb4ae14eb2d.json": {
+      "sha256": "8fe6499f7817893f5907f5ced234b7407e326a5a07a7165632f0f7f5b04dab90",
+      "size": 585579
+    },
+    "advanced_vocab/versions/ADV-T14/615d9edd7e1a647bdd0b4f240fb881a56d2080fd2021f411e4c6bb0d83144ee6.json": {
+      "sha256": "8b11918b8c8efb86bc13dcf0371f9b9a9a7c22b5f8dbe1c2870aec8d40797f4a",
+      "size": 557886
+    },
+    "advanced_vocab/versions/ADV-T15/495317f77cdd44ebe133229f96be0d64da9081d3f60a22d99c87c507a69e9e29.json": {
+      "sha256": "39df11e193158b38517b94335dddfbb490e4ac3d3e40f511daa2320863054301",
+      "size": 583640
+    },
+    "advanced_vocab/versions/ADV-T16/90bb617df6ab61d3c937458a6785e23ba5e3f253dff35e0c87eb35dbdb38a13d.json": {
+      "sha256": "764bd3cfd9345a8ef702b41f2841af25d3ac64f351dc71a1b28aecdee10c896e",
+      "size": 575841
+    },
+    "advanced_vocab/versions/ADV-T17/1c57dcea6a2970a04875606c38218873a2bdcfb6b3e3b4d4c4a567d12fe37e0e.json": {
+      "sha256": "f017731fcda679f36d97cfa777dc06a65cd59473573a1cd6f9e4547855755cbc",
+      "size": 568590
+    },
+    "advanced_vocab/versions/ADV-T18/a835b98491fc98ac129ddecf69a6966ce2fd52a0ff9af7d0522997bbd8634e77.json": {
+      "sha256": "113d554196a3bca18d8bf4d91ec38a0aa72cd2fbfd294fc2e0547e20dff2b67a",
+      "size": 571644
+    },
+    "advanced_vocab/versions/ADV-T19/94148fe6b5501d93df8f97a15420dd4c16b7601d619ab2a6c94f4f2d2d0f396e.json": {
+      "sha256": "81ee91def919e9712fc978bfc4f3d25a99eb24cc37f5daf587beda071e4c59ec",
+      "size": 569086
+    },
+    "advanced_vocab/versions/ADV-T20/fd9ea023e4d0d46b4de28d715239ec6f11eae851e245449495bbe6e7775c15ab.json": {
+      "sha256": "31e4966a994ec49b729926e9d0ef8e15293d4ae590a0ac38d3a07af9dea4dc8a",
+      "size": 554811
+    },
+    "advanced_vocab/versions/ADV-T21/f821aa0855d50988b9247d5e5c5cacb408915d579fc8c50c5376541bc048964a.json": {
+      "sha256": "e7e164e8a107be16b4e7bd919594e7872e6600a11c136d9b2e66f2ff28ecfd73",
+      "size": 549627
+    },
+    "advanced_vocab/versions/ADV-T22/4bb897e07d94621cb845a8ac9988de4f5d5367467ed0fece877a3192853c811c.json": {
+      "sha256": "2102838334d9fe27ba4d1a6257484e9b0dadd5168af3c8921075359c2c1848e7",
+      "size": 565355
+    },
+    "advanced_vocab/versions/ADV-T23/3f7dc91732ed146d5a2df2a89c04ac18f0aa2c7fc1e08b70d74d5aac021fa2ce.json": {
+      "sha256": "34ccff0dcc2cd4f0c6e7b652145d7881e1690e9495b88441190ae6780eabc90a",
+      "size": 563578
+    },
+    "advanced_vocab/versions/ADV-T24/85cc138c0ba3b3438654b9665744746e50ba9a593ef7c8ef0c6470dc0ae621c6.json": {
+      "sha256": "c7df41a5b94183b25603a90c5a4d091d5c3aa49cbdc2d4abe462d61ea78f40e9",
+      "size": 569163
+    },
+    "advanced_vocab/versions/ADV-T25/67520fd83a3dcd5cb93e0760421112cc53e567deeebd57b57b399ce30a48eef2.json": {
+      "sha256": "c7e0b94a729fa59072c9d929a6c856fad6d4bf3a367c72cb822f1c23658c0320",
+      "size": 576813
+    },
+    "advanced_vocab/versions/ADV-T26/aea9f7ddf4c06ba6fe8666f4d0fc4b3c0254a1807a1334fb4c01131c138ac0b7.json": {
+      "sha256": "4722332fd9409cc339ad5bd0bb8d186ed2030cdc62c21de963f647b9980ca7b1",
+      "size": 563627
+    },
+    "advanced_vocab/versions/ADV-T27/da725cd5f58184cb1776e471d688e146321442ea67ca9f858628c0d3c9dadb4b.json": {
+      "sha256": "bddf1d43b411d2d6c98a709f05a171f0aed4fe4321095e8a87a2a475eaa827e6",
+      "size": 562766
+    },
+    "advanced_vocab/versions/ADV-T28/ca85d29243bf362479899ffab778ee4a22945e7b1f0fcd22f35a8a3a02004a35.json": {
+      "sha256": "647ededc10e4c8a7b120f762606005fed831ae0e1d7b9c0e06aed932b4c3d42f",
+      "size": 563383
+    },
+    "advanced_vocab/versions/ADV-T29/759d41e7266e5eed26dc2c460586fff9c4ecc5dc6915bf096c001f88758991e0.json": {
+      "sha256": "0c0b58195c0b7f0ffd854cbfea0f554bf199820fdb946fc7b0aa7ff39a8f8d03",
+      "size": 560816
+    },
+    "advanced_vocab/versions/ADV-T30/573a2aa33ab02e5b8efdb5679c8b25bcd147acee15d19385c9f5c38dedbc60fa.json": {
+      "sha256": "a34bb93020921b5075f432dcdd6d15a6e0768a831c0b38df48a4a0d2b6acf1bd",
+      "size": 555545
+    },
+    "advanced_vocab/versions/reviews/R01/e899727ed8a08962ecd54b7be1b7a5eb4cf54a12c995fab7d97e59ed2f25681a.json": {
+      "sha256": "d9d2e1f1597754804e91b3365c9a977219c3bd3496c747eab074d2bff784b46a",
+      "size": 28757
+    },
+    "advanced_vocab/versions/reviews/R02/bc89448ca74aad99b186009fb3c330082e48a37474810542d152477976a4e1da.json": {
+      "sha256": "057ac2ac4c292725fe5f7c41a57b0238ac1ef2281e4b94197e4a38e47f4b7ef9",
+      "size": 30966
+    },
+    "advanced_vocab/versions/reviews/R03/6901f362f718eae3360dd3c361873da3884c32b4118c57298a64b31ff3410bdc.json": {
+      "sha256": "657a26158a8f39bd3d9616d6e47ab256c1736652a6fe740bca4607a038166123",
+      "size": 33489
+    },
+    "advanced_vocab/versions/reviews/R04/48dbbeed1c1a43a0d1f5f05a3c08b493db050a3fe689d4297939edaab9cf6485.json": {
+      "sha256": "e8950d5a1791172b15437db4fa6a9e5ec22277c8f652df28e18dbd9ce1487e4e",
+      "size": 34641
+    },
+    "advanced_vocab/versions/reviews/R05/fa924c748bd03622fd0c542fa4b6d6bfd443d138c5a15afb8b53054f8d86da9f.json": {
+      "sha256": "2e9a3a773757d5028d8781fee1ca979583b7b0f094837a157dd143fe9bcd6a81",
+      "size": 34144
+    },
+    "advanced_vocab/versions/reviews/R06/f75f45b1b5784419d024173eb0df380b2ddc44245b8f26ecb7cc1c4c16e1cc1a.json": {
+      "sha256": "1bb5da772c9b031743033febf9c5351b08ca2b4436883cfea9b5bae50207d772",
+      "size": 32830
+    },
     "listening/80-days-audio-variants-v1.json": {
       "sha256": "08130cebfa122ade8fd18b38ad20891d8f35a8b970964027768722fc0a0d0339",
       "size": 143806
