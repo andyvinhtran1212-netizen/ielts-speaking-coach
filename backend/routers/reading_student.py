@@ -1669,6 +1669,67 @@ _REIMPORT_IN_PROGRESS_DETAIL = (
 )
 
 
+def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
+    """The answer key the final submit grades with (and recheck reuses).
+
+    A frozen mock snapshot wins; otherwise the test's current question rows
+    with scoring overrides applied — the path that produced
+    ``grading_details``. Sync: call from a worker thread.
+    """
+    from services import mock_correction_service
+    from services import reading_test_grader as grader
+    from services.mock_paper_policy import frozen_answer_key
+    answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
+    if answer_key is not None:
+        return answer_key
+
+    test_uuid = attempt["test_id"]
+    # Pull every passage's reading_questions for this test, stamp each row
+    # with its passage's passage_order so the grader's by_part rollup works.
+    passages_res = (
+        supabase_admin.table("reading_passages")
+        .select("id,passage_order")
+        .eq("test_id", test_uuid)
+        .eq("library", "l3_test")
+        .execute()
+    )
+    passages = passages_res.data or []
+    if not passages:
+        raise HTTPException(500, "Test bundle thiếu passage rows.")
+    passage_order_by_id = {p["id"]: p.get("passage_order") for p in passages}
+
+    q_res = (
+        supabase_admin.table("reading_questions")
+        .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
+        .in_("passage_id", list(passage_order_by_id.keys()))
+        .execute()
+    )
+    q_rows = q_res.data or []
+
+    def _fail_reimport_503(reason: str) -> None:
+        logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": _REIMPORT_IN_PROGRESS_CODE,
+                "message": _REIMPORT_IN_PROGRESS_DETAIL,
+            },
+        )
+
+    passage_ids_with_questions = {
+        row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
+    }
+    if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
+        _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
+    answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
+    answer_key = mock_correction_service.apply_scoring_overrides(
+        "reading", test_uuid, answer_key
+    )
+    if not answer_key:
+        _fail_reimport_503("yielded empty answer_key during submit")
+    return answer_key
+
+
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
                                       user: Optional[dict], x_reading_anon: str | None) -> dict:
     """Sync body of submit_reading_test_attempt; runs in a worker thread."""
@@ -1754,52 +1815,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         raise HTTPException(422, "Time limit exceeded — attempt expired.")
 
     from services import mock_correction_service
-    from services.mock_paper_policy import frozen_answer_key
-    answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
-    if answer_key is None:
-        # Pull every passage's reading_questions for this test, stamp each row
-        # with its passage's passage_order so the grader's by_part rollup works.
-        passages_res = (
-            supabase_admin.table("reading_passages")
-            .select("id,passage_order")
-            .eq("test_id", test_uuid)
-            .eq("library", "l3_test")
-            .execute()
-        )
-        passages = passages_res.data or []
-        if not passages:
-            raise HTTPException(500, "Test bundle thiếu passage rows.")
-        passage_order_by_id = {p["id"]: p.get("passage_order") for p in passages}
-
-        q_res = (
-            supabase_admin.table("reading_questions")
-            .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
-            .in_("passage_id", list(passage_order_by_id.keys()))
-            .execute()
-        )
-        q_rows = q_res.data or []
-        def _fail_reimport_503(reason: str) -> None:
-            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error_code": _REIMPORT_IN_PROGRESS_CODE,
-                    "message": _REIMPORT_IN_PROGRESS_DETAIL,
-                },
-            )
-
-        passage_ids_with_questions = {
-            row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
-        }
-        if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
-            _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
-        answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
-        from services import mock_correction_service
-        answer_key = mock_correction_service.apply_scoring_overrides(
-            "reading", test_uuid, answer_key
-        )
-        if not answer_key:
-            _fail_reimport_503("yielded empty answer_key during submit")
+    answer_key = _reading_answer_key_for_attempt(attempt)
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)
