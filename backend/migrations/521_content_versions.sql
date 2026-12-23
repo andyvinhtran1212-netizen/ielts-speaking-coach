@@ -538,14 +538,14 @@ BEGIN
               FROM pg_catalog.jsonb_object_keys(v_elem) AS k(key)
              WHERE k.key <> ALL (
                  CASE WHEN p_kind = 'reading_test'
-                      THEN ARRAY['id', 'answer', 'explanation']::text[]
+                      THEN ARRAY['id', 'answer', 'explanation', 'solution']::text[]
                       ELSE ARRAY['id', 'payload']::text[]
                  END
              )
         ) THEN
             RAISE EXCEPTION 'content_version_invalid_in_place_fields' USING ERRCODE = '22023';
         END IF;
-        IF (p_kind = 'reading_test' AND NOT (v_elem ? 'answer' OR v_elem ? 'explanation'))
+        IF (p_kind = 'reading_test' AND NOT (v_elem ? 'answer' OR v_elem ? 'explanation' OR v_elem ? 'solution'))
            OR (p_kind = 'listening_test' AND NOT (v_elem ? 'payload')) THEN
             RAISE EXCEPTION 'content_version_invalid_in_place_fields' USING ERRCODE = '22023';
         END IF;
@@ -599,7 +599,20 @@ BEGIN
         IF p_kind = 'reading_test' THEN
             UPDATE public.reading_questions
                SET answer = CASE WHEN v_elem ? 'answer' THEN v_elem->'answer' ELSE answer END,
-                   explanation = CASE WHEN v_elem ? 'explanation' THEN v_elem->>'explanation' ELSE explanation END
+                   explanation = CASE WHEN v_elem ? 'explanation' THEN v_elem->>'explanation' ELSE explanation END,
+                   payload = CASE
+                       WHEN v_elem ? 'solution'
+                           THEN pg_catalog.jsonb_set(
+                               CASE
+                                   WHEN payload IS NOT NULL AND pg_catalog.jsonb_typeof(payload) = 'object' THEN payload
+                                   ELSE '{}'::jsonb
+                               END,
+                               ARRAY['solution'],
+                               v_elem->'solution',
+                               true
+                           )
+                       ELSE payload
+                   END
              WHERE id = v_row_id;
         ELSE
             UPDATE public.listening_exercises
