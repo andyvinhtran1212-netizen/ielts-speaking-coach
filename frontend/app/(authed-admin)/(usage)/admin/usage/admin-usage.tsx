@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { AdminV2Header, AdminV2Page, AdminV2Section, Button, Notice } from '@/components/admin/v2';
 import {
   filterUsageRows,
   formatUsageCost,
@@ -17,6 +18,7 @@ import {
   usageUserLabel,
 } from '@/lib/admin-usage-model.mjs';
 
+import styles from './admin-usage.module.css';
 import type { CodeUsagePayload, UsageUser, UsageUsersPayload } from './admin-usage-types';
 
 const SORTS = [
@@ -39,15 +41,15 @@ function roleLabel(value: string | null) {
 
 function UsageTable({ rows }: { rows: UsageUser[] }) {
   return (
-    <div className="aus-table-wrap">
-      <table className="aus-table">
+    <div className={styles.tableWrap}>
+      <table className={`${styles.table} aus-table`}>
         <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Phiên nói (xong / mở)</th><th>Hoạt động gần nhất</th><th>Chi phí AI ước tính</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={row.userId}>
-          <td data-label="Người dùng"><span className="aus-mobile-label">Người dùng</span><div className="aus-person"><strong>{usageUserLabel(row)}</strong>{row.name && row.email && <span>{row.email}</span>}<code>{row.userId}</code></div></td>
-          <td data-label="Vai trò"><span className="aus-mobile-label">Vai trò</span><span className="adm-chip">{roleLabel(row.role)}</span></td>
-          <td data-label="Phiên nói (xong / mở)" className={row.sessions == null ? 'is-unknown' : 'is-number'}><span className="aus-mobile-label">Phiên nói (xong / mở)</span>{row.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(row.sessionsCompleted, row.sessions)}`}</td>
-          <td data-label="Hoạt động gần nhất" className={row.sessions == null ? 'is-unknown' : ''}><span className="aus-mobile-label">Hoạt động gần nhất</span>{row.sessions == null ? 'Không đọc được' : row.lastActive ? formatUsageDate(row.lastActive) : 'Chưa có phiên'}</td>
-          <td data-label="Chi phí AI ước tính" className={row.aiCostUsd == null ? 'is-unknown' : 'is-number'}><span className="aus-mobile-label">Chi phí AI ước tính</span>{row.aiCostUsd == null ? 'Không đọc được' : formatUsageCost(row.aiCostUsd)}</td>
+          <td data-label="Người dùng"><span className={styles.mobileLabel}>Người dùng</span><div className={styles.person}><strong>{usageUserLabel(row)}</strong>{row.name && row.email && <span>{row.email}</span>}<code>{row.userId}</code></div></td>
+          <td data-label="Vai trò"><span className={styles.mobileLabel}>Vai trò</span><span className={`${styles.roleChip} adm-chip`}>{roleLabel(row.role)}</span></td>
+          <td data-label="Phiên nói (xong / mở)" className={row.sessions == null ? `${styles.unknownCell} is-unknown` : styles.numberCell}><span className="aus-mobile-label">Phiên nói (xong / mở)</span>{row.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(row.sessionsCompleted, row.sessions)}`}</td>
+          <td data-label="Hoạt động gần nhất" className={row.sessions == null ? `${styles.unknownCell} is-unknown` : ''}><span className={styles.mobileLabel}>Hoạt động gần nhất</span>{row.sessions == null ? 'Không đọc được' : row.lastActive ? formatUsageDate(row.lastActive) : 'Chưa có phiên'}</td>
+          <td data-label="Chi phí AI ước tính" className={row.aiCostUsd == null ? `${styles.unknownCell} is-unknown` : styles.numberCell}><span className={styles.mobileLabel}>Chi phí AI ước tính</span>{row.aiCostUsd == null ? 'Không đọc được' : formatUsageCost(row.aiCostUsd)}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -133,44 +135,93 @@ export function AdminUsage() {
   } : summary;
 
   return (
-    <main className="aus-shell">
-      <header className="aus-header">
-        <div>
-          <p className="aus-eyebrow">Vận hành · Hoạt động</p>
-          <h1>{codePayload ? `Hoạt động mã ${codePayload.code.value}` : 'Hoạt động người dùng'}</h1>
-          <p className="aus-subtitle">{codePayload
-            ? 'Tổng hợp những tài khoản đang gắn với mã này; lịch sử kích hoạt đã gỡ không được tính vào danh sách hiện tại.'
-            : 'Đối chiếu số phiên Speaking, lần hoạt động gần nhất và chi phí AI đã ghi nhận theo từng tài khoản.'}</p>
-        </div>
-        <div className="aus-header-actions">{codeId && <a className="btn-secondary" href="/admin/activation-codes">← Mã kích hoạt</a>}<button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div>
-      </header>
+    <AdminV2Page as="main" className={`${styles.shell} aus-shell`}>
+      <AdminV2Header
+        eyebrow="Vận hành · Hoạt động"
+        title={codePayload ? `Hoạt động mã ${codePayload.code.value}` : 'Hoạt động người dùng'}
+        subtitle={codePayload
+          ? 'Tổng hợp những tài khoản đang gắn với mã này; lịch sử kích hoạt đã gỡ không được tính vào danh sách hiện tại.'
+          : 'Đối chiếu số phiên Speaking, lần hoạt động gần nhất và chi phí AI đã ghi nhận theo từng tài khoản.'}
+        actions={
+          <div className={styles.headerActions}>
+            {codeId && <Button variant="secondary" size="sm" href="/admin/activation-codes">← Mã kích hoạt</Button>}
+            <Button variant="secondary" size="sm" type="button" onClick={() => void load()} disabled={loading}>
+              {loading ? 'Đang làm mới…' : 'Làm mới'}
+            </Button>
+          </div>
+        }
+      />
 
-      {error && <div className="aus-banner is-error" role="alert"><div><strong>{payload ? 'Không thể làm mới — đang giữ dữ liệu cũ.' : 'Không tải được hoạt động người dùng.'}</strong><span>{error}</span></div><button className="btn-secondary" type="button" disabled={loading} onClick={() => void load()}>Thử lại</button></div>}
-      {loading && !payload && <div className="aus-state" role="status">Đang tổng hợp hoạt động…</div>}
+      {error && (
+        <Notice
+          kind="error"
+          title={payload ? 'Không thể làm mới — đang giữ dữ liệu cũ.' : 'Không tải được hoạt động người dùng.'}
+          className={styles.notice}
+          action={<Button variant="secondary" size="sm" type="button" disabled={loading} onClick={() => void load()}>Thử lại</Button>}
+        >
+          {error}
+        </Notice>
+      )}
+      {loading && !payload && <div className={styles.state} role="status">Đang tổng hợp hoạt động…</div>}
 
       {payload && <>
-        <section className="aus-summary" aria-label="Tổng quan hoạt động">
-          <div><span>{codePayload ? 'Đang gắn mã' : 'Tài khoản'}</span><strong>{formatUsageCount(shownSummary.users)}</strong></div>
-          <div><span>Đã từng hoạt động</span><strong>{formatUsageCount(shownSummary.activeUsers)}</strong></div>
-          <div><span>Phiên nói (xong / mở)</span><strong>{shownSummary.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(shownSummary.sessionsCompleted, shownSummary.sessions)}`}</strong></div>
-          <div><span>Chi phí AI ước tính</span><strong>{formatUsageCost(shownSummary.aiCostUsd)}</strong></div>
+        <section className={styles.summary} aria-label="Tổng quan hoạt động">
+          <div className={styles.summaryCard}><span>{codePayload ? 'Đang gắn mã' : 'Tài khoản'}</span><strong>{formatUsageCount(shownSummary.users)}</strong></div>
+          <div className={styles.summaryCard}><span>Đã từng hoạt động</span><strong>{formatUsageCount(shownSummary.activeUsers)}</strong></div>
+          <div className={styles.summaryCard}><span>Phiên nói (xong / mở)</span><strong>{shownSummary.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(shownSummary.sessionsCompleted, shownSummary.sessions)}`}</strong></div>
+          <div className={styles.summaryCard}><span>Chi phí AI ước tính</span><strong>{formatUsageCost(shownSummary.aiCostUsd)}</strong></div>
         </section>
 
-        {codePayload && <section className="aus-code-context" aria-label="Thông tin mã"><div><span>Loại mã</span><strong>{codePayload.code.codeType || '—'}</strong></div><div><span>Giới hạn phiên</span><strong>{codePayload.code.sessionLimit == null ? 'Không giới hạn' : formatUsageCount(codePayload.code.sessionLimit)}</strong></div><div><span>Mã lớp</span><strong>{codePayload.code.cohortId || 'Không gắn lớp'}</strong></div></section>}
-        {shownSummary.degradedRows > 0 && <div className="aus-banner is-warning" role="status"><div><strong>Một phần số liệu không đọc được.</strong><span>{shownSummary.degradedRows} tài khoản có metric bị lỗi; dấu — không có nghĩa là 0.</span></div></div>}
-        {payload.malformedCount > 0 && <div className="aus-banner is-warning" role="status"><div><strong>Dữ liệu không hợp lệ đã bị loại.</strong><span>{payload.malformedCount} bản ghi sai định dạng hoặc trùng mã người dùng.</span></div></div>}
+        {codePayload && (
+          <section className={styles.codeContext} aria-label="Thông tin mã">
+            <div><span>Loại mã</span><strong>{codePayload.code.codeType || '—'}</strong></div>
+            <div><span>Giới hạn phiên</span><strong>{codePayload.code.sessionLimit == null ? 'Không giới hạn' : formatUsageCount(codePayload.code.sessionLimit)}</strong></div>
+            <div><span>Mã lớp</span><strong>{codePayload.code.cohortId || 'Không gắn lớp'}</strong></div>
+          </section>
+        )}
+        {shownSummary.degradedRows > 0 && (
+          <Notice kind="warning" live="status" title="Một phần số liệu không đọc được." className={styles.notice}>
+            {shownSummary.degradedRows} tài khoản có metric bị lỗi; dấu — không có nghĩa là 0.
+          </Notice>
+        )}
+        {payload.malformedCount > 0 && (
+          <Notice kind="warning" live="status" title="Dữ liệu không hợp lệ đã bị loại." className={styles.notice}>
+            {payload.malformedCount} bản ghi sai định dạng hoặc trùng mã người dùng.
+          </Notice>
+        )}
 
-        <section className="aus-directory">
-          <div className="aus-directory-head"><div><p>Danh sách</p><h2>{codePayload ? 'Người dùng đang gắn mã' : 'Tất cả tài khoản'}</h2></div><div className="aus-controls"><label>Tìm người dùng<input aria-label="Tìm người dùng" type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder="Tên, email hoặc mã…" /></label><label>Sắp xếp<select aria-label="Sắp xếp" value={sort} onChange={(event) => updateSort(event.target.value)}>{SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div></div>
+        <AdminV2Section
+          eyebrow="Danh sách"
+          title={codePayload ? 'Người dùng đang gắn mã' : 'Tất cả tài khoản'}
+          aside={
+            <div className={styles.controls}>
+              <label className={styles.field}>
+                Tìm người dùng
+                <input className={styles.input} aria-label="Tìm người dùng" type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder="Tên, email hoặc mã…" />
+              </label>
+              <label className={styles.field}>
+                Sắp xếp
+                <select className={styles.select} aria-label="Sắp xếp" value={sort} onChange={(event) => updateSort(event.target.value)}>
+                  {SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+          }
+        >
           {!codePayload && (dateFrom || dateTo) ? (
-            <p className="aus-results" role="status">
+            <p className={styles.results} role="status">
               Đang lọc theo ngày mở phiên: đếm phiên mở và phiên xong trong khoảng ngày đã chọn (hạn mức vẫn tính trên toàn lịch sử).
             </p>
           ) : null}
-          <p className="aus-results" aria-live="polite">Hiển thị {rows.length} / {payload.rows.length} người dùng</p>
-          {rows.length ? <UsageTable rows={rows} /> : <div className="aus-state is-empty"><strong>{payload.rows.length ? 'Không tìm thấy người dùng' : codePayload ? 'Mã chưa có người dùng đang gắn' : 'Chưa có tài khoản nào'}</strong><span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : codePayload ? 'Đây là danh sách hiện tại, không phải lịch sử kích hoạt.' : 'Hệ thống chưa trả về tài khoản.'}</span></div>}
-        </section>
+          <p className={styles.results} aria-live="polite">Hiển thị {rows.length} / {payload.rows.length} người dùng</p>
+          {rows.length ? <UsageTable rows={rows} /> : (
+            <div className={styles.empty}>
+              <strong>{payload.rows.length ? 'Không tìm thấy người dùng' : codePayload ? 'Mã chưa có người dùng đang gắn' : 'Chưa có tài khoản nào'}</strong>
+              <span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : codePayload ? 'Đây là danh sách hiện tại, không phải lịch sử kích hoạt.' : 'Hệ thống chưa trả về tài khoản.'}</span>
+            </div>
+          )}
+        </AdminV2Section>
       </>}
-    </main>
+    </AdminV2Page>
   );
 }
