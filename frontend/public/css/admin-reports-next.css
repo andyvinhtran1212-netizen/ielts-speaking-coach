@@ -22,17 +22,17 @@ aver-admin-chrome[data-collapsed="1"] > .rep-shell { width: min(1180px, calc(100
   color: var(--av-text-primary); background: var(--av-surface-card); border: 0; cursor: pointer;
 }
 .rep-ranges button + button { border-left: 1px solid var(--av-border-default); }
-.rep-ranges button[aria-pressed="true"] { background: var(--av-brand-teal-700); color: var(--av-text-on-primary); font-weight: var(--av-fw-semibold); }
+.rep-ranges button[aria-pressed="true"] { background: var(--av-primary); color: var(--av-text-on-primary); font-weight: var(--av-fw-semibold); }
 .rep-export, .rep-actions button { border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); }
 .rep-shell button:disabled { opacity: .58; cursor: not-allowed; }
-.rep-shell button:focus-visible, .rep-shell a:focus-visible { outline: 2px solid var(--av-brand-teal-700); outline-offset: 2px; }
+.rep-shell button:focus-visible, .rep-shell a:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 
 .rep-tabs { display: flex; gap: var(--av-space-2); flex-wrap: wrap; border-bottom: 1px solid var(--av-border-default); }
 .rep-tabs a {
   padding: var(--av-space-2) var(--av-space-3); color: var(--av-text-secondary); text-decoration: none;
   font-size: var(--av-fs-sm); border-bottom: 2px solid transparent; margin-bottom: -1px;
 }
-.rep-tabs a[aria-current="page"] { color: var(--av-text-primary); border-bottom-color: var(--av-brand-teal-700); font-weight: var(--av-fw-semibold); }
+.rep-tabs a[aria-current="page"] { color: var(--av-text-primary); border-bottom-color: var(--av-primary); font-weight: var(--av-fw-semibold); }
 
 .rep-body { display: flex; flex-direction: column; gap: var(--av-space-4); min-width: 0; }
 .rep-muted { color: var(--av-text-muted); font-size: var(--av-fs-sm); }

@@ -254,12 +254,20 @@ async def refresh(timeout: float = REFRESH_TIMEOUT_SECONDS) -> str:
 
 async def run_refresher(settings_obj: Any | None = None) -> None:
     """Background loop started from FastAPI startup; never exits on error."""
+    from services import background_loops
+
     while True:
         try:
-            await refresh()
+            status = await refresh()
+            if status == "unavailable":
+                background_loops.record_error("ai_model_overrides", "Unavailable")
+            else:
+                # "ok" and "not_migrated" (table absent is expected) are healthy.
+                background_loops.record_ok("ai_model_overrides")
         except asyncio.CancelledError:
             raise
-        except Exception:  # refresh() already swallows; keep the loop alive
+        except Exception as exc:  # refresh() already swallows; keep the loop alive
+            background_loops.record_error("ai_model_overrides", type(exc).__name__)
             logger.exception("[ai_overrides] refresher iteration failed")
         await asyncio.sleep(ttl_seconds(settings_obj))
 

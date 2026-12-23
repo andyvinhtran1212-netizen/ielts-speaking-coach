@@ -182,6 +182,7 @@ describe('SpeakingPlayerController — state and effect ownership', () => {
       retryResumeCompletionVisible: false,
       testModeBannerVisible: false,
       fullTestMode: false,
+      sessionId: null,
       returnHref: '/speaking',
       returnLabel: 'Quay lại',
       contextLabel: 'Speaking',
