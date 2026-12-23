@@ -9,10 +9,7 @@ import type { components } from '@/types/api';
 
 export type NotificationItem = components['schemas']['NotificationOut'];
 export type NotificationListResponse = components['schemas']['NotificationListOut'];
-// PR 2 returns `overdue: number | null` when overdue counting fails or is stale (keep bell intact).
-export type NotificationSummaryResponse = Omit<components['schemas']['NotificationSummaryOut'], 'overdue'> & {
-  overdue: number | null;
-};
+export type NotificationSummaryResponse = components['schemas']['NotificationSummaryOut'];
 export type NotificationReadResponse = components['schemas']['NotificationReadOut'];
 export type NotificationReadAllResponse = components['schemas']['NotificationReadAllOut'];
 
@@ -127,7 +124,7 @@ export function useNotificationsSummary(accountId: string | null): {
       fetchNotificationsSummary(abort.signal).then(
         (data) => {
           if (!active || abort.signal.aborted) return;
-          const validOverdue = data?.overdue === null || typeof data?.overdue === 'number';
+          const validOverdue = data?.overdue === undefined || data?.overdue === null || typeof data?.overdue === 'number';
           if (!data || typeof data.enabled !== 'boolean' || !validOverdue) {
             setRecord((prev) => keepPreviousOnError(prev, accountId));
             return;
