@@ -10,7 +10,6 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 import { Dialog, Notice, type DialogProps, type NoticeKind } from '@/components/ui';
 import { cx } from '@/components/ui/cx';
-import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './admin-v2.module.css';
 
@@ -21,8 +20,9 @@ export function adminV2MessageOf(caught: unknown): string {
 export type AdminV2Banner = { kind: 'success' | 'warning' | 'error' | 'info'; text: string };
 
 /**
- * Whole-page wrapper providing `.av2-root`, font variables, `tokens.css` and
- * `base.css` (works both inside `ADMIN_FRAME_V2` and when the flag is off).
+ * Whole-page wrapper providing `.av2-root`, `tokens.css` and `base.css`.
+ * Font variables (`av2FontClass`) come from `AdminFrame` or the route `layout.tsx`
+ * — never imported in client components because `next/font` does not run in Vitest.
  * Pass `className` for page-specific layout or legacy smoke-script selectors.
  */
 export function AdminV2Page({
@@ -36,7 +36,7 @@ export function AdminV2Page({
 }) {
   const Tag = as;
   return (
-    <Tag className={cx('av2-root', av2FontClass, styles.root, className)}>
+    <Tag className={cx('av2-root', styles.root, className)}>
       {children}
     </Tag>
   );
@@ -156,7 +156,7 @@ export function AdminV2Dialog({ className, ...props }: DialogProps) {
   return (
     <Dialog
       {...props}
-      className={cx('av2-root', av2FontClass, styles.dialogFrame, className)}
+      className={cx('av2-root', styles.dialogFrame, className)}
     />
   );
 }

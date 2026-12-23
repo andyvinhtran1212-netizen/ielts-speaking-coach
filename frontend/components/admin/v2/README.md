@@ -11,7 +11,7 @@ Mẫu dựng từ mục **662 · D-799** (5 trang Ngữ pháp). Dùng lại tr�
 | Khối nội dung (`<section>`, tiêu đề `<h2>`, cột phụ) | `AdminV2Section` | `./admin-v2-page.tsx` |
 | **Bảng** | `DataTable` / `DataTableEmpty` (hoặc `adminV2Styles.tableWrap` + `adminV2Styles.table` khi giữ markup `<table>` gốc để tương thích test/script) | `@/components/ui` / `./admin-v2.module.css` |
 | **Biểu mẫu** | `AdminV2Field` (thay `Field` cũ) + `TextField`, `TextArea`, `Select`, `SearchField`, `Button` | `./admin-v2-page.tsx` & `@/components/ui` |
-| **Hộp thoại / Drawer** | `AdminV2Dialog` (bọc `Dialog` và tự gắn `av2-root` + `av2FontClass` cho top layer / portal) | `./admin-v2-page.tsx` |
+| **Hộp thoại / Drawer** | `AdminV2Dialog` (bọc `Dialog` và tự gắn `av2-root`; biến font `av2FontClass` kế thừa từ `AdminFrame` hoặc `layout.tsx`, **không** import `styles/av2/fonts` trong component để không làm vỡ Vitest/jsdom) | `./admin-v2-page.tsx` |
 | **Thông báo** | `AdminV2StatusBanner` (thay `StatusBanner` cũ, giữ dạng `{ kind, text }`) hoặc `Notice` | `./admin-v2-page.tsx` & `@/components/ui` |
 | **Trạng thái trang** (tải / rỗng / lỗi có nút thử lại) | `PageState` (`kind="loading" \| "empty" \| "error" \| "locked"`) | `@/components/ui` |
 | **Thẻ số liệu / Nhãn trạng thái** | `StatCard`, `StatCardGrid`, `StatusBadge`, `adminV2Styles.pill` | `@/components/ui` / `./admin-v2.module.css` |

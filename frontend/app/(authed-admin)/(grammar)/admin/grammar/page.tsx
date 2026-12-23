@@ -128,7 +128,7 @@ export default function AdminGrammarPage() {
             <div className={styles.grid}>
               {destinations.map((item) => (
                 <a
-                  className={cx(styles.card, item.featured && styles.cardFeatured)}
+                  className={cx('grh-card', styles.card, item.featured && styles.cardFeatured)}
                   href={item.href}
                   key={item.number}
                 >
