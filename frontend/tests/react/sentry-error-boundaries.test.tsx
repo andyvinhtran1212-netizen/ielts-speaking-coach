@@ -6,6 +6,8 @@ import GlobalError from '@/app/global-error';
 import { initSentryClient, scrubSentryEvent } from '@/lib/sentry-client.mjs';
 
 const DSN = 'https://publickey@o42.ingest.us.sentry.io/7';
+// The SDK marks the span filter with this and returns it unchanged.
+const withStaticSpan = <T,>(callback: T) => callback;
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -30,7 +32,7 @@ describe.each([
 
   it('captures once with the boundary tag and digest, and preserves recovery controls', async () => {
     const captureException = vi.fn();
-    await initSentryClient({ dsn: DSN }, async () => ({ init: vi.fn(), captureException }));
+    await initSentryClient({ dsn: DSN }, async () => ({ init: vi.fn(), withStaticSpan, captureException }));
     const error = Object.assign(new Error('render failed'), { digest: 'digest-a' });
     const reset = vi.fn();
     const view = mount(error, reset);
@@ -56,7 +58,7 @@ describe.each([
 
   it.each([undefined, '', '   '])('does not load or capture when the DSN is %j', async (dsn) => {
     const captureException = vi.fn();
-    const loadSdk = vi.fn(async () => ({ init: vi.fn(), captureException }));
+    const loadSdk = vi.fn(async () => ({ init: vi.fn(), withStaticSpan, captureException }));
     expect(await initSentryClient({ dsn }, loadSdk)).toBe(false);
     await act(async () => { mount(new Error('render failed')); });
     expect(loadSdk).not.toHaveBeenCalled();
@@ -65,7 +67,7 @@ describe.each([
 
   it('waits for the existing lazy SDK initialisation before capturing an early failure', async () => {
     const captureException = vi.fn();
-    const sdk = { init: vi.fn(), captureException };
+    const sdk = { init: vi.fn(), withStaticSpan, captureException };
     let finishLoad!: (value: typeof sdk) => void;
     const ready = initSentryClient({ dsn: DSN }, () => new Promise((resolve) => { finishLoad = resolve; }));
     const error = new Error('early render failed');
