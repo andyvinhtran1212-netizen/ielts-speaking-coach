@@ -555,7 +555,13 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
             "Tệp CSV trống hoặc thiếu dòng tiêu đề. Cần có student_code và full_name.",
         )
 
-    delimiter, header = _detect_csv_delimiter(text)
+    try:
+        delimiter, header = _detect_csv_delimiter(text)
+    except csv.Error:
+        raise HTTPException(
+            400,
+            "Tệp CSV không đọc được. Trong Excel chọn Lưu thành, kiểu CSV UTF-8.",
+        )
     if not header:
         raise HTTPException(
             400,
@@ -575,23 +581,35 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
             col_index[col] = idx
 
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    next(reader, None)  # consume header line (line 1)
+    try:
+        next(reader, None)  # consume header line (line 1)
+        raw_rows = list(enumerate(reader, start=2))
+    except csv.Error:
+        raise HTTPException(
+            400,
+            "Tệp CSV không đọc được. Trong Excel chọn Lưu thành, kiểu CSV UTF-8.",
+        )
 
     imported = 0
     errors: list[dict] = []
     parsed_rows: list[tuple[int, dict[str, str]]] = []
     us_date_detected = False
+    date_idx = col_index.get("target_date")
 
-    while True:
-        line_no = reader.line_num + 1
-        try:
-            vals = next(reader)
-        except StopIteration:
-            break
-
-        # Skip completely blank lines (including ';;;' or ',,,') while preserving Excel line numbers.
+    for line_no, vals in raw_rows:
+        # Skip completely blank lines (including ';;;' or ',,,') while preserving Excel row numbers.
         if all(cell.strip() == "" for cell in vals):
             continue
+
+        # Detect US-style slash dates on EVERY non-blank row (even rows with extra columns)
+        # before continuing or inserting any student.
+        if date_idx is not None and date_idx < len(vals):
+            date_candidates = vals[date_idx:] if len(vals) > len(header) else (vals[date_idx],)
+            for candidate in date_candidates:
+                slash_match = _CSV_SLASH_DATE_RE.match(candidate.strip())
+                if slash_match and int(slash_match.group(2)) > 12:
+                    us_date_detected = True
+                    break
 
         if len(vals) > len(header):
             extra = vals[len(header):]
@@ -610,11 +628,6 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
             col: (vals[idx].strip() if idx < len(vals) else "")
             for col, idx in col_index.items()
         }
-        raw_date = row.get("target_date", "")
-        if raw_date:
-            slash_match = _CSV_SLASH_DATE_RE.match(raw_date)
-            if slash_match and int(slash_match.group(2)) > 12:
-                us_date_detected = True
         parsed_rows.append((line_no, row))
 
     for line_no, row in parsed_rows:
@@ -662,7 +675,19 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
             create_student(data=data, admin_id=admin_id)
             imported += 1
         except HTTPException as he:
-            errors.append({"row": line_no, "code": code, "error": he.detail})
+            if he.status_code == 409:
+                errors.append({
+                    "row": line_no,
+                    "code": code,
+                    "error": "Mã học viên này đã có trong hệ thống.",
+                })
+            else:
+                logger.warning("bulk_import_students HTTP %s on row %s", he.status_code, line_no)
+                errors.append({
+                    "row": line_no,
+                    "code": code,
+                    "error": "Không thể lưu học viên này do lỗi hệ thống.",
+                })
         except Exception:
             logger.exception("bulk_import_students failed on row %s", line_no)
             errors.append({

@@ -300,7 +300,65 @@ def test_bulk_import_collects_duplicate_code_errors_without_aborting():
     assert result["imported"] == 2
     assert len(result["errors"]) == 1
     assert result["errors"][0]["row"] == 3
-    assert "already exists" in result["errors"][0]["error"]
+    assert result["errors"][0]["error"] == "Mã học viên này đã có trong hệ thống."
+
+
+def test_bulk_import_other_http_exception_uses_generic_vietnamese():
+    csv_content = (
+        "student_code,full_name\n"
+        "S001,Test One\n"
+    )
+    with patch.object(
+        student_service,
+        "create_student",
+        side_effect=HTTPException(500, "internal English error detail"),
+    ):
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 0
+    assert result["errors"][0]["error"] == "Không thể lưu học viên này do lỗi hệ thống."
+    assert "internal English" not in result["errors"][0]["error"]
+
+
+def test_bulk_import_multiline_cell_keeps_excel_row_number():
+    csv_content = (
+        'student_code,full_name,persona_notes,target_band\n'
+        'S001,Test One,"Line 1\nLine 2\nLine 3",6.5\n'
+        'S002,Test Two,Normal,65\n'
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 1
+    assert len(result["errors"]) == 1
+    assert result["errors"][0]["row"] == 3
+    assert result["errors"][0]["code"] == "S002"
+    assert mock_create.call_args.kwargs["data"]["persona_notes"] == "Line 1\nLine 2\nLine 3"
+
+
+def test_bulk_import_us_date_in_extra_column_row_blocks_later_slash_dates():
+    csv_content = (
+        "student_code,full_name,target_date\n"
+        "S001,Test One,12/25/2027,extra\n"
+        "S002,Test Two,03/02/2027\n"
+        "S003,Test Three,2027-05-01\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 1
+    assert [c.kwargs["data"]["student_code"] for c in mock_create.call_args_list] == ["S003"]
+    assert [e["row"] for e in result["errors"]] == [2, 3]
+    assert "thừa cột" in result["errors"][0]["error"]
+    assert "YYYY-MM-DD" in result["errors"][1]["error"]
+
+
+def test_bulk_import_catches_csv_error_with_vietnamese_utf8_hint():
+    mac_cr_csv = "student_code,full_name\rS001,Test One\r"
+    with pytest.raises(HTTPException) as exc:
+        student_service.bulk_import_students(csv_content=mac_cr_csv, admin_id=_ADMIN_ID)
+    assert exc.value.status_code == 400
+    assert "CSV UTF-8" in exc.value.detail
 
 
 def test_bulk_import_normalizes_header_case_and_whitespace():
