@@ -1413,3 +1413,11 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## `/reading/review` reload token — 2026-12-22 (mục 491 / D-571)
+
+The review effect now also depends on `reloadToken`, so **Thử lại** in the new tree can load again after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
+|---|---|
+| `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |

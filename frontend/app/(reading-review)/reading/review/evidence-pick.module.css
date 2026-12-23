@@ -1,0 +1,41 @@
+/* "Dùng đoạn này" in the evidence strip (READING-EVIDENCE-TOUCH-1).
+   Nothing here may change height while text is being selected: the passage
+   under the strip would move away from the finger that holds the handle. */
+/* The old page's column has side padding for the strip to spread over; the new one has none. */
+.inset.inset { margin-inline: 0; padding-inline: var(--av-space-4); }
+
+/* One column has no side padding: the old inner outline lies on the first letters. Draw it outside. */
+@media (max-width: 767px) {
+  .frame.frame { outline-offset: 3px; }
+}
+
+.line { display: grid; }
+.line > * { grid-area: 1 / 1; margin: 0; }
+.room { visibility: hidden; }
+
+.pick {
+  display: flex;
+  align-items: center;
+  gap: var(--av-space-3);
+  margin-top: var(--av-space-1);
+  font-weight: var(--av-fw-regular, 400);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.excerpt { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The strip's own two colours, swapped. */
+.use {
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--av-space-4);
+  border: 1px solid currentColor;
+  border-radius: var(--av-radius-md);
+  background: var(--av-text-on-primary);
+  color: var(--av-primary);
+  font: inherit;
+  font-weight: var(--av-fw-bold);
+  cursor: pointer;
+}
+.use:disabled { background: transparent; color: inherit; opacity: .6; cursor: default; }
+.use:focus-visible { outline: 3px solid var(--av-text-on-primary); outline-offset: 2px; }
