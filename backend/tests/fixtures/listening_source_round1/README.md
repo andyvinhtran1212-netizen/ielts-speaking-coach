@@ -1,9 +1,8 @@
-# Source-derived runtime regressions
+# Listening source bindings
 
-`authored-excerpts.json` binds the exact external authored artifact hashes and
-contains unmodified Day01 q01, Day02 supplemental resource, and the complete
-Day04 untimed companion. The three image files are exact original/crop bytes.
+`native-presentation-bindings.json` and `text-override-sources.json` are bound by
+hash to the runtime catalogues in `backend/content/listening/`. They move out of
+this repository together with those catalogues.
 
-These are runtime contract fixtures, not independent content certification.
-Tests attach conspicuous fixture-only review records and separately bind the
-fixture PDF bytes. Accepted external source documents remain untouched.
+Every other Listening source sample is invented and built in
+`backend/tests/listening_source_samples.py`.

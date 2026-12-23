@@ -264,6 +264,8 @@ def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.reading_deadline import drop_expired_reading
+
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
         q = (
@@ -275,11 +277,16 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        # Fetch extra Reading candidates before dropping past-deadline attempts so
+        # newer expired rows do not crowd out an older still-open attempt (#433).
+        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
-            .limit(RESUME_LIMIT)
+            .limit(fetch_limit)
             .execute()
         ).data or []
+        if kind == "reading":
+            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
@@ -947,7 +954,7 @@ def _returning_sources() -> List[Tuple[str, str]]:
 
 def _returning_select_cols(table: str, ts_col: str) -> str:
     if table == "sessions":
-        return f"id, {ts_col}, sitting_id, part, status"
+        return f"id, {ts_col}, sitting_id, part, status, last_accessed_at, audio_purged_at, content_purged_at"
     if table in ("reading_test_attempts", "listening_test_attempts"):
         return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
     if table == "writing_self_practice_sessions":
@@ -970,14 +977,37 @@ def _capture_pending(skill: str, row: Dict[str, Any]) -> bool:
         return True
 
 
-def _returning_last(table: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _speaking_hidden(user_id: Optional[str], row: Dict[str, Any], now: Optional[datetime]) -> bool:
+    """True when a completed Speaking session is hidden by retention policy.
+
+    Only called once after confirming the learner is returning (7..180d away),
+    so regular learners never run this lookup. Fails closed (omits link) on error.
+    """
+    from services import retention, retention_policy
+
+    try:
+        ref_now = now or datetime.now(timezone.utc)
+        window = retention_policy.content_window(user_id, ref_now) if user_id else retention_policy.DEFAULT_WINDOW
+        return bool(retention.is_hidden(row, ref_now, retention.RetentionPolicy(window=window)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] returning speaking retention check failed: %s", exc.__class__.__name__)
+        return True
+
+
+def _returning_last(
+    table: str,
+    row: Dict[str, Any],
+    *,
+    user_id: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> Optional[Dict[str, Any]]:
     if table == "sessions":
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
         part = row.get("part")
         link = (
             f"/result?{urlencode({'id': str(row['id'])})}"
-            if row.get("status") == "completed"
+            if row.get("status") == "completed" and not _speaking_hidden(user_id, row, now)
             else None
         )
         return {
@@ -1075,7 +1105,7 @@ def build_returning(sb: Any, user_id: str, now: datetime) -> Optional[Dict[str, 
     return {
         "days_away": days_away,
         "last_day": best_day.isoformat(),
-        "last": _returning_last(best_table, best_row),
+        "last": _returning_last(best_table, best_row, user_id=user_id, now=now),
     }
 
 

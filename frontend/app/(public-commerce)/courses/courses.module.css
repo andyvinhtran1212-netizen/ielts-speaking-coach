@@ -136,4 +136,6 @@
 
 @media (max-width: 720px) {
   .row, .chooser { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-4); }
+  .viewLink { min-height: var(--av2-control-md); }
+  .rowTitle a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
 }
