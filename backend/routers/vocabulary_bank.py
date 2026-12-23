@@ -8,8 +8,10 @@ Prefix: /api/vocabulary/bank
 
 import asyncio
 import csv
+import hashlib
 import io
 import logging
+import threading
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
@@ -17,7 +19,6 @@ from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
-from starlette.concurrency import run_in_threadpool
 from supabase import create_client
 
 from config import settings
@@ -275,25 +276,22 @@ def _apply_derived_mastery(rows: list[dict], srs_lookup: dict) -> list[dict]:
 
 # ── GET / — List ──────────────────────────────────────────────────────────────
 
-@router.get("/")
-async def list_vocab(
-    status: str | None = None,
-    source_type: str | None = None,
-    authorization: str | None = Header(default=None),
+def _list_vocab_sync(
+    user_id: str,
+    authorization: str | None,
+    status: str | None,
+    source_type: str | None,
 ):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    rows = await run_in_threadpool(_fetch_vocab_rows, sb, user_id, source_type)
+    rows = _fetch_vocab_rows(sb, user_id, source_type)
 
     # Sprint 10.2 — derive mastery from flashcard_reviews across all pages.
-    srs_lookup = await run_in_threadpool(_fetch_srs_lookup, sb, user_id)
+    srs_lookup = _fetch_srs_lookup(sb, user_id)
     rows = _apply_derived_mastery(rows, srs_lookup)
 
     if status:
@@ -301,6 +299,18 @@ async def list_vocab(
 
     _fire_event("vocab_bank_viewed", {"source": "api"}, user_id)
     return rows
+
+
+@router.get("/")
+async def list_vocab(
+    status: str | None = None,
+    source_type: str | None = None,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _list_vocab_sync, user["id"], authorization, status, source_type,
+    )
 
 
 # ── GET /needs-review — Sprint 10.1.5 dedicated Needs Review surface ──────────
@@ -333,20 +343,22 @@ def _load_needs_review(sb, user_id: str) -> list[dict]:
     return _apply_derived_mastery(rows, srs_lookup)
 
 
-@router.get("/needs-review")
-async def list_needs_review(authorization: str | None = Header(default=None)):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _list_needs_review_sync(user_id: str, authorization: str | None):
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    rows = await run_in_threadpool(_load_needs_review, sb, user_id)
+    rows = _load_needs_review(sb, user_id)
 
     _fire_event("vocab_needs_review_viewed", {"source": "api"}, user_id)
     return rows
+
+
+@router.get("/needs-review")
+async def list_needs_review(authorization: str | None = Header(default=None)):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_list_needs_review_sync, user["id"], authorization)
 
 
 # ── Sprint 10.4 — Pending capture confirmation endpoints ─────────────────────
@@ -409,16 +421,7 @@ def _auto_commit_stale_pending(sb, user_id: str) -> int:
         return 0
 
 
-@router.get("/pending")
-async def list_pending(authorization: str | None = Header(default=None)):
-    """Return the user's pending captures, newest first.
-
-    Runs the 24h auto-commit cleanup BEFORE the SELECT so stale items
-    never appear in the response (and they don't double-render in the
-    pending panel after a user has been away for >24h)."""
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _list_pending_sync(user_id: str, authorization: str | None):
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -440,6 +443,17 @@ async def list_pending(authorization: str | None = Header(default=None)):
 
     _fire_event("vocab_pending_viewed", {"source": "api"}, user_id)
     return result.data or []
+
+
+@router.get("/pending")
+async def list_pending(authorization: str | None = Header(default=None)):
+    """Return the user's pending captures, newest first.
+
+    Runs the 24h auto-commit cleanup BEFORE the SELECT so stale items
+    never appear in the response (and they don't double-render in the
+    pending panel after a user has been away for >24h)."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_list_pending_sync, user["id"], authorization)
 
 
 # ── Sprint 10.5 — D1 question pre-compute (BackgroundTask) ────────────────────
@@ -537,21 +551,7 @@ def _run_d1_generation_for_vocab(vocab_id: str) -> None:
             )
 
 
-@router.post("/pending/{vocab_id}/confirm")
-async def confirm_pending(
-    vocab_id: str,
-    background_tasks: BackgroundTasks,
-    authorization: str | None = Header(default=None),
-):
-    """Flip a single pending item to confirmed (visible in the bank).
-
-    Sprint 10.5 — on success, schedule D1 question generation as a
-    BackgroundTask. Fail-soft: the confirm response carries success
-    regardless of generation outcome (the script backfill_d1_questions
-    picks up any misses on next run)."""
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _confirm_pending_sync(user_id: str, authorization: str | None, vocab_id: str) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -578,29 +578,35 @@ async def confirm_pending(
         "pending_created_at": None,
     }).eq("id", vocab_id).execute()
 
+    _fire_event("vocab_pending_confirmed", {"vocab_id": vocab_id}, user_id)
+    return {"ok": True, "vocab_id": vocab_id}
+
+
+@router.post("/pending/{vocab_id}/confirm")
+async def confirm_pending(
+    vocab_id: str,
+    background_tasks: BackgroundTasks,
+    authorization: str | None = Header(default=None),
+):
+    """Flip a single pending item to confirmed (visible in the bank).
+
+    Sprint 10.5 — on success, schedule D1 question generation as a
+    BackgroundTask. Fail-soft: the confirm response carries success
+    regardless of generation outcome (the script backfill_d1_questions
+    picks up any misses on next run)."""
+    user = await _require_auth(authorization)
+    result = await asyncio.to_thread(_confirm_pending_sync, user["id"], authorization, vocab_id)
+
     # Sprint 10.5 — schedule D1 question generation after the response is
     # returned. BackgroundTasks runs in the same process post-response so
     # no extra infra is needed; AI latency (~1–3s) is hidden from the
     # caller. If the task raises, FastAPI catches it — the user sees no
     # error.
     background_tasks.add_task(_run_d1_generation_for_vocab, vocab_id)
-
-    _fire_event("vocab_pending_confirmed", {"vocab_id": vocab_id}, user_id)
-    return {"ok": True, "vocab_id": vocab_id}
+    return result
 
 
-@router.post("/pending/{vocab_id}/drop")
-async def drop_pending(
-    vocab_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Soft-delete a pending item (is_archived=true). Sprint 10.4
-    pattern: drop = archive, consistent with the existing needs-review
-    /skip flow. Preserves the row for analytics + an eventual undo path
-    via the existing POST /{id}/restore endpoint."""
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _drop_pending_sync(user_id: str, authorization: str | None, vocab_id: str) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -638,6 +644,52 @@ async def drop_pending(
     return {"ok": True, "vocab_id": vocab_id}
 
 
+@router.post("/pending/{vocab_id}/drop")
+async def drop_pending(
+    vocab_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Soft-delete a pending item (is_archived=true). Sprint 10.4
+    pattern: drop = archive, consistent with the existing needs-review
+    /skip flow. Preserves the row for analytics + an eventual undo path
+    via the existing POST /{id}/restore endpoint."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_drop_pending_sync, user["id"], authorization, vocab_id)
+
+
+def _bulk_confirm_pending_sync(
+    user_id: str,
+    authorization: str | None,
+    body: VocabPendingBulkConfirmRequest,
+) -> list[str]:
+    if not _vocab_bank_enabled(user_id):
+        raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
+
+    ids = [i for i in (body.ids or []) if isinstance(i, str) and i]
+    if not ids:
+        return []
+
+    token = _token_from_header(authorization)
+    sb = _user_sb(token)
+
+    result = (
+        sb.table("user_vocabulary")
+        .update({"is_pending": False, "pending_created_at": None})
+        .eq("user_id", user_id)
+        .eq("is_pending", True)
+        .in_("id", ids)
+        .execute()
+    )
+    confirmed_ids = [r["id"] for r in (result.data or []) if r.get("id")]
+
+    _fire_event(
+        "vocab_pending_bulk_confirmed",
+        {"count": len(confirmed_ids)},
+        user_id,
+    )
+    return confirmed_ids
+
+
 @router.post("/pending/bulk-confirm")
 async def bulk_confirm_pending(
     body: VocabPendingBulkConfirmRequest,
@@ -654,54 +706,19 @@ async def bulk_confirm_pending(
     response (FastAPI BackgroundTasks default), so N confirmed items
     means N × ~1–3s post-response work — invisible to the caller."""
     user = await _require_auth(authorization)
-    user_id = user["id"]
-
-    if not _vocab_bank_enabled(user_id):
-        raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
-
-    ids = [i for i in (body.ids or []) if isinstance(i, str) and i]
-    if not ids:
-        return {"ok": True, "confirmed": []}
-
-    token = _token_from_header(authorization)
-    sb = _user_sb(token)
-
-    result = (
-        sb.table("user_vocabulary")
-        .update({"is_pending": False, "pending_created_at": None})
-        .eq("user_id", user_id)
-        .eq("is_pending", True)
-        .in_("id", ids)
-        .execute()
+    confirmed_ids = await asyncio.to_thread(
+        _bulk_confirm_pending_sync, user["id"], authorization, body,
     )
-    confirmed_ids = [r["id"] for r in (result.data or []) if r.get("id")]
 
     # Sprint 10.5 — one generation task per confirmed vocab.
     for vocab_id in confirmed_ids:
         background_tasks.add_task(_run_d1_generation_for_vocab, vocab_id)
-
-    _fire_event(
-        "vocab_pending_bulk_confirmed",
-        {"count": len(confirmed_ids)},
-        user_id,
-    )
     return {"ok": True, "confirmed": confirmed_ids}
 
 
 # ── POST /{vocab_id}/restore — Sprint 10.1.5 un-archive a soft-deleted row ────
 
-# Soft-delete contract: DELETE /{vocab_id} sets is_archived=true; this
-# endpoint flips it back to false. Owner-only; no source_type gate (a
-# user may want to restore something they archived accidentally,
-# regardless of which surface it came from).
-@router.post("/{vocab_id}/restore")
-async def restore_vocab(
-    vocab_id: str,
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _restore_vocab_sync(user_id: str, authorization: str | None, vocab_id: str) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -736,6 +753,19 @@ async def restore_vocab(
     return {"ok": True, "vocab_id": vocab_id}
 
 
+# Soft-delete contract: DELETE /{vocab_id} sets is_archived=true; this
+# endpoint flips it back to false. Owner-only; no source_type gate (a
+# user may want to restore something they archived accidentally,
+# regardless of which surface it came from).
+@router.post("/{vocab_id}/restore")
+async def restore_vocab(
+    vocab_id: str,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_restore_vocab_sync, user["id"], authorization, vocab_id)
+
+
 # ── GET /stats ────────────────────────────────────────────────────────────────
 
 def _load_vocab_stats(sb, user_id: str) -> dict[str, int]:
@@ -768,11 +798,7 @@ def _load_vocab_stats(sb, user_id: str) -> dict[str, int]:
     return {"total": total, "learning": total - mastered, "mastered": mastered}
 
 
-@router.get("/stats")
-async def get_vocab_stats(authorization: str | None = Header(default=None)):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _get_vocab_stats_sync(user_id: str, authorization: str | None) -> dict[str, int]:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -782,7 +808,13 @@ async def get_vocab_stats(authorization: str | None = Header(default=None)):
     # stats card on home.html consistent with what the bank list shows.
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    return await run_in_threadpool(_load_vocab_stats, sb, user_id)
+    return _load_vocab_stats(sb, user_id)
+
+
+@router.get("/stats")
+async def get_vocab_stats(authorization: str | None = Header(default=None)):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_get_vocab_stats_sync, user["id"], authorization)
 
 
 # ── GET /recent — Items from a specific session ───────────────────────────────
@@ -806,15 +838,11 @@ def _load_recent_vocab(sb, user_id: str, session_id: str) -> list[dict]:
     return _apply_derived_mastery(rows, srs_lookup)
 
 
-@router.get("/recent")
-async def get_recent_vocab(
-    session_id: str | None = None,
-    authorization: str | None = Header(default=None),
-):
-    """Return vocab items added from a specific session (for toast notification)."""
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _get_recent_vocab_sync(
+    user_id: str,
+    authorization: str | None,
+    session_id: str | None,
+) -> list[dict]:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -823,7 +851,19 @@ async def get_recent_vocab(
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    return await run_in_threadpool(_load_recent_vocab, sb, user_id, session_id)
+    return _load_recent_vocab(sb, user_id, session_id)
+
+
+@router.get("/recent")
+async def get_recent_vocab(
+    session_id: str | None = None,
+    authorization: str | None = Header(default=None),
+):
+    """Return vocab items added from a specific session (for toast notification)."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _get_recent_vocab_sync, user["id"], authorization, session_id,
+    )
 
 
 # ── GET /recent-updates — Aggregate of recent vocab events ───────────────────
@@ -838,15 +878,11 @@ async def get_recent_vocab(
 # swallow the literal path.
 
 
-@router.get("/recent-updates")
-async def get_recent_vocab_updates(
-    limit: int = Query(10, ge=1, le=50),
-    authorization: str | None = Header(default=None),
-):
-    """Recent vocab events grouped by session for the dashboard widget."""
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _get_recent_vocab_updates_sync(
+    user_id: str,
+    authorization: str | None,
+    limit: int,
+) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -886,6 +922,18 @@ async def get_recent_vocab_updates(
 
     events.sort(key=lambda e: e["timestamp"] or "", reverse=True)
     return {"events": events[:limit]}
+
+
+@router.get("/recent-updates")
+async def get_recent_vocab_updates(
+    limit: int = Query(10, ge=1, le=50),
+    authorization: str | None = Header(default=None),
+):
+    """Recent vocab events grouped by session for the dashboard widget."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _get_recent_vocab_updates_sync, user["id"], authorization, limit,
+    )
 
 
 # ── GET /export — User-initiated full backup as CSV or JSON ───────────────────
@@ -934,23 +982,11 @@ def _rows_to_csv_text(rows: list[dict]) -> str:
     return buf.getvalue()
 
 
-@router.get("/export")
-async def export_user_vocabulary(
-    format: str = Query("csv", pattern="^(csv|json)$"),
-    authorization: str | None = Header(default=None),
-):
-    """Download the caller's full vocab bank as CSV (default) or JSON.
-
-    Includes archived rows on purpose — a backup should be lossless on the
-    "is this entry valid" axis.  Skipped rows (PR-A migration 030) ARE
-    excluded though: skipping is a forward-looking "I don't want to learn
-    this" decision, and the user's stated mental model of export is "what
-    I'm currently learning", not "everything I've ever seen".  Same
-    feature-flag gate as every other vocab-bank endpoint.
-    """
-    auth_user = await _require_auth(authorization)
-    user_id = auth_user["id"]
-
+def _export_user_vocabulary_sync(
+    user_id: str,
+    authorization: str | None,
+    format: str,
+) -> list[dict]:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -972,6 +1008,27 @@ async def export_user_vocabulary(
 
     rows = result.data or []
     _fire_event("vocab_exported", {"format": format, "count": len(rows)}, user_id)
+    return rows
+
+
+@router.get("/export")
+async def export_user_vocabulary(
+    format: str = Query("csv", pattern="^(csv|json)$"),
+    authorization: str | None = Header(default=None),
+):
+    """Download the caller's full vocab bank as CSV (default) or JSON.
+
+    Includes archived rows on purpose — a backup should be lossless on the
+    "is this entry valid" axis.  Skipped rows (PR-A migration 030) ARE
+    excluded though: skipping is a forward-looking "I don't want to learn
+    this" decision, and the user's stated mental model of export is "what
+    I'm currently learning", not "everything I've ever seen".  Same
+    feature-flag gate as every other vocab-bank endpoint.
+    """
+    auth_user = await _require_auth(authorization)
+    rows = await asyncio.to_thread(
+        _export_user_vocabulary_sync, auth_user["id"], authorization, format,
+    )
 
     if format == "json":
         payload = {
@@ -1015,25 +1072,27 @@ def _load_vocab_detail(sb, user_id: str, vocab_id: str) -> dict | None:
     return _apply_derived_mastery([row.data[0]], srs_lookup)[0]
 
 
+def _get_vocab_detail_sync(user_id: str, authorization: str | None, vocab_id: str) -> dict:
+    if not _vocab_bank_enabled(user_id):
+        raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
+
+    token = _token_from_header(authorization)
+    sb = _user_sb(token)
+    detail = _load_vocab_detail(sb, user_id, vocab_id)
+    if detail is None:
+        raise HTTPException(404, "Vocab entry not found")
+
+    _fire_event("vocab_bank_entry_clicked", {"vocab_id": vocab_id, "status": detail.get("mastery_status")}, user_id)
+    return detail
+
+
 @router.get("/{vocab_id}")
 async def get_vocab_detail(
     vocab_id: str,
     authorization: str | None = Header(default=None),
 ):
     user = await _require_auth(authorization)
-    user_id = user["id"]
-
-    if not _vocab_bank_enabled(user_id):
-        raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
-
-    token = _token_from_header(authorization)
-    sb = _user_sb(token)
-    detail = await run_in_threadpool(_load_vocab_detail, sb, user_id, vocab_id)
-    if detail is None:
-        raise HTTPException(404, "Vocab entry not found")
-
-    _fire_event("vocab_bank_entry_clicked", {"vocab_id": vocab_id, "status": detail.get("mastery_status")}, user_id)
-    return detail
+    return await asyncio.to_thread(_get_vocab_detail_sync, user["id"], authorization, vocab_id)
 
 
 # ── POST / — Manual Add ───────────────────────────────────────────────────────
@@ -1154,14 +1213,11 @@ def _upsert_duplicate_manual_vocab(
     return dict(merged), True
 
 
-@router.post("/", status_code=201)
-async def add_vocab_manual(
+def _add_vocab_manual_sync(
+    user_id: str,
+    authorization: str | None,
     body: VocabManualAddRequest,
-    authorization: str | None = Header(default=None),
 ):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -1217,8 +1273,7 @@ async def add_vocab_manual(
         err = str(e)
         if "unique" in err.lower() or "duplicate" in err.lower():
             try:
-                resolved, already_saved = await asyncio.to_thread(
-                    _upsert_duplicate_manual_vocab,
+                resolved, already_saved = _upsert_duplicate_manual_vocab(
                     sb,
                     user_id=user_id,
                     headword=headword,
@@ -1240,6 +1295,15 @@ async def add_vocab_manual(
         raise HTTPException(500, "Không lưu được từ vựng. Vui lòng thử lại.") from None
 
     return result.data[0] if result.data else row
+
+
+@router.post("/", status_code=201)
+async def add_vocab_manual(
+    body: VocabManualAddRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_add_vocab_manual_sync, user["id"], authorization, body)
 
 
 # ── PATCH /{id} — Sprint 10.2: write SRS, not user_vocabulary column ─────────
@@ -1356,22 +1420,18 @@ def _apply_vocab_status_update(
     return mastery_before, mastery_after
 
 
-@router.patch("/{vocab_id}")
-async def update_vocab_status(
+def _update_vocab_status_sync(
+    user_id: str,
+    authorization: str | None,
     vocab_id: str,
     body: VocabUpdateStatusRequest,
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    mastery_before, mastery_after = await run_in_threadpool(
-        _apply_vocab_status_update,
+    mastery_before, mastery_after = _apply_vocab_status_update(
         sb,
         user_id,
         vocab_id,
@@ -1388,16 +1448,21 @@ async def update_vocab_status(
     return {"ok": True, "mastery_status": mastery_after}
 
 
-# ── DELETE /{id} — Archive ────────────────────────────────────────────────────
-
-@router.delete("/{vocab_id}")
-async def archive_vocab(
+@router.patch("/{vocab_id}")
+async def update_vocab_status(
     vocab_id: str,
+    body: VocabUpdateStatusRequest,
     authorization: str | None = Header(default=None),
 ):
     user = await _require_auth(authorization)
-    user_id = user["id"]
+    return await asyncio.to_thread(
+        _update_vocab_status_sync, user["id"], authorization, vocab_id, body,
+    )
 
+
+# ── DELETE /{id} — Archive ────────────────────────────────────────────────────
+
+def _archive_vocab_sync(user_id: str, authorization: str | None, vocab_id: str) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -1432,6 +1497,15 @@ async def archive_vocab(
     return {"ok": True}
 
 
+@router.delete("/{vocab_id}")
+async def archive_vocab(
+    vocab_id: str,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_archive_vocab_sync, user["id"], authorization, vocab_id)
+
+
 # ── POST /{id}/accept — Promote upgrade suggestion + add to default stack ──
 #
 # Day 2 dogfood: users didn't realise that `upgrade_suggested` rows are
@@ -1451,6 +1525,16 @@ async def archive_vocab(
 # accurately.
 
 DEFAULT_ACCEPT_STACK_NAME = "Từ vựng đã chấp nhận"
+
+# Fixed-size hash-striped lock pool so per-user serialization around
+# default-stack find-or-create + card insert never grows memory unboundedly.
+_ACCEPT_STACK_LOCK_STRIPES = 64
+_ACCEPT_STACK_LOCKS = tuple(threading.Lock() for _ in range(_ACCEPT_STACK_LOCK_STRIPES))
+
+
+def _accept_stack_lock_for(user_id: str) -> threading.Lock:
+    digest = hashlib.blake2b(str(user_id).encode("utf-8"), digest_size=4).digest()
+    return _ACCEPT_STACK_LOCKS[int.from_bytes(digest, "big") % _ACCEPT_STACK_LOCK_STRIPES]
 
 
 def _ensure_default_accept_stack(sb, user_id: str) -> str | None:
@@ -1525,15 +1609,12 @@ def _add_card_if_absent(sb, stack_id: str, vocab_id: str) -> bool:
     return True
 
 
-@router.post("/{vocab_id}/accept")
-async def accept_suggestion(
+def _accept_suggestion_sync(
+    user_id: str,
+    authorization: str | None,
     vocab_id: str,
-    add_to_default_stack: bool = Query(default=True),
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+    add_to_default_stack: bool,
+) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -1579,13 +1660,14 @@ async def accept_suggestion(
     stack_id: str | None = None
     stack_name: str | None = None
     if add_to_default_stack:
-        stack_id = _ensure_default_accept_stack(sb, user_id)
-        if stack_id:
-            flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
-            if flashcard_added:
-                stack_name = DEFAULT_ACCEPT_STACK_NAME
-            else:
-                stack_id = None  # don't return a stack_id we couldn't write to
+        with _accept_stack_lock_for(user_id):
+            stack_id = _ensure_default_accept_stack(sb, user_id)
+            if stack_id:
+                flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
+                if flashcard_added:
+                    stack_name = DEFAULT_ACCEPT_STACK_NAME
+                else:
+                    stack_id = None  # don't return a stack_id we couldn't write to
 
     _fire_event("vocab_suggestion_accepted", {
         "vocab_id":        vocab_id,
@@ -1603,6 +1685,18 @@ async def accept_suggestion(
     }
 
 
+@router.post("/{vocab_id}/accept")
+async def accept_suggestion(
+    vocab_id: str,
+    add_to_default_stack: bool = Query(default=True),
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _accept_suggestion_sync, user["id"], authorization, vocab_id, add_to_default_stack,
+    )
+
+
 # ── POST /{id}/mark-fixed — Promote needs_review after the user fixed it ─────
 #
 # Wave 2 Day 1 dogfood: the auto-stack "Cần ôn tập" used to render
@@ -1617,15 +1711,12 @@ async def accept_suggestion(
 # dashboard widget can keep counting them as one event family.
 
 
-@router.post("/{vocab_id}/mark-fixed")
-async def mark_vocab_fixed(
+def _mark_vocab_fixed_sync(
+    user_id: str,
+    authorization: str | None,
     vocab_id: str,
-    add_to_default_stack: bool = Query(default=True),
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+    add_to_default_stack: bool,
+) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -1672,13 +1763,14 @@ async def mark_vocab_fixed(
     stack_id: str | None = None
     stack_name: str | None = None
     if add_to_default_stack:
-        stack_id = _ensure_default_accept_stack(sb, user_id)
-        if stack_id:
-            flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
-            if flashcard_added:
-                stack_name = DEFAULT_ACCEPT_STACK_NAME
-            else:
-                stack_id = None
+        with _accept_stack_lock_for(user_id):
+            stack_id = _ensure_default_accept_stack(sb, user_id)
+            if stack_id:
+                flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
+                if flashcard_added:
+                    stack_name = DEFAULT_ACCEPT_STACK_NAME
+                else:
+                    stack_id = None
 
     _fire_event("vocab_marked_fixed", {
         "vocab_id":        vocab_id,
@@ -1696,6 +1788,18 @@ async def mark_vocab_fixed(
     }
 
 
+@router.post("/{vocab_id}/mark-fixed")
+async def mark_vocab_fixed(
+    vocab_id: str,
+    add_to_default_stack: bool = Query(default=True),
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _mark_vocab_fixed_sync, user["id"], authorization, vocab_id, add_to_default_stack,
+    )
+
+
 # ── POST /{id}/skip — Persistent triage skip ────────────────────────────────
 #
 # Pre-PR #25 the triage view's "🗑️ Bỏ qua" button was a local-only DOM
@@ -1711,14 +1815,7 @@ async def mark_vocab_fixed(
 # Idempotent on already-skipped rows (returns success without writing).
 
 
-@router.post("/{vocab_id}/skip")
-async def skip_vocab(
-    vocab_id: str,
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
+def _skip_vocab_sync(user_id: str, authorization: str | None, vocab_id: str) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -1751,17 +1848,23 @@ async def skip_vocab(
     return {"ok": True, "vocab_id": vocab_id, "already_skipped": False}
 
 
-# ── POST /{id}/report — False Positive Report ────────────────────────────────
-
-@router.post("/{vocab_id}/report")
-async def report_false_positive(
+@router.post("/{vocab_id}/skip")
+async def skip_vocab(
     vocab_id: str,
-    body: VocabFPReportRequest,
     authorization: str | None = Header(default=None),
 ):
     user = await _require_auth(authorization)
-    user_id = user["id"]
+    return await asyncio.to_thread(_skip_vocab_sync, user["id"], authorization, vocab_id)
 
+
+# ── POST /{id}/report — False Positive Report ────────────────────────────────
+
+def _report_false_positive_sync(
+    user_id: str,
+    authorization: str | None,
+    vocab_id: str,
+    body: VocabFPReportRequest,
+) -> dict:
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
@@ -1795,3 +1898,15 @@ async def report_false_positive(
     _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
 
     return {"ok": True}
+
+
+@router.post("/{vocab_id}/report")
+async def report_false_positive(
+    vocab_id: str,
+    body: VocabFPReportRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _report_false_positive_sync, user["id"], authorization, vocab_id, body,
+    )
