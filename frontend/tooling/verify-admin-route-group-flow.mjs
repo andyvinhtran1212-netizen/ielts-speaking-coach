@@ -35,7 +35,7 @@ const PAGE_SPEC = {
   '/admin/activation-codes/c1': { active: 'access-codes', sheets: ['/css/admin-users-next.css'] },
   '/admin/students': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-students-next.css'] },
   '/admin/classes': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-class-detail-next.css', '/css/admin-class-homework-next.css', '/css/admin-class-submissions-next.css', '/css/admin-class-student-work-next.css'] },
-  '/admin/instructors': { active: 'instructors', sheets: ['/css/admin-instructors-next.css'] },
+  '/admin/instructors': { active: 'instructors', sheets: [] },
   '/admin/grammar': { active: 'grammar', sheets: [] },
   '/admin/grammar/analytics': { active: 'grammar', sheets: [] },
   '/admin/grammar/articles': { active: 'grammar', sheets: [] },
