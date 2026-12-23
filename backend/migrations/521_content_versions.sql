@@ -1,9 +1,10 @@
--- Migration 521: content_versions + content_change_log + fn_replace_content_version
+-- Migration 521: content_versions + content_change_log + versioning RPCs
 -- (mục 727 PR V1 · D-863, D-873, CONTENT-VERSIONS-1).
 --
--- Forward-only schema + transactional version replacement RPC for Reading and
--- Listening (with kind CHECK pre-widened for speaking_topic and writing_prompt
--- so future work needs no second migration).
+-- Forward-only schema + transactional version replacement RPC (replace / reuse)
+-- + in-place edit logging RPC (Luật 2a · D-883) for Reading and Listening
+-- (kind CHECK pre-widened for speaking_topic and writing_prompt so future work
+-- needs no second migration).
 -- NEVER applied automatically on merge; staging and prod each require explicit
 -- approval from Andy.
 
@@ -106,6 +107,7 @@ DECLARE
     v_skill          text;
     v_table          text;
     v_deps           jsonb;
+    v_new_deps       jsonb;
     v_old_row        jsonb;
     v_new_row        jsonb;
     v_old_code       text;
@@ -122,7 +124,11 @@ DECLARE
     v_next_ver       integer;
     v_new_suffix     text;
     v_old_slugs      jsonb := '[]'::jsonb;
+    v_new_slugs      jsonb := '[]'::jsonb;
     v_slug_item      jsonb;
+    v_target_slug    text;
+    v_ord            text;
+    v_idx            integer := 0;
     v_slug_rec       record;
 BEGIN
     IF p_kind IS NULL OR p_kind NOT IN ('reading_test', 'listening_test') THEN
@@ -138,6 +144,7 @@ BEGIN
     v_skill := CASE WHEN p_kind = 'reading_test' THEN 'reading' ELSE 'listening' END;
     v_table := CASE WHEN p_kind = 'reading_test' THEN 'reading_tests' ELSE 'listening_tests' END;
 
+    -- Lock both rows in deterministic UUID order (mig 306 advisory lock + row lock).
     IF p_old_entity_id < p_new_entity_id THEN
         PERFORM public.fn_lock_mock_paper(v_skill, p_old_entity_id);
         PERFORM public.fn_lock_mock_paper(v_skill, p_new_entity_id);
@@ -157,6 +164,20 @@ BEGIN
 
     IF v_old_row IS NULL OR v_new_row IS NULL THEN
         RAISE EXCEPTION 'content_version_entity_not_found' USING ERRCODE = 'P0002';
+    END IF;
+
+    -- Migration 295 package guard forbids renaming test_id on packaged Listening tests.
+    IF p_kind = 'listening_test' AND (
+        NULLIF(v_old_row->>'content_package_id', '') IS NOT NULL
+        OR NULLIF(v_new_row->>'content_package_id', '') IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION 'content_version_package_immutable'
+            USING ERRCODE = '55000',
+                  DETAIL = pg_catalog.jsonb_build_object(
+                      'reason', 'listening_content_package_immutable',
+                      'old_package_id', v_old_row->>'content_package_id',
+                      'new_package_id', v_new_row->>'content_package_id'
+                  )::text;
     END IF;
 
     IF COALESCE(v_old_row->>'status', '') <> 'published' THEN
@@ -208,6 +229,36 @@ BEGIN
         v_old_ver := v_old_cv.version_no;
         v_new_ver := v_new_cv.version_no;
     ELSE
+        -- Strict replace guard: NEW must be an unversioned, unreferenced draft.
+        IF COALESCE(v_new_row->>'status', '') <> 'draft' THEN
+            RAISE EXCEPTION 'content_version_conflict'
+                USING ERRCODE = '23505',
+                      DETAIL = pg_catalog.jsonb_build_object(
+                          'reason', 'new_not_draft',
+                          'new_status', v_new_row->>'status'
+                      )::text;
+        END IF;
+
+        IF v_new_cv.id IS NOT NULL THEN
+            RAISE EXCEPTION 'content_version_conflict'
+                USING ERRCODE = '23505',
+                      DETAIL = pg_catalog.jsonb_build_object(
+                          'reason', 'new_already_versioned',
+                          'role', v_new_cv.role,
+                          'family_id', v_new_cv.family_id
+                      )::text;
+        END IF;
+
+        v_new_deps := public.fn_mock_paper_dependencies(v_skill, p_new_entity_id);
+        IF pg_catalog.jsonb_array_length(COALESCE(v_new_deps, '[]'::jsonb)) > 0 THEN
+            RAISE EXCEPTION 'content_version_conflict'
+                USING ERRCODE = '23505',
+                      DETAIL = pg_catalog.jsonb_build_object(
+                          'reason', 'new_has_dependencies',
+                          'dependencies', v_new_deps
+                      )::text;
+        END IF;
+
         IF v_old_cv.id IS NULL THEN
             v_family_id := p_old_entity_id;
             v_old_ver := 1;
@@ -219,12 +270,6 @@ BEGIN
         ELSE
             v_family_id := v_old_cv.family_id;
             v_old_ver := v_old_cv.version_no;
-        END IF;
-
-        IF v_new_cv.id IS NOT NULL AND v_new_cv.role = 'current' THEN
-            RAISE EXCEPTION 'content_version_conflict'
-                USING ERRCODE = '23505',
-                      DETAIL = pg_catalog.jsonb_build_object('reason', 'new_already_current')::text;
         END IF;
 
         SELECT COALESCE(MAX(version_no), 0) + 1 INTO v_next_ver
@@ -245,13 +290,18 @@ BEGIN
     EXECUTE format('UPDATE public.%I SET status = ''archived'' WHERE id = $1', v_table)
         USING p_old_entity_id;
 
-    -- 2) Snapshot and temp-rename OLD code & passage slugs to avoid UNIQUE collisions.
+    -- 2) Snapshot and temp-rename OLD code & passage slugs (and NEW passage slugs
+    --    on replace) to avoid UNIQUE collisions during swap/adoption.
     EXECUTE format('UPDATE public.%I SET test_id = $1 WHERE id = $2', v_table)
         USING v_tmp_old_code, p_old_entity_id;
 
     IF p_kind = 'reading_test' THEN
         SELECT COALESCE(pg_catalog.jsonb_agg(
-            pg_catalog.jsonb_build_object('id', id, 'slug', slug) ORDER BY id
+            pg_catalog.jsonb_build_object(
+                'id', id,
+                'slug', slug,
+                'passage_order', passage_order
+            ) ORDER BY passage_order NULLS LAST, id
         ), '[]'::jsonb)
           INTO v_old_slugs
           FROM public.reading_passages
@@ -263,26 +313,88 @@ BEGIN
                SET slug = '__cv_tmp_' || (v_slug_item->>'id') || '__'
              WHERE id = (v_slug_item->>'id')::uuid;
         END LOOP;
+
+        IF p_mode = 'replace' THEN
+            SELECT COALESCE(pg_catalog.jsonb_agg(
+                pg_catalog.jsonb_build_object(
+                    'id', id,
+                    'slug', slug,
+                    'passage_order', passage_order
+                ) ORDER BY passage_order NULLS LAST, id
+            ), '[]'::jsonb)
+              INTO v_new_slugs
+              FROM public.reading_passages
+             WHERE test_id = p_new_entity_id;
+
+            FOR v_slug_item IN SELECT value FROM pg_catalog.jsonb_array_elements(v_new_slugs)
+            LOOP
+                UPDATE public.reading_passages
+                   SET slug = '__cv_new_tmp_' || (v_slug_item->>'id') || '__'
+                 WHERE id = (v_slug_item->>'id')::uuid;
+            END LOOP;
+        END IF;
     END IF;
 
-    -- 3) Promote NEW row to base code + published (and restore its passage slugs on reuse).
+    -- 3) Promote NEW row to base code + published and assign canonical passage slugs.
     EXECUTE format('UPDATE public.%I SET test_id = $1, status = ''published'' WHERE id = $2', v_table)
         USING v_base_code, p_new_entity_id;
 
-    IF p_kind = 'reading_test' AND p_mode = 'reuse' THEN
-        v_new_suffix := '-V' || v_new_ver::text;
-        FOR v_slug_rec IN
-            SELECT id, slug FROM public.reading_passages WHERE test_id = p_new_entity_id ORDER BY id
-        LOOP
-            IF pg_catalog.right(v_slug_rec.slug, pg_catalog.length(v_new_suffix)) = v_new_suffix THEN
+    IF p_kind = 'reading_test' THEN
+        IF p_mode = 'reuse' THEN
+            v_new_suffix := '-V' || v_new_ver::text;
+            FOR v_slug_rec IN
+                SELECT id, slug FROM public.reading_passages WHERE test_id = p_new_entity_id ORDER BY id
+            LOOP
+                IF pg_catalog.right(v_slug_rec.slug, pg_catalog.length(v_new_suffix)) = v_new_suffix THEN
+                    UPDATE public.reading_passages
+                       SET slug = pg_catalog.left(
+                           v_slug_rec.slug,
+                           pg_catalog.length(v_slug_rec.slug) - pg_catalog.length(v_new_suffix)
+                       )
+                     WHERE id = v_slug_rec.id;
+                END IF;
+            END LOOP;
+        ELSE
+            -- Replace mode: adopt old passage slug by matching passage_order;
+            -- extra passages (different passage count) receive deterministic
+            -- <lower(base_code)>-p<order> (or -p<idx> when passage_order is NULL).
+            v_idx := 0;
+            FOR v_slug_item IN SELECT value FROM pg_catalog.jsonb_array_elements(v_new_slugs)
+            LOOP
+                v_idx := v_idx + 1;
+                v_ord := v_slug_item->>'passage_order';
+                v_target_slug := NULL;
+
+                IF v_ord IS NOT NULL THEN
+                    SELECT elem->>'slug' INTO v_target_slug
+                      FROM pg_catalog.jsonb_array_elements(v_old_slugs) AS elem
+                     WHERE elem->>'passage_order' = v_ord
+                     LIMIT 1;
+                END IF;
+
+                IF v_target_slug IS NULL THEN
+                    v_target_slug := pg_catalog.lower(pg_catalog.btrim(v_base_code))
+                        || '-p' || COALESCE(v_ord, v_idx::text);
+                END IF;
+
+                IF EXISTS (
+                    SELECT 1 FROM public.reading_passages
+                     WHERE slug = v_target_slug
+                       AND id <> (v_slug_item->>'id')::uuid
+                ) THEN
+                    RAISE EXCEPTION 'content_version_conflict'
+                        USING ERRCODE = '23505',
+                              DETAIL = pg_catalog.jsonb_build_object(
+                                  'reason', 'passage_slug_collision',
+                                  'slug', v_target_slug
+                              )::text;
+                END IF;
+
                 UPDATE public.reading_passages
-                   SET slug = pg_catalog.left(
-                       v_slug_rec.slug,
-                       pg_catalog.length(v_slug_rec.slug) - pg_catalog.length(v_new_suffix)
-                   )
-                 WHERE id = v_slug_rec.id;
-            END IF;
-        END LOOP;
+                   SET slug = v_target_slug
+                 WHERE id = (v_slug_item->>'id')::uuid;
+            END LOOP;
+        END IF;
     END IF;
 
     -- 4) Finalize OLD row's <base>-V<old_ver> code and passage slugs.
@@ -357,7 +469,141 @@ $$;
 REVOKE ALL ON FUNCTION public.fn_replace_content_version(text, uuid, uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_replace_content_version(text, uuid, uuid, uuid, text, text) TO service_role;
 
--- ── 5. Update fn_admin_exam_content_page_ids (301) to hide non-current rows ──
+-- ── 5. RPC: fn_apply_content_in_place_edit (Luật 2a · D-883) ────────────────
+-- Logs the complete `before` JSONB snapshot into content_change_log BEFORE
+-- applying in-place answer/payload fixes in a single atomic transaction.
+-- If logging fails, zero updates run; if any update fails, the log rolls back.
+
+CREATE OR REPLACE FUNCTION public.fn_apply_content_in_place_edit(
+    p_kind text,
+    p_entity_id uuid,
+    p_updates jsonb,
+    p_changed_fields text[] DEFAULT ARRAY['answer']::text[],
+    p_change_type text DEFAULT 'answer_key_fix',
+    p_reason text DEFAULT NULL,
+    p_actor_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    v_skill       text;
+    v_before      jsonb := '[]'::jsonb;
+    v_elem        jsonb;
+    v_row_id      uuid;
+    v_row_before  jsonb;
+    v_log_id      uuid;
+    v_updated     integer := 0;
+    v_table       text;
+BEGIN
+    IF p_kind IS NULL OR p_kind NOT IN ('reading_test', 'listening_test') THEN
+        RAISE EXCEPTION 'content_version_invalid_kind' USING ERRCODE = '22023';
+    END IF;
+    IF p_entity_id IS NULL THEN
+        RAISE EXCEPTION 'content_version_invalid_entities' USING ERRCODE = '22023';
+    END IF;
+    IF p_change_type IS NULL OR p_change_type NOT IN ('in_place_edit', 'answer_key_fix') THEN
+        RAISE EXCEPTION 'content_change_invalid_type' USING ERRCODE = '22023';
+    END IF;
+    IF p_updates IS NULL
+       OR pg_catalog.jsonb_typeof(p_updates) <> 'array'
+       OR pg_catalog.jsonb_array_length(p_updates) = 0 THEN
+        RAISE EXCEPTION 'content_change_empty_updates' USING ERRCODE = '22023';
+    END IF;
+
+    v_skill := CASE WHEN p_kind = 'reading_test' THEN 'reading' ELSE 'listening' END;
+    v_table := CASE WHEN p_kind = 'reading_test' THEN 'reading_tests' ELSE 'listening_tests' END;
+
+    PERFORM public.fn_lock_mock_paper(v_skill, p_entity_id);
+    -- Lock and confirm parent exists BEFORE snapshotting/logging/updating.
+    EXECUTE format('SELECT 1 FROM public.%I WHERE id = $1 FOR UPDATE', v_table)
+        INTO v_updated USING p_entity_id;
+    IF v_updated IS NULL THEN
+        RAISE EXCEPTION 'content_version_entity_not_found' USING ERRCODE = 'P0002';
+    END IF;
+    v_updated := 0;
+
+    FOR v_elem IN SELECT value FROM pg_catalog.jsonb_array_elements(p_updates)
+    LOOP
+        IF NULLIF(v_elem->>'id', '') IS NULL THEN
+            RAISE EXCEPTION 'content_change_invalid_target' USING ERRCODE = '22023';
+        END IF;
+        v_row_id := (v_elem->>'id')::uuid;
+        v_row_before := NULL;
+
+        IF p_kind = 'reading_test' THEN
+            SELECT to_jsonb(q)
+              INTO v_row_before
+              FROM public.reading_questions q
+              JOIN public.reading_passages p ON p.id = q.passage_id
+             WHERE q.id = v_row_id
+               AND p.test_id = p_entity_id
+               FOR UPDATE OF q;
+        ELSE
+            SELECT to_jsonb(e)
+              INTO v_row_before
+              FROM public.listening_exercises e
+              JOIN public.listening_content c ON c.id = e.content_id
+             WHERE e.id = v_row_id
+               AND c.test_id = p_entity_id
+               FOR UPDATE OF e;
+        END IF;
+
+        IF v_row_before IS NULL THEN
+            RAISE EXCEPTION 'content_change_target_not_found'
+                USING ERRCODE = 'P0002',
+                      DETAIL = pg_catalog.jsonb_build_object('target_id', v_row_id)::text;
+        END IF;
+
+        v_before := v_before || pg_catalog.jsonb_build_array(v_row_before);
+    END LOOP;
+
+    -- 1) Log `before` snapshot FIRST. Any failure aborts before touching content rows.
+    INSERT INTO public.content_change_log (
+        kind, entity_id, change_type, before, changed_fields, reason, actor_id
+    ) VALUES (
+        p_kind,
+        p_entity_id,
+        p_change_type,
+        v_before,
+        COALESCE(p_changed_fields, ARRAY[]::text[]),
+        p_reason,
+        p_actor_id
+    ) RETURNING id INTO v_log_id;
+
+    -- 2) Apply allow-listed in-place changes inside the same transaction.
+    FOR v_elem IN SELECT value FROM pg_catalog.jsonb_array_elements(p_updates)
+    LOOP
+        v_row_id := (v_elem->>'id')::uuid;
+        IF p_kind = 'reading_test' THEN
+            UPDATE public.reading_questions
+               SET answer = CASE WHEN v_elem ? 'answer' THEN v_elem->'answer' ELSE answer END,
+                   explanation = CASE WHEN v_elem ? 'explanation' THEN v_elem->>'explanation' ELSE explanation END
+             WHERE id = v_row_id;
+        ELSE
+            UPDATE public.listening_exercises
+               SET payload = CASE WHEN v_elem ? 'payload' THEN v_elem->'payload' ELSE payload END
+             WHERE id = v_row_id;
+        END IF;
+        v_updated := v_updated + 1;
+    END LOOP;
+
+    RETURN pg_catalog.jsonb_build_object(
+        'log_id',        v_log_id,
+        'kind',          p_kind,
+        'entity_id',     p_entity_id,
+        'change_type',   p_change_type,
+        'updated_count', v_updated
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.fn_apply_content_in_place_edit(text, uuid, jsonb, text[], text, text, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_apply_content_in_place_edit(text, uuid, jsonb, text[], text, text, uuid) TO service_role;
+
+-- ── 6. Update fn_admin_exam_content_page_ids (301) to hide non-current rows ──
 -- Rows with NO content_versions entry are treated as current so nothing disappears.
 
 CREATE OR REPLACE FUNCTION public.fn_admin_exam_content_page_ids(
@@ -545,17 +791,19 @@ COMMENT ON FUNCTION public.fn_admin_exam_content_page_ids(
     text, text, uuid, boolean, boolean, text, text, integer, integer
 ) IS 'Backend-only bounded admin catalog (migration 521 hides non-current content_versions; rows without content_versions remain visible).';
 
--- ── 6. Conservative backfill (never guesses ambiguous records) ───────────────
+-- ── 7. Conservative backfill (never guesses ambiguous records) ───────────────
 
 DO $$
 DECLARE
+    v_grp           record;
     v_rec           record;
-    v_old_id        uuid;
-    v_new_id        uuid;
     v_family_id     uuid;
     v_ver_no        integer;
     v_new_code      text;
     v_unlinked_fb   bigint := 0;
+    v_skipped_pkg   bigint := 0;
+    v_has_pkg_col   boolean := false;
+    v_old_count     integer;
 BEGIN
     -- 6a) Exam draft copies (metadata.mock_draft_copy or C5-MOCK1 manual clones).
     INSERT INTO public.content_versions (kind, entity_id, family_id, version_no, role, reason)
@@ -576,110 +824,264 @@ BEGIN
         OR l.test_id = 'C5-MOCK1-20261011-LISTENING'
     ON CONFLICT (kind, entity_id) DO NOTHING;
 
-    -- 6b) Unambiguous pairs recorded in mock_correction_release_events (dup_cleanup_R / dup_cleanup_L).
-    FOR v_rec IN
-        SELECT scope_type, scope_id, action, new_state->>'thay_bang' AS repl_code
-          FROM public.mock_correction_release_events
-         WHERE action IN ('dup_cleanup_R', 'dup_cleanup_L')
-           AND scope_type IN ('reading_test', 'listening_test')
-           AND COALESCE(pg_catalog.btrim(new_state->>'thay_bang'), '') <> ''
-         ORDER BY created_at, id
+    -- 6b) Unambiguous, non-reverted pairs from mock_correction_release_events
+    --     (dup_cleanup_R / dup_cleanup_L). Both scope_id and new_state->>'thay_bang'
+    --     store row UUIDs -> compare against id::text. Skip reverted pairs where a
+    --     dup_cleanup_{R,L}_hoan_lai row points previous_state->>'su_kien' to the
+    --     original event id. Group by (kind, new_id) so multiple old rows pointing
+    --     at one new row receive sequential version_no 1..N while current gets N+1.
+    FOR v_grp IN
+        WITH active_events AS (
+            SELECT e.id, e.scope_type, e.scope_id, e.action,
+                   pg_catalog.btrim(e.new_state->>'thay_bang') AS repl_id_text,
+                   e.created_at
+              FROM public.mock_correction_release_events e
+             WHERE e.action IN ('dup_cleanup_R', 'dup_cleanup_L')
+               AND e.scope_type IN ('reading_test', 'listening_test')
+               AND COALESCE(pg_catalog.btrim(e.scope_id), '') <> ''
+               AND COALESCE(pg_catalog.btrim(e.new_state->>'thay_bang'), '') <> ''
+               AND NOT EXISTS (
+                   SELECT 1
+                     FROM public.mock_correction_release_events rev
+                    WHERE rev.action IN ('dup_cleanup_R_hoan_lai', 'dup_cleanup_L_hoan_lai')
+                      AND rev.previous_state->>'su_kien' = e.id::text
+               )
+        ), resolved_pairs AS (
+            SELECT ae.scope_type AS kind,
+                   r_old.id AS old_id,
+                   r_new.id AS new_id,
+                   ae.action,
+                   ae.created_at,
+                   ae.id AS event_id
+              FROM active_events ae
+              JOIN public.reading_tests r_old
+                ON ae.scope_type = 'reading_test' AND r_old.id::text = ae.scope_id
+              JOIN public.reading_tests r_new
+                ON ae.scope_type = 'reading_test' AND r_new.id::text = ae.repl_id_text
+             WHERE r_old.id <> r_new.id
+            UNION ALL
+            SELECT ae.scope_type AS kind,
+                   l_old.id AS old_id,
+                   l_new.id AS new_id,
+                   ae.action,
+                   ae.created_at,
+                   ae.id AS event_id
+              FROM active_events ae
+              JOIN public.listening_tests l_old
+                ON ae.scope_type = 'listening_test' AND l_old.id::text = ae.scope_id
+              JOIN public.listening_tests l_new
+                ON ae.scope_type = 'listening_test' AND l_new.id::text = ae.repl_id_text
+             WHERE l_old.id <> l_new.id
+        ), dedup_old AS (
+            SELECT DISTINCT ON (kind, old_id)
+                   kind, old_id, new_id, action, created_at, event_id
+              FROM resolved_pairs
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM public.content_versions cv
+                  WHERE cv.kind = resolved_pairs.kind AND cv.entity_id = resolved_pairs.old_id
+             )
+             ORDER BY kind, old_id, created_at, event_id
+        )
+        SELECT kind, new_id, COUNT(*)::integer AS old_cnt
+          FROM dedup_old
+         GROUP BY kind, new_id
+         ORDER BY kind, new_id
     LOOP
-        IF v_rec.scope_type = 'reading_test' THEN
-            SELECT CASE WHEN COUNT(*) = 1 THEN (ARRAY_AGG(id))[1] END INTO v_old_id
-              FROM public.reading_tests WHERE test_id = v_rec.scope_id;
-            SELECT CASE WHEN COUNT(*) = 1 THEN (ARRAY_AGG(id))[1] END INTO v_new_id
-              FROM public.reading_tests WHERE test_id = v_rec.repl_code;
-        ELSE
-            SELECT CASE WHEN COUNT(*) = 1 THEN (ARRAY_AGG(id))[1] END INTO v_old_id
-              FROM public.listening_tests WHERE test_id = v_rec.scope_id;
-            SELECT CASE WHEN COUNT(*) = 1 THEN (ARRAY_AGG(id))[1] END INTO v_new_id
-              FROM public.listening_tests WHERE test_id = v_rec.repl_code;
-        END IF;
-
-        IF v_old_id IS NULL OR v_new_id IS NULL OR v_old_id = v_new_id THEN
-            RAISE NOTICE '521 backfill skipped ambiguous % % -> %',
-                v_rec.scope_type, v_rec.scope_id, v_rec.repl_code;
-            CONTINUE;
-        END IF;
-
-        INSERT INTO public.content_versions (kind, entity_id, family_id, version_no, role, reason)
-        VALUES (v_rec.scope_type, v_new_id, v_new_id, 2, 'current', 'backfill_' || v_rec.action)
-        ON CONFLICT (kind, entity_id) DO NOTHING;
-
         SELECT family_id INTO v_family_id
           FROM public.content_versions
-         WHERE kind = v_rec.scope_type AND entity_id = v_new_id;
+         WHERE kind = v_grp.kind AND entity_id = v_grp.new_id;
+
+        IF v_family_id IS NULL THEN
+            v_family_id := v_grp.new_id;
+            v_ver_no := 0;
+        ELSE
+            SELECT COALESCE(MAX(version_no), 0) INTO v_ver_no
+              FROM public.content_versions
+             WHERE family_id = v_family_id;
+        END IF;
+
+        -- Insert OLD rows first (1..N in chronological order), then CURRENT as largest (N+1).
+        FOR v_rec IN
+            WITH active_events AS (
+                SELECT e.id, e.scope_type, e.scope_id, e.action,
+                       pg_catalog.btrim(e.new_state->>'thay_bang') AS repl_id_text,
+                       e.created_at
+                  FROM public.mock_correction_release_events e
+                 WHERE e.action IN ('dup_cleanup_R', 'dup_cleanup_L')
+                   AND e.scope_type = v_grp.kind
+                   AND pg_catalog.btrim(e.new_state->>'thay_bang') = v_grp.new_id::text
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM public.mock_correction_release_events rev
+                        WHERE rev.action IN ('dup_cleanup_R_hoan_lai', 'dup_cleanup_L_hoan_lai')
+                          AND rev.previous_state->>'su_kien' = e.id::text
+                   )
+            ), dedup_group AS (
+                SELECT DISTINCT ON (old_id) old_id, action, created_at, event_id
+                  FROM (
+                      SELECT r_old.id AS old_id, ae.action, ae.created_at, ae.id AS event_id
+                        FROM active_events ae
+                        JOIN public.reading_tests r_old
+                          ON v_grp.kind = 'reading_test' AND r_old.id::text = ae.scope_id
+                       WHERE r_old.id <> v_grp.new_id
+                      UNION ALL
+                      SELECT l_old.id AS old_id, ae.action, ae.created_at, ae.id AS event_id
+                        FROM active_events ae
+                        JOIN public.listening_tests l_old
+                          ON v_grp.kind = 'listening_test' AND l_old.id::text = ae.scope_id
+                       WHERE l_old.id <> v_grp.new_id
+                  ) s
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM public.content_versions cv
+                      WHERE cv.kind = v_grp.kind AND cv.entity_id = s.old_id
+                 )
+                 ORDER BY old_id, created_at, event_id
+            )
+            SELECT old_id, action, created_at, event_id
+              FROM dedup_group
+             ORDER BY created_at, event_id, old_id
+        LOOP
+            v_ver_no := v_ver_no + 1;
+            INSERT INTO public.content_versions (
+                kind, entity_id, family_id, version_no, role, replaced_by, reason
+            ) VALUES (
+                v_grp.kind, v_rec.old_id, v_family_id, v_ver_no, 'old', v_grp.new_id, 'backfill_' || v_rec.action
+            ) ON CONFLICT (kind, entity_id) DO NOTHING;
+        END LOOP;
 
         INSERT INTO public.content_versions (
-            kind, entity_id, family_id, version_no, role, replaced_by, reason
+            kind, entity_id, family_id, version_no, role, reason
         ) VALUES (
-            v_rec.scope_type, v_old_id, COALESCE(v_family_id, v_new_id), 1, 'old', v_new_id, 'backfill_' || v_rec.action
-        ) ON CONFLICT DO NOTHING;
+            v_grp.kind, v_grp.new_id, v_family_id, v_ver_no + 1, 'current', 'backfill_dup_cleanup'
+        ) ON CONFLICT (kind, entity_id) DO NOTHING;
     END LOOP;
 
     -- 6c) Archived Listening tests sharing a test_id with exactly one non-archived row.
+    --     Skip rows carrying content_package_id (migration 295 forbids renaming them)
+    --     and count them via RAISE NOTICE.
+    --     Number old rows 1..N FIRST (chronologically), and give the current row the
+    --     LARGEST version_no (N+1).
     --     Relink user_feedback rows ONLY when attempt_id resolves to that archived test;
     --     feedback without attempt_id is left untouched and counted via RAISE NOTICE.
-    FOR v_rec IN
-        SELECT l.id, l.test_id, cur.id AS current_id
-          FROM public.listening_tests l
-          JOIN (
+    SELECT EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'listening_tests'
+           AND column_name = 'content_package_id'
+    ) INTO v_has_pkg_col;
+
+    IF v_has_pkg_col THEN
+        EXECUTE $q$
+            SELECT COUNT(*)
+              FROM public.listening_tests l
+              JOIN (
+                  SELECT test_id
+                    FROM public.listening_tests
+                   WHERE status <> 'archived'
+                   GROUP BY test_id
+                  HAVING COUNT(*) = 1
+              ) cur ON cur.test_id = l.test_id
+             WHERE l.status = 'archived'
+               AND l.content_package_id IS NOT NULL
+        $q$ INTO v_skipped_pkg;
+
+        IF v_skipped_pkg > 0 THEN
+            RAISE NOTICE '521 backfill skipped % archived listening row(s) with content_package_id (migration 295 immutable)',
+                v_skipped_pkg;
+        END IF;
+    END IF;
+
+    FOR v_grp IN
+        SELECT cur.id AS current_id, cur.test_id
+          FROM (
               SELECT test_id, (ARRAY_AGG(id))[1] AS id
                 FROM public.listening_tests
                WHERE status <> 'archived'
                GROUP BY test_id
               HAVING COUNT(*) = 1
-          ) cur ON cur.test_id = l.test_id
-         WHERE l.status = 'archived'
-           AND NOT EXISTS (
-               SELECT 1 FROM public.content_versions cv
-                WHERE cv.kind = 'listening_test' AND cv.entity_id = l.id
-           )
-         ORDER BY l.created_at, l.id
+          ) cur
+         WHERE EXISTS (
+             SELECT 1 FROM public.listening_tests l
+              WHERE l.test_id = cur.test_id
+                AND l.status = 'archived'
+                AND (NOT v_has_pkg_col OR (to_jsonb(l)->>'content_package_id') IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM public.content_versions cv
+                     WHERE cv.kind = 'listening_test' AND cv.entity_id = l.id
+                )
+         )
+         ORDER BY cur.test_id
     LOOP
-        INSERT INTO public.content_versions (kind, entity_id, family_id, version_no, role, reason)
-        VALUES ('listening_test', v_rec.current_id, v_rec.current_id, 1, 'current', 'backfill_listening_shared_code')
-        ON CONFLICT (kind, entity_id) DO NOTHING;
-
         SELECT family_id INTO v_family_id
           FROM public.content_versions
-         WHERE kind = 'listening_test' AND entity_id = v_rec.current_id;
+         WHERE kind = 'listening_test' AND entity_id = v_grp.current_id;
 
-        SELECT COALESCE(MAX(version_no), 0) + 1 INTO v_ver_no
-          FROM public.content_versions
-         WHERE family_id = v_family_id;
-
-        v_new_code := public.fn_content_version_suffixed_code(v_rec.test_id, v_ver_no);
-        IF EXISTS (SELECT 1 FROM public.listening_tests WHERE test_id = v_new_code) THEN
-            RAISE NOTICE '521 backfill skipped listening archived % (code collision %)',
-                v_rec.id, v_new_code;
-            CONTINUE;
+        IF v_family_id IS NULL THEN
+            v_family_id := v_grp.current_id;
+            v_ver_no := 0;
+        ELSE
+            SELECT COALESCE(MAX(version_no), 0) INTO v_ver_no
+              FROM public.content_versions
+             WHERE family_id = v_family_id;
         END IF;
 
-        UPDATE public.listening_tests SET test_id = v_new_code WHERE id = v_rec.id;
+        v_old_count := 0;
+        FOR v_rec IN
+            SELECT l.id, l.test_id
+              FROM public.listening_tests l
+             WHERE l.test_id = v_grp.test_id
+               AND l.status = 'archived'
+               AND (NOT v_has_pkg_col OR (to_jsonb(l)->>'content_package_id') IS NULL)
+               AND NOT EXISTS (
+                   SELECT 1 FROM public.content_versions cv
+                    WHERE cv.kind = 'listening_test' AND cv.entity_id = l.id
+               )
+             ORDER BY l.created_at, l.id
+        LOOP
+            v_ver_no := v_ver_no + 1;
+            v_new_code := public.fn_content_version_suffixed_code(v_rec.test_id, v_ver_no);
+            IF EXISTS (SELECT 1 FROM public.listening_tests WHERE test_id = v_new_code) THEN
+                RAISE NOTICE '521 backfill skipped listening archived % (code collision %)',
+                    v_rec.id, v_new_code;
+                v_ver_no := v_ver_no - 1;
+                CONTINUE;
+            END IF;
 
-        UPDATE public.user_feedback fb
-           SET test_id = v_new_code
-          FROM public.listening_test_attempts att
-         WHERE fb.skill = 'listening'
-           AND fb.test_id = v_rec.test_id
-           AND fb.attempt_id = att.id
-           AND att.test_id = v_rec.id;
+            UPDATE public.listening_tests SET test_id = v_new_code WHERE id = v_rec.id;
 
-        SELECT COUNT(*) INTO v_unlinked_fb
-          FROM public.user_feedback
-         WHERE skill = 'listening' AND test_id = v_rec.test_id AND attempt_id IS NULL;
-        IF v_unlinked_fb > 0 THEN
-            RAISE NOTICE '521 backfill left % listening feedback row(s) without attempt_id on %',
-                v_unlinked_fb, v_rec.test_id;
+            UPDATE public.user_feedback fb
+               SET test_id = v_new_code
+              FROM public.listening_test_attempts att
+             WHERE fb.skill = 'listening'
+               AND fb.test_id = v_rec.test_id
+               AND fb.attempt_id = att.id
+               AND att.test_id = v_rec.id;
+
+            INSERT INTO public.content_versions (
+                kind, entity_id, family_id, version_no, role, replaced_by, reason
+            ) VALUES (
+                'listening_test', v_rec.id, v_family_id, v_ver_no, 'old', v_grp.current_id, 'backfill_listening_shared_code'
+            ) ON CONFLICT (kind, entity_id) DO NOTHING;
+
+            v_old_count := v_old_count + 1;
+        END LOOP;
+
+        IF v_old_count > 0 THEN
+            SELECT COUNT(*) INTO v_unlinked_fb
+              FROM public.user_feedback
+             WHERE skill = 'listening' AND test_id = v_grp.test_id AND attempt_id IS NULL;
+            IF v_unlinked_fb > 0 THEN
+                RAISE NOTICE '521 backfill left % listening feedback row(s) without attempt_id on %',
+                    v_unlinked_fb, v_grp.test_id;
+            END IF;
+
+            INSERT INTO public.content_versions (
+                kind, entity_id, family_id, version_no, role, reason
+            ) VALUES (
+                'listening_test', v_grp.current_id, v_family_id, v_ver_no + 1, 'current', 'backfill_listening_shared_code'
+            ) ON CONFLICT (kind, entity_id) DO NOTHING;
         END IF;
-
-        INSERT INTO public.content_versions (
-            kind, entity_id, family_id, version_no, role, replaced_by, reason
-        ) VALUES (
-            'listening_test', v_rec.id, v_family_id, v_ver_no, 'old', v_rec.current_id, 'backfill_listening_shared_code'
-        ) ON CONFLICT (kind, entity_id) DO NOTHING;
     END LOOP;
 END $$;
 

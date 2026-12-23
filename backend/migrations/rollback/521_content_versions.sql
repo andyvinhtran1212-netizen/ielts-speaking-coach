@@ -173,6 +173,7 @@ COMMENT ON FUNCTION public.fn_admin_exam_content_page_ids(
     text, text, uuid, boolean, boolean, text, text, integer, integer
 ) IS 'Backend-only bounded admin catalog. Filtered count, page rows, cohorts and mock references share one statement snapshot.';
 
+DROP FUNCTION IF EXISTS public.fn_apply_content_in_place_edit(text, uuid, jsonb, text[], text, text, uuid);
 DROP FUNCTION IF EXISTS public.fn_replace_content_version(text, uuid, uuid, uuid, text, text);
 DROP FUNCTION IF EXISTS public.fn_content_version_suffixed_code(text, integer);
 DROP TABLE IF EXISTS public.content_change_log;
