@@ -146,7 +146,7 @@ await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
 await page.getByText('Không thể tạo biên nhận an toàn', { exact: true }).waitFor();
 check('sessionStorage hỏng chặn trước POST', postBodies.length === postCountBeforeStorageFailure && !(await page.locator('.alse-segments>li').first().locator('textarea').isDisabled()));
 
-const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth, actionHeight: parseFloat(getComputedStyle(document.querySelector('.alse-actions .adm-btn-primary')).minHeight) }));
+const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth, actionHeight: parseFloat(getComputedStyle(document.querySelector('.alse-actions button:last-of-type')).minHeight) }));
 check('mobile không tràn ngang và action đạt touch target', mobile.scrollWidth <= mobile.innerWidth && mobile.actionHeight >= 44, JSON.stringify(mobile));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop có workspace editor + provenance rail', await page.evaluate(() => getComputedStyle(document.querySelector('.alse-workspace')).gridTemplateColumns.split(' ').length >= 2));

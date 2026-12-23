@@ -208,7 +208,7 @@ await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
 await page.getByText('Không thể tạo biên nhận an toàn', { exact: true }).waitFor();
 check('sessionStorage hỏng chặn trước POST', postBodies.length === postCountBeforeStorageFailure && !(await page.locator('#almc-stem-0').isDisabled()));
 
-const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth, actionHeight: parseFloat(getComputedStyle(document.querySelector('.almc-actions .adm-btn-primary')).minHeight) }));
+const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth, actionHeight: parseFloat(getComputedStyle(document.querySelector('.almc-actions button:last-of-type')).minHeight) }));
 check('mobile không tràn ngang và action đạt touch target', mobile.scrollWidth <= mobile.innerWidth && mobile.actionHeight >= 44, JSON.stringify(mobile));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop có workspace editor + provenance rail', await page.evaluate(() => getComputedStyle(document.querySelector('.almc-workspace')).gridTemplateColumns.split(' ').length >= 2));

@@ -211,8 +211,10 @@ describe('native segments route and persistence contract', () => {
     assert.match(CLIENT, /Transcript canonical/);
     assert.match(CLIENT, /readOnly aria-readonly="true"/);
     assert.doesNotMatch(CLIENT, /id="alse-transcript"[^>]+onChange=/);
-    assert.match(CLIENT, /<Dialog open=\{confirm !== null\}/);
-    assert.match(CLIENT, /<fieldset className="alse-status-options">/);
+    // Dialog confirmation moved to AdminV2Dialog (TESTPOLICY-0057);
+    // verified behaviorally by verify-admin-listening-segments-flow.mjs & admin-listening-segments-labels-s076.test.tsx.
+    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?open=\{confirm !== null\}/);
+    assert.match(CLIENT, /<fieldset className=\{styles\.statusFieldset\}>/);
     assert.match(CLIENT, /<legend>Trạng thái đích<\/legend>/);
     assert.doesNotMatch(CLIENT, /alert\(|confirm\(/);
   });

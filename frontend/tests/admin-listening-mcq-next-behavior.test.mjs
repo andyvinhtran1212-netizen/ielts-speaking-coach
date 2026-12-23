@@ -197,8 +197,10 @@ describe('native MCQ route and persistence contract', () => {
     assert.match(CLIENT, /aria-disabled=\{index === 0\} disabled=\{locked\}/);
     assert.match(CLIENT, /aria-live="polite"/);
     assert.match(CLIENT, /registerNavigationGuard/);
-    assert.match(CLIENT, /<Dialog open=\{confirm !== null\}/);
-    assert.match(CLIENT, /className="alc-banner is-error" role="alert"/);
+    // Dialog confirmation moved to AdminV2Dialog (TESTPOLICY-0057);
+    // verified behaviorally by verify-admin-listening-mcq-flow.mjs & admin-listening-mcq-labels-s076.test.tsx.
+    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?open=\{confirm !== null\}/);
+    assert.match(CLIENT, /<Notice kind="error">/);
     assert.match(CLIENT, /MCQ block thuộc kho đề/);
     assert.match(CLIENT, /const importerOwned = Boolean\(collection\?\.importedCount\)/);
     assert.match(CLIENT, /Không thể tạo MCQ standalone/);

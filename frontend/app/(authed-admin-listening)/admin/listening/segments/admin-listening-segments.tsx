@@ -395,7 +395,7 @@ export function AdminListeningSegments({ contentId, requestedExerciseId }: { con
         <div className={styles.actionsButtons}>
           <Button variant="secondary" size="md" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</Button>
           <Button variant="secondary" size="md" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : setDraft([])}>Hoàn tác</Button>
-          <Button className="adm-btn-primary" variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
+          <Button variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
             {busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}
           </Button>
         </div>

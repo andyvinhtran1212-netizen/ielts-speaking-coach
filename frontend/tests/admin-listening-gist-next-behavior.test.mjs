@@ -150,8 +150,10 @@ describe('native Gist route and persistence contract', () => {
     assert.match(CLIENT, /aria-invalid=\{Boolean\(errors\.promptText\)\}/);
     assert.match(CLIENT, /aria-label=\{`Xóa từ khóa/);
     assert.match(CLIENT, /registerNavigationGuard/);
-    assert.match(CLIENT, /<Dialog open=\{confirm !== null\}/);
-    assert.match(CLIENT, /<fieldset className="alge-status-options">/);
+    // Dialog confirmation moved to AdminV2Dialog (TESTPOLICY-0057);
+    // verified behaviorally by verify-admin-listening-gist-flow.mjs & admin-listening-gist-labels-s076.test.tsx.
+    assert.match(CLIENT, /<AdminV2Dialog[\s\S]*?open=\{confirm !== null\}/);
+    assert.match(CLIENT, /<fieldset className=\{styles\.statusFieldset\}>/);
     assert.doesNotMatch(CLIENT, /\b(?:window\.)?(?:alert|confirm)\s*\(/i);
   });
 
