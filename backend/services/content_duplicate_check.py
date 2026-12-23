@@ -286,6 +286,8 @@ def check_reading_passage_duplicates(
                 warnings.append(
                     f"Slug '{hit['ma_trung']}' đang thuộc đề '{owner_code}', lệnh ghi sẽ bị từ chối (409)."
                 )
+            elif hit["status"] == "archived":
+                warnings.append("Mã này là bài đã cất. Hãy dùng mã khác.")
             else:
                 warnings.append(
                     f"Slug '{hit['ma_trung']}' đã có (status={hit['status']}), nhập sẽ ghi đè bài này."

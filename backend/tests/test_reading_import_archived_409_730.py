@@ -304,5 +304,39 @@ def test_single_passage_archived_slug_returns_409_and_zero_writes(monkeypatch):
             authorization="Bearer t",
         ))
     assert exc.value.status_code == 409
-    assert exc.value.detail == "Mã này là bản đã cất. Hãy dùng mã khác."
+    assert exc.value.detail == "Mã này là bài đã cất. Hãy dùng mã khác."
+    assert db.writes == []
+
+
+def test_single_passage_archived_slug_dry_run_warns_without_overwrite(monkeypatch):
+    class _ParsedPassage:
+        content_type = "reading_passage_l1"
+        library = "l1_vocab"
+        slug = "arch-passage"
+        title = "Different Title"
+        body_markdown = "Unique body text"
+        image_url = None
+        questions = []
+
+        def as_preview(self) -> dict:
+            return {"slug": self.slug, "title": self.title}
+
+    db = _FakeDB()
+    db.tables["reading_passages"] = [
+        {"id": "p-arch", "slug": "arch-passage", "title": "Old", "body_markdown": "Old body", "test_id": None, "passage_order": None, "status": "archived"},
+    ]
+    monkeypatch.setattr(ar, "supabase_admin", db)
+    monkeypatch.setattr(ar, "require_admin", AsyncMock(return_value=ADMIN))
+    monkeypatch.setattr(ar, "parse_reading_passage", lambda _text: _ParsedPassage())
+    monkeypatch.setattr(ar, "validate_reading_passage", lambda _p: [])
+    monkeypatch.setattr(ar, "build_reading_passage_payload", lambda _p, slug: {"slug": slug, "title": "T"})
+
+    res = asyncio.run(ar.import_reading_content(
+        file=_upload("p.md", "---\ncontent_type: reading_passage_l1\n---\nbody"),
+        dry_run=True,
+        authorization="Bearer t",
+    ))
+    assert res["validation_errors"] == []
+    assert "Mã này là bài đã cất. Hãy dùng mã khác." in res["warnings"]
+    assert not any("ghi đè bài này" in w for w in res["warnings"]), res["warnings"]
     assert db.writes == []

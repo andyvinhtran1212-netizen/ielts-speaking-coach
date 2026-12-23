@@ -593,7 +593,7 @@ async def import_reading_content(
         if existing.data:
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
             if existing.data[0].get("status") == "archived":
-                raise HTTPException(409, "Mã này là bản đã cất. Hãy dùng mã khác.")
+                raise HTTPException(409, "Mã này là bài đã cất. Hãy dùng mã khác.")
             upd = (
                 supabase_admin.table("reading_passages").update(payload)
                 .eq("slug", parsed.slug).is_("test_id", "null").execute()
