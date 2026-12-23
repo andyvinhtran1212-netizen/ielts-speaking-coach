@@ -60,6 +60,7 @@ import {
   promptBankDifficulties,
   promptBankDifficultyLabel,
   promptBankFacetCounts,
+  promptBankFilterFromUrl,
   promptBankTaskCounts,
   promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
@@ -142,6 +143,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  // `task` from a hub link, held until the prompts are loaded; null once used.
+  pbFilterFromUrl: string | null;
   pbTopicFilter: string;
   pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
@@ -166,7 +169,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -1354,6 +1357,15 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
   const topics = promptBankTopics(ps.allPrompts);
   const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbFilterFromUrl !== null) {
+    ps.pbFilter = promptBankFilterFromUrl(ps.pbFilterFromUrl, taskCounts);
+    ps.pbFilterFromUrl = null;
+    // Drop `task` so a reload does not override the chip picked since then.
+    // Keep history.state: it may carry the library marker used by Back.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('task');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
   if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
   if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
     ps.pbTopicFilter = 'all';
@@ -1518,6 +1530,7 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
   const btns = document.querySelectorAll<HTMLElement>('[data-pb-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
+      ps.pbFilterFromUrl = null;
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
       btns.forEach((b) => {
         const active = b === btn;
@@ -3269,6 +3282,8 @@ export function WritingBehavior() {
     ps.allPrompts = [];
     ps.pbRendered = false;
     ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
+    const openedWith = new URLSearchParams(window.location.search);
+    ps.pbFilterFromUrl = openedWith.get('tab') === 'prompt-bank' ? openedWith.get('task') : null;
     document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
     });
@@ -3422,6 +3437,7 @@ export function WritingBehavior() {
           pbDifficultyFilter: ps.pbDifficultyFilter,
         }),
         restoreFilters: filters => {
+          ps.pbFilterFromUrl = null; // coming back from a prompt wins over the link
           Object.assign(ps, {
             tipFilter: filters.tipFilter,
             tipTypeFilter: filters.tipTypeFilter,

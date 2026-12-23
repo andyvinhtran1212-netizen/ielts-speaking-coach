@@ -733,10 +733,9 @@
 
   // Full Test answers already handed to the upload queue but not confirmed
   // (still uploading, or failed and waiting for a retry) live only in memory.
-  // The room's leave box counts them too (CR #2626, Codex P1); the flag-off
-  // page keeps relying on the Full Test bridge's beforeunload, as today.
+  // Both the exam room and the legacy page's in-page link guard count them so
+  // clearing _recordingDirty on handoff never skips exit confirmation (mục 543 / D-634).
   function _roomFullTestUnsent() {
-    if (!_examRoomMode) return 0;
     var controller = window.PracticeFullTest;
     if (!controller) return 0;
     try {
@@ -750,9 +749,14 @@
     }
   }
 
+  function _roomP2Recording() {
+    return _currentState === 'p2c' && _roomRecorderActive();
+  }
+
   function _hasUnsentWork() {
     if (_roomLeaving) return false;
     if (_recSubState === 'recording' || _recordingDirty) return true;
+    if (_roomP2Recording()) return true;
     if (_roomFullTestUnsent() > 0) return true;
     return !!(_sheet && Array.isArray(_sheet.slots)
       && _sheet.slots.some(function (slot) { return !!slot.retryBlob; }));
@@ -993,6 +997,7 @@
 
   function _showPrep() {
     _currentQ = _questions[_currentIdx];
+    _clearRecError();
     _updateHeader();
 
     // Part 2 uses the dedicated cue-card flow
@@ -1708,6 +1713,10 @@
     if (_testMode === 'test_full') {
       // Eager upload — fire and forget; backend finalize handles aggregation
       _submitGradingEager(_sessionId, questionId, _recordedBlob);
+      // The upload queue holds this take now and guards it until the server
+      // confirms it. Left dirty, the completion screen warned about recordings
+      // the server already had.
+      if (_getNativeFullTest()) _recordingDirty = false;
       _advanceTestMode();
       return;
     }
@@ -1720,15 +1729,21 @@
 
   // ── Error banner in recording state ──────────────────────────────────────────
 
-  function _showRecError(msg) {
+  var _recErrorTimer = null;
+
+  function _showRecError(msg, options) {
+    _clearManagedEffect('recording-error-hide', _recErrorTimer, 'timeout');
+    _recErrorTimer = null;
     if (!_updateNativeView('recording', { error: msg, errorVisible: true })) {
       var el = $('rec-error');
       if (!el) return;
       el.textContent = msg;
       el.style.display = '';
     }
-    // Auto-hide after 7 s
-    _startManagedTimeout('recording-error-hide', function () {
+    if (options && options.persist) return;
+    // Transient errors (mic / stop-first hints) auto-hide after 7 s.
+    _recErrorTimer = _startManagedTimeout('recording-error-hide', function () {
+      _recErrorTimer = null;
       if (!_updateNativeView('recording', { errorVisible: false })) {
         var current = $('rec-error');
         if (current) current.style.display = 'none';
@@ -1737,10 +1752,15 @@
   }
 
   function _clearRecError() {
+    _clearManagedEffect('recording-error-hide', _recErrorTimer, 'timeout');
+    _recErrorTimer = null;
     _roomView('recording', { tooShort: null });
     if (_updateNativeView('recording', { error: '', errorVisible: false })) return;
     var el = $('rec-error');
-    if (el) el.style.display = 'none';
+    if (el) {
+      el.textContent = '';
+      el.style.display = 'none';
+    }
   }
 
   // ── STATE: Processing ─────────────────────────────────────────────────────────
@@ -1748,6 +1768,7 @@
   function _startProcessing(blob, questionId) {
     var generation = _playerGeneration;
     var processingRun = ++_processingRun;
+    _clearRecError();
     showState('processing');
     var idx   = 0;
     var nativeProcessing = _updateNativeView('processing', { text: PROCESSING_TEXTS[0] });
@@ -1763,6 +1784,10 @@
       }
     }, 2000);
     _uploadAndGrade(blob, questionId, generation, processingRun);
+  }
+
+  function _retrySubmitLabel(part) {
+    return part === 2 ? 'Gửi lại bản ghi' : 'Nộp để chấm điểm';
   }
 
   async function _uploadAndGrade(blob, questionId, generation, processingRun) {
@@ -1817,11 +1842,12 @@
           || err.code === 'session_expired'
           || err.code === 'rate_limited'
         );
+        var retryLabel = _retrySubmitLabel(_sessionData ? _sessionData.part : null);
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
@@ -1878,10 +1904,11 @@
   function _handlePersistFailure(detail, options) {
     if (_processingTimer) { _clearManagedEffect('processing-copy', _processingTimer, 'interval'); _processingTimer = null; }
     var isFinal = Boolean((options && options.final) || (detail && detail.skipRetryHint));
+    var part = _sessionData ? _sessionData.part : null;
+    var retryLabel = _retrySubmitLabel(part);
     var msg = (detail && detail.message)
       || 'Lỗi lưu kết quả chấm — kết quả CHƯA được lưu.';
-    if (!isFinal && msg.indexOf('“Gửi”') === -1) msg += ' Hãy bấm “Gửi” để thử lại.';
-    var part = _sessionData ? _sessionData.part : null;
+    if (!isFinal && msg.indexOf('“' + retryLabel + '”') === -1) msg += ' Hãy bấm “' + retryLabel + '” để thử lại.';
     if (part === 2) {
       // Keep the only local copy. Part 2 has no generic "recorded" sub-state,
       // so its cue-card screen owns an explicit replay / retry choice.
@@ -1894,7 +1921,7 @@
     showState('prep');
     _showRecSub('recorded');
     _renderRecordedPlayback();
-    _showRecError(msg);
+    _showRecError(msg, { persist: true });
   }
 
   // audit #3.4 — partial save means detail data was LOST; surface it as a REAL,
@@ -1968,7 +1995,7 @@
     _renderRecordedPlayback();
     _renderRecordedLengthHint();
     if (_roomTooShort('recording', part, detail.duration_seconds, detail.min_seconds)) return;
-    _showRecError(msg);
+    _showRecError(msg, { persist: true });
   }
 
   function _handleNoAnswer(err, detail) {
@@ -1991,7 +2018,7 @@
     }
     showState('prep');
     _showRecSub('idle');
-    _showRecError(msg);
+    _showRecError(msg, { persist: true });
   }
 
   // ── STATE: Feedback ───────────────────────────────────────────────────────────
