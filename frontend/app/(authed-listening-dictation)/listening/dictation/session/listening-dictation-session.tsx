@@ -140,6 +140,22 @@ export function learnerDictationPolicyLabel(version: string) {
     : 'Điểm đã lưu được giữ nguyên';
 }
 
+// Without per-sentence timing the player holds the whole passage. Say so, or
+// every sentence sounds like a repeat of the first one.
+export function dictationListenHint(hasTiming: boolean, index: number, cueStart: number | null): string {
+  if (hasTiming) return 'Audio tự lặp đúng đoạn của câu hiện tại.';
+  const startsAt = cueStart ? ` Phần này bắt đầu khoảng ${cue(cueStart)}.` : '';
+  return `Audio phát cả đoạn, chưa tự cắt từng câu.${startsAt} Nghe hết câu ${index + 1} thì bấm dừng rồi gõ lại; sang câu sau, bấm phát để nghe tiếp từ chỗ vừa dừng.`;
+}
+
+// The learner finds the current sentence by the one just before it. Only ever
+// a sentence already graded, whose reference the learner has already seen.
+function PreviousSentence({ index, sentences }: { index: number; sentences: Array<string | null> }) {
+  const previous = index > 0 ? sentences[index - 1] : null;
+  if (!previous) return null;
+  return <p className="dict-next-previous"><span>Câu cần chép nằm ngay sau câu {index}:</span> <q lang="en">{previous}</q></p>;
+}
+
 export const DICTATION_ARIA_KEYSHORTCUTS = 'Alt+R Control+Enter Meta+Enter';
 
 export function dictationShortcutHint(hasTiming: boolean, isMac: boolean): string {
@@ -990,8 +1006,9 @@ export function ListeningDictationSession() {
 
     {phase === 'ready' && section ? <section className="dict-next-workspace" aria-label="Không gian chép chính tả">
       <div className="dict-next-progress"><div><strong>{section.title}</strong><span>Câu {sentenceIndex + 1} / {section.sentences.length}</span></div><div className="dict-next-dots" role="list" aria-label="Tiến độ câu">{section.sentences.map((_: string, index: number) => <span role="listitem" aria-label={`Câu ${index + 1}`} className={`${index === sentenceIndex ? 'is-current' : ''} ${results[index] ? ((results[index]!.score ?? -1) >= 1 ? 'is-perfect' : (results[index]!.score ?? -1) >= .5 ? 'is-partial' : 'is-low') : ''}`} key={index} />)}</div></div>
-      <div className="dict-next-stage is-listen"><div className="dict-next-stage-head"><b>1</b><div><h2>Nghe câu</h2><p>{timing ? 'Audio tự lặp đúng đoạn của câu hiện tại.' : section.cue_start != null ? `Section bắt đầu khoảng ${cue(section.cue_start)}.` : 'Dùng thanh audio để tua và nghe lại.'}</p></div></div>
+      <div className="dict-next-stage is-listen"><div className="dict-next-stage-head"><b>1</b><div><h2>Nghe câu</h2><p>{dictationListenHint(Boolean(timing), sentenceIndex, section.cue_start)}</p></div></div>
         <audio-player ref={attachAudio as any} src={bundle.audio_url} duration-hint={bundle.audio_duration_seconds} segment-start={timing?.start} segment-end={timing?.end} auto-loop={timing ? 'true' : undefined} />
+        {!timing ? <PreviousSentence index={sentenceIndex} sentences={section.sentences} /> : null}
         {hints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{hints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
@@ -1010,8 +1027,9 @@ export function ListeningDictationSession() {
         <span>Luyện lại câu sai · {retryWrong.cursor + 1}/{retryWrong.queue.length} · Điểm đã nộp giữ nguyên</span>
       </div>
       <div className="dict-next-progress"><div><strong>{section.title}</strong><span>Câu {retryActiveIdx + 1} / {section.sentences.length}</span></div><div className="dict-next-dots" role="list" aria-label="Tiến độ luyện lại">{retryWrong.queue.map((idx, pos) => { const itemResult = retryWrong.latestGrades[idx]; return <span role="listitem" aria-label={`Câu ${idx + 1}`} className={`${pos === retryWrong.cursor ? 'is-current' : ''} ${itemResult ? ((itemResult.score ?? -1) >= 1 ? 'is-perfect' : (itemResult.score ?? -1) >= .5 ? 'is-partial' : 'is-low') : ''}`} key={idx} />; })}</div></div>
-      <div className="dict-next-stage is-listen"><div className="dict-next-stage-head"><b>1</b><div><h2>Nghe câu</h2><p>{retryTiming ? 'Audio tự lặp đúng đoạn của câu hiện tại.' : section.cue_start != null ? `Section bắt đầu khoảng ${cue(section.cue_start)}.` : 'Dùng thanh audio để tua và nghe lại.'}</p></div></div>
+      <div className="dict-next-stage is-listen"><div className="dict-next-stage-head"><b>1</b><div><h2>Nghe câu</h2><p>{dictationListenHint(Boolean(retryTiming), retryActiveIdx, section.cue_start)}</p></div></div>
         <audio-player ref={attachAudio as any} src={bundle.audio_url} duration-hint={bundle.audio_duration_seconds} segment-start={retryTiming?.start} segment-end={retryTiming?.end} auto-loop={retryTiming ? 'true' : undefined} />
+        {!retryTiming ? <PreviousSentence index={retryActiveIdx} sentences={section.sentences} /> : null}
         {retryHints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{retryHints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>

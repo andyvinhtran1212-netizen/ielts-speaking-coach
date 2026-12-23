@@ -113,7 +113,10 @@
 }
 
 /* List */
+.filters:focus,
 .paged:focus { outline: none; }
+/* Tall enough that the top of the list can stay at the top of the screen while its rows are away. */
+.busy { min-height: 100vh; }
 .table { font-size: var(--av2-fs-15); }
 .row {
   display: grid;
@@ -144,7 +147,7 @@
 .page .nameLink:hover { text-decoration: underline; text-underline-offset: 2px; }
 .page .caption { display: block; margin: 0; font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); color: var(--av2-muted); overflow-wrap: anywhere; }
 .page .rowLinks { display: flex; flex-wrap: wrap; gap: 0 var(--av2-space-7); margin: 0; font-size: var(--av2-fs-14); }
-.page .rowLinks .link { min-height: var(--av2-control-sm); font-weight: var(--av2-fw-regular); }
+.page .rowLinks .link { font-weight: var(--av2-fw-regular); }
 .facts { display: contents; }
 .fact { font-variant-numeric: tabular-nums; }
 .last strong { display: block; font-weight: var(--av2-fw-strong); }

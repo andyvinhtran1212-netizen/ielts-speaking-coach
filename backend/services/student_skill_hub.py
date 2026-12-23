@@ -70,6 +70,14 @@ _TEST_TYPE_HREF = {
     "listening": {"full": "/listening/tests", "mini": "/listening/mini-test"},
     "reading": {"full": "/reading/test", "mini": "/reading/mini-test"},
 }
+# Listening areas that are not test papers (LEARNER-V2-LOST-ENTRIES-1): a way
+# in only. They carry no paper count, and attempts are not grouped by them, so
+# they are never the "least practised" suggestion either.
+_LISTENING_AREAS = (
+    ("lessons", "Luyện nghe theo bài học", "/listening/general"),
+    ("ielts", "IELTS theo dạng và chương trình 80 ngày", "/listening/ielts"),
+    ("browse", "Kho bài nghe và chép chính tả", "/listening/browse"),
+)
 
 
 def _paged(build: Callable[[], Any]) -> List[Dict[str, Any]]:
@@ -399,10 +407,14 @@ def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str
         keys = {str(r["id"]) for r in rows}
         groups.append({"group": test_type, "label": _TEST_TYPE_LABEL[test_type], "count": len(keys),
                        "href": _TEST_TYPE_HREF[skill][test_type], "keys": keys})
+    if skill == "listening":
+        groups.extend({"group": group, "label": label, "count": None, "href": href,
+                       "keys": None, "no_done": True, "no_suggest": True}
+                      for group, label, href in _LISTENING_AREAS)
     return groups
 
 
-_INTERNAL_GROUP_KEYS = ("keys", "no_done")
+_INTERNAL_GROUP_KEYS = ("keys", "no_done", "no_suggest")
 
 
 def public_group(group: Dict[str, Any]) -> Dict[str, Any]:
@@ -491,7 +503,8 @@ def _least_practised(groups: List[Dict[str, Any]], attempts: List[Dict[str, Any]
     if len(recent) < LEAST_PRACTISED_MIN_ATTEMPTS:
         return None
     counts = Counter(a["group"] for a in recent)
-    open_groups = [g for g in groups if g.get("count") is None or g["count"] > 0]
+    open_groups = [g for g in groups
+                   if not g.get("no_suggest") and (g.get("count") is None or g["count"] > 0)]
     if not open_groups:
         return None
     pick = min(open_groups, key=lambda g: counts.get(g["group"], 0))  # ties keep catalog order
@@ -599,7 +612,13 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             or []
         )
         rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
-        delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
+        # Fail-closed (#526): writing_essays already selects "*"; only explicit
+        # hide_subbands=False exposes band in history.
+        delivered = [
+            str(r["id"])
+            for r in rows
+            if r.get("status") == "delivered" and r.get("hide_subbands") is False
+        ]
         bands: Dict[str, float] = {}
         if delivered:
             for fb in (sb.table("writing_feedback_current").select("essay_id, overall_band_score")

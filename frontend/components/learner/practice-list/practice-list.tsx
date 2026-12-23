@@ -5,7 +5,7 @@
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
-import { useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/ui/breadcrumb';
@@ -83,7 +83,7 @@ export function ListError({ title, onRetry }: { title: string; onRetry: () => vo
       kind="error"
       title={title}
       live="alert"
-      action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>}
+      action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>}
     >
       Kiểm tra kết nối mạng rồi thử lại.
     </Notice>
@@ -148,8 +148,17 @@ export function FilterBar({ query, search, count, filtered, clearPatch, children
   clearPatch: Record<string, null>;
   children?: ReactNode;
 }) {
+  // Both "Xoá bộ lọc" buttons leave the page once nothing is filtered; without
+  // this the keyboard would start again from the top of the document.
+  const bar = useRef<HTMLElement>(null);
+  const wasFiltered = useRef(filtered);
+  useEffect(() => {
+    const cleared = wasFiltered.current && !filtered;
+    wasFiltered.current = filtered;
+    if (cleared && document.activeElement === document.body) bar.current?.focus({ preventScroll: true });
+  }, [filtered]);
   return (
-    <section aria-label="Bộ lọc" className={styles.filters}>
+    <section ref={bar} tabIndex={-1} aria-label="Bộ lọc" className={styles.filters}>
       {children}
       {search ? (
         <SearchField
@@ -164,7 +173,7 @@ export function FilterBar({ query, search, count, filtered, clearPatch, children
       <div className={styles.count}>
         <strong role="status">{count}</strong>
         {filtered ? (
-          <Button variant="text" size="sm" onClick={() => query.update(clearPatch, { reset: true })}>Xoá bộ lọc</Button>
+          <Button variant="text" onClick={() => query.update(clearPatch, { reset: true })}>Xoá bộ lọc</Button>
         ) : null}
       </div>
     </section>
@@ -279,13 +288,17 @@ export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabe
   );
 }
 
-/** The list plus its paging. A page is a URL; a plain click changes it in place and returns to the top of the list. */
-export function PagedList({ query, page, totalPages, totalLabel, note, children }: {
+/**
+ * The list plus its paging. A page is a URL; a plain click changes it in place and returns to the top of the list.
+ * A list read page by page keeps this mounted with `busy` while the next page loads, so focus and place are not lost.
+ */
+export function PagedList({ query, page, totalPages, totalLabel, note, busy = false, children }: {
   query: ListQuery;
   page: number;
   totalPages: number;
   totalLabel: string;
   note?: string;
+  busy?: boolean;
   children: ReactNode;
 }) {
   const top = useRef<HTMLDivElement>(null);
@@ -300,7 +313,7 @@ export function PagedList({ query, page, totalPages, totalLabel, note, children 
     top.current?.scrollIntoView?.({ block: 'start' });
   };
   return (
-    <div ref={top} tabIndex={-1} className={styles.paged}>
+    <div ref={top} tabIndex={-1} aria-busy={busy || undefined} className={cx(styles.paged, busy && styles.busy)}>
       {children}
       <div className={styles.foot}>
         {note ? <p className={styles.caption}>{note}</p> : null}

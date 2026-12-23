@@ -46,6 +46,7 @@ import {
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import {
   ACTION_LABELS,
@@ -408,7 +409,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const hasClass = Boolean(owned?.data.hasClass);
   const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
   return (
-    <div className={`av2-root ${styles.page}`}>
+    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
       <main className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
