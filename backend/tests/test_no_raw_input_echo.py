@@ -218,7 +218,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/writing_student.py", "claim_writing_assignment_renderer_affinity", "assignment['status']"): (1, DB_VALUE),
     ("routers/writing_student.py", "_log_paste_sync", "a_resp.data[0]['status']"): (1, DB_VALUE),
     ("routers/writing_student.py", "start_assignment", "row['status']"): (1, DB_VALUE),
-    ("routers/writing_student.py", "submit_my_assignment", "cur"): (1, DB_VALUE),
+    ("routers/writing_student.py", "_handle_lost_submit_race_sync", "cur"): (1, DB_VALUE),
     ("routers/writing_student.py", "upsert_my_draft", "assignment['status']"): (1, DB_VALUE),
     ("services/advanced_vocab_service.py", "_require_section", "section"): (1, LITERAL_ARG),
     ("services/advanced_vocab_service.py", "_require_stage", "stage"): (1, LITERAL_ARG + " (or a stage checked against _PRACTICE_COUNTS)"),
