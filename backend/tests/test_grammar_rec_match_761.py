@@ -177,6 +177,12 @@ QUOTED_TRAP_CASES: list[tuple[str, str | None]] = [
     ("Sai thì: 'he go' và thiếu mạo từ", "article-errors"),
     # generic bare structure with quoted student sentence
     ("Sai cấu trúc câu: 'he go yesterday'", None),
+    # Conditional-pass additions (Xưởng 0020):
+    ("Sai dạng động từ sau 'can'", "modal-verbs"),
+    ("Sai dạng động từ sau 'should'", "modal-verbs"),
+    ("Sai dạng động từ sau 'he'", "subject-verb-agreement"),
+    ("Sai số nhiều", "countable-vs-uncountable"),
+    ("Thiếu số nhiều", "countable-vs-uncountable"),
 ]
 
 
@@ -187,3 +193,11 @@ def test_quoted_english_traps_and_positive_examples(
     match = grammar_service.find_best_match(issue)
     got = match["slug"] if match else None
     assert got == expected_slug, f"{issue!r}: expected {expected_slug!r}, got {got!r} ({match})"
+
+
+def test_missing_verb_with_singular_subject_not_subject_verb_agreement() -> None:
+    issue = "Thiếu động từ, chủ ngữ số ít"
+    match = grammar_service.find_best_match(issue)
+    assert match is None or match["slug"] != "subject-verb-agreement", (
+        f"{issue!r} must not route to subject-verb-agreement, got {match!r}"
+    )

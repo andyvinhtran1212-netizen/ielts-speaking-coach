@@ -190,6 +190,12 @@ _SPECIFIC_TENSES: tuple[tuple[str, str], ...] = (
 _GENERIC_STRUCTURE_ONLY_RE = re.compile(
     r"(?:(?:sai|lỗi)\s+cấu trúc câu|cấu trúc câu\s+sai)[\s:;.!?]*"
 )
+# First word quoted after "động từ sau": only the remaining words are verb-pattern issues.
+_MODAL_HEADS = frozenset("can could should would will must may might shall cannot".split())
+_SUBJECT_HEADS = frozenset("i you he she it we they".split())
+_AUXILIARY_HEADS = frozenset(
+    "do does did have has had am is are was were be been there if when because and but or".split()
+)
 _QUOTE_CHAR = r"'\"\u2018\u2019\u201c\u201d"
 
 
@@ -226,6 +232,7 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         re.search(r"chủ ngữ số ít|chủ ngữ số nhiều", bare)
         and re.search(r"động từ|chia", bare)
         and "thì" not in bare
+        and "thiếu động từ" not in bare
     ):
         return "subject-verb-agreement"
     if (
@@ -250,11 +257,18 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         issue_lower,
     ):
         return "although-though-even-though"
-    if re.search(
-        rf"động từ sau\s+[{_QUOTE_CHAR}][a-z]+(?:\s+[a-z]+){{0,3}}[{_QUOTE_CHAR}]",
+    after_word = re.search(
+        rf"(?<!thiếu )động từ sau\s+[{_QUOTE_CHAR}]([a-z]+)(?:\s+[a-z]+){{0,3}}[{_QUOTE_CHAR}]",
         issue_lower,
-    ):
-        return "gerund-vs-infinitive"
+    )
+    if after_word:
+        head = after_word.group(1)
+        if head in _MODAL_HEADS:
+            return "modal-verbs"
+        if head in _SUBJECT_HEADS:
+            return "subject-verb-agreement"
+        if head not in _AUXILIARY_HEADS:
+            return "gerund-vs-infinitive"
     if "sai thì" in bare and not _TENSE_CONTEXT_RE.search(bare):
         left = bare
         found: list[str] = []
@@ -275,7 +289,7 @@ def _distinct_token_stems(tokens: set[str]) -> set[str]:
     tied slugs belong to the same grammar family and existing integration tests
     pin preposition routing (M040/M044) while article routing stays untouched.
     """
-    preserve_family_stems = frozenset({"preposition", "article"})
+    preserve_family_stems = frozenset({"preposition", "article", "plural"})
     stems: set[str] = set()
     for tok in tokens:
         if (
