@@ -31,22 +31,69 @@ def _src(rel: str) -> str:
 # ── The builder is shared, not duplicated ─────────────────────────────
 
 
-def test_the_student_review_body_was_extracted_not_copied():
-    """If the preview rebuilt the payload itself, the two would drift silently.
-    The student endpoint must now be a one-line delegation to the shared
-    builder — that is the proof there is only one renderer. LEARNERCORE-0063
-    FR-109 adds the caller's ``my_flagged_q_nums`` to the builder's dict; the
-    body itself is still the single shared call."""
-    import routers.listening as L
-    import routers.reading_student as R
+def test_the_student_review_body_was_extracted_not_copied(monkeypatch):
+    """Both the student review route and the admin preview route invoke the
+    exact same shared builder and return the same review body payload."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    for fn, helper in ((L.get_listening_test_attempt_review, "_assemble_listening_review"),
-                       (R.review_reading_test_attempt, "_assemble_reading_review")):
-        src = inspect.getsource(fn)
-        pattern = rf"review\s*=\s*(?:await\s+asyncio\.to_thread\(\s*{helper}\s*,|{helper}\()\s*attempt\s*,\s*attempt_id"
-        assert re.search(pattern, src), fn.__name__
-        assert src.count(helper) == 1, fn.__name__
-        assert src.rstrip().endswith("return review"), fn.__name__
+    import routers.admin_reading as AR
+    from routers.listening import admin_audit as LA
+    from routers.listening import attempts as L_attempts
+    import routers.reading_student as R
+    from services import listening_test_grader as lis_grader
+    from services import reading_test_grader as rdg_grader
+    from services import review_notes as rn
+
+    tid = str(uuid.UUID("70820000-0000-4000-8000-000000000055"))
+    aid = uuid.UUID("70820000-0000-4000-8000-000000000056")
+    shared_lis = {"scoring_policy": "diagnostic", "questions": [{"q_num": 1, "expected": "cat"}]}
+    shared_rdg = {"questions": [{"q_num": 1, "expected": "dog"}]}
+
+    class _Q:
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def in_(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): return SimpleNamespace(data=[{"id": tid, "module": "academic", "passage_order": 1}])
+
+    fake_db = SimpleNamespace(table=lambda _name: _Q())
+
+    # Listening: student review vs admin preview share _assemble_listening_review output.
+    monkeypatch.setattr(L_attempts, "_require_auth", AsyncMock(return_value={"id": "u1"}))
+    monkeypatch.setattr(L_attempts, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(L_attempts, "_listening_review_gate", lambda *_a, **_k: ({"id": str(aid), "user_id": "u1", "test_id": tid, "status": "submitted", "scoring_policy": "diagnostic"}, False))
+    monkeypatch.setattr(L_attempts, "_assemble_listening_review", lambda *_a, **_k: dict(shared_lis))
+    monkeypatch.setattr(rn, "my_flagged_q_nums", lambda *_a, **_k: [])
+    monkeypatch.setattr(LA, "require_admin", AsyncMock(return_value={"id": "adm"}))
+    monkeypatch.setattr(LA, "supabase_admin", fake_db)
+    monkeypatch.setattr(LA, "_assemble_listening_review", lambda *_a, **_k: dict(shared_lis))
+    monkeypatch.setattr(lis_grader, "collect_answer_key", lambda *_a: [])
+
+    lis_student = asyncio.run(L_attempts.get_listening_test_attempt_review(aid, authorization="Bearer t"))
+    lis_preview = asyncio.run(LA.admin_preview_listening_test(tid, authorization="Bearer t"))
+    assert {k: lis_preview[k] for k in shared_lis} == {k: lis_student[k] for k in shared_lis}
+    assert lis_preview["preview"] is True
+
+    # Reading: student review vs admin preview share _assemble_reading_review output.
+    from services import mock_correction_service
+    monkeypatch.setattr(R, "_optional_auth", AsyncMock(return_value={"id": "u1"}))
+    monkeypatch.setattr(R, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(R, "_fetch_attempt_owned", lambda *_a, **_k: {"id": str(aid), "user_id": "u1", "test_id": tid, "status": "submitted", "grading_details": []})
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: False)
+    monkeypatch.setattr(R, "_assemble_reading_review", lambda *_a, **_k: dict(shared_rdg))
+    monkeypatch.setattr(R, "supabase_admin", fake_db)
+    monkeypatch.setattr(AR, "require_admin", AsyncMock(return_value={"id": "adm"}))
+    monkeypatch.setattr(AR, "supabase_admin", fake_db)
+    monkeypatch.setattr(rdg_grader, "collect_answer_key", lambda *_a: [])
+    monkeypatch.setattr(rdg_grader, "grade_attempt", lambda *_a, **_k: {"per_question": []})
+
+    rdg_student = asyncio.run(R.review_reading_test_attempt(str(aid), authorization="Bearer t", x_reading_anon=None))
+    rdg_preview = asyncio.run(AR.admin_preview_reading_test(tid, authorization="Bearer t"))
+    assert {k: rdg_preview[k] for k in shared_rdg} == {k: rdg_student[k] for k in shared_rdg}
+    assert rdg_preview["preview"] is True
 
 
 def test_the_previews_call_that_same_builder():

@@ -1385,3 +1385,13 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Listening read routes off event loop — 2026-12-23 (LISTENING-ROOM-OFFLOOP-1 PR 2 / mục 708 · D-834)
+
+Offloading the 9 Listening read routes moved their bodies into `_*_sync` helpers executed via `asyncio.to_thread`. Per `TESTPOLICY-0057`, the three source-inspection tests that read `inspect.getsource` / regex over route handlers were replaced with executed route-handler tests:
+
+| Retired source check | Replacement (executes real route handlers) |
+|---|---|
+| `backend/tests/test_review_notes.py::test_both_review_routes_return_my_flagged_q_nums` (`inspect.getsource` asserting inline `await asyncio.to_thread(my_flagged_q_nums, ...)`) | Same test now calls real `L_attempts.get_listening_test_attempt_review` and `R.review_reading_test_attempt` and verifies both return `my_flagged_q_nums == [4, 12]` from `services.review_notes.my_flagged_q_nums` |
+| `backend/tests/test_exam_only_content.py::test_listening_detail_dictation_and_attempt_start_are_gated` (substring check for `_assert_listening_exam_content_allowed(` inside route source) | Same test now calls real `get_published_listening_test`, `get_listening_test_dictation`, and `start_listening_test_attempt` on an `exam_only=True` paper with no entitlement and verifies all three reject with HTTP `404` |
+| `backend/tests/test_admin_exam_preview.py::test_the_student_review_body_was_extracted_not_copied` (`inspect.getsource` regex asserting delegation line shape) | Same test now calls real student review and admin preview routes for both Listening and Reading against the shared `_assemble_*_review` builders and verifies matching review bodies plus `preview=True` |

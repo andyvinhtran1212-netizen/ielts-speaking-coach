@@ -401,12 +401,51 @@ def test_review_notes_responses_are_private_and_the_payload_is_bounded(db, monke
         app.dependency_overrides.pop(require_active_learner, None)
 
 
-def test_both_review_routes_return_my_flagged_q_nums():
-    import routers.listening as L
-    import routers.reading_student as R
+def test_both_review_routes_return_my_flagged_q_nums(monkeypatch):
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
     from models.listening_programmes import ListeningAttemptReviewResponse
-    for fn in (L.get_listening_test_attempt_review, R.review_reading_test_attempt):
-        src = inspect.getsource(fn)
-        assert 'review["my_flagged_q_nums"] = await asyncio.to_thread(' in src, fn.__name__
-        assert "my_flagged_q_nums, supabase_admin, attempt_id=attempt_id" in src, fn.__name__
+    from routers.listening import attempts as L_attempts
+    import routers.reading_student as R
+    from services import review_notes as rn
+
+    aid = uuid.UUID("70820000-0000-4000-8000-000000000099")
+    uid = "user-rn-708"
+    called_skills: list[tuple[str, str | None]] = []
+
+    def _fake_flagged(_db, *, attempt_id, user_id=None, anon_id=None):
+        called_skills.append((str(attempt_id), user_id))
+        return [4, 12]
+
+    monkeypatch.setattr(rn, "my_flagged_q_nums", _fake_flagged)
+
+    # Listening review route (real handler -> off-loop _sync)
+    monkeypatch.setattr(L_attempts, "_require_auth", AsyncMock(return_value={"id": uid}))
+    monkeypatch.setattr(L_attempts, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        L_attempts, "_listening_review_gate",
+        lambda *_a, **_k: ({"id": str(aid), "user_id": uid, "status": "submitted", "scoring_policy": "diagnostic"}, False),
+    )
+    monkeypatch.setattr(
+        L_attempts, "_assemble_listening_review",
+        lambda *_a, **_k: {"scoring_policy": "diagnostic", "questions": []},
+    )
+    lis_out = asyncio.run(L_attempts.get_listening_test_attempt_review(aid, authorization="Bearer t"))
+    assert lis_out["my_flagged_q_nums"] == [4, 12]
+
+    # Reading review route (real handler)
+    from services import mock_correction_service
+    monkeypatch.setattr(R, "_optional_auth", AsyncMock(return_value={"id": uid}))
+    monkeypatch.setattr(R, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(R, "_fetch_attempt_owned", lambda *_a, **_k: {"id": str(aid), "user_id": uid, "status": "submitted", "grading_details": []})
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: False)
+    monkeypatch.setattr(R, "_assemble_reading_review", lambda *_a, **_k: {"questions": []})
+    monkeypatch.setattr(R, "supabase_admin", SimpleNamespace())
+    rdg_out = asyncio.run(R.review_reading_test_attempt(str(aid), authorization="Bearer t", x_reading_anon=None))
+    assert rdg_out["my_flagged_q_nums"] == [4, 12]
+
+    assert called_skills == [(str(aid), uid), (str(aid), uid)]
     assert ListeningAttemptReviewResponse().my_flagged_q_nums == []
