@@ -110,14 +110,15 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
   };
 }
 
-export function WritingPendingV2({ essay }: { essay: any }) {
+export function WritingPendingV2({ essay, fromMyClass = false }: { essay: any; fromMyClass?: boolean }) {
   return (
-    <div className={`av2-root ${styles.embed}`} id="state-not-delivered">
+    <div className={`av2-root ${styles.embed} ${styles.embedPending}`} id="state-not-delivered">
       <ResultPendingReview
         status={String(essay?.status || '')}
         reviewMode={essay?.review_mode as ReviewMode}
         submittedAt={formatWritingDate(essay?.created_at)}
-        backHref="/writing/dashboard"
+        backHref={fromMyClass ? '/course/assigned' : '/writing/dashboard'}
+        backLabel={fromMyClass ? 'Lớp học của tôi' : undefined}
       />
     </div>
   );
