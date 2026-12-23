@@ -11,7 +11,7 @@
 // được layout (authed) khởi tạo ở DOMContentLoaded — trang legacy trước đó gọi
 // `initSupabase` bằng một thẻ script nội tuyến chạy TRƯỚC cả SDK `defer`, nên
 // nó ném lỗi và mọi request đi không kèm token.
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -28,6 +28,7 @@ import {
 } from '@/lib/course-error-copy.mjs';
 
 import { COURSE_TITLE, COURSE_TITLE_META, SAVE_NOTE_IDLE } from './course-copy';
+import { LiveCourseAccount } from './live-account';
 
 // Nút/link hành động của màn lỗi nằm NGOÀI `#cx-error` (PC-J328), nên ghi lại
 // câu lỗi không còn tự xoá chúng: gỡ cùng lúc khi báo lỗi mới hay khi phiên
@@ -79,6 +80,8 @@ export function CourseBehavior() {
   // Cập nhật trước passive cleanup của lượt cũ: cùng tài khoản là rời trang,
   // còn đổi/mất tài khoản thì không được flush nháp bằng token hiện hành.
   const currentAccount = useRef<string | null>(null);
+  // Đổi tài khoản có thể gỡ hẳn trang này, nên ref riêng ở trên không kịp đổi.
+  const liveAccount = useContext(LiveCourseAccount);
   useLayoutEffect(() => {
     currentAccount.current = status === 'signed-in' ? user?.id || null : null;
   }, [status, user?.id]);
@@ -1730,7 +1733,7 @@ export function CourseBehavior() {
       // Đổi/mất tài khoản: token hiện hành (kể cả `_lastToken` mà keepalive
       // của api.js dùng) không còn là của A, nên KHÔNG flush gì của A. Câu trắc
       // nghiệm và nháp chưa gửi vẫn nằm trong khoá lưu của A (PC-J353/PC-J362).
-      const accountChanged = currentAccount.current !== user.id;
+      const accountChanged = (liveAccount ?? currentAccount).current !== user.id;
       if (accountChanged) {
         if (runner) runner.dispose();
         if (writing) writing.dispose();
@@ -1757,7 +1760,7 @@ export function CourseBehavior() {
       if (timerInterval != null) window.clearInterval(timerInterval);
       if (expiryRefreshTimeout != null) window.clearTimeout(expiryRefreshTimeout);
     };
-  }, [status, user?.id]);
+  }, [status, user?.id, liveAccount]);
 
   return null;
 }
