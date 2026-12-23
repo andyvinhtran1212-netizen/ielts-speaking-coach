@@ -22,6 +22,10 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from models.writing_feedback import WritingFeedback
+from services.writing_band_consistency import (
+    strip_attained_band_sentences,
+    strip_prose_tree,
+)
 from services.writing_render import (
     COLOR_BLUE, COLOR_BODY, COLOR_BORDER, COLOR_GRAY_BG, COLOR_GREEN,
     COLOR_GREEN_BG, COLOR_MUTED, COLOR_RED, COLOR_RED_BG, COLOR_SUBHEADING,
@@ -94,6 +98,7 @@ def render_essay_to_docx(
     student_code: str,
     hide_scores: bool = False,
     audience: Literal["student", "staff", "admin", "teacher"] = "staff",
+    instructor_note: str | None = None,
 ) -> tuple[bytes, str]:
     """Build .docx bytes + suggested filename for one essay's feedback.
 
@@ -116,6 +121,7 @@ def render_essay_to_docx(
         student_name=student_name,
         hide_scores=hide_scores,
         audience=audience,
+        instructor_note=instructor_note,
     )
     buf = io.BytesIO()
     doc.save(buf)
@@ -142,7 +148,10 @@ def _build_document(
     student_name: str,
     hide_scores: bool = False,
     audience: Literal["student", "staff", "admin", "teacher"] = "staff",
+    instructor_note: str | None = None,
 ) -> None:
+    from services.writing_render import split_teacher_note_paragraphs
+
     # 2.1 Title
     title = doc.add_heading(_TASK_LABELS.get(task_type, "Writing Analysis"), level=1)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -156,6 +165,19 @@ def _build_document(
         m_run.italic = True
         m_run.font.color.rgb = _RGB_MUTED
         m_run.font.size = Pt(10)
+
+    # Mục 699 · D-823: verbatim teacher note immediately after student name and
+    # before the band block (so "Ẩn điểm" essays keep the exact same anchor).
+    note_paragraphs = split_teacher_note_paragraphs(instructor_note)
+    if note_paragraphs:
+        doc.add_heading("Ghi chú của giáo viên", level=2)
+        for lines in note_paragraphs:
+            para = doc.add_paragraph()
+            for idx, line in enumerate(lines):
+                if idx > 0:
+                    para.add_run().add_break()
+                run = para.add_run(line)
+                run.font.color.rgb = _RGB_BODY
 
     # U2 — the big 72pt numeric band is a score → omit when hidden. The
     # narrative summary below is kept.
@@ -171,15 +193,26 @@ def _build_document(
     # before the next section). The visual band display is the big
     # 72pt block above; this heading just anchors the section.
     doc.add_heading("Overall Band Score", level=2)
-    if feedback.overallBandScoreSummary:
+    summary_text = (
+        strip_attained_band_sentences(feedback.overallBandScoreSummary)
+        if hide_scores and audience == "student"
+        else feedback.overallBandScoreSummary
+    )
+    if summary_text:
         s_para = doc.add_paragraph()
-        s_run = s_para.add_run(feedback.overallBandScoreSummary)
+        s_run = s_para.add_run(summary_text)
         s_run.italic = True
         s_run.font.color.rgb = _RGB_BODY
 
     # 2.2 Key Takeaways: 1×2
     doc.add_heading("Key Takeaways", level=2)
-    _build_takeaways_table(doc, _build_takeaways_ctx(_takeaways_dict(feedback)))
+    takeaways_raw = _takeaways_dict(feedback)
+    if hide_scores and audience == "student":
+        takeaways_raw = strip_prose_tree(
+            takeaways_raw,
+            strip_fn=lambda s: strip_attained_band_sentences(s, empty_fallback=""),
+        )
+    _build_takeaways_table(doc, _build_takeaways_ctx(takeaways_raw))
 
     # 2.3 Criteria Breakdown: 2×2 grid — the per-criterion band scores;
     # omit entirely when hidden (mirrors the FE hiding the 4 sub-band cards).

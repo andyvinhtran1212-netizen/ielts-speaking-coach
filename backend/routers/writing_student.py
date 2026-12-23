@@ -389,7 +389,8 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             .select(
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
-                "is_flagged, flag_reasons, sitting_id, self_practice_committed"
+                "is_flagged, flag_reasons, sitting_id, hide_subbands, "
+                "self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -405,7 +406,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                         .select(
                             "id, task_type, prompt_text, status, "
                             "created_at, delivered_at, student_first_viewed_at, "
-                            "is_flagged, flag_reasons, sitting_id"
+                            "is_flagged, flag_reasons, sitting_id, hide_subbands"
                         )
                         .eq("student_id", student["id"])
                         .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -455,6 +456,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
         r["id"]
         for r in rows
         if r.get("status") == "delivered"
+        and r.get("hide_subbands") is False
         and not (
             r.get("sitting_id") is not None
             and str(r["sitting_id"]).strip() in sealed_sittings
@@ -494,6 +496,8 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             e.get("sitting_id") is not None
             and str(e["sitting_id"]).strip() in sealed_sittings
         )
+        # Fail-closed (#526): only explicit hide_subbands=False exposes overall_band_score.
+        is_row_hidden = e.get("hide_subbands") is not False
         prompt = e.get("prompt_text") or ""
         if len(prompt) > _PROMPT_PREVIEW_CHARS:
             prompt_preview = prompt[:_PROMPT_PREVIEW_CHARS].rstrip() + "..."
@@ -508,7 +512,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "delivered_at":       e.get("delivered_at"),
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
-            "overall_band_score": None if is_row_sealed else band_by_essay.get(e["id"]),
+            "overall_band_score": None if (is_row_sealed or is_row_hidden) else band_by_essay.get(e["id"]),
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
@@ -795,6 +799,9 @@ async def get_my_essay(
                         parsed_fj.pop("aiContentAnalysis", None)
                         row["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
                 row["band_source"] = band_source
+                if essay.get("hide_subbands"):
+                    from services.writing_band_consistency import redact_hidden_scores_for_student
+                    row = redact_hidden_scores_for_student(row, hide_scores=True)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay
@@ -969,6 +976,7 @@ async def export_my_essay_docx(
         # the student could download and still see every score).
         hide_scores=bool(owner_result.data[0].get("hide_subbands")),
         audience="student",
+        instructor_note=ctx.get("instructor_note"),
     )
     return StreamingResponse(
         io.BytesIO(docx_bytes),

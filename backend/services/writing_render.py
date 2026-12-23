@@ -65,6 +65,24 @@ COLOR_BORDER     = "#E2E8F0"
 
 # ── Public API ───────────────────────────────────────────────────────
 
+def split_teacher_note_paragraphs(note: str | None) -> list[list[str]]:
+    """Normalize CRLF/CR to LF, strip outer whitespace, split paragraphs on
+    blank lines, and preserve single newlines inside each paragraph.
+    Returns [] when empty or whitespace-only (Mục 699 · D-823).
+    """
+    if not note:
+        return []
+    normalized = note.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return []
+    paragraphs: list[list[str]] = []
+    for block in re.split(r"\n[ \t]*\n+", normalized):
+        lines = block.split("\n")
+        if any(line.strip() for line in lines):
+            paragraphs.append(lines)
+    return paragraphs
+
+
 def render_feedback_html(
     *,
     feedback: WritingFeedback,
@@ -72,6 +90,7 @@ def render_feedback_html(
     prompt_text: str,
     task_type: str,
     student_name: str = "",
+    instructor_note: str | None = None,
 ) -> str:
     """Render feedback as a self-contained HTML document.
 
@@ -82,6 +101,7 @@ def render_feedback_html(
     ctx = {
         "task_label":        _TASK_LABELS.get(task_type, "Writing Analysis"),
         "student_name":      student_name,
+        "instructor_note_paragraphs": split_teacher_note_paragraphs(instructor_note),
         "prompt_text":       prompt_text,
         "overall_band":      _format_band(feedback.overallBandScore),
         "overall_summary":   feedback.overallBandScoreSummary or "",

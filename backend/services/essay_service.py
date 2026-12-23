@@ -2731,68 +2731,16 @@ def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None)
     return is_mock_blind_trial_active(now=now)
 
 
-_BLIND_BAND_MENTION_RE = None
-
-
 def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
-    global _BLIND_BAND_MENTION_RE
-    if not isinstance(text, str) or not text.strip():
-        return empty_fallback
-    import re
-    from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
-    from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
+    from services.writing_band_consistency import strip_band_claims_text
 
-    if _BLIND_BAND_MENTION_RE is None:
-        _BLIND_BAND_MENTION_RE = re.compile(
-            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
-            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
-            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
-            re.IGNORECASE,
-        )
-
-    body = text.strip()
-    leading = []
-    while summary_flags_missing_image(body):
-        body = body.lstrip()[len(_WARNING):]
-        marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
-        start = max(
-            (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
-        )
-        if body[:start].strip():
-            leading.append(_as_sentence(body[:start]))
-        marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
-        end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
-        body = body[marker_end + end.end():].lstrip() if end else ""
-    body = " ".join(part for part in [*leading, body] if part)
-
-    def _clean_line(line: str) -> str:
-        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
-        kept: list[str] = []
-        changed = False
-        for sentence in parts:
-            cleaned = _without_stale_claim(sentence, -1.0)
-            if cleaned is None or not cleaned.strip():
-                changed = True
-                continue
-            if _BLIND_BAND_MENTION_RE.search(cleaned):
-                changed = True
-                continue
-            if cleaned.strip() != sentence.strip():
-                changed = True
-            kept.append(cleaned.strip())
-        if not changed:
-            return line
-        return " ".join(kept)
-
-    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
-    cleaned_paragraphs: list[str] = []
-    for paragraph in paragraphs:
-        lines = re.split(r"\r?\n", paragraph)
-        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
-        if cleaned_lines:
-            cleaned_paragraphs.append("\n".join(cleaned_lines))
-    return "\n\n".join(cleaned_paragraphs) if cleaned_paragraphs else empty_fallback
+    return strip_band_claims_text(
+        text,
+        empty_fallback=empty_fallback,
+        keep_caveat=False,
+        keep_target_advice=False,
+    )
 
 
 def _redact_summary_text(summary: object) -> str:
@@ -2802,22 +2750,13 @@ def _redact_summary_text(summary: object) -> str:
 
 def _redact_prose_tree(value: object) -> object:
     """Recursively strip AI band claims from nested criterion/summary strings."""
-    if isinstance(value, str):
-        return _strip_band_claims(value, empty_fallback="")
-    if isinstance(value, list):
-        out = []
-        for item in value:
-            redacted = _redact_prose_tree(item)
-            if isinstance(redacted, str) and not redacted.strip():
-                continue
-            out.append(redacted)
-        return out
-    if isinstance(value, dict):
-        return {
-            key: (None if key == "bandScore" else _redact_prose_tree(val))
-            for key, val in value.items()
-        }
-    return value
+    from services.writing_band_consistency import strip_prose_tree
+
+    return strip_prose_tree(
+        value,
+        strip_fn=lambda s: _strip_band_claims(s, empty_fallback=""),
+        null_keys=("bandScore",),
+    )
 
 
 def _redact_feedback_scores(feedback: dict) -> dict:
@@ -3208,9 +3147,10 @@ def get_essay_render_context(essay_id: str) -> dict:
           "essay_text":    str,
           "prompt_text":   str,
           "task_type":     str,
-          "student_name":  str,
-          "student_code":  str,
-          "essay_id":      str,
+          "student_name":    str,
+          "student_code":    str,
+          "essay_id":        str,
+          "instructor_note": str | None,
         }
     Raises 404 when essay or feedback row is missing.
     """
@@ -3220,7 +3160,7 @@ def get_essay_render_context(essay_id: str) -> dict:
         lambda extra: (
             supabase_admin.table("writing_essays")
             .select(
-                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status{extra}"
+                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status, instructor_note{extra}"
             )
             .eq("id", essay_id)
             .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
@@ -3271,14 +3211,18 @@ def get_essay_render_context(essay_id: str) -> dict:
     )
     student = sr.data[0] if sr.data else {"student_code": "", "full_name": ""}
 
+    raw_note = essay.get("instructor_note")
+    stripped_note = raw_note.strip() if isinstance(raw_note, str) else ""
+
     return {
-        "feedback":     feedback,
-        "essay_text":   essay["essay_text"],
-        "prompt_text":  essay["prompt_text"],
-        "task_type":    essay["task_type"],
-        "student_name": student.get("full_name") or "",
-        "student_code": student.get("student_code") or "",
-        "essay_id":     essay["id"],
+        "feedback":        feedback,
+        "essay_text":      essay["essay_text"],
+        "prompt_text":     essay["prompt_text"],
+        "task_type":       essay["task_type"],
+        "student_name":    student.get("full_name") or "",
+        "student_code":    student.get("student_code") or "",
+        "essay_id":        essay["id"],
+        "instructor_note": stripped_note or None,
     }
 
 

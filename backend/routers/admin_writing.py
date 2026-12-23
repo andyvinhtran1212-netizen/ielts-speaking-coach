@@ -1060,6 +1060,7 @@ async def render_essay_output(
         prompt_text=ctx["prompt_text"],
         task_type=ctx["task_type"],
         student_name=ctx["student_name"],
+        instructor_note=ctx.get("instructor_note"),
     )
     return {"html": html_doc, "plain_text": render_plain_text(html_doc)}
 
@@ -1081,6 +1082,7 @@ async def export_essay_docx(
         task_type=ctx["task_type"],
         student_name=ctx["student_name"],
         student_code=ctx["student_code"],
+        instructor_note=ctx.get("instructor_note"),
     )
     return StreamingResponse(
         io.BytesIO(docx_bytes),

@@ -536,9 +536,9 @@ async def essay_status(request: Request, essay_id: UUID, authorization: str | No
 
 @router.get("/essays/{essay_id}/render")
 async def render_essay(request: Request, essay_id: UUID, authorization: str | None = Header(None)):
-    """Render feedback as self-contained HTML. The teacher-comment
-    (instructor_note) is carried in the render context SEPARATELY from the AI
-    feedback (writing_render shows it in its own block — never merged into AI)."""
+    """Render feedback as self-contained HTML. The teacher note
+    (instructor_note) is fetched with the essay in get_essay_render_context and
+    rendered verbatim in its own block before the band score."""
     me = await _me(authorization, request)
     assert_essay_owned(me, essay_id)
     ctx = essay_service.get_essay_render_context(str(essay_id))
@@ -546,6 +546,7 @@ async def render_essay(request: Request, essay_id: UUID, authorization: str | No
         feedback=ctx["feedback"], essay_text=ctx["essay_text"],
         prompt_text=ctx["prompt_text"], task_type=ctx["task_type"],
         student_name=ctx["student_name"],
+        instructor_note=ctx.get("instructor_note"),
     )
     return {"html": html_doc, "plain_text": render_plain_text(html_doc)}
 
@@ -559,6 +560,7 @@ async def export_docx(request: Request, essay_id: UUID, authorization: str | Non
         feedback=ctx["feedback"], essay_text=ctx["essay_text"],
         prompt_text=ctx["prompt_text"], task_type=ctx["task_type"],
         student_name=ctx["student_name"], student_code=ctx["student_code"],
+        instructor_note=ctx.get("instructor_note"),
     )
     return StreamingResponse(
         io.BytesIO(docx_bytes),
