@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, Field, StatusBanner } from '@/components/admin-directory-ui';
@@ -139,6 +140,18 @@ function hasUnplacedFocus(): boolean {
   return active === null || active === document.body || !active.isConnected;
 }
 
+/** True when the list and the detail are stacked. Read from the real layout, so the breakpoint stays in the CSS. */
+function isStackedLayout(workspace: HTMLElement | null): boolean {
+  if (!workspace) return false;
+  const columns = window.getComputedStyle(workspace).gridTemplateColumns.trim();
+  return columns !== '' && columns !== 'none' && columns.split(/\s+/).length === 1;
+}
+
+function scrollToElement(element: HTMLElement | null | undefined, block: ScrollLogicalPosition) {
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  element?.scrollIntoView?.({ block, behavior: reduced ? 'auto' : 'smooth' });
+}
+
 function isValidationHttpError(caught: unknown): boolean {
   const status = (caught as { status?: number } | null)?.status;
   return status === 422;
@@ -228,6 +241,11 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const activeDialogAmbiguousTargetRef = useRef<PendingAmbiguousTarget | null>(null);
   const ambiguousTargetsByOrderRef = useRef<Map<string, PendingAmbiguousTarget>>(new Map());
   const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const listHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const detailPanelRef = useRef<HTMLElement | null>(null);
+  /** A deep link brings its order into view once, unless the admin has already done something. */
+  const revealLinkedOrderRef = useRef(Boolean(initialSeed));
 
   const activeFilterRef = useRef(filterKey);
   const activeSearchRef = useRef(appliedSearch);
@@ -285,7 +303,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
     if (!shouldFocusDetailAfterRowRemovalRef.current) return;
     shouldFocusDetailAfterRowRemovalRef.current = false;
     if (!dialogOpenRef.current && selectedIdRef.current && hasUnplacedFocus()) {
-      detailHeadingRef.current?.focus();
+      // Stacked, the detail is far below the card that just left: stay at the list.
+      (isStackedLayout(workspaceRef.current) ? listHeadingRef : detailHeadingRef).current?.focus();
     }
   }, [orders]);
 
@@ -308,6 +327,36 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
       clearSelection();
     }
   }, [listOutcome, orders]);
+
+  // Real input only: the browser also fires "scroll" when it restores a position.
+  useEffect(() => {
+    if (!revealLinkedOrderRef.current) return;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const stop = () => {
+      revealLinkedOrderRef.current = false;
+    };
+    events.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }));
+    return () => events.forEach((name) => window.removeEventListener(name, stop, { capture: true }));
+  }, []);
+
+  // Waits for the counts too (loaded or failed): the 7-day card they add sits above the detail.
+  const linkedOrderSettled =
+    !countsLoading && !listLoading && Boolean(selectedId) && (detail?.id === selectedId || Boolean(detailError));
+  useEffect(() => {
+    if (!linkedOrderSettled || !revealLinkedOrderRef.current) return;
+    revealLinkedOrderRef.current = false;
+    const panel = detailPanelRef.current;
+    const heading = detailHeadingRef.current?.getBoundingClientRect();
+    if (!panel || !heading) return;
+    // In view means between the page's sticky header (the panel's scroll margin) and the action bar.
+    const ceiling = Number.parseFloat(window.getComputedStyle(panel).scrollMarginTop) || 0;
+    const bar = panel.querySelector('.eo-actions--bar');
+    const floor =
+      bar && window.getComputedStyle(bar).position === 'fixed'
+        ? bar.getBoundingClientRect().top
+        : window.innerHeight;
+    if (heading.top < ceiling || heading.bottom > floor) scrollToElement(panel, 'start');
+  }, [linkedOrderSettled]);
 
   useEffect(() => {
     if (!profile) return;
@@ -819,6 +868,23 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
     setSelectedId(id);
   }
 
+  function openOrderFromList(id: string) {
+    // Drawn before scrolling: the loading panel has to have its height by then.
+    flushSync(() => selectOrder(id));
+    if (dialogOpenRef.current || !isStackedLayout(workspaceRef.current)) return;
+    scrollToElement(detailPanelRef.current, 'start');
+    detailHeadingRef.current?.focus({ preventScroll: true });
+  }
+
+  function handleBackToList() {
+    const card = Array.from(
+      workspaceRef.current?.querySelectorAll<HTMLElement>('[data-order-id]') ?? [],
+    ).find((button) => button.dataset.orderId === selectedIdRef.current);
+    const target = card ?? listHeadingRef.current;
+    scrollToElement(target, card ? 'center' : 'start');
+    target?.focus({ preventScroll: true });
+  }
+
   function handleClearSearch() {
     pendingPickRef.current = null;
     setSearchInput('');
@@ -1253,6 +1319,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
     && (canConfirmOrder(detail) || canRequestInfoOrder(detail) || canCancelOrder(detail)),
   );
 
+  const detailPending = detailLoading || Boolean(selectedId && detail?.id !== selectedId && !detailError);
+
   return (
     <div className="eo-shell">
       <header className="eo-header">
@@ -1492,10 +1560,12 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
         )}
       </form>
 
-      <div className="eo-workspace">
+      <div ref={workspaceRef} className="eo-workspace">
         <section className="eo-panel" aria-label="Danh sách đơn đăng ký">
           <div className="eo-header">
-            <h2>Danh sách đơn ({orders.length})</h2>
+            <h2 ref={listHeadingRef} tabIndex={-1}>
+              Danh sách đơn ({orders.length})
+            </h2>
             {listLoading && orders.length > 0 && (
               <span className="eo-muted" role="status">
                 Đang cập nhật…
@@ -1549,7 +1619,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                             className="eo-order-btn"
                             data-order-id={order.id}
                             aria-pressed={isSelected}
-                            onClick={() => selectOrder(order.id)}
+                            onClick={() => openOrderFromList(order.id)}
                           >
                             {order.order_code}
                           </button>
@@ -1593,12 +1663,24 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
         </section>
 
         <section
-          className={`eo-panel${detailActionable ? ' eo-panel--has-bar' : ''}`}
+          ref={detailPanelRef}
+          className={`eo-panel eo-detail${detailActionable ? ' eo-panel--has-bar' : ''}${detailPending ? ' is-loading' : ''}`}
           aria-label="Chi tiết đơn đăng ký"
         >
-          <h2 ref={detailHeadingRef} tabIndex={-1}>
-            Chi tiết đơn
-          </h2>
+          <div className="eo-header eo-detail__header">
+            <h2 ref={detailHeadingRef} tabIndex={-1}>
+              Chi tiết đơn
+            </h2>
+            {selectedId && (
+              <button
+                type="button"
+                className="adm-btn-secondary eo-compact-action eo-back-to-list"
+                onClick={handleBackToList}
+              >
+                Quay lại danh sách
+              </button>
+            )}
+          </div>
           {!selectedId ? (
             <p className="eo-muted">Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.</p>
           ) : detailLoading ? (
@@ -1725,6 +1807,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               </dl>
 
               <div className={`eo-actions${detailActionable ? ' eo-actions--bar' : ''}`}>
+                {detailActionable && <p className="eo-actions__order">Đơn {detail.order_code}</p>}
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
