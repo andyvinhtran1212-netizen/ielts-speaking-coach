@@ -111,13 +111,22 @@ export function clearWritingLocalDrafts(storage, deviceStorage) {
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }
+  clearGrammarDrafts(null, deviceStorage);
+}
+
+/**
+ * Remove the grammar-lesson writing kept on this device: all of it on an
+ * explicit logout (null), every other account's when `accountId` signs in.
+ * Decided from the key alone, never reading the text.
+ */
+export function clearGrammarDrafts(accountId, storage) {
   try {
-    const store = persistentStorage(deviceStorage);
+    const store = persistentStorage(storage);
     const keys = [];
     for (let i = 0; i < store.length; i += 1) {
       const key = store.key(i);
-      if (key && key.startsWith(GRAMMAR_DRAFT_PREFIX)) keys.push(key);
+      if (key && key.startsWith(GRAMMAR_DRAFT_PREFIX) && !(accountId && key.startsWith(`${GRAMMAR_DRAFT_PREFIX}${accountId}:`))) keys.push(key);
     }
     keys.forEach((key) => store.removeItem(key));
-  } catch (e) { /* storage unavailable: logout must proceed */ }
+  } catch (e) { /* storage unavailable: auth must proceed */ }
 }
