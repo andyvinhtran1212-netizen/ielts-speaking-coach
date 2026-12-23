@@ -243,6 +243,7 @@ class AdminExamPickerPage(BaseModel):
     total: int
     limit: int
     offset: int
+    selected_item: AdminExamPickerRow | None = None
 
 
 class ExamCreate(BaseModel):
@@ -414,12 +415,27 @@ async def list_exams(authorization: str | None = Header(default=None)):
 
 
 @router.get("/reading-tests")
-async def available_reading_tests(authorization: str | None = Header(default=None)):
+async def available_reading_tests(
+    include_exam_copies: bool = Query(default=True),
+    selected_id: str | None = Query(default=None, max_length=120),
+    authorization: str | None = Header(default=None),
+):
     """Published reading tests for the "Tạo đề mới" picker. Deliberately does
     NOT hide tests already assigned to another mock exam — unlike the student
     practice list, a reading test may be reused across several mock exams."""
     await require_admin(authorization)
-    return {"items": await asyncio.to_thread(svc.admin_available_reading_tests)}
+    if not isinstance(include_exam_copies, bool):
+        include_exam_copies = True
+    selected = selected_id.strip() if isinstance(selected_id, str) and selected_id.strip() else None
+    if include_exam_copies and selected is None:
+        items = await asyncio.to_thread(svc.admin_available_reading_tests)
+    else:
+        items = await asyncio.to_thread(
+            svc.admin_available_reading_tests,
+            include_exam_copies=include_exam_copies,
+            selected_id=selected,
+        )
+    return {"items": items}
 
 
 @router.get("/picker", response_model=AdminExamPickerPage)
@@ -428,10 +444,25 @@ async def exam_picker_page(
     q: str = Query(default="", max_length=100),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    include_exam_copies: bool = Query(default=True),
+    selected_id: str | None = Query(default=None, max_length=120),
     authorization: str | None = Header(default=None),
 ):
     await require_admin(authorization)
-    return await asyncio.to_thread(svc.admin_exam_picker_page, kind, q.strip(), limit, offset)
+    if not isinstance(include_exam_copies, bool):
+        include_exam_copies = True
+    selected = selected_id.strip() if isinstance(selected_id, str) and selected_id.strip() else None
+    if include_exam_copies and selected is None:
+        return await asyncio.to_thread(svc.admin_exam_picker_page, kind, q.strip(), limit, offset)
+    return await asyncio.to_thread(
+        svc.admin_exam_picker_page,
+        kind,
+        q.strip(),
+        limit,
+        offset,
+        include_exam_copies=include_exam_copies,
+        selected_id=selected,
+    )
 
 
 class ExamWriteResponse(BaseModel):
