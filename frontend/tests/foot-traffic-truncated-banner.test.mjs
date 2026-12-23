@@ -38,8 +38,9 @@ describe('DEBT-G — the truncation flag is actually rendered', () => {
     const payload = M.normalizeFootTrafficPayload({ ...base, data_status: 'partial', truncated: true });
     assert.equal(payload.status, 'partial');
     assert.equal(payload.truncated, true);
+    // UI rendering of the warning notice is covered behaviorally by
+    // tests/react/admin-foot-traffic-labels-s076.test.tsx (TESTPOLICY-0057).
     assert.match(tsx, /const partial = payload\?\.status === 'partial'/);
-    assert.match(tsx, /\{partial && <div className="aft-banner is-warning" role="status">[^\n]*chưa đầy đủ[^\n]*thu hẹp khoảng ngày/);
     assert.equal(M.formatTrafficCount(payload.totalViews, true), `≥ ${(2350).toLocaleString('vi-VN')}`);
   });
 

@@ -72,3 +72,29 @@ it('renders Vietnamese unavailable copy without analytics jargon while preservin
   expect(alert.textContent).toContain('Nguồn thống kê không đọc được; dấu — không có nghĩa là 0 lượt xem.');
   expect(alert.textContent).not.toContain('Nguồn analytics');
 });
+
+it('renders the partial/truncated warning notice with lower-bound totals and escapes malicious paths', async () => {
+  mockTrafficGet((qs) => ({
+    data_status: 'partial',
+    truncated: true,
+    date_from: qs.get('date_from'),
+    date_to: qs.get('date_to'),
+    route: null,
+    snapshot_to: '2026-08-12T08:00:00Z',
+    effective_to: '2026-08-12T07:59:55Z',
+    total_views: 2350,
+    unique_visitors: 37,
+    anonymous_hits: 4,
+    top_pages: [{ path: '/home<script>alert(1)</script>', views: 1200 }],
+    daily: [{ date: '2026-08-01', views: 10 }],
+  }));
+
+  const { container } = render(<AdminFootTraffic />);
+  const title = await screen.findByText('Số liệu chưa đầy đủ.');
+  const banner = title.closest('[role="status"]');
+  expect(banner).toBeTruthy();
+  expect(banner?.textContent).toContain('thu hẹp khoảng ngày');
+  expect(screen.getByText('≥ 2.350')).toBeTruthy();
+  expect(screen.getByText('/home<script>alert(1)</script>').tagName).toBe('CODE');
+  expect(container.querySelectorAll('script, iframe').length).toBe(0);
+});

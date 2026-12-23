@@ -87,6 +87,14 @@ read-only inventory; it grants no deletion approval.
 | `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
 | `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
 
+## Mục 669 (D-799) — test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-foot-traffic-next-behavior.test.mjs` | Replaced legacy `admin-foot-traffic-next.css` layout-link check with `av2FontClass` boundary check after v2 migration (`TESTPOLICY-0057`). | `admin-foot-traffic.module.css` (`--av2-*` only, `hex=0`, `legacy_av=0`) and `frontend/tooling/verify-admin-foot-traffic-flow.mjs`. |
+| `frontend/tests/foot-traffic-truncated-banner.test.mjs` | Retired single-line `<div className="aft-banner is-warning" role="status">` source regex (`TESTPOLICY-0057`). | `frontend/tests/react/admin-foot-traffic-labels-s076.test.tsx` (`data_status: 'partial'` renders `role="status"` notice with `Số liệu chưa đầy đủ.`, `thu hẹp khoảng ngày`, and `≥ 2.350`). |
+| `frontend/tests/sprint-17-4-foot-traffic.test.mjs` | Retired exact `<code>{row.path}</code>` source regex (`TESTPOLICY-0057`). | `frontend/tests/react/admin-foot-traffic-labels-s076.test.tsx` (renders `/home<script>alert(1)</script>` escaped inside `<code>` with `0` `<script>`/`<iframe>` nodes). |
+
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
 Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:

@@ -86,7 +86,8 @@ describe('Sprint 17.4 — admin foot-traffic dashboard (Next owner)', () => {
     assert.match(DASH, /<DailyChart rows=\{payload\.daily\}/);
   });
   test('path rendered as React text; only height/width inline styles (no colour/bg)', () => {
-    assert.match(DASH, /<code>\{row\.path\}<\/code>/);
+    // Escaped <code> rendering is covered behaviorally by
+    // tests/react/admin-foot-traffic-labels-s076.test.tsx (TESTPOLICY-0057).
     assert.doesNotMatch(DASH, /dangerouslySetInnerHTML/);
     assert.doesNotMatch(DASH, /style=\{\{[^}]*color/);
     assert.doesNotMatch(DASH, /style=\{\{[^}]*background/);
