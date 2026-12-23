@@ -300,7 +300,7 @@ describe('admin class homework model — canonical truth', () => {
       id: 'draft-r', title: 'Draft', status: 'draft', exam_only: true, cohort_ids: [],
     }] }, 'exam', 'reading', 'class-5')[0];
     assert.equal(draftPaper.ready, false);
-    assert.equal(draftPaper.reason, 'Đề đang draft hoặc chưa sẵn sàng');
+    assert.equal(draftPaper.reason, 'Đề đang là bản nháp hoặc chưa sẵn sàng');
 
     const locked = normalizeCatalog({ items: [{
       id: 'cam-r', title: 'Cambridge 18', status: 'published', exam_only: true,
