@@ -185,4 +185,14 @@ describe('ListeningDictationSession without per-sentence timing', () => {
     expect(container.textContent).toContain('Audio tự lặp đúng đoạn của câu hiện tại.');
     expect(container.textContent).not.toContain('Audio phát cả đoạn');
   });
+
+  it('explains a test that has no transcript instead of showing an error code', async () => {
+    (window as any).api.get = vi.fn(async () => ({
+      id: 'test-1', title: 'Synthetic', audio_url: '/synthetic.wav',
+      sections: [{ section_num: 1, title: 'Section 1', sentences: [], timings: null }],
+    }));
+    const { container } = render(<ListeningDictationSession />);
+    await screen.findByText(/Bài này chưa có lời bài nghe/);
+    expect(container.textContent).not.toContain('empty-dictation-sections');
+  });
 });
