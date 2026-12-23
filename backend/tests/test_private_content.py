@@ -258,8 +258,10 @@ def test_startup_starts_the_copy_only_when_enabled(monkeypatch, enabled):
     assert started == ([True] if enabled else [])
 
 
-def test_admins_see_the_copy_counts_on_health_runtime(monkeypatch):
+def test_only_admins_see_the_copy_counts_on_health_runtime(monkeypatch):
     from routers import health
+
+    assert "private_content" not in TestClient(main.app).get("/health/runtime").json()
 
     async def admin(_authorization):
         return True
