@@ -6,8 +6,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Page,
+  AdminV2StatusBanner,
+  adminV2MessageOf,
+  type AdminV2Banner,
+} from '@/components/admin/v2';
 import { LearnerSummary } from '@/components/admin/learner-summary';
+import { cx } from '@/components/ui/cx';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import {
   assignLearnersToCohortOutcome,
@@ -48,8 +56,10 @@ import { normalizeCohortPicker, studentDraft, validateStudentDraft } from '@/lib
 import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
+import styles from './admin-learners.module.css';
+
 type State = ReturnType<typeof parseDirectoryQuery>;
-type Banner = { kind: 'success' | 'warning' | 'error'; text: string } | null;
+type Banner = AdminV2Banner | null;
 type Cohort = { id: string; name: string };
 type Draft = ReturnType<typeof studentDraft> & { error?: string };
 type Quick = { row: LearnerRowWire; summary: LearnerSummaryWire | null; failed: string[]; error: string | null };
@@ -114,7 +124,7 @@ export function AdminLearners() {
     } catch (caught) {
       if (id !== sequence.current) return false;
       console.warn('[admin-learners] directory load failed', caught);
-      setLoadError(messageOf(caught));
+      setLoadError(adminV2MessageOf(caught));
       return false;
     } finally {
       if (id === sequence.current) setLoading(false);
@@ -191,7 +201,7 @@ export function AdminLearners() {
       ) as { kind: 'success' | 'warning'; text: string };
       await reload(bannerOutcome);
     } catch (caught) {
-      setBanner({ kind: 'error', text: messageOf(caught) });
+      setBanner({ kind: 'error', text: adminV2MessageOf(caught) });
     } finally { setBusy(false); }
   };
 
@@ -211,7 +221,7 @@ export function AdminLearners() {
       const errors = out.errors.map((e) => (typeof e === 'string' ? e : JSON.stringify(e)));
       setCsvErrors(errors);
       await reload(`Đã import ${out.imported} học viên${errors.length ? `; ${errors.length} dòng cần kiểm tra.` : '.'}`);
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) { setBanner({ kind: 'error', text: adminV2MessageOf(caught) }); }
     finally { setBusy(false); if (csvInput.current) csvInput.current.value = ''; }
   };
 
@@ -225,7 +235,7 @@ export function AdminLearners() {
       await createDirectoryLearner(check.body);
       setDraft(null);
       await reload('Đã tạo học viên.');
-    } catch (caught) { setDraft({ ...draft, error: messageOf(caught) }); }
+    } catch (caught) { setDraft({ ...draft, error: adminV2MessageOf(caught) }); }
     finally { setBusy(false); }
   };
 
@@ -236,79 +246,79 @@ export function AdminLearners() {
       const { sources_failed: failed, ...summary } = out;
       setQuick((cur) => (cur?.row.ref === row.ref ? { ...cur, summary, failed: failed ?? [] } : cur));
     } catch (caught) {
-      setQuick((cur) => (cur?.row.ref === row.ref ? { ...cur, error: messageOf(caught) } : cur));
+      setQuick((cur) => (cur?.row.ref === row.ref ? { ...cur, error: adminV2MessageOf(caught) } : cur));
     }
   };
 
   return (
-    <main className="la-shell">
-      <header className="la-header">
-        <div>
-          <h1>Học viên</h1>
-          <p className="subtitle">Mỗi người một dòng, gồm tài khoản đăng nhập và hồ sơ học viên. Bấm tên để mở hồ sơ.</p>
+    <AdminV2Page className={cx('la-shell', styles.shell)}>
+      <header className={cx('la-header', styles.header)}>
+        <div className={styles.headerCopy}>
+          <h1 className={styles.title}>Học viên</h1>
+          <p className={cx('subtitle', styles.subtitle)}>Mỗi người một dòng, gồm tài khoản đăng nhập và hồ sơ học viên. Bấm tên để mở hồ sơ.</p>
         </div>
-        <div className="la-header__actions">
-          <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" aria-label="Chọn tệp CSV học viên"
+        <div className={cx('la-header__actions', styles.headerActions)}>
+          <input ref={csvInput} className={cx('sr-only', styles.srOnly)} type="file" accept=".csv,text/csv" aria-label="Chọn tệp CSV học viên"
             onChange={(e) => void importCsv(e.target.files?.[0])} />
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Nhập CSV</button>
-          <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => setDraft(studentDraft() as Draft)}>Thêm học viên</button>
+          <button className={cx('adm-btn-secondary', styles.btnSecondary)} type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Nhập CSV</button>
+          <button className={cx('adm-btn-primary', styles.btnPrimary)} type="button" disabled={busy} onClick={() => setDraft(studentDraft() as Draft)}>Thêm học viên</button>
         </div>
       </header>
 
-      <form className="la-filters" role="search" aria-label="Lọc danh bạ" onSubmit={(e) => { e.preventDefault(); go({ q: draftQ.trim() }); }}>
-        <Field label="Tìm">
+      <form className={cx('la-filters', styles.filters)} role="search" aria-label="Lọc danh bạ" onSubmit={(e) => { e.preventDefault(); go({ q: draftQ.trim() }); }}>
+        <AdminV2Field label="Tìm">
           <input type="search" value={draftQ} maxLength={128} placeholder="Tên, email, mã học viên, mã kích hoạt"
             onChange={(e) => setDraftQ(e.target.value)} />
-        </Field>
-        <Field label="Dạng học viên" hint={COURSES_PENDING_TEXT}>
+        </AdminV2Field>
+        <AdminV2Field label="Dạng học viên" hint={COURSES_PENDING_TEXT}>
           <select disabled value="">{KIND_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
-        </Field>
-        <Field label="Lớp">
+        </AdminV2Field>
+        <AdminV2Field label="Lớp">
           <select value={state.cohort} disabled={!cohorts} onChange={(e) => go({ cohort: e.target.value })}>
             <option value="">{cohorts ? 'Tất cả lớp' : 'Chưa tải được danh sách lớp'}</option>
             {(cohorts ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-        </Field>
-        <Field label="Trạng thái">
+        </AdminV2Field>
+        <AdminV2Field label="Trạng thái">
           <select value={state.status} onChange={(e) => go({ status: e.target.value })}>
             {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value} disabled={Boolean(o.needsCourses)}>
               {o.label}{o.needsCourses ? ' (chưa có)' : ''}</option>)}
           </select>
-        </Field>
-        <Field label="Vai trò">
+        </AdminV2Field>
+        <AdminV2Field label="Vai trò">
           <select value={state.role} onChange={(e) => go({ role: e.target.value })}>
             {ROLE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-        </Field>
-        <Field label="Cần chú ý">
+        </AdminV2Field>
+        <AdminV2Field label="Cần chú ý">
           <select value={state.attention} onChange={(e) => go({ attention: e.target.value })}>
             {ATTENTION_OPTIONS.map((o) => <option key={o.value} value={o.value} disabled={Boolean(o.needsCourses)}>
               {o.label}{o.needsCourses ? ' (chưa có)' : ''}</option>)}
           </select>
-        </Field>
-        <Field label="Lượt chấm còn" hint={COURSES_PENDING_TEXT}>
+        </AdminV2Field>
+        <AdminV2Field label="Lượt chấm còn" hint={COURSES_PENDING_TEXT}>
           <select disabled value="">{CREDITS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
-        </Field>
+        </AdminV2Field>
       </form>
 
-      <StatusBanner banner={banner} />
+      <AdminV2StatusBanner banner={banner} className={banner ? `is-${banner.kind}` : undefined} />
       {csvErrors.length ? (
-        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa nhập được</summary>
+        <details className={cx('la-import-errors', styles.importErrors)}><summary>{csvErrors.length} dòng CSV chưa nhập được</summary>
           <ol>{csvErrors.map((e, i) => <li key={`${i}-${e}`}>{e}</li>)}</ol></details>
       ) : null}
       {data?.sources_failed?.length ? (
-        <p className="la-warning" role="status">
+        <p className={cx('la-warning', styles.warning)} role="status">
           Chưa đọc được: {data.sources_failed.join(', ')}. Ô liên quan ghi “chưa có” hoặc “không đọc được”, không phải trống.
         </p>
       ) : null}
       {data?.undecided?.length ? (
-        <p className="la-note" role="status">
+        <p className={cx('la-note', styles.note)} role="status">
           {data.undecided.length} người chưa xác định được có trễ hay không nên chưa có trong kết quả lọc này.
         </p>
       ) : null}
 
       {chosen.length ? (
-        <div className="la-bulk" role="toolbar" aria-label="Thao tác với người đã chọn">
+        <div className={cx('la-bulk', styles.bulk)} role="toolbar" aria-label="Thao tác với người đã chọn">
           <strong>
             Đã chọn {chosen.length} người
             {offPageCount > 0 ? ` (${offPageCount} người ở trang khác)` : ''}
@@ -317,14 +327,14 @@ export function AdminLearners() {
             <option value="">Gán vào lớp…</option>
             {(cohorts ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy || overBulkCap} onClick={() => void assign()}>Gán</button>
+          <button className={cx('adm-btn-primary adm-btn-sm', styles.btnPrimary)} type="button" disabled={!bulkCohort || busy || overBulkCap} onClick={() => void assign()}>Gán</button>
           {/* Hidden until /admin/notifications is live (GOI-11), so it never routes to a 404. */}
           {notifyBulkHref ? (
-            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy || overBulkCap} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+            <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" disabled={busy || overBulkCap} onClick={remind}>Gửi nhắc đăng ký lại…</button>
           ) : null}
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled title={COURSES_PENDING_TEXT}>Gia hạn quyền luyện lại…</button>
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => saveCsv(directoryCsv(chosen))}>Xuất danh sách (CSV)</button>
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => setSelected(new Map())}>Bỏ chọn</button>
+          <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" disabled title={COURSES_PENDING_TEXT}>Gia hạn quyền luyện lại…</button>
+          <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" disabled={busy} onClick={() => saveCsv(directoryCsv(chosen))}>Xuất danh sách (CSV)</button>
+          <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" disabled={busy} onClick={() => setSelected(new Map())}>Bỏ chọn</button>
           {overBulkCap ? (
             <small role="status">Tối đa {BULK_ACTION_MAX} người mỗi lần</small>
           ) : null}
@@ -332,27 +342,27 @@ export function AdminLearners() {
         </div>
       ) : null}
 
-      <div className="la-result">
+      <div className={cx('la-result', styles.result)}>
         <strong>{data ? `${data.total.toLocaleString('vi-VN')} người · sắp theo tên` : loading ? 'Đang tải…' : ''}</strong>
         {state.role === 'user,student' ? <span>Mặc định ẩn tài khoản giáo viên và quản trị; đổi ở bộ lọc Vai trò.</span> : null}
       </div>
 
       {loadError ? (
-        <div className="la-warning" role="alert">
+        <div className={cx('la-warning', styles.warning)} role="alert">
           Chưa tải được danh bạ: {loadError}{' '}
-          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void load(current.current)}>Tải lại</button>
+          <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" onClick={() => void load(current.current)}>Tải lại</button>
         </div>
       ) : null}
-      {!data && loading && !loadError ? <p className="la-empty" role="status">Đang tải danh bạ…</p> : null}
+      {!data && loading && !loadError ? <p className={cx('la-empty', styles.empty)} role="status">Đang tải danh bạ…</p> : null}
       {data && !items.length ? (
         filtered
-          ? <p className="la-empty">Không có ai khớp bộ lọc. Bộ lọc vẫn giữ nguyên ở trên để thấy vì sao.</p>
-          : <p className="la-empty">Danh bạ chưa có ai. <button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => setDraft(studentDraft() as Draft)}>Tạo học viên đầu tiên</button></p>
+          ? <p className={cx('la-empty', styles.empty)}>Không có ai khớp bộ lọc. Bộ lọc vẫn giữ nguyên ở trên để thấy vì sao.</p>
+          : <p className={cx('la-empty', styles.empty)}>Danh bạ chưa có ai. <button className={cx('adm-btn-primary adm-btn-sm', styles.btnPrimary)} type="button" onClick={() => setDraft(studentDraft() as Draft)}>Tạo học viên đầu tiên</button></p>
       ) : null}
 
       {items.length ? (
-        <div className="la-table-scroll">
-          <table className="la-table">
+        <div className={cx('la-table-scroll', styles.tableScroll)}>
+          <table className={cx('la-table', styles.table)}>
             <thead>
               <tr>
                 <th scope="col"><input type="checkbox" aria-label="Chọn tất cả trên trang" checked={allChecked} onChange={toggleAll} /></th>
@@ -363,7 +373,7 @@ export function AdminLearners() {
                 <th scope="col">Lượt chấm còn</th>
                 <th scope="col">Hoạt động gần nhất</th>
                 <th scope="col">Cần chú ý</th>
-                <th scope="col"><span className="sr-only">Xem nhanh</span></th>
+                <th scope="col"><span className={cx('sr-only', styles.srOnly)}>Xem nhanh</span></th>
               </tr>
             </thead>
             <tbody>
@@ -371,10 +381,10 @@ export function AdminLearners() {
                 <tr key={row.ref}>
                   <td><input type="checkbox" aria-label={`Chọn ${row.name}`} checked={selected.has(row.ref)} onChange={() => toggle(row)} /></td>
                   <td>
-                    <a className="la-name" href={profileHref(row.ref)}>{row.name}</a>
-                    <div className="la-sub">{[row.email, row.student_code].filter(Boolean).join(' · ')}</div>
-                    {row.account_state === 'locked' ? <span className="la-chip">Đã khoá</span> : null}
-                    {row.profile_state === 'archived' ? <span className="la-chip">Lưu trữ</span> : null}
+                    <a className={cx('la-name', styles.name)} href={profileHref(row.ref)}>{row.name}</a>
+                    <div className={cx('la-sub', styles.sub)}>{[row.email, row.student_code].filter(Boolean).join(' · ')}</div>
+                    {row.account_state === 'locked' ? <span className={cx('la-chip', styles.chip)}>Đã khoá</span> : null}
+                    {row.profile_state === 'archived' ? <span className={cx('la-chip', styles.chip)}>Lưu trữ</span> : null}
                   </td>
                   <td>{kindText(row)}</td>
                   <td>{coursesText(row)}</td>
@@ -383,7 +393,7 @@ export function AdminLearners() {
                   <td>{lastActiveText(row.last_active_at)}</td>
                   <td className={row.attention?.length ? 'is-attention' : undefined}>{attentionText(row)}</td>
                   <td>
-                    <button className="adm-btn-secondary adm-btn-sm" type="button" aria-label={`Xem nhanh ${row.name}`}
+                    <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" aria-label={`Xem nhanh ${row.name}`}
                       onClick={() => void openQuick(row)}>Xem nhanh</button>
                   </td>
                 </tr>
@@ -394,56 +404,57 @@ export function AdminLearners() {
       ) : null}
 
       {data && pages > 1 ? (
-        <nav className="la-pager" aria-label="Trang">
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={state.page <= 1} onClick={() => go({ page: state.page - 1 })}>‹ Trước</button>
+        <nav className={cx('la-pager', styles.pager)} aria-label="Trang">
+          <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" disabled={state.page <= 1} onClick={() => go({ page: state.page - 1 })}>‹ Trước</button>
           <span>Trang {state.page} trên {pages}</span>
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={state.page >= pages} onClick={() => go({ page: state.page + 1 })}>Sau ›</button>
+          <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" disabled={state.page >= pages} onClick={() => go({ page: state.page + 1 })}>Sau ›</button>
         </nav>
       ) : null}
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(quick)}
+        variant="drawer"
         title={quick ? `Xem nhanh · ${quick.row.name}` : 'Xem nhanh'}
-        panelClassName="la-drawer"
-        backdropClassName="la-drawer-backdrop"
+        className={cx('la-drawer', styles.drawer)}
         onClose={() => setQuick(null)}
         actions={quick ? (
           <>
-            <a className="adm-btn-primary" href={profileHref(quick.row.ref)}>Mở hồ sơ</a>
+            <a className={cx('adm-btn-primary', styles.btnPrimary)} href={profileHref(quick.row.ref)}>Mở hồ sơ</a>
             {quickNotifyHref ? (
-              <a className="adm-btn-secondary" href={quickNotifyHref}
+              <a className={cx('adm-btn-secondary', styles.btnSecondary)} href={quickNotifyHref}
                 onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
             ) : null}
             {quick.row.student_id && quick.row.cohorts?.length ? (
-              <a className="adm-btn-secondary" href={assignmentHref({}, { studentId: quick.row.student_id })}>Giao bài…</a>
+              <a className={cx('adm-btn-secondary', styles.btnSecondary)} href={assignmentHref({}, { studentId: quick.row.student_id })}>Giao bài…</a>
             ) : null}
           </>
         ) : null}
       >
-        {quick?.error ? <p className="la-warning" role="alert">Chưa tải được tóm tắt: {quick.error}</p> : null}
-        {quick && !quick.summary && !quick.error ? <p className="la-empty" role="status">Đang tải…</p> : null}
+        {quick?.error ? <p className={cx('la-warning', styles.warning)} role="alert">Chưa tải được tóm tắt: {quick.error}</p> : null}
+        {quick && !quick.summary && !quick.error ? <p className={cx('la-empty', styles.empty)} role="status">Đang tải…</p> : null}
         {quick?.summary ? <LearnerSummary summary={quick.summary} sourcesFailed={quick.failed} /> : null}
-      </Dialog>
+      </AdminV2Dialog>
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(draft)}
+        size="md"
         title="Thêm học viên"
-        description="Các trường tuỳ chọn có thể để trống."
         busy={busy}
         onClose={() => setDraft(null)}
         actions={<>
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setDraft(null)}>Huỷ</button>
-          <button className="adm-btn-primary" type="submit" form="la-student-form" disabled={busy}>{busy ? 'Đang lưu…' : 'Tạo học viên'}</button>
+          <button className={cx('adm-btn-secondary', styles.btnSecondary)} type="button" disabled={busy} onClick={() => setDraft(null)}>Huỷ</button>
+          <button className={cx('adm-btn-primary', styles.btnPrimary)} type="submit" form="la-student-form" disabled={busy}>{busy ? 'Đang lưu…' : 'Tạo học viên'}</button>
         </>}
       >
-        <form id="la-student-form" className="acd-form" onSubmit={submitDraft}>
-          <Field label="Mã học viên"><input required maxLength={64} value={draft?.studentCode || ''}
-            onChange={(e) => draft && setDraft({ ...draft, studentCode: e.target.value, error: '' })} /></Field>
-          <Field label="Họ tên"><input required maxLength={255} value={draft?.fullName || ''}
-            onChange={(e) => draft && setDraft({ ...draft, fullName: e.target.value, error: '' })} /></Field>
-          {draft?.error ? <div className="acd-inline-error" role="alert">{draft.error}</div> : null}
+        <p className={styles.note}>Các trường tuỳ chọn có thể để trống.</p>
+        <form id="la-student-form" className={cx('acd-form', styles.form)} onSubmit={submitDraft}>
+          <AdminV2Field label="Mã học viên"><input required maxLength={64} value={draft?.studentCode || ''}
+            onChange={(e) => draft && setDraft({ ...draft, studentCode: e.target.value, error: '' })} /></AdminV2Field>
+          <AdminV2Field label="Họ tên"><input required maxLength={255} value={draft?.fullName || ''}
+            onChange={(e) => draft && setDraft({ ...draft, fullName: e.target.value, error: '' })} /></AdminV2Field>
+          {draft?.error ? <div className={cx('acd-inline-error', styles.inlineError)} role="alert">{draft.error}</div> : null}
         </form>
-      </Dialog>
-    </main>
+      </AdminV2Dialog>
+    </AdminV2Page>
   );
 }
