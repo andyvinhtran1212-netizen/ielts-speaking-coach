@@ -551,7 +551,6 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
     )
     responses = r_res.data or []
     fc_v, lr_v, gra_v, p_v, r_bands = [], [], [], [], []
-    has_off_topic_penalty = False
     for r in responses:
         ob = r.get("overall_band")
         if ob is not None:
@@ -565,8 +564,6 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
             continue
         if not isinstance(fb, dict):
             continue
-        if fb.get("off_topic_penalty_applied") is True:
-            has_off_topic_penalty = True
         for lst, key in ((fc_v, "band_fc"), (lr_v, "band_lr"), (gra_v, "band_gra")):
             v = fb.get(key)
             if v is not None:
@@ -590,15 +587,10 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
     band_gra = _regrade_round_band(sum(gra_v) / len(gra_v)) if gra_v else None
     band_p   = _regrade_round_band(sum(p_v)   / len(p_v))   if p_v   else None
     crit = [b for b in [band_fc, band_lr, band_gra, band_p] if b is not None]
-    if has_off_topic_penalty and r_bands:
-        # Mục 753 (D-929 / D-918): use each response's persisted capped overall_band
-        # so an off-topic ceiling is not recomputed away from uncapped criteria.
-        overall = _regrade_round_band(sum(r_bands) / len(r_bands))
-    else:
-        overall = (
-            _regrade_round_band(sum(crit) / len(crit)) if crit
-            else (_regrade_round_band(sum(r_bands) / len(r_bands)) if r_bands else None)
-        )
+    overall = (
+        _regrade_round_band(sum(crit) / len(crit)) if crit
+        else (_regrade_round_band(sum(r_bands) / len(r_bands)) if r_bands else None)
+    )
     return {"overall_band": overall, "band_fc": band_fc, "band_lr": band_lr, "band_gra": band_gra, "band_p": band_p}
 
 

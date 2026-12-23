@@ -18,6 +18,7 @@ import json
 
 import pytest
 
+from routers import sessions as sessions_mod
 from routers.admin import sessions as admin_sessions
 from test_speaking_regrade_keep_signals_688 import (
     _FakeDB,
@@ -34,6 +35,7 @@ def _run(monkeypatch, *, mode="practice", old_fb=None, new_grading=None, transcr
         resp.update(extra_resp)
     db = _FakeDB(responses=[resp], sessions=[_session(mode)])
     grade_mock = _patch_regrade(monkeypatch, db, new_grading or {}, stt_text=stt_text)
+    monkeypatch.setattr(sessions_mod, "supabase_admin", db)
     out = asyncio.run(admin_sessions._run_regrade_response(db.tables["responses"][0], _session(mode), "Q?", "a@b.c"))
     saved_resp = db.tables["responses"][0]
     saved_fb = json.loads(saved_resp["feedback"])
@@ -41,20 +43,21 @@ def _run(monkeypatch, *, mode="practice", old_fb=None, new_grading=None, transcr
     return out, saved_resp, saved_fb, session_bands, grade_mock
 
 
-def test_practice_off_topic_caps_overall_at_5_and_keeps_fc(monkeypatch):
+def test_practice_off_topic_caps_overall_at_5_without_criterion_bands(monkeypatch):
     out, saved_resp, saved_fb, session_bands, grade_mock = _run(
         monkeypatch,
         mode="practice",
         old_fb=_old_feedback(off_topic_verdict={"is_on_topic": False, "reasoning": "off topic"}),
-        new_grading={"band_fc": 7.0, "band_lr": 7.0, "band_gra": 7.0, "overall_band": 7.0, "fc_feedback": "Good flow."},
+        # Practice grading has no band_fc / band_lr / band_gra criterion bands.
+        new_grading={"overall_band": 7.0, "fc_feedback": "Good flow."},
     )
     assert out["overall_band"] == 5.0
     assert saved_resp["overall_band"] == 5.0
-    assert saved_fb["band_fc"] == 7.0
+    assert "band_fc" not in saved_fb
     assert saved_fb["off_topic_verdict"] == {"is_on_topic": False, "reasoning": "off topic"}
     assert saved_fb["off_topic_penalty_applied"] is True
     assert session_bands["overall_band"] == 5.0
-    assert session_bands["band_fc"] == 7.0
+    assert session_bands == sessions_mod._compute_session_bands("s1")
     assert grade_mock.call_count == 1
 
 
@@ -72,8 +75,48 @@ def test_exam_off_topic_caps_fc_at_4_and_overall_at_5_after_pronunciation_merge(
     assert out["overall_band"] == saved_fb["overall_band"]
     assert saved_fb["off_topic_penalty_applied"] is True
     assert saved_fb["fc_feedback"].lstrip().startswith("⚠")
-    assert session_bands["overall_band"] == saved_resp["overall_band"]
     assert session_bands["band_fc"] == 4.0
+    assert session_bands == sessions_mod._compute_session_bands("s1")
+    assert grade_mock.call_count == 1
+
+
+def test_exam_two_response_session_matches_first_grade_formula(monkeypatch):
+    r1 = _resp(
+        feedback=json.dumps({
+            "band_fc": 7.0,
+            "band_lr": 7.0,
+            "band_gra": 7.0,
+            "band_p": 7.0,
+            "overall_band": 7.0,
+        }),
+    )
+    r1["id"] = "r1"
+    r1["overall_band"] = 7.0
+    r2 = _resp(
+        feedback=_old_feedback(off_topic_verdict={"is_on_topic": False, "reasoning": "off topic"}),
+    )
+    r2["id"] = "r2"
+    db = _FakeDB(responses=[r1, r2], sessions=[_session("test_full")])
+    grade_mock = _patch_regrade(
+        monkeypatch,
+        db,
+        {"band_fc": 7.0, "band_lr": 7.0, "band_gra": 7.0, "band_p": 7.0, "overall_band": 7.0},
+    )
+    monkeypatch.setattr(sessions_mod, "supabase_admin", db)
+
+    asyncio.run(admin_sessions._run_regrade_response(r2, _session("test_full"), "Q2?", "a@b.c"))
+    saved_r2 = next(r for r in db.tables["responses"] if r["id"] == "r2")
+    saved_fb2 = json.loads(saved_r2["feedback"])
+    assert saved_fb2["band_fc"] == 4.0
+    assert saved_fb2["overall_band"] == 5.0
+    assert saved_r2["overall_band"] == 5.0
+    assert saved_fb2["off_topic_penalty_applied"] is True
+
+    regrade_bands = admin_sessions._regrade_compute_session_bands("s1")
+    first_grade_bands = sessions_mod._compute_session_bands("s1")
+    assert regrade_bands == first_grade_bands
+    assert regrade_bands["band_fc"] == 5.5
+    assert regrade_bands["overall_band"] == 6.5
     assert grade_mock.call_count == 1
 
 
@@ -82,11 +125,12 @@ def test_off_topic_never_raises_bands_already_below_cap(monkeypatch):
         monkeypatch,
         mode="practice",
         old_fb=_old_feedback(off_topic_verdict={"is_on_topic": False, "reasoning": "off topic"}),
-        new_grading={"band_fc": 4.0, "band_lr": 4.0, "band_gra": 4.0, "overall_band": 4.0},
+        new_grading={"overall_band": 4.0},
     )
     assert fb_p["overall_band"] == 4.0
-    assert fb_p["band_fc"] == 4.0
+    assert "band_fc" not in fb_p
     assert sb_p["overall_band"] == 4.0
+    assert sb_p == sessions_mod._compute_session_bands("s1")
     assert fb_p["off_topic_penalty_applied"] is True
 
     _out_e, _sr_e, fb_e, sb_e, _gm_e = _run(
@@ -98,6 +142,7 @@ def test_off_topic_never_raises_bands_already_below_cap(monkeypatch):
     assert fb_e["band_fc"] == 3.5
     assert fb_e["overall_band"] == 3.5
     assert sb_e["band_fc"] == 3.5
+    assert sb_e == sessions_mod._compute_session_bands("s1")
     assert fb_e["off_topic_penalty_applied"] is True
 
 
