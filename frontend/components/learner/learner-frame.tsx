@@ -16,11 +16,14 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
+import { NotificationBell } from '@/components/notifications/notification-bell';
+import { OverdueBadge } from '@/components/notifications/overdue-badge';
 import { learnerInitials } from '@/app/(public-library)/library-frame';
 import { getCurrentUser, type AuthMeWire } from '@/lib/auth-api';
 import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeAuthMe } from '@/lib/auth-wire-model.mjs';
+import { useNotificationsSummary } from '@/lib/notifications-client';
 
 export type LearnerMe =
   | { status: 'loading'; me: null }
@@ -40,6 +43,7 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   const [read, setRead] = useState<Read | null>(null);
+  const { state: notifState, refresh: refreshNotifications } = useNotificationsSummary(accountId);
 
   useEffect(() => {
     if (!accountId) return undefined;
@@ -86,12 +90,26 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
     email,
     initials: learnerInitials(displayName, email),
   };
+  const overdueSlot = notifState.status === 'ready' && notifState.summary.overdue > 0
+    ? <OverdueBadge count={notifState.summary.overdue} />
+    : undefined;
+  const notificationsSlot = notifState.status === 'ready' && notifState.summary.enabled
+    ? (
+        <NotificationBell
+          summary={notifState.summary}
+          hasError={notifState.error}
+          onRefresh={refreshNotifications}
+        />
+      )
+    : undefined;
   return (
     <LearnerMeContext.Provider value={own}>
       <LearnerShell
         user={learner}
         canSwitchToAdmin={own.me?.role === 'admin'}
         canSwitchToInstructor={own.me?.role === 'instructor' || own.me?.role === 'admin'}
+        overdueSlot={overdueSlot}
+        notificationsSlot={notificationsSlot}
       >
         {children}
       </LearnerShell>

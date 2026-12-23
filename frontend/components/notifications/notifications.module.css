@@ -1,0 +1,358 @@
+/* Learner notifications bell, overdue badge, drawer, and /notifications page (NOTIFY-0079 / G11-T11).
+ * Uses strictly --av2-* design tokens (no hex literals, no legacy --av-* vars, light/dark automatic). */
+
+.overdueBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.overdueBadge:hover {
+  text-decoration: underline;
+}
+
+.bellWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bellButton {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--av2-control-md);
+  min-height: var(--av2-control-md);
+  padding: 0;
+  border: var(--av2-rule-w) solid transparent;
+  border-radius: var(--av2-radius);
+  background: transparent;
+  color: var(--av2-ink);
+  cursor: pointer;
+}
+
+.bellButton:hover,
+.bellButton[aria-expanded='true'] {
+  border-color: var(--av2-rule);
+  background: var(--av2-tint);
+}
+
+.bellBadge {
+  position: absolute;
+  top: var(--av2-space-1);
+  right: var(--av2-space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--av2-space-1);
+  border-radius: var(--av2-radius-pill);
+  background: var(--av2-mark);
+  color: var(--av2-surface);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+}
+
+.drawer {
+  position: absolute;
+  top: calc(100% + var(--av2-space-3));
+  right: 0;
+  z-index: var(--av2-z-overlay);
+  width: 420px;
+  max-width: calc(100vw - var(--av2-space-8));
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.drawerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.drawerTitle {
+  margin: 0;
+  font-size: var(--av2-fs-16);
+  font-weight: var(--av2-fw-strong);
+}
+
+.drawerClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--av2-control-sm);
+  min-height: var(--av2-control-sm);
+  border: var(--av2-rule-w) solid transparent;
+  border-radius: var(--av2-radius);
+  background: transparent;
+  color: var(--av2-ink);
+  cursor: pointer;
+}
+
+.drawerClose:hover {
+  border-color: var(--av2-rule);
+}
+
+.drawerBody {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.itemRow {
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.itemRow:last-child {
+  border-bottom: 0;
+}
+
+.itemButton {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--av2-space-2);
+  width: 100%;
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: 0;
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.itemButton:hover {
+  background: var(--av2-tint);
+}
+
+.itemUnread {
+  background: var(--av2-tint);
+}
+
+.itemTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.itemTitle {
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.4;
+}
+
+.itemRead .itemTitle {
+  font-weight: var(--av2-fw-regular);
+}
+
+.itemMetaRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.itemBody {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  line-height: 1.45;
+}
+
+.itemAction {
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  text-decoration: underline;
+}
+
+.warningPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-1);
+  padding: 0 var(--av2-space-2);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+}
+
+.countPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--av2-space-2);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  white-space: nowrap;
+}
+
+.unreadDot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-top: var(--av2-space-2);
+  border-radius: var(--av2-radius-pill);
+  background: var(--av2-mark);
+}
+
+.emptyState,
+.errorState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-7) var(--av2-space-6);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.textButton,
+.primaryLink,
+.retryButton,
+.filterButton,
+.loadMoreButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--av2-space-2);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.textButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.textButton:hover:not(:disabled),
+.primaryLink:hover,
+.retryButton:hover,
+.filterButton:hover,
+.loadMoreButton:hover {
+  background: var(--av2-tint);
+}
+
+.filterActive {
+  border-color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.pageTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-28);
+  line-height: 1.2;
+}
+
+.overdueBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+}
+
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+}
+
+.card {
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  overflow: hidden;
+}
+
+.loadMoreWrap {
+  display: flex;
+  justify-content: center;
+}
+
+@media (max-width: 767px) {
+  .overdueBadge {
+    min-height: var(--av2-control-md);
+  }
+  .drawer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bellButton,
+  .itemButton,
+  .textButton,
+  .filterButton {
+    transition: none;
+  }
+}

@@ -7,6 +7,9 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/help' }));
 let reply: { status: number; body?: unknown };
 const calls: string[] = [];
 const getWith = vi.fn(async (path: string) => {
+  if (path === '/api/notifications/summary') {
+    return { enabled: false, unread: 0, overdue: 0, latest: [] };
+  }
   calls.push(path);
   if (reply.status !== 200) throw Object.assign(new Error(`HTTP ${reply.status}`), { status: reply.status });
   return reply.body;
