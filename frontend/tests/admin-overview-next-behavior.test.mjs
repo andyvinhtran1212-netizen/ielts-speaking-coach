@@ -30,7 +30,6 @@ const BEHAVIOR = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-ove
 const API = read('lib', 'admin-overview-api.ts');
 const OPENAPI = read('types', 'api.d.ts');
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(overview)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-overview.css');
 const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const BROWSER_FLOW = read('tooling', 'verify-admin-overview-flow.mjs');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
@@ -56,20 +55,17 @@ describe('/admin — native overview ownership', () => {
     )));
   });
 
-  test('loads the measured admin cascade and width-safe slotted layout', () => {
+  test('loads the measured admin cascade and wraps /admin with v2 fonts', () => {
     for (const stylesheet of [
       'admin-surface.css', 'admin-components.css', 'admin-buttons.css',
-      'admin-status.css', 'admin-hub.css', 'admin-overview.css',
+      'admin-status.css',
     ]) {
       assert.ok(LAYOUT.includes(stylesheet), `missing ${stylesheet}`);
     }
     assert.match(LAYOUT, /chrome="admin"/);
     assert.match(LAYOUT, /utilityLayer=\{false\}/);
-    assert.match(CSS, /calc\(100vw - 328px\)/);
-    assert.match(CSS, /aver-admin-chrome\[data-collapsed="1"\] > \.overview-shell/);
-    assert.match(CSS, /@media \(max-width: 768px\)/);
-    assert.match(CSS, /calc\(100vw - 32px\)/);
-    assert.match(CSS, /\.overview-shell \[hidden\] \{ display: none !important; \}/);
+    assert.match(LAYOUT, /av2FontClass/);
+    assert.doesNotMatch(LAYOUT, /admin-hub\.css|admin-overview\.css|admin-todo-next\.css/);
   });
 
   test('records native ownership and the rollback target in the route ledger', () => {
@@ -250,9 +246,9 @@ describe('admin overview model — partial_failures (PC-J216)', () => {
 
   test('renders a status banner from one copy constant without retrying', () => {
     assert.match(BEHAVIOR, /export const PARTIAL_FAILURE_COPY = \{/);
-    assert.match(BEHAVIOR, /className="ov-partial-banner" role="status"/);
+    assert.match(BEHAVIOR, /ov-partial-banner/);
+    assert.match(BEHAVIOR, /role="status"/);
     assert.match(BEHAVIOR, /!failed\('errors\.undismissed'\) && Number\(errors\.undismissed/);
     assert.equal((BEHAVIOR.match(/getAdminContentOverview\(\)/g) || []).length, 1);
-    assert.match(CSS, /\.ov-partial-banner \{[^}]*var\(--av-warning-soft\)[^}]*overflow-wrap: anywhere/);
   });
 });

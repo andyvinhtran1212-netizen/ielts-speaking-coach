@@ -9,6 +9,9 @@ import { useEffect, useState } from 'react';
 
 import { getAdminErrorLogStats } from '@/lib/admin-error-logs-api';
 import { formatBackend5xxCard, normalizeBackend5xx24h } from '@/lib/admin-overview-model.mjs';
+import { cx } from '@/components/ui/cx';
+
+import styles from './admin-overview.module.css';
 
 type Backend5xx = ReturnType<typeof normalizeBackend5xx24h>;
 
@@ -20,15 +23,15 @@ export function Backend5xxCard({ backend5xx, href }: { backend5xx: Backend5xx | 
   const tone = card.tone === 'danger' ? ' is-danger' : card.tone === 'warning' ? ' is-warning' : '';
   return (
     <Link
-      className={`db-attn-card${tone}${card.lookupFailed ? ' is-lookup-failed' : ''}`}
+      className={cx(`db-attn-card${tone}${card.lookupFailed ? ' is-lookup-failed' : ''}`, styles.attnCard)}
       href={href}
       data-testid="attn-backend-5xx-24h"
       data-severity={card.tone}
     >
-      <span className="db-attn-card__count">{card.countText}</span>
-      <span className="db-attn-card__body">
-        <span className="db-attn-card__label">Lỗi máy chủ 24 giờ</span>
-        <span className="db-attn-card__sub">{card.subText}</span>
+      <span className={cx('db-attn-card__count', styles.attnCount)}>{card.countText}</span>
+      <span className={cx('db-attn-card__body', styles.attnBody)}>
+        <span className={cx('db-attn-card__label', styles.attnLabel)}>Lỗi máy chủ 24 giờ</span>
+        <span className={cx('db-attn-card__sub', styles.attnSub)}>{card.subText}</span>
       </span>
     </Link>
   );

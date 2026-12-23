@@ -27,7 +27,7 @@ const PAGE_SPEC = {
   '/admin/ai-models': { active: 'ai-models', sheets: ['/css/admin-ai-models-next.css'] },
   '/admin/qa-tools': { active: 'qa-tools', sheets: ['/css/admin-qa-tools-next.css'] },
   '/admin/usage': { active: 'usage', sheets: ['/css/admin-usage-next.css'] },
-  '/admin': { active: 'overview', sheets: ['/css/aver-design/admin-hub.css', '/css/admin-overview.css'] },
+  '/admin': { active: 'overview', sheets: [] },
   '/admin/users': { active: 'users', sheets: ['/css/admin-users-next.css'] },
   // #2644's code ledger lives in the (users) group: same shell, same page sheet.
   '/admin/activation-codes': { active: 'access-codes', sheets: ['/css/admin-users-next.css'] },

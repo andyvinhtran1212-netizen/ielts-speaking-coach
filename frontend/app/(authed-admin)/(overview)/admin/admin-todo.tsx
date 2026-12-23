@@ -28,7 +28,10 @@ import {
 import { readAttention as readSharedAttention } from '@/lib/admin-attention-cache.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
+import { AdminV2Page } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 
+import styles from './admin-overview.module.css';
 import { Backend5xxCardLoader } from './backend-5xx-card';
 
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
@@ -123,48 +126,48 @@ export function AdminTodo() {
 
   const now = new Date();
   return (
-    <main className="todo-shell">
-      <header className="todo-header">
-        <div>
-          <h1>Việc cần làm</h1>
-          <p className="subtitle">
+    <AdminV2Page className={cx('todo-shell', styles.shell)}>
+      <header className={cx('todo-header', styles.header)}>
+        <div className={styles.headerCopy}>
+          <h1 className={styles.title}>Việc cần làm</h1>
+          <p className={cx('subtitle', styles.subtitle)}>
             {dayText(now)}
             {load.kind === 'ready' ? ` · cập nhật lúc ${timeText(load.at)} · ${summaryText(load.data)}` : null}
             {load.kind === 'ready' && !load.data.thresholdsFailed ? '. Việc vượt ngưỡng ở Cài đặt › Ngưỡng vận hành được tô màu đánh dấu.' : null}
           </p>
         </div>
-        <button type="button" className="btn-secondary" onClick={() => { setStatsRead((n) => n + 1); void refresh(true); }}>Làm mới</button>
+        <button type="button" className={cx('btn-secondary', styles.refreshBtn)} onClick={() => { setStatsRead((n) => n + 1); void refresh(true); }}>Làm mới</button>
       </header>
 
       {/* Item 396: its own read, so a failed stats call breaks only this card. */}
-      <section className="todo-block" aria-label="Lỗi máy chủ">
-        <div className="db-attention"><Backend5xxCardLoader key={statsRead} /></div>
+      <section className={cx('todo-block', styles.block)} aria-label="Lỗi máy chủ">
+        <div className={cx('db-attention', styles.attentionGrid)}><Backend5xxCardLoader key={statsRead} /></div>
       </section>
 
-      {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
+      {load.kind === 'loading' ? <p className={cx('todo-muted', styles.todoMuted)} role="status">Đang tải việc cần làm…</p> : null}
       {load.kind === 'error' ? (
-        <div className="todo-error" role="alert">
+        <div className={cx('todo-error', styles.todoError)} role="alert">
           <h2>Chưa tải được việc cần làm</h2>
           <p>Lần thử cuối {timeText(load.at)}. Các trang hàng chờ vẫn mở được trực tiếp từ thanh bên.</p>
-          <button type="button" className="btn-secondary" onClick={() => void refresh(true)}>Tải lại</button>
+          <button type="button" className={cx('btn-secondary', styles.refreshBtn)} onClick={() => void refresh(true)}>Tải lại</button>
         </div>
       ) : null}
       {load.kind === 'ready' ? (
         <>
           {load.data.thresholdsFailed ? (
-            <p className="todo-warning" role="note">Chưa đọc được ngưỡng vận hành, nên chưa tô các dòng quá hạn.</p>
+            <p className={cx('todo-warning', styles.todoWarning)} role="note">Chưa đọc được ngưỡng vận hành, nên chưa tô các dòng quá hạn.</p>
           ) : null}
           <QueueTable data={load.data} at={load.at} tried={rowTried} busy={rowBusy} onReload={reloadRow} now={now} />
           <ClassesWeek data={load.data} now={now} />
           <AttentionLearners data={load.data} />
           <OpsWeek data={load.data} inactiveDays={load.inactiveDays} />
-          <p className="todo-foot">
+          <p className={cx('todo-foot', styles.foot)}>
             Công tắc chọn model AI không nằm ở trang này
             {liveHref('/admin/ai-models') ? <>: vào <a href="/admin/ai-models">Hệ thống › AI và mô hình</a>.</> : '.'}
           </p>
         </>
       ) : null}
-    </main>
+    </AdminV2Page>
   );
 }
 
@@ -175,16 +178,16 @@ function QueueTable({ data, at, tried, busy, onReload, now }: {
   const rows = visibleRows(data);
   const empty = rows.every((r) => data.queues[r.key].state === 'ok' && data.queues[r.key].count === 0);
   return (
-    <section className="todo-block" aria-labelledby="todo-queues">
-      <h2 id="todo-queues" className="todo-visually-hidden">Hàng chờ</h2>
+    <section className={cx('todo-block', styles.block)} aria-labelledby="todo-queues">
+      <h2 id="todo-queues" className={cx('todo-visually-hidden', styles.visuallyHidden)}>Hàng chờ</h2>
       {empty ? (
-        <div className="todo-calm">
-          <p className="todo-calm-title">Không còn việc nào đang chờ</p>
+        <div className={cx('todo-calm', styles.todoCalm)}>
+          <p className={cx('todo-calm-title', styles.todoCalmTitle)}>Không còn việc nào đang chờ</p>
           <p>Việc mới sẽ hiện ở đây ngay khi có.</p>
         </div>
       ) : null}
-      <div className="todo-table-wrap">
-        <table className="todo-table">
+      <div className={cx('todo-table-wrap', styles.tableWrap)}>
+        <table className={cx('todo-table', styles.table)}>
           <thead>
             <tr><th scope="col">Việc</th><th scope="col">Đang chờ</th><th scope="col">Việc cũ nhất đã chờ</th><th scope="col">Lối vào</th></tr>
           </thead>
@@ -209,14 +212,14 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
     return (
       <tr className="is-warning">
         <th scope="row">
-          <span className="todo-flag">Cảnh báo</span> {row.label}
-          <span className="todo-row-note">Chưa tải được số này. Các dòng khác vẫn đúng.</span>
+          <span className={cx('todo-flag', styles.rowFlag)}>Cảnh báo</span> {row.label}
+          <span className={cx('todo-row-note', styles.rowNote)}>Chưa tải được số này. Các dòng khác vẫn đúng.</span>
         </th>
         <td>chưa có</td>
         <td>Lần thử cuối {timeText(at)}</td>
-        <td className="todo-entry">
-          <div className="todo-entry-actions">
-            <button type="button" className="todo-link-button" disabled={busy} onClick={() => onReload(row.key)}>
+        <td className={cx('todo-entry', styles.entryCell)}>
+          <div className={cx('todo-entry-actions', styles.entryActions)}>
+            <button type="button" className={cx('todo-link-button', styles.linkButton)} disabled={busy} onClick={() => onReload(row.key)}>
               {busy ? 'Đang tải lại…' : 'Tải lại dòng này'}
             </button>
             {entry}
@@ -231,7 +234,7 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
         <th scope="row">{row.label}</th>
         <td>chưa có</td>
         <td>chưa có trên hệ thống</td>
-        <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
+        <td className={cx('todo-entry', styles.entryCell)}>{entry ? <div className={cx('todo-entry-actions', styles.entryActions)}>{entry}</div> : null}</td>
       </tr>
     );
   }
@@ -247,14 +250,14 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
       <th scope="row">{row.label}</th>
       <td>{shown}</td>
       <td>{none ? 'không có việc chờ' : waited ? `${waited}${overdue ? ' · quá hạn' : ''}` : 'chưa có'}</td>
-      <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
+      <td className={cx('todo-entry', styles.entryCell)}>{entry ? <div className={cx('todo-entry-actions', styles.entryActions)}>{entry}</div> : null}</td>
     </tr>
   );
 }
 
 function Missing({ title, onAgainLabel }: { title: string; onAgainLabel?: string }) {
   return (
-    <p className="todo-missing"><strong>chưa có</strong> · {title}{onAgainLabel ? ` ${onAgainLabel}` : ''}</p>
+    <p className={cx('todo-missing', styles.todoMissing)}><strong>chưa có</strong> · {title}{onAgainLabel ? ` ${onAgainLabel}` : ''}</p>
   );
 }
 
@@ -262,16 +265,16 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
   const classesHref = liveHref('/admin/classes');
   const list = data.classes;
   return (
-    <section className="todo-block" aria-labelledby="todo-classes">
-      <div className="todo-block-head">
-        <h2 id="todo-classes">Lớp hôm nay và tuần này{list ? ` · buổi sắp tới của ${list.length} lớp` : ''}</h2>
+    <section className={cx('todo-block', styles.block)} aria-labelledby="todo-classes">
+      <div className={cx('todo-block-head', styles.blockHead)}>
+        <h2 id="todo-classes" className={styles.sectionTitle}>Lớp hôm nay và tuần này{list ? ` · buổi sắp tới của ${list.length} lớp` : ''}</h2>
         {classesHref ? <a href={classesHref}>Mở danh sách lớp</a> : null}
       </div>
       {list == null ? <Missing title="chưa đọc được buổi học của các lớp. Bấm Làm mới để thử lại." /> : null}
-      {list && !list.length ? <p className="todo-muted">Không lớp nào có buổi học trong 7 ngày tới.</p> : null}
+      {list && !list.length ? <p className={cx('todo-muted', styles.todoMuted)}>Không lớp nào có buổi học trong 7 ngày tới.</p> : null}
       {list && list.length ? (
-        <div className="todo-table-wrap">
-          <table className="todo-table">
+        <div className={cx('todo-table-wrap', styles.tableWrap)}>
+          <table className={cx('todo-table', styles.table)}>
             <thead>
               <tr><th scope="col">Lớp</th><th scope="col">Buổi</th><th scope="col">Bài giao buổi này</th><th scope="col">Chờ duyệt, cần xong trước buổi</th><th scope="col">Lối vào</th></tr>
             </thead>
@@ -283,12 +286,12 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
                     <th scope="row">{c.name ? `Lớp ${c.name}` : 'Lớp chưa đặt tên'}</th>
                     <td>
                       {lessonText(c.next, now)}
-                      {c.following ? <span className="todo-row-note">Sau đó: {lessonText(c.following, now)}</span> : null}
+                      {c.following ? <span className={cx('todo-row-note', styles.rowNote)}>Sau đó: {lessonText(c.following, now)}</span> : null}
                     </td>
                     <td className={c.hasAssignment ? undefined : 'is-flag'}>{c.hasAssignment ? 'Đã giao' : 'Chưa có bài giao'}</td>
                     <td className={c.pendingReview ? 'is-flag' : undefined}>{c.pendingReview ? `${c.pendingReview} bài` : 'Không có'}</td>
-                    <td className="todo-entry">
-                      <div className="todo-entry-actions">
+                    <td className={cx('todo-entry', styles.entryCell)}>
+                      <div className={cx('todo-entry-actions', styles.entryActions)}>
                         {classHref ? <a href={classHref}>Mở lớp</a> : null}
                         {/* FR-091: "Giao bài…" lives in the class's Bài tập tab ("Giao bài lớp"). */}
                         {classHref ? <a href={`${classHref}?tab=homework`}>Giao bài…</a> : null}
@@ -312,19 +315,19 @@ function AttentionLearners({ data }: { data: Attention }) {
   const list = data.learners;
   const partial = data.attentionPartial;
   return (
-    <section className="todo-block" aria-labelledby="todo-attention">
-      <div className="todo-block-head">
-        <h2 id="todo-attention">Cần chú ý tuần này{list ? ` · ${list.length} học viên` : ''}</h2>
+    <section className={cx('todo-block', styles.block)} aria-labelledby="todo-attention">
+      <div className={cx('todo-block-head', styles.blockHead)}>
+        <h2 id="todo-attention" className={styles.sectionTitle}>Cần chú ý tuần này{list ? ` · ${list.length} học viên` : ''}</h2>
       </div>
-      <p className="todo-muted">Một học viên nhiều lý do thì hiện một dòng, ghi đủ lý do. Tối đa 8 người, xếp theo số lý do rồi theo tên.</p>
+      <p className={cx('todo-muted', styles.todoMuted)}>Một học viên nhiều lý do thì hiện một dòng, ghi đủ lý do. Tối đa 8 người, xếp theo số lý do rồi theo tên.</p>
       {list == null ? <Missing title="chưa đọc được danh sách cần chú ý. Bấm Làm mới để thử lại." /> : null}
       {list != null && partial ? (
-        <p className="todo-warning" role="note">Chưa đọc được đủ nguồn cần chú ý. Danh sách dưới đây có thể chưa đầy đủ. Bấm Làm mới để thử lại.</p>
+        <p className={cx('todo-warning', styles.todoWarning)} role="note">Chưa đọc được đủ nguồn cần chú ý. Danh sách dưới đây có thể chưa đầy đủ. Bấm Làm mới để thử lại.</p>
       ) : null}
-      {list && !list.length && !partial ? <p className="todo-muted">Tuần này không có học viên nào cần chú ý.</p> : null}
+      {list && !list.length && !partial ? <p className={cx('todo-muted', styles.todoMuted)}>Tuần này không có học viên nào cần chú ý.</p> : null}
       {list && list.length ? (
-        <div className="todo-table-wrap">
-          <table className="todo-table">
+        <div className={cx('todo-table-wrap', styles.tableWrap)}>
+          <table className={cx('todo-table', styles.table)}>
             <thead><tr><th scope="col">Học viên</th><th scope="col">Lý do</th><th scope="col">Lối vào</th></tr></thead>
             <tbody>
               {list.map((l) => {
@@ -333,10 +336,10 @@ function AttentionLearners({ data }: { data: Attention }) {
                   <tr key={l.ref}>
                     <th scope="row">
                       {l.name}
-                      {l.cohort?.name ? <span className="todo-row-note">Lớp {l.cohort.name}</span> : null}
+                      {l.cohort?.name ? <span className={cx('todo-row-note', styles.rowNote)}>Lớp {l.cohort.name}</span> : null}
                     </th>
                     <td>{l.reasons.length ? l.reasons.join(' · ') : 'chưa có'}</td>
-                    <td className="todo-entry">{profile ? <div className="todo-entry-actions"><a href={profile}>Mở hồ sơ</a></div> : null}</td>
+                    <td className={cx('todo-entry', styles.entryCell)}>{profile ? <div className={cx('todo-entry-actions', styles.entryActions)}><a href={profile}>Mở hồ sơ</a></div> : null}</td>
                   </tr>
                 );
               })}
@@ -355,27 +358,27 @@ function OpsWeek({ data, inactiveDays }: { data: Attention; inactiveDays: number
   const queue = liveHref('/admin/writing/queue');
   const reports = liveHref('/admin/reports?tab=hoat-dong');
   return (
-    <section className="todo-block" aria-labelledby="todo-ops">
-      <div className="todo-block-head">
-        <h2 id="todo-ops">Vận hành tuần này · 7 ngày qua</h2>
+    <section className={cx('todo-block', styles.block)} aria-labelledby="todo-ops">
+      <div className={cx('todo-block-head', styles.blockHead)}>
+        <h2 id="todo-ops" className={styles.sectionTitle}>Vận hành tuần này · 7 ngày qua</h2>
         {reports ? <a href={reports}>Xem đầy đủ trong Báo cáo › Hoạt động học viên</a> : null}
       </div>
-      <div className="todo-tiles">
-        <div className="todo-tile">
-          <p className="todo-tile-label">Nộp đúng hạn</p>
-          <p className={ops.onTimeRate == null ? 'todo-tile-value is-missing' : 'todo-tile-value'}>{ops.onTimeRate == null ? 'chưa có' : percentText(ops.onTimeRate)}</p>
-          <p className="todo-tile-note">bài giao có hạn trong tuần, nộp trước hạn</p>
+      <div className={cx('todo-tiles', styles.todoTiles)}>
+        <div className={cx('todo-tile', styles.todoTile)}>
+          <p className={cx('todo-tile-label', styles.todoTileLabel)}>Nộp đúng hạn</p>
+          <p className={cx(ops.onTimeRate == null ? 'todo-tile-value is-missing' : 'todo-tile-value', styles.todoTileValue)}>{ops.onTimeRate == null ? 'chưa có' : percentText(ops.onTimeRate)}</p>
+          <p className={cx('todo-tile-note', styles.todoTileNote)}>bài giao có hạn trong tuần, nộp trước hạn</p>
           {lowest ? <a href={lowest}>Mở lớp có tỉ lệ thấp nhất ›</a> : null}
         </div>
-        <div className="todo-tile">
-          <p className="todo-tile-label">{inactiveCopy.label}</p>
-          <p className={ops.inactiveLearners == null ? 'todo-tile-value is-missing' : 'todo-tile-value'}>{ops.inactiveLearners == null ? 'chưa có' : `${ops.inactiveLearners.toLocaleString('vi-VN')} học viên`}</p>
-          <p className="todo-tile-note">{inactiveCopy.note}</p>
+        <div className={cx('todo-tile', styles.todoTile)}>
+          <p className={cx('todo-tile-label', styles.todoTileLabel)}>{inactiveCopy.label}</p>
+          <p className={cx(ops.inactiveLearners == null ? 'todo-tile-value is-missing' : 'todo-tile-value', styles.todoTileValue)}>{ops.inactiveLearners == null ? 'chưa có' : `${ops.inactiveLearners.toLocaleString('vi-VN')} học viên`}</p>
+          <p className={cx('todo-tile-note', styles.todoTileNote)}>{inactiveCopy.note}</p>
         </div>
-        <div className="todo-tile">
-          <p className="todo-tile-label">Trung vị thời gian chờ duyệt</p>
-          <p className={ops.reviewWaitHours == null ? 'todo-tile-value is-missing' : 'todo-tile-value'}>{ops.reviewWaitHours == null ? 'chưa có' : `${hoursText(ops.reviewWaitHours)} giờ`}</p>
-          <p className="todo-tile-note">Writing của lớp offline, từ lúc AI chấm xong tới lúc trả</p>
+        <div className={cx('todo-tile', styles.todoTile)}>
+          <p className={cx('todo-tile-label', styles.todoTileLabel)}>Trung vị thời gian chờ duyệt</p>
+          <p className={cx(ops.reviewWaitHours == null ? 'todo-tile-value is-missing' : 'todo-tile-value', styles.todoTileValue)}>{ops.reviewWaitHours == null ? 'chưa có' : `${hoursText(ops.reviewWaitHours)} giờ`}</p>
+          <p className={cx('todo-tile-note', styles.todoTileNote)}>Writing của lớp offline, từ lúc AI chấm xong tới lúc trả</p>
           {queue ? <a href={queue}>Mở hàng chờ duyệt ›</a> : null}
         </div>
       </div>

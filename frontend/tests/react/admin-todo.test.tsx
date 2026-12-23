@@ -9,6 +9,7 @@ import { QUEUE_ROWS } from '@/lib/admin-todo-model.mjs';
 import { resetAttentionCache } from '@/lib/admin-attention-cache.mjs';
 
 vi.mock('client-only', () => ({}));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts-mock' }));
 // Item 396: the 5xx card reads /admin/error-logs/stats on its own (tested in
 // admin-todo-backend-5xx-396); keep it off the /admin/attention transport mock here.
 vi.mock('@/lib/admin-error-logs-api', () => ({ getAdminErrorLogStats: vi.fn(async () => null) }));
@@ -334,24 +335,19 @@ describe('AdminTodo', () => {
     expect(screen.queryByText('Tuần này không có học viên nào cần chú ý.')).toBeNull();
   });
 
-  it('loads admin-todo-next.css in the overview layout only when ADMIN_FRAME_V2=1', () => {
+  it('renders no legacy CSS links in the overview layout after v2 migration (mục 671)', () => {
     const prev = process.env.ADMIN_FRAME_V2;
     try {
       delete process.env.ADMIN_FRAME_V2;
       const off = render(<AdminOverviewLayout><p>child</p></AdminOverviewLayout>);
-      expect([...off.container.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href'))).toEqual([
-        '/css/aver-design/admin-hub.css',
-        '/css/admin-overview.css',
-      ]);
+      expect(off.container.querySelectorAll('link[rel="stylesheet"]')).toHaveLength(0);
+      expect(off.container.firstElementChild?.className).toBe('av2-fonts-mock');
       off.unmount();
 
       process.env.ADMIN_FRAME_V2 = '1';
       const on = render(<AdminOverviewLayout><p>child</p></AdminOverviewLayout>);
-      expect([...on.container.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href'))).toEqual([
-        '/css/aver-design/admin-hub.css',
-        '/css/admin-overview.css',
-        '/css/admin-todo-next.css',
-      ]);
+      expect(on.container.querySelectorAll('link[rel="stylesheet"]')).toHaveLength(0);
+      expect(on.container.firstElementChild?.className).toBe('av2-fonts-mock');
     } finally {
       if (prev === undefined) delete process.env.ADMIN_FRAME_V2;
       else process.env.ADMIN_FRAME_V2 = prev;

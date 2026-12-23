@@ -7,6 +7,8 @@ import { adminOverviewContext, adminOverviewHref } from '@/lib/admin-overview-co
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 
 import { getAdminErrorLogStats } from '@/lib/admin-error-logs-api';
 import {
@@ -29,6 +31,7 @@ import {
   safeActivityLink,
 } from '@/lib/admin-overview-model.mjs';
 
+import styles from './admin-overview.module.css';
 import { Backend5xxCard } from './backend-5xx-card';
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -115,7 +118,7 @@ function Sparkline({ values }: { values: unknown[] }) {
 
 function AreaChart({ values, label }: { values: unknown[]; label: string }) {
   const points = chartPoints(values, 640, 160, 6) as Array<{ x: number; y: number }>;
-  if (points.length < 2) return <div className="db-trends__empty">Chưa có dữ liệu xu hướng.</div>;
+  if (points.length < 2) return <div className={cx('db-trends__empty', styles.trendsEmpty)}>Chưa có dữ liệu xu hướng.</div>;
   const line = points.map((point) => `${point.x},${point.y}`).join(' ');
   const area = `M${points[0].x},154 L${points.map((point) => `${point.x},${point.y}`).join(' L')} L${points[points.length - 1].x},154 Z`;
   return (
@@ -139,7 +142,7 @@ function Delta({ values }: { values: unknown[] }) {
   if (!delta) return null;
   const arrow = delta.dir === 'up' ? '▲' : delta.dir === 'down' ? '▼' : '→';
   return (
-    <span className={`db-delta is-${delta.dir}`}>
+    <span className={cx(`db-delta is-${delta.dir}`, styles.metricDelta)}>
       {arrow}{delta.pct == null ? '' : ` ${Math.abs(delta.pct)}%`}
     </span>
   );
@@ -169,18 +172,18 @@ function MetricCard({
   const busy = Boolean(loading || seriesLoading);
   return (
     <article
-      className={`db-card${loading ? ' is-loading' : ''}${seriesLoading ? ' is-series-loading' : ''}`}
+      className={cx(`db-card${loading ? ' is-loading' : ''}${seriesLoading ? ' is-series-loading' : ''}`, styles.metricCard)}
       aria-busy={busy || undefined}
     >
-      <div className="db-card__label">{label}{scope && <span className="db-card__scope">{scope}</span>}</div>
-      <div className="db-card__valrow">
-        <span className="db-card__value">{value}</span>
-        {unit && <span className="db-card__unit">{unit}</span>}
+      <div className={cx('db-card__label', styles.metricLabel)}>{label}{scope && <span className={cx('db-card__scope', styles.metricScope)}>{scope}</span>}</div>
+      <div className={cx('db-card__valrow', styles.metricValRow)}>
+        <span className={cx('db-card__value', styles.metricValue)}>{value}</span>
+        {unit && <span className={cx('db-card__unit', styles.metricUnit)}>{unit}</span>}
         {series && <Delta values={series} />}
       </div>
       {children}
-      {series && <div className="db-card__spark"><Sparkline values={series} /></div>}
-      <Link className="db-card__link" href={href}>Xem chi tiết →</Link>
+      {series && <div className={cx('db-card__spark', styles.metricSpark)}><Sparkline values={series} /></div>}
+      <Link className={cx('db-card__link', styles.metricLink)} href={href}>Xem chi tiết →</Link>
     </article>
   );
 }
@@ -197,19 +200,19 @@ const SKILL_LINKS = {
 function SkillCard({ name, children }: { name: keyof typeof SKILL_LINKS; children: React.ReactNode }) {
   const labels = { speaking: 'Speaking', writing: 'Writing', reading: 'Reading', listening: 'Listening', vocab: 'Vocab', grammar: 'Grammar' };
   return (
-    <Link href={SKILL_LINKS[name]} className="admin-hub-card" data-skill={name}>
+    <Link href={SKILL_LINKS[name]} className={cx('admin-hub-card', styles.skillCard)} data-skill={name}>
       <h3>{labels[name]}</h3>
-      <div className="skill-stats">{children}</div>
-      <div className="meta"><span className="adm-status-pill is-live">LIVE</span></div>
+      <div className={cx('skill-stats', styles.skillStats)}>{children}</div>
+      <div className={cx('meta', styles.skillMeta)}><span className={cx('adm-status-pill is-live', styles.statusPill)}>LIVE</span></div>
     </Link>
   );
 }
 
 function Unavailable() {
   return (
-    <span className="ov-unavailable" title={PARTIAL_FAILURE_COPY.unavailable} data-unavailable="">
+    <span className={cx('ov-unavailable', styles.unavailable)} title={PARTIAL_FAILURE_COPY.unavailable} data-unavailable="">
       <span aria-hidden="true">— ⚠</span>
-      <span className="ov-visually-hidden">{PARTIAL_FAILURE_COPY.unavailable}</span>
+      <span className={cx('ov-visually-hidden', styles.visuallyHidden)}>{PARTIAL_FAILURE_COPY.unavailable}</span>
     </span>
   );
 }
@@ -228,8 +231,8 @@ function SkillStat({
   const normalized = finiteNumber(value);
   return (
     <div>
-      <span className="stat-label">{label}</span>
-      <span className="stat-num">
+      <span className={cx('stat-label', styles.statLabel)}>{label}</span>
+      <span className={cx('stat-num', styles.statNum)}>
         {unavailable ? <Unavailable /> : normalized == null ? '—' : format ? format(normalized) : String(value)}
       </span>
     </div>
@@ -237,9 +240,9 @@ function SkillStat({
 }
 
 function ActivityFeed({ data, error, unavailable }: { data: any[]; error: string | null; unavailable?: boolean }) {
-  if (error) return <div className="activity-empty" role="alert">Không tải được dữ liệu: {error}</div>;
-  if (!data.length && unavailable) return <div className="activity-empty">{PARTIAL_FAILURE_COPY.activityUnavailable}</div>;
-  if (!data.length) return <div className="activity-empty">Chưa có hoạt động nào trong 30 ngày qua.</div>;
+  if (error) return <div className={cx('activity-empty', styles.activityEmpty)} role="alert">Không tải được dữ liệu: {error}</div>;
+  if (!data.length && unavailable) return <div className={cx('activity-empty', styles.activityEmpty)}>{PARTIAL_FAILURE_COPY.activityUnavailable}</div>;
+  if (!data.length) return <div className={cx('activity-empty', styles.activityEmpty)}>Chưa có hoạt động nào trong 30 ngày qua.</div>;
   return (
     <div>
       {data.map((row, index) => {
@@ -255,18 +258,18 @@ function ActivityFeed({ data, error, unavailable }: { data: any[]; error: string
           : typeof row.score === 'number' ? row.score.toFixed(1) : String(row.score);
         const content = (
           <>
-            <span className="ts">{formatTimestamp(row.timestamp)}</span>
+            <span className={cx('ts', styles.activityTs)}>{formatTimestamp(row.timestamp)}</span>
             <span>
-              <span className={`skill-chip ${skillClass}`}>{skill}</span>
+              <span className={cx(`skill-chip ${skillClass}`, styles.skillChip)}>{skill}</span>
               <span>{typeof row.action === 'string' && row.action ? row.action : 'Hoạt động'} · {user}</span>
             </span>
-            <span className="score">{score}</span>
+            <span className={cx('score', styles.activityScore)}>{score}</span>
           </>
         );
         const key = `${String(row.timestamp)}-${String(row.user_id || '')}-${index}`;
         return link
-          ? <Link className="activity-row" href={link} key={key}>{content}</Link>
-          : <div className="activity-row is-static" key={key}>{content}</div>;
+          ? <Link className={cx('activity-row', styles.activityRow)} href={link} key={key}>{content}</Link>
+          : <div className={cx('activity-row is-static', styles.activityRow)} key={key}>{content}</div>;
       })}
     </div>
   );
@@ -445,17 +448,18 @@ export function AdminOverview() {
   const anyLoading = loadingScope != null || contentLoading;
 
   return (
-    <main className="overview-shell">
-      <header className="overview-header">
-        <div>
-          <h1>Tổng quan <span className="accent">Quản trị</span></h1>
-          <p className="ov-subtitle">Sức khỏe vận hành + hoạt động nội dung của toàn hệ thống.</p>
+    <AdminV2Page className={cx('overview-shell', styles.shell)}>
+      <header className={cx('overview-header', styles.header)}>
+        <div className={styles.headerCopy}>
+          <h1 className={styles.title}>Tổng quan <span className={cx('accent', styles.accent)}>Quản trị</span></h1>
+          <p className={cx('ov-subtitle', styles.subtitle)}>Sức khỏe vận hành + hoạt động nội dung của toàn hệ thống.</p>
         </div>
-        <div className="ov-controls">
-          <div className="db-field">
-            <label htmlFor="db-window">Cửa sổ</label>
+        <div className={cx('ov-controls', styles.controls)}>
+          <div className={cx('db-field', styles.windowField)}>
+            <label className={styles.windowLabel} htmlFor="db-window">Cửa sổ</label>
             <select
               id="db-window"
+              className={styles.select}
               value={windowDays}
               onChange={(event) => setWindowDays(Number(event.target.value) as WindowDays)}
             >
@@ -464,39 +468,39 @@ export function AdminOverview() {
               <option value={90}>90 ngày</option>
             </select>
           </div>
-          <button className="db-refresh" type="button" disabled={anyLoading} onClick={() => loadAll('all')}>
+          <button className={cx('db-refresh', styles.refreshBtn)} type="button" disabled={anyLoading} onClick={() => loadAll('all')}>
             ↻ Tải lại
           </button>
-          <span data-testid="last-refresh" className="ov-refresh-label" aria-live="polite">
+          <span data-testid="last-refresh" className={cx('ov-refresh-label', styles.refreshLabel)} aria-live="polite">
             {formatRelative(lastContentAt.current, clock)}
           </span>
         </div>
       </header>
 
-      {opsError && <div className="db-banner" role="alert">{opsError}</div>}
+      {opsError && <div className={cx('db-banner', styles.banner)} role="alert">{opsError}</div>}
 
-      <section className="db-block" aria-labelledby="attention-title">
-        <h2 className="db-section-title" id="attention-title">Cần chú ý</h2>
-        <div className="db-attention">
-          <Link className="db-attn-card" href="/admin/error-logs">
-            <span className="db-attn-card__count">{formatInteger(ops?.attention?.errorsUndismissed)}</span>
-            <span className="db-attn-card__body">
-              <span className="db-attn-card__label">Lỗi chưa xử lý</span>
-              <span className="db-attn-card__sub">lỗi hệ thống chưa xem</span>
+      <section className={cx('db-block', styles.block)} aria-labelledby="attention-title">
+        <h2 className={cx('db-section-title', styles.sectionTitle)} id="attention-title">Cần chú ý</h2>
+        <div className={cx('db-attention', styles.attentionGrid)}>
+          <Link className={cx('db-attn-card', styles.attnCard)} href="/admin/error-logs">
+            <span className={cx('db-attn-card__count', styles.attnCount)}>{formatInteger(ops?.attention?.errorsUndismissed)}</span>
+            <span className={cx('db-attn-card__body', styles.attnBody)}>
+              <span className={cx('db-attn-card__label', styles.attnLabel)}>Lỗi chưa xử lý</span>
+              <span className={cx('db-attn-card__sub', styles.attnSub)}>lỗi hệ thống chưa xem</span>
             </span>
           </Link>
           <Backend5xxCard backend5xx={backend5xx} href="/admin/error-logs?source=backend&level=error" />
-          <Link className="db-attn-card" href="/admin/writing/instructor-queue">
-            <span className="db-attn-card__count">{formatInteger(ops?.attention?.writingPending)}</span>
-            <span className="db-attn-card__body">
-              <span className="db-attn-card__label">Bài cần duyệt/trả</span>
-              <span className="db-attn-card__sub">Hàng chờ giáo viên</span>
+          <Link className={cx('db-attn-card', styles.attnCard)} href="/admin/writing/instructor-queue">
+            <span className={cx('db-attn-card__count', styles.attnCount)}>{formatInteger(ops?.attention?.writingPending)}</span>
+            <span className={cx('db-attn-card__body', styles.attnBody)}>
+              <span className={cx('db-attn-card__label', styles.attnLabel)}>Bài cần duyệt/trả</span>
+              <span className={cx('db-attn-card__sub', styles.attnSub)}>Hàng chờ giáo viên</span>
             </span>
           </Link>
         </div>
       </section>
 
-      <div className="ov-tabs" role="tablist" aria-label="Chế độ xem">
+      <div className={cx('ov-tabs', styles.tabs)} role="tablist" aria-label="Chế độ xem">
         {(['ops', 'content'] as Pane[]).map((key) => {
           const selected = pane === key;
           return (
@@ -504,7 +508,7 @@ export function AdminOverview() {
               key={key}
               type="button"
               id={`tab-${key}`}
-              className={`ov-tab${selected ? ' is-active' : ''}`}
+              className={cx(`ov-tab${selected ? ' is-active' : ''}`, styles.tab)}
               role="tab"
               aria-selected={selected}
               aria-controls={`pane-${key}`}
@@ -519,13 +523,13 @@ export function AdminOverview() {
       </div>
 
       <section
-        className="ov-pane"
+        className={cx('ov-pane', styles.pane)}
         id="pane-ops"
         role="tabpanel"
         aria-labelledby="tab-ops"
         hidden={pane !== 'ops'}
       >
-        <section className="db-grid" aria-label="Số liệu vận hành">
+        <section className={cx('db-grid', styles.metricGrid)} aria-label="Số liệu vận hành">
           <MetricCard label="Tổng người dùng" scope="toàn thời gian" value={formatInteger(ops?.totalUsers)} href="/admin/users" loading={loadingScope === 'all'} />
           <MetricCard label="Mã đã kích hoạt" scope="toàn thời gian" value={formatInteger(ops?.activeCodes)} href="/admin/activation-codes" loading={loadingScope === 'all'} />
           <MetricCard
@@ -536,7 +540,7 @@ export function AdminOverview() {
             loading={loadingScope != null}
             seriesLoading={trendsLoading}
           >
-            <div className="db-card__split">
+            <div className={cx('db-card__split', styles.metricSplit)}>
               {ops?.visitors?.authenticated == null && ops?.visitors?.anonymous == null
                 ? ''
                 : `${formatInteger(ops?.visitors?.authenticated)} đăng nhập · ${formatInteger(ops?.visitors?.anonymous)} lượt ẩn danh`}
@@ -547,10 +551,10 @@ export function AdminOverview() {
           <MetricCard label={`Token đã gọi (${ops?.tokens?.windowDays ?? windowDays} ngày)`} value={formatTokens(ops?.tokens?.count)} href={`/admin/system/ai-usage?days=${windowDays}`} series={trends?.tokens || []} loading={loadingScope != null} seriesLoading={trendsLoading} />
         </section>
 
-        <section className={`db-trends${trendsLoading ? ' is-loading' : ''}`} aria-label="Xu hướng theo ngày" aria-busy={trendsLoading || undefined}>
-          <div className="db-trends__head">
-            <h2 className="db-trends__title">Xu hướng theo ngày</h2>
-            <div className="db-trends__tabs" role="tablist" aria-label="Chỉ số xu hướng">
+        <section className={cx(`db-trends${trendsLoading ? ' is-loading' : ''}`, styles.trends)} aria-label="Xu hướng theo ngày" aria-busy={trendsLoading || undefined}>
+          <div className={cx('db-trends__head', styles.trendsHead)}>
+            <h2 className={cx('db-trends__title', styles.trendsTitle)}>Xu hướng theo ngày</h2>
+            <div className={cx('db-trends__tabs', styles.trendTabs)} role="tablist" aria-label="Chỉ số xu hướng">
               {(['practices', 'visitors', 'tokens'] as SeriesKey[]).map((key) => {
                 const selected = seriesKey === key;
                 const labels = { practices: 'Practice', visitors: 'Người xem', tokens: 'Token' };
@@ -559,7 +563,7 @@ export function AdminOverview() {
                     key={key}
                     type="button"
                     id={`trend-tab-${key}`}
-                    className={`db-trend-tab${selected ? ' is-active' : ''}`}
+                    className={cx(`db-trend-tab${selected ? ' is-active' : ''}`, styles.trendTab)}
                     role="tab"
                     aria-selected={selected}
                     aria-controls="trend-panel"
@@ -580,7 +584,7 @@ export function AdminOverview() {
             </div>
           </div>
           <div
-            className="db-trends__chart"
+            className={cx('db-trends__chart', styles.trendsChart)}
             id="trend-panel"
             role="tabpanel"
             aria-labelledby={`trend-tab-${seriesKey}`}
@@ -588,48 +592,48 @@ export function AdminOverview() {
             <AreaChart values={series} label={`Xu hướng ${seriesKey} trong ${windowDays} ngày`} />
           </div>
         </section>
-        <p className="db-foot">{ops?.computedAt ? `Cập nhật lúc ${formatComputedAt(ops.computedAt)}` : ''}</p>
+        <p className={cx('db-foot', styles.foot)}>{ops?.computedAt ? `Cập nhật lúc ${formatComputedAt(ops.computedAt)}` : ''}</p>
       </section>
 
       <section
-        className="ov-pane"
+        className={cx('ov-pane', styles.pane)}
         id="pane-content"
         role="tabpanel"
         aria-labelledby="tab-content"
         hidden={pane !== 'content'}
       >
         {failedTiles.length > 0 && (
-          <div className="ov-partial-banner" role="status" data-testid="partial-failures">
+          <div className={cx('ov-partial-banner', styles.partialBanner)} role="status" data-testid="partial-failures">
             {PARTIAL_FAILURE_COPY.banner(failedTiles.join(', '))}
           </div>
         )}
 
-        <section className="stat-grid" aria-label="Số liệu học viên" aria-busy={contentLoading || undefined}>
-          <div className="stat-tile">
-            <span className="label">Tổng học viên</span>
-            <span className="value">{failed('students.total') ? <Unavailable /> : formatInteger(students.total)}</span>
-            <span className="delta">{failed('students.active_30d') ? <Unavailable /> : finiteNumber(students.active_30d) == null ? '—' : `${formatInteger(students.active_30d)} hoạt động trong 30 ngày`}</span>
+        <section className={cx('stat-grid', styles.statGrid)} aria-label="Số liệu học viên" aria-busy={contentLoading || undefined}>
+          <div className={cx('stat-tile', styles.statTile)}>
+            <span className={cx('label', styles.statTileLabel)}>Tổng học viên</span>
+            <span className={cx('value', styles.statTileValue)}>{failed('students.total') ? <Unavailable /> : formatInteger(students.total)}</span>
+            <span className={cx('delta', styles.statTileDelta)}>{failed('students.active_30d') ? <Unavailable /> : finiteNumber(students.active_30d) == null ? '—' : `${formatInteger(students.active_30d)} hoạt động trong 30 ngày`}</span>
           </div>
-          <div className="stat-tile">
-            <span className="label">Đang hoạt động (7 ngày)</span>
-            <span className="value">{failed('students.active_7d') ? <Unavailable /> : formatInteger(students.active_7d)}</span>
-            <span className="delta">{failed('students.active_30d') ? <Unavailable /> : finiteNumber(students.active_30d) == null ? '—' : `${formatInteger(students.active_30d)} trong 30 ngày`}</span>
+          <div className={cx('stat-tile', styles.statTile)}>
+            <span className={cx('label', styles.statTileLabel)}>Đang hoạt động (7 ngày)</span>
+            <span className={cx('value', styles.statTileValue)}>{failed('students.active_7d') ? <Unavailable /> : formatInteger(students.active_7d)}</span>
+            <span className={cx('delta', styles.statTileDelta)}>{failed('students.active_30d') ? <Unavailable /> : finiteNumber(students.active_30d) == null ? '—' : `${formatInteger(students.active_30d)} trong 30 ngày`}</span>
           </div>
-          <Link className={`stat-tile is-clickable${!failed('errors.undismissed') && Number(errors.undismissed || 0) > 0 ? ' is-warning' : ''}`} href="/admin/error-logs">
-            <span className="label">Lỗi chưa xử lý</span>
-            <span className="value">{failed('errors.undismissed') ? <Unavailable /> : formatInteger(errors.undismissed)}</span>
-            <span className="delta">{failed('errors.last_24h') ? <Unavailable /> : finiteNumber(errors.last_24h) == null ? '—' : `${formatInteger(errors.last_24h)} trong 24h qua`}</span>
+          <Link className={cx(`stat-tile is-clickable${!failed('errors.undismissed') && Number(errors.undismissed || 0) > 0 ? ' is-warning' : ''}`, styles.statTile)} href="/admin/error-logs">
+            <span className={cx('label', styles.statTileLabel)}>Lỗi chưa xử lý</span>
+            <span className={cx('value', styles.statTileValue)}>{failed('errors.undismissed') ? <Unavailable /> : formatInteger(errors.undismissed)}</span>
+            <span className={cx('delta', styles.statTileDelta)}>{failed('errors.last_24h') ? <Unavailable /> : finiteNumber(errors.last_24h) == null ? '—' : `${formatInteger(errors.last_24h)} trong 24h qua`}</span>
           </Link>
-          <Link className="stat-tile is-clickable" href="/admin/activation-codes">
-            <span className="label">Mã đang dùng</span>
-            <span className="value">{failed('access_codes.active') ? <Unavailable /> : formatInteger(accessCodes.active)}</span>
-            <span className="delta">{failed('access_codes.active') ? <Unavailable /> : <>Đại trà {formatInteger(codeMix.mass || 0)} · Trực tiếp {formatInteger(codeMix.direct || 0)} · NV {formatInteger(codeMix.staff || 0)}</>}</span>
+          <Link className={cx('stat-tile is-clickable', styles.statTile)} href="/admin/activation-codes">
+            <span className={cx('label', styles.statTileLabel)}>Mã đang dùng</span>
+            <span className={cx('value', styles.statTileValue)}>{failed('access_codes.active') ? <Unavailable /> : formatInteger(accessCodes.active)}</span>
+            <span className={cx('delta', styles.statTileDelta)}>{failed('access_codes.active') ? <Unavailable /> : <>Đại trà {formatInteger(codeMix.mass || 0)} · Trực tiếp {formatInteger(codeMix.direct || 0)} · NV {formatInteger(codeMix.staff || 0)}</>}</span>
           </Link>
         </section>
 
         <div>
-          <h2 className="ov-section-title">Hoạt động theo kỹ năng</h2>
-          <section className="skill-grid" aria-label="Tóm tắt theo kỹ năng">
+          <h2 className={cx('ov-section-title', styles.sectionTitle)}>Hoạt động theo kỹ năng</h2>
+          <section className={cx('skill-grid', styles.skillGrid)} aria-label="Tóm tắt theo kỹ năng">
             <SkillCard name="speaking">
               <SkillStat label="7 ngày" value={skills.speaking?.sessions_7d} unavailable={failed('speaking.sessions_7d')} />
               <SkillStat label="Tổng" value={skills.speaking?.sessions_total} unavailable={failed('speaking.sessions_total')} />
@@ -656,26 +660,26 @@ export function AdminOverview() {
               <SkillStat label="Tổng" value={skills.vocab?.words_total} unavailable={failed('vocab.words_total')} />
             </SkillCard>
             <SkillCard name="grammar"><SkillStat label="Đề xuất 7d" value={skills.grammar?.articles_viewed_7d} unavailable={failed('grammar.articles_viewed_7d')} /></SkillCard>
-            <Link href="/admin/mock-tests" className="admin-hub-card">
+            <Link href="/admin/mock-tests" className={cx('admin-hub-card', styles.skillCard)}>
               <h3>Thi thử (Mock Test) — 4 kỹ năng</h3>
-              <div className="skill-stats"><div><span className="stat-label">Quản lý đề · phòng thi trực tiếp · duyệt bài · chấm Writing — trong một khu</span></div></div>
-              <div className="meta"><span className="adm-status-pill is-live">LIVE</span></div>
+              <div className={cx('skill-stats', styles.skillStats)}><div><span className={cx('stat-label', styles.statLabel)}>Quản lý đề · phòng thi trực tiếp · duyệt bài · chấm Writing — trong một khu</span></div></div>
+              <div className={cx('meta', styles.skillMeta)}><span className={cx('adm-status-pill is-live', styles.statusPill)}>LIVE</span></div>
             </Link>
           </section>
         </div>
 
         <div>
-          <h2 className="ov-section-title">Hoạt động gần đây</h2>
-          <div className="activity-feed" aria-busy={contentLoading || undefined}>
+          <h2 className={cx('ov-section-title', styles.sectionTitle)}>Hoạt động gần đây</h2>
+          <div className={cx('activity-feed', styles.activityFeed)} aria-busy={contentLoading || undefined}>
             {contentLoading && !overview
-              ? <div className="activity-loading" role="status">Đang tải…</div>
+              ? <div className={cx('activity-loading', styles.activityLoading)} role="status">Đang tải…</div>
               : <ActivityFeed data={overview?.recentActivity || []} error={overviewError} unavailable={failed('activity')} />}
           </div>
         </div>
 
         <div>
-          <h2 className="ov-section-title">Truy cập + Hệ thống</h2>
-          <div className="placeholder-row">
+          <h2 className={cx('ov-section-title', styles.sectionTitle)}>Truy cập + Hệ thống</h2>
+          <div className={cx('placeholder-row', styles.quickRow)}>
             <Link href="/admin/students">Học viên</Link>
             <Link href="/admin/users">Tất cả người dùng</Link>
             <Link href="/admin/system">Hệ thống</Link>
@@ -688,6 +692,6 @@ export function AdminOverview() {
           </div>
         </div>
       </section>
-    </main>
+    </AdminV2Page>
   );
 }

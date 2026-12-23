@@ -1,17 +1,10 @@
-import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { ReactNode } from 'react';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 // ADMINGROUP-0077: the admin shell and base sheets come from (authed-admin)/layout.tsx.
+// Mục 671 · D-799: /admin (overview + todo) uses v2 CSS modules; legacy sheets retired.
 export default function AdminOverviewLayout({ children }: { children: ReactNode }) {
-  const todo = isAdminFrameV2();
-  return (
-    <>
-      <link rel="stylesheet" href="/css/aver-design/admin-hub.css" />
-      <link rel="stylesheet" href="/css/admin-overview.css" />
-      {todo ? <link rel="stylesheet" href="/css/admin-todo-next.css" /> : null}
-      {children}
-    </>
-  );
+  return <div className={av2FontClass}>{children}</div>;
 }
 
 // Per-request render for the CSP nonce (PC-J38); see components/authed-shell.tsx.

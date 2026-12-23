@@ -79,6 +79,13 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 671 (D-799) — Admin v2 legacy CSS link retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-overview-next-behavior.test.mjs` | Retired legacy `public/css/admin-overview.css`, `admin-hub.css`, and `admin-todo-next.css` source regexes (`--av-warning-soft`, `calc(100vw - 328px)`, exact `className="ov-partial-banner"`) after migrating `/admin` to `admin-overview.module.css` (`TESTPOLICY-0057`). | `frontend/tests/react/admin-overview-partial-failures.test.tsx`, `frontend/tests/react/admin-todo.test.tsx`, `frontend/tooling/verify-admin-overview-flow.mjs`, and `frontend/tooling/verify-admin-route-group-flow.mjs` (`sheets: []`). |
+| `frontend/tests/react/admin-todo.test.tsx` | Replaced legacy `<link>` assertion for `admin-hub.css`/`admin-overview.css`/`admin-todo-next.css` with asserting zero legacy `<link>` tags and `av2FontClass` layout wrapper. | Same test file + `frontend/tooling/verify-admin-route-group-flow.mjs`. |
+
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |
