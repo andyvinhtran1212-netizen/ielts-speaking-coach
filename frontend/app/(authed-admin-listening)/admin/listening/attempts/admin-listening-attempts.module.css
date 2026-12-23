@@ -1,0 +1,326 @@
+/*
+ * V2 content styles for /admin/listening/attempts (mục 664 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ * Classes are doubled to outrank `.av2-root` and legacy `admin-surface.css`.
+ */
+
+.contextList.contextList {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contextList.contextList li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.contextNum.contextNum {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.contextList.contextList strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+
+.contextList.contextList small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.filters.filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) minmax(150px, 0.7fr) minmax(150px, 0.7fr) auto;
+  align-items: end;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.filterActions.filterActions {
+  display: flex;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+}
+
+.control.control {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+}
+
+.control.control:focus-visible,
+.tableWrap.tableWrap:focus-visible,
+.questionWrap.questionWrap:focus-visible,
+.openBtn.openBtn:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.tableWrap.tableWrap,
+.questionWrap.questionWrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.table.table,
+.questionTable.questionTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av2-fs-14);
+}
+
+.table.table th,
+.questionTable.questionTable th {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table.table td,
+.questionTable.questionTable td {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
+  vertical-align: top;
+}
+
+.table.table td strong,
+.table.table td small,
+.table.table td code {
+  display: block;
+}
+
+.table.table td code {
+  margin-top: var(--av2-space-1);
+  color: var(--av2-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+  overflow-wrap: anywhere;
+}
+
+.table.table td small {
+  margin-top: 2px;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.table.table tbody tr[aria-current='true'] {
+  background: var(--av2-tint);
+}
+
+.rowCorrect.rowCorrect {
+  background: var(--av2-ok-bg);
+}
+
+.rowWrong.rowWrong {
+  background: var(--av2-error-bg);
+}
+
+.accuracyHigh.accuracyHigh {
+  color: var(--av2-ok);
+}
+
+.accuracyMid.accuracyMid {
+  color: var(--av2-mark);
+}
+
+.accuracyLow.accuracyLow {
+  color: var(--av2-danger);
+}
+
+.openBtn.openBtn {
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-link);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.openBtn.openBtn:hover {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.pagination.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.detail.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.detailHead.detailHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av2-space-5);
+  flex-wrap: wrap;
+}
+
+.detailTitle.detailTitle {
+  margin: var(--av2-space-1) 0 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+}
+
+.detailSummary.detailSummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--av2-space-4);
+}
+
+.detailSummary.detailSummary div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.detailSummary.detailSummary span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.detailSummary.detailSummary strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  overflow-wrap: anywhere;
+}
+
+.state.state {
+  display: grid;
+  justify-items: center;
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-w) dashed var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-muted);
+  text-align: center;
+}
+
+.state.state strong {
+  color: var(--av2-ink);
+}
+
+@media (max-width: 1080px) {
+  .filters.filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .contextList.contextList,
+  .filters.filters {
+    grid-template-columns: 1fr;
+  }
+
+  .tableWrap.tableWrap,
+  .questionWrap.questionWrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .table.table,
+  .table.table tbody,
+  .questionTable.questionTable,
+  .questionTable.questionTable tbody {
+    display: grid;
+    gap: var(--av2-space-4);
+  }
+
+  .table.table thead,
+  .questionTable.questionTable thead {
+    display: none;
+  }
+
+  .table.table tr,
+  .questionTable.questionTable tr {
+    display: grid;
+    border: var(--av2-rule-w) solid var(--av2-rule);
+    border-radius: var(--av2-radius);
+    background: var(--av2-surface);
+    overflow: hidden;
+  }
+
+  .table.table td,
+  .questionTable.questionTable td {
+    display: grid;
+    grid-template-columns: minmax(96px, 34%) minmax(0, 1fr);
+    gap: var(--av2-space-3);
+    padding: var(--av2-space-4);
+  }
+
+  .table.table td::before,
+  .questionTable.questionTable td::before {
+    content: attr(data-label);
+    color: var(--av2-muted);
+    font-size: var(--av2-fs-12);
+    font-weight: var(--av2-fw-strong);
+  }
+}
