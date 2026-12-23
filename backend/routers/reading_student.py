@@ -2164,11 +2164,13 @@ async def review_reading_test_attempt(
 
     if not is_admin:
         from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
+        capture = mock_correction_service.capture_required_envelope(
             "reading", attempt, attempt.get("grading_details") or []
-        ):
+        )
+        if capture:
             raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
+                409, mock_correction_service.capture_required_detail(capture),
+                headers={"Cache-Control": "private, no-store"},
             )
 
     review = await asyncio.to_thread(
