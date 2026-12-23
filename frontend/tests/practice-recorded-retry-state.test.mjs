@@ -29,7 +29,7 @@ function slice(start, end) {
 const SOURCE = [
   'var _nextPartRetry = null;',
   slice('  function showState(name) {', '  // `nextPartRetry` ('),
-  slice('  async function _uploadAndGrade(', '  // A server 200 whose payload has NO response_id'),
+  slice('  function _retrySubmitLabel(', '  // A server 200 whose payload has NO response_id'),
   slice('  function _handlePersistFailure(detail, options) {', '  // audit #3.4'),
   slice('  function _handleAudioTooShort(detail) {', '  // ── STATE: Feedback'),
 ].join('\n');
@@ -123,7 +123,7 @@ for (const native of [true, false]) {
     assert.deepEqual(active(), ['state-prep']);
     assert.deepEqual(calls.find((c) => c[0] === 'sub'), ['sub', 'recorded']);
     assert.ok(calls.some((c) => c[0] === 'playback'));
-    assert.ok(calls.some((c) => c[0] === 'error' && /Gửi/.test(c[1])));
+    assert.ok(calls.some((c) => c[0] === 'error' && /“Nộp để chấm điểm”/.test(c[1])));
   });
 
   test(`${label}: 422 too short on Part 3 returns to the recorder with the take`, () => {
@@ -172,7 +172,7 @@ for (const part of [1, 2]) {
       const event = box.calls.find((c) => c[0] === (part === 2 ? 'p2retry' : 'error'));
       assert.ok(event, `expected ${part === 2 ? 'p2retry' : 'error'} call`);
       assert.equal(event[1], expected);
-      assert.equal(event[1].includes('bấm “Gửi”'), false);
+      assert.equal(event[1].includes(part === 2 ? '“Gửi lại bản ghi”' : '“Nộp để chấm điểm”'), false);
     }
 
     const ambiguousBox = sandbox({
@@ -182,6 +182,6 @@ for (const part of [1, 2]) {
     });
     await ambiguousBox.api.uploadAndGrade({}, 'q1');
     const ambiguousEvent = ambiguousBox.calls.find((c) => c[0] === (part === 2 ? 'p2retry' : 'error'));
-    assert.ok(ambiguousEvent && ambiguousEvent[1].includes('bấm “Gửi”'));
+    assert.ok(ambiguousEvent && ambiguousEvent[1].includes(part === 2 ? 'bấm “Gửi lại bản ghi”' : 'bấm “Nộp để chấm điểm”'));
   });
 }

@@ -78,6 +78,28 @@ it('N = 0 says there is nothing due, never "0 việc" (FR-020)', async () => {
   expect(document.body.textContent).not.toMatch(/0 việc/);
 });
 
+const LESSON = { title: 'Bài 3: Mở bài Task 2', href: '/course/lesson?id=l3', course_name: 'IELTS 6.5',
+  stage_no: 1, lesson_no: 3, lesson_count: 24, video_seconds: 720, practice_items: 8, resume_seconds: null };
+
+// TODAY-V2-DEGRADED-HEADING-1 (D-631): work that failed to load is never "nothing due" or a short count.
+it.each([
+  ['assigned failed, nothing counted', { degraded: ['assigned'] }],
+  ['assigned failed, a next lesson known', { degraded: ['assigned'], next_lesson: LESSON }],
+  ['course read failed, no next lesson', { degraded: ['course_state'] }],
+  ['course read failed, no next lesson, work due', { degraded: ['course_state'], assigned_due_soon: 2 }],
+])('the heading only greets when %s', async (_label, over) => {
+  mount(payload(over));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh.');
+});
+
+it('a failed course read with a known next lesson, or another failed part, keeps the usual heading', async () => {
+  mount(payload({ degraded: ['course_state', 'credits'], next_lesson: LESSON }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh. Hôm nay bạn có 1 việc.');
+  cleanup();
+  mount(payload({ degraded: ['credits'] }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Hôm nay không có bài đến hạn.');
+});
+
 it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)', async () => {
   mount(payload({
     assigned_due_soon: 7, assigned: [row('x', { due: '2026-11-23T10:00:00Z' })],

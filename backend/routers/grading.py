@@ -1583,8 +1583,9 @@ async def grade_response_endpoint(
 # ── Credits (COURSEACCESS-0055 plan 5.6, G04-T07) ─────────────────────────────
 
 def _speaking_cluster_parts() -> frozenset[int]:
-    raw = str(getattr(settings, "CREDIT_SPEAKING_CLUSTER_PARTS", "") or "")
-    return frozenset(int(p) for p in (x.strip() for x in raw.split(",")) if p.isdigit())
+    from services import credits
+
+    return credits.speaking_cluster_parts(settings)
 
 
 def _speaking_credit_resource(session_id: str, question_id: str, part: int) -> dict:

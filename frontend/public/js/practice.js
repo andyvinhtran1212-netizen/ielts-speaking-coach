@@ -1024,6 +1024,7 @@
 
   function _showPrep() {
     _currentQ = _questions[_currentIdx];
+    _clearRecError();
     _updateHeader();
 
     // Part 2 uses the dedicated cue-card flow
@@ -1755,15 +1756,21 @@
 
   // ── Error banner in recording state ──────────────────────────────────────────
 
-  function _showRecError(msg) {
+  var _recErrorTimer = null;
+
+  function _showRecError(msg, options) {
+    _clearManagedEffect('recording-error-hide', _recErrorTimer, 'timeout');
+    _recErrorTimer = null;
     if (!_updateNativeView('recording', { error: msg, errorVisible: true })) {
       var el = $('rec-error');
       if (!el) return;
       el.textContent = msg;
       el.style.display = '';
     }
-    // Auto-hide after 7 s
-    _startManagedTimeout('recording-error-hide', function () {
+    if (options && options.persist) return;
+    // Transient errors (mic / stop-first hints) auto-hide after 7 s.
+    _recErrorTimer = _startManagedTimeout('recording-error-hide', function () {
+      _recErrorTimer = null;
       if (!_updateNativeView('recording', { errorVisible: false })) {
         var current = $('rec-error');
         if (current) current.style.display = 'none';
@@ -1772,10 +1779,15 @@
   }
 
   function _clearRecError() {
+    _clearManagedEffect('recording-error-hide', _recErrorTimer, 'timeout');
+    _recErrorTimer = null;
     _roomView('recording', { tooShort: null });
     if (_updateNativeView('recording', { error: '', errorVisible: false })) return;
     var el = $('rec-error');
-    if (el) el.style.display = 'none';
+    if (el) {
+      el.textContent = '';
+      el.style.display = 'none';
+    }
   }
 
   // ── STATE: Processing ─────────────────────────────────────────────────────────
@@ -1783,6 +1795,7 @@
   function _startProcessing(blob, questionId) {
     var generation = _playerGeneration;
     var processingRun = ++_processingRun;
+    _clearRecError();
     showState('processing');
     var idx   = 0;
     var nativeProcessing = _updateNativeView('processing', { text: PROCESSING_TEXTS[0] });
@@ -1798,6 +1811,10 @@
       }
     }, 2000);
     _uploadAndGrade(blob, questionId, generation, processingRun);
+  }
+
+  function _retrySubmitLabel(part) {
+    return part === 2 ? 'Gửi lại bản ghi' : 'Nộp để chấm điểm';
   }
 
   async function _uploadAndGrade(blob, questionId, generation, processingRun) {
@@ -1852,11 +1869,12 @@
           || err.code === 'session_expired'
           || err.code === 'rate_limited'
         );
+        var retryLabel = _retrySubmitLabel(_sessionData ? _sessionData.part : null);
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
@@ -1913,10 +1931,11 @@
   function _handlePersistFailure(detail, options) {
     if (_processingTimer) { _clearManagedEffect('processing-copy', _processingTimer, 'interval'); _processingTimer = null; }
     var isFinal = Boolean((options && options.final) || (detail && detail.skipRetryHint));
+    var part = _sessionData ? _sessionData.part : null;
+    var retryLabel = _retrySubmitLabel(part);
     var msg = (detail && detail.message)
       || 'Lỗi lưu kết quả chấm — kết quả CHƯA được lưu.';
-    if (!isFinal && msg.indexOf('“Gửi”') === -1) msg += ' Hãy bấm “Gửi” để thử lại.';
-    var part = _sessionData ? _sessionData.part : null;
+    if (!isFinal && msg.indexOf('“' + retryLabel + '”') === -1) msg += ' Hãy bấm “' + retryLabel + '” để thử lại.';
     if (part === 2) {
       // Keep the only local copy. Part 2 has no generic "recorded" sub-state,
       // so its cue-card screen owns an explicit replay / retry choice.
@@ -1929,7 +1948,7 @@
     showState('prep');
     _showRecSub('recorded');
     _renderRecordedPlayback();
-    _showRecError(msg);
+    _showRecError(msg, { persist: true });
   }
 
   // audit #3.4 — partial save means detail data was LOST; surface it as a REAL,
@@ -2003,7 +2022,7 @@
     _renderRecordedPlayback();
     _renderRecordedLengthHint();
     if (_roomTooShort('recording', part, detail.duration_seconds, detail.min_seconds)) return;
-    _showRecError(msg);
+    _showRecError(msg, { persist: true });
   }
 
   function _handleNoAnswer(err, detail) {
@@ -2026,7 +2045,7 @@
     }
     showState('prep');
     _showRecSub('idle');
-    _showRecError(msg);
+    _showRecError(msg, { persist: true });
   }
 
   // ── STATE: Feedback ───────────────────────────────────────────────────────────
@@ -4651,6 +4670,22 @@
 
   var _ftCompletenessTimer = null;
   var _ftCompletenessCancel = null;
+  var FT_COMPLETENESS_GET_TIMEOUT_MS = 15000;
+  var _ftCompletenessGetTimer = null;
+  var _ftCompletenessGetCancel = null;
+
+  function _cancelFtCompletenessGet() {
+    var hadTimer = _ftCompletenessGetTimer !== null;
+    if (hadTimer) {
+      _clearManagedEffect('ft-completeness-get', _ftCompletenessGetTimer, 'timeout');
+      _ftCompletenessGetTimer = null;
+    }
+    if (typeof _ftCompletenessGetCancel === 'function') {
+      var cancel = _ftCompletenessGetCancel;
+      _ftCompletenessGetCancel = null;
+      cancel();
+    }
+  }
 
   function _cancelFtCompletenessWait() {
     var hadWait = _ftCompletenessTimer !== null || _ftCompletenessCancel !== null;
@@ -4663,6 +4698,7 @@
       _ftCompletenessCancel = null;
       done();
     }
+    _cancelFtCompletenessGet();
   }
 
   function _waitMs(ms) {
@@ -4679,6 +4715,71 @@
       _ftCompletenessCancel = finish;
       var handle = _startManagedTimeout('ft-completeness-poll', finish, ms);
       if (!settled) _ftCompletenessTimer = handle;
+    });
+  }
+
+  function _completenessGetTimeoutMs() {
+    var override = (typeof window !== 'undefined' && window.__FT_COMPLETENESS_GET_TIMEOUT_MS);
+    return (typeof override === 'number' && isFinite(override) && override > 0)
+      ? override
+      : FT_COMPLETENESS_GET_TIMEOUT_MS;
+  }
+
+  function _ftGetWithTimeout(path, generation) {
+    _cancelFtCompletenessGet();
+    if (!_playerActive || generation !== _playerGeneration) {
+      return Promise.reject(_playerInactiveError());
+    }
+    var timeoutMs = _completenessGetTimeoutMs();
+    var controller = (typeof AbortController === 'function') ? new AbortController() : null;
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function cleanup() {
+        var timer = _ftCompletenessGetTimer;
+        _ftCompletenessGetTimer = null;
+        if (timer !== null) {
+          _clearManagedEffect('ft-completeness-get', timer, 'timeout');
+        }
+        _ftCompletenessGetCancel = null;
+      }
+      function finishResolve(value) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      }
+      function finishReject(err) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+      _ftCompletenessGetCancel = function () {
+        if (controller) {
+          try { controller.abort(); } catch (_) {}
+        }
+        finishReject(_playerInactiveError());
+      };
+      var handle = _startManagedTimeout('ft-completeness-get', function () {
+        if (controller) {
+          try { controller.abort(); } catch (_) {}
+        }
+        var timeoutErr = new Error('Timeout');
+        timeoutErr.name = 'TimeoutError';
+        timeoutErr.code = 'timeout';
+        finishReject(timeoutErr);
+      }, timeoutMs);
+      if (!settled) _ftCompletenessGetTimer = handle;
+      var req;
+      try {
+        req = (controller && typeof window.api.getWith === 'function')
+          ? window.api.getWith(path, null, { signal: controller.signal })
+          : window.api.get(path);
+      } catch (syncErr) {
+        finishReject(syncErr);
+        return;
+      }
+      Promise.resolve(req).then(finishResolve, finishReject);
     });
   }
 
@@ -4742,7 +4843,7 @@
         var sid = sessionsToCheck[i];
         var sess;
         try {
-          sess = await window.api.get('/sessions/' + encodeURIComponent(sid));
+          sess = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(sid), generation);
         } catch (err) {
           if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
           var getErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
@@ -4768,7 +4869,7 @@
         var qs = cached && Array.isArray(cached.questions) && cached.questions.length ? cached.questions : null;
         if (!qs) {
           try {
-            qs = await window.api.get('/sessions/' + encodeURIComponent(sid) + '/questions');
+            qs = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(sid) + '/questions', generation);
           } catch (err) {
             if (!_playerActive || generation !== _playerGeneration) throw _playerInactiveError();
             var qGetErr = new Error('Chưa kiểm tra được đủ câu trả lời. Hãy thử lại.');
@@ -4843,9 +4944,9 @@
       var cached = _ftPartCache[target.sessionId];
       if (!cached || !Array.isArray(cached.questions) || !cached.questions.length) {
         showState('loading');
-        var sess = await window.api.get('/sessions/' + encodeURIComponent(target.sessionId));
+        var sess = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(target.sessionId), generation);
         if (!_playerActive || generation !== _playerGeneration) return;
-        var qs = await window.api.get('/sessions/' + encodeURIComponent(target.sessionId) + '/questions');
+        var qs = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(target.sessionId) + '/questions', generation);
         if (!_playerActive || generation !== _playerGeneration) return;
         var partMax = FULL_TEST_Q_COUNT[sess && sess.part] || (qs ? qs.length : 0);
         _cacheFtPart(target.sessionId, sess, (qs || []).slice(0, partMax));
@@ -4872,6 +4973,7 @@
       _showPrep();
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return;
+      _ftReRecordQueue.unshift(target);
       _restoreFtReturn();
       showState('completion');
       _setFullTestCompletionPhase('error', err);
@@ -4901,7 +5003,7 @@
     try {
       for (var u = 0; u < uniqueSessions.length; u++) {
         var checkSid = uniqueSessions[u];
-        var sess = await window.api.get('/sessions/' + encodeURIComponent(checkSid));
+        var sess = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(checkSid), generation);
         if (!_playerActive || generation !== _playerGeneration) return;
         var st = sess && sess.status ? String(sess.status).trim() : '';
         if (st && st !== 'in_progress') {

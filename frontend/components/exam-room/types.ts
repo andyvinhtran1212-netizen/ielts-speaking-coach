@@ -28,7 +28,11 @@ export type ExamRoomTimer =
   | null;
 
 export type ExamRoomLayout =
-  | { kind: 'split'; left: ReactNode; right: ReactNode; leftLabel: string; rightLabel: string }
+  | {
+    kind: 'split'; left: ReactNode; right: ReactNode; leftLabel: string; rightLabel: string;
+    /** Which text the left column shows: when it changes, that column starts at its top. */
+    leftKey?: string | number;
+  }
   | { kind: 'single'; body: ReactNode };
 
 export interface ExamRoomSubmit {

@@ -373,6 +373,10 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   // ---- layout ----------------------------------------------------------
   const outcomeShown = outcome !== 'idle' || timeUp;
+  const choosingAtTimeUp = Boolean(timeUp && timeUpChoice && outcome === 'idle');
+  // The page is held to one screen, each column scrolling on its own, only while the
+  // columns are the whole room. With a result or a choice above them the page scrolls.
+  const fit = layout.kind === 'split' && !bare && !choosingAtTimeUp && (embedded || !outcomeShown);
   const inputsLocked = timeUp || outcome !== 'idle' || !canWrite || sessionBlocked;
   const work = layout.kind === 'split'
     ? (
@@ -382,6 +386,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         left={layout.left}
         right={layout.right}
         leftLabel={layout.leftLabel}
+        leftKey={layout.leftKey}
         rightLabel={layout.rightLabel}
         separatorLabel={`${layout.leftLabel} / ${layout.rightLabel}`}
         locked={inputsLocked}
@@ -407,7 +412,15 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   }
 
   const room = (
-    <div className={styles.root} data-exam-room="" data-mode={mode} data-surface={surface} lang={strings.lang}>
+    <div
+      className={styles.root}
+      data-exam-room=""
+      data-mode={mode}
+      data-surface={surface}
+      data-fit={fit ? '' : undefined}
+      data-embedded={embedded ? '' : undefined}
+      lang={strings.lang}
+    >
       <div className={styles.banners}>
         {showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />
@@ -421,7 +434,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         ) : null}
         {handoverRefused && guardState === 'writer' ? <Notice kind="info" lang={lang}>{strings.shell.handoverRefused}</Notice> : null}
       </div>
-      {timeUp && timeUpChoice && outcome === 'idle'
+      {choosingAtTimeUp && timeUpChoice
         ? <TimeUpChoice choice={timeUpChoice} strings={strings} />
         : outcomeShown && !embedded
           ? (

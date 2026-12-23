@@ -36,7 +36,7 @@ function makeRealSubmitter({ sessions, upload }) {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRACTICE_SRC = readFileSync(path.join(__dirname, '..', 'public', 'js', 'practice.js'), 'utf8');
 
-function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl, sittingId = null, delays = [0, 0] }) {
+function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl, sittingId = null, delays = [0, 0], getTimeoutMs = null }) {
   const storageMap = new Map();
   const storage = {
     getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
@@ -49,6 +49,7 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
   const replacedUrls = [];
   const clearedEffects = [];
   const startedTimeouts = [];
+  const realTimers = new Map();
   let customStartTimeout = null;
 
   const controller = new SpeakingFullTestController({
@@ -105,6 +106,7 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
 
   const windowObj = {
     __FT_COMPLETENESS_DELAYS_MS: delays,
+    __FT_COMPLETENESS_GET_TIMEOUT_MS: getTimeoutMs,
     PracticeFullTest: controller,
     PracticeSubmission: { ownerId: 'u1', submit: (req) => controller.submitAnswer(req) },
     __aver_view: null,
@@ -146,6 +148,22 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
         }
         throw new Error(`Unexpected GET ${url}`);
       },
+      async getWith(url, _hdrs, opts) {
+        apiCalls.push({ method: 'GET', url, signal: opts && opts.signal });
+        const qMatch = /^\/sessions\/([^/]+)\/questions$/.exec(url);
+        if (qMatch) {
+          const sid = decodeURIComponent(qMatch[1]);
+          const q = questionsBySession[sid];
+          return typeof q === 'function' ? q(opts) : q;
+        }
+        const sMatch = /^\/sessions\/([^/]+)$/.exec(url);
+        if (sMatch) {
+          const sid = decodeURIComponent(sMatch[1]);
+          const s = sessions[sid];
+          return typeof s === 'function' ? s(opts) : s;
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
       async post(url, body) {
         apiCalls.push({ method: 'POST', url, body });
         throw new Error(`Unexpected POST ${url}`);
@@ -163,11 +181,28 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
         viewSnapshots.push({ section: 'state', patch: { state } });
         return true;
       },
-      clearEffect(key) { clearedEffects.push(key); },
+      clearEffect(key) {
+        clearedEffects.push(key);
+        if (realTimers.has(key)) {
+          clearTimeout(realTimers.get(key));
+          realTimers.delete(key);
+        }
+      },
       startInterval() {},
       startTimeout(key, fn, ms) {
         startedTimeouts.push({ key, ms });
-        if (customStartTimeout) return customStartTimeout(key, fn, ms);
+        if (customStartTimeout) {
+          const res = customStartTimeout(key, fn, ms);
+          if (res !== undefined) return res;
+        }
+        if (key === 'ft-completeness-get') {
+          const timerId = setTimeout(() => {
+            realTimers.delete(key);
+            fn();
+          }, ms);
+          realTimers.set(key, timerId);
+          return timerId;
+        }
         fn();
         return startedTimeouts.length;
       },
@@ -224,6 +259,7 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
     parseInt,
     parseFloat,
     URLSearchParams,
+    AbortController,
   });
 
   // Expose minimal state hook at end of IIFE only inside the sandbox copy to inspect completion deterministically.
@@ -252,6 +288,7 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
           chain: _ftAllSessionIds.slice(),
           reRecordActive: _ftReRecordActive,
           remainingQueue: _ftReRecordQueue.length,
+          currentQuestionId: _currentQ ? _currentQ.id : null,
         };
       },
       finalize: _fireAndForgetFullTestGrading,
@@ -932,7 +969,7 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
       },
     });
     h.setStartTimeout((key, fn) => {
-      assert.equal(key, 'ft-completeness-poll');
+      if (key !== 'ft-completeness-poll') return undefined;
       pendingCb = fn;
       return 42;
     });
@@ -949,5 +986,192 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     await finalizePromise;
     assert.equal(h.clearedEffects.includes('ft-completeness-poll'), true);
     assert.equal(finalized.length, 0);
+  });
+
+  test('R3-7: hanging GET /sessions/{id} times out, aborts signal, exits sending state, shows retry button, and retry finalizes', async () => {
+    let aborted = false;
+    let p1Reads = 0;
+    const finalized = [];
+    const q1 = makeQuestions(1, 1);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const p2Session = makeSession('p2', 2, 'in_progress', ['p2-q1']);
+    const p3Session = makeSession('p3', 3, 'in_progress', ['p3-q1']);
+    const h = createHarness({
+      sessions: {
+        p1: (opts) => {
+          p1Reads += 1;
+          if (p1Reads === 1) {
+            return new Promise(() => {
+              if (opts && opts.signal) {
+                opts.signal.addEventListener('abort', () => { aborted = true; });
+              }
+            });
+          }
+          return makeSession('p1', 1, 'in_progress', ['p1-q1']);
+        },
+        p2: p2Session,
+        p3: p3Session,
+      },
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      getTimeoutMs: 25,
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, p3Session, q3, 0);
+
+    await h.app.__test.finalize();
+
+    assert.equal(aborted, true);
+    assert.equal(finalized.length, 0);
+    assert.equal(h.startedTimeouts.some((t) => t.key === 'ft-completeness-get' && t.ms === 25), true);
+    const snap = h.lastCompletion();
+    assert.equal(snap.title, 'Chưa kiểm tra được đủ câu trả lời');
+    assert.equal(snap.statusTone, 'error');
+    assert.equal(snap.retryVisible, true);
+    assert.equal(snap.retryDisabled, false);
+    assert.equal(snap.retryLabel, 'Thử kiểm tra lại');
+
+    await h.app.retryFullTestSubmissions();
+    assert.equal(p1Reads, 2);
+    assert.equal(finalized.length, 1);
+    assert.deepEqual(finalized[0], { p1_id: 'p1', p2_id: 'p2', p3_id: 'p3' });
+    assert.equal(h.lastCompletion().statusTone, 'success');
+  });
+
+  test('R3-8: hanging GET /sessions/{id}/questions times out, aborts signal, exits sending state, and shows retry button', async () => {
+    let aborted = false;
+    const finalized = [];
+    const p1Session = makeSession('p1', 1, 'in_progress', []);
+    const p2Session = makeSession('p2', 2, 'in_progress', []);
+    const h = createHarness({
+      sessions: { p1: p1Session, p2: p2Session },
+      questionsBySession: {
+        p1: makeQuestions(1, 1),
+        p2: (opts) => new Promise(() => {
+          if (opts && opts.signal) {
+            opts.signal.addEventListener('abort', () => { aborted = true; });
+          }
+        }),
+      },
+      getTimeoutMs: 25,
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p1' });
+    h.controller.replaceChain(['p1', 'p2']);
+    h.app.__test.setChain(['p1', 'p2'], 1, p1Session, makeQuestions(1, 1), 0);
+
+    await h.app.__test.finalize();
+
+    assert.equal(aborted, true);
+    assert.equal(finalized.length, 0);
+    const snap = h.lastCompletion();
+    assert.equal(snap.title, 'Chưa kiểm tra được đủ câu trả lời');
+    assert.equal(snap.statusTone, 'error');
+    assert.equal(snap.retryVisible, true);
+    assert.equal(snap.retryDisabled, false);
+    assert.equal(snap.retryLabel, 'Thử kiểm tra lại');
+  });
+
+  test('R3-9: hanging GET in reRecordRejectedAnswer times out, releases guard, keeps rejected list, and retry opens target', async () => {
+    let aborted = false;
+    let hangNext = false;
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const p1Session = makeSession('p1', 1, 'in_progress', ['p1-q1']);
+    const p2Session = makeSession('p2', 2, 'in_progress', ['p2-q1']);
+    const h = createHarness({
+      sessions: {
+        p1: (opts) => {
+          if (hangNext) {
+            hangNext = false;
+            return new Promise(() => {
+              if (opts && opts.signal) {
+                opts.signal.addEventListener('abort', () => { aborted = true; });
+              }
+            });
+          }
+          return p1Session;
+        },
+        p2: p2Session,
+      },
+      questionsBySession: { p1: q1, p2: q2 },
+      getTimeoutMs: 25,
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p2' });
+    h.controller.replaceChain(['p1', 'p2']);
+    h.app.__test.setChain(['p1', 'p2'], 2, p2Session, q2, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    hangNext = true;
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(aborted, true);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+    assert.equal(h.lastCompletion().statusTone, 'error');
+    assert.equal(h.lastCompletion().reRecordVisible, true);
+
+    // Retry works because _ftReRecordChecking was released in finally.
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(h.app.__test.getState().reRecordActive, true);
+    assert.equal(h.app.__test.getState().sessionId, 'p1');
+    assert.equal(h.app.__test.getState().currentQuestionId, 'p1-q2');
+  });
+
+  test('R3-10: hanging GET in _openNextReRecordTarget times out without dropping target from queue, and retry opens it', async () => {
+    let aborted = false;
+    let p1Reads = 0;
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const p1Session = makeSession('p1', 1, 'in_progress', ['p1-q1']);
+    const p2Session = makeSession('p2', 2, 'in_progress', ['p2-q1']);
+    const h = createHarness({
+      sessions: {
+        p1: (opts) => {
+          p1Reads += 1;
+          // Call 1: reRecordRejectedAnswer() receipt check succeeds.
+          // Call 2: _openNextReRecordTarget() GET /sessions/p1 hangs.
+          if (p1Reads === 2) {
+            return new Promise(() => {
+              if (opts && opts.signal) {
+                opts.signal.addEventListener('abort', () => { aborted = true; });
+              }
+            });
+          }
+          return p1Session;
+        },
+        p2: p2Session,
+      },
+      questionsBySession: { p1: q1, p2: q2 },
+      getTimeoutMs: 25,
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p2' });
+    h.controller.replaceChain(['p1', 'p2']);
+    h.app.__test.setChain(['p1', 'p2'], 2, p2Session, q2, 0);
+    // Reject p1-q2 via controller directly so _ftPartCache['p1'] is still empty.
+    h.controller.markServerConfirmed('p1', ['p1-q1']);
+    h.controller.replaceRejected([
+      { sessionId: 'p1', questionId: 'p1-q2', part: 1, code: 'missing_response' },
+    ]);
+
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(aborted, true);
+    assert.equal(h.lastCompletion().statusTone, 'error');
+    assert.equal(h.lastCompletion().reRecordVisible, true);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    // Retry reRecordRejectedAnswer() opens the exact target without losing it.
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(h.app.__test.getState().reRecordActive, true);
+    assert.equal(h.app.__test.getState().sessionId, 'p1');
+    assert.equal(h.app.__test.getState().currentQuestionId, 'p1-q2');
   });
 });
