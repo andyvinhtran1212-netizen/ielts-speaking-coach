@@ -24,6 +24,8 @@ driven by the test suite / curl until the admin page lands (Sprint 20.3/20.8).
 
 from __future__ import annotations
 
+import uuid
+
 import asyncio
 import logging
 import secrets
@@ -227,6 +229,13 @@ def _l3_test_rows(
 ) -> tuple[list[dict], int]:
     """All L3 tests, normalised — for splicing into the 'Tất cả' view so L3
     shows as test rows, not raw passages (l3-action-consistency)."""
+    from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
+
+    non_current_ids = (
+        fetch_non_current_entity_ids(supabase_admin, "reading_test")
+        if not include_exam_copies and not exam_copies_only and status != "archived"
+        else set()
+    )
     rows: list[dict] = []
     total: int | None = None
     for start in range(0, last_index + 1, _LIST_PAGE_SIZE):
@@ -248,6 +257,7 @@ def _l3_test_rows(
             include_exam_copies=include_exam_copies,
             exam_copies_only=exam_copies_only,
         )
+        q = exclude_non_current_query(q, non_current_ids)
         result = q.execute()
         page_total = _exact_count(result, "reading_tests")
         if total is not None and page_total != total:
@@ -321,6 +331,13 @@ async def list_reading_content(
             include_exam_copies=include_exam_copies,
             exam_copies_only=exam_copies_only,
         )
+        if not include_exam_copies and not exam_copies_only and status != "archived":
+            from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
+
+            non_current_ids = await asyncio.to_thread(
+                fetch_non_current_entity_ids, supabase_admin, "reading_test"
+            )
+            q = exclude_non_current_query(q, non_current_ids)
         res = q.execute()
         return {
             "items":  [_normalise_l3_test_row(r) for r in (res.data or [])],
@@ -983,6 +1000,133 @@ def _archived_test_message(test_uuid: str | None) -> str:
     return "Mã này là bản đã cất. Hãy dùng mã khác."
 
 
+def _load_reading_test_for_versioning(test_id: str) -> tuple[dict | None, list[dict], list[dict]]:
+    """Read existing reading_tests row + passages + questions for diff/inherit."""
+    res = (
+        supabase_admin.table("reading_tests")
+        .select("*")
+        .eq("test_id", test_id)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None) or []
+    if not rows or not isinstance(rows[0], dict):
+        return None, [], []
+    test_row = dict(rows[0])
+    test_uuid = str(test_row["id"])
+    passages = list(
+        (
+            supabase_admin.table("reading_passages")
+            .select("id,test_id,passage_order,title,slug,body_markdown,library")
+            .eq("test_id", test_uuid)
+            .eq("library", "l3_test")
+            .execute()
+            .data
+        ) or []
+    )
+    passage_ids = [str(p["id"]) for p in passages if p.get("id")]
+    questions: list[dict] = []
+    if passage_ids:
+        questions = list(
+            (
+                supabase_admin.table("reading_questions")
+                .select("id,passage_id,q_num,question_type,prompt,payload,answer,explanation")
+                .in_("passage_id", passage_ids)
+                .execute()
+                .data
+            ) or []
+        )
+    return test_row, passages, questions
+
+
+def _persist_reading_replacement_draft(
+    plan: dict,
+    admin: dict,
+    existing_row: dict,
+    *,
+    test_type: str | None = None,
+) -> tuple[str, int]:
+    """Create a replacement draft inheriting course_level, cohorts, and access flags.
+
+    Written BEFORE calling ``fn_replace_content_version`` (Rule 5 & Rule 6):
+    - Inherits ``course_level``, ``is_public``, ``exam_only``, ``public_practice_enabled``
+      and ``exam_content_cohorts``.
+    - Forces ``web_explanation_mode = 'disabled'`` (never auto-copies explanations).
+    - NEVER copies password hashes or share tokens.
+    """
+    from services.content_versions import build_inherit_policy_fields, copy_exam_content_cohorts
+
+    short = str(uuid.uuid4())[:8]
+    base_code = str(plan["test_row"].get("test_id") or existing_row.get("test_id") or "READING")
+    draft_code = f"{base_code}-DRAFT-{short}"
+
+    draft_payload = dict(plan["test_row"])
+    draft_payload["test_id"] = draft_code
+    draft_payload["status"] = "draft"
+    draft_payload["created_by"] = admin["id"]
+    if test_type is not None:
+        draft_payload["test_type"] = test_type
+    # Preserve existing metadata WITHOUT lock password or share token.
+    base_meta = dict(draft_payload.get("metadata") or {})
+    base_meta.pop("lock", None)
+    base_meta.pop("share", None)
+    draft_payload["metadata"] = base_meta
+    draft_payload.update(build_inherit_policy_fields(existing_row))
+
+    inserted = supabase_admin.table("reading_tests").insert(draft_payload).execute()
+    if not getattr(inserted, "data", None):
+        raise HTTPException(500, "Không lưu được bản nháp thay thế.")
+    draft_id = str(inserted.data[0]["id"])
+
+    copy_exam_content_cohorts(supabase_admin, "reading", str(existing_row["id"]), draft_id)
+
+    slug_map: dict[str, str] = {}
+    for prow in plan["passage_rows"]:
+        orig_slug = str(prow.get("slug") or "")
+        draft_slug = f"{orig_slug}-draft-{short}" if orig_slug else f"p-{short}"
+        p_payload = dict(prow)
+        p_payload["test_id"] = draft_id
+        p_payload["slug"] = draft_slug
+        p_payload["created_by"] = admin["id"]
+        pr = supabase_admin.table("reading_passages").insert(p_payload).execute()
+        if not getattr(pr, "data", None):
+            raise HTTPException(500, "Không lưu được passage cho bản nháp thay thế.")
+        slug_map[orig_slug] = str(pr.data[0]["id"])
+
+    total_qs = 0
+    for orig_slug, q_rows_partial in plan["passage_questions"]:
+        pid = slug_map.get(str(orig_slug))
+        if not pid or not q_rows_partial:
+            continue
+        q_rows = [dict(r, passage_id=pid) for r in q_rows_partial]
+        supabase_admin.table("reading_questions").insert(q_rows).execute()
+        total_qs += len(q_rows)
+    return draft_id, total_qs
+
+
+def _resolve_reading_test_uuid(test_id_or_uuid: str) -> dict:
+    res = (
+        supabase_admin.table("reading_tests")
+        .select("id,test_id,title,status")
+        .eq("test_id", test_id_or_uuid)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None) or []
+    if not rows:
+        res = (
+            supabase_admin.table("reading_tests")
+            .select("id,test_id,title,status")
+            .eq("id", test_id_or_uuid)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None) or []
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy đề đọc.")
+    return dict(rows[0])
+
+
 async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
@@ -1015,6 +1159,47 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     result["warnings"].append(
                         await asyncio.to_thread(_archived_test_message, existing_id)
                     )
+                elif existing_id:
+                    from services.content_versions import (
+                        check_paper_dependencies,
+                        classify_reading_import_diff,
+                        count_all_attempts,
+                        count_submitted_attempts,
+                        format_replace_dry_run_warning,
+                        get_version_info,
+                        should_replace_instead_of_overwrite,
+                    )
+
+                    ex_row, ex_passages, ex_questions = await asyncio.to_thread(
+                        _load_reading_test_for_versioning, parsed.test_id
+                    )
+                    if ex_row is not None:
+                        dry_plan = build_reading_test_payloads(parsed)
+                        diff = classify_reading_import_diff(ex_passages, ex_questions, dry_plan)
+                        if diff["mode"] == "answer_key_only":
+                            result["warnings"].append(
+                                "Chỉ thay đổi đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2a)."
+                            )
+                        else:
+                            submitted = await asyncio.to_thread(
+                                count_submitted_attempts, supabase_admin, "reading_test", existing_id
+                            )
+                            total_att = await asyncio.to_thread(
+                                count_all_attempts, supabase_admin, "reading_test", existing_id
+                            )
+                            deps = await asyncio.to_thread(
+                                check_paper_dependencies, supabase_admin, "reading", existing_id
+                            )
+                            if should_replace_instead_of_overwrite(
+                                ex_row, has_attempts=total_att > 0, has_deps=bool(deps)
+                            ):
+                                v_info = await asyncio.to_thread(
+                                    get_version_info, supabase_admin, "reading_test", existing_id
+                                )
+                                result["warnings"].append(
+                                    format_replace_dry_run_warning(v_info["version_no"], submitted)
+                                )
+                                result["warnings"].append("Bản mới chưa có lời giải web.")
             if parsed.test_id and not getattr(parsed, "time_limit_minutes_explicit", False):
                 existing_limit = await asyncio.to_thread(
                     _lookup_existing_l3_time_limit, parsed.test_id
@@ -1055,6 +1240,93 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         if existing_status == "archived":
             msg = await asyncio.to_thread(_archived_test_message, existing_id)
             raise HTTPException(409, msg)
+
+    if parsed.test_id and existing_status is not None and existing_id is not None:
+        from services.content_versions import (
+            call_apply_in_place_edit,
+            call_replace_content_version,
+            check_paper_dependencies,
+            classify_reading_import_diff,
+            count_all_attempts,
+            should_replace_instead_of_overwrite,
+        )
+
+        ex_row, ex_passages, ex_questions = await asyncio.to_thread(
+            _load_reading_test_for_versioning, parsed.test_id
+        )
+        if ex_row is not None:
+            diff = classify_reading_import_diff(ex_passages, ex_questions, plan)
+            if diff["mode"] == "answer_key_only":
+                # Luật 2a (D-883): answer-only fix runs in-place via atomic log+update RPC,
+                # even when open class assignments exist.
+                rpc_res = await asyncio.to_thread(
+                    call_apply_in_place_edit,
+                    supabase_admin,
+                    kind="reading_test",
+                    entity_id=existing_id,
+                    updates=diff["updates"],
+                    changed_fields=diff.get("changed_fields") or ["answer"],
+                    change_type="answer_key_fix",
+                    reason="import_answer_key_fix",
+                    actor_id=admin.get("id"),
+                )
+                result["committed_id"] = existing_id
+                result["action"] = "answer_key_fixed"
+                result["log_id"] = rpc_res.get("log_id")
+                result["updated_count"] = rpc_res.get("updated_count")
+                return result
+
+            total_att = await asyncio.to_thread(
+                count_all_attempts, supabase_admin, "reading_test", existing_id
+            )
+            deps = await asyncio.to_thread(
+                check_paper_dependencies, supabase_admin, "reading", existing_id
+            )
+            if should_replace_instead_of_overwrite(
+                ex_row, has_attempts=total_att > 0, has_deps=bool(deps)
+            ):
+                # Rule 1 + Rule 5/6: never overwrite published or attempted papers.
+                # Create draft carrying inherited course_level, cohorts, and access
+                # flags (NO password/share, web_explanation_mode='disabled') BEFORE RPC.
+                draft_id, total_qs = await asyncio.to_thread(
+                    _persist_reading_replacement_draft,
+                    plan,
+                    admin,
+                    ex_row,
+                    test_type=test_type,
+                )
+                try:
+                    rpc_res = await asyncio.to_thread(
+                        call_replace_content_version,
+                        supabase_admin,
+                        kind="reading_test",
+                        old_entity_id=existing_id,
+                        new_entity_id=draft_id,
+                        actor_id=admin.get("id"),
+                        reason="import_replace",
+                        mode="replace",
+                    )
+                except HTTPException as exc:
+                    if exc.status_code == 409:
+                        # Rule 3: keep draft saved so admin sees exact blocker.
+                        raise HTTPException(
+                            409,
+                            {
+                                "message": exc.detail,
+                                "draft_id": draft_id,
+                                "action": "draft_saved",
+                                "dependencies": deps,
+                            },
+                        ) from exc
+                    raise
+                result["committed_id"] = draft_id
+                result["replaced_id"] = existing_id
+                result["action"] = "replaced"
+                result["version_no"] = rpc_res.get("new_version_no")
+                result["old_code"] = rpc_res.get("old_code")
+                result["question_count"] = total_qs
+                result["warnings"].append("Bản mới chưa có lời giải web.")
+                return result
 
     if parsed.test_id:
         try:
@@ -1940,3 +2212,100 @@ async def admin_preview_reading_test(
     out = _assemble_reading_review(synthetic, None)
     out["preview"] = True                  # let the page label itself honestly
     return out
+
+
+# ── Mục 727 PR V2: Reading version history & reuse ───────────────────────────
+
+@router.get("/tests/{test_id}/versions")
+async def list_reading_test_versions(
+    test_id: str,
+    authorization: str | None = Header(None),
+):
+    """Return version lineage for a Reading test (never returns change-log ``before``)."""
+    await require_admin(authorization)
+    from services.content_versions import get_version_history
+
+    test_row = await asyncio.to_thread(_resolve_reading_test_uuid, test_id)
+    return await asyncio.to_thread(
+        get_version_history, supabase_admin, "reading_test", str(test_row["id"])
+    )
+
+
+def _fetch_reading_test_version_row(target_id: str) -> dict | None:
+    row_res = (
+        supabase_admin.table("reading_tests")
+        .select("id,test_id,title,module,status,time_limit_minutes,passage_count,total_questions,created_at,updated_at")
+        .eq("id", target_id)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(row_res, "data", None) or []
+    return dict(rows[0]) if rows and isinstance(rows[0], dict) else None
+
+
+@router.get("/tests/{test_id}/versions/{version_id}")
+async def get_reading_test_version_detail(
+    test_id: str,
+    version_id: str,
+    authorization: str | None = Header(None),
+):
+    """Read-only inspection of one version belonging to the same Reading family."""
+    await require_admin(authorization)
+    from services.content_versions import (
+        count_submitted_attempts,
+        get_version_info,
+        resolve_version_entity_id,
+    )
+
+    test_row = await asyncio.to_thread(_resolve_reading_test_uuid, test_id)
+    target_id = await asyncio.to_thread(
+        resolve_version_entity_id, supabase_admin, "reading_test", str(test_row["id"]), version_id
+    )
+    row = await asyncio.to_thread(_fetch_reading_test_version_row, target_id)
+    if row is None:
+        raise HTTPException(404, "Không tìm thấy phiên bản đề đọc.")
+    info = await asyncio.to_thread(get_version_info, supabase_admin, "reading_test", target_id)
+    submitted = await asyncio.to_thread(
+        count_submitted_attempts, supabase_admin, "reading_test", target_id
+    )
+    return {
+        "read_only": True,
+        "version": {**info, "submitted_attempt_count": submitted},
+        "test": row,
+    }
+
+
+@router.post("/tests/{test_id}/versions/{version_id}/reuse")
+async def reuse_reading_test_version(
+    test_id: str,
+    version_id: str,
+    authorization: str | None = Header(None),
+):
+    """Restore an old Reading version as current via migration 521 RPC (mode='reuse')."""
+    admin = await require_admin(authorization)
+    from services.content_versions import (
+        call_replace_content_version,
+        get_version_history,
+        resolve_version_entity_id,
+    )
+
+    test_row = await asyncio.to_thread(_resolve_reading_test_uuid, test_id)
+    target_id = await asyncio.to_thread(
+        resolve_version_entity_id, supabase_admin, "reading_test", str(test_row["id"]), version_id
+    )
+    history = await asyncio.to_thread(
+        get_version_history, supabase_admin, "reading_test", str(test_row["id"])
+    )
+    current_id = str(history["current_entity_id"])
+    if current_id == target_id:
+        raise HTTPException(409, "Phiên bản này đang là bản hiện hành.")
+    return await asyncio.to_thread(
+        call_replace_content_version,
+        supabase_admin,
+        kind="reading_test",
+        old_entity_id=current_id,
+        new_entity_id=target_id,
+        actor_id=admin.get("id"),
+        reason="admin_reuse",
+        mode="reuse",
+    )

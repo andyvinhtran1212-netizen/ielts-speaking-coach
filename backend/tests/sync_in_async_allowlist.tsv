@@ -589,10 +589,9 @@ routers/listening/admin_import.py::admin_import_drill_commit::db.execute	4	G1	Ex
 routers/listening/admin_import.py::admin_import_drill_commit::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/admin_import.py::admin_import_drill_commit::routers.listening.admin_import.admin_import_drill_commit._rollback	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/admin_import.py::admin_import_drill_dry_run::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_import_fulltest_commit::db.execute	4	G1	Existing inline sync DB execution; offload in G1.
+routers/listening/admin_import.py::admin_import_fulltest_commit::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/admin_import.py::admin_import_fulltest_commit::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/admin_import.py::admin_import_fulltest_commit::routers.listening.admin_import.admin_import_fulltest_commit._rollback	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_import_fulltest_dry_run::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::routers.listening.dictation._all_dictation_user_ids	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::routers.listening.dictation._dictation_list_rows_for_users	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.

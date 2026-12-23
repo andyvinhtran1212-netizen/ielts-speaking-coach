@@ -1123,6 +1123,13 @@ async def list_reading_tests(
     )
     if cam_hidden:
         hidden_ids = sorted(set(hidden_ids) | set(cam_hidden))
+    from services.content_versions import fetch_non_current_entity_ids
+
+    non_current_ids = await asyncio.to_thread(
+        fetch_non_current_entity_ids, supabase_admin, "reading_test"
+    )
+    if non_current_ids:
+        hidden_ids = sorted(set(hidden_ids) | non_current_ids)
 
     q = (
         supabase_admin.table("reading_public_practice_catalog")

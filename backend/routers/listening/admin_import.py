@@ -148,6 +148,13 @@ async def admin_list_listening_tests(
         include_exam_copies=include_exam_copies,
         exam_copies_only=exam_copies_only,
     )
+    if not include_exam_copies and not exam_copies_only and status != "archived":
+        from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
+
+        non_current_ids = await run_in_threadpool(
+            fetch_non_current_entity_ids, supabase_admin, "listening_test"
+        )
+        q = exclude_non_current_query(q, non_current_ids)
 
     q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="id")
     res = q.execute()
@@ -726,6 +733,112 @@ def _append_listening_dup_warnings(
         preview["warnings"] = list(preview.get("warnings") or []) + dup_warnings
 
 
+def _load_active_listening_test_for_versioning(test_id_external: str) -> tuple[dict | None, list[dict], list[dict]]:
+    res = (
+        supabase_admin.table("listening_tests")
+        .select("*")
+        .eq("test_id", test_id_external)
+        .neq("status", "archived")
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None) or []
+    if not rows or not isinstance(rows[0], dict):
+        return None, [], []
+    test_row = dict(rows[0])
+    tid = str(test_row["id"])
+    sections = list(
+        (
+            supabase_admin.table("listening_content")
+            .select("id,test_id,section_num,transcript")
+            .eq("test_id", tid)
+            .execute()
+            .data
+        ) or []
+    )
+    cids = [str(s["id"]) for s in sections if s.get("id")]
+    exercises: list[dict] = []
+    if cids:
+        exercises = list(
+            (
+                supabase_admin.table("listening_exercises")
+                .select("id,content_id,exercise_type,order_num,payload")
+                .in_("content_id", cids)
+                .execute()
+                .data
+            ) or []
+        )
+    return test_row, sections, exercises
+
+
+def _resolve_listening_test_row(test_id_or_uuid: str) -> dict:
+    res = (
+        supabase_admin.table("listening_tests")
+        .select("id,test_id,title,status,test_type,created_at,updated_at")
+        .eq("id", test_id_or_uuid)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None) or []
+    if not rows:
+        res = (
+            supabase_admin.table("listening_tests")
+            .select("id,test_id,title,status,test_type,created_at,updated_at")
+            .eq("test_id", test_id_or_uuid)
+            .neq("status", "archived")
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None) or []
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy đề Listening.")
+    return dict(rows[0])
+
+
+def _fetch_listening_test_version_row(target_id: str) -> dict | None:
+    res = (
+        supabase_admin.table("listening_tests")
+        .select("id,test_id,title,status,test_type,created_at,updated_at")
+        .eq("id", target_id)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None) or []
+    return dict(rows[0]) if rows and isinstance(rows[0], dict) else None
+
+
+def _listening_dry_run_version_warnings(result, qp_text: str, test_id_external: str) -> tuple[bool, list[str]]:
+    """Return (has_active, warnings) for Listening full-test dry-run (mục 727 PR V2)."""
+    from services.content_versions import (
+        check_paper_dependencies,
+        classify_listening_import_diff,
+        count_all_attempts,
+        count_submitted_attempts,
+        format_replace_dry_run_warning,
+        get_version_info,
+        should_replace_instead_of_overwrite,
+    )
+
+    ex_row, ex_sections, ex_exercises = _load_active_listening_test_for_versioning(test_id_external)
+    if ex_row is None:
+        return False, []
+    incoming_sections = listening_fulltest_import.build_section_persistence(result, qp_text)
+    diff = classify_listening_import_diff(ex_sections, ex_exercises, incoming_sections)
+    if diff["mode"] == "answer_key_only":
+        return True, ["Chỉ thay đổi đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2a)."]
+    eid = str(ex_row["id"])
+    submitted = count_submitted_attempts(supabase_admin, "listening_test", eid)
+    total_att = count_all_attempts(supabase_admin, "listening_test", eid)
+    deps = check_paper_dependencies(supabase_admin, "listening", eid)
+    if should_replace_instead_of_overwrite(ex_row, has_attempts=total_att > 0, has_deps=bool(deps)):
+        v_info = get_version_info(supabase_admin, "listening_test", eid)
+        return True, [
+            format_replace_dry_run_warning(v_info["version_no"], submitted),
+            "Bản mới chưa có lời giải web.",
+        ]
+    return True, []
+
+
 @admin_router.post("/import-fulltest")
 async def admin_import_fulltest_dry_run(
     question_paper: UploadFile = File(...),
@@ -755,19 +868,15 @@ async def admin_import_fulltest_dry_run(
 
     preview = result.as_preview()
 
-    # Surface a duplicate ACTIVE test_id (archived rows are reusable).
+    # Surface version replacement / Luật 2a preview warnings when an active test_id exists.
     test_id_external = (result.metadata or {}).get("test_id")
     if test_id_external:
-        dup = (
-            supabase_admin.table("listening_tests")
-            .select("id,status").eq("test_id", test_id_external)
-            .neq("status", "archived").limit(1).execute()
+        has_active, v_warnings = await run_in_threadpool(
+            _listening_dry_run_version_warnings, result, qp_bytes.decode("utf-8"), test_id_external
         )
-        if dup.data:
-            preview.setdefault("warnings", []).append(
-                f"Test ID '{test_id_external}' đang ACTIVE (status={dup.data[0].get('status')}) "
-                f"— archive bản cũ trước khi import lại, hoặc đổi test_id.")
+        if has_active:
             preview["duplicate_test_id"] = True
+            preview.setdefault("warnings", []).extend(v_warnings)
 
     sections = _fulltest_dup_sections(result)
     await asyncio.to_thread(
@@ -803,7 +912,7 @@ async def admin_import_fulltest_commit(
     No migration (Pattern #15)."""
     from services import listening_audio
 
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
 
     qp_bytes  = _read_text_upload(question_paper, "Question Paper", exts=(".md", ".markdown"))
     sol_bytes = _read_text_upload(solution,       "Solution",       exts=(".md", ".markdown"))
@@ -845,25 +954,72 @@ async def admin_import_fulltest_commit(
     if av["errors"]:
         raise HTTPException(422, "; ".join(av["errors"]))
 
-    # Duplicate ACTIVE test_id guard (archived rows are fine).
-    dup = (
-        supabase_admin.table("listening_tests")
-        .select("id,status").eq("test_id", test_id_external)
-        .neq("status", "archived").limit(1).execute()
+    # Active test_id check (mục 727 PR V2):
+    # - answer_key_only (Luật 2a) -> atomic in-place log + edit RPC (allowed with open assignments).
+    # - published / attempted / referenced -> create replacement draft inheriting policy/cohorts
+    #   and swap atomically via fn_replace_content_version (blocked -> 409 keeping draft).
+    replacing_existing: dict | None = None
+    existing_deps: list[dict] = []
+    ex_row, ex_sections, ex_exercises = await run_in_threadpool(
+        _load_active_listening_test_for_versioning, test_id_external
     )
-    if dup.data:
-        raise HTTPException(
-            422, f"Test ID '{clip_user_value(test_id_external)}' đang ACTIVE (status={dup.data[0].get('status')}) "
-                 f"— archive bản cũ rồi import lại, hoặc đổi test_id.")
+    if ex_row is not None:
+        from services.content_versions import (
+            call_apply_in_place_edit,
+            check_paper_dependencies,
+            classify_listening_import_diff,
+            count_all_attempts,
+            should_replace_instead_of_overwrite,
+        )
+
+        incoming_sections_probe = listening_fulltest_import.build_section_persistence(
+            res, qp_bytes.decode("utf-8")
+        )
+        diff = classify_listening_import_diff(ex_sections, ex_exercises, incoming_sections_probe)
+        if diff["mode"] == "answer_key_only":
+            rpc_res = await run_in_threadpool(
+                call_apply_in_place_edit,
+                supabase_admin,
+                kind="listening_test",
+                entity_id=str(ex_row["id"]),
+                updates=diff["updates"],
+                changed_fields=diff.get("changed_fields") or ["answer"],
+                change_type="answer_key_fix",
+                reason="import_answer_key_fix",
+                actor_id=admin.get("id") if isinstance(admin, dict) else None,
+            )
+            return {
+                "id": str(ex_row["id"]),
+                "test_id": test_id_external,
+                "action": "answer_key_fixed",
+                "log_id": rpc_res.get("log_id"),
+                "updated_count": rpc_res.get("updated_count"),
+                "warnings": res.warnings,
+            }
+        eid = str(ex_row["id"])
+        total_att = await run_in_threadpool(
+            count_all_attempts, supabase_admin, "listening_test", eid
+        )
+        existing_deps = await run_in_threadpool(
+            check_paper_dependencies, supabase_admin, "listening", eid
+        )
+        if not should_replace_instead_of_overwrite(
+            ex_row, has_attempts=total_att > 0, has_deps=bool(existing_deps)
+        ):
+            raise HTTPException(
+                422, f"Test ID '{clip_user_value(test_id_external)}' đang ACTIVE (status={ex_row.get('status')}) "
+                     f"— archive bản cũ rồi import lại, hoặc đổi test_id.")
+        replacing_existing = ex_row
 
     test_uuid = str(uuid.uuid4())
     offsets = res.metadata.get("section_offsets") or {}
+    draft_test_code = f"{test_id_external}-DRAFT-{test_uuid[:8]}" if replacing_existing else test_id_external
 
     # 1) listening_tests row (full_premixed; audio path set after upload).
     storage_path = f"tests/{test_uuid}/full.mp3"
     test_payload = {
         "id":                          test_uuid,
-        "test_id":                     test_id_external,
+        "test_id":                     draft_test_code,
         "title":                       res.metadata.get("title") or test_id_external,
         "version":                     res.metadata.get("format_version") or "1.0",
         "band_target":                 res.metadata.get("band_target"),
@@ -885,6 +1041,12 @@ async def admin_import_fulltest_commit(
         "status":                      "draft",
         "is_public":                   False,
     }
+    if replacing_existing is not None:
+        from services.content_versions import build_inherit_policy_fields
+
+        # Rule 5 & Rule 6: inherit course_level + visibility flags (NO password/share)
+        # and force web_explanation_mode='disabled' BEFORE calling replace RPC.
+        test_payload.update(build_inherit_policy_fields(replacing_existing))
     # ── Persist ALL-OR-NOTHING with full rollback ────────────────────
     # Postgres has no cross-statement transaction over PostgREST here, so on ANY
     # failure we explicitly delete everything created (exercises → content →
@@ -949,6 +1111,56 @@ async def admin_import_fulltest_commit(
         raise HTTPException(
             500, "Lỗi khi lưu full-test (đã rollback sạch, không để lại rác). Vui lòng thử lại.") from None
 
+    if replacing_existing is not None:
+        from services.content_versions import call_replace_content_version, copy_exam_content_cohorts
+
+        await run_in_threadpool(
+            copy_exam_content_cohorts,
+            supabase_admin,
+            "listening",
+            str(replacing_existing["id"]),
+            test_uuid,
+        )
+        try:
+            rpc_res = await run_in_threadpool(
+                call_replace_content_version,
+                supabase_admin,
+                kind="listening_test",
+                old_entity_id=str(replacing_existing["id"]),
+                new_entity_id=test_uuid,
+                actor_id=admin.get("id") if isinstance(admin, dict) else None,
+                reason="import_replace",
+                mode="replace",
+            )
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                # Rule 3: keep draft saved so admin sees exact blocker.
+                raise HTTPException(
+                    409,
+                    {
+                        "message": exc.detail,
+                        "draft_id": test_uuid,
+                        "action": "draft_saved",
+                        "dependencies": existing_deps,
+                    },
+                ) from exc
+            raise
+        return {
+            "id":                test_uuid,
+            "replaced_id":       str(replacing_existing["id"]),
+            "test_id":           test_id_external,
+            "old_code":          rpc_res.get("old_code"),
+            "version_no":        rpc_res.get("new_version_no"),
+            "action":            "replaced",
+            "status":            "published",
+            "sections_created":  sections_created,
+            "exercises_created": exercises_created,
+            "audio": {"storage_path": storage_path,
+                      "duration_seconds": av["duration_seconds"],
+                      "size_bytes": av["size_bytes"]},
+            "warnings":          list(res.warnings or []) + ["Bản mới chưa có lời giải web."],
+        }
+
     return {
         "id":                test_uuid,
         "test_id":           test_id_external,
@@ -976,7 +1188,7 @@ async def _publish_drill(
     """
     from services import listening_audio
 
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
     identifier = str(drill_id)
     tests = (supabase_admin.table("listening_tests").select("*")
              .eq("id", identifier).limit(1).execute().data or [])
@@ -1098,7 +1310,7 @@ async def admin_sync_drill(
     """
     from services import listening_audio
 
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
     sj = _read_json_upload(source_json, "Source JSON")
     source_json.file.seek(0)
     source_hash = hashlib.sha256(source_json.file.read()).hexdigest()
@@ -1319,7 +1531,7 @@ async def admin_import_drill_commit(
     explicit rollback (no PostgREST transaction), same guard as full-test."""
     from services import listening_audio
 
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
 
     sj = _read_json_upload(source_json, "Source JSON")
     timings_dict = _read_json_upload(timings, "timings.json") if timings is not None else None
@@ -1469,3 +1681,88 @@ async def admin_import_drill_commit(
                               if audio_bytes else
                               "Đã import metadata (chưa có audio) — thêm audio rồi publish."),
     }
+
+
+# ── Mục 727 PR V2: Listening version history & reuse ──────────────────────────
+
+@admin_router.get("/tests/{test_id}/versions")
+async def list_listening_test_versions(
+    test_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Return version lineage for a Listening test (never returns change-log ``before``)."""
+    await require_admin(authorization)
+    from services.content_versions import get_version_history
+
+    test_row = await run_in_threadpool(_resolve_listening_test_row, test_id)
+    return await run_in_threadpool(
+        get_version_history, supabase_admin, "listening_test", str(test_row["id"])
+    )
+
+
+@admin_router.get("/tests/{test_id}/versions/{version_id}")
+async def get_listening_test_version_detail(
+    test_id: str,
+    version_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Read-only inspection of one version belonging to the same Listening family."""
+    await require_admin(authorization)
+    from services.content_versions import (
+        count_submitted_attempts,
+        get_version_info,
+        resolve_version_entity_id,
+    )
+
+    test_row = await run_in_threadpool(_resolve_listening_test_row, test_id)
+    target_id = await run_in_threadpool(
+        resolve_version_entity_id, supabase_admin, "listening_test", str(test_row["id"]), version_id
+    )
+    row = await run_in_threadpool(_fetch_listening_test_version_row, target_id)
+    if row is None:
+        raise HTTPException(404, "Không tìm thấy phiên bản đề Listening.")
+    info = await run_in_threadpool(get_version_info, supabase_admin, "listening_test", target_id)
+    submitted = await run_in_threadpool(
+        count_submitted_attempts, supabase_admin, "listening_test", target_id
+    )
+    return {
+        "read_only": True,
+        "version": {**info, "submitted_attempt_count": submitted},
+        "test": row,
+    }
+
+
+@admin_router.post("/tests/{test_id}/versions/{version_id}/reuse")
+async def reuse_listening_test_version(
+    test_id: str,
+    version_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Restore an old Listening version as current via migration 521 RPC (mode='reuse')."""
+    admin = await require_admin(authorization)
+    from services.content_versions import (
+        call_replace_content_version,
+        get_version_history,
+        resolve_version_entity_id,
+    )
+
+    test_row = await run_in_threadpool(_resolve_listening_test_row, test_id)
+    target_id = await run_in_threadpool(
+        resolve_version_entity_id, supabase_admin, "listening_test", str(test_row["id"]), version_id
+    )
+    history = await run_in_threadpool(
+        get_version_history, supabase_admin, "listening_test", str(test_row["id"])
+    )
+    current_id = str(history["current_entity_id"])
+    if current_id == target_id:
+        raise HTTPException(409, "Phiên bản này đang là bản hiện hành.")
+    return await run_in_threadpool(
+        call_replace_content_version,
+        supabase_admin,
+        kind="listening_test",
+        old_entity_id=current_id,
+        new_entity_id=target_id,
+        actor_id=admin.get("id") if isinstance(admin, dict) else None,
+        reason="admin_reuse",
+        mode="reuse",
+    )

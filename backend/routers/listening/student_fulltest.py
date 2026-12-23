@@ -1150,6 +1150,13 @@ async def list_published_listening_tests(
         filters={"status": "published", "is_public": True},
     )
     hidden_test_ids.update(cam_hidden)
+    from services.content_versions import fetch_non_current_entity_ids
+
+    non_current_ids = await run_in_threadpool(
+        fetch_non_current_entity_ids, supabase_admin, "listening_test"
+    )
+    if non_current_ids:
+        hidden_test_ids.update(non_current_ids)
 
     q = (
         supabase_admin.table("listening_public_practice_catalog")

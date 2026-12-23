@@ -5515,8 +5515,14 @@ def admin_available_reading_tests(
     this intentionally does NOT exclude reading_test_ids already reserved by
     another mock exam — a reading test may be reused across multiple mock
     exams (2026-07-12)."""
+    from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
     from services.exam_copy_visibility import apply_exam_copy_filter
 
+    non_current_ids = (
+        fetch_non_current_entity_ids(supabase_admin, "reading_test")
+        if not include_exam_copies
+        else set()
+    )
     columns = (
         "id,test_id,title,module,time_limit_minutes,passage_count,"
         "total_questions,band_target,metadata,is_public,exam_only,"
@@ -5538,6 +5544,7 @@ def admin_available_reading_tests(
             .range(offset, offset + page_size - 1)
         )
         q = apply_exam_copy_filter(q, include_exam_copies=include_exam_copies)
+        q = exclude_non_current_query(q, non_current_ids)
         res = q.execute()
         batch = res.data or []
         rows.extend(batch)
@@ -5565,6 +5572,7 @@ def admin_exam_picker_page(
     selected_id: str | None = None,
 ) -> dict:
     """Page the canonical published/active source, before the UI selects it."""
+    from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
     from services.exam_copy_visibility import apply_exam_copy_filter
     from services.pg_search import ilike_or_filter
 
@@ -5582,9 +5590,17 @@ def admin_exam_picker_page(
     if kind == "reading":
         query = query.eq("status", "published").eq("test_type", "full")
         query = apply_exam_copy_filter(query, include_exam_copies=include_exam_copies)
+        if not include_exam_copies:
+            query = exclude_non_current_query(
+                query, fetch_non_current_entity_ids(supabase_admin, "reading_test")
+            )
     elif kind == "listening":
         query = query.eq("status", "published").eq("test_type", "full").is_("content_package_id", "null")
         query = apply_exam_copy_filter(query, include_exam_copies=include_exam_copies)
+        if not include_exam_copies:
+            query = exclude_non_current_query(
+                query, fetch_non_current_entity_ids(supabase_admin, "listening_test")
+            )
     else:
         query = query.eq("is_active", True)
         if kind == "writing-task1":

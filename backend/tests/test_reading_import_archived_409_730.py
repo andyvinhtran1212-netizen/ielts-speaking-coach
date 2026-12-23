@@ -248,10 +248,30 @@ def test_dry_run_on_archived_has_no_contradictory_overwrite_warning(monkeypatch)
 @pytest.mark.parametrize("status", ["published", "draft"])
 def test_published_and_draft_reimport_succeed_as_before(monkeypatch, status):
     db = _FakeDB(tests=[{"id": OLD_UUID, "test_id": "RDG-730", "status": status, "time_limit_minutes": 60}])
+    # Mục 727 PR V2: published papers replace via fn_replace_content_version instead
+    # of overwriting; pure drafts with 0 attempts/deps still update in place.
+    def _rpc(name, params):
+        class _Exec:
+            def execute(self):
+                if name == "fn_mock_paper_dependencies":
+                    return SimpleNamespace(data=[])
+                if name == "fn_replace_content_version":
+                    return SimpleNamespace(data={
+                        "old_code": "RDG-730-V1",
+                        "new_version_no": 2,
+                        "new_entity_id": params["p_new_entity_id"],
+                    })
+                return SimpleNamespace(data=[])
+        return _Exec()
+    db.rpc = _rpc
     _wire(monkeypatch, db)
     res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, authorization="Bearer t"))
-    assert res["action"] == "updated"
-    assert ("reading_tests", "update") in db.writes
+    if status == "published":
+        assert res["action"] == "replaced"
+        assert res["replaced_id"] == OLD_UUID
+    else:
+        assert res["action"] == "updated"
+        assert ("reading_tests", "update") in db.writes
 
 
 def test_single_passage_archived_slug_returns_409_and_zero_writes(monkeypatch):
