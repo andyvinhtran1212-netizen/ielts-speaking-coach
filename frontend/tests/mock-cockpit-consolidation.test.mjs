@@ -107,8 +107,8 @@ describe('chrome nhúng — không lộ tiêu đề lần hai', () => {
     for (const [p, page] of Object.entries(EMBED_PAGES)) {
       assert.match(page, /params\.embed === '1'/, p);
     }
-    // mock-exams and mock-live: tests/react/admin-mock-v2-pages.test.tsx renders both ways.
-    assert.match(EMBEDDED_OWNERS['mock-reviews'], /\{!embedded && <>/);
+    // mock-exams, mock-live and mock-reviews: tests/react/admin-mock-v2-pages.test.tsx and
+    // tests/react/admin-mock-reviews-v2.test.tsx render both ways.
   });
 });
 

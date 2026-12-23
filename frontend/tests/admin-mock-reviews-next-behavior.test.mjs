@@ -9,8 +9,6 @@ const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const COMPONENT = read('app', '(authed-admin)/(mock-reviews)', 'admin', 'mock-reviews', 'admin-mock-reviews.tsx');
 const REPORT = read('app', '(authed-admin)/(mock-reviews)', 'admin', 'mock-reviews', 'report', 'admin-mock-review-report.tsx');
 const PAGE = read('app', '(authed-admin)/(mock-reviews)', 'admin', 'mock-reviews', 'page.tsx');
-const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(mock-reviews)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-mock-reviews-next.css');
 const ADMIN_CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const COCKPIT = read('app', '(authed-admin)/(mock-tests)', 'admin', 'mock-tests', 'admin-mock-tests.tsx');
 const MODEL = read('lib', 'admin-mock-tests-model.mjs');
@@ -20,7 +18,6 @@ describe('/admin/mock-reviews native ownership', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(PAGE, /mock_exam_id/);
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(mock-reviews)', 'admin', 'mock-reviews', 'report', 'page.tsx')));
-    assert.match(LAYOUT, /admin-mock-reviews-next\.css/);
     assert.match(MODEL, /\/admin\/mock-reviews\?mock_exam_id=/);
     assert.doesNotMatch(MODEL, /pages\/admin\/mock-reviews\/index\.html/);
     assert.doesNotMatch(COCKPIT, /id: 'review'[^\n]+legacy: true/);
@@ -34,7 +31,7 @@ describe('/admin/mock-reviews native ownership', () => {
   });
 
   test('reconciles every canonical mutation and names partial batch refusals', () => {
-    for (const token of ['loadRoster()', 'loadSummary()', 'openDetail(id, activeSkill)', 'normalizeBulkAck', 'Không tự gửi lại', 'setSkips(allSkips)', 'sittingId.slice(0, 8)', 'Dialog open={Boolean(releaseTarget)}', 'Xác nhận công bố', 'value.review.claimedBy === profile.id', "['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)"]) assert.ok(COMPONENT.includes(token), token);
+    for (const token of ['loadRoster()', 'loadSummary()', 'openDetail(id, activeSkill)', 'normalizeBulkAck', 'Không tự gửi lại', 'setSkips(allSkips)', 'sittingId.slice(0, 8)', 'Xác nhận công bố', 'value.review.claimedBy === profile.id', "['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)"]) assert.ok(COMPONENT.includes(token), token);
   });
 
   test('PC-J146: disables retest boxes outside the sitting and shows the server refusal verbatim', () => {
@@ -62,31 +59,11 @@ describe('/admin/mock-reviews native ownership', () => {
     assert.match(REPORT, /className="mrr-report-retest" role="note"/);
   });
 
-  test('ships responsive accessible styles rather than an iframe-sized legacy surface', () => {
-    for (const token of ['@media (max-width: 900px)', '@media (max-width: 640px)', '@media print', '.mrr-band-grid', '.mrr-report-grid', '.mrr-report-retest']) assert.ok(CSS.includes(token), token);
-    assert.doesNotMatch(CSS, /aver-admin-chrome\s*,\s*\.mrr-report-actions\s*\{\s*display:\s*contents/);
+  // Layout, touch size and print are measured in tooling/verify-admin-mock-reviews-flow.mjs.
+  test('keeps the admin chrome off paper and adds no raw markup', () => {
     assert.match(ADMIN_CHROME, /@media print\s*\{[\s\S]*\.admin-header, \.sidebar, \.backdrop \{ display: none !important; \}[\s\S]*\.admin-body \{ display: block; min-height: 0; \}/);
     assert.doesNotMatch(COMPONENT, /dangerouslySetInnerHTML|<iframe/);
   });
 });
 
-describe('MOCKLRONLY-0104: Writing not applicable action', () => {
-  test('shows the action only for server-eligible rows without a review and posts the reason', () => {
-    assert.match(COMPONENT, /row\.writingNaEligible && !row\.reviewId && <button/);
-    assert.ok(COMPONENT.includes('Chốt L/R (Writing không áp dụng)'));
-    assert.match(COMPONENT, /\/admin\/mock-exams\/sittings\/\$\{encodeURIComponent\(sittingId\)\}\/writing-not-applicable`, \{ reason \}/);
-    assert.match(COMPONENT, /Cần ghi lý do trước khi chốt\./);
-  });
-
-  test('reconciles from canonical state, keeps the reason on retry and refetches on conflict', () => {
-    assert.match(COMPONENT, /row\?\.writingNotApplicable && row\.reviewId/);
-    assert.match(COMPONENT, /status === 409 \|\| status === 404/);
-    assert.ok(COMPONENT.includes('lý do đã nhập được giữ nguyên'));
-    assert.ok(COMPONENT.includes("row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)"));
-  });
-
-  test('never publishes: copy states that release stays an explicit admin step', () => {
-    assert.ok(COMPONENT.includes('kết quả vẫn chỉ được trả khi bạn bấm Trả kết quả'));
-    assert.match(COMPONENT, /aria-describedby=\{naError \? 'mrr-na-error' : undefined\}/);
-  });
-});
+// MOCKLRONLY-0104 (Writing not applicable): tests/react/admin-mock-reviews-v2.test.tsx.

@@ -78,7 +78,7 @@ it('falls back to the backend write ACK when the roster readback cannot be read'
 it('shows the refusal banner when the backend drops the flag, and Tải lại clears it', async () => {
   render(<AdminMockReviews examId={EXAM} embedded={false} />);
   fireEvent.click(await checkbox('S'));
-  expect((await screen.findByRole('alert')).textContent).toBe(REFUSED);
+  expect((await screen.findByRole('alert')).textContent).toBe(`Lỗi${REFUSED}`);
   expect((await checkbox('S')).checked).toBe(false);
   const rosterReads = get.mock.calls.filter(([path]) => path.endsWith('/roster')).length;
   fireEvent.click(screen.getByRole('button', { name: '↻ Tải lại' }));

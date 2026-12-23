@@ -1,0 +1,27 @@
+/* Item 679: the score report on the v2 content UI. Only --av2-*; the tokens turn light by themselves on paper. */
+.report.report { gap: var(--av2-space-7); max-width: 920px; }
+/* The admin sheet colours bare headings with the screen theme, which would print white on white from dark mode. */
+.report.report :is(h1, h2) { color: var(--av2-ink); }
+.report :global(.mrr-report-actions) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--av2-space-4); }
+.report :global(.mrr-report-card) { border: var(--av2-rule-w) solid var(--av2-ink); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.report :global(.mrr-report-card) p { margin: 0; }
+.report :global(.mrr-report-card) > header { display: grid; gap: var(--av2-space-3); padding: var(--av2-space-10) var(--av2-space-7); border-block-end: var(--av2-rule-w) solid var(--av2-rule); text-align: center; }
+.report :global(.mrr-report-card) > header > p:last-child { font-size: var(--av2-fs-18); overflow-wrap: anywhere; }
+.report :global(.mrr-report-retest) { display: flex; gap: var(--av2-space-5); margin: var(--av2-space-7) var(--av2-space-7) 0; padding: var(--av2-space-6) var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-mark); border-inline-start-width: 4px; background: var(--av2-warn-bg); }
+.report :global(.mrr-report-retest) > span { color: var(--av2-mark); font-size: var(--av2-fs-20); line-height: 1.2; }
+.report :global(.mrr-report-retest) p { margin-block-start: var(--av2-space-2); font-size: var(--av2-fs-14); }
+.report :global(.mrr-report-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--av2-space-5); padding: var(--av2-space-7); }
+.report :global(.mrr-report-score) { display: grid; gap: var(--av2-space-3); padding: var(--av2-space-7) var(--av2-space-5); border: var(--av2-rule-w) solid var(--av2-rule); text-align: center; }
+.report :global(.mrr-report-score) span { color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.report :global(.mrr-report-score) strong { font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); font-variant-numeric: tabular-nums; line-height: 1; }
+.report :global(.mrr-report-score.is-overall) { border: var(--av2-rule-strong-w) solid var(--av2-ink); background: var(--av2-tint); }
+.report :global(.mrr-report-comment) { margin: 0 var(--av2-space-7) var(--av2-space-7); padding: var(--av2-space-7); background: var(--av2-tint); }
+.report :global(.mrr-report-comment) h2 { font-size: var(--av2-fs-20); }
+.report :global(.mrr-report-comment) p { margin-block-start: var(--av2-space-4); overflow-wrap: anywhere; white-space: pre-wrap; }
+.report :global(.mrr-report-card) footer { padding: var(--av2-space-5) var(--av2-space-7); border-block-start: var(--av2-rule-w) solid var(--av2-rule); color: var(--av2-muted); font-size: var(--av2-fs-13); text-align: center; }
+
+@media print {
+  .report.report { max-width: none; padding: 0; background: none; }
+  .report :global(.mrr-report-actions) { display: none; }
+  .report :global(.mrr-report-card) { border: 0; }
+}

@@ -48,7 +48,7 @@ const PAGE_SPEC = {
   '/admin/dashboard/reading-attempts': { active: 'overview', sheets: ['/css/admin-reading-attempts-next.css'] },
   '/admin/mock-exams': { active: 'mock-tests', sheets: [] },
   '/admin/mock-live': { active: 'mock-tests', sheets: [] },
-  '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: ['/css/admin-mock-reviews-next.css', '/css/admin-exam-ops-next.css'] },
+  '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: [] },
   '/admin/mock-tests': { active: 'mock-tests', sheets: [] },
   '/admin/writing': { active: 'writing', sheets: ['/css/admin-writing-hub-next.css'] },
   '/admin/writing/new': { active: 'writing', sheets: ['/css/admin-writing-new-next.css'] },
