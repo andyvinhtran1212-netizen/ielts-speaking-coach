@@ -243,7 +243,7 @@ export function normalizeDictationBundle(payload) {
     return Object.freeze({
       section_num: sectionNum,
       title: text(section.title) || `Section ${sectionNum}`,
-      cue_start: Number.isFinite(Number(section.cue_start)) ? Math.max(0, Number(section.cue_start)) : null,
+      cue_start: section.cue_start != null && Number.isFinite(Number(section.cue_start)) ? Math.max(0, Number(section.cue_start)) : null,
       sentences: Object.freeze(sentences),
       timings: Object.freeze(timings),
       hints: Object.freeze(hints),
