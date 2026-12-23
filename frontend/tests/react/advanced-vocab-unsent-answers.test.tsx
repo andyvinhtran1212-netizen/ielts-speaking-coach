@@ -318,3 +318,30 @@ describe.each([
     expect(screen.queryByText(TELEX_WARNING_TEXT)).toBeNull();
   });
 });
+
+describe('old look: learner-facing labels', () => {
+  const openLesson = async (part: RegExp) => {
+    render(<AdvancedVocabularyLesson />);
+    await screen.findByRole('navigation', { name: /của bài học/ });
+    openPart(part);
+  };
+
+  it('Listening shows "Câu 1", never the stored type code, and the map caption in Vietnamese', async () => {
+    done = STEPS.slice(0, 5);
+    const codes = ['note_completion', 'mcq', 'sentence_completion', 'form_completion', 'map_labelling', 'form/note_completion'];
+    extra = { listening: {
+      questions: codes.map((question_type, i) => ({ question_number: i + 1, question_type, stem: `Gap ${i + 1} ____.`, options: question_type === 'mcq' ? ['A. one', 'B. two'] : [] })),
+      sections: [{ section_id: 's2', context: 'a museum', figure_url: '/map.png' }],
+    } };
+    await openLesson(/Listening/);
+    codes.forEach((_, i) => expect(screen.getByText(`Câu ${i + 1}`)).toBeTruthy());
+    expect(document.body.textContent).not.toMatch(/[a-z]_[a-z]|mcq|map labelling/i);
+    expect(screen.getByText('Vừa nghe vừa nhìn sơ đồ này để trả lời câu hỏi về bản đồ.')).toBeTruthy();
+  });
+
+  it('Reading keeps its question type label', async () => {
+    done = STEPS.slice(0, 3);
+    await openLesson(/Reading/);
+    expect(screen.getByText('Summary Completion')).toBeTruthy();
+  });
+});
