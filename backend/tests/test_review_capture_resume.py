@@ -130,7 +130,9 @@ def test_a_mock_sitting_is_403_until_released_then_sends_the_form(world):
     _assert_form(world.get())
 
 
-def test_an_admin_is_not_asked(world):
-    world.admin = True
-    world.get()
+def test_an_admin_reading_a_learners_review_is_not_asked(world, monkeypatch):
+    monkeypatch.setattr(L.blackeye, "test_identity", lambda *_a, **_k: {})
+    monkeypatch.setattr(L.blackeye, "is_blackeye", lambda *_a: False)
+    world.attempt["user_id"], world.admin = "00000000-0000-0000-0000-00000000cccc", True
+    assert world.get().status_code != 409
     assert world.envelopes == 0
