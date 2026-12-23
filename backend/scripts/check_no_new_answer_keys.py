@@ -46,7 +46,12 @@ _KEY_NAMES = "|".join(key.replace("_", "[_-]?") for key in sorted(KEYS, key=len,
 # `"answer":`, `answer:`, `**Answer:**`, `\"answer\":`. Not `my_answer:`.
 KEY_RE = re.compile(rf"(?<![\w-])(?:{_KEY_NAMES})[\\\"'*`]*\s*:", re.IGNORECASE)
 KEY_NAME_RE = re.compile(rf"(?:{_KEY_NAMES})", re.IGNORECASE)
-SQL_INSERT_RE = re.compile(r"\binsert\s+into\s+[\w.\"]+\s*\(([^)]*)\)([^;]*)", re.IGNORECASE)
+SQL_INSERT_RE = re.compile(r"\binsert\s+into\s+[\w.\"]+\s*\(([^)]*)\)", re.IGNORECASE)
+# Quoted text and comments are one token each, so brackets and semicolons inside an answer do not count.
+SQL_TOKEN_RE = re.compile(
+    r"\be'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|\$(\w*)\$.*?\$\1\$|\"[^\"]*\"|--[^\n]*|/\*.*?\*/|\w+|[^\w\s]",
+    re.IGNORECASE | re.DOTALL,
+)
 
 KEYED_SUFFIXES = {".json", ".jsonl", ".yaml", ".yml", ".csv", ".tsv", ".md", ".txt", ".sql"}
 BINARY_SUFFIXES = {".pdf", ".docx", ".xlsx", ".zip", ".mp3", ".m4a", ".wav"}
@@ -130,6 +135,30 @@ def suffix(path: str) -> str:
     return PurePosixPath(path).suffix.lower()
 
 
+def count_value_rows(sql: str, start: int) -> int:
+    """Rows of the VALUES lists in the statement that continues at ``start``."""
+    rows = depth = 0
+    values_depth: int | None = None  # bracket depth of the VALUES list being read
+    for token in SQL_TOKEN_RE.finditer(sql, start):
+        word = token.group()
+        if word.startswith(("--", "/*")):
+            continue
+        if word == "(":
+            rows += depth == values_depth
+            depth += 1
+        elif word == ")":
+            depth -= 1
+            if values_depth is not None and depth < values_depth:
+                values_depth = None
+        elif word == ";" and depth <= 0:
+            break
+        elif word.lower() == "values":
+            values_depth = depth
+        elif word != "," and depth == values_depth:
+            values_depth = None  # the list ended: ON CONFLICT (...), RETURNING, AS t (...)
+    return rows
+
+
 def count_keys(path: str, text: str) -> int:
     """Number of answers: one per key, or one per filled row of a key column."""
     kind = suffix(path)
@@ -140,9 +169,10 @@ def count_keys(path: str, text: str) -> int:
         return columns * (len(lines) - 1) + len(KEY_RE.findall(text))
     count = len(KEY_RE.findall(text))
     if kind == ".sql":
-        for columns, values in SQL_INSERT_RE.findall(text):
-            named = sum(bool(KEY_NAME_RE.fullmatch(cell.strip().strip('"'))) for cell in columns.split(","))
-            count += named * len(re.findall(r"^\s*(?:values\s*)?\(", values, re.IGNORECASE | re.MULTILINE))
+        for insert in SQL_INSERT_RE.finditer(text):
+            named = sum(bool(KEY_NAME_RE.fullmatch(cell.strip().strip('"'))) for cell in insert.group(1).split(","))
+            if named:
+                count += named * count_value_rows(text, insert.end())
     return count
 
 
@@ -171,12 +201,22 @@ def parse_allowlist(text: str) -> tuple[set[str], list[str]]:
     return allowed, errors
 
 
+def back_merged_main(root: Path, start: str, head: str, main: str) -> str | None:
+    """The commit of main that this branch merged after it forked, if it did."""
+    out = _git(root, "merge-base", main, head)
+    commit = out.decode().strip() if out else ""
+    if not commit or _git(root, "merge-base", "--is-ancestor", commit, start) is not None:
+        return None
+    return commit
+
+
 def find_problems(root: Path, base: str, head: str, main: str | None = None) -> list[str]:
     start = merge_base(root, base, head)
     allowlist = read_text(root, head, ALLOWLIST_PATH) if blob_id(root, head, ALLOWLIST_PATH) else ""
     allowed, problems = parse_allowlist(allowlist)
     if main and _git(root, "rev-parse", "--verify", "--quiet", f"{main}^{{commit}}") is None:
         main = None
+    merged_main = back_merged_main(root, start, head, main) if main else None
 
     added_total = 0
     for change in changed_files(root, start, head):
@@ -200,8 +240,10 @@ def find_problems(root: Path, base: str, head: str, main: str | None = None) -> 
         if is_new and kind in PROSE_SUFFIXES and PROSE_DIR_RE.match(path) and PROSE_NAME_RE.search(plain_name(path)):
             problems.append(f"{path}: tên tệp cho biết đây là đáp án hoặc lời giải")
         before = 0 if is_new else count_keys(change.old_path, read_text(root, start, change.old_path))
-        if on_main:
-            before = max(before, count_keys(path, read_text(root, main, path)))
+        # Edits on top of a back-merged file count from the version that was merged,
+        # never from a file that only happens to have the same path on main.
+        if merged_main and blob_id(root, merged_main, path):
+            before = max(before, count_keys(path, read_text(root, merged_main, path)))
         added = max(0, count_keys(path, read_text(root, head, path)) - before)
         added_total += added
         if added >= KEY_LIMIT:

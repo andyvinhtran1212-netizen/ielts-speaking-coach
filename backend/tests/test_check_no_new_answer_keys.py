@@ -73,6 +73,10 @@ def jsonl(count: int, key: str) -> str:
     ("notes/paper.csv", "id,answer\n" + "".join(f"{n},{SECRET}\n" for n in range(5))),
     ("backend/migrations/900_seed.sql",
      "INSERT INTO q (id, correct_answer) VALUES\n" + ",\n".join(f"({n}, '{SECRET}')" for n in range(5)) + ";\n"),
+    ("backend/migrations/901_one_line.sql",
+     "INSERT INTO q (id, correct_answer) VALUES " + ", ".join(f"({n}, '{SECRET}')" for n in range(5)) + ";\n"),
+    ("backend/migrations/902_punctuation.sql",
+     "INSERT INTO q (id, answer) VALUES " + ", ".join(f"({n}, 'it''s (a; b) {SECRET}')" for n in range(5)) + ";\n"),
 ])
 def test_blocks_a_new_file_with_five_answers_without_printing_them(repo: Repo, path: str, content: str):
     repo.write(path, content)
@@ -85,6 +89,14 @@ def test_blocks_a_new_file_with_five_answers_without_printing_them(repo: Repo, p
 def test_allows_four_answers_and_keys_that_only_look_alike(repo: Repo):
     repo.write("backend/content/exams/new.json", questions(4))
     repo.write("docs/notes.json", questions(9, "learner_answer"))
+    assert repo.run().returncode == 0
+
+
+def test_sql_brackets_outside_the_value_rows_are_not_answers(repo: Repo):
+    rows = ", ".join(f"({n}, lower('(x), (y)'))" for n in range(4))
+    repo.write("backend/migrations/900_seed.sql",
+               f"INSERT INTO q (id, answer) VALUES {rows} -- (5, 'x')\nON CONFLICT (id) DO UPDATE SET answer = (excluded.answer);\n"
+               "INSERT INTO log (id, note) VALUES (1, 'a'), (2, 'b'), (3, 'c');\n")
     assert repo.run().returncode == 0
 
 
@@ -155,6 +167,25 @@ def test_content_already_on_main_does_not_count(repo: Repo):
     repo.git("merge", "-q", "--no-edit", "main")
     assert repo.run("--base", "staging", "--main", "main").returncode == 0
     assert repo.run("--base", "staging", "--main", "khong-co").returncode == 1
+
+
+def test_editing_a_file_merged_from_main_counts_only_the_new_answers(repo: Repo):
+    repo.git("checkout", "-q", "-b", "main", "staging")
+    repo.write("hotfix.json", questions(8))
+    repo.git("checkout", "-q", "topic")
+    repo.git("merge", "-q", "--no-edit", "main")
+    repo.write("hotfix.json", questions(10))
+    assert repo.run("--base", "staging", "--main", "main").returncode == 0
+    repo.write("hotfix.json", questions(13))
+    assert "hotfix.json: thêm 5 khoá đáp án" in repo.run("--base", "staging", "--main", "main").stdout
+
+
+def test_a_different_file_at_the_same_path_on_main_gives_no_credit(repo: Repo):
+    repo.git("checkout", "-q", "-b", "main", "staging")
+    repo.write("bank.json", questions(10))
+    repo.git("checkout", "-q", "topic")
+    repo.write("bank.json", questions(5, "correct_answer"))
+    assert "bank.json: thêm 5 khoá đáp án" in repo.run("--base", "staging", "--main", "main").stdout
 
 
 def test_missing_merge_base_is_an_error_not_a_pass(repo: Repo):
