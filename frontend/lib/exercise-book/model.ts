@@ -40,6 +40,18 @@ export function readinessText(reasons: string[]) {
   return labels.length ? labels.join(' · ') : 'Chưa sẵn sàng';
 }
 
+const LEARNER_READINESS_REASON: Record<string, string> = {
+  audio_not_found: 'Chưa có audio',
+  audio_incomplete_download: 'Audio đang được bổ sung',
+  original_options_unreviewed: 'Đang kiểm tra lại đề',
+};
+
+/** The same reasons in the learner's words (SachBaiTap §4b). */
+export function learnerReadinessText(reasons: string[]) {
+  const labels = [...new Set(reasons.map((reason) => LEARNER_READINESS_REASON[reason] || 'Chưa sẵn sàng'))];
+  return labels.length ? labels.join(' · ') : 'Chưa sẵn sàng';
+}
+
 export const CELL_STATUS_LABEL: Record<CellStatus, string> = {
   not_started: 'Chưa bắt đầu',
   in_progress: 'Đang làm',
@@ -83,6 +95,35 @@ export function formatVnTime(value: string | null | undefined) {
   if (!value) return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : `${VN_TIME.format(date)} (giờ VN)`;
+}
+
+const VN_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function vnParts(date: Date) {
+  const part = Object.fromEntries(VN_PARTS.formatToParts(date).map(({ type, value }) => [type, value]));
+  return {
+    clock: `${part.hour}:${part.minute}`,
+    day: `${part.day}/${part.month}/${part.year}`,
+    dayIndex: Date.UTC(Number(part.year), Number(part.month) - 1, Number(part.day)) / 86_400_000,
+  };
+}
+
+/** "21:40" in Vietnam time. */
+export function vnClock(date: Date) {
+  return vnParts(date).clock;
+}
+
+/** "Hạn 23:59, 21/11/2026 · còn 5 ngày": days are Vietnam calendar days. */
+export function dueText(value: string, now: number): { text: string; past: boolean } {
+  const due = new Date(value);
+  if (Number.isNaN(due.getTime())) return { text: 'Chưa rõ hạn nộp', past: false };
+  const at = vnParts(due);
+  const when = `${at.clock}, ${at.day}`;
+  if (due.getTime() <= now) return { text: `Đã hết hạn ${when}`, past: true };
+  const days = at.dayIndex - vnParts(new Date(now)).dayIndex;
+  return { text: `Hạn ${when} · ${days > 0 ? `còn ${days} ngày` : 'hôm nay'}`, past: false };
 }
 
 /** `<input type="datetime-local">` value read as Asia/Ho_Chi_Minh wall time. */
@@ -159,9 +200,14 @@ export function isBlank(item: Pick<PublicItem, 'interaction'>, value = '') {
   return !parsed.action || (parsed.action === 'CHANGE' && !parsed.correction_text.trim());
 }
 
+/** Table/row/column of a cell, when the book has them. */
+export function itemContext(item: Pick<PublicItem, 'group_id' | 'row_id' | 'column_id'>) {
+  return [item.group_id, item.row_id, item.column_id].filter(Boolean).join(' · ');
+}
+
 /** Same label in the runner and in review (QA G13). */
 export function itemLabel(item: Pick<PublicItem, 'source_display_number' | 'group_id' | 'row_id' | 'column_id'>) {
-  const context = [item.group_id, item.row_id, item.column_id].filter(Boolean).join(' · ');
+  const context = itemContext(item);
   return `Câu ${item.source_display_number}${context ? ` · ${context}` : ''}`;
 }
 
