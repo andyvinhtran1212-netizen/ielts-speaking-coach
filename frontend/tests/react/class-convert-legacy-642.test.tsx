@@ -182,6 +182,16 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
     expect(within(dialog).queryByRole('button', { name: 'Xác nhận cấp lượt' })).toBeNull();
   });
 
+  it('keeps rendering class detail without conversion banner when preview returns empty object {}', async () => {
+    convertApiMocks.getConvertClassPreview.mockResolvedValueOnce({} as ConvertClassPreview);
+    render(<AdminClassDetail cohortId={COHORT_ID} />);
+    await screen.findByRole('heading', { name: 'Lớp IELTS Cũ 6.5' });
+    await waitFor(() => expect(convertApiMocks.getConvertClassPreview).toHaveBeenCalledTimes(1));
+
+    expect(screen.queryByText(/dùng mã cũ, chưa tính lượt/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cấp lượt cho lớp cũ…' })).toBeNull();
+  });
+
   it('hides banner, action button, preview fetch, and grant-extra link for non-admin teacher role', async () => {
     profileState.role = 'instructor';
     api.post.mockResolvedValueOnce({

@@ -696,7 +696,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           <button className="adm-btn-secondary" type="button" onClick={() => void refreshCurrent()} disabled={busy || rosterLoading || lessonsLoading || progressLoading}>Tải lại</button>
           <button className="adm-btn-secondary" type="button" onClick={openCohortEditor} disabled={busy}>Sửa thông tin lớp</button>
           <button className="adm-btn-secondary" type="button" onClick={() => setGrantExtraOpen(true)} disabled={busy}>Cấp thêm lượt…</button>
-          {isAdmin && convertPreview && convertPreview.counts.to_convert > 0 && (
+          {isAdmin && convertPreview && Number(convertPreview.counts?.to_convert || 0) > 0 && (
             <button className="adm-btn-secondary" type="button" onClick={() => setConvertLegacyOpen(true)} disabled={busy}>Cấp lượt cho lớp cũ…</button>
           )}
           <small className="acx-hero-grant-note">{CREDIT_METERING_NOTE}</small>
@@ -714,7 +714,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
       {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số máy chủ báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
 
-      {isAdmin && convertPreview && convertPreview.counts.to_convert > 0 && (
+      {isAdmin && convertPreview && Number(convertPreview.counts?.to_convert || 0) > 0 && (
         <div className="acv-banner" role="status">
           <p>{convertBannerLine(convertPreview.counts.to_convert)}</p>
           <button className="adm-btn-secondary" type="button" onClick={() => setConvertLegacyOpen(true)} disabled={busy}>Cấp lượt cho lớp cũ…</button>
