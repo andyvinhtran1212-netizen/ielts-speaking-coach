@@ -275,7 +275,8 @@ describe('AdminClassSubmissions "Theo buổi" tab (712 PR 3)', () => {
 
     const panel = await screen.findByRole('tabpanel', { name: 'Theo buổi' });
     expect(panel.textContent).toContain('2/3');
-    expect(panel.textContent).toContain('3 buổi yếu nhất:');
+    expect(panel.textContent).toContain('3 buổi thấp nhất:');
+    expect(panel.textContent).not.toContain('3 buổi yếu nhất:');
 
     const classRegion = within(panel).getByRole('region', { name: 'Bảng tổng hợp cả lớp theo buổi' });
     const classTable = within(classRegion).getByRole('table');
@@ -393,7 +394,8 @@ describe('AdminClassSubmissions "Theo buổi" tab (712 PR 3)', () => {
     const panel = await screen.findByRole('tabpanel', { name: 'Theo buổi' });
 
     expect(panel.textContent).toContain('Chưa tới hạn — số liệu còn đổi.');
-    expect(panel.textContent).toContain('Còn 3 câu chưa gắn nhãn buổi');
+    expect(panel.textContent).toContain('Còn 3 câu chưa gắn nhãn buổi, được gom ở dòng Chưa gắn nhãn.');
+    expect(panel.textContent).not.toContain('nên chưa tính vào bảng theo buổi');
     expect(panel.textContent).toContain('Có 1 câu lệch nhãn buổi');
     expect(panel.textContent).toContain('Chỉ đối chiếu được khóa câu hỏi của bộ đề');
     expect(panel.textContent).toContain('Mẫu còn nhỏ');
@@ -401,6 +403,14 @@ describe('AdminClassSubmissions "Theo buổi" tab (712 PR 3)', () => {
     expect(panel.textContent).toContain('Mốc lần làm đầu, không đối chiếu điểm chính thức');
     expect(panel.textContent).toContain('lệch với điểm đã lưu');
     expect(panel.textContent).toContain('Có 2 câu trả lời không khớp');
+    const staleBanner = within(panel).getAllByRole('alert').find((el) => el.textContent?.includes('Một phần dữ liệu chưa đọc được'));
+    expect(staleBanner).toBeTruthy();
+    const staleRetryBtn = within(staleBanner as HTMLElement).getByRole('button', { name: 'Tải lại' });
+    const callsBeforeRetry = get.mock.calls.filter(([p]) => String(p).endsWith('/lesson-report')).length;
+    fireEvent.click(staleRetryBtn);
+    await waitFor(() => {
+      expect(get.mock.calls.filter(([p]) => String(p).endsWith('/lesson-report')).length).toBe(callsBeforeRetry + 1);
+    });
 
     const matrix = within(panel).getByRole('region', { name: 'Bảng học viên theo buổi' });
     const chiRow = within(matrix).getAllByRole('row').find((row) => row.textContent?.includes('Chi Lê'));
@@ -584,5 +594,119 @@ describe('AdminClassSubmissions "Theo buổi" tab (712 PR 3)', () => {
     await Promise.resolve();
     expect(panel.textContent).toContain('FRESH-LESSON');
     expect(panel.textContent).not.toContain('STALE-LESSON');
+  });
+
+  it('uses neutral chip without warning icon for non-weak entries in "3 buổi thấp nhất"', async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path.endsWith('/tally')) return makeTallyPayload();
+      if (path.endsWith('/lesson-report')) {
+        return makeReportPayload({
+          class: {
+            counted: 2,
+            assigned: 2,
+            sample_low: false,
+            lessons: [
+              { tag: 'B01', correct: 4, total: 10, pct: 40.0, weak: true, weak_learners: 2 },
+              { tag: 'B02', correct: 6, total: 10, pct: 60.0, weak: false, weak_learners: 0 },
+            ],
+            weakest: ['B01', 'B02'],
+          },
+        });
+      }
+      throw new Error(`Unexpected GET ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
+
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Theo buổi' }));
+    const panel = await screen.findByRole('tabpanel', { name: 'Theo buổi' });
+    const summaryLine = panel.textContent?.includes('3 buổi thấp nhất:')
+      ? within(panel).getByText('3 buổi thấp nhất:').closest('p')
+      : null;
+    expect(summaryLine).toBeTruthy();
+    const b01Chip = within(summaryLine as HTMLElement).getByText('Buổi 1');
+    const b02Chip = within(summaryLine as HTMLElement).getByText('Buổi 2');
+    expect(b01Chip.querySelector('svg')).toBeTruthy();
+    expect(b02Chip.querySelector('svg')).toBeNull();
+    expect(b01Chip.className).not.toBe(b02Chip.className);
+  });
+
+  it('clears and reloads lesson report after returning work (Theo buổi -> Tổng kết -> Trả bài -> Theo buổi)', async () => {
+    let lessonCalls = 0;
+    const futureDue = new Date(Date.now() + 86_400_000).toISOString();
+    const assignment = { ...COURSE_ASSIGNMENT, due_at: futureDue };
+    const get = vi.fn(async (path: string) => {
+      if (path.endsWith('/tally')) {
+        return {
+          ...makeTallyPayload(),
+          sealed: false,
+          students: [
+            { ...makeTallyPayload().students[0], has_writing: true },
+            makeTallyPayload().students[1],
+          ],
+        };
+      }
+      if (path.endsWith('/lesson-report')) {
+        lessonCalls += 1;
+        if (lessonCalls === 1) {
+          return makeReportPayload({
+            learners: [
+              {
+                student_id: 's1', name: 'An Nguyễn', student_code: 'HV01', state: 'graded',
+                unreadable: false, moved_or_archived: false, score: 50, score_mismatch: false,
+                reconciled: true, baseline: null, quiz_only: true,
+                lessons: [
+                  { tag: 'B01', correct: 2, answered: 5, total: 5, pct: 40.0, weak: true },
+                  { tag: 'B02', correct: 3, answered: 5, total: 5, pct: 60.0, weak: false },
+                ],
+                weakest: ['B01'],
+              },
+            ],
+          });
+        }
+        return makeReportPayload({
+          class: {
+            counted: 0,
+            assigned: 2,
+            sample_low: true,
+            lessons: [],
+            weakest: [],
+          },
+          learners: [
+            {
+              student_id: 's1', name: 'An Nguyễn', student_code: 'HV01', state: 'in_progress',
+              unreadable: false, moved_or_archived: false, score: null, score_mismatch: false,
+              reconciled: false, baseline: null, quiz_only: true, lessons: [], weakest: [],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected GET ${path}`);
+    });
+    const post = vi.fn(async () => ({ draft_restored: 2, audit_logged: true }));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    renderWorkspace(assignment);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Theo buổi' }));
+    const firstPanel = await screen.findByRole('tabpanel', { name: 'Theo buổi' });
+    expect(firstPanel.textContent).toContain('40.0%');
+    expect(lessonCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Tổng kết' }));
+    const returnBtn = await screen.findByRole('button', { name: 'Trả bài' });
+    fireEvent.click(returnBtn);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Trả bài' }));
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(lessonCalls).toBe(2);
+    });
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Theo buổi' }));
+    const refreshedPanel = await screen.findByRole('tabpanel', { name: 'Theo buổi' });
+    expect(refreshedPanel.textContent).toContain('Chưa có học viên nào chốt bài');
+    expect(refreshedPanel.textContent).toContain('Đang làm');
+    expect(refreshedPanel.textContent).not.toContain('40.0%');
   });
 });

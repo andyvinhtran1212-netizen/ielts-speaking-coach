@@ -43,6 +43,30 @@
   margin-top: var(--av2-space-1);
 }
 
+.bannerRetryBtn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  min-height: var(--av2-control-sm);
+  padding: var(--av2-space-2) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: inherit;
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+}
+
+.bannerRetryBtn:hover {
+  background: var(--av2-tint);
+}
+
+.bannerRetryBtn:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
 .stateBox {
   display: flex;
   flex-direction: column;
@@ -407,5 +431,19 @@
   .table th,
   .table td {
     padding: var(--av2-space-3) var(--av2-space-4);
+  }
+
+  .learnerButton {
+    min-height: var(--av2-control-md);
+    align-items: center;
+  }
+
+  .banner {
+    flex-wrap: wrap;
+  }
+
+  .bannerRetryBtn {
+    margin-left: 0;
+    min-height: var(--av2-control-md);
   }
 }

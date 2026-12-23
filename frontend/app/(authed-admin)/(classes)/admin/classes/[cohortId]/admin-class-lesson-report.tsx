@@ -2,6 +2,7 @@
 
 import '@/styles/av2/tokens.css';
 
+import type { components } from '@/types/api';
 import {
   formatExcludedSections,
   formatLessonPct,
@@ -19,80 +20,11 @@ export type LessonReportError = {
   message: string;
 };
 
-export type CourseLessonMeta = {
-  tag: string;
-  label: string;
-  total: number;
-};
-
-export type CourseLessonClassRow = {
-  tag: string;
-  correct: number;
-  total: number;
-  pct: number | null;
-  weak: boolean;
-  weak_learners: number;
-};
-
-export type CourseLessonLearnerCell = {
-  tag: string;
-  correct: number;
-  answered: number;
-  total: number;
-  pct: number | null;
-  weak: boolean;
-};
-
-export type CourseLessonLearnerRow = {
-  student_id: string;
-  name: string | null;
-  student_code: string | null;
-  state: 'no_account' | 'untouched' | 'in_progress' | 'graded' | 'timed_out' | 'unreadable';
-  unreadable: boolean;
-  moved_or_archived: boolean;
-  score: number | null;
-  score_mismatch: boolean;
-  reconciled: boolean;
-  baseline: 'first_attempt' | null;
-  quiz_only: boolean;
-  lessons: CourseLessonLearnerCell[];
-  weakest: string[];
-};
-
-export type CourseLessonReport = {
-  assignment: {
-    id: string;
-    title: string | null;
-    completion_mode: string;
-    due_at: string | null;
-    sealed: boolean;
-  };
-  bank: {
-    id: string;
-    code: string | null;
-    title: string | null;
-    quiz_question_count: number;
-  };
-  lesson_tags: 'complete' | 'partial' | 'none';
-  untagged_count: number;
-  tag_sources: { meta: number; skill: number; item_key: number };
-  tag_conflicts: number;
-  excluded_sections: string[];
-  revision_state: 'verified' | 'keys_verified' | 'unknown';
-  weak_pct: number;
-  lessons: CourseLessonMeta[];
-  class: {
-    counted: number;
-    assigned: number;
-    sample_low: boolean;
-    lessons: CourseLessonClassRow[];
-    weakest: string[];
-  };
-  learners: CourseLessonLearnerRow[];
-  unmatched_answers: number;
-  stale: boolean;
-  warnings: string[];
-};
+export type CourseLessonMeta = components['schemas']['CourseLessonMeta'];
+export type CourseLessonClassRow = components['schemas']['CourseLessonClassRow'];
+export type CourseLessonLearnerCell = components['schemas']['CourseLessonLearnerCell'];
+export type CourseLessonLearnerRow = components['schemas']['CourseLessonLearnerRow'];
+export type CourseLessonReport = components['schemas']['CourseLessonReport'];
 
 type Props = {
   loading: boolean;
@@ -125,11 +57,12 @@ function WarningIcon({ className }: { className?: string }) {
   );
 }
 
-function ReportBanners({ report }: { report: CourseLessonReport }) {
-  const items: { key: string; kind: 'info' | 'warn'; text: string }[] = [];
+function ReportBanners({ report, onRetry }: { report: CourseLessonReport; onRetry: () => void }) {
+  const items: { key: string; kind: 'info' | 'warn'; text: string; retry?: boolean }[] = [];
+  const excludedSections = report.excluded_sections ?? [];
   const hasMismatch = report.learners.some((learner) => learner.score_mismatch);
   const hasMultiSection =
-    report.excluded_sections.length > 0 || report.learners.some((learner) => !learner.quiz_only);
+    excludedSections.length > 0 || report.learners.some((learner) => !learner.quiz_only);
   const hasFirstAttempt = report.learners.some((learner) => learner.baseline === 'first_attempt');
 
   if (report.stale) {
@@ -137,6 +70,7 @@ function ReportBanners({ report }: { report: CourseLessonReport }) {
       key: 'stale',
       kind: 'warn',
       text: 'Một phần dữ liệu chưa đọc được — tải lại để đối chiếu lại. Dòng lỗi được đánh dấu “Không đọc được”, không ghi thành 0.',
+      retry: true,
     });
   }
   if (hasMismatch) {
@@ -150,7 +84,7 @@ function ReportBanners({ report }: { report: CourseLessonReport }) {
     items.push({
       key: 'partial_tags',
       kind: 'warn',
-      text: `Còn ${report.untagged_count} câu chưa gắn nhãn buổi nên chưa tính vào bảng theo buổi.`,
+      text: `Còn ${report.untagged_count} câu chưa gắn nhãn buổi, được gom ở dòng Chưa gắn nhãn.`,
     });
   }
   if (report.tag_conflicts > 0) {
@@ -189,7 +123,7 @@ function ReportBanners({ report }: { report: CourseLessonReport }) {
     });
   }
   if (hasMultiSection) {
-    const excluded = formatExcludedSections(report.excluded_sections);
+    const excluded = formatExcludedSections(excludedSections);
     items.push({
       key: 'quiz_only',
       kind: 'info',
@@ -225,6 +159,11 @@ function ReportBanners({ report }: { report: CourseLessonReport }) {
         >
           {item.kind === 'warn' && <WarningIcon className={styles.bannerIcon} />}
           <span>{item.text}</span>
+          {item.retry && (
+            <button className={styles.bannerRetryBtn} type="button" onClick={onRetry}>
+              Tải lại
+            </button>
+          )}
         </div>
       ))}
     </div>
@@ -342,7 +281,7 @@ export function AdminClassLessonReport({
         aria-labelledby="acs-tab-lessons"
         className={`av2-root ${styles.root}`}
       >
-        <ReportBanners report={report} />
+        <ReportBanners report={report} onRetry={onRetry} />
         <div className={styles.stateBox} role="status">
           <p className={styles.stateTitle}>
             Chưa có học viên nào chốt bài — số liệu theo buổi sẽ hiện khi có bài đã chốt.
@@ -407,9 +346,7 @@ export function AdminClassLessonReport({
   }
 
   const classByTag = new Map(report.class.lessons.map((row) => [row.tag, row]));
-  const weakestLabels = report.class.weakest
-    .slice(0, 3)
-    .map((tag) => lessonLabelByTag(report.lessons, tag));
+  const weakestTags = report.class.weakest.slice(0, 3);
 
   return (
     <div
@@ -418,7 +355,7 @@ export function AdminClassLessonReport({
       aria-labelledby="acs-tab-lessons"
       className={`av2-root ${styles.root}`}
     >
-      <ReportBanners report={report} />
+      <ReportBanners report={report} onRetry={onRetry} />
 
       <div className={styles.summary}>
         <p className={styles.summaryCount}>
@@ -428,16 +365,23 @@ export function AdminClassLessonReport({
           học viên đã chốt bài được tính vào số liệu theo buổi (ngưỡng yếu dưới {report.weak_pct}%).
         </p>
         <p className={styles.weakestLine}>
-          <span className={styles.weakestLabel}>3 buổi yếu nhất:</span>
-          {weakestLabels.length > 0 ? (
-            weakestLabels.map((label, idx) => (
-              <span key={`${report.class.weakest[idx]}-${idx}`} className={styles.weakChip}>
-                <WarningIcon />
-                {label}
-              </span>
-            ))
+          <span className={styles.weakestLabel}>3 buổi thấp nhất:</span>
+          {weakestTags.length > 0 ? (
+            weakestTags.map((tag, idx) => {
+              const label = lessonLabelByTag(report.lessons, tag);
+              const isWeak = Boolean(classByTag.get(tag)?.weak);
+              return (
+                <span
+                  key={`${tag}-${idx}`}
+                  className={isWeak ? styles.weakChip : styles.mutedChip}
+                >
+                  {isWeak && <WarningIcon />}
+                  {label}
+                </span>
+              );
+            })
           ) : (
-            <span className={styles.mutedChip}>Chưa có buổi yếu nổi bật</span>
+            <span className={styles.mutedChip}>Chưa có dữ liệu theo buổi</span>
           )}
         </p>
       </div>
@@ -549,8 +493,8 @@ export function AdminClassLessonReport({
                 const isUnreadable = learner.unreadable || learner.state === 'unreadable';
                 const canInspect =
                   Boolean(onInspectStudent) && !isUnreadable && learner.state !== 'no_account';
-                const cellsByTag = new Map(learner.lessons.map((cell) => [cell.tag, cell]));
-                const learnerWeakest = learner.weakest
+                const cellsByTag = new Map((learner.lessons ?? []).map((cell) => [cell.tag, cell]));
+                const learnerWeakest = (learner.weakest ?? [])
                   .slice(0, 3)
                   .map((tag) => lessonLabelByTag(report.lessons, tag));
 

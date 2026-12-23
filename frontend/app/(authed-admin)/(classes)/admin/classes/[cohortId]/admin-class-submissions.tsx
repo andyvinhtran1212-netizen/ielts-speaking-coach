@@ -356,7 +356,7 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
     const row = returning; setReturning(null); setLoading(true); setBanner(null);
     try {
       const result = await window.api.post<{ draft_restored?: number; audit_logged?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}/return/${encodeURIComponent(row.student_id)}`, {});
-      const canonical = await loadTally(true); await onMutation(); setView('tally'); setSelected(null); setWriting(null); setReport(null); setAdvancedReport(null); setEffort(null);
+      const canonical = await loadTally(true); await onMutation(); setView('tally'); setSelected(null); setWriting(null); setReport(null); setAdvancedReport(null); setEffort(null); setLessonReport(null); setLessonError(null); if (canHaveLessonReport) void loadLessonReport(true);
       const restored = Number(result?.draft_restored || 0);
       setBanner(canonical ? { kind: restored ? 'success' : 'error', text: restored ? `Đã trả bài. ${restored} câu đã được đưa lại vào ô nhập của học viên.` : 'Đã trả bài nhưng không khôi phục được câu nào; học viên phải viết lại.' } : { kind: 'error', text: 'Đã trả bài nhưng chưa đọc lại được sổ chuẩn.' });
       if (result?.audit_logged === false) setBanner({ kind: 'error', text: 'Đã trả bài nhưng không ghi được nhật ký thao tác.' });
