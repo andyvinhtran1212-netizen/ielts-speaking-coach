@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
+import { AdminV2Page } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   fetchIncidentGroups,
   postIncidentBulk,
@@ -32,6 +34,8 @@ import {
   parseInboxQuery,
   undoActionFor,
 } from '@/lib/admin-incidents-model.mjs';
+
+import styles from './admin-incidents.module.css';
 
 type InboxState = ReturnType<typeof parseInboxQuery>;
 type Pending = { action: IncidentAction; groups: IncidentGroup[] } | null;
@@ -119,13 +123,13 @@ export function AdminIncidents() {
   });
 
   return (
-    <main className="inc-shell">
-      <header className="inc-header">
-        <h1>Hộp thư sự cố</h1>
-        <p className="subtitle">Lỗi hệ thống, bài chấm bị dừng và phản hồi của học viên, gộp theo nhóm cùng nguyên nhân.</p>
+    <AdminV2Page className={cx('inc-shell', styles.shell)}>
+      <header className={cx('inc-header', styles.header)}>
+        <h1 className={styles.title}>Hộp thư sự cố</h1>
+        <p className={cx('subtitle', styles.subtitle)}>Lỗi hệ thống, bài chấm bị dừng và phản hồi của học viên, gộp theo nhóm cùng nguyên nhân.</p>
       </header>
 
-      <nav className="inc-tabs" aria-label="Nguồn sự cố">
+      <nav className={cx('inc-tabs', styles.tabs)} aria-label="Nguồn sự cố">
         <a href={`${pathname}${inboxQueryString({ ...state, source: null, origin: null, level: null, page: 1 })}`}
           aria-current={state.source === null ? 'page' : undefined}
           onClick={(e) => { e.preventDefault(); go({ source: null, origin: null, level: null }); }}>Tất cả</a>
@@ -136,19 +140,19 @@ export function AdminIncidents() {
               aria-current={state.source === source ? 'page' : undefined}
               onClick={(e) => { e.preventDefault(); go({ source, origin: null, level: null }); }}>
               {SOURCE_LABEL[source as keyof typeof SOURCE_LABEL]}
-              {Number.isInteger(count) ? <span className="inc-count">{formatCount(count)}</span> : null}
+              {Number.isInteger(count) ? <span className={cx('inc-count', styles.count)}>{formatCount(count)}</span> : null}
             </a>
           );
         })}
       </nav>
 
       {data && Number.isInteger(data.review_items_open) && (data.review_items_open as number) > 0 ? (
-        <p className="inc-review-line">
+        <p className={cx('inc-review-line', styles.reviewLine)}>
           <a href={REVIEW_QUEUE_HREF}>{formatCount(data.review_items_open)} câu đang chờ ở Câu cần kiểm</a>
         </p>
       ) : null}
 
-      <div className="inc-filters">
+      <div className={cx('inc-filters', styles.filters)}>
         <label>Trạng thái{' '}
           <select value={state.status} onChange={(e) => go({ status: e.target.value })}>
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_FILTER_LABEL[s as keyof typeof STATUS_FILTER_LABEL]}</option>)}
@@ -162,16 +166,16 @@ export function AdminIncidents() {
       </div>
 
       {data?.sources_failed?.length ? (
-        <p className="inc-warning" role="status">
+        <p className={cx('inc-warning', styles.warning)} role="status">
           Chưa tải được: {data.sources_failed.map((s) => SOURCE_LABEL[s]).join(', ')}. Các nhóm của nguồn này không có trong danh sách.
         </p>
       ) : null}
       {data?.truncated ? (
-        <p className="inc-note" role="status">Nguồn có quá nhiều bản ghi: chỉ 5.000 dòng mới nhất được gộp nhóm.</p>
+        <p className={cx('inc-note', styles.note)} role="status">Nguồn có quá nhiều bản ghi: chỉ 5.000 dòng mới nhất được gộp nhóm.</p>
       ) : null}
 
       {banner ? (
-        <div className={`inc-banner is-${banner.kind}`} role="status">
+        <div className={cx(`inc-banner is-${banner.kind}`, styles.banner)} role="status">
           <span>{banner.text}</span>
           {banner.undo ? (
             <button type="button" disabled={busy}
@@ -181,7 +185,7 @@ export function AdminIncidents() {
       ) : null}
 
       {chosen.length ? (
-        <div className="inc-bulk" role="toolbar" aria-label="Thao tác với nhóm đã chọn">
+        <div className={cx('inc-bulk', styles.bulk)} role="toolbar" aria-label="Thao tác với nhóm đã chọn">
           <span>Đã chọn {formatCount(chosen.length)} nhóm</span>
           {BULK_ACTIONS.map((action) => (
             <button key={action} type="button" disabled={busy}
@@ -191,7 +195,7 @@ export function AdminIncidents() {
       ) : null}
 
       {pending ? (
-        <div className="inc-confirm" role="alertdialog" aria-modal="false" aria-labelledby="inc-confirm-text">
+        <div className={cx('inc-confirm', styles.confirm)} role="alertdialog" aria-modal="false" aria-labelledby="inc-confirm-text">
           <p id="inc-confirm-text">{confirmText(pending.action, pending.groups)}</p>
           <button type="button" className="is-primary" disabled={busy}
             onClick={() => void run(pending.action, pending.groups)}>Xác nhận</button>
@@ -200,63 +204,65 @@ export function AdminIncidents() {
       ) : null}
 
       {loadError ? (
-        <div className="inc-warning" role="alert">
+        <div className={cx('inc-warning', styles.warning)} role="alert">
           Chưa tải được hộp thư sự cố: {loadError}{' '}
           <button type="button" onClick={() => void load(current.current)}>Tải lại</button>
         </div>
       ) : null}
 
-      {data && !items.length ? <p className="inc-empty">Không có nhóm nào ở bộ lọc này.</p> : null}
+      {data && !items.length ? <p className={cx('inc-empty', styles.empty)}>Không có nhóm nào ở bộ lọc này.</p> : null}
 
       {items.length ? (
-        <table className="inc-table">
-          <thead>
-            <tr>
-              <th scope="col">
-                <input type="checkbox" aria-label="Chọn tất cả nhóm trên trang" checked={allChecked}
-                  onChange={() => setSelected(allChecked ? new Set() : new Set(items.map(keyOf)))} />
-              </th>
-              <th scope="col">Sự cố</th>
-              <th scope="col">Nguồn</th>
-              <th scope="col">Học viên</th>
-              <th scope="col">Số lần</th>
-              <th scope="col">Lần cuối</th>
-              <th scope="col">Trạng thái</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((g) => (
-              <tr key={keyOf(g)} className={g.overdue ? 'is-overdue' : undefined}>
-                <td>
-                  <input type="checkbox" aria-label={`Chọn nhóm ${g.title}`} checked={selected.has(keyOf(g))}
-                    onChange={() => toggle(g)} />
-                </td>
-                <td>
-                  <a href={groupHref(g)} className="inc-title">{g.title}</a>
-                  {g.area ? <div className="inc-area">{g.area}</div> : null}
-                </td>
-                <td>{SOURCE_LABEL[g.source]}</td>
-                <td>{formatCount(g.learners)}</td>
-                <td>{formatCount(g.count)}</td>
-                <td>{formatWhen(g.last_at)}</td>
-                <td>
-                  <span className={`inc-chip is-${g.status}`}>{STATUS_LABEL[g.status]}</span>
-                  {g.overdue ? <span className="inc-chip is-overdue">Quá hạn</span> : null}
-                  {g.claimed_by_name ? <div className="inc-area">{g.claimed_by_name}</div> : null}
-                </td>
+        <div className={styles.tableWrap}>
+          <table className={cx('inc-table', styles.table)}>
+            <thead>
+              <tr>
+                <th scope="col">
+                  <input type="checkbox" aria-label="Chọn tất cả nhóm trên trang" checked={allChecked}
+                    onChange={() => setSelected(allChecked ? new Set() : new Set(items.map(keyOf)))} />
+                </th>
+                <th scope="col">Sự cố</th>
+                <th scope="col">Nguồn</th>
+                <th scope="col">Học viên</th>
+                <th scope="col">Số lần</th>
+                <th scope="col">Lần cuối</th>
+                <th scope="col">Trạng thái</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map((g) => (
+                <tr key={keyOf(g)} className={g.overdue ? 'is-overdue' : undefined}>
+                  <td>
+                    <input type="checkbox" aria-label={`Chọn nhóm ${g.title}`} checked={selected.has(keyOf(g))}
+                      onChange={() => toggle(g)} />
+                  </td>
+                  <td>
+                    <a href={groupHref(g)} className={cx('inc-title', styles.rowTitle)}>{g.title}</a>
+                    {g.area ? <div className={cx('inc-area', styles.area)}>{g.area}</div> : null}
+                  </td>
+                  <td>{SOURCE_LABEL[g.source]}</td>
+                  <td>{formatCount(g.learners)}</td>
+                  <td>{formatCount(g.count)}</td>
+                  <td>{formatWhen(g.last_at)}</td>
+                  <td>
+                    <span className={cx(`inc-chip is-${g.status}`, styles.chip)}>{STATUS_LABEL[g.status]}</span>
+                    {g.overdue ? <span className={cx('inc-chip is-overdue', styles.chip)}>Quá hạn</span> : null}
+                    {g.claimed_by_name ? <div className={cx('inc-area', styles.area)}>{g.claimed_by_name}</div> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
 
       {data && pages > 1 ? (
-        <nav className="inc-pager" aria-label="Trang">
+        <nav className={cx('inc-pager', styles.pager)} aria-label="Trang">
           <button type="button" disabled={state.page <= 1} onClick={() => go({ page: state.page - 1 })}>Trước</button>
           <span>Trang {state.page} / {pages}</span>
           <button type="button" disabled={state.page >= pages} onClick={() => go({ page: state.page + 1 })}>Sau</button>
         </nav>
       ) : null}
-    </main>
+    </AdminV2Page>
   );
 }
