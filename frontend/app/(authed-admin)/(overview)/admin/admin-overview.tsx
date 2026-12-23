@@ -482,7 +482,7 @@ export function AdminOverview() {
             <span className="db-attn-card__count">{formatInteger(ops?.attention?.errorsUndismissed)}</span>
             <span className="db-attn-card__body">
               <span className="db-attn-card__label">Lỗi chưa xử lý</span>
-              <span className="db-attn-card__sub">error_logs chưa dismiss</span>
+              <span className="db-attn-card__sub">lỗi hệ thống chưa xem</span>
             </span>
           </Link>
           <Backend5xxCard backend5xx={backend5xx} href="/admin/error-logs?source=backend&level=error" />

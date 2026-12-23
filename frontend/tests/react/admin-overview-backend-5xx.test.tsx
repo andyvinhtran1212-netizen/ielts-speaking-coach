@@ -275,4 +275,10 @@ describe('AdminErrorLogs — URL filter init & ADMIN_FRAME_V2 redirect', () => {
       '/admin/incidents?source=errors',
     ]);
   });
+
+  it('renders localized undismissed error card subtitle without error_logs jargon (#137)', async () => {
+    render(<AdminOverview />);
+    expect(await screen.findByText('lỗi hệ thống chưa xem')).toBeTruthy();
+    expect(screen.queryByText('error_logs chưa dismiss')).toBeNull();
+  });
 });

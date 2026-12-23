@@ -17,6 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from routers import listening as listening_router
+from routers.listening import dictation as dictation_routes
 from services.listening_grader import (
     build_turn_segments, grade_dictation, proper_noun_hints,
     split_sentences, split_turns,
@@ -421,6 +422,37 @@ def test_get_dictation_returns_audio_and_sentences(monkeypatch):
         "p_purpose": "dictation", "p_class_item_id": None, "p_sitting_id": None,
         "p_allow_admission": False,
     })
+
+
+def test_get_dictation_reads_imported_section_cues(monkeypatch):
+    """The full-test importer writes "section" cues, not "section_start"."""
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake, cue_points=[
+        {"type": "section", "section_num": 1, "timestamp_seconds": 31.22},
+        {"type": "section", "section_num": 2, "timestamp_seconds": 452.6},
+    ])
+    _seed_section(fake, test["id"], 1, "Hello there.")
+    _seed_section(fake, test["id"], 2, "Welcome back.")
+    out = _run(listening_router.get_listening_test_dictation(
+        test_id=test["id"], authorization=authz))
+    assert [s["cue_start"] for s in out["sections"]] == [31.22, 452.6]
+
+
+def test_import_placeholder_transcript_has_nothing_to_dictate(monkeypatch):
+    """A package without a transcript must not make the learner type the note
+    the importer stored in its place."""
+    from services.listening_fulltest_import import TRANSCRIPT_PLACEHOLDER
+
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    _seed_section(fake, test["id"], 1, f"{TRANSCRIPT_PLACEHOLDER}\n")
+    _seed_section(fake, test["id"], 2, "Welcome back.")
+    out = _run(listening_router.get_listening_test_dictation(
+        test_id=test["id"], authorization=authz))
+    assert [s["sentences"] for s in out["sections"]] == [[], ["Welcome back."]]
+    with pytest.raises(HTTPException) as error:
+        dictation_routes._dictation_section_units_snapshot(test["id"], 1)
+    assert error.value.status_code == 404
 
 
 def test_mock_sitting_grant_does_not_expose_dictation_transcript_or_grade(monkeypatch):
