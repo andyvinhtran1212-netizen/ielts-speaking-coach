@@ -178,7 +178,7 @@ def _safe_time_window(
             if not next_time or not next_id or (
                 next_time == cursor_time and str(next_id) == cursor_id
             ):
-                raise ValueError(f"{block} pagination cursor did not advance")
+                raise ValueError("pagination cursor did not advance")
             cursor_time = next_time
             cursor_id = str(next_id)
     except Exception as exc:
@@ -555,9 +555,7 @@ def _build_admin_overview() -> JSONResponse:
             label="admin_overview.access_codes",
         )
         if len(ac_rows) >= ac_page * ac_max_pages:
-            raise ValueError(
-                f"access_codes pagination reached cap ({ac_page * ac_max_pages} rows)"
-            )
+            raise ValueError("access_codes pagination reached cap")
     except Exception as exc:
         _record_partial(partial_failures, "access_codes", exc)
         ac_rows = []
