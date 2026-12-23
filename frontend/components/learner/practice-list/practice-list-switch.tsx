@@ -63,6 +63,10 @@ const PAGES = {
     title: 'Đang mở Đọc theo từ vựng',
     View: dynamic(() => import('./reading-vocab-list-v2').then((m) => m.ReadingVocabListV2), { ssr: false }),
   },
+  'reading-skill': {
+    title: 'Đang mở Luyện theo dạng',
+    View: dynamic(() => import('./reading-skill-list-v2').then((m) => m.ReadingSkillListV2), { ssr: false }),
+  },
 } satisfies Record<string, { title: string; View: ComponentType<{ accountId: string }> }>;
 
 export type PracticeListPage = keyof typeof PAGES;

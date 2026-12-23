@@ -1,6 +1,7 @@
 'use client';
 
-// v2 of /reading/vocab/[slug] (sheet BaiTapReading, frames 5 and 6): the text
+// v2 of /reading/vocab/[slug] and /reading/skill/[slug] (sheet BaiTapReading,
+// frames 5 and 6; ChuongTrinhKyNang for the skill library): the text
 // with its word notes and translation beside the questions; on a phone two
 // buttons choose which one is on screen. Loading, tab draft, checking and
 // account safety belong to `reading-detail.tsx`, shared with the old page.
@@ -12,9 +13,9 @@ import { useSearchParams } from 'next/navigation';
 
 import { PracticeReadingText, type PracticeEvidence } from '@/app/(authed-reading)/reading/practice-reading-text';
 import {
-  InlineStrong, MATCHING_TYPES, ReadingDetail, fixedChoices, skillLabel,
+  InlineStrong, MATCHING_TYPES, ReadingDetail, fixedChoices, formatSkimClock, skillLabel,
   useReadingQuestion, useReadingWorkspace, useStructuredPrompt,
-  type CheckResult, type ContextLink, type Detail, type GlossaryEntry, type Question,
+  type CheckResult, type ContextLink, type Detail, type GlossaryEntry, type Library, type Question,
   type ReadingDetailStateProps, type ReadingDetailViews, type ReadingWorkspaceProps,
 } from '@/app/(authed-reading)/reading/reading-detail';
 import { DIFFICULTY_LABELS } from '@/app/(authed-reading)/reading/vocab/reading-vocab-behavior';
@@ -31,6 +32,7 @@ import { Tabs } from '@/components/ui/tabs';
 import { TextField } from '@/components/ui/text-field';
 import { isEnglishOnlyExplanation } from '@/lib/reading-detail-model.mjs';
 import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
+import { readingSkillReturnHref } from '@/lib/reading-skill-context.mjs';
 import { readingVocabReturnHref } from '@/lib/reading-vocab-context.mjs';
 
 import styles from './reading-detail-v2.module.css';
@@ -39,17 +41,38 @@ type Workspace = ReturnType<typeof useReadingWorkspace>;
 type Head = { title: string; lede: string };
 type Pane = 'passage' | 'questions';
 
-const DEFAULT_HEAD: Head = { title: 'Bài đọc', lede: 'Đọc bài có chú giải, rồi trả lời vài câu để kiểm tra mức độ hiểu.' };
+/** Words and links that differ between the two libraries. `noun` starts in lower case. */
+const LIBRARIES = {
+  vocab: {
+    noun: 'bài đọc',
+    minutes: 'phút đọc',
+    parent: 'Đọc theo từ vựng',
+    returnHref: readingVocabReturnHref,
+    head: { title: 'Bài đọc', lede: 'Đọc bài có chú giải, rồi trả lời vài câu để kiểm tra mức độ hiểu.' },
+  },
+  skill: {
+    noun: 'bài luyện',
+    minutes: 'phút luyện',
+    parent: 'Luyện theo dạng',
+    returnHref: readingSkillReturnHref,
+    head: { title: 'Bài luyện kỹ năng', lede: 'Đọc theo một mục tiêu, rồi kiểm tra từng câu.' },
+  },
+} as const satisfies Record<Library, unknown>;
 
 /** The open reading names the page; the frame stays mounted while it loads. */
-const HeadContext = createContext<(head: Head) => void>(() => {});
+const PageContext = createContext<{ library: Library; setHead: (head: Head) => void }>({ library: 'vocab', setHead: () => {} });
+const usePage = () => {
+  const { library, setHead } = useContext(PageContext);
+  return { ...LIBRARIES[library], setHead };
+};
 
-function headOf(detail: Detail): Head {
+function headOf(detail: Detail, library: Library): Head {
   return {
     title: detail.title,
     lede: [
+      library === 'skill' && detail.skillFocus ? `Kỹ năng: ${skillLabel(detail.skillFocus)}` : null,
       detail.difficulty ? DIFFICULTY_LABELS[detail.difficulty] || detail.difficulty : null,
-      detail.estimatedMinutes ? `${detail.estimatedMinutes} phút đọc` : null,
+      detail.estimatedMinutes ? `${detail.estimatedMinutes} ${LIBRARIES[library].minutes}` : null,
       detail.wordCount ? `${detail.wordCount} từ` : null,
       detail.topics.map(readingTopicLabel).join(', ') || null,
     ].filter(Boolean).join(' · '),
@@ -57,15 +80,16 @@ function headOf(detail: Detail): Head {
 }
 
 function State({ kind, message, backHref, onRetry }: ReadingDetailStateProps) {
+  const { noun } = usePage();
   if (kind === 'loading') return <PageState kind="loading" title={message.replace(/…$/, '')} />;
-  const back = <Button variant="secondary" href={backHref}>Về danh sách bài đọc</Button>;
-  if (kind === 'empty') return <PageState kind="empty" title="Không tìm thấy bài đọc này" body="Bài có thể đã được gỡ hoặc đường dẫn chưa đúng." action={back} />;
+  const back = <Button variant="secondary" href={backHref}>Về danh sách {noun}</Button>;
+  if (kind === 'empty') return <PageState kind="empty" title={`Không tìm thấy ${noun} này`} body="Bài có thể đã được gỡ hoặc đường dẫn chưa đúng." action={back} />;
   return (
     <div className={styles.error}>
       <Notice
         kind="error"
         live="alert"
-        title="Chưa mở được bài đọc."
+        title={`Chưa mở được ${noun}.`}
         action={onRetry ? <Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button> : null}
       >
         {message}
@@ -76,6 +100,7 @@ function State({ kind, message, backHref, onRetry }: ReadingDetailStateProps) {
 }
 
 function CambridgeDenied({ backHref }: { backHref: string }) {
+  const { noun } = usePage();
   return (
     <PageState
       kind="locked"
@@ -86,7 +111,7 @@ function CambridgeDenied({ backHref }: { backHref: string }) {
         <div className={styles.actions}>
           <Button href="/reading">Làm bài tự soạn của Aver</Button>
           <Button variant="secondary" href="/reading/test#recent-attempts">Xem bài đã làm</Button>
-          <Button variant="secondary" href={backHref}>Về danh sách bài đọc</Button>
+          <Button variant="secondary" href={backHref}>Về danh sách {noun}</Button>
         </div>
       )}
     />
@@ -117,11 +142,16 @@ function WordNote({ entry, link }: { entry: GlossaryEntry; link: ContextLink | n
 }
 
 function Passage({ detail, workspace, onReturn }: { detail: Detail; workspace: Workspace; onReturn: (qNum: number) => void }) {
-  const { contextLinks, evidenceSelection } = workspace;
+  const { contextLinks, evidenceSelection, skimCollapsed } = workspace;
   const [view, setView] = useState('original');
   const [word, setWord] = useState<GlossaryEntry | null>(null);
   const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
   useEffect(() => { if (evidenceSelection) setView('original'); }, [evidenceSelection]);
+  useEffect(() => {
+    if (!skimCollapsed) return;
+    setWord(null);
+    setImage(null);
+  }, [skimCollapsed]);
   const views = [
     { id: 'original', label: 'Bản gốc' },
     ...(detail.translationVi ? [{ id: 'translation', label: 'Bản dịch' }] : []),
@@ -163,10 +193,11 @@ function Passage({ detail, workspace, onReturn }: { detail: Detail; workspace: W
   return (
     <>
       {views.length > 1 ? <Tabs items={views} active={view} label="Phần của bài đọc" onChange={setView}>{content}</Tabs> : content}
-      <Dialog open={Boolean(word)} onClose={() => setWord(null)} title={word?.term ?? 'Nghĩa của từ'}>
+      {/* Closed in the same render that folds the text, so "Mở lại bài" can take the focus. */}
+      <Dialog open={Boolean(word) && !skimCollapsed} onClose={() => setWord(null)} title={word?.term ?? 'Nghĩa của từ'}>
         {word ? <WordNote entry={word} link={contextLinks.find((link) => link.requestTerm === word.term) ?? null} /> : null}
       </Dialog>
-      <Dialog open={Boolean(image)} onClose={() => setImage(null)} title="Ảnh trong bài" size="md">
+      <Dialog open={Boolean(image) && !skimCollapsed} onClose={() => setImage(null)} title="Ảnh trong bài" size="md">
         {image ? <img className={styles.image} src={image.src} alt={image.alt} /> : null}
       </Dialog>
     </>
@@ -305,6 +336,35 @@ function QuestionItem({ question, detail, library, workspace, onLocate }: {
   );
 }
 
+/** Skimming drill: an optional clock that folds the text away when it runs out. */
+function SkimBar({ workspace }: { workspace: Workspace }) {
+  const { skimAnnouncement, skimCollapsed, skimEnabled, skimMinutes, skimRemaining, skimToggleRef, toggleSkimMode } = workspace;
+  return (
+    <div className={styles.skim}>
+      <button
+        ref={skimToggleRef}
+        type="button"
+        role="switch"
+        aria-checked={skimEnabled}
+        disabled={skimCollapsed}
+        className={styles.switch}
+        onClick={toggleSkimMode}
+      >
+        <span aria-hidden="true" className={styles.track} />
+        Đọc lướt có giờ · {skimMinutes} phút
+      </button>
+      {skimEnabled ? (
+        <span role="timer" aria-live="off" aria-label={`Thời gian đọc lướt còn ${formatSkimClock(skimRemaining)}`} className={styles.clock}>
+          Còn {formatSkimClock(skimRemaining)}
+        </span>
+      ) : (
+        <span className={styles.note}>Hết giờ, bài đọc được thu lại để bạn trả lời theo ý chính còn nhớ.</span>
+      )}
+      <span role="status" className={styles.hiddenText}>{skimAnnouncement}</span>
+    </div>
+  );
+}
+
 const DRAFT_WORDS = {
   unsaved: 'Chưa lưu được câu trả lời trong tab này. Bạn vẫn làm bài bình thường.',
   restored: 'Đã khôi phục câu trả lời chưa kiểm tra.',
@@ -314,6 +374,7 @@ const DRAFT_WORDS = {
 
 function Completion({ workspace, total }: { workspace: Workspace; total: number }) {
   const { nextState, correct, retryExercise, retryNext, backHref } = workspace;
+  const { noun } = usePage();
   const next = nextState.status === 'ready' ? nextState.item : null;
   return (
     <section aria-label="Làm xong bài" className={styles.done}>
@@ -328,23 +389,23 @@ function Completion({ workspace, total }: { workspace: Workspace; total: number 
         {next ? <Button href={next.href}>Bài tiếp theo: {next.title}</Button> : null}
         {nextState.status === 'error' ? <Button onClick={retryNext}>Tải lại bài tiếp theo</Button> : null}
         <Button variant="secondary" onClick={retryExercise}>Làm lại</Button>
-        <Button variant="secondary" href={backHref}>Về danh sách bài đọc</Button>
+        <Button variant="secondary" href={backHref}>Về danh sách {noun}</Button>
       </div>
     </section>
   );
 }
 
-function ReadingWorkspaceV2({ embedded: _embedded, ...props }: ReadingWorkspaceProps) {
+function ReadingWorkspaceV2(props: ReadingWorkspaceProps) {
   const { detail, library } = props;
   const workspace = useReadingWorkspace(props);
-  const { articleRef, questionsAsideRef, draftStatusRef, draftNotice, draftReady, checkedCount, correct } = workspace;
-  const setHead = useContext(HeadContext);
+  const { articleRef, questionsAsideRef, draftStatusRef, draftNotice, draftReady, checkedCount, correct, skimCollapsed } = workspace;
+  const { head: defaultHead, noun, setHead } = usePage();
   const [pane, setPane] = useState<Pane>('passage');
   const total = detail.questions.length;
   useLayoutEffect(() => {
-    setHead(headOf(detail));
-    return () => setHead(DEFAULT_HEAD);
-  }, [detail, setHead]);
+    setHead(headOf(detail, library));
+    return () => setHead(defaultHead);
+  }, [defaultHead, detail, library, setHead]);
 
   const locate = (qNum: number, evidence: PracticeEvidence) => {
     setPane('passage');
@@ -356,6 +417,10 @@ function ReadingWorkspaceV2({ embedded: _embedded, ...props }: ReadingWorkspaceP
     card?.scrollIntoView({ block: 'center', behavior: 'instant' });
     card?.focus({ preventScroll: true });
   };
+  const reopen = () => {
+    setPane('passage');
+    workspace.reopenSkimFromButton();
+  };
   const panes = [
     { id: 'passage' as const, label: 'Bài đọc' },
     { id: 'questions' as const, label: `Câu hỏi · ${checkedCount}/${total}` },
@@ -363,6 +428,7 @@ function ReadingWorkspaceV2({ embedded: _embedded, ...props }: ReadingWorkspaceP
 
   return (
     <div className={styles.workspace}>
+      {workspace.isSkimmingSkill ? <SkimBar workspace={workspace} /> : null}
       {total ? (
         <div role="group" aria-label="Chọn phần hiện trên màn hình" className={styles.panes}>
           {panes.map((item) => (
@@ -371,8 +437,18 @@ function ReadingWorkspaceV2({ embedded: _embedded, ...props }: ReadingWorkspaceP
         </div>
       ) : null}
       <div className={cx(styles.columns, !total && styles.single)}>
-        <article ref={articleRef} aria-label="Nội dung bài đọc" tabIndex={0} className={cx(styles.passage, total > 0 && pane !== 'passage' && styles.paneOff)}>
-          <Passage detail={detail} workspace={workspace} onReturn={backToQuestion} />
+        <article ref={articleRef} aria-label={`Nội dung ${noun}`} tabIndex={0} className={cx(styles.passage, total > 0 && pane !== 'passage' && !skimCollapsed && styles.paneOff)}>
+          {skimCollapsed ? (
+            <div className={styles.folded}>
+              <p className={styles.text}>Đã hết giờ đọc lướt. Trả lời theo ý chính bạn nhớ.</p>
+              <p className={styles.actions}>
+                <Button ref={workspace.skimReopenRef} variant="secondary" onClick={reopen}>Mở lại bài</Button>
+              </p>
+            </div>
+          ) : null}
+          <div hidden={skimCollapsed}>
+            <Passage detail={detail} workspace={workspace} onReturn={backToQuestion} />
+          </div>
         </article>
         {total ? (
           <section ref={questionsAsideRef} aria-labelledby="reading-questions" className={cx(styles.questions, pane !== 'questions' && styles.paneOff)}>
@@ -408,18 +484,20 @@ function ReadingWorkspaceV2({ embedded: _embedded, ...props }: ReadingWorkspaceP
 
 const VIEWS: ReadingDetailViews = { State, CambridgeDenied, Workspace: ReadingWorkspaceV2 };
 
-export function ReadingVocabDetailV2({ slug }: { slug: string }) {
+export function ReadingDetailV2({ library, slug }: { library: Library; slug: string }) {
   const params = useSearchParams();
-  const [head, setHead] = useState(DEFAULT_HEAD);
+  const { head: defaultHead, parent, returnHref } = LIBRARIES[library];
+  const [head, setHead] = useState<Head>(defaultHead);
+  const page = useMemo(() => ({ library, setHead }), [library]);
   const parents = useMemo(
-    () => [...READING_PARENT, { label: 'Đọc theo từ vựng', href: readingVocabReturnHref(params ?? undefined) }],
-    [params],
+    () => [...READING_PARENT, { label: parent, href: returnHref(params ?? undefined) }],
+    [params, parent, returnHref],
   );
   return (
-    <HeadContext.Provider value={setHead}>
-      <PracticeListFrame title={head.title} lede={head.lede} parents={parents} path={`/reading/vocab/${encodeURIComponent(slug)}`}>
-        <ReadingDetail library="vocab" slug={slug} views={VIEWS} />
+    <PageContext.Provider value={page}>
+      <PracticeListFrame title={head.title} lede={head.lede} parents={parents} path={`/reading/${library}/${encodeURIComponent(slug)}`}>
+        <ReadingDetail library={library} slug={slug} views={VIEWS} />
       </PracticeListFrame>
-    </HeadContext.Provider>
+    </PageContext.Provider>
   );
 }
