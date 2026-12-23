@@ -379,19 +379,19 @@ export function AdminLearners() {
             <tbody>
               {items.map((row) => (
                 <tr key={row.ref}>
-                  <td><input type="checkbox" aria-label={`Chọn ${row.name}`} checked={selected.has(row.ref)} onChange={() => toggle(row)} /></td>
-                  <td>
+                  <td data-label="Chọn"><input type="checkbox" aria-label={`Chọn ${row.name}`} checked={selected.has(row.ref)} onChange={() => toggle(row)} /></td>
+                  <td data-label="Học viên">
                     <a className={cx('la-name', styles.name)} href={profileHref(row.ref)}>{row.name}</a>
                     <div className={cx('la-sub', styles.sub)}>{[row.email, row.student_code].filter(Boolean).join(' · ')}</div>
                     {row.account_state === 'locked' ? <span className={cx('la-chip', styles.chip)}>Đã khoá</span> : null}
                     {row.profile_state === 'archived' ? <span className={cx('la-chip', styles.chip)}>Lưu trữ</span> : null}
                   </td>
-                  <td>{kindText(row)}</td>
-                  <td>{coursesText(row)}</td>
-                  <td>{cohortsText(row)}</td>
-                  <td>{creditsText(row)}</td>
-                  <td>{lastActiveText(row.last_active_at)}</td>
-                  <td className={row.attention?.length ? 'is-attention' : undefined}>{attentionText(row)}</td>
+                  <td data-label="Dạng">{kindText(row)}</td>
+                  <td data-label="Khoá và hạn">{coursesText(row)}</td>
+                  <td data-label="Lớp">{cohortsText(row)}</td>
+                  <td data-label="Lượt chấm còn">{creditsText(row)}</td>
+                  <td data-label="Hoạt động gần nhất">{lastActiveText(row.last_active_at)}</td>
+                  <td data-label="Cần chú ý" className={row.attention?.length ? 'is-attention' : undefined}>{attentionText(row)}</td>
                   <td>
                     <button className={cx('adm-btn-secondary adm-btn-sm', styles.btnSecondary)} type="button" aria-label={`Xem nhanh ${row.name}`}
                       onClick={() => void openQuick(row)}>Xem nhanh</button>

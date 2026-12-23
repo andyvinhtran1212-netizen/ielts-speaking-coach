@@ -4,6 +4,9 @@
  */
 
 .shell.shell {
+  width: 100%;
+  max-width: 1200px;
+  min-width: 0;
   gap: var(--av2-space-7);
 }
 
@@ -25,10 +28,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--av2-space-5);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--av2-space-7);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
+  overflow-wrap: anywhere;
 }
 
 .shell.shell :global(.lsum__head) {
@@ -109,6 +115,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--av2-space-2);
+  min-width: 0;
+  max-width: 100%;
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
 }
 
@@ -141,6 +149,8 @@
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: var(--av2-space-6);
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .shell.shell :global(.lp-main),
@@ -159,11 +169,14 @@
   flex-direction: column;
   gap: var(--av2-space-4);
   min-width: 0;
+  max-width: 100%;
   padding: var(--av2-space-6) var(--av2-space-7);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
+  color: var(--av2-ink);
   overflow-x: auto;
+  overflow-wrap: anywhere;
 }
 
 .shell.shell :global(.lp-block) h2 {
@@ -184,6 +197,7 @@
 
 .shell.shell :global(.lp-block) p {
   margin: 0;
+  color: var(--av2-ink);
   font-size: var(--av2-fs-14);
 }
 
@@ -193,6 +207,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--av2-space-2);
+  color: var(--av2-ink);
   font-size: var(--av2-fs-14);
 }
 
@@ -246,6 +261,7 @@
 .shell.shell :global(.lp-table) td {
   padding: var(--av2-space-4) var(--av2-space-5);
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
   text-align: left;
   vertical-align: top;
 }
@@ -274,7 +290,12 @@
   padding: var(--av2-space-3) var(--av2-space-5);
   border-left: var(--av2-rule-strong-w) solid var(--av2-mark);
   background: var(--av2-warn-bg);
+  color: var(--av2-ink);
   border-radius: var(--av2-radius);
+}
+
+.shell.shell :global(.lp-alerts) li span {
+  color: var(--av2-muted);
 }
 
 .shell.shell :global(.lp-confirm) {
@@ -286,6 +307,7 @@
   border: var(--av2-rule-strong-w) solid var(--av2-accent);
   border-radius: var(--av2-radius);
   background: var(--av2-tint);
+  color: var(--av2-ink);
 }
 
 .shell.shell :global(.lp-grid) {
@@ -315,6 +337,11 @@
 
 .shell.shell :global(.lp-grid) td:global(.is-off) {
   background: var(--av2-off);
+}
+
+.shell.shell :global(.lp-grid) td:global(.is-future) {
+  background: transparent;
+  border: var(--av2-rule-w) dashed var(--av2-rule);
 }
 
 .shell.shell :global(.lp-counts) {
@@ -399,8 +426,10 @@
 
 .shell.shell :global(.lp-log__filter) {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--av2-space-2);
+  max-width: 100%;
   font-size: var(--av2-fs-13);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
@@ -427,9 +456,18 @@
   display: flex;
   flex-direction: column;
   gap: var(--av2-space-2);
+  min-width: 0;
   font-size: var(--av2-fs-14);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
+}
+
+.shell.shell :global(.lp-care__field) span {
+  color: var(--av2-muted);
+}
+
+.shell.shell :global(.lp-care__field) :is(input, textarea) {
+  width: 100%;
 }
 
 .shell.shell :global(.lp-care__row) {
@@ -493,12 +531,18 @@
 }
 
 .shell.shell :global(.lp-care__next) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-2);
   color: var(--av2-muted);
   font-size: var(--av2-fs-13);
 }
 
 /* Uniform v2 controls inside the profile shell */
 .shell.shell :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--av2-control-sm);
   padding: var(--av2-space-2) var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-control-border);
@@ -508,6 +552,11 @@
   font-family: var(--av2-font-sans);
   font-size: var(--av2-fs-14);
   font-weight: var(--av2-fw-regular);
+}
+
+.shell.shell :is(input, textarea)::placeholder {
+  color: var(--av2-muted);
+  opacity: 1;
 }
 
 .shell.shell textarea {
@@ -520,6 +569,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
   min-height: var(--av2-control-sm);
   padding: 0 var(--av2-space-6);
   border: var(--av2-rule-w) solid var(--av2-control-border);
@@ -588,8 +638,14 @@
 }
 
 @media (max-width: 768px) {
-  .shell.shell :global(.lp-care__row) {
-    grid-template-columns: 1fr;
+  .shell.shell :global(.lp-care__row),
+  .shell.shell :global(.lsum__facts),
+  .shell.shell :global(.lp-scores) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell.shell :global(.lp-tabs) a {
+    padding: 0 var(--av2-space-4);
   }
 
   .shell.shell :is(input, select, :global(.adm-btn-primary), :global(.adm-btn-secondary)) {
@@ -599,6 +655,46 @@
   .shell.shell :global(.lp-block),
   .shell.shell :global(.lsum) {
     padding: var(--av2-space-5);
+  }
+}
+
+@media (max-width: 720px) {
+  .shell.shell :global(.lp-table--cards) thead {
+    display: none;
+  }
+
+  .shell.shell :global(.lp-table--cards),
+  .shell.shell :global(.lp-table--cards) tbody,
+  .shell.shell :global(.lp-table--cards) tr,
+  .shell.shell :global(.lp-table--cards) td {
+    display: block;
+    width: 100%;
+  }
+
+  .shell.shell :global(.lp-table--cards) tr {
+    padding: var(--av2-space-4) 0;
+    border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  }
+
+  .shell.shell :global(.lp-table--cards) tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .shell.shell :global(.lp-table--cards) td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--av2-space-3);
+    padding: var(--av2-space-2) 0;
+    border-bottom: 0;
+    color: var(--av2-ink);
+    overflow-wrap: anywhere;
+  }
+
+  .shell.shell :global(.lp-table--cards) td::before {
+    content: attr(data-label);
+    color: var(--av2-muted);
+    font-size: var(--av2-fs-12);
+    font-weight: var(--av2-fw-strong);
   }
 }
 

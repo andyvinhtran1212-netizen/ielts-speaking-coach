@@ -5,6 +5,9 @@
  */
 
 .shell.shell {
+  width: 100%;
+  max-width: 1200px;
+  min-width: 0;
   gap: var(--av2-space-7);
 }
 
@@ -155,6 +158,8 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--av2-space-4);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--av2-space-6);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
@@ -166,9 +171,15 @@
   flex-direction: column;
   gap: var(--av2-space-1);
   min-width: 0;
+  max-width: 100%;
   color: var(--av2-ink);
   font-size: var(--av2-fs-13);
   font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.au-field) > span,
+.shell.shell :global(.au-permissions) legend {
+  color: var(--av2-muted);
 }
 
 .shell.shell :global(.au-field) small {
@@ -178,6 +189,8 @@
 }
 
 .shell.shell :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--av2-control-sm);
   padding: var(--av2-space-2) var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-control-border);
@@ -187,6 +200,11 @@
   font-family: var(--av2-font-sans);
   font-size: var(--av2-fs-14);
   font-weight: var(--av2-fw-regular);
+}
+
+.shell.shell :is(input, textarea)::placeholder {
+  color: var(--av2-muted);
+  opacity: 1;
 }
 
 .shell.shell textarea {
@@ -215,8 +233,12 @@
 }
 
 .shell.shell :global(.au-table-scroll) {
+  position: relative;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
+  contain: none;
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
@@ -225,6 +247,7 @@
 .shell.shell :global(.au-table) {
   width: 100%;
   border-collapse: collapse;
+  color: var(--av2-ink);
   font-size: var(--av2-fs-13);
 }
 
@@ -232,8 +255,17 @@
 .shell.shell :global(.au-table) td {
   padding: var(--av2-space-4) var(--av2-space-5);
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
   text-align: left;
   vertical-align: top;
+}
+
+.shell.shell :global(.au-table) tbody tr:hover {
+  background: var(--av2-tint);
+}
+
+.shell.shell :global(.au-table) time {
+  color: var(--av2-muted);
 }
 
 .shell.shell :global(.au-table) thead th {
@@ -266,7 +298,12 @@
   cursor: pointer;
 }
 
-.shell.shell :global(.au-sort.is-active) {
+.shell.shell :global(.au-sort) span {
+  color: var(--av2-muted);
+}
+
+.shell.shell :global(.au-sort.is-active),
+.shell.shell :global(.au-sort.is-active) span {
   color: var(--av2-accent);
 }
 
@@ -290,10 +327,38 @@
   overflow-wrap: anywhere;
 }
 
-.shell.shell :global(.au-warning-text) {
+.shell.shell :global(.au-code-cell) code,
+.shell.shell :global(.au-code-value) {
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-off);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(a.au-code-link:hover .au-code-value),
+.shell.shell :global(a.au-code-link:focus-visible .au-code-value) {
+  border-color: var(--av2-accent);
+  color: var(--av2-accent);
+}
+
+.shell.shell :global(.au-permission-summary),
+.shell.shell :global(.au-notes) {
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-warning-text),
+.shell.shell :global(.au-lookup-failed) {
   color: var(--av2-mark);
   font-weight: var(--av2-fw-strong);
   font-size: var(--av2-fs-12);
+}
+
+.shell.shell :global(.au-text-danger) {
+  color: var(--av2-danger);
+}
+
+.shell.shell :global(.au-spinner) {
+  border-color: var(--av2-rule);
+  border-top-color: var(--av2-accent);
 }
 
 .shell.shell :global(.au-cohort-list) {
@@ -316,6 +381,18 @@
   font-size: var(--av2-fs-12);
   font-weight: var(--av2-fw-strong);
   white-space: nowrap;
+}
+
+.shell.shell :global(.au-role.is-admin) {
+  border-color: var(--av2-accent);
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+}
+
+.shell.shell :global(.au-role.is-instructor) {
+  border-color: var(--av2-rule);
+  background: var(--av2-tint);
+  color: var(--av2-link);
 }
 
 .shell.shell :global(.adm-status-pill.is-active) {
@@ -425,10 +502,47 @@
   font-size: var(--av2-fs-14);
 }
 
+.shell.shell :global(.au-dialog__body),
+.shell.shell :global(.au-dialog__actions) {
+  border-color: var(--av2-rule);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-icon-button) {
+  border-color: var(--av2-rule);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-icon-button:hover) {
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+}
+
 .shell.shell :global(.au-permissions) {
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-paper);
+}
+
+.shell.shell :global(.au-check-grid) label {
+  border-color: var(--av2-rule);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-check-grid) input {
+  accent-color: var(--av2-accent);
+}
+
+.shell.shell :global(.au-quota-box) {
+  border-color: var(--av2-rule);
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+}
+
+.shell.shell :global(.au-quota-box) strong {
+  color: var(--av2-ink);
 }
 
 .shell.shell :global(.au-form-grid) {
@@ -453,13 +567,73 @@
     width: 100%;
   }
 
+  .shell.shell :global(.au-toolbar) :global(.au-field) {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
   .shell.shell :global(.au-stat-grid),
   .shell.shell :global(.au-form-grid) {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell.shell :global(.au-user-cell),
+  .shell.shell :global(.au-code-cell),
+  .shell.shell :global(.au-cohort-list),
+  .shell.shell :global(.au-row-actions) {
+    min-width: 0;
   }
 
   .shell.shell :is(input, select, :global(.adm-btn-primary), :global(.adm-btn-secondary), :global(.adm-btn-danger)) {
     min-height: var(--av2-control-md);
+  }
+}
+
+@media (max-width: 720px) {
+  .shell.shell :global(.au-users-table) {
+    min-width: 0;
+  }
+
+  .shell.shell :global(.au-table--cards) thead {
+    display: none;
+  }
+
+  .shell.shell :global(.au-table--cards),
+  .shell.shell :global(.au-table--cards) tbody,
+  .shell.shell :global(.au-table--cards) tr,
+  .shell.shell :global(.au-table--cards) td {
+    display: block;
+    width: 100%;
+  }
+
+  .shell.shell :global(.au-table--cards) tr {
+    padding: var(--av2-space-4) var(--av2-space-5);
+    border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  }
+
+  .shell.shell :global(.au-table--cards) tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .shell.shell :global(.au-table--cards) td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--av2-space-3);
+    padding: var(--av2-space-2) 0;
+    border-bottom: 0;
+    color: var(--av2-ink);
+    overflow-wrap: anywhere;
+  }
+
+  .shell.shell :global(.au-table--cards) td::before {
+    content: attr(data-label);
+    color: var(--av2-muted);
+    font-size: var(--av2-fs-12);
+    font-weight: var(--av2-fw-strong);
+  }
+
+  .shell.shell :global(.au-table--cards) :global(.au-row-actions) {
+    min-width: 0;
   }
 }
 
