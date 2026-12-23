@@ -6064,6 +6064,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instructor/lesson-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Instructor Lesson Reports
+         * @description List Course assignments in cohorts owned by the caller (FR-013).
+         */
+        get: operations["list_instructor_lesson_reports_instructor_lesson_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instructor/cohorts/{cohort_id}/assignments/{assignment_id}/lesson-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Instructor Assignment Lesson Report
+         * @description Read-only per-lesson report scoped to a cohort owned by the caller (FR-010).
+         */
+        get: operations["instructor_assignment_lesson_report_instructor_cohorts__cohort_id__assignments__assignment_id__lesson_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/instructors": {
         parameters: {
             query?: never;
@@ -22499,6 +22539,21 @@ export interface components {
              * @default
              */
             instructor_note: string;
+        };
+        /** InstructorLessonReportAssignment */
+        InstructorLessonReportAssignment: {
+            /** Cohort Id */
+            cohort_id: string;
+            /** Cohort Name */
+            cohort_name?: string | null;
+            /** Assignment Id */
+            assignment_id: string;
+            /** Title */
+            title?: string | null;
+            /** Completion Mode */
+            completion_mode?: string | null;
+            /** Due At */
+            due_at?: string | null;
         };
         /** InstructorNoteBody */
         InstructorNoteBody: {
@@ -41331,6 +41386,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_instructor_lesson_reports_instructor_lesson_reports_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructorLessonReportAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instructor_assignment_lesson_report_instructor_cohorts__cohort_id__assignments__assignment_id__lesson_report_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseLessonReport"];
                 };
             };
             /** @description Validation Error */
