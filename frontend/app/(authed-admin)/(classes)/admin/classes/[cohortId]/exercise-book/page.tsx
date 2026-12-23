@@ -2,7 +2,9 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Header, AdminV2Page } from '@/components/admin/v2';
 import { AdminExerciseBook } from '@/components/exercise-book/admin-exercise-book';
+import styles from '@/components/exercise-book/admin-exercise-book.module.css';
 import { ExerciseBookApiProvider } from '@/lib/exercise-book/api-context';
 
 export const metadata: Metadata = {
@@ -15,11 +17,15 @@ async function AdminExerciseBookRoute({ params }: { params: Promise<{ cohortId: 
   return (
     <aver-admin-chrome active="classes" subsection="classes">
       <AdminAccessGate>
-        <main className="acd-shell acx-shell">
-          <nav className="acx-breadcrumb" aria-label="Đường dẫn"><a href={`/admin/classes/${encodeURIComponent(cohortId)}`}>Về lớp</a></nav>
-          <h1>Sách bài tập Listening</h1>
+        <AdminV2Page className={styles.shell}>
+          <AdminV2Header
+            eyebrow="Lớp học"
+            title="Sách bài tập Listening"
+            backHref={`/admin/classes/${encodeURIComponent(cohortId)}`}
+            backLabel="Về lớp"
+          />
           <ExerciseBookApiProvider><AdminExerciseBook cohortId={cohortId} /></ExerciseBookApiProvider>
-        </main>
+        </AdminV2Page>
       </AdminAccessGate>
     </aver-admin-chrome>
   );
@@ -27,7 +33,7 @@ async function AdminExerciseBookRoute({ params }: { params: Promise<{ cohortId: 
 
 export default function AdminExerciseBookPage({ params }: { params: Promise<{ cohortId: string }> }) {
   return (
-    <Suspense fallback={<main className="acd-shell"><div className="acd-state" role="status">Đang mở sách bài tập…</div></main>}>
+    <Suspense fallback={<AdminV2Page className={styles.shell}><div className={styles.stateBox} role="status">Đang mở sách bài tập…</div></AdminV2Page>}>
       <AdminExerciseBookRoute params={params} />
     </Suspense>
   );

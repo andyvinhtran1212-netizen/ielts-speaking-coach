@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Dialog, Field, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  Button,
+  Notice,
+} from '@/components/admin/v2';
 import { useExerciseBookApi } from '@/lib/exercise-book/api-context';
 import type {
   ActivityReview,
@@ -25,6 +32,7 @@ import {
 } from '@/lib/exercise-book/model';
 
 import { ExerciseBookReview, labelsFor } from './exercise-book-review';
+import styles from './admin-exercise-book.module.css';
 
 const MAX_ACTIVITIES = 17;
 const MAX_RECIPIENTS = 500;
@@ -98,37 +106,36 @@ function AdminExerciseBookSession({ cohortId }: { cohortId: string }) {
 
   if (gate) {
     return (
-      <section className="acd-state is-error" role="alert">
+      <section className={styles.stateError} role="alert">
         <strong>Không mở được sách bài tập</strong>
         <span>{gateText(gate.code)}</span>
-        <button className="adm-btn-secondary" type="button" onClick={() => void loadCatalog()}>Thử lại</button>
+        <Button variant="secondary" type="button" onClick={() => void loadCatalog()}>Thử lại</Button>
       </section>
     );
   }
-  if (!catalog) return <div className="acd-state" role="status">Đang tải sách bài tập…</div>;
+  if (!catalog) return <div className={styles.stateBox} role="status">Đang tải sách bài tập…</div>;
 
   return (
-    <div className="ach-workspace">
-      <StatusBanner banner={banner} />
+    <div className={styles.workspace}>
+      <AdminV2StatusBanner banner={banner} className={styles.notice} />
       <AssignForm cohortId={cohortId} catalog={catalog} onCreated={(receipt) => {
         setBanner({ kind: 'success', text: 'Đã giao bài. Biên nhận và tiến độ ở bên dưới.' });
         setSelected(receipt.assignment_id);
         void loadList(null);
       }} onUncertain={() => void loadList(null)} />
-      <section aria-labelledby="exercise-book-list-title">
-        <div className="acx-section-head"><h2 id="exercise-book-list-title">Bài sách bài tập đã giao</h2></div>
+      <AdminV2Section id="exercise-book-list-title" title="Bài sách bài tập đã giao">
         {listError && (
-          <div className="acd-warning" role="alert">
+          <div className={styles.warningBox} role="alert">
             <span>{listError}</span>
-            <button className="adm-btn-secondary" type="button" onClick={() => void loadList(null)}>Thử lại</button>
+            <Button variant="secondary" type="button" onClick={() => void loadList(null)}>Thử lại</Button>
           </div>
         )}
-        {!summaries && !listError && <div className="acd-state" role="status">Đang tải danh sách bài giao…</div>}
-        {summaries && !summaries.length && <p>Lớp chưa có bài sách bài tập nào.</p>}
+        {!summaries && !listError && <div className={styles.stateBox} role="status">Đang tải danh sách bài giao…</div>}
+        {summaries && !summaries.length && <p className={styles.emptyText}>Lớp chưa có bài sách bài tập nào.</p>}
         {summaries && summaries.length > 0 && (
-          <div className="acd-table-scroll" role="region" tabIndex={0} aria-label="Danh sách bài sách bài tập">
-            <table className="acd-table">
-              <thead><tr><th scope="col">Bài giao</th><th scope="col">Trạng thái</th><th scope="col">Hạn nộp</th><th scope="col">Activity</th><th scope="col">Học viên</th><th scope="col">Tạo lúc</th><th scope="col"><span className="sr-only">Mở</span></th></tr></thead>
+          <div className={styles.tableWrap} role="region" tabIndex={0} aria-label="Danh sách bài sách bài tập">
+            <table className={styles.table}>
+              <thead><tr><th scope="col">Bài giao</th><th scope="col">Trạng thái</th><th scope="col">Hạn nộp</th><th scope="col">Activity</th><th scope="col">Học viên</th><th scope="col">Tạo lúc</th><th scope="col"><span className={styles.srOnly}>Mở</span></th></tr></thead>
               <tbody>
                 {summaries.map((summary) => (
                   <tr key={summary.assignment_id} aria-current={summary.assignment_id === selected ? 'true' : undefined}>
@@ -138,15 +145,15 @@ function AdminExerciseBookSession({ cohortId }: { cohortId: string }) {
                     <td>{summary.activity_count}</td>
                     <td>{summary.recipient_count}</td>
                     <td>{formatVnTime(summary.created_at)}</td>
-                    <td><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setSelected(summary.assignment_id)}>Xem tiến độ</button></td>
+                    <td><Button variant="secondary" size="sm" type="button" onClick={() => setSelected(summary.assignment_id)}>Xem tiến độ</Button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        {cursor && <button className="adm-btn-secondary" type="button" onClick={() => void loadList(cursor)}>Xem thêm</button>}
-      </section>
+        {cursor && <div className={styles.formActions}><Button variant="secondary" type="button" onClick={() => void loadList(cursor)}>Xem thêm</Button></div>}
+      </AdminV2Section>
       {selected && (
         <AssignmentPanel key={selected} cohortId={cohortId} assignmentId={selected} catalog={catalog}
           onArchived={() => { setBanner({ kind: 'success', text: 'Đã đóng bài giao. Bài đã nộp vẫn được giữ.' }); void loadList(null); }} />
@@ -231,62 +238,69 @@ function AssignForm({ cohortId, catalog, onCreated, onUncertain }: {
   }
   const chosen = activities.filter((entry) => activityIds.includes(entry.binding.activity_id));
   return (
-    <section className="ach-course-preview" aria-labelledby="exercise-book-assign-title">
-      <div className="acx-section-head"><h2 id="exercise-book-assign-title">Giao sách bài tập · {catalog.inventory.unit_id}</h2></div>
-      {lookupFailed && <div className="acd-warning" role="alert">Không tra cứu được danh sách học viên của lớp. Chưa thể giao bài; hãy tải lại trang.</div>}
-      <fieldset disabled={busy || lookupFailed}>
+    <AdminV2Section id="exercise-book-assign-title" title={`Giao sách bài tập · ${catalog.inventory.unit_id}`}>
+      {lookupFailed && <Notice kind="warning" className={styles.notice}>Không tra cứu được danh sách học viên của lớp. Chưa thể giao bài; hãy tải lại trang.</Notice>}
+      <fieldset className={styles.fieldset} disabled={busy || lookupFailed}>
         <legend>Activity</legend>
-        {activities.map((entry) => {
-          const id = entry.binding.activity_id;
-          const reasonId = `exercise-book-locked-${id}`;
-          return (
-            <label key={id} style={{ display: 'block', minHeight: 44 }}>
-              <input type="checkbox" disabled={!entry.selectable} checked={activityIds.includes(id)}
-                aria-describedby={entry.selectable ? undefined : reasonId} onChange={() => toggle(activityIds, id, setActivityIds)} />
-              {' '}{id.replace(/^U\d+-/, '')} · {entry.title}
-              {!entry.selectable && <span id={reasonId}> · Chưa mở: {readinessText(entry.readiness_reasons)}</span>}
-            </label>
-          );
-        })}
+        <div className={styles.checkboxList}>
+          {activities.map((entry) => {
+            const id = entry.binding.activity_id;
+            const reasonId = `exercise-book-locked-${id}`;
+            return (
+              <label key={id} className={styles.checkRow}>
+                <input type="checkbox" disabled={!entry.selectable} checked={activityIds.includes(id)}
+                  aria-describedby={entry.selectable ? undefined : reasonId} onChange={() => toggle(activityIds, id, setActivityIds)} />
+                <span>
+                  {id.replace(/^U\d+-/, '')} · {entry.title}
+                  {!entry.selectable && <span id={reasonId} className={styles.checkReason}> · Chưa mở: {readinessText(entry.readiness_reasons)}</span>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
       </fieldset>
-      <fieldset disabled={busy || lookupFailed}>
+      <fieldset className={styles.fieldset} disabled={busy || lookupFailed}>
         <legend>Học viên nhận bài ({recipientIds.length}/{recipients.length})</legend>
-        {!lookupFailed && !recipients.length && <p>Lớp chưa có học viên đủ điều kiện nhận bài.</p>}
+        {!lookupFailed && !recipients.length && <p className={styles.emptyText}>Lớp chưa có học viên đủ điều kiện nhận bài.</p>}
         {recipients.length > 0 && (
-          <div className="ach-section-actions">
-            <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setRecipientIds(recipients.map((entry) => entry.student_id))}>Chọn cả lớp</button>
-            <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setRecipientIds([])}>Bỏ chọn tất cả</button>
+          <div className={styles.sectionActions}>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setRecipientIds(recipients.map((entry) => entry.student_id))}>Chọn cả lớp</Button>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setRecipientIds([])}>Bỏ chọn tất cả</Button>
           </div>
         )}
-        <div className="ach-recipient-list">
+        <div className={styles.recipientList}>
           {recipients.map((entry) => (
-            <label key={entry.student_id} style={{ display: 'block', minHeight: 44 }}>
+            <label key={entry.student_id} className={styles.checkRow}>
               <input type="checkbox" checked={recipientIds.includes(entry.student_id)} onChange={() => toggle(recipientIds, entry.student_id, setRecipientIds)} />
-              {' '}{entry.display_name}
+              <span>{entry.display_name}</span>
             </label>
           ))}
         </div>
       </fieldset>
-      <Field label="Hạn nộp (giờ Việt Nam)" hint="Quá hạn thì học viên không mở, lưu hay nộp được nữa.">
-        <input type="datetime-local" value={dueLocal} disabled={busy || lookupFailed} onChange={(event) => setDueLocal(event.target.value)} />
-      </Field>
-      {problem && <p className="acd-field-error" role="alert">{problem}</p>}
-      {error && !confirming && <p role="alert">{error}</p>}
-      <button className="adm-btn-primary" type="button" disabled={busy || lookupFailed} onClick={review}>Xem lại và giao bài</button>
-      <Dialog open={confirming} title="Xác nhận giao bài" busy={busy} onClose={() => setConfirming(false)}
-        description={<>Kiểm tra đúng activity, người nhận và hạn nộp trước khi giao.</>}
+      <AdminV2Field label="Hạn nộp (giờ Việt Nam)" hint="Quá hạn thì học viên không mở, lưu hay nộp được nữa.">
+        <input className={styles.control} type="datetime-local" value={dueLocal} disabled={busy || lookupFailed} onChange={(event) => setDueLocal(event.target.value)} />
+      </AdminV2Field>
+      {problem && <p className={styles.inlineError} role="alert">{problem}</p>}
+      {error && !confirming && <p className={styles.inlineError} role="alert">{error}</p>}
+      <div className={styles.formActions}>
+        <Button variant="primary" type="button" disabled={busy || lookupFailed} onClick={review}>Xem lại và giao bài</Button>
+      </div>
+      <AdminV2Dialog open={confirming} title="Xác nhận giao bài" size="md" busy={busy} onClose={() => setConfirming(false)}
         actions={(
           <>
-            <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirming(false)}>Quay lại</button>
-            <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void create()}>{busy ? 'Đang giao…' : 'Giao bài'}</button>
+            <Button variant="secondary" type="button" disabled={busy} onClick={() => setConfirming(false)}>Quay lại</Button>
+            <Button variant="primary" type="button" disabled={busy} onClick={() => void create()}>{busy ? 'Đang giao…' : 'Giao bài'}</Button>
           </>
         )}>
-        <p>{chosen.length} activity: {chosen.map((entry) => entry.binding.activity_id.replace(/^U\d+-/, '')).join(', ')}</p>
-        <p>{recipientIds.length} học viên: {recipientIds.map((id) => names.get(id) || 'Học viên').join(', ')}</p>
-        <p>Hạn nộp: {formatVnTime(vnLocalToIso(dueLocal))}</p>
-        {error && <p role="alert">{error}</p>}
-      </Dialog>
-    </section>
+        <p className={styles.dialogLead}>Kiểm tra đúng activity, người nhận và hạn nộp trước khi giao.</p>
+        <div className={styles.dialogSummary}>
+          <p>{chosen.length} activity: {chosen.map((entry) => entry.binding.activity_id.replace(/^U\d+-/, '')).join(', ')}</p>
+          <p>{recipientIds.length} học viên: {recipientIds.map((id) => names.get(id) || 'Học viên').join(', ')}</p>
+          <p>Hạn nộp: {formatVnTime(vnLocalToIso(dueLocal))}</p>
+        </div>
+        {error && <p className={styles.inlineError} role="alert">{error}</p>}
+      </AdminV2Dialog>
+    </AdminV2Section>
   );
 }
 
@@ -364,19 +378,21 @@ function AssignmentPanel({ cohortId, assignmentId, catalog, onArchived }: {
   }, [catalog, review]);
 
   return (
-    <section className="ach-progress" aria-labelledby="exercise-book-progress-title">
-      <div className="acx-section-head">
-        <h2 id="exercise-book-progress-title">Tiến độ bài giao</h2>
-        <div className="ach-section-actions">
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Đang tải…' : 'Tải lại tiến độ'}</button>
+    <AdminV2Section
+      id="exercise-book-progress-title"
+      title="Tiến độ bài giao"
+      aside={(
+        <div className={styles.sectionActions}>
+          <Button variant="secondary" type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Đang tải…' : 'Tải lại tiến độ'}</Button>
           {receipt?.status === 'published' && (
-            <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => { setArchiving(true); setArchiveError(''); }}>Đóng bài giao</button>
+            <Button variant="secondary" type="button" disabled={busy} onClick={() => { setArchiving(true); setArchiveError(''); }}>Đóng bài giao</Button>
           )}
         </div>
-      </div>
-      {error && <div className="acd-warning" role="alert">{error}</div>}
+      )}
+    >
+      {error && <div className={styles.warningBox} role="alert">{error}</div>}
       {receipt && (
-        <dl className="acx-meta">
+        <dl className={styles.metaGrid}>
           <dt>Biên nhận</dt><dd>{receipt.status === 'published' ? 'Đang mở' : 'Đã đóng'} · tạo lúc {formatVnTime(receipt.created_at)}</dd>
           <dt>Hạn nộp</dt><dd>{formatVnTime(receipt.due_at)}</dd>
           <dt>Activity</dt><dd>{receipt.activities.map((entry) => entry.activity_id.replace(/^U\d+-/, '')).join(', ')}</dd>
@@ -385,8 +401,8 @@ function AssignmentPanel({ cohortId, assignmentId, catalog, onArchived }: {
         </dl>
       )}
       {progress && (
-        <div className="acd-table-scroll" role="region" tabIndex={0} aria-label="Ma trận tiến độ học viên × activity">
-          <table className="acd-table">
+        <div className={styles.tableWrap} role="region" tabIndex={0} aria-label="Ma trận tiến độ học viên × activity">
+          <table className={styles.table}>
             <thead>
               <tr>
                 <th scope="col">Học viên</th>
@@ -398,7 +414,7 @@ function AssignmentPanel({ cohortId, assignmentId, catalog, onArchived }: {
             <tbody>
               {progress.students.map((student) => (
                 <tr key={student.student_id}>
-                  <th scope="row" style={{ position: 'sticky', left: 0, background: 'var(--av-surface, Canvas)' }}>{student.display_name}</th>
+                  <th scope="row" className={styles.stickyCol}>{student.display_name}</th>
                   <td>{progress.completion.submitted_by_student[student.student_id] ?? 0}/{progress.completion.denominator}</td>
                   {activities.map((activity) => {
                     const cell = cells.get(`${student.student_id}|${activity.activity_key}`);
@@ -406,12 +422,14 @@ function AssignmentPanel({ cohortId, assignmentId, catalog, onArchived }: {
                     return (
                       <td key={activity.activity_key}>
                         <span>{CELL_STATUS_LABEL[cell.status]}</span>
-                        {cell.submitted_at && <><br /><small>{formatVnTime(cell.submitted_at)}</small></>}
-                        {cell.blank_count != null && <><br /><small>{cell.blank_count} ô trống</small></>}
+                        {cell.submitted_at && <small className={styles.cellMeta}>{formatVnTime(cell.submitted_at)}</small>}
+                        {cell.blank_count != null && <small className={styles.cellMeta}>{cell.blank_count} ô trống</small>}
                         {cell.status === 'submitted' && (
-                          <><br /><button className="adm-btn-secondary adm-btn-sm" type="button"
-                            aria-label={`Xem chữa bài ${activity.activity_key} của ${names.get(cell.student_id) || 'học viên'}`}
-                            onClick={() => void openReview(cell)}>Xem chữa bài</button></>
+                          <div className={styles.cellAction}>
+                            <Button variant="secondary" size="sm" type="button"
+                              aria-label={`Xem chữa bài ${activity.activity_key} của ${names.get(cell.student_id) || 'học viên'}`}
+                              onClick={() => void openReview(cell)}>Xem chữa bài</Button>
+                          </div>
                         )}
                       </td>
                     );
@@ -424,27 +442,29 @@ function AssignmentPanel({ cohortId, assignmentId, catalog, onArchived }: {
         </div>
       )}
       {review && (
-        <section aria-label="Chữa bài của học viên">
-          <h3>Chữa bài · {names.get(review.cell.student_id) || 'Học viên'} · {review.cell.activity_id}</h3>
-          {review.error && <p role="alert">{review.error}</p>}
-          {!review.error && !review.value && <p role="status">Đang tải chữa bài…</p>}
+        <section className={styles.reviewPanel} aria-label="Chữa bài của học viên">
+          <h3 className={styles.reviewHeading}>Chữa bài · {names.get(review.cell.student_id) || 'Học viên'} · {review.cell.activity_id}</h3>
+          {review.error && <p className={styles.inlineError} role="alert">{review.error}</p>}
+          {!review.error && !review.value && <p className={styles.emptyText} role="status">Đang tải chữa bài…</p>}
           {review.value && <ExerciseBookReview review={review.value} labels={reviewLabels} heading="Chữa bài" />}
-          <button className="adm-btn-secondary" type="button" onClick={() => { reviewToken.current += 1; setReview(null); }}>Đóng phần chữa bài</button>
+          <div className={styles.formActions}>
+            <Button variant="secondary" type="button" onClick={() => { reviewToken.current += 1; setReview(null); }}>Đóng phần chữa bài</Button>
+          </div>
         </section>
       )}
-      <Dialog open={archiving} title="Đóng bài giao" busy={busy} onClose={() => setArchiving(false)}
-        description="Học viên sẽ không mở được bài này nữa. Bài đã nộp và lịch sử vẫn được giữ."
+      <AdminV2Dialog open={archiving} title="Đóng bài giao" size="md" busy={busy} onClose={() => setArchiving(false)}
         actions={(
           <>
-            <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setArchiving(false)}>Huỷ</button>
-            <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void archive()}>{busy ? 'Đang đóng…' : 'Đóng bài giao'}</button>
+            <Button variant="secondary" type="button" disabled={busy} onClick={() => setArchiving(false)}>Huỷ</Button>
+            <Button variant="primary" type="button" disabled={busy} onClick={() => void archive()}>{busy ? 'Đang đóng…' : 'Đóng bài giao'}</Button>
           </>
         )}>
-        <Field label="Lý do (bắt buộc, ghi vào nhật ký lớp)">
-          <textarea value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} />
-        </Field>
-        {archiveError && <p role="alert">{archiveError}</p>}
-      </Dialog>
-    </section>
+        <p className={styles.dialogLead}>Học viên sẽ không mở được bài này nữa. Bài đã nộp và lịch sử vẫn được giữ.</p>
+        <AdminV2Field label="Lý do (bắt buộc, ghi vào nhật ký lớp)">
+          <textarea className={styles.textarea} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} />
+        </AdminV2Field>
+        {archiveError && <p className={styles.inlineError} role="alert">{archiveError}</p>}
+      </AdminV2Dialog>
+    </AdminV2Section>
   );
 }
