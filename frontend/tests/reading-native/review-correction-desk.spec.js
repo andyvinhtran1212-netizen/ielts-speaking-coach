@@ -136,3 +136,62 @@ test('Listening review keeps transcript, audio context and correction steps toge
   await page.locator('.lr-card.is-current').scrollIntoViewIfNeeded();
   await page.screenshot({ path: '/tmp/listening-review-correction-card-mobile.png', fullPage: false });
 });
+
+// Item 477 (REVIEW-V2-FONT-MISSING-1): with the learner_v2 frame, the review pages drew in the browser's default Times.
+async function apiReviewFor(learnerV2, args) {
+  if (args.url.pathname === '/auth/me') {
+    await args.route.fulfill({
+      json: {
+        id: '00000000-0000-4000-8000-0000000000bb', email: 'reading-native@test.local', display_name: 'Học viên thử', avatar_url: null, role: 'user',
+        is_active: true, onboarding_completed: true, target_band: null, exam_date: null, self_level: null, preferred_topics: [], permissions: [],
+        vocab_bank_enabled: false, d1_enabled: false, d3_enabled: false, flashcard_enabled: false, vocab_curated_enabled: false,
+        learner_v2_enabled: learnerV2,
+      },
+      headers: cors,
+    });
+    return true;
+  }
+  return apiReview(args);
+}
+
+async function fontReport(page) {
+  await page.evaluate(() => document.fonts.ready);
+  return page.evaluate(() => {
+    const family = (el) => getComputedStyle(el).fontFamily;
+    const drawn = [...document.body.querySelectorAll('*')].filter((el) => el.getClientRects().length
+      && [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
+    const nav = document.querySelector('.av2-root nav a');
+    return {
+      body: family(document.body),
+      nav: nav ? family(nav) : null,
+      times: drawn.filter((el) => /^"?Times/i.test(family(el))).length,
+      drawn: drawn.length,
+      sansLoaded: [...document.fonts].some((face) => /Source Sans 3/.test(face.family) && !/Fallback/.test(face.family) && face.status === 'loaded'),
+      width: document.documentElement.scrollWidth,
+    };
+  });
+}
+
+for (const [skill, heading] of [['reading', 'Hiểu lỗi, sửa đúng cách'], ['listening', 'Nghe lại, nhận ra tín hiệu']]) {
+  test(`${skill} review, learner_v2 on: menu and content use the site fonts, not Times`, async ({ page }) => {
+    await installReadingHarness(page, { route: `/${skill}/review?attempt_id=${ATTEMPT}`, handleApi: (args) => apiReviewFor(true, args) });
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.locator('.av2-root nav a').first()).toBeVisible();
+    const fonts = await fontReport(page);
+    expect(fonts.drawn).toBeGreaterThan(10);
+    expect(fonts.times, JSON.stringify(fonts)).toBe(0);
+    expect(fonts.body).not.toMatch(/^"?Times/i);
+    expect(fonts.nav).toMatch(/Source Sans 3/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect((await fontReport(page)).width).toBeLessThanOrEqual(390);
+  });
+
+  test(`${skill} review, learner_v2 off: the old frame keeps its font and never loads the new one`, async ({ page }) => {
+    await installReadingHarness(page, { route: `/${skill}/review?attempt_id=${ATTEMPT}`, handleApi: (args) => apiReviewFor(false, args) });
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    const fonts = await fontReport(page);
+    expect(fonts.nav).toBeNull();
+    expect(fonts.times, JSON.stringify(fonts)).toBe(0);
+    expect(fonts.sansLoaded).toBe(false);
+  });
+}
