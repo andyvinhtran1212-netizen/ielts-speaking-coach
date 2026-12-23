@@ -806,6 +806,9 @@ async def get_my_essay(
                         parsed_fj.pop("aiContentAnalysis", None)
                         row["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
                 row["band_source"] = band_source
+                if essay.get("hide_subbands"):
+                    from services.writing_band_consistency import redact_hidden_scores_for_student
+                    row = redact_hidden_scores_for_student(row, hide_scores=True)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay
@@ -1067,8 +1070,15 @@ class DraftUpsert(BaseModel):
     """Body for PATCH .../draft. Empty-string is a valid payload —
     the dashboard fires `draft_text=""` once when the textarea opens
     fresh, which seeds a row so subsequent debounced saves are pure
-    UPDATEs (no first-keystroke INSERT delay)."""
+    UPDATEs (no first-keystroke INSERT delay).
+
+    `base_updated_at` (WRITING-DRAFT-SERIAL-1): the `updated_at` of the draft
+    this text replaces, null when there was none. When sent, the save applies
+    only to that exact revision; otherwise 409 `draft_changed`. A request the
+    client gave up on therefore cannot land over a later save. Clients that
+    leave it out keep the unconditional write."""
     draft_text: str = Field(default="", max_length=15000)
+    base_updated_at: Optional[datetime] = None
 
 
 class WritingAssignmentRendererAffinityRequest(BaseModel):
@@ -1974,6 +1984,63 @@ async def claim_writing_assignment_renderer_affinity(
     }
 
 
+def _write_draft_revision(payload: dict, base: Optional[datetime]) -> dict:
+    """Write one draft only over the revision `base` (None: only when no draft
+    exists). Each branch is a single statement, so two saves of the same
+    revision cannot both apply. 409 `draft_changed` carries the current
+    `updated_at`, null when the draft is gone (e.g. the essay was submitted)."""
+    assignment_id = payload["assignment_id"]
+    drafts = supabase_admin.table("writing_drafts")
+    if base is None:
+        written = drafts.upsert(
+            payload, on_conflict="assignment_id", ignore_duplicates=True,
+        ).execute()
+    else:
+        written = (
+            drafts.update({"draft_text": payload["draft_text"]})
+            .eq("assignment_id", assignment_id)
+            .eq("student_id", payload["student_id"])
+            .eq("updated_at", base.isoformat())
+            .execute()
+        )
+    if written.data:
+        row = written.data[0]
+        if base is None:
+            _discard_draft_of_closed_assignment(row, payload["student_id"])
+        return row
+
+    current = (
+        supabase_admin.table("writing_drafts")
+        .select("updated_at")
+        .eq("assignment_id", assignment_id)
+        .limit(1)
+        .execute()
+    )
+    raise HTTPException(409, {
+        "code": "draft_changed",
+        "message": "Bản nháp vừa được lưu ở nơi khác.",
+        "updated_at": current.data[0]["updated_at"] if current.data else None,
+    })
+
+
+def _discard_draft_of_closed_assignment(row: dict, student_id: str) -> None:
+    """A submit closes the assignment first and deletes its draft last. A first
+    save that lands after that delete would leave a draft on a submitted essay,
+    so the status is read again once the row exists."""
+    assignment_id = row["assignment_id"]
+    fresh = _resolve_active_assignment(student_id, assignment_id)
+    if fresh["status"] in _ACTIVE_ASSIGNMENT_STATES:
+        return
+    (
+        supabase_admin.table("writing_drafts")
+        .delete()
+        .eq("assignment_id", assignment_id)
+        .eq("updated_at", row["updated_at"])
+        .execute()
+    )
+    raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
+
+
 @router.patch("/my-assignments/{assignment_id}/draft")
 @observe_operation("writing_assignment", "save", correlate_by=("assignment_id", "body"))
 async def upsert_my_draft(
@@ -2031,11 +2098,20 @@ async def upsert_my_draft(
         "draft_text":    body.draft_text,
     }
     try:
-        r = (
-            supabase_admin.table("writing_drafts")
-            .upsert(payload, on_conflict="assignment_id")
-            .execute()
-        )
+        if "base_updated_at" in body.model_fields_set:
+            # Off the event loop; the revision check keeps the order safe.
+            saved = await asyncio.to_thread(
+                _write_draft_revision, payload, body.base_updated_at,
+            )
+        else:
+            r = (
+                supabase_admin.table("writing_drafts")
+                .upsert(payload, on_conflict="assignment_id")
+                .execute()
+            )
+            saved = r.data[0] if r.data else None
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning(
             "[writing-student] draft upsert failed assignment=%s: %s",
@@ -2043,7 +2119,7 @@ async def upsert_my_draft(
         )
         raise HTTPException(500, "Không lưu được bản nháp")
 
-    if not r.data:
+    if not saved:
         raise HTTPException(500, "Không lưu được bản nháp")
 
     _refresh_writing_renderer_lease(str(assignment_id), student_id)
@@ -2076,7 +2152,7 @@ async def upsert_my_draft(
             if fresh["status"] not in _ACTIVE_ASSIGNMENT_STATES:
                 raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
 
-    return r.data[0]
+    return saved
 
 
 @router.post("/my-assignments/{assignment_id}/submit")
