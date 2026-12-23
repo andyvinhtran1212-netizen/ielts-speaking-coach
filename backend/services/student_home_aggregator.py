@@ -41,6 +41,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
+from services.srs import due_cutoff
 from urllib.parse import urlencode
 
 from config import settings
@@ -632,12 +633,12 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
 
     due_count = 0
     try:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        cutoff_iso = due_cutoff().isoformat()
         due_res = (
             sb.table("flashcard_reviews")
             .select("id", count="exact")
             .eq("user_id", user_id)
-            .lte("next_review_at", now_iso)
+            .lte("next_review_at", cutoff_iso)
             .limit(1)
             .execute()
         )
@@ -674,14 +675,17 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
 
 
 def _banded_tests_count(sb, table: str, user_id: str) -> int:
-    """Submitted tests that carry a band_estimate. Only full 40-question tests
-    get one (`band_for` in reading/listening_test_grader), so this is the
-    number of tests the Home card's band can honestly be based on."""
+    """Submitted self-practice tests (no mock sitting) that carry a
+    band_estimate. Only full 40-question tests get one (`band_for` in
+    reading/listening_test_grader), so this is the number of tests the Home
+    card's band can honestly be based on."""
     res = (
         sb.table(table)
         .select("id", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        # Mock-exam sittings share these tables; their bands stay off Home.
+        .is_("sitting_id", "null")
         .not_.is_("band_estimate", "null")
         .limit(1)
         .execute()
@@ -703,6 +707,7 @@ def _build_reading(sb, user_id: str) -> Dict[str, Any]:
         .select("submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
         .order("submitted_at", desc=True)
         .limit(1)
         .execute()
@@ -719,7 +724,7 @@ def _build_reading(sb, user_id: str) -> Dict[str, Any]:
         "attempts_count": int(total),
         **_band_readiness(_banded_tests_count(sb, "reading_test_attempts", user_id)),
         "primary_cta": "Đọc tiếp" if total else "Bắt đầu luyện đọc",
-        "primary_cta_url": "/reading/vocab",
+        "primary_cta_url": "/reading/test",
     }
 
 
@@ -731,6 +736,7 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
         .select("submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
         .order("submitted_at", desc=True)
         .limit(1)
         .execute()

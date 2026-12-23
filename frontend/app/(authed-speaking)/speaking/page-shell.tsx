@@ -16,6 +16,8 @@
 
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
+import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
+import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 
 import { MicCheck } from '@/components/learner/mic-check';
 import { SpeakingFullTestGate } from './speaking-full-test-gate';
@@ -140,7 +142,9 @@ export function SpeakingShell() {
           </section>
 
           <SpeakingWeakPhonemesCard />
+          <SpeakingRepeatedPhrasesCard />
           <SpeakingPaceTrendCard />
+          <SpeakingShortAnswersCard />
 
           {/* ── PART 2: Mode entry cards (Sprint 8.1) ──────────── */}
           <section className="speaking-modes mb-10" aria-labelledby="modes-heading">

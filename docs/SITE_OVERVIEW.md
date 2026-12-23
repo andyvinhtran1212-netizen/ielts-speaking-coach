@@ -231,12 +231,15 @@ to `/`; the historical source file is not a separately served marketing page.
 | `/admin/mock-reviews/report` | admin | Mock score-report workspace for the selected review/exam. |
 | `/admin/mock-exams` | admin | Full-test **management** — create an exam (pick Listening/Reading tests, PUBLISHED-only, + Writing task1/task2 prompts + a cohort/class + Reading/Writing minutes), publish, **live open/close** (`is_open`, gates who can even register), then walk the seated block forward ONE SECTION AT A TIME via **"Mở phần tiếp theo"** (`POST /{id}/advance`) — Listening → Reading → Writing — watching live "đã nộp X/Y" counts per section. A chosen test is reserved (hidden from the practice lists). `/admin/mock-exams/*`, `admin_mock_exams.py`. |
 | `/admin/mock-reviews` | admin | 4-skill mock review console — queue → atomic claim → 4 skill tabs (Listening/Reading AI draft, Writing text or `/admin/writing/grade` deep-link, Speaking session links) → enter final bands (overall computed server-side) → release (lifts the seal). `/admin/mock-reviews/*`, `admin_mock_reviews.py`. |
+| `/admin/speaking/grading` | admin | Chấm bài › Speaking (item 432, G09-T38 lát 1): queue of mock-exam Speaking waiting for a final band (`GET /admin/speaking/mock-queue`), exam filter, "Quá hạn" chip; each row opens `/admin/mock-reviews` on that sitting (`sitting_id`). The dedicated Speaking grading screen is still to come. |
 
 ### 4.10 Admin — people + access
 
 | Page | Audience | Purpose · operation |
 |---|---|---|
 | `/admin/users` | admin | All users (role, activation, sessions-today). |
+| `/admin/courses` · `/admin/courses/[id]` | admin | Online course products (item 347): list with open orders and active learners; edit tuition, status, public flag, length, AI credits, features, level. Saves send only changed fields after a confirm dialog and a fresh re-read; archived products are view-only. |
+| `/admin/enrollments` · `/admin/enrollments/[orderCode]` | admin | Bank-transfer enrollment orders (D-221, D-275): status filter counts, email/code search, deep-linked order view (`/admin/enrollments/[orderCode]` opens on Tất cả and auto-selects the order), order detail + events, and confirm/request-info/cancel actions. |
 | `/admin/learners` | admin | Search and filter the learner directory in the new admin frame. |
 | `/admin/learners/[ref]` | admin | Read the learner's profile, shared summary, and five tabs in the new admin frame. Tổng quan reads `/admin/learners/{ref}/overview` and resolves conflicting goals through `…/goal/resolve`. |
 | `/admin/students` | admin | Student roster. With the new admin frame enabled, opens the learner directory and carries over the search query. |

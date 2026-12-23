@@ -33,7 +33,7 @@ from services.feature_flags import is_flashcard_enabled
 from services.errors import clip_user_value
 from services.pg_search import ilike_eq_any_filter, ilike_or_filter
 from services.rate_limit import enforce_flashcard_rate_limit
-from services.srs import update_srs
+from services.srs import due_cutoff, update_srs
 from services import kp_evidence
 
 logger = logging.getLogger(__name__)
@@ -301,7 +301,7 @@ _DUE_REVIEW_PAGE = 1000
 _VOCAB_ID_CHUNK = 200
 
 
-def _fetch_all_due_reviews(sb, now_iso: str) -> list[dict]:
+def _fetch_all_due_reviews(sb, cutoff_iso: str) -> list[dict]:
     """Read every due flashcard_reviews row earliest-first without a 1000-row cap."""
     rows: list[dict] = []
     offset = 0
@@ -309,7 +309,7 @@ def _fetch_all_due_reviews(sb, now_iso: str) -> list[dict]:
         page = (
             sb.table("flashcard_reviews")
             .select("vocabulary_id, next_review_at")
-            .lte("next_review_at", now_iso)
+            .lte("next_review_at", cutoff_iso)
             .order("next_review_at", desc=False)
             .order("id", desc=False)
             .range(offset, offset + _DUE_REVIEW_PAGE - 1)
@@ -344,10 +344,10 @@ def _fetch_eligible_due_vocab(sb, vocab_ids: list[str], *, fields: str) -> list[
 
 
 def _count_due_vocab(sb) -> int:
-    """Shared sync count of eligible flashcards due at or before now (UTC)."""
-    now_iso = datetime.now(timezone.utc).isoformat()
+    """Shared sync count of eligible flashcards due in the current VN study day."""
+    cutoff_iso = due_cutoff().isoformat()
     try:
-        due_reviews = _fetch_all_due_reviews(sb, now_iso)
+        due_reviews = _fetch_all_due_reviews(sb, cutoff_iso)
     except Exception as e:
         logger.warning("[flashcards] due-review count failed: %s", e)
         return 0
@@ -366,8 +366,8 @@ def _count_due_vocab(sb) -> int:
 
 def _fetch_due_vocab_cards(sb) -> list[dict]:
     """Fetch all eligible due vocabulary rows ordered earliest next_review_at first."""
-    now_iso = datetime.now(timezone.utc).isoformat()
-    review_rows = _fetch_all_due_reviews(sb, now_iso)
+    cutoff_iso = due_cutoff().isoformat()
+    review_rows = _fetch_all_due_reviews(sb, cutoff_iso)
     vocab_ids = _ordered_due_vocab_ids(review_rows)
     if not vocab_ids:
         return []
@@ -417,16 +417,17 @@ class ReviewRequest(BaseModel):
 
 def _filter_due_rows(rows: list[dict], *, now: datetime, limit: int | None = None) -> list[dict]:
     """
-    Filter `rows` to only those whose next_review_at is <= now (UTC), sorted
-    ascending so the earliest-due card pops first.  `limit` is applied AFTER
-    the sort so pagination respects the same ordering as the index in
-    migration 027 (user_id, next_review_at).
+    Filter `rows` to only those whose next_review_at is <= due_cutoff(now)
+    (04:00 VN study-day rollover), sorted ascending so the earliest-due card
+    pops first.  `limit` is applied AFTER the sort so pagination respects the
+    same ordering as the index in migration 027 (user_id, next_review_at).
 
     Pure function — no DB I/O — so test_due_queue.py can pin the contract
     with synthetic rows and a fixed `now`.  Rows missing `next_review_at`
     are dropped rather than treated as "always due" so a malformed record
     can't poison the queue.
     """
+    cutoff = due_cutoff(now)
     parsed: list[tuple[datetime, dict]] = []
     for row in rows:
         raw = row.get("next_review_at")
@@ -438,7 +439,7 @@ def _filter_due_rows(rows: list[dict], *, now: datetime, limit: int | None = Non
             continue
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        if dt <= now:
+        if dt <= cutoff:
             parsed.append((dt, row))
     parsed.sort(key=lambda pair: pair[0])
     out = [row for _, row in parsed]
@@ -1215,6 +1216,7 @@ async def get_due_cards(
 
     limit = max(1, min(int(limit or 20), 100))
     now = datetime.now(timezone.utc)
+    cutoff_iso = due_cutoff(now).isoformat()
 
     # Primary: scheduled-review queue.
     try:
@@ -1222,7 +1224,7 @@ async def get_due_cards(
             sb.table("flashcard_reviews")
             .select("vocabulary_id, interval_days, ease_factor, review_count, "
                     "lapse_count, last_reviewed_at, next_review_at")
-            .lte("next_review_at", now.isoformat())
+            .lte("next_review_at", cutoff_iso)
             .order("next_review_at", desc=False)
             .limit(limit)
             .execute()
@@ -1489,10 +1491,10 @@ async def get_stats(authorization: str | None = Header(default=None)):
             logger.warning("[flashcards] stats %s count failed: %s", table, e)
             return 0
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    cutoff_iso = due_cutoff().isoformat()
     return {
         "total_vocab":     _count("user_vocabulary", is_archived=False),
         "total_reviewed":  _count("flashcard_reviews"),
-        "due_now":         _count("flashcard_reviews", next_review_at__lte=now_iso),
+        "due_now":         _count("flashcard_reviews", next_review_at__lte=cutoff_iso),
         "manual_stacks":   _count("flashcard_stacks"),
     }

@@ -11,10 +11,13 @@
 # minutes and is wasted on content-only PRs. The build has NO env/network
 # needs by design (plan B12: no fetch at build).
 #
-# DEBT-2026-07-29-K (2026-07-31): job này còn gánh thêm một kiểm tra nữa cần
-# output build — quét chunk tìm cú pháp/API vượt sàn trình duyệt. Lý do gộp vào
-# đây thay vì dựng job mới: cả hai đều chỉ cần `npm run build`, dựng job thứ hai
-# là trả giá build ~2 phút lần nữa cho cùng một artifact.
+# DEBT-2026-07-29-K (2026-07-31): job `route-manifest` gộp kiểm manifest và quét
+# chunk vượt sàn trình duyệt trên cùng một bản build mặc định (có nonce).
+# CI-PROD-MODE-BUILD-1 / D-263 (2026-12-18): dựng riêng job song song thứ hai
+# `production-mode-build` chạy `VERCEL_ENV=production npm run build` (tắt cờ
+# nonce Report-Only, prerender tĩnh y như Vercel Production) để bắt lỗi
+# prerender thiếu Suspense (như #3328) trước khi promote; job cũ giữ nguyên chế
+# độ có nonce cho kiểm manifest và sàn trình duyệt.
 name: Build checks (route manifest + sàn trình duyệt)
 
 on:
@@ -75,7 +78,7 @@ concurrency:
 jobs:
   route-manifest:
     name: Build + verify routes-manifest ownership
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -117,3 +120,32 @@ jobs:
       # source không thấy: thứ vượt sàn nằm trong output build.
       - name: Quét sàn trình duyệt trên chunk đã build
         run: node tooling/legacy-browser-scan.mjs
+
+  production-mode-build:
+    name: Production-mode build
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install deps
+        run: npm ci
+
+      # CI-PROD-MODE-BUILD-1 / D-263: build only (no browser/e2e/artifact upload/network).
+      # VERCEL_ENV=production disables nonce Report-Only so Next statically prerenders
+      # AuthedShell routes just like Vercel Production (and writes prod origin into
+      # runtime-config.js inside this ephemeral runner).
+      - name: Build in production mode
+        run: VERCEL_ENV=production npm run build

@@ -27,6 +27,7 @@ import { Select } from '@/components/ui/select';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   STATUS_LABELS,
   classMeta,
@@ -45,6 +46,7 @@ import {
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import {
   ACTION_LABELS,
@@ -288,8 +290,8 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)
-        : caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+        : learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       clearOpening();
     }
   }, [accountId, clearOpening, router]);
@@ -407,7 +409,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const hasClass = Boolean(owned?.data.hasClass);
   const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
   return (
-    <div className={`av2-root ${styles.page}`}>
+    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
       <main className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>

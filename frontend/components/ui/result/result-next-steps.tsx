@@ -13,7 +13,7 @@ export type ResultExit = {
   disabled?: boolean;
   loading?: boolean;
   loadingLabel?: string;
-  /** Title of the item behind "Bài tiếp" (assignment or lesson). */
+  /** Title of the item behind "Bài tiếp" / "Luyện tiếp" (assignment, lesson, or skill hub). */
   detail?: string;
 };
 

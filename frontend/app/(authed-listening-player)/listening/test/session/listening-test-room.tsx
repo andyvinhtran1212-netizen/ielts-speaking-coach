@@ -71,6 +71,8 @@ export type ListeningTestRoomProps = {
   ownerKey: string;
   backHref: string;
   resultsHref?: string | null;
+  closedElsewhere?: { message: string; resultsHref: string | null } | null;
+  tabGuardEnabled?: boolean;
   sectionNums: number[];
   activeSection: number;
   questionsBySection: Map<number, number[]>;
@@ -154,7 +156,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
-    nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize,
+    nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -206,19 +208,30 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     </main>;
   }
 
-  const outcome = submit.outcome === 'abandoned' || submit.outcome === 'expired' ? 'idle' : submit.outcome;
-  const terminal = submit.outcome === 'abandoned' || submit.outcome === 'expired';
-  const unsavedList = [...saveStates.keys()].sort((a, b) => a - b);
-  const divergences = lease?.divergences ?? [];
+  const isClosedElsewhere = Boolean(closedElsewhere);
+  const outcome = isClosedElsewhere || submit.outcome === 'abandoned' || submit.outcome === 'expired' ? 'idle' : submit.outcome;
+  const terminal = isClosedElsewhere || submit.outcome === 'abandoned' || submit.outcome === 'expired';
+  const unsavedList = isClosedElsewhere ? [] : [...saveStates.keys()].sort((a, b) => a - b);
+  const divergences = isClosedElsewhere ? [] : (lease?.divergences ?? []);
   const disabledReason = adminPreview ? 'Preview only: answers are not submitted.'
-    : lease?.lost ? 'Another tab is editing this test. Select “Use this tab” first.'
+    : !isClosedElsewhere && lease?.lost ? 'Another tab is editing this test. Select “Use this tab” first.'
       : divergences.length ? `Choose which answer to keep for question${divergences.length > 1 ? 's' : ''} ${divergences.map((d) => d.q).join(', ')} first.`
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
   const body = <div className="listening-next-shell listening-next-room" data-exam-room-listening>
     {adminPreview ? <aside className="listening-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span></aside> : null}
-    {terminal ? <section className="error-banner" role="alert"><p>{submit.message}</p><div className="listening-next-actions"><a className="ft-control-btn" href={backHref}>Back</a></div></section> : null}
+    {closedElsewhere ? (
+      <section className="error-banner" role="alert" data-closed-elsewhere>
+        <p>{closedElsewhere.message}</p>
+        {(closedElsewhere.resultsHref || !embedded) ? (
+          <div className="listening-next-actions">
+            {closedElsewhere.resultsHref ? <a className="ft-control-btn" href={closedElsewhere.resultsHref}>View results</a> : null}
+            {!embedded ? <a className={`ft-control-btn${closedElsewhere.resultsHref ? ' ghost' : ''}`} href={backHref}>Back</a> : null}
+          </div>
+        ) : null}
+      </section>
+    ) : terminal ? <section className="error-banner" role="alert"><p>{submit.message}</p><div className="listening-next-actions"><a className="ft-control-btn" href={backHref}>Back</a></div></section> : null}
     <section className={`listening-next-player${practice ? ' is-practice' : ' is-full-test'}`} aria-label="Audio controls">
       <ExamRoomAudioPlayer
         policy={audio.policy}
@@ -259,7 +272,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         {audio.policy !== 'practice' && !audio.error && !audio.ended && audio.buffering ? 'Audio loading, slow connection' : ''}
       </span>
     </section>
-    {lease?.lost ? <section className="error-banner" role="alert" data-lease-lost>
+    {!isClosedElsewhere && lease?.lost ? <section className="error-banner" role="alert" data-lease-lost>
       <p>This test is open for editing in another tab or window, so this tab is read-only. Your answers here are kept on this device.</p>
       <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={lease.onTakeOver} disabled={lease.taking}>{lease.taking ? 'Switching…' : 'Use this tab'}</button></div>
     </section> : null}
@@ -275,13 +288,13 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       </li>)}</ul>
     </section> : null}
     <div className="ielts-test-paper" id="listening-paper">{renderSection(activeSection)}</div>
-    {nothingSavedAlarm?.visible ? (
+    {!isClosedElsewhere && nothingSavedAlarm?.visible ? (
       <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">
         ⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab.{' '}
         <button className="ft-unsaved-retry" type="button" onClick={nothingSavedAlarm.onResendAll}>Gửi lại toàn bộ</button>
       </p>
     ) : null}
-    {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length || lease?.stopped ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
+    {!isClosedElsewhere && submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length || lease?.stopped ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
   </div>;
 
   const partIndex = Math.max(0, sectionNums.indexOf(activeSection)) + 1;
@@ -294,7 +307,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     title={`Listening · ${title}`}
     subtitle={`${adminPreview ? 'Admin preview · ' : ''}Part ${partIndex} of ${sectionNums.length || 1} · ${listeningAudioStatus(audio)}`}
     timer={null}
-    saveStatus={adminPreview ? { state: 'idle' } : listeningRoomSaveStatus(saveStates, lastSavedAt, onRetrySaves)}
+    saveStatus={adminPreview || isClosedElsewhere ? { state: 'idle' } : listeningRoomSaveStatus(saveStates, lastSavedAt, onRetrySaves)}
     sections={sections}
     questions={questions}
     currentQ={currentQuestion ?? undefined}
@@ -307,19 +320,20 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       onSubmit: submit.onSubmit,
       disabledReason,
       outcome,
+      outcomeMessage: outcome === 'unconfirmed_manual' ? submit.message : undefined,
       onRetry: submit.onRetry,
     }}
     exit={{
       href: backHref,
       flush,
-      losesWork: () => saveStates.size > 0 || divergences.length > 0 || !!lease?.lost,
+      losesWork: () => !terminal && (saveStates.size > 0 || divergences.length > 0 || !!lease?.lost),
       // FR-011: the full test says it in the leave box (CR #2557 F3).
-      note: isFullTest ? AWAY_NOTE : undefined,
-      abandon: abandon ? { onAbandon: abandon } : undefined,
+      note: isFullTest && !terminal ? AWAY_NOTE : undefined,
+      abandon: abandon && !terminal ? { onAbandon: abandon } : undefined,
     }}
     ownerKey={ownerKey}
     session={session}
     onSessionExpired={adminPreview ? undefined : { saveLocalCopy, returnUrl: typeof window === 'undefined' ? '' : window.location.pathname + window.location.search }}
-    tabGuard={adminPreview || !attemptId ? undefined : { reloadFromServer, onWriteRightChange }}
+    tabGuard={adminPreview || !attemptId || !tabGuardEnabled ? undefined : { reloadFromServer, onWriteRightChange }}
   />;
 }

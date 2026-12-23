@@ -545,6 +545,33 @@ class _CheckRequest(BaseModel):
     source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
+# Item 419 (READING-EXPLANATION-DISPLAY-CLEAN-1, D-453): some stored
+# explanations (content batch expansion-20261015) carry internal English tags
+# and SQL-style doubled quotes. This is a display mask only: learner responses
+# get the cleaned text, while reading_questions.explanation and the
+# grading_details snapshot keep the original, and provenance is computed on
+# the original. Only these three exact tags are translated (case-sensitive);
+# any other "(word-word)" stays, so real prose is never cut.
+_LEARNER_EXPLANATION_TAGS = (
+    ("(out-of-scope)", "(ngoài phạm vi bài)"),
+    ("(lexical-overlap)", "(bẫy trùng từ)"),
+    ("(half-correct)", "(chỉ đúng một nửa)"),
+)
+# A quote written as two single quotes at BOTH ends: ''…''. A lone apostrophe
+# (John's, don't) never matches.
+_DOUBLED_QUOTE_RE = re.compile(r"''([^\n]+?)''")
+
+
+def _learner_explanation(text: str | None) -> str | None:
+    """The explanation as a learner reads it. ``None`` and ``""`` come back as
+    they are; text without a known tag or doubled quote is returned unchanged."""
+    if not isinstance(text, str) or not text:
+        return text
+    for tag, label in _LEARNER_EXPLANATION_TAGS:
+        text = text.replace(tag, label)
+    return _DOUBLED_QUOTE_RE.sub(lambda m: "\u201c" + m.group(1) + "\u201d", text)
+
+
 def _grade_one(question_row: dict, user_answer: str | None) -> dict:
     """Grade a single answer against a reading_questions row's answer key."""
     key = question_row.get("answer") or {}
@@ -571,7 +598,7 @@ def _grade_one(question_row: dict, user_answer: str | None) -> dict:
         "q_num":       question_row["q_num"],
         "correct":     correct,
         "expected":    expected_display,
-        "explanation": question_row.get("explanation"),
+        "explanation": _learner_explanation(question_row.get("explanation")),
         "skill_tag":   question_row.get("skill_tag"),
     }
 
@@ -1634,6 +1661,14 @@ async def submit_reading_test_attempt(
     )
 
 
+_REIMPORT_IN_PROGRESS_CODE = "reading_reimport_in_progress"
+_REIMPORT_IN_PROGRESS_DETAIL = (
+    "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
+    "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
+    "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
+)
+
+
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
                                       user: Optional[dict], x_reading_anon: str | None) -> dict:
     """Sync body of submit_reading_test_attempt; runs in a worker thread."""
@@ -1742,11 +1777,29 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
             .in_("passage_id", list(passage_order_by_id.keys()))
             .execute()
         )
-        answer_key = grader.collect_answer_key(q_res.data or [], passage_order_by_id)
+        q_rows = q_res.data or []
+        def _fail_reimport_503(reason: str) -> None:
+            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error_code": _REIMPORT_IN_PROGRESS_CODE,
+                    "message": _REIMPORT_IN_PROGRESS_DETAIL,
+                },
+            )
+
+        passage_ids_with_questions = {
+            row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
+        }
+        if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
+            _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
+        answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
         from services import mock_correction_service
         answer_key = mock_correction_service.apply_scoring_overrides(
             "reading", test_uuid, answer_key
         )
+        if not answer_key:
+            _fail_reimport_503("yielded empty answer_key during submit")
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)
@@ -1845,7 +1898,10 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         "score":              result["score"],
         "max_score":          result["max_score"],
         "band_estimate":      result["band_estimate"],
-        "per_question":       result["per_question"],
+        # Item 419: grading_details above stores the grader's original
+        # explanation; only this response carries the learner text.
+        "per_question":       [{**row, "explanation": _learner_explanation(row.get("explanation"))}
+                               if "explanation" in row else row for row in result["per_question"]],
         "skill_breakdown":    result["skill_breakdown"],
         "by_part":            result["by_part"],
         "time_spent_seconds": max(0, elapsed_seconds),
@@ -1975,7 +2031,10 @@ def _assemble_reading_review(
         # falls back to the current question context (an intentionally empty
         # persisted explanation stays empty).
         explanation = g["explanation"] if "explanation" in g else ctx.get("explanation")
-        item["explanation"] = explanation
+        # Item 419: the learner reads the cleaned text; provenance below is
+        # computed on the stored original.
+        learner_explanation = _learner_explanation(explanation)
+        item["explanation"] = learner_explanation
         rationale_qn = g.get("rationale_q_num")
         solution_qn = rationale_qn if isinstance(rationale_qn, int) else (
             qn if attempt.get("_admin_preview") else (
@@ -1996,7 +2055,7 @@ def _assemble_reading_review(
         # solutions AND plain `explanation` into one stepper shape + surfaces
         # kp_refs). Backward-compatible: `solution` above is kept untouched.
         item["stepper"] = reading_solution.build_stepper(
-            sol_by_qnum.get(solution_qn), explanation)
+            sol_by_qnum.get(solution_qn), learner_explanation)
         # Phase 2 FE: attach {title, category} to each kp_ref so the stepper can
         # show article titles and deep-link grammar refs.
         if item["stepper"]:
@@ -2368,11 +2427,82 @@ def _fetch_submitted_attempts_for_user(user_id: str, limit: int = _DIAGNOSTIC_AT
         .select("id,status,submitted_at,score,band_estimate,skill_breakdown")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        # READING-DIAGNOSTIC-SEALED-MOCK-1: self-practice only. A 4-skill
+        # mock's Reading attempt (sitting_id set) is read on the mock result
+        # page, which withholds it while the sitting is sealed.
+        .is_("sitting_id", "null")
         .order("submitted_at", desc=True)
         .limit(limit)
         .execute()
     )
     return res.data or []
+
+
+_SEALED_REVIEW_DETAIL = "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài."
+
+
+def _fetch_diagnostic_attempt(attempt_id: str, user_id: str, *, is_admin: bool) -> dict:
+    """An explicitly requested attempt: owner-only, submitted, and never a
+    mock attempt whose sitting is still sealed (same 403 as the review)."""
+    selected = _fetch_attempt_or_404(attempt_id, user_id)
+    if selected.get("status") != "submitted":
+        raise HTTPException(422, "Diagnostic chỉ hỗ trợ submitted attempts.")
+    sitting_id = selected.get("sitting_id")
+    if sitting_id and not is_admin:
+        from services import mock_exam_service
+        if mock_exam_service.is_sealed(sitting_id):
+            raise HTTPException(403, _SEALED_REVIEW_DETAIL)
+    return selected
+
+
+def _reading_diagnostic_payload(user_id: str, attempt_id: str | None, *, is_admin: bool) -> dict:
+    """Sync body of ``GET /diagnostic``: call through ``asyncio.to_thread``."""
+    attempts = _fetch_submitted_attempts_for_user(user_id)
+    # A mock attempt opened explicitly (released, or the admin's own) is shown
+    # as the current view only; it never joins the self-practice history that
+    # feeds aggregate accuracy and trend.
+    outside: dict | None = None
+    if not attempts and attempt_id:
+        selected = _fetch_diagnostic_attempt(attempt_id, user_id, is_admin=is_admin)
+        if selected.get("sitting_id"):
+            outside = selected
+        else:
+            attempts = [selected]
+    elif not attempts:
+        return build_reading_diagnostic([], [], selected_attempt_id=attempt_id)
+
+    selected_attempt_id = attempt_id
+    if selected_attempt_id and outside is None:
+        if not any(a.get("id") == selected_attempt_id for a in attempts):
+            selected = _fetch_diagnostic_attempt(selected_attempt_id, user_id, is_admin=is_admin)
+            if selected.get("sitting_id"):
+                outside = selected
+            else:
+                attempts = [selected] + [a for a in attempts if a.get("id") != selected_attempt_id]
+
+    if outside is not None:
+        current_skills = list((outside.get("skill_breakdown") or {}).keys())
+        return build_reading_diagnostic(
+            attempts,
+            _fetch_l2_skill_exercises(current_skills),
+            selected_attempt_id=selected_attempt_id,
+            selected_attempt=outside,
+        )
+
+    current_attempt = attempts[0]
+    if selected_attempt_id:
+        for attempt in attempts:
+            if attempt.get("id") == selected_attempt_id:
+                current_attempt = attempt
+                break
+
+    current_skills = list((current_attempt.get("skill_breakdown") or {}).keys())
+    exercises = _fetch_l2_skill_exercises(current_skills)
+    return build_reading_diagnostic(
+        attempts,
+        exercises,
+        selected_attempt_id=selected_attempt_id or current_attempt.get("id"),
+    )
 
 
 def _fetch_l2_skill_exercises(skill_tags: list[str]) -> list[dict]:
@@ -2403,34 +2533,6 @@ async def get_reading_diagnostic(
     trend signal. L2 recommendations are exact skill_tag → skill_focus matches.
     """
     user = await _require_auth(authorization)
-    attempts = _fetch_submitted_attempts_for_user(user["id"])
-    if not attempts and attempt_id:
-        selected = _fetch_attempt_or_404(attempt_id, user["id"])
-        if selected.get("status") != "submitted":
-            raise HTTPException(422, "Diagnostic chỉ hỗ trợ submitted attempts.")
-        attempts = [selected]
-    elif not attempts:
-        return build_reading_diagnostic([], [], selected_attempt_id=attempt_id)
-
-    selected_attempt_id = attempt_id
-    if selected_attempt_id:
-        if not any(a.get("id") == selected_attempt_id for a in attempts):
-            selected = _fetch_attempt_or_404(selected_attempt_id, user["id"])
-            if selected.get("status") != "submitted":
-                raise HTTPException(422, "Diagnostic chỉ hỗ trợ submitted attempts.")
-            attempts = [selected] + [a for a in attempts if a.get("id") != selected_attempt_id]
-
-    current_attempt = attempts[0]
-    if selected_attempt_id:
-        for attempt in attempts:
-            if attempt.get("id") == selected_attempt_id:
-                current_attempt = attempt
-                break
-
-    current_skills = list((current_attempt.get("skill_breakdown") or {}).keys())
-    exercises = _fetch_l2_skill_exercises(current_skills)
-    return build_reading_diagnostic(
-        attempts,
-        exercises,
-        selected_attempt_id=selected_attempt_id or current_attempt.get("id"),
-    )
+    is_admin = await _is_admin(authorization) if attempt_id else False
+    return await asyncio.to_thread(
+        _reading_diagnostic_payload, user["id"], attempt_id, is_admin=is_admin)

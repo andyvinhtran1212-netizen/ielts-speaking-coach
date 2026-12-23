@@ -1,6 +1,10 @@
 export type Skill = 'speaking' | 'writing' | 'listening' | 'reading';
 export type SkillHubBlock = 'credits' | 'resume' | 'suggestions' | 'catalog' | 'history';
-export type SkillHubCredits = { total: number; metering: 'metered' | 'not_metered' | 'unknown' };
+export type SkillHubCredits = {
+  total: number;
+  skillTotal?: number | null;
+  metering: 'metered' | 'not_metered' | 'unknown';
+};
 export type SkillHubResume = { kind: string; title: string; state: string; href: string; updatedAt: string | null };
 export type SkillHubStarterSession = { mode: 'practice'; part: 1 | 2 | 3; topic: string };
 export type SkillHubStarter = {

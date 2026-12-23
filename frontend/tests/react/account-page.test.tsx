@@ -6,7 +6,7 @@ vi.mock('client-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => state.auth }));
 
 const state = vi.hoisted(() => ({
-  auth: { status: 'signed-in', user: { id: 'A', email: 'a@x.test' } } as { status: string; user: { id: string; email: string } | null },
+  auth: { status: 'signed-in', user: { id: 'A', email: 'a@x.test' } } as { status: string; user: { id: string; email: string | null } | null },
   clsFails: false,
   courses: null as unknown,
   coursesStatus: 404,
@@ -137,8 +137,17 @@ describe('/account', () => {
     expect(screen.queryByText('Đăng ký lại')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
     const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('Bạn đang đăng nhập bằng a@x.test.')).toBeTruthy();
+    expect(within(online).queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
     expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    cleanup();
+    state.auth = { status: 'signed-in', user: { id: 'A', email: null } };
+    await mount();
+    const onlineNoEmail = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(onlineNoEmail).getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    expect(within(onlineNoEmail).queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
   });
 
   it('kind=null rows (class membership, legacy class code) land in "Khoá của lớp", not dropped', async () => {
@@ -154,8 +163,17 @@ describe('/account', () => {
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
     const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('Bạn đang đăng nhập bằng a@x.test.')).toBeTruthy();
+    expect(within(online).queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
     expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    cleanup();
+    state.auth = { status: 'signed-in', user: { id: 'A', email: null } };
+    await mount();
+    const onlineNoEmail = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(onlineNoEmail).getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    expect(within(onlineNoEmail).queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
   });
 
   it('carry_balance 7 prints the carried line, 0 prints nothing', async () => {
@@ -169,6 +187,32 @@ describe('/account', () => {
     state.courses = coursesPayload();
     await mount();
     expect(screen.queryByText(/lượt chuyển từ kỳ trước/)).toBeNull();
+  });
+
+  it('future credits.usable_from prints "{n} lượt chấm AI · dùng được từ DD/MM" in Vietnam time; current/null prints plain count (RENEW-CREDITS-USABLE-FROM-1)', async () => {
+    state.courses = coursesPayload({
+      items: [
+        course({
+          course_code: 'W6-OLD',
+          title: 'Writing 6.5 kỳ hiện tại',
+          days_left: 5,
+          credits: { balance: 0, usable_from: '2026-11-01T00:00:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+        }),
+        course({
+          course_code: 'W6-NEW',
+          title: 'Writing 6.5 kỳ mới',
+          days_left: 95,
+          // 2099-01-01T17:30:00Z is 2099-01-02 00:30 in Asia/Ho_Chi_Minh -> 02/01.
+          credits: { balance: 10, usable_from: '2099-01-01T17:30:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+        }),
+      ],
+      credits: { total: 0, by_kind: { online: 0, class: 0 } },
+    });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    await mount();
+    const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('0 lượt chấm AI')).toBeTruthy();
+    expect(within(online).getByText('10 lượt chấm AI · dùng được từ 02/01')).toBeTruthy();
   });
 
   it('content_visible_until set → the cut-off line; null → no line', async () => {
@@ -222,6 +266,34 @@ describe('/account', () => {
     expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Đơn đăng ký của tôi' }).getAttribute('href')).toBe('/account/orders');
     expect(screen.getByText('Còn 8 ngày')).toBeTruthy();
+  });
+
+  // COURSE-RENEW-PENDING-ORDER-1 (D-436): an open order wins over can_renew
+  // (active or expired) and never sits next to "Đăng ký lại".
+  it('renewal branches: (a) open order → "Xem đơn", (b) can renew → "Đăng ký lại", (c) expired and closed → a line, no button', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      state.courses = coursesPayload({ items: [
+        course({ course_code: 'A1', title: 'Khoá còn hạn có đơn', can_renew: false, renew_order_code: 'AVER-ACT234' }),
+        course({ course_code: 'E1', title: 'Khoá hết hạn có đơn', state: 'expired', days_left: 0, can_renew: true, renew_order_code: 'AVER-ABC234' }),
+        course({ course_code: 'R1', title: 'Khoá gia hạn được', state: 'expired', days_left: 0, can_renew: true }),
+        course({ course_code: 'X1', title: 'Khoá đã đóng', state: 'expired', days_left: 0, can_renew: false }),
+      ] });
+      state.credits = [{ balance: 17, items: [], next_cursor: null }];
+      await mount();
+      const row = (title: string) => screen.getByText(title).closest('li') as HTMLElement;
+      for (const [title, code] of [['Khoá còn hạn có đơn', 'AVER-ACT234'], ['Khoá hết hạn có đơn', 'AVER-ABC234']]) {
+        expect(within(row(title)).getByText('Đơn gia hạn của bạn đang được xử lý.')).toBeTruthy();
+        expect(within(row(title)).getByRole('link', { name: 'Xem đơn' }).getAttribute('href')).toBe(`/enroll/${code}`);
+        expect(within(row(title)).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+      }
+      expect(within(row('Khoá gia hạn được')).getByRole('link', { name: 'Đăng ký lại' }).getAttribute('href')).toBe('/courses');
+      expect(within(row('Khoá gia hạn được')).queryByText('Đơn gia hạn của bạn đang được xử lý.')).toBeNull();
+      expect(within(row('Khoá đã đóng')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
+      expect(within(row('Khoá đã đóng')).queryByRole('link')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('G04 not there and the class read fails or is degraded: a warning, never "Bạn chưa ở lớp nào"', async () => {

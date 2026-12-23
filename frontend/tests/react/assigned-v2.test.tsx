@@ -11,6 +11,7 @@ import { AssignedV2 } from '@/app/(authed-my-class)/course/assigned/assigned-v2'
 import { selfPracticeHref } from '@/app/(authed-my-class)/course/assigned/assigned-v2-open';
 
 const push = vi.fn();
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const admission = vi.hoisted(() => vi.fn(async (_surface: string, query: Record<string, string>) => `/practice/session?session_id=${query.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', async (original) => ({
@@ -453,4 +454,65 @@ it('flag on for this account only: the new tree', async () => {
   render(<AssignedTreeSwitch><p>legacy my class</p></AssignedTreeSwitch>);
   expect(screen.getByText('new tree for learner-1')).toBeTruthy();
   expect(screen.queryByText('legacy my class')).toBeNull();
+});
+
+const OVERDUE_NOTE_TEXT = 'Bài nào còn nhận sẽ có nút làm bài và được ghi "Nộp trễ" kèm số ngày; bài đã đóng hiện "Không còn nhận bài".';
+
+it('ASSIGNED-OVERDUE-NOTE-COPY-1 (D-439): the overdue note promises nothing per skill, rows agree', async () => {
+  mount(payload([
+    item('essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
+    item('audio', 'overdue', 'self_practice', { skill: 'listening', due: PAST, accepting: false }),
+  ]));
+  const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
+  expect(overdue.textContent).toContain(OVERDUE_NOTE_TEXT);
+  expect(overdue.textContent).not.toContain('Bài Writing vẫn nộp được');
+  expect(overdue.textContent).not.toContain('Giáo viên vẫn nhận bài nộp trễ');
+  const rows = within(overdue).getAllByRole('listitem');
+  const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  expect(within(byTitle('essay')).getByText('Quá hạn')).toBeTruthy();
+  expect(within(byTitle('essay')).queryByText('Không còn nhận bài')).toBeNull();
+  expect(within(byTitle('audio')).getByText('Không còn nhận bài')).toBeTruthy();
+});
+
+it('D-439: two overdue Writing rows follow their own accepting flag, and the closed one promises nothing', async () => {
+  mount(payload([
+    item('open-essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
+    item('shut-essay', 'overdue', 'none', { skill: 'writing', due: PAST, accepting: false }),
+  ]));
+  const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
+  expect(overdue.textContent).toContain(OVERDUE_NOTE_TEXT);
+  expect(overdue.textContent).not.toMatch(/Writing vẫn nộp được/);
+  const rows = within(overdue).getAllByRole('listitem');
+  const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  const open = byTitle('open-essay');
+  const shut = byTitle('shut-essay');
+  expect(within(open).getByRole('button', { name: 'Làm bài' })).toBeTruthy();
+  expect(within(open).queryByText('Không còn nhận bài')).toBeNull();
+  expect(within(shut).getByText('Không còn nhận bài')).toBeTruthy();
+  expect(within(shut).queryByRole('button')).toBeNull();
+  expect(shut.textContent).not.toMatch(/nộp được|Nộp trễ|Làm bài/);
+});
+
+// CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the
+// raw error; an aborted open shows nothing and the button works again.
+const OPEN_FAILURES: Array<[string, () => unknown, string | null]> = [
+  ['network', () => new TypeError('Failed to fetch'),
+    'Không mở được bài: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.'],
+  ['502', () => Object.assign(new Error('HTTP 502'), { status: 502 }),
+    'Không mở được bài: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'],
+  ['abort', () => new DOMException('The operation was aborted.', 'AbortError'), null],
+];
+
+it.each(OPEN_FAILURES)('a %s failure on open gives learner copy and frees the button', async (_name, error, toast) => {
+  mount(payload([item('soon', 'todo', 'start')]));
+  const todo = await screen.findByRole('region', { name: 'Cần làm' });
+  post.mockImplementation(async () => { throw error(); });
+  fireEvent.click(within(todo).getByRole('button', { name: 'Làm bài' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const button = await within(todo).findByRole('button', { name: 'Làm bài' });
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+  if (toast) expect(window.showToast).toHaveBeenCalledWith(toast, 'error', { timeout: 6000 });
+  else expect(window.showToast).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });

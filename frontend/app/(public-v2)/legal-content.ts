@@ -26,13 +26,14 @@ export const TERMS: LegalDocument = {
         { n: '2.2', title: 'Xác nhận và mở khoá' },
         { n: '2.3', title: 'Thời hạn truy cập' },
         { n: '2.4', title: 'Khoá của lớp offline và mã kích hoạt do admin cấp' },
+        { n: '2.5', title: 'Độ tuổi người học', body: 'Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).' },
       ],
     },
     {
       title: 'Lượt chấm AI',
       about: 'Mục này nói về số lượt chấm đi kèm khoá online, giới hạn của việc chấm bằng AI, và cách chấm bài của học viên lớp offline.',
       clauses: [
-        { n: '3.1', title: 'Số lượt đi kèm mỗi khoá online', body: 'Writing và Speaking dùng chung một kho lượt. Đăng ký lại thì toàn bộ lượt chưa dùng được chuyển sang, bảo lưu tối đa 2 tháng; không thì hết hiệu lực khi khoá hết hạn.' },
+        { n: '3.1', title: 'Số lượt đi kèm mỗi khoá online', body: 'Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung. Hạn dùng lượt ghi ở trang khoá lúc bạn đặt đơn và không muộn hơn ngày khoá hết hạn. Khi đăng ký lại, phần lượt được chuyển và thời gian bảo lưu theo trang khoá lúc bạn đăng ký lại.' },
         { n: '3.2', title: 'Giới hạn của chấm AI', body: 'Điểm phát âm chỉ được chấm trên một đoạn trích của bài nói; các tiêu chí khác chấm trên toàn bộ bài.' },
         { n: '3.3', title: 'Bài của học viên lớp offline', body: 'Admin cấp số lượt chấm kèm mã kích hoạt; bài của lớp dùng lượt này, hết lượt thì liên hệ giáo viên để được cấp thêm. Writing: AI chấm, giáo viên duyệt rồi mới trả. Speaking: AI chấm, trả ngay.' },
       ],
@@ -40,10 +41,10 @@ export const TERMS: LegalDocument = {
     {
       title: 'Hoàn tiền',
       anchor: 'hoan-tien',
-      about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền. Chính sách chưa chốt.',
+      about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền.',
       clauses: [
-        { n: '4.1', title: 'Điều kiện hoàn tiền' },
-        { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý' },
+        { n: '4.1', title: 'Điều kiện hoàn tiền', body: 'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.' },
+        { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý', body: 'Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…). Không gửi số tài khoản trong yêu cầu đầu tiên. Chúng tôi trả lời trong 3 ngày làm việc; nếu đồng ý hoàn, chúng tôi hỏi số tài khoản nhận tiền trong thư trả lời và chuyển khoản trong 7 ngày làm việc kể từ khi nhận được số tài khoản. Khi hoàn tiền, quyền học khoá và các lượt chấm đi kèm chấm dứt.' },
       ],
     },
     {
@@ -66,7 +67,7 @@ export const TERMS: LegalDocument = {
       title: 'Chấm dứt',
       about: 'Mục này nói về việc bạn hoặc Aver Learning chấm dứt tài khoản và điều gì xảy ra sau đó.',
       clauses: [
-        { n: '7.1', title: 'Bạn chấm dứt' },
+        { n: '7.1', title: 'Bạn chấm dứt', body: 'Bạn có thể xoá tài khoản bất cứ lúc nào trong Cài đặt. Xoá tài khoản không tự hoàn học phí; xem Điều 4.' },
         { n: '7.2', title: 'Aver Learning chấm dứt' },
       ],
     },
@@ -83,7 +84,7 @@ export const PRIVACY: LegalDocument = {
         { n: '1.1', title: 'Thông tin tài khoản' },
         { n: '1.2', title: 'Bản ghi âm giọng nói', body: 'Chỉ khi bạn ghi âm bài Speaking. Dùng để chấm và trả nhận xét; giữ tối đa 60 ngày.' },
         { n: '1.3', title: 'Bài viết bạn nộp' },
-        { n: '1.4', title: 'Dữ liệu sử dụng' },
+        { n: '1.4', title: 'Dữ liệu sử dụng', body: 'Chúng tôi ghi trang bạn xem, trang dẫn bạn tới (chỉ tên miền) và mã chiến dịch trên đường dẫn (utm), kèm một mã ngẫu nhiên lưu trên trình duyệt trong 30 ngày, để biết người học tìm đến khoá qua kênh nào. Mã ngẫu nhiên chỉ dùng khi bạn chưa đăng nhập. Khi bạn đã đăng nhập, lượt xem được ghi kèm tài khoản để cải thiện bài học, và bị xoá khi bạn xoá tài khoản. Không dùng cookie quảng cáo, không chia sẻ cho bên thứ ba. Dữ liệu này được giữ 13 tháng.' },
       ],
     },
     {

@@ -10,7 +10,9 @@ import {
   normalizeSpeakingSessionDetail,
   normalizeSpeakingSessionFilters,
   normalizeSpeakingSessionList,
+  normalizeSpeakingSessionView,
   normalizeSummaryRebuild,
+  speakingResponseNeedsRepair,
   speakingSessionSearch,
 } from '../lib/admin-speaking-sessions-model.mjs';
 
@@ -66,6 +68,23 @@ describe('Speaking Sessions native model', () => {
     assert.equal(normalizeSessionRegrade({ ok: true, partial_failure: false, session_id: 's1', regraded: -1, skipped: 0, failed: 0 }, 's1'), null);
     assert.equal(normalizeSummaryRebuild({ ok: true, sessions: [{ session_id: 's1', ok: true }, { session_id: 's2', ok: false, error: 'x' }] }, ['s1', 's2']).length, 2);
     assert.equal(normalizeSummaryRebuild({ ok: true, sessions: [{ session_id: 's1', ok: true }] }, ['s1', 's2']), null);
+  });
+
+  test('preserves view=class and cohort separately from date filters and detects responses needing repair', () => {
+    const viewState = normalizeSpeakingSessionView({ view: 'class', cohort: ' cohort-9 ' });
+    assert.deepEqual(viewState, { isClassView: true, view: 'class', cohort: 'cohort-9' });
+    assert.deepEqual(normalizeSpeakingSessionView({ view: 'other', cohort: 'cohort-9' }), { isClassView: false, view: '', cohort: '' });
+
+    const filters = normalizeSpeakingSessionFilters({ dateFrom: '2026-08-01' });
+    assert.equal(
+      speakingSessionSearch(filters, 's/1', viewState),
+      'from=2026-08-01&view=class&cohort=cohort-9&session=s%2F1',
+    );
+
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'failed', overallBand: 6.0 }), true);
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'awaiting_budget', overallBand: null }), true);
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'completed', overallBand: 6.5 }), false);
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'pending', overallBand: 6.0 }), false);
   });
 });
 

@@ -295,7 +295,7 @@ function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | nu
           <div className="rv-empty" id="state-empty">Chưa có bài luyện kỹ năng nào khớp bộ lọc.</div>
         ) : null}
         {state.status === 'error' ? (
-          <div className="rv-error" id="state-error">Không tải được thư viện. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+          <div className="rv-error" id="state-error" role="alert">Không tải được thư viện. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
         ) : null}
         {state.status === 'ready' && state.exercises.length ? (
           <><div className="rv-grid rv-grid--articles" id="rv-grid">

@@ -198,7 +198,7 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
         <div className="rv-empty" id="state-empty">Chưa có mini test nào.</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">

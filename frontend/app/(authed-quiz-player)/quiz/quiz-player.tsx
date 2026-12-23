@@ -12,6 +12,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import {
   correctAnswerText,
   displayItemKey,
+  displayPointLabel,
   givenAnswerText,
   normalizeQuizBank,
   normalizeQuizQuery,
@@ -42,6 +43,7 @@ import { createEngine } from '../../../public/js/quiz-engine.js';
 import { buildReviewList } from '../../../public/js/quiz-review.js';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 
@@ -214,6 +216,8 @@ export function QuizPlayer() {
   const returnTo = useMemo(() => quizReturnTo(querySource), [querySource]);
   const courseLessonId = useMemo(() => quizCourseLessonId(querySource), [querySource]);
   const area = useMemo(() => quizAreaModel(bank, returnTo), [bank, returnTo]);
+  // Grammar points read as the bank names them, never the raw key (EXAMDRILL-0073 FR-011); vocab keys are the word.
+  const pointLabel = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   if (status !== 'signed-out') heldKeyRef.current = drill && (phase === 'play' || phase === 'finishing') ? requestKey : null;
   const syncUnsaved = useCallback(() => { setUnsaved(Math.max(0, answeredRef.current - ackedRef.current)); }, []);
   const fresh = ownerKey === requestKey;
@@ -681,7 +685,8 @@ export function QuizPlayer() {
   const visibleReviews = wrongOnly ? reviewRows.filter((row) => row.wrongCount > 0) : reviewRows;
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
   const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
-  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, scopeRef.current?.accountId || user?.id || '');
+  const liveVocabOwnerKey = status === 'signed-in' && user?.id ? user.id : null;
+  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, liveVocabOwnerKey);
   const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
 
   if (!requestKey || !fresh || status === 'initial-loading' || drill === null) return <QuizPlayerLoading />;
@@ -698,6 +703,7 @@ export function QuizPlayer() {
       <QuizRoom
         phase={phase}
         ownerKey={scopeRef.current?.accountId || user?.id || ''}
+        vocabOwnerKey={liveVocabOwnerKey}
         sessionKey={sessionIdRef.current || `quiz:${querySource}`}
         message={message}
         retryable={retryable}
@@ -771,6 +777,7 @@ export function QuizPlayer() {
               {progress.remaining === 0 && (!bank?.managed || bank.managed.isCurrent) ? <button type="button" className="av-button av-button-secondary" disabled={startBusy || resetBusy || bank?.managed && !bank.grammar.new_starts_enabled} onClick={() => void resetProgress()}>{resetBusy ? 'Đang xác nhận…' : '♻️ Làm lại từ đầu'}</button> : null}
               {bank?.managed && !bank.managed.isCurrent ? <a className="av-button av-button-secondary" href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</a> : null}
               {progress.remaining > 0 && bank?.managed?.isCurrent ? <button type="button" className="av-button av-button-secondary" onClick={() => setReopen((value) => value + 1)}>Mở lại bài</button> : null}
+              {area.lessonBackHref ? <a className="av-button av-button-secondary" href={area.lessonBackHref}>{area.lessonBackLabel}</a> : null}
             </div>
             {message ? <p className="qz-inline-error" role="alert">{message}</p> : null}
           </section>
@@ -812,8 +819,9 @@ export function QuizPlayer() {
                 </div>
               ) : null}
               {question.input === 'text' ? (
-                <div className="qz-text-answer"><input ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" autoComplete="off" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
+                <div className="qz-text-answer"><input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
               ) : null}
+              {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
 
               {feedback ? (
                 <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`} role="status">
@@ -838,8 +846,8 @@ export function QuizPlayer() {
             <p className="qz-eyebrow">Quick Check · Kết quả phiên</p>
             <h1 ref={summaryHeadingRef} tabIndex={-1} id="qz-summary-title">🎉 Hoàn tất phiên!</h1>
             <div className="qz-result-tiles"><div><span>⏱ Thời gian</span><strong>{formatDuration(result.durationSeconds)}</strong></div><div><span>Số câu đã làm</span><strong>{result.totalQuestions}</strong></div><div><span>{area.masteredNoun}</span><strong>{result.mastered}<small>/{result.total}</small></strong></div></div>
-            <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{displayItemKey(result.hardest.key, area.grammar)} · {result.hardest.attempts} lần</b></div> : null}</article>
-            {result.carriedKeys.length ? <article className="av-card qz-card"><h2>Cần ôn lại ({result.carriedKeys.length})</h2><div className="qz-chips">{result.carriedKeys.map((key: string) => { const normalized = key.toLowerCase(); const hasCard = Boolean(bank?.word_cards?.[normalized]); return hasCard ? <button type="button" className="qz-chip qz-res-chip" key={key} onClick={(event) => openCard(normalized, event.currentTarget)}>{displayItemKey(key, area.grammar)}</button> : <span className="qz-chip" key={key}>{displayItemKey(key, area.grammar)}</span>; })}</div></article> : null}
+            <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{pointLabel(result.hardest.key)} · {result.hardest.attempts} lần</b></div> : null}</article>
+            {result.carriedKeys.length ? <article className="av-card qz-card"><h2>Cần ôn lại ({result.carriedKeys.length})</h2><div className="qz-chips">{result.carriedKeys.map((key: string) => { const normalized = key.toLowerCase(); const hasCard = Boolean(bank?.word_cards?.[normalized]); return hasCard ? <button type="button" className="qz-chip qz-res-chip" key={key} onClick={(event) => openCard(normalized, event.currentTarget)}>{pointLabel(key)}</button> : <span className="qz-chip" key={key}>{pointLabel(key)}</span>; })}</div></article> : null}
             {reviewRows.length ? <article className="av-card qz-card"><div className="qz-review-head"><h2>Xem lại bài làm</h2><button type="button" className="av-button av-button-secondary av-button-sm" onClick={() => setWrongOnly((value) => !value)}>{wrongOnly ? `Hiện tất cả (${reviewRows.length})` : `Chỉ câu sai (${reviewRows.filter((row) => row.wrongCount > 0).length})`}</button></div>{visibleReviews.length ? visibleReviews.map((row) => <div className={`qz-review-item ${!row.correct ? 'is-wrong' : row.wrongCount ? 'is-fixed' : 'is-right'}`} key={row.qid}><strong><FormattedText value={row.prompt} /></strong>{row.hint ? <p>💡 <FormattedText value={row.hint} /></p> : null}{row.wrongCount > 0 && row.correct && row.wrongGiven != null ? <p>Từng trả lời sai: <b className="is-error"><FormattedText value={row.wrongGiven} /></b> ✗{row.wrongCount > 1 ? ` (sai ${row.wrongCount} lần)` : ''}</p> : null}<p>{row.wrongCount > 0 && row.correct ? 'Sau đó trả lời đúng' : 'Bạn trả lời'}: <b className={row.correct ? 'is-success' : 'is-error'}><FormattedText value={row.given} /></b> {row.correct ? '✓' : '✗'}</p>{!row.correct && row.correctText ? <p>Đáp án đúng: <b className="is-success"><FormattedText value={row.correctText} /></b></p> : null}{row.explain ? <p><FormattedText value={row.explain} /></p> : null}{safeQuizLink(row.article_url) ? <p><a href={safeQuizLink(row.article_url)!} target="_blank" rel="noopener noreferrer">📖 Ôn lại bài</a></p> : null}</div>) : <p className="qz-muted">🎉 Không sai câu nào trong phiên này.</p>}</article> : null}
             {!result.saved ? (
               <div className="qz-save-warning" role="alert">

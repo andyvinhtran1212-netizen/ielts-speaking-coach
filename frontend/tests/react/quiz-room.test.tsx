@@ -1,10 +1,14 @@
 // EXAMDRILL-0073 T001 (G08-T20): Quick Check in the practice room behind the
 // 'drill' flag. Real QuizPlayer, engine and outbox; only transport, auth and
 // navigation are synthetic.
+import { createRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
+import { QuizRoom, type QuizRoomProps } from '@/app/(authed-quiz-player)/quiz/quiz-room';
+import { quizAreaModel } from '@/lib/quiz-player-model.mjs';
+import { type ReviewVocabBankController, useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import wire from '../fixtures/grammar-native-public-wire.json';
 
 const scope = vi.hoisted(() => ({ params: new URLSearchParams(), user: { id: 'learner-a' } as { id: string } | null, status: 'signed-in' }));
@@ -440,7 +444,11 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       if (url.endsWith('/resume')) return resume;
       return bankRead(url);
     });
-    apiMock.post = bankPost;
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
 
     render(<QuizPlayer />);
     await answerShown();
@@ -451,12 +459,17 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
     fireEvent.click(saveBtn);
 
     await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
-    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'alpha',
-      definition_vi: 'chữ cái đầu tiên',
-      context_sentence: 'Alpha particles move fast.',
-      category: 'topic',
-    });
+    expect(bankPost).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'alpha',
+        definition_vi: 'chữ cái đầu tiên',
+        context_sentence: 'Alpha particles move fast.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
   });
 
   it('hides save button in selectedCard Dialog when vocab bank stats fail (403)', async () => {
@@ -498,7 +511,11 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       if (url.endsWith('/resume')) return resume;
       return bankRead(url);
     });
-    apiMock.post = bankPost;
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
 
     const view = render(<QuizPlayer />);
     fireEvent.click(await screen.findByRole('button', { name: 'first' }));
@@ -508,12 +525,17 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
     const saveBtn = await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
     fireEvent.click(saveBtn);
     await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
-    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'alpha',
-      definition_vi: 'chữ cái đầu tiên',
-      context_sentence: 'Alpha particles move fast.',
-      category: 'topic',
-    });
+    expect(bankPost).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'alpha',
+        definition_vi: 'chữ cái đầu tiên',
+        context_sentence: 'Alpha particles move fast.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
 
     view.unmount();
     apiMock.getWith = vi.fn(async (url: string) => {
@@ -532,5 +554,393 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       expect.objectContaining({ noRedirect: true }),
     ));
     expect(within(deniedDialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+  });
+
+  it('hides QuizRoom save button on first signed-out render while retaining ownerKey, and prevents retained saveWord even after same-user re-sign-in', async () => {
+    bankRead = vi.fn(async () => vocabBankPayload());
+    const bankPost = vi.fn(async () => ({
+      id: 'bank-alpha',
+      headword: 'alpha',
+      context_sentence: 'Alpha particles move fast.',
+      already_saved: false,
+    }));
+    const apiMock = (window as any).api;
+    apiMock.getWith = vi.fn(async (url: string) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 0 };
+      if (url === '/api/vocabulary/bank/') return [];
+      if (url.endsWith('/resume')) return resume;
+      return bankRead(url);
+    });
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
+
+    // 1. Full QuizPlayer integration: signed-in -> signed-out keeps QuizRoom mounted via retained ownerKey,
+    //    passes live vocabOwnerKey=null so save button hides immediately, and reloads on same-user re-sign-in.
+    const view = render(<QuizPlayer />);
+    await answerShown();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nhanh thẻ từ' }));
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+
+    const statsCallsBeforeSignOut = apiMock.getWith.mock.calls.filter(([u]: [string]) => u === '/api/vocabulary/bank/stats').length;
+    scope.status = 'signed-out';
+    scope.user = null;
+    view.rerender(<QuizPlayer />);
+
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(within(dialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+    expect(apiMock.getWith.mock.calls.filter(([u]: [string]) => u === '/api/vocabulary/bank/stats')).toHaveLength(statsCallsBeforeSignOut);
+
+    scope.status = 'signed-in';
+    scope.user = { id: 'learner-a' };
+    view.rerender(<QuizPlayer />);
+    await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    view.unmount();
+
+    // 2. Direct QuizRoom + live vocabOwnerKey probe: proves save button hides on the EXACT first
+    //    signed-out render (before effects) and retained saveWord returns { stale: true } with 0 postWith
+    //    calls while signed out and even after same-user ('learner-a') re-sign-in.
+    const payload = vocabBankPayload();
+    const renderStates: Array<{ bank: ReviewVocabBankController | null; domHasSaveDuringRender?: boolean }> = [];
+    let latestBank: ReviewVocabBankController | null = null;
+    const noop = () => {};
+    const asyncNoop = async () => {};
+
+    function RoomWithVocabProbe({ vocabOwnerKey }: { vocabOwnerKey: string | null }) {
+      const bank = useReviewVocabBank(true, vocabOwnerKey);
+      latestBank = bank;
+      renderStates.push({ bank });
+      return (
+        <QuizRoom
+          phase="play"
+          ownerKey="learner-a"
+          vocabOwnerKey={vocabOwnerKey}
+          sessionKey="session-1"
+          message=""
+          retryable={true}
+          bank={payload}
+          area={{
+            active: 'vocabulary',
+            grammar: false,
+            backHref: '/quiz',
+            backLabel: 'Quay lại',
+            lessonBackHref: null,
+            lessonBackLabel: '',
+            statsHref: '/vocabulary',
+            progressPrefix: 'Đã thuộc ',
+            masteredNoun: 'Từ đã thuộc',
+            hardestNoun: 'Từ hay sai',
+          }}
+          question={payload.questions[0]}
+          itemKey="alpha"
+          answerOrder={[0, 1, 2]}
+          options={payload.questions[0].options}
+          feedback={{
+            correct: true,
+            value: 0,
+            correctText: 'first',
+            explain: 'Check meaning.',
+            articleUrl: null,
+            cardKey: 'alpha',
+          }}
+          textAnswer=""
+          questionNo={1}
+          progress={{ mastered: 0, total: 2, remaining: 2 }}
+          result={null}
+          reviewRows={[]}
+          review={false}
+          masteryRetained={false}
+          saveUnconfirmed={false}
+          saveStatus={{ state: 'idle' }}
+          pending={0}
+          session="active"
+          startBusy={false}
+          resetBusy={false}
+          instruction="Chọn đáp án đúng"
+          renderText={(value) => <span>{String(value ?? '')}</span>}
+          formatDuration={(seconds) => `${seconds}s`}
+          stringList={() => []}
+          onText={noop}
+          onAnswer={noop}
+          onTextEnter={noop}
+          onNext={noop}
+          onReopen={noop}
+          onContinueLegacy={noop}
+          onReview={noop}
+          onReset={asyncNoop}
+          flush={async () => ({ unsaved: 0 })}
+          nextButtonRef={createRef<HTMLButtonElement>()}
+          reopenButtonRef={createRef<HTMLButtonElement>()}
+          textInputRef={createRef<HTMLInputElement>()}
+          promptRef={createRef<HTMLParagraphElement>()}
+          summaryHeadingRef={createRef<HTMLHeadingElement>()}
+        />
+      );
+    }
+
+    const roomView = render(<RoomWithVocabProbe vocabOwnerKey="learner-a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem nhanh thẻ từ' }));
+    const roomDialog = await screen.findByRole('dialog');
+    await within(roomDialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    await waitFor(() => expect(latestBank).not.toBeNull());
+    const epoch1Bank = latestBank!;
+
+    const firstSignedOutRenderIndex = renderStates.length;
+    roomView.rerender(<RoomWithVocabProbe vocabOwnerKey={null} />);
+    expect(renderStates[firstSignedOutRenderIndex]?.bank).toBeNull();
+    expect(latestBank).toBeNull();
+    expect(within(roomDialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+
+    const whileSignedOut = await epoch1Bank.saveWord({
+      headword: 'alpha',
+      definitionVi: 'chữ cái đầu tiên',
+      contextSentence: 'Alpha particles move fast.',
+    });
+    expect(whileSignedOut.stale).toBe(true);
+    expect(bankPost).toHaveBeenCalledTimes(0);
+
+    // Same-user re-sign-in creates a new epoch; retained epoch-1 saveWord remains permanently stale.
+    roomView.rerender(<RoomWithVocabProbe vocabOwnerKey="learner-a" />);
+    await within(roomDialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    await waitFor(() => expect(latestBank).not.toBeNull());
+    expect(latestBank!.sessionKey).not.toBe(epoch1Bank.sessionKey);
+
+    const afterReSignIn = await epoch1Bank.saveWord({
+      headword: 'alpha',
+      definitionVi: 'chữ cái đầu tiên',
+      contextSentence: 'Alpha particles move fast.',
+    });
+    expect(afterReSignIn.stale).toBe(true);
+    expect(bankPost).toHaveBeenCalledTimes(0);
+
+    const activeSave = await latestBank!.saveWord({
+      headword: 'alpha',
+      definitionVi: 'chữ cái đầu tiên',
+      contextSentence: 'Alpha particles move fast.',
+    });
+    expect(activeSave.stale).toBeFalsy();
+    expect(activeSave.id).toBe('bank-alpha');
+    expect(bankPost).toHaveBeenCalledTimes(1);
+    roomView.unmount();
+  });
+});
+
+describe('QUIZ-GATE-LESSON-BACK-1: lesson-back secondary button on gate screen', () => {
+  function grammarBankPayload() {
+    const base = bankPayload();
+    return {
+      ...base,
+      bank: { ...base.bank, id: 'grammar-bank-1', title: 'Hiện tại đơn', skill_area: 'grammar' },
+    };
+  }
+
+  function managedCurrentGrammarBank(overrides: Record<string, unknown> = {}) {
+    const rows = wire.rows
+      .flatMap((row: any) => row.requests.map((req: any) => ({ ...req, case: row.case })))
+      .filter((r: any) => r.case.includes('test_eligible_n_minus_one_start_and_corrected_explicit_ack'));
+    const current = JSON.parse(JSON.stringify(
+      rows.find((r: any) => r.method === 'GET' && r.status === 200 && r.response?.bank?.grammar_is_current === true)!.response,
+    ));
+    Object.assign(current.grammar, overrides);
+    return current;
+  }
+
+  function roomGateProps(
+    bank: Record<string, unknown>,
+    returnTo: string | null,
+    remaining: number,
+  ): QuizRoomProps {
+    return {
+      phase: 'gate',
+      ownerKey: 'learner-a',
+      sessionKey: 'quiz:gate-test',
+      message: '',
+      retryable: true,
+      bank,
+      area: quizAreaModel(bank, returnTo),
+      question: null,
+      itemKey: '',
+      answerOrder: [],
+      options: [],
+      feedback: null,
+      textAnswer: '',
+      questionNo: 0,
+      progress: { mastered: remaining === 0 ? 2 : 0, total: 2, remaining },
+      result: null,
+      reviewRows: [],
+      review: false,
+      masteryRetained: false,
+      saveUnconfirmed: false,
+      saveStatus: { state: 'idle' },
+      pending: 0,
+      session: 'active',
+      startBusy: false,
+      resetBusy: false,
+      instruction: '',
+      renderText: (v) => String(v ?? ''),
+      formatDuration: (s) => `${s}s`,
+      stringList: () => [],
+      onText: () => {},
+      onAnswer: () => {},
+      onTextEnter: () => {},
+      onNext: () => {},
+      onReopen: () => {},
+      onContinueLegacy: () => {},
+      onReview: () => {},
+      onReset: () => {},
+      flush: async () => ({ unsaved: 0 }),
+      nextButtonRef: { current: null },
+      reopenButtonRef: { current: null },
+      textInputRef: { current: null },
+      promptRef: { current: null },
+      summaryHeadingRef: { current: null },
+    };
+  }
+
+  it('renders secondary lesson-back link on classic gate (flag off) for Grammar Wiki and Course Vocab return_to', async () => {
+    setFlag(false);
+    resume = MASTERED;
+    bankRead = vi.fn(async () => grammarBankPayload());
+    scope.params = new URLSearchParams('bank=grammar-bank-1&return_to=/grammar/tenses/present-simple');
+
+    const view = render(<QuizPlayer />);
+    const heading = await screen.findByRole('heading', { name: /Bạn đã nắm trọn vẹn các điểm ngữ pháp/ });
+    const gate = heading.closest('section')!;
+    const grammarBack = within(gate).getByRole('link', { name: 'Về bài vừa đọc' });
+    expect(grammarBack.getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    expect(grammarBack.className).toContain('av-button-secondary');
+    expect(within(gate).getByRole('button', { name: /Ôn tập lại/ })).toBeTruthy();
+    expect(within(gate).getByRole('button', { name: /Làm lại từ đầu/ })).toBeTruthy();
+
+    view.unmount();
+    bankRead = vi.fn(async () => bankPayload());
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    const vocabHeading = await screen.findByRole('heading', { name: /Bạn đã thuộc trọn vẹn bộ từ này/ });
+    const vocabGate = vocabHeading.closest('section')!;
+    const vocabBack = within(vocabGate).getByRole('link', { name: 'Về bài giảng' });
+    expect(vocabBack.getAttribute('href')).toBe('/course/learn/C1/B02');
+    expect(vocabBack.className).toContain('av-button-secondary');
+  });
+
+  it('omits lesson-back link on classic and practice-room gates when return_to is absent or external', async () => {
+    resume = MASTERED;
+    bankRead = vi.fn(async () => grammarBankPayload());
+
+    setFlag(false);
+    scope.params = new URLSearchParams('bank=grammar-bank-1');
+    const classicNoReturn = render(<QuizPlayer />);
+    const classicGate = (await screen.findByRole('heading', { name: /Bạn đã nắm trọn vẹn/ })).closest('section')!;
+    expect(within(classicGate).queryByRole('link', { name: /Về bài vừa đọc|Về bài giảng/ })).toBeNull();
+    classicNoReturn.unmount();
+
+    scope.params = new URLSearchParams('bank=grammar-bank-1&return_to=https://evil.example/phish');
+    const classicUnsafe = render(<QuizPlayer />);
+    const classicUnsafeGate = (await screen.findByRole('heading', { name: /Bạn đã nắm trọn vẹn/ })).closest('section')!;
+    expect(within(classicUnsafeGate).queryByRole('link', { name: /Về bài vừa đọc|Về bài giảng/ })).toBeNull();
+    classicUnsafe.unmount();
+
+    setFlag(true);
+    scope.params = new URLSearchParams('bank=grammar-bank-1');
+    const roomNoReturn = render(<QuizPlayer />);
+    const roomGate = (await screen.findByRole('heading', { name: 'Bạn đã nắm hết các điểm ngữ pháp của bài này.' })).closest('section')!;
+    expect(within(roomGate).queryByRole('link', { name: /Về bài vừa đọc|Về bài giảng/ })).toBeNull();
+    roomNoReturn.unmount();
+
+    scope.params = new URLSearchParams('bank=grammar-bank-1&return_to=//evil.example/phish');
+    render(<QuizPlayer />);
+    const roomUnsafeGate = (await screen.findByRole('heading', { name: 'Bạn đã nắm hết các điểm ngữ pháp của bài này.' })).closest('section')!;
+    expect(within(roomUnsafeGate).queryByRole('link', { name: /Về bài vừa đọc|Về bài giảng/ })).toBeNull();
+  });
+
+  it('renders secondary lesson-back link in practice room gate (flag on) across mastered and paused managed states', async () => {
+    setFlag(true);
+    resume = MASTERED;
+    bankRead = vi.fn(async () => grammarBankPayload());
+    scope.params = new URLSearchParams('bank=grammar-bank-1&return_to=/grammar/tenses/present-simple');
+
+    const masteredView = render(<QuizPlayer />);
+    const masteredGate = (await screen.findByRole('heading', { name: 'Bạn đã nắm hết các điểm ngữ pháp của bài này.' })).closest('section')!;
+    const roomBack = within(masteredGate).getByRole('link', { name: 'Về bài vừa đọc' });
+    expect(roomBack.getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    masteredView.unmount();
+
+    const pausedBank = managedCurrentGrammarBank({ new_starts_enabled: false, can_continue_current: false });
+    resume = [];
+    bankRead = vi.fn(async () => pausedBank);
+    scope.params = new URLSearchParams(`bank=${pausedBank.bank.id}&return_to=/grammar/tenses/present-simple`);
+
+    const pausedRoomView = render(<QuizPlayer />);
+    const pausedRoomGate = (await screen.findByRole('heading', { name: 'Bài đang tạm dừng lượt mới' })).closest('section')!;
+    expect(within(pausedRoomGate).getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
+    expect(within(pausedRoomGate).getByRole('link', { name: 'Về bài vừa đọc' }).getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    pausedRoomView.unmount();
+
+    setFlag(false);
+    render(<QuizPlayer />);
+    const pausedClassicGate = (await screen.findByRole('heading', { name: 'Bài đang tạm dừng lượt mới' })).closest('section')!;
+    expect(within(pausedClassicGate).getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
+    const pausedClassicLink = within(pausedClassicGate).getByRole('link', { name: 'Về bài vừa đọc' });
+    expect(pausedClassicLink.getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    expect(pausedClassicLink.className).toContain('av-button-secondary');
+  });
+
+  it('renders exactly 1 action button (lesson-back link) when remaining > 0 and bank is not managed', () => {
+    const unmanagedGrammar = grammarBankPayload();
+    const withReturn = render(<QuizRoom {...roomGateProps(unmanagedGrammar, '/grammar/tenses/present-simple', 2)} />);
+    const gate = screen.getByRole('heading', { name: 'Bài đang tạm dừng lượt mới' }).closest('section')!;
+    expect(within(gate).queryAllByRole('button')).toHaveLength(0);
+    const links = within(gate).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toBe('Về bài vừa đọc');
+    expect(links[0].getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    withReturn.unmount();
+
+    const unmanagedVocab = bankPayload();
+    const vocabReturn = render(<QuizRoom {...roomGateProps(unmanagedVocab, '/course/learn/C1/B02', 2)} />);
+    const vocabGate = screen.getByRole('heading', { name: 'Bài đang tạm dừng lượt mới' }).closest('section')!;
+    expect(within(vocabGate).queryAllByRole('button')).toHaveLength(0);
+    const vocabLinks = within(vocabGate).getAllByRole('link');
+    expect(vocabLinks).toHaveLength(1);
+    expect(vocabLinks[0].textContent).toBe('Về bài giảng');
+    expect(vocabLinks[0].getAttribute('href')).toBe('/course/learn/C1/B02');
+    vocabReturn.unmount();
+
+    render(<QuizRoom {...roomGateProps(unmanagedGrammar, null, 2)} />);
+    const emptyGate = screen.getByRole('heading', { name: 'Bài đang tạm dừng lượt mới' }).closest('section')!;
+    expect(within(emptyGate).queryAllByRole('button')).toHaveLength(0);
+    expect(within(emptyGate).queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it('keeps summary screen lesson-back link primary and unchanged across classic and room surfaces', async () => {
+    bankRead = vi.fn(async () => grammarBankPayload());
+    scope.params = new URLSearchParams('bank=grammar-bank-1&return_to=/grammar/tenses/present-simple');
+
+    setFlag(false);
+    const classicView = render(<QuizPlayer />);
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Tiếp/ }));
+    }
+    const classicSummary = (await screen.findByRole('heading', { name: /Hoàn tất phiên/ })).closest('section')!;
+    const classicPrimary = within(classicSummary).getByRole('link', { name: 'Về bài vừa đọc' });
+    expect(classicPrimary.getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    expect(classicPrimary.className).toContain('av-button-primary');
+    expect(within(classicSummary).getByRole('link', { name: '← Về Grammar' }).className).toContain('av-button-secondary');
+    classicView.unmount();
+
+    setFlag(true);
+    render(<QuizPlayer />);
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Câu tiếp theo' }));
+    }
+    const roomSummary = (await screen.findByRole('heading', { name: 'Xong phiên' })).closest('section')!;
+    expect(within(roomSummary).getByRole('link', { name: 'Về bài vừa đọc' }).getAttribute('href')).toBe('/grammar/tenses/present-simple');
+    expect(within(roomSummary).getByRole('link', { name: 'Về Grammar' }).getAttribute('href')).toBe('/grammar');
   });
 });

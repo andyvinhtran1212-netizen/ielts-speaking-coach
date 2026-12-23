@@ -21,6 +21,11 @@ import math
 
 logger = logging.getLogger(__name__)
 
+# Trần tốc độ nói hợp lý (từ/giây). Cao hơn mức này gần như chắc chắn là
+# Whisper ảo giác hoặc thời lượng hỏng. Dùng chung với speaking_progress và
+# speaking_insights (SPK-FLUENCY-DEGENERATE-1) để mọi nơi cùng một ngưỡng.
+MAX_PLAUSIBLE_WPS = 5.5
+
 
 def classify_reliability(
     transcript: str,
@@ -135,7 +140,7 @@ def _word_rate_score(transcript: str, duration_sec: float, reasons: list[str]) -
             f"Tỷ lệ từ/giây thấp ({wps:.1f}w/s) — bài nói có thể chậm hoặc bị nhận dạng thiếu"
         )
         return 0.55
-    elif wps > 5.5:
+    elif wps > MAX_PLAUSIBLE_WPS:
         reasons.append(
             f"Tỷ lệ từ/giây rất cao ({wps:.1f}w/s) — Whisper có thể nhận dạng nhầm hoặc ảo giác"
         )

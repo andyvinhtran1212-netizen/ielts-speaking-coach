@@ -13,6 +13,7 @@ import { clearLearnerTabDraftAccount, createLearnerTabDrafts, type TabDraft } fr
 import { fetchNextReadingPractice, type NextReadingPracticeLink } from '@/lib/next-library-item.mjs';
 import {
   answerForQuestion,
+  isEnglishOnlyExplanation,
   normalizeReadingCheck,
   normalizeReadingDetail,
   readingDetailPath,
@@ -72,6 +73,13 @@ const SKILL_LABEL: Record<string, string> = {
   inference: 'Inference', vocabulary_in_context: 'Vocab in context',
   reference_cohesion: 'Reference / cohesion', writer_view_TFNG: "Writer's view (T/F/NG)",
 };
+
+// D-432: a wrong answer names the skill in learner words; an unknown tag is
+// shown as it came.
+function skillLabel(tag: string): string {
+  // Own-key check without Object.hasOwn, which Safari 15.0–15.3 lacks.
+  return Object.prototype.hasOwnProperty.call(SKILL_LABEL, tag) ? SKILL_LABEL[tag] : tag;
+}
 
 function messageFor(library: Library, kind: 'empty' | 'error') {
   if (kind === 'empty') return library === 'vocab'
@@ -332,6 +340,18 @@ function ReadingDetailState({
   );
 }
 
+function skimTimerMinutes(wordCount: number | null | undefined): number {
+  if (typeof wordCount !== 'number' || !Number.isFinite(wordCount) || wordCount <= 0) return 2;
+  return Math.min(3, Math.max(1, Math.ceil(wordCount / 300)));
+}
+
+function formatSkimClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version, warnUnsavedOnMount }: {
   accountKey: string | null;
   embedded: boolean;
@@ -369,6 +389,21 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const correct = detail.questions.filter((question) => results[question.qNum]?.correct).length;
   const checkedCount = detail.questions.filter((question) => Boolean(results[question.qNum])).length;
   const allChecked = detail.questions.length > 0 && checkedCount === detail.questions.length;
+  const isSkimmingSkill = library === 'skill' && detail.skillFocus === 'skimming';
+  const skimMinutes = skimTimerMinutes(detail.wordCount);
+  const skimDurationSeconds = skimMinutes * 60;
+  const [skimEnabled, setSkimEnabled] = useState(false);
+  const [skimRemaining, setSkimRemaining] = useState(skimDurationSeconds);
+  const [skimCollapsed, setSkimCollapsed] = useState(false);
+  const [skimAnnouncement, setSkimAnnouncement] = useState('');
+  const skimDeadlineRef = useRef<number | null>(null);
+  const skimWarnedRef = useRef(false);
+  const skimExpiredRef = useRef(false);
+  const skimMoveFocusRef = useRef(false);
+  const skimFocusToggleOnReopenRef = useRef(false);
+  const skimToggleRef = useRef<HTMLButtonElement>(null);
+  const skimReopenRef = useRef<HTMLButtonElement>(null);
+  const prevAllCheckedRef = useRef(allChecked);
 
   useLayoutEffect(() => {
     active.current = true;
@@ -461,8 +496,114 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     setResults({});
     setEvidenceSelection(null);
     setNextState({ status: 'idle' });
+    if (!skimCollapsed) {
+      setSkimEnabled(false);
+      skimDeadlineRef.current = null;
+      skimWarnedRef.current = false;
+      skimExpiredRef.current = false;
+      setSkimRemaining(skimDurationSeconds);
+      setSkimAnnouncement('');
+      skimMoveFocusRef.current = false;
+    }
     setRetryGeneration((generation) => generation + 1);
   };
+
+  const toggleSkimMode = () => {
+    if (!isSkimmingSkill || !isCurrent() || skimCollapsed) return;
+    if (skimEnabled) {
+      setSkimEnabled(false);
+      skimDeadlineRef.current = null;
+      skimWarnedRef.current = false;
+      skimExpiredRef.current = false;
+      setSkimRemaining(skimDurationSeconds);
+      setSkimAnnouncement('');
+      skimMoveFocusRef.current = false;
+      return;
+    }
+    skimDeadlineRef.current = Date.now() + skimDurationSeconds * 1000;
+    skimWarnedRef.current = false;
+    skimExpiredRef.current = false;
+    setSkimRemaining(skimDurationSeconds);
+    setSkimAnnouncement('');
+    skimMoveFocusRef.current = false;
+    setSkimEnabled(true);
+  };
+
+  const reopenSkimFromButton = () => {
+    if (!isCurrent()) return;
+    setSkimCollapsed(false);
+    setSkimEnabled(false);
+    skimDeadlineRef.current = null;
+    skimWarnedRef.current = false;
+    skimExpiredRef.current = false;
+    setSkimRemaining(skimDurationSeconds);
+    setSkimAnnouncement('');
+    skimMoveFocusRef.current = false;
+    skimFocusToggleOnReopenRef.current = true;
+  };
+
+  useEffect(() => {
+    if (!isSkimmingSkill || !skimEnabled || skimExpiredRef.current) return undefined;
+    if (skimDeadlineRef.current === null) {
+      skimDeadlineRef.current = Date.now() + skimDurationSeconds * 1000;
+    }
+    const syncFromDeadline = () => {
+      const deadline = skimDeadlineRef.current;
+      if (deadline === null || skimExpiredRef.current) return false;
+      const remainingSec = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSkimRemaining(remainingSec);
+      if (remainingSec <= 30 && !skimWarnedRef.current) {
+        skimWarnedRef.current = true;
+        if (remainingSec > 0) {
+          setSkimAnnouncement(`Còn ${remainingSec} giây đọc lướt.`);
+        }
+      }
+      if (remainingSec === 0) {
+        skimExpiredRef.current = true;
+        const activeEl = document.activeElement;
+        skimMoveFocusRef.current = Boolean(
+          activeEl && (articleRef.current?.contains(activeEl) || activeEl === skimToggleRef.current),
+        );
+        setSkimCollapsed(true);
+        setSkimAnnouncement('Đã hết giờ đọc lướt. Bài đọc đã thu lại; bạn vẫn có thể mở lại bài bất cứ lúc nào.');
+        return true;
+      }
+      return false;
+    };
+    const id = window.setInterval(() => {
+      if (syncFromDeadline()) window.clearInterval(id);
+    }, 1000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && syncFromDeadline()) {
+        window.clearInterval(id);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isSkimmingSkill, skimDurationSeconds, skimEnabled]);
+
+  useEffect(() => {
+    if (skimCollapsed) {
+      if (!skimMoveFocusRef.current) return;
+      skimMoveFocusRef.current = false;
+      skimReopenRef.current?.focus();
+      return;
+    }
+    if (!skimFocusToggleOnReopenRef.current) return;
+    skimFocusToggleOnReopenRef.current = false;
+    skimToggleRef.current?.focus();
+  }, [skimCollapsed]);
+
+  useEffect(() => {
+    if (!prevAllCheckedRef.current && allChecked && skimCollapsed) {
+      if (document.activeElement === skimReopenRef.current) skimFocusToggleOnReopenRef.current = true;
+      setSkimCollapsed(false);
+    }
+    prevAllCheckedRef.current = allChecked;
+  }, [allChecked, skimCollapsed]);
 
   useEffect(() => {
     if (retryGeneration === 0 || !detail.questions.length) return;
@@ -601,7 +742,39 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
               <div className="rv-detail__heading">
                 <div className="rv-detail__copy">
                   <p className="rv-kicker">{kicker}</p>
-                  {library === 'skill' && detail.skillFocus && <div className="rv-skill-banner">Kỹ năng trọng tâm · {SKILL_LABEL[detail.skillFocus] || detail.skillFocus}</div>}
+                  {library === 'skill' && detail.skillFocus && (
+                    <div className="rv-skill-row">
+                      <div className="rv-skill-banner">Kỹ năng trọng tâm · {SKILL_LABEL[detail.skillFocus] || detail.skillFocus}</div>
+                      {isSkimmingSkill && (
+                        <div className="rv-skim-controls">
+                          <button
+                            aria-checked={skimEnabled}
+                            className={`rv-skim-toggle${skimEnabled ? ' is-active' : ''}`}
+                            disabled={skimCollapsed}
+                            onClick={toggleSkimMode}
+                            ref={skimToggleRef}
+                            role="switch"
+                            type="button"
+                          >
+                            ⏱ Luyện có giờ · {skimMinutes} phút
+                          </button>
+                          {skimEnabled && (
+                            <span
+                              aria-label={`Thời gian đọc lướt còn ${formatSkimClock(skimRemaining)}`}
+                              aria-live="off"
+                              className={`rv-skim-timer${skimRemaining <= 30 && skimRemaining > 0 ? ' is-warning' : ''}${skimRemaining === 0 ? ' is-expired' : ''}`}
+                              role="timer"
+                            >
+                              {formatSkimClock(skimRemaining)}
+                            </span>
+                          )}
+                          <span aria-live="polite" className="rv-sr-only" role="status">
+                            {skimAnnouncement}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <h1 className="rv-passage__title">{detail.title}</h1>
                   {detail.topics.length > 0 && <div className="rv-detail__topics" aria-label="Chủ đề bài luyện">{detail.topics.map((topic) => <span key={topic}>{readingTopicLabel(topic)}</span>)}</div>}
                 </div>
@@ -615,7 +788,22 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
             <div className={`rv-passage-layout${detail.questions.length ? '' : ' rv-passage-layout--reading-only'}`}>
               <article className="rv-reader" aria-label={library === 'vocab' ? 'Nội dung bài đọc' : 'Nội dung bài luyện'} ref={articleRef}>
                 <header className="rv-reader__head"><p>Bài đọc</p><span>{library === 'vocab' ? 'Chạm vào từ gạch chân để xem nghĩa trong ngữ cảnh.' : 'Đọc theo mục tiêu kỹ năng, sau đó kiểm tra từng câu.'}</span></header>
-                <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} />
+                {skimCollapsed && (
+                  <div className="rv-skim-collapsed">
+                    <p>Bài đọc đã thu lại · trả lời theo ý chính bạn nhớ</p>
+                    <button
+                      className="rv-skim-reopen"
+                      onClick={reopenSkimFromButton}
+                      ref={skimReopenRef}
+                      type="button"
+                    >
+                      Mở lại bài
+                    </button>
+                  </div>
+                )}
+                <div className="rv-reader__panes" hidden={skimCollapsed}>
+                  <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} skimCollapsed={skimCollapsed} />
+                </div>
               </article>
               {detail.questions.length > 0 && (
                 <aside className="rv-questions" aria-label={heading} ref={questionsAsideRef}>
@@ -640,7 +828,10 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                       isCurrent={isCurrent}
                       onAnswer={(value) => changeAnswer(question.qNum, value)}
                       onResult={acceptResult}
-                      onLocate={(qNum, evidence) => setEvidenceSelection({ qNum, evidence, generation: (evidenceSelection?.generation || 0) + 1 })}
+                      onLocate={(qNum, evidence) => {
+                        if (skimCollapsed) setSkimCollapsed(false);
+                        setEvidenceSelection({ qNum, evidence, generation: (evidenceSelection?.generation || 0) + 1 });
+                      }}
                       question={question}
                       slug={detail.slug}
                       sourceSha256={detail.sourceSha256}
@@ -699,7 +890,7 @@ function InlineStrong({ value }: { value: string }) {
   })}</>;
 }
 
-function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void }) {
+function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn, skimCollapsed = false }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void; skimCollapsed?: boolean }) {
   const tabs = useMemo(() => [
     { id: 'original', label: 'Văn bản gốc' },
     ...(detail.translationVi ? [{ id: 'translation', label: 'Bài dịch' }] : []),
@@ -737,7 +928,7 @@ function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn }: { c
         >{tab.label}</button>)}
       </div>}
       <div aria-labelledby="rv-tab-original" hidden={active === 'grammar'} id="rv-panel-original" role={tabs.length > 1 ? 'tabpanel' : undefined}>
-        <ReadingBody contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={onReturn} />
+        <ReadingBody contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={onReturn} skimCollapsed={skimCollapsed} />
       </div>
       {detail.translationVi && <div aria-labelledby="rv-tab-translation" className="rv-pane rv-pane--vi md-body" hidden={active !== 'translation'} id="rv-panel-translation" role="tabpanel">
         {detail.translationVi.split(/\n\s*\n/).map((paragraph, index) => paragraph.trim() ? <p key={index}><InlineStrong value={paragraph.trim()} /></p> : null)}
@@ -753,8 +944,11 @@ function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn }: { c
   );
 }
 
-function ReadingBody({ contextLinks, detail, evidenceSelection, onReturn }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void }) {
+function ReadingBody({ contextLinks, detail, evidenceSelection, onReturn, skimCollapsed = false }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void; skimCollapsed?: boolean }) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  useEffect(() => {
+    if (skimCollapsed && dialog) setDialog(null);
+  }, [dialog, skimCollapsed]);
   return <>
     <PracticeReadingText body={detail.bodyMarkdown} glossary={detail.glossary} support={detail.practiceSupport} translation={detail.translationVi}
       coverImage={detail.imageUrl ? { src: detail.imageUrl, alt: detail.title } : null}
@@ -762,19 +956,23 @@ function ReadingBody({ contextLinks, detail, evidenceSelection, onReturn }: { co
       onGlossary={(index) => { if (detail.glossary[index]) setDialog({ kind: 'glossary', entry: detail.glossary[index] }); }}
       onZoom={(src, alt) => setDialog({ kind: 'image', src, alt })} />
     <ReadingDialog contextLink={dialog?.kind === 'glossary' ? contextLinks.find((link) => link.requestTerm === dialog.entry.term) || null : null}
-      dialog={dialog} onClose={() => setDialog(null)} />
+      dialog={dialog} onClose={() => setDialog(null)} suppressFocusRestore={skimCollapsed} />
   </>;
 }
 
-function ReadingDialog({ contextLink, dialog, onClose }: { contextLink: ContextLink | null; dialog: DialogState; onClose(): void }) {
+function ReadingDialog({ contextLink, dialog, onClose, suppressFocusRestore = false }: { contextLink: ContextLink | null; dialog: DialogState; onClose(): void; suppressFocusRestore?: boolean }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const suppressRestoreRef = useRef(suppressFocusRestore);
+  suppressRestoreRef.current = suppressFocusRestore;
   useEffect(() => {
     if (!dialog) return undefined;
     previousFocus.current = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); onCloseRef.current(); return; }
       if (event.key !== 'Tab' || !panel) return;
       const focusable = [...panel.querySelectorAll<HTMLElement>('button,[href],[tabindex]:not([tabindex="-1"])')].filter((node) => !node.hasAttribute('disabled'));
       if (!focusable.length) return;
@@ -786,9 +984,11 @@ function ReadingDialog({ contextLink, dialog, onClose }: { contextLink: ContextL
     panel?.querySelector<HTMLElement>('button')?.focus();
     return () => {
       document.removeEventListener('keydown', onKey);
-      previousFocus.current?.focus();
+      if (!suppressRestoreRef.current) {
+        previousFocus.current?.focus();
+      }
     };
-  }, [dialog, onClose]);
+  }, [dialog]);
   if (!dialog) return null;
   return <div className="rv-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div aria-labelledby="rv-dialog-title" aria-modal="true" className={`rv-dialog rv-dialog--${dialog.kind}`} ref={panelRef} role="dialog">
@@ -867,12 +1067,12 @@ function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnsw
     <QuestionInput answer={answer} disabled={disabled} onAnswer={onAnswer} question={question} />
     <button className="rq-check" disabled={disabled || checking || !answer.trim()} onClick={() => void submit()} type="button">{checking ? 'Đang kiểm tra…' : lockedResult ? 'Đã kiểm tra' : 'Kiểm tra'}</button>
     {lockedResult && <div className={`rq-feedback ${lockedResult.correct ? 'is-correct' : 'is-incorrect'}`} role="status">
-      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — gợi ý kỹ năng: ${lockedResult.skillTag}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${lockedResult.explanation}` : ''}
+      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — kỹ năng cần luyện: ${skillLabel(lockedResult.skillTag)}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${isEnglishOnlyExplanation(lockedResult.explanation) ? 'Giải thích (tiếng Anh): ' : ''}${lockedResult.explanation}` : ''}
       {lockedResult.evidence && <button className="rq-evidence" type="button" onClick={() => onLocate(question.qNum, lockedResult.evidence!)}>Xem căn cứ trong bài</button>}
     </div>}
     {error && <div className="rq-feedback is-incorrect" role="alert">{error === 'stale'
       ? <>Bài đọc đã thay đổi. <button className="rq-check" type="button" onClick={() => window.location.reload()}>Tải lại bài</button></>
-      : 'Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại.'}</div>}
+      : 'Không kiểm tra được câu này. Bạn thử lại nhé.'}</div>}
   </div>;
 }
 

@@ -6,8 +6,11 @@ import {
   carryLine,
   classesFromClassMe,
   contentVisibleLine,
+  courseCreditsLine,
   courseTimeLine,
+  creditSkillLine,
   formatDelta,
+  formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
 } from '../lib/account-model.mjs';
@@ -57,9 +60,41 @@ describe('account model', () => {
         item({ course_code: 'I1', title: '  IELTS Foundation  ', kind: 'online' }),
       ],
     });
-    assert.equal(c.classes[0].title, 'Mã kích hoạt cũ');
+    assert.equal(c.classes[0].title, 'Mã kích hoạt');   // ACCOUNT-LEGACY-CODE-LABEL-1: no features → no "cũ" (contract changed on purpose)
     assert.equal(c.online[0].title, 'Khoá học');
     assert.equal(c.online[1].title, 'IELTS Foundation');
+  });
+
+  test('a legacy activation code names the skills it opens, in a fixed order (ACCOUNT-LEGACY-CODE-LABEL-1)', () => {
+    const legacy = (features) => normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: null, source: 'legacy_access_code', ...(features === undefined ? {} : { features }) }),
+    ] }).classes[0].title;
+    assert.equal(legacy(['speaking']), 'Mã kích hoạt · Speaking');
+    assert.equal(legacy(['writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing');
+    assert.equal(legacy(['listening', 'reading', 'writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing + Reading + Listening');
+    assert.equal(legacy(undefined), 'Mã kích hoạt');
+    assert.equal(legacy([]), 'Mã kích hoạt');
+    assert.equal(legacy(['mock']), 'Mã kích hoạt');
+    assert.equal(legacy(['mock', 'flashcard', 'writing']), 'Mã kích hoạt · Writing');
+    assert.equal(legacy('writing'), 'Mã kích hoạt');
+    assert.equal(legacy([null, 7, 'speaking']), 'Mã kích hoạt · Speaking');
+    for (const features of [undefined, [], ['mock'], ['speaking', 'writing']]) assert.doesNotMatch(legacy(features), /cũ/);
+  });
+
+  test('rows that already have a title keep it, features or not', () => {
+    const [product] = normalizeMyCourses({ items: [
+      item({ course_code: 'I1', title: 'IELTS Foundation', kind: 'online', features: ['speaking', 'writing'] }),
+    ] }).online;
+    assert.equal(product.title, 'IELTS Foundation');
+    const [legacyTitled] = normalizeMyCourses({ items: [
+      item({ title: 'Lớp cô Lan', kind: null, source: 'legacy_access_code', features: ['speaking'] }),
+    ] }).classes;
+    assert.equal(legacyTitled.title, 'Lớp cô Lan');
+    // A product row with no title keeps "Khoá học", even with features.
+    const [untitled] = normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order', features: ['speaking'] }),
+    ] }).online;
+    assert.equal(untitled.title, 'Khoá học');
   });
 
   test('time line, carry line and cut-off line print only what G04 sent', () => {
@@ -72,6 +107,48 @@ describe('account model', () => {
     assert.equal(carryLine({ ...a, carryBalance: 3, carryExpiresAt: '2027-01-30T16:59:59Z' }), 'Trong đó 3 lượt chuyển từ kỳ trước, dùng đến hết 30/01/2027.');
     assert.equal(contentVisibleLine({ contentVisibleUntil: null }), null);
     assert.equal(contentVisibleLine(null), null);
+  });
+
+  test('courseCreditsLine formats future usable_from in Vietnam DD/MM and keeps plain count otherwise (RENEW-CREDITS-USABLE-FROM-1)', () => {
+    const nowMs = Date.parse('2026-11-23T10:00:00Z');
+    // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
+    assert.equal(formatVnDayMonth('2026-11-28T17:30:00Z'), '29/11');
+    assert.equal(formatVnDayMonth('2026-11-28'), '28/11');
+    assert.equal(formatVnDayMonth(null), null);
+
+    const [futureCourse, activeCourse, zeroFuture, noCredits] = normalizeMyCourses({
+      items: [
+        item({ course_code: 'FUT', days_left: 95, credits: { balance: 10, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NOW', days_left: 5, credits: { balance: 4, usable_from: '2026-11-01T00:00:00Z' } }),
+        item({ course_code: 'Z0', days_left: 90, credits: { balance: 0, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NONE', days_left: 10, credits: null }),
+      ],
+    }).online.sort((a, b) => ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(a.code) - ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(b.code));
+
+    assert.equal(courseCreditsLine(futureCourse, nowMs), '10 lượt chấm AI · dùng được từ 29/11');
+    assert.equal(courseCreditsLine(activeCourse, nowMs), '4 lượt chấm AI');
+    assert.equal(courseCreditsLine(zeroFuture, nowMs), '0 lượt chấm AI');
+    assert.equal(courseCreditsLine(noCredits, nowMs), null);
+  });
+
+  test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {
+    const split = normalizeMyCourses({
+      items: [],
+      credits: { total: 120, by_kind: { online: 120, class: 0 }, by_skill: { writing: 30, speaking: 90 } },
+    });
+    assert.equal(creditSkillLine(split), 'Writing: 30 · Speaking: 90');
+
+    const shared = normalizeMyCourses({
+      items: [],
+      credits: { total: 80, by_kind: { online: 80, class: 0 }, by_skill: { writing: 80, speaking: 80 } },
+    });
+    assert.equal(creditSkillLine(shared), null);
+
+    const legacy = normalizeMyCourses({
+      items: [],
+      credits: { total: 80, by_kind: { online: 80, class: 0 } },
+    });
+    assert.equal(creditSkillLine(legacy), null);
   });
 
   test('credit page keeps label_vi and balance_after verbatim; rows without a label are dropped', () => {
@@ -108,6 +185,84 @@ describe('progress model (FR-077)', () => {
     assert.deepEqual(writingRow({ essays: [{ status: 'delivered', overall_band_score: 6 }] }), { done: '1 bài đã nộp', result: 'Band 6.0' });
     assert.deepEqual(writingRow({ essays: [] }), { done: 'Chưa nộp bài nào', result: null });
     assert.equal(writingRow(null), null);
+  });
+
+  test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
+    // Both groups present with Task 1 submitted AFTER Task 2: Task 1 no longer hides Task 2.
+    assert.deepEqual(
+      writingRow({
+        essays: [
+          { id: 't1-new', status: 'delivered', task_type: 'task1_academic', overall_band_score: 5.0, created_at: '2026-12-12T10:00:00Z' },
+          { id: 't2-prev', status: 'delivered', task_type: 'task2', overall_band_score: 6.5, created_at: '2026-12-05T10:00:00Z' },
+        ],
+      }),
+      { done: '2 bài đã nộp', result: 'Task 2 Band 6.5 · Task 1 Band 5.0' },
+    );
+
+    // Single task group: Task 2 only and Task 1 (task1_general) only.
+    assert.deepEqual(
+      writingRow({
+        essays: [{ id: 't2-only', status: 'delivered', task_type: 'task2', overall_band_score: 6.0, created_at: '2026-12-10T08:00:00Z' }],
+      }),
+      { done: '1 bài đã nộp', result: 'Band 6.0 (Task 2)' },
+    );
+    assert.deepEqual(
+      writingRow({
+        essays: [{ id: 't1g-only', status: 'delivered', task_type: 'task1_general', overall_band_score: 5.5, created_at: '2026-12-10T08:00:00Z' }],
+      }),
+      { done: '1 bài đã nộp', result: 'Band 5.5 (Task 1)' },
+    );
+
+    // Longest combined copy with pending essays ("· N bài đang chấm") + draft ignored.
+    assert.deepEqual(
+      writingRow({
+        essays: [
+          { id: 'd0', status: 'draft', task_type: 'task2' },
+          { id: 'p1', status: 'submitted', task_type: 'task2', created_at: '2026-12-14T09:00:00Z' },
+          { id: 'p2', status: 'reviewed', task_type: 'task1_general', created_at: '2026-12-13T09:00:00Z' },
+          { id: 't1', status: 'delivered', task_type: 'task1_general', overall_band_score: 5.0, created_at: '2026-12-12T09:00:00Z' },
+          { id: 't2', status: 'delivered', task_type: 'task2', overall_band_score: 6.5, created_at: '2026-12-11T09:00:00Z' },
+        ],
+      }),
+      { done: '4 bài đã nộp', result: 'Task 2 Band 6.5 · Task 1 Band 5.0 · 2 bài đang chấm' },
+    );
+
+    // Reversing order of essays within the same group still picks the newest created_at
+    // (including across task1_academic and task1_general inside Task 1).
+    const olderT2 = { id: 't2-old', status: 'delivered', task_type: 'task2', overall_band_score: 5.5, created_at: '2026-12-01T10:00:00Z' };
+    const newerT2 = { id: 't2-new', status: 'delivered', task_type: 'task2', overall_band_score: 6.5, created_at: '2026-12-10T10:00:00Z' };
+    const olderT1 = { id: 't1-old', status: 'delivered', task_type: 'task1_academic', overall_band_score: 5.0, created_at: '2026-12-02T10:00:00Z' };
+    const newerT1 = { id: 't1-new', status: 'delivered', task_type: 'task1_general', overall_band_score: 6.0, created_at: '2026-12-11T10:00:00Z' };
+    assert.deepEqual(
+      writingRow({ essays: [newerT2, olderT2] }),
+      { done: '2 bài đã nộp', result: 'Band 6.5 (Task 2)' },
+    );
+    assert.deepEqual(
+      writingRow({ essays: [olderT2, newerT2] }),
+      { done: '2 bài đã nộp', result: 'Band 6.5 (Task 2)' },
+    );
+    assert.deepEqual(
+      writingRow({ essays: [olderT2, olderT1, newerT2, newerT1] }),
+      { done: '4 bài đã nộp', result: 'Task 2 Band 6.5 · Task 1 Band 6.0' },
+    );
+
+    // Missing/unknown task_type falls back to legacy single-band copy without hiding newer untyped essays,
+    // and delivered rows without a band (e.g. sealed mock essays) fall back to "Chưa có band".
+    assert.deepEqual(
+      writingRow({
+        essays: [
+          { id: 'u-new', status: 'delivered', overall_band_score: 7.0, created_at: '2026-12-15T10:00:00Z' },
+          olderT2,
+        ],
+      }),
+      { done: '2 bài đã nộp', result: 'Band 7.0' },
+    );
+    assert.deepEqual(
+      writingRow({
+        essays: [{ id: 'sealed', status: 'delivered', task_type: 'task2', overall_band_score: null }],
+      }),
+      { done: '1 bài đã nộp', result: 'Chưa có band' },
+    );
   });
 
   test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {

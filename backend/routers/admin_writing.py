@@ -629,6 +629,7 @@ async def update_feedback(
     edits: dict,
     review_active_seconds: Annotated[Optional[int], Query(ge=0, le=86400)] = None,
     base_version: Annotated[Optional[int], Query(ge=1)] = None,
+    base_revision: Annotated[Optional[str], Query(min_length=1, max_length=128)] = None,
     authorization: str | None = Header(None),
 ):
     """Persist admin edits over the AI feedback.
@@ -739,12 +740,14 @@ async def update_feedback(
     # an approval, not an edit: no composed version, no "✏ Đã sửa" badge.
     current = (
         supabase_admin.table("writing_feedback_current")   # GV-1a: current version
-        .select("feedback_json")
+        .select("feedback_json, source, provenance")
         .eq("essay_id", str(essay_id))
         .limit(1)
         .execute()
     ).data or [{}]
-    current_fj = current[0].get("feedback_json")
+    current_row = current[0] if isinstance(current[0], dict) else {}
+    current_fj = current_row.get("feedback_json")
+    existing_revision = essay_service.revision_from_feedback_row(current_row)
 
     if blind_mode_active and isinstance(current_fj, dict):
         merged_edits = copy.deepcopy(edits)
@@ -786,21 +789,32 @@ async def update_feedback(
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     resulting_version = current_version
+    resulting_revision = existing_revision
     if edited:
-        upsert_kwargs: dict = {"edited_by": admin["id"]}
+        provenance: dict = {
+            "edited_by": admin["id"],
+            "edited_at": now_iso,
+        }
         if active_seconds is not None:
-            upsert_kwargs["provenance"] = {
-                "edited_by": admin["id"],
-                "edited_at": now_iso,
-                "review_active_seconds": active_seconds,
-                "review_minutes": round(active_seconds / 60.0, 2),
-            }
+            provenance["review_active_seconds"] = active_seconds
+            provenance["review_minutes"] = round(active_seconds / 60.0, 2)
+        upsert_kwargs: dict = {
+            "edited_by": admin["id"],
+            "provenance": provenance,
+        }
+        if base_version is not None:
+            upsert_kwargs["expected_version"] = base_version
+        if base_revision is not None:
+            upsert_kwargs["expected_revision"] = base_revision
         new_version = essay_service.upsert_composed_version(
             str(essay_id), validated, **upsert_kwargs
         )
         normalized_new = _normalize_positive_version(new_version)
         if normalized_new is not None:
             resulting_version = normalized_new
+        resulting_revision = now_iso
+    elif base_revision is not None and existing_revision != base_revision:
+        raise essay_service._stale_version_conflict(current_version)
 
     # Audit/badge fields stay on writing_essays (orthogonal to the version):
     # is_manually_edited drives the "✏ Đã sửa thủ công" badge; last_edited_*
@@ -857,6 +871,7 @@ async def update_feedback(
         "status":             "reviewed",
         "is_manually_edited": edited or bool(r.data[0].get("is_manually_edited")),
         "current_version":    resulting_version,
+        "current_revision":   resulting_revision,
     }
     if active_seconds is not None:
         resp["review_active_seconds"] = active_seconds

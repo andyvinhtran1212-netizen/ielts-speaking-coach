@@ -162,7 +162,7 @@ it('expired course: "Đã hết hạn", no renewal with commerce off, no lesson 
   expect(within(group).getByText('Đã hết hạn · 5/20 bài · Còn 18 lượt chấm AI')).toBeTruthy();
   expect(within(group).getByText('Đăng ký lại để học tiếp từ bài đang dở.')).toBeTruthy();
   expect(within(group).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
-  expect(await screen.findByText('Khoá đã hết hạn. Đăng ký lại để học tiếp từ bài đang dở.')).toBeTruthy();
+  expect(await screen.findByText('Khoá đã hết hạn.')).toBeTruthy();
   expect(getWith).not.toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything());
 });
 
@@ -207,10 +207,10 @@ it('switching to an expired course drops the pending lessons of the previous one
   await waitFor(() => expect(lessonSignals.length).toBe(1));
   search.value = 'course=OLD';
   view.rerender(<CourseHubPage accountId="learner-1" />);
-  expect(await screen.findByText('Khoá đã hết hạn. Đăng ký lại để học tiếp từ bài đang dở.')).toBeTruthy();
+  expect(await screen.findByText('Khoá đã hết hạn.')).toBeTruthy();
   expect(lessonSignals[0].aborted).toBe(true);
   await act(async () => { releaseG1(LESSONS); });
-  expect(screen.getByText('Khoá đã hết hạn. Đăng ký lại để học tiếp từ bài đang dở.')).toBeTruthy();
+  expect(screen.getByText('Khoá đã hết hạn.')).toBeTruthy();
   expect(screen.queryByText('Bài 2. Thì quá khứ')).toBeNull();
 });
 
@@ -406,4 +406,49 @@ it('D-150: ?product=<slug> opens the bought course over server selected; ?course
   search.value = 'course=OLD&product=new-slug';
   mount(two);
   await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything()));
+});
+
+it('STAGE-HEADING-DEDUP-1: a stage title that already names the stage is not doubled', async () => {
+  const lessons = { ...LESSONS, stages: [
+    { ...LESSONS.stages[0], stage_no: 1, title: 'Chặng 1 · Nền tảng' },
+    { stage_no: 2, title: 'Câu ghép', lessons: [
+      { lesson_id: 'l3', lesson_code: 'b3', lesson_no: 3, title: 'Liên từ', kind: 'video', video_seconds: 300, has_practice: false, state: 'locked' },
+    ] },
+  ] };
+  mount(payload({ online: [online('G1')], has_online: true, selected: 'G1' }), () => lessons);
+  const block = await screen.findByRole('region', { name: 'Bài học của khoá' });
+  expect(await within(block).findByRole('heading', { level: 3, name: 'Chặng 1 · Nền tảng' })).toBeTruthy();
+  expect(within(block).getByRole('heading', { level: 3, name: 'Chặng 2 · Câu ghép' })).toBeTruthy();
+  expect(block.textContent).not.toContain('Chặng 1 · Chặng 1');
+});
+
+// COURSE-RENEW-PENDING-ORDER-1 (D-436): one renewal action per row; an open
+// order wins over can_renew, active or expired, and never sits next to
+// "Đăng ký lại". Intentional copy change: the lesson block of an expired
+// course says only "Khoá đã hết hạn." (the action lives on the row above).
+it('renewal branches on /course: (a) open order, (b) can renew, (c) closed', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({
+    online: [
+      online('ACT', { renew_order_code: 'AVER-ACT234' }),
+      online('ORD', { state: 'expired', days_left: null, can_renew: true, renew_order_code: 'AVER-ABC234' }),
+      online('REN', { state: 'expired', days_left: null, can_renew: true }),
+      online('CLO', { state: 'expired', days_left: null, can_renew: false }),
+    ],
+    has_online: true, selected: 'ACT',
+  }));
+  const group = await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const row = (code: string) => within(group).getByText(`Khoá ${code}`).closest('li') as HTMLElement;
+
+  for (const [code, order] of [['ACT', 'AVER-ACT234'], ['ORD', 'AVER-ABC234']]) {
+    expect(within(row(code)).getByText('Đơn gia hạn của bạn đang được xử lý.')).toBeTruthy();
+    expect(within(row(code)).getByRole('link', { name: 'Xem đơn' }).getAttribute('href')).toBe(`/enroll/${order}`);
+    expect(within(row(code)).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+    expect(within(row(code)).queryByText('Đăng ký lại để học tiếp từ bài đang dở.')).toBeNull();
+  }
+  expect(within(row('REN')).getByText('Đăng ký lại để học tiếp từ bài đang dở.')).toBeTruthy();
+  expect(within(row('REN')).getByRole('link', { name: 'Đăng ký lại' }).getAttribute('href')).toBe('/courses/ren/enroll');
+  expect(within(row('REN')).queryByRole('link', { name: 'Xem đơn' })).toBeNull();
+  expect(within(row('CLO')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
+  expect(within(row('CLO')).queryByRole('link', { name: /Đăng ký lại|Xem đơn/ })).toBeNull();
 });

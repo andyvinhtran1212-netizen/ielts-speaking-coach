@@ -127,10 +127,9 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
     # extended after a failed or incomplete hand-in) keeps its receipt but
     # comes back with a work action; it is still open, as /api/class/me counts it.
     from routers.class_student import _COURSE_WORK_ACTIONS
-    from services.student_assigned import accepting_for
+    from services.student_assigned import classify_overdue
 
     horizon = _end_of_tomorrow_vn(now)
-    overdue_old_cutoff = now - timedelta(days=14)
     soon: List[Tuple[Tuple, Dict[str, Any]]] = []
     later = 0
     overdue_old = 0
@@ -138,13 +137,13 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
         if row.get("submitted_at") and row.get("course_action") not in _COURSE_WORK_ACTIONS:
             continue
         due = _parse_ts((row.get("assignment") or {}).get("due_at"))
-        overdue = bool(row.get("is_missing")) or (due is not None and due < now)
-        if overdue:
+        overdue = classify_overdue(row, now)
+        if overdue is not None:
             # Closed overdue tasks still appear under "Quá hạn" on /course/assigned
             # (FR-096), never in Today's actionable N/list or due-later count.
-            if not accepting_for(row, now):
+            if overdue == "closed":
                 continue
-            if due is not None and due < overdue_old_cutoff:
+            if overdue == "old":
                 overdue_old += 1
                 continue
             key = (0, due or horizon, str(row.get("item_id") or ""))
@@ -170,7 +169,7 @@ _RESUME_SOURCES = (
     # (kind, table, extra columns)
     ("speaking", "sessions", "part, mode"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
-    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id"),
+    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
 
@@ -194,6 +193,35 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
         return {}
     rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
     return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
+
+
+# Programmes whose forms run on /listening/programmes/form/<id>: the ones the
+# Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
+# a test keeps the two equal).
+_FORM_PROGRAMMES = frozenset({
+    "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
+})
+
+
+def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
+    """Titles, plus which of these tests are programme forms, in one read."""
+    if not ids:
+        return {}, frozenset()
+    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
+            .execute()).data or []
+    return ({str(r["id"]): r.get("title") or "" for r in rows},
+            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
+
+
+def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
+                           form_ids: frozenset) -> str:
+    """A standalone programme attempt resumes in the programme form, as
+    /listening/overview links it: the exam player cannot open it. `report_only`
+    alone does not make a form (Black Eye papers use it too), so any other or
+    unclassified test keeps the launcher."""
+    if row.get("scoring_policy") == "report_only" and not scope and test_id in form_ids:
+        return f"/listening/programmes/form/{test_id}"
+    return _launch("listening_test", id=test_id, **scope)
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
@@ -222,7 +250,8 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
             continue
         tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles = _titles(sb, tests_table, test_ids)
+        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
+                            else (_titles(sb, tests_table, test_ids), frozenset()))
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
@@ -244,7 +273,7 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                     continue  # no live paper to resume into: never a 404 link
                 href = _launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = _launch("listening_test", id=test_id, **scope)
+                href = _listening_resume_href(r, test_id, scope, form_ids)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):
@@ -417,16 +446,216 @@ def advance_seen_cursor(sb, user_id: str, seen_until: datetime, seen_key: str) -
 # ── join points for other packages (empty until wired) ────────────────────────
 
 
+def _credit_metering_on() -> bool:
+    from services import runtime_flags
+
+    try:
+        return bool(runtime_flags.is_enabled_strict("credit_metering", default=False))
+    except runtime_flags.FlagLookupError:
+        return False
+
+
+def _build_credits(
+    balance: Any,
+    now: datetime,
+    features_by_product: Optional[Dict[str, List[str]]] = None,
+) -> Optional[Dict[str, Any]]:
+    from services import credits as credits_svc
+    from services import entitlements as ent
+
+    items = balance.get("items") if isinstance(balance, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    if features_by_product is None:
+        product_ids = [
+            b.get("product_id")
+            for b in items
+            if isinstance(b, dict) and b.get("product_id")
+        ]
+        if product_ids:
+            try:
+                features_by_product = credits_svc.fetch_product_features(product_ids)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[today] course_products features read failed: %s", exc)
+                # D-311: hide credits (None) rather than showing unfiltered total.
+                return None
+        else:
+            features_by_product = {}
+    by_kind: Dict[str, int] = {}
+    upcoming_balance = 0
+    upcoming_from_dt: Optional[datetime] = None
+    for b in items:
+        if not isinstance(b, dict):
+            continue
+        key = "online" if b.get("product_kind") == "online" else "class"
+        by_kind.setdefault(key, 0)
+        item_balance = int(b.get("balance") or 0)
+        usable_from = ent.parse_ts(b.get("usable_from"))
+        if usable_from is not None and usable_from > now:
+            if item_balance > 0:
+                # Only count grants available at the earliest usable_from timestamp
+                # so the banner never overpromises later-starting grants.
+                if upcoming_from_dt is None or usable_from < upcoming_from_dt:
+                    upcoming_from_dt = usable_from
+                    upcoming_balance = item_balance
+                elif usable_from == upcoming_from_dt:
+                    upcoming_balance += item_balance
+            continue
+        by_kind[key] += item_balance
+    total = int(balance.get("total") or 0)
+    by_skill = credits_svc.skill_balances(items, features_by_product, now)
+    positive_skills = [k for k, v in by_skill.items() if v > 0]
+    skill_total = (
+        by_skill[positive_skills[0]]
+        if len(positive_skills) == 1 and by_skill[positive_skills[0]] == total
+        else None
+    )
+    return {
+        "total": total,
+        "by_kind": by_kind,
+        "by_skill": by_skill,
+        "skill_total": skill_total,
+        "upcoming_balance": upcoming_balance,
+        "upcoming_from": (
+            upcoming_from_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            if upcoming_from_dt is not None
+            else None
+        ),
+        "has_source": True,
+        "metered": _credit_metering_on(),
+    }
+
+
 def _access_for(user_id: str) -> List[Dict[str, Any]]:      # G04 GET /api/me/courses
-    return []
+    from routers import me_access
+
+    now = datetime.now(timezone.utc)
+    items, balance, courses, orders, window = me_access._my_courses_reads(user_id)
+    return me_access.build_my_courses(items, balance, courses, orders, now, window)["items"]
 
 
 def _credits_for(user_id: str) -> Optional[Dict[str, Any]]:  # G04 GET /api/me/credits
-    return None
+    from routers import me_access
+
+    return _build_credits(me_access.fetch_credit_balance(user_id), datetime.now(timezone.utc))
 
 
 def _orders_open_for(user_id: str) -> List[Dict[str, Any]]:  # G04 enrollment orders
-    return []
+    from services import entitlements as ent
+
+    return ent.fetch_open_order_rows(user_id)
+
+
+def _has_online_lesson_progress(sb: Any, user_id: str, course_ids: List[str]) -> bool:
+    """True when ``user_id`` has at least one ``course_lesson_progress`` row with
+    ``opened_at`` or ``completed_at`` non-null on a lesson belonging to an active
+    online course in ``course_ids``. On read failure, logs a warning and returns
+    ``True`` so Today falls back to ``learning`` instead of 500 or false ``first_day``.
+    """
+    if not course_ids:
+        return False
+    try:
+        client = sb
+        if client is None:
+            from database import supabase_admin as client
+        progress_rows: List[Dict[str, Any]] = []
+        page = 1000
+        start = 0
+        while True:
+            q = (
+                client.table("course_lesson_progress")
+                .select("lesson_id, opened_at, completed_at")
+                .eq("user_id", user_id)
+                .or_("opened_at.not.is.null,completed_at.not.is.null")
+            )
+            if hasattr(q, "range"):
+                batch = list(q.range(start, start + page - 1).execute().data or [])
+                progress_rows.extend(batch)
+                if len(batch) < page:
+                    break
+                start += page
+            else:
+                progress_rows = list(q.execute().data or [])
+                break
+        lesson_ids = sorted({
+            str(r["lesson_id"])
+            for r in progress_rows
+            if r.get("lesson_id") and (r.get("opened_at") is not None or r.get("completed_at") is not None)
+        })
+        if not lesson_ids:
+            return False
+        for i in range(0, len(lesson_ids), 200):
+            matched = (
+                client.table("course_lessons")
+                .select("id")
+                .in_("id", lesson_ids[i : i + 200])
+                .in_("course_id", course_ids)
+                .limit(1)
+                .execute()
+            ).data or []
+            if matched:
+                return True
+        return False
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] lesson progress check failed: %s", exc.__class__.__name__)
+        return True
+
+
+def _g04_for(
+    user_id: str, now: datetime, *, active: bool = True, sb: Any = None,
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]], bool]:
+    """Read G04 access, credit balance, open orders and first-day progress once
+    off the event loop.
+
+    For ``active=False`` (FR-094 inactive learner_v2 account), avoid querying
+    class tables (`students`, `student_cohort_memberships`) while keeping online
+    entitlements, credits and open enrollment orders available.
+    """
+    from routers import me_access
+    from services import entitlements as ent
+    from services import retention_policy
+
+    if active:
+        items, balance, courses, orders_map, window = me_access._my_courses_reads(user_id)
+    else:
+        ent_rows = ent.fetch_entitlement_rows(user_id)
+        products = ent.fetch_products(r.get("product_id") for r in ent_rows)
+        items = ent.build_access(ent_rows, products, [], [], now)
+        balance = me_access.fetch_credit_balance(user_id)
+        courses = me_access.fetch_courses(i.course_id for i in items)
+        orders_map = {}
+        window = retention_policy.window_view(items, now, None)
+    orders_open = _orders_open_for(user_id)
+    if not orders_map and orders_open:
+        orders_map = {
+            str(r["product_id"]): r["order_code"]
+            for r in orders_open
+            if r.get("product_id") and r.get("order_code")
+        }
+    resolved_features: Optional[Dict[str, List[str]]] = None
+    try:
+        resolved_features = me_access.resolve_product_features(balance, items)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] course_products features read failed: %s", exc)
+    built = me_access.build_my_courses(
+        items, balance, courses, orders_map, now, window,
+        features_by_product=resolved_features,
+    )
+    credits_out = (
+        _build_credits(balance, now, features_by_product=resolved_features)
+        if resolved_features is not None
+        else None
+    )
+    active_online_course_ids = sorted({
+        str(item.course_id)
+        for item in items
+        if item.kind == "online"
+        and item.status == "active"
+        and item.course_id
+        and (item.starts_at is None or item.starts_at <= now)
+    }) if active else []
+    has_progress = _has_online_lesson_progress(sb, user_id, active_online_course_ids) if active else False
+    return built["items"], credits_out, orders_open, has_progress
 
 
 def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080
@@ -584,7 +813,7 @@ def derive_state(*, has_class: bool, access: List[Dict[str, Any]],
     online_live = [a for a in access
                    if a.get("kind") == "online" and a.get("state") in ("active", "expiring")]
     if online_live and not has_lesson_progress:
-        return "first_day" if _next_lesson_tables_exist() else "learning"
+        return "first_day"
     if online_live or has_class or any(a.get("state") in ("active", "expiring") for a in access):
         return "learning"
     if any(o.get("status") in ("awaiting_transfer", "transfer_reported", "needs_info")
@@ -593,28 +822,43 @@ def derive_state(*, has_class: bool, access: List[Dict[str, Any]],
     return "no_course"
 
 
-def _next_lesson_tables_exist() -> bool:
-    return False  # before COURSELESSON-0064 there is never a first_day
-
-
 def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Dict[str, Any]],
                   orders_open: List[Dict[str, Any]]) -> Optional[str]:
+    online = [a for a in access if a.get("kind") == "online" and a.get("state") != "revoked"]
+    if state in ("learning", "first_day", "no_course"):
+        if online and all(a.get("state") == "expired" for a in online):
+            return "expired"
     if state not in ("learning", "first_day"):
         return None
-    online = [a for a in access if a.get("kind") == "online"]
-    if online and all(a.get("state") == "expired" for a in online):
-        return "expired"
-    renewing = any(o.get("kind") == "renewal" for o in orders_open)
-    if any(a.get("can_renew") and a.get("state") != "expired" for a in online) and not renewing:
+    covered = {
+        a.get("product_slug") or a.get("course_code")
+        for a in online
+        if a.get("state") != "expired" and not a.get("can_renew")
+    } - {None, ""}
+    if any(
+        a.get("can_renew")
+        and a.get("state") != "expired"
+        and (a.get("product_slug") or a.get("course_code")) not in covered
+        for a in online
+    ):
         return "expiring"
-    if credits is not None and credits.get("total") == 0 and credits.get("has_source", True):
+    if (
+        credits is not None
+        and credits.get("total") == 0
+        and bool(credits.get("has_source"))
+        and bool(credits.get("metered"))
+    ):
+        if int(credits.get("upcoming_balance") or 0) > 0:
+            return "credits_upcoming"
         return "out_of_credits"
     return None
 
 
 # ── assembly ──────────────────────────────────────────────────────────────────
 
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results")
+# "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
+# so an empty day is never claimed while the course outline is unknown.
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state")
 
 
 async def get_resume_view(make_sb: Callable[[], Any], user_id: str, *, active: bool) -> Dict[str, Any]:
@@ -639,6 +883,7 @@ async def get_today_concurrent(
     now = now or datetime.now(timezone.utc)
     parts: Dict[str, Callable[[], Any]] = {
         "goal": lambda: build_goal(make_sb(), user_id, now),
+        "access": lambda: _g04_for(user_id, now, active=active, sb=make_sb() if active else None),
     }
     if active:
         parts.update({
@@ -679,12 +924,22 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         # degraded state instead of passing them off as current (FR-026).
         degraded.append("assigned")
     assigned = build_assigned(rows, now)
-    access = _access_for(user_id)
-    credits = _credits_for(user_id)
-    orders_open = _orders_open_for(user_id)
-    state = derive_state(has_class=has_class, access=access, orders_open=orders_open)
+    raw_access = take("access", ([], None, [], False))
+    if len(raw_access) == 3:
+        access, credits, orders_open = raw_access
+        has_lesson_progress = False
+    else:
+        access, credits, orders_open, has_lesson_progress = raw_access
+    state = derive_state(
+        has_class=has_class,
+        access=access,
+        orders_open=orders_open,
+        has_lesson_progress=has_lesson_progress,
+    )
     new = take("new_results", {"new_results": [], "new_results_cursor": None})
     if not active:
+        if state == "first_day":
+            state = "learning"
         # FR-094: no lesson, error book, survey or mock-exam source is read for
         # an inactive account; those blocks are work, not account state.
         return {
@@ -694,6 +949,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
             **assigned,
             "resume": [],
             "state": state,
+            "has_class": has_class,
             "banner": derive_banner(state, access, credits, orders_open),
             "access": access,
             "credits": credits,
@@ -712,6 +968,10 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
     else:
         next_lesson_val = take("next_lesson", None)
         completed_course_val = take("completed_course", None) if next_lesson_val is None else None
+        if "next_lesson" in degraded or "completed_course" in degraded:
+            degraded.append("course_state")
+    if state == "first_day" and next_lesson_val is None:
+        state = "learning"
     if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
         state = "learning"
     return {
@@ -721,6 +981,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         **assigned,
         "resume": take("resume", []),
         "state": state,
+        "has_class": has_class,
         "banner": derive_banner(state, access, credits, orders_open),
         "access": access,
         "credits": credits,

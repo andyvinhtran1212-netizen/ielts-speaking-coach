@@ -15,6 +15,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { countWords } from '@/lib/writing-draft-recovery.mjs';
 import { clockLabel, wordCounterModel } from '@/lib/writing-exam-room-model.mjs';
+import { writingSelfCheckPrompts } from '@/lib/writing-structure-hints.mjs';
 
 import type { CloseResult, RoomSnapshot, WritingRoomController } from './writing-exam-room-controller';
 import styles from './writing-exam-room.module.css';
@@ -28,10 +29,22 @@ function useSnapshot(controller: WritingRoomController): RoomSnapshot {
   return useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
 }
 
+/** D-324: where to go next, after the notice text (e.g. out of AI credits). */
+function NoticeLinks({ links }: { links: { label: string; href: string }[] }) {
+  return (
+    <>
+      {links.map((link, index) => (
+        <span key={link.href}>{index > 0 ? ' · ' : null}<a href={link.href}>{link.label}</a></span>
+      ))}
+    </>
+  );
+}
+
 type Step =
   | { kind: 'none' }
   | { kind: 'spell'; issues: Array<{ word: string; suggestions?: string[] }> }
   | { kind: 'short'; words: number }
+  | { kind: 'structure'; hints: string[] }
   | { kind: 'confirm' };
 
 export function WritingExamRoom({ controller }: { controller: WritingRoomController }) {
@@ -42,6 +55,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const trackedShort = useRef(false);
+  const trackedStructure = useRef(false);
 
   useEffect(() => { if (s.phase === 'ready' && !s.recovery) areaRef.current?.focus(); }, [s.phase, s.recovery]);
 
@@ -59,11 +73,11 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     return { state: 'idle', ...last };
   })();
 
-  const startSubmit = useCallback(async (skipSpell = false) => {
+  const startSubmit = useCallback(async (skipSpell = false, skipStructure = false) => {
     if (checking) return;
     setChecking(true);
     try {
-      const next = await controller.beforeSubmit(skipSpell);
+      const next = await controller.beforeSubmit(skipSpell, skipStructure);
       if (next.next === 'spell') setStep({ kind: 'spell', issues: next.issues as any });
       else if (next.next === 'short') {
         if (!trackedShort.current) {
@@ -71,13 +85,29 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
           trackWriting('exam_room_short_essay_warning', { task_type: s.taskType, words_bucket: controller.shortEssayBucket() });
         }
         setStep({ kind: 'short', words: next.words });
+      } else if (next.next === 'structure') {
+        if (!trackedStructure.current) {
+          trackedStructure.current = true;
+          trackWriting('exam_room_structure_hint', { task_type: s.taskType, hint_count: next.hints.length });
+        }
+        setStep({ kind: 'structure', hints: next.hints });
       } else setStep({ kind: 'confirm' });
     } finally { setChecking(false); }
   }, [checking, controller, s.taskType]);
 
   // The dialog returns focus to the button that opened it; the box's own way back is the text box (FR-005).
-  const closeStep = () => { setStep({ kind: 'none' }); trackedShort.current = false; window.setTimeout(() => areaRef.current?.focus(), 0); };
-  const confirmSubmit = () => { setStep({ kind: 'none' }); trackedShort.current = false; void controller.submit(); };
+  const closeStep = () => {
+    setStep({ kind: 'none' });
+    trackedShort.current = false;
+    trackedStructure.current = false;
+    window.setTimeout(() => areaRef.current?.focus(), 0);
+  };
+  const confirmSubmit = () => {
+    setStep({ kind: 'none' });
+    trackedShort.current = false;
+    trackedStructure.current = false;
+    void controller.submit();
+  };
 
   const requestClose = async () => {
     setBusyClose(true);
@@ -118,7 +148,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         <Button id="modal-close" variant="secondary" size="sm" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng bài</Button>
       ) : null}
       {timed ? <p className={styles.timer}>Bài viết có giới hạn thời gian: {s.totalMinutes} phút <span id="modal-timer-display">{formatLeft(s.remainingSeconds)}</span></p> : null}
-      {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'}>{s.notice.text}</Notice> : null}
+      {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice> : null}
       <label className={styles.srOnly} htmlFor="modal-essay-textarea">Bài viết của bạn</label>
       <textarea
         id="modal-essay-textarea"
@@ -170,6 +200,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     );
   }
 
+  const selfChecks = s.allowSoftCheck ? writingSelfCheckPrompts(s.taskType) : [];
   const dialogs = (
     <>
       <Dialog
@@ -191,10 +222,40 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         <p>Task này cần ít nhất {s.target} từ. Nộp ít hơn có thể bị trừ điểm.</p>
       </Dialog>
       <Dialog
+        open={step.kind === 'structure'} onClose={closeStep} tone="warning"
+        title="Soát nhanh bố cục trước khi nộp"
+        actions={(
+          <>
+            <Button variant="primary" onClick={closeStep}>Sửa tiếp</Button>
+            <Button
+              variant="secondary"
+              data-exam-room-structure-confirm=""
+              onClick={() => { setStep({ kind: 'none' }); void startSubmit(true, true); }}
+            >
+              Vẫn nộp chấm
+            </Button>
+          </>
+        )}
+      >
+        <ul className={styles.spellList} data-exam-room-structure="">
+          {step.kind === 'structure' ? step.hints.map((hint, index) => <li key={index}>{hint}</li>) : null}
+        </ul>
+        {selfChecks.length > 0 ? (
+          <ul className={styles.spellList} data-exam-room-self-check="">
+            {selfChecks.map((promptText, index) => <li key={index}>{promptText}</li>)}
+          </ul>
+        ) : null}
+      </Dialog>
+      <Dialog
         open={step.kind === 'confirm'} onClose={closeStep} title="Nộp chấm bài này?"
         actions={<><Button data-exam-room-submit-confirm="" onClick={confirmSubmit}>Nộp chấm</Button><Button variant="secondary" onClick={closeStep}>Quay lại</Button></>}
       >
         <p>Sau khi nộp bạn không sửa được bài.</p>
+        {selfChecks.length > 0 ? (
+          <ul className={styles.spellList} data-exam-room-self-check="">
+            {selfChecks.map((promptText, index) => <li key={index}>{promptText}</li>)}
+          </ul>
+        ) : null}
       </Dialog>
       <Dialog
         open={Boolean(unsaved)} onClose={() => setUnsaved(null)} tone="warning" title="Bài còn phần chưa lưu"

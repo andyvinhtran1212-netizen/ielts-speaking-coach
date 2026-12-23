@@ -25,6 +25,7 @@ from typing import Any, Optional
 import yaml
 
 from services import reading_solution
+from services.listening_test_grader import normalize_answer
 from services.mock_response_policy import ResponsePolicyError, policy_answer_matches, validate_response_policy
 
 CONTENT_TYPES = ("tip", "knowledge", "sample", "outline")
@@ -94,10 +95,15 @@ _READING_QUESTION_TYPES_REQUIRE_OPTIONS = (
     # Sprint 20.14b — Phase B types with shared option banks:
     "mcq_multi", "matching_features", "matching_sentence_endings",
 )
+_READING_CANONICAL_BINARY_ANSWERS: dict[str, tuple[str, str, str]] = {
+    "true_false_not_given": ("TRUE", "FALSE", "NOT GIVEN"),
+    "yes_no_not_given":     ("YES", "NO", "NOT GIVEN"),
+}
 
 _READING_AUTHORED_INSTRUCTION_FIELDS = ("instruction", "word_limit")
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SUMMARY_GAP_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
                       r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 # Opening fence must be the very first line; body is everything after the
@@ -436,6 +442,24 @@ def _reading_paragraph_labels(labels: Any) -> list[str]:
     return labels.copy()
 
 
+def _is_valid_reading_option_list(opts: Any) -> bool:
+    return (
+        isinstance(opts, list)
+        and bool(opts)
+        and all(
+            isinstance(opt, dict) and _as_str(opt.get("label")) and _as_str(opt.get("text"))
+            for opt in opts
+        )
+    )
+
+
+def _reading_option_signature(opts: list[dict]) -> list[tuple[str, str]]:
+    return [
+        (normalize_answer(_as_str(opt.get("label")) or ""), _as_str(opt.get("text")) or "")
+        for opt in opts
+    ]
+
+
 def validate_reading_questions(questions: Any) -> list[dict]:
     """Validate the `questions` block (L1 comprehension Qs, L2 exercises, L3
     per-passage Qs all share this validator). Each item must follow the FLAT
@@ -466,9 +490,11 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         return errors
 
     seen_qnums: set = set()
+    active_summary: tuple[str, list[dict], set[int], str, str] | None = None
     for i, q in enumerate(questions):
         label = f"Câu hỏi #{i + 1}"
         if not isinstance(q, dict):
+            active_summary = None
             err(f"{label}: phải là các cặp key: value.")
             continue
         qn = q.get("q_num")
@@ -501,13 +527,16 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # shape (`{answer: "B", alternatives: []}`) and would double-nest
         # at build time, breaking every student attempt.
         ans = q.get("answer")
+        ans_missing_or_nested = False
         if isinstance(ans, dict):
+            ans_missing_or_nested = True
             err(f"{label}: 'answer:' phải là chuỗi (vd: answer: \"B\"), "
                 "không phải dict {answer, alternatives}. Đó là cấu trúc lưu "
                 "trữ DB — đặt 'alternatives:' riêng ở cấp câu hỏi. "
                 "Xem reading_content_format_v2.md §4.")
         elif ans is None or (isinstance(ans, str) and not ans.strip()) or \
                 (isinstance(ans, list) and not ans):
+            ans_missing_or_nested = True
             err(f"{label}: thiếu 'answer'.")
 
         # `alternatives:` (when present) must be a list. The builder silently
@@ -539,19 +568,117 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # F2 — options-list questions need a non-empty `options:` of
         # {label, text} entries. (Other Phase 1 types — T/F/NG, Y/N/NG,
         # *_completion, short_answer — don't need options.)
+        opts = q.get("options")
+        tmpl = q.get("template")
+        summary_text = tmpl.get("summary_text") if isinstance(tmpl, dict) else None
+        has_summary_text = isinstance(summary_text, str) and bool(summary_text.strip())
+        q_instr = _as_str(q.get("instruction")) or ""
+        q_limit = (_as_str(q.get("word_limit")) or "").upper()
+        effective_opts: Any = opts
+        has_valid_options = False
+        option_labels_display: list[str] = []
+        option_labels_norm: set[str] = set()
         if qtype in _READING_QUESTION_TYPES_REQUIRE_OPTIONS:
-            opts = q.get("options")
+            active_summary = None
             if not isinstance(opts, list) or not opts:
                 err(f"{label}: '{qtype}' bắt buộc có 'options:' "
                     "là danh sách không rỗng các mục {label, text} ở cấp "
                     "câu hỏi. Xem reading_content_format_v2.md §4.2.")
             else:
+                bad_opt = False
                 for j, opt in enumerate(opts):
                     if not isinstance(opt, dict) or \
                             not _as_str(opt.get("label")) or \
                             not _as_str(opt.get("text")):
                         err(f"{label}: options[{j}] cần 'label' và 'text'.")
+                        bad_opt = True
                         break  # one option-shape error per question is enough
+                if not bad_opt:
+                    has_valid_options = True
+        elif qtype not in _READING_CANONICAL_BINARY_ANSWERS:
+            in_active_summary = (
+                not has_summary_text
+                and active_summary is not None
+                and qtype == active_summary[0]
+                and isinstance(qn, int)
+                and not isinstance(qn, bool)
+                and qn in active_summary[2]
+                and (not q_instr or q_instr == active_summary[3])
+                and (not q_limit or q_limit == active_summary[4])
+            )
+            if in_active_summary:
+                # Flowing word-bank summaries render the lead question's bank
+                # for every `{{q_num}}` in the run (`FlowingCompletionRun`).
+                # Reject conflicting per-gap `options` and validate answers
+                # against the shared lead bank without clearing `active_summary`.
+                assert active_summary is not None
+                effective_opts = active_summary[1]
+                has_valid_options = True
+                if opts is not None and opts != [] and (
+                    not _is_valid_reading_option_list(opts)
+                    or _reading_option_signature(opts) != _reading_option_signature(effective_opts)
+                ):
+                    err(
+                        f"{label}: ô trống trong nhóm tóm tắt dùng chung kho từ "
+                        "của câu đầu; không khai 'options:' riêng khác với kho từ chung."
+                    )
+            elif _is_valid_reading_option_list(opts):
+                has_valid_options = True
+                if has_summary_text:
+                    gap_qnums = {int(m.group(1)) for m in _SUMMARY_GAP_RE.finditer(summary_text)}
+                    active_summary = (
+                        (qtype, opts, gap_qnums, q_instr, q_limit)
+                        if gap_qnums
+                        else None
+                    )
+                else:
+                    active_summary = None
+            else:
+                active_summary = None
+        else:
+            active_summary = None
+
+        # READING-ANSWER-IN-OPTIONS-1 (D-244):
+        # 1. Option-carrying questions: `answer` and `alternatives` must match
+        #    one of the authored option `label`s under `normalize_answer` (the
+        #    exact normaliser `reading_test_grader` uses). List-valued `answer`
+        #    (`mcq_multi`) checks each element; string-valued `mcq_multi` is
+        #    left to READING-MCQ-MULTI-STRING-1.
+        # 2. T/F/NG and Y/N/NG: only the primary `answer` must belong to the
+        #    canonical trio (suggesting full "NOT GIVEN"); `alternatives` may
+        #    retain shorthand aliases such as "F", "NG", "Y".
+        if has_valid_options:
+            assert isinstance(effective_opts, list)
+            option_labels_display = [_as_str(opt.get("label")) or "" for opt in effective_opts]
+            option_labels_norm = {
+                norm for raw_lbl in option_labels_display
+                if (norm := normalize_answer(raw_lbl))
+            }
+            labels_joined = ", ".join(option_labels_display)
+            if not ans_missing_or_nested:
+                if isinstance(ans, list):
+                    for item in ans:
+                        if not isinstance(item, str) or normalize_answer(item) not in option_labels_norm:
+                            err(f"{label}: 'answer:' chứa mục {item!r} không nằm trong "
+                                f"danh sách label của 'options:' ({labels_joined}).")
+                elif qtype == "mcq_multi" and isinstance(ans, str):
+                    pass
+                elif not isinstance(ans, str) or normalize_answer(ans) not in option_labels_norm:
+                    err(f"{label}: 'answer:' ({ans!r}) không nằm trong "
+                        f"danh sách label của 'options:' ({labels_joined}).")
+            if isinstance(alts, list):
+                for alt in alts:
+                    if not isinstance(alt, str) or normalize_answer(alt) not in option_labels_norm:
+                        err(f"{label}: 'alternatives:' chứa mục {alt!r} không nằm trong "
+                            f"danh sách label của 'options:' ({labels_joined}).")
+
+        if qtype in _READING_CANONICAL_BINARY_ANSWERS and not ans_missing_or_nested:
+            allowed_trio = _READING_CANONICAL_BINARY_ANSWERS[qtype]
+            allowed_norm = {normalize_answer(v) for v in allowed_trio}
+            if not isinstance(ans, str) or normalize_answer(ans) not in allowed_norm:
+                err(f"{label}: '{qtype}' cần 'answer:' là chuỗi trong dấu ngoặc kép thuộc bộ "
+                    f"{', '.join(allowed_trio)} (vd: answer: \"{allowed_trio[0]}\", viết đầy đủ "
+                    f"\"NOT GIVEN\", không viết tắt \"NG\"); nhận {ans!r}.")
 
         if q.get("skill_tag") not in SKILL_TAGS:
             err(f"{label}: 'skill_tag' phải là một trong "

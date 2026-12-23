@@ -34,6 +34,7 @@ from urllib.parse import urlencode
 
 from services import student_today as today
 from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
+from services.speaking_topic_label import topic_label
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +106,12 @@ def _credits_for(user_id: str, skill: str) -> Tuple[Optional[Dict[str, Any]], bo
         return None, False
     try:
         from routers.me_access import fetch_credit_balance
-        from services.credits import CreditUnavailable, charge_plan
+        from services.credits import (
+            CreditUnavailable,
+            charge_plan,
+            fetch_product_features,
+            skill_balance,
+        )
     except ModuleNotFoundError as exc:
         # G04-T03 (#2485) not merged yet: no source, so no line and no
         # `degraded` (FR-118: a source that does not exist yet is empty).
@@ -115,13 +121,21 @@ def _credits_for(user_id: str, skill: str) -> Tuple[Optional[Dict[str, Any]], bo
             return None, False
         raise
 
-    total = int(fetch_credit_balance(user_id).get("total") or 0)  # raises → degraded, no line
+    balance = fetch_credit_balance(user_id)  # raises → degraded, no line
+    total = int(balance.get("total") or 0)
+    raw_items = balance.get("items")
+    items = raw_items if isinstance(raw_items, list) else []
+    # Raises → degraded, no line (never falls back to unfiltered total, D-311).
+    features_by_product = fetch_product_features(
+        b.get("product_id") for b in items if isinstance(b, dict)
+    )
+    skill_total = skill_balance(items, features_by_product, skill, datetime.now(timezone.utc))
     try:
         metering = "metered" if charge_plan(user_id, feature).metered else "not_metered"
     except CreditUnavailable as exc:
         logger.warning("[skill-hub] charge_plan unavailable user=%s skill=%s: %s", user_id, skill, exc)
-        return {"total": total, "metering": "unknown"}, True
-    return {"total": total, "metering": metering}, False
+        return {"total": total, "skill_total": skill_total, "metering": "unknown"}, True
+    return {"total": total, "skill_total": skill_total, "metering": metering}, False
 
 
 # ── resume (FR-112) ───────────────────────────────────────────────────────────
@@ -158,7 +172,8 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             continue
         tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles = today._titles(sb, tests_table, test_ids)
+        titles, form_ids = (today._listening_titles_and_forms(sb, test_ids) if kind == "listening"
+                            else (today._titles(sb, tests_table, test_ids), frozenset()))
         codes = today._reading_codes(sb, test_ids) if kind == "reading" else {}
         for r in rows:
             test_id = str(r.get("test_id") or "")
@@ -174,12 +189,20 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                     continue  # no live paper to resume into: never a 404 link
                 href = today._launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = today._launch("listening_test", id=test_id, **scope)
+                href = today._listening_resume_href(r, test_id, scope, form_ids)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):
                     query["section"] = str(r["section_num"])
                 href = today._launch("listening_dictation", **query, **scope)
+                # The hub card shows only the title, so say it is dictation
+                # (D-433). Today V2 prints the kind label itself; its title
+                # stays the plain test name (student_today.py).
+                label = "Chép chính tả"
+                if r.get("section_num"):
+                    label = f"{label} Section {r['section_num']}"
+                name = titles.get(test_id)
+                title = f"{label} · {name}" if name else label
             items.append(_resume_row(kind, title, r, href))
     if skill == "writing":
         draft = _writing_draft(sb, user_id)
@@ -410,27 +433,45 @@ def _error_review_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  # 
 
 
 def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime) -> List[Dict[str, Any]]:
-    open_rows = [r for r in rows if not r.get("submitted_at")
-                 and (r.get("assignment") or {}).get("skill") == skill]
-    far = datetime.max.replace(tzinfo=timezone.utc)
+    """Class work of this skill the learner can still hand in (D-456).
 
-    def key(r):
-        due = today._parse_ts((r.get("assignment") or {}).get("due_at"))
-        overdue = bool(r.get("is_missing")) or (due is not None and due < now)
-        return (0 if overdue else 1, due or far, str(r.get("item_id") or ""))
+    Uses the rule Today reads (``student_assigned.classify_overdue``): an
+    overdue row the server no longer takes (``closed``) is not suggested, so
+    "Mở" never leads to a task that refuses the hand-in. Order: overdue but
+    recent (``open``), then not yet due, then overdue more than
+    OVERDUE_OLD_DAYS (``old``), so an old row never takes one of the
+    SUGGESTION_LIMIT places from current work.
+    """
+    from services.student_assigned import classify_overdue  # local: it imports student_today
+
+    far = datetime.max.replace(tzinfo=timezone.utc)
+    rank = {"open": 0, None: 1, "old": 2}
+    ranked = []
+    for r in rows:
+        assignment = r.get("assignment") or {}
+        if r.get("submitted_at") or assignment.get("skill") != skill:
+            continue
+        overdue = classify_overdue(r, now)
+        if overdue == "closed":
+            continue
+        due = today._parse_ts(assignment.get("due_at"))
+        ranked.append(((rank[overdue], due or far, str(r.get("item_id") or "")), r, overdue, due))
 
     out = []
-    for r in sorted(open_rows, key=key):
+    for _key, r, overdue, due in sorted(ranked, key=lambda x: x[0]):
         assignment = r.get("assignment") or {}
-        due = today._parse_ts(assignment.get("due_at"))
-        if r.get("is_missing") or (due is not None and due < now):
+        if overdue is not None:
             why = "Bài lớp giao, đã quá hạn"
         elif due is not None:
             why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%d/%m')}"
         else:
             why = "Bài lớp giao, chưa nộp"
-        if skill == "writing":
-            href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': str(r.get('item_id'))})}"
+        # Only a Writing give (`_writing_give_row`: assignment.id == item_id)
+        # opens in the Writing room; a writing row from the class ledger has no
+        # writing_assignments id to open, so it goes to the class page.
+        item_id = r.get("item_id")
+        if skill == "writing" and item_id and str(assignment.get("id") or "") == str(item_id):
+            href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': str(item_id)})}"
         else:
             href = "/my-class"
         out.append({"kind": "assigned", "title": assignment.get("title") or "Bài được giao",
@@ -516,7 +557,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
         kind = "Full test" if group == "full_test" else (f"Part {r['part']}" if r.get("part") else "Speaking")
         out.append({
             "submitted_at": r.get("completed_at"),
-            "title": r.get("topic") or f"Speaking {kind}",
+            "title": topic_label(r.get("topic")) or f"Speaking {kind}",
             "kind": kind, "source": "ai_instant",
             "result": _result(band=float(band) if band is not None else None),
             "href": f"/result?{urlencode({'id': str(r['id'])})}",

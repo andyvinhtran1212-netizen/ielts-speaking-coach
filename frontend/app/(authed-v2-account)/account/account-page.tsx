@@ -33,12 +33,15 @@ import { DataExportBlock, DeleteAccountZone, PendingDeletionNotice } from '@/com
 import { useLearnerMe } from '@/components/learner/learner-frame';
 import { normalizeDeletion, type DeletionView } from '@/lib/account-data-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { COURSE_RENEW_COPY, courseRenewAction } from '@/lib/online-skill-course.mjs';
 import {
   carryLine,
   classMeIncomplete,
   classesFromClassMe,
   contentVisibleLine,
+  courseCreditsLine,
   courseTimeLine,
+  creditSkillLine,
   creditSourceLines,
   formatDelta,
   formatVnDate,
@@ -84,12 +87,8 @@ async function read<Path extends ApiGetPath>(path: Path, signal?: AbortSignal, q
   }
 }
 
-function renewHref(course: MyCourse): string | null {
-  if (course.renewOrderCode) {
-    const order = liveHref({ href: `/enroll/${encodeURIComponent(course.renewOrderCode)}`, today: null });
-    if (order) return order;
-  }
-  return COURSES;
+function renewAction(course: MyCourse) {
+  return courseRenewAction(course, (href) => liveHref({ href, today: null }));
 }
 
 function EmptyOnlineActions() {
@@ -104,19 +103,27 @@ function EmptyOnlineActions() {
 
 function OnlineCourse({ course }: { course: MyCourse }) {
   const time = courseTimeLine(course);
+  const credits = courseCreditsLine(course);
   const carry = carryLine(course);
-  const renew = course.canRenew ? renewHref(course) : null;
+  // COURSE-RENEW-PENDING-ORDER-1: an open order first (active or expired),
+  // then can_renew; an expired course with neither says renewal is closed.
+  const renew = renewAction(course);
+  let renewNote: string | null = null;
+  if (course.renewOrderCode) renewNote = COURSE_RENEW_COPY.orderNote;
+  else if (course.state === 'expired' && !course.canRenew) renewNote = COURSE_RENEW_COPY.closedNote;
   return (
     <li className={styles.row}>
       <div className={styles.rowMain}>
         <p className={styles.rowTitle}>{course.title}</p>
         <p className={styles.rowMeta}>
           {time ? <span>{time}</span> : null}
-          {course.balance !== null ? <span>{course.balance} lượt chấm AI</span> : null}
+          {credits ? <span>{credits}</span> : null}
         </p>
         {carry ? <p className={styles.rowNote}>{carry}</p> : null}
+        {renewNote ? <p className={styles.rowNote}>{renewNote}</p> : null}
       </div>
-      {renew ? <Button variant="secondary" href={renew}>Đăng ký lại</Button> : null}
+      {renew?.kind === 'order' ? <Button variant="secondary" href={renew.href}>{COURSE_RENEW_COPY.orderAction}</Button> : null}
+      {renew?.kind === 'renew' ? <Button variant="secondary" href={renew.href}>Đăng ký lại</Button> : null}
     </li>
   );
 }
@@ -185,6 +192,7 @@ export function AccountPage() {
 }
 
 function AccountContent({ email }: { email: string | null }) {
+  const trimmedEmail = typeof email === 'string' && email.trim() ? email.trim() : null;
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [history, setHistory] = useState<History>({ kind: 'idle' });
   const [reload, setReload] = useState(0);
@@ -316,6 +324,7 @@ function AccountContent({ email }: { email: string | null }) {
             ) : (
               <>
                 <p className={styles.muted}>Bạn chưa có khoá online nào.</p>
+                {trimmedEmail ? <p className={styles.muted}>{`Bạn đang đăng nhập bằng ${trimmedEmail}.`}</p> : null}
                 <EmptyOnlineActions />
               </>
             )}
@@ -363,6 +372,9 @@ function AccountContent({ email }: { email: string | null }) {
               <p className={styles.total}>
                 <span className={styles.totalNumber}>{phase.courses.total}</span> lượt
               </p>
+              {creditSkillLine(phase.courses) ? (
+                <p className={styles.muted}>{creditSkillLine(phase.courses)}</p>
+              ) : null}
               <p className={styles.muted}>Lượt đến từ từng khoá học, và mỗi khoá có thể chỉ dùng cho một số kỹ năng. Xem chi tiết ở trang của từng khoá.</p>
               {creditSourceLines(phase.courses).length ? (
                 <dl className={styles.sources}>

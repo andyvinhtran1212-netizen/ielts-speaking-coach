@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { courseRenewAction, courseRenewHref, onlineCoursesWithSkill, onlineSkillRenewOrder, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
+
+// CREDITS-EMPTY-WIRE-ONLINE-1 (D-325): the online course behind a metered skill.
+
+const NOW = Date.parse('2026-12-19T00:00:00Z');
+const course = (over = {}) => ({
+  kind: 'online', state: 'active', expires_at: '2027-01-30T00:00:00Z',
+  features: ['writing', 'speaking'], can_renew: true, renew_order_code: null, ...over,
+});
+const select = (items) => selectOnlineSkillCourse({ items }, 'writing', NOW);
+
+test('no course, or a payload that is not the courses shape: null', () => {
+  assert.equal(select([]), null);
+  for (const raw of [null, undefined, {}, { items: 'x' }, 'text', new Error('503')]) {
+    assert.equal(selectOnlineSkillCourse(raw, 'writing', NOW), null);
+    assert.deepEqual(onlineCoursesWithSkill(raw, 'writing', NOW), []);
+  }
+});
+
+test('exactly one active online course with the skill: its renew data', () => {
+  assert.deepEqual(select([course()]), { canRenew: true, renewOrderCode: null, renewCredits: null });
+  assert.deepEqual(select([course({ can_renew: false, renew_order_code: 'AV-1' })]),
+    { canRenew: false, renewOrderCode: 'AV-1', renewCredits: null });
+  assert.equal(select([course({ ai_credits: 20 })]).renewCredits, 20);
+  assert.equal(select([course({ ai_credits: 0 })]).renewCredits, null);
+  // Only a literal `true` offers a renewal.
+  assert.equal(select([course({ can_renew: 'yes' })]).canRenew, false);
+});
+
+test('two online courses with the skill: null, never a guess', () => {
+  assert.equal(select([course(), course({ can_renew: false })]), null);
+});
+
+test('an expired course is not counted', () => {
+  assert.equal(select([course({ state: 'expired' })]), null);
+  assert.equal(select([course({ state: 'revoked' })]), null);
+  // Still marked active but past its date.
+  assert.equal(select([course({ expires_at: '2026-12-01T00:00:00Z' })]), null);
+  // An expired one beside a live one leaves the live one as the single answer.
+  assert.deepEqual(select([course({ state: 'expired', can_renew: false }), course()]),
+    { canRenew: true, renewOrderCode: null, renewCredits: null });
+  // No end date: still active.
+  assert.equal(select([course({ expires_at: null })]).canRenew, true);
+});
+
+test('a course without the skill, or not an online course, is not counted', () => {
+  assert.equal(select([course({ features: ['speaking'] })]), null);
+  assert.equal(select([course({ features: undefined })]), null);
+  assert.equal(select([course({ kind: 'class' })]), null);
+  assert.equal(select([course({ kind: null })]), null);
+  assert.deepEqual(select([course({ features: ['speaking'] }), course({ kind: 'class' }), course({ can_renew: false })]),
+    { canRenew: false, renewOrderCode: null, renewCredits: null });
+  assert.equal(selectOnlineSkillCourse({ items: [course()] }, 'speaking', NOW).canRenew, true);
+  assert.equal(selectOnlineSkillCourse({ items: [course({ features: ['writing'] })] }, 'speaking', NOW), null);
+});
+
+test('renew href: the open order when it resolves, else the course list', () => {
+  const live = (href) => href;
+  assert.equal(courseRenewHref({ renewOrderCode: 'AV 1/2' }, live), '/enroll/AV%201%2F2');
+  assert.equal(courseRenewHref({ renewOrderCode: null }, live), '/courses');
+  // COURSE-RENEW-PENDING-ORDER-1 (D-436) intentional change: an open order
+  // whose page is not live gives no link, never /courses (no second purchase).
+  assert.equal(courseRenewHref({ renewOrderCode: 'AV-1' }, (href) => (href === '/courses' ? href : null)), null);
+  assert.equal(courseRenewHref({ renewOrderCode: null }, () => null), null);
+});
+
+test('renew action: an open order wins over can_renew; never falls back to a purchase link', () => {
+  const live = (href) => href;
+  const onlyCourses = (href) => (href === '/courses' ? href : null);
+  // (a) order, active or expired, even with can_renew true.
+  assert.deepEqual(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: false }, live),
+    { kind: 'order', href: '/enroll/AVER-ABC234' });
+  assert.deepEqual(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: true }, live, () => '/courses/x/enroll'),
+    { kind: 'order', href: '/enroll/AVER-ABC234' });
+  // /enroll not live → null, not the course list nor the renew page.
+  assert.equal(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: true }, onlyCourses), null);
+  assert.equal(courseRenewAction({ renewOrderCode: 'AVER-ABC234', canRenew: true }, () => null, () => '/courses/x/enroll'), null);
+  // (b) can_renew: the caller's renew page, default the live course list.
+  assert.deepEqual(courseRenewAction({ renewOrderCode: null, canRenew: true }, live), { kind: 'renew', href: '/courses' });
+  assert.deepEqual(courseRenewAction({ renewOrderCode: null, canRenew: true }, live, () => '/courses/x/enroll'),
+    { kind: 'renew', href: '/courses/x/enroll' });
+  assert.equal(courseRenewAction({ renewOrderCode: null, canRenew: true }, () => null), null);
+  // (c) neither.
+  assert.equal(courseRenewAction({ renewOrderCode: null, canRenew: false }, live), null);
+  assert.equal(courseRenewAction(null, live), null);
+});
+
+test('renew order for a skill: read apart from the purchase rule, one code only', () => {
+  const row = (over) => ({ kind: 'online', state: 'expired', expires_at: '2020-01-01T00:00:00Z',
+    features: ['writing'], can_renew: false, renew_order_code: null, ...over });
+  assert.equal(onlineSkillRenewOrder({ items: [row({ renew_order_code: 'AVER-A' })] }, 'writing'), 'AVER-A');
+  assert.equal(onlineSkillRenewOrder({ items: [row({ state: 'active', renew_order_code: 'AVER-A' })] }, 'writing'), 'AVER-A');
+  // Several codes → ambiguous; a code on another skill or a class row is not ours.
+  assert.equal(onlineSkillRenewOrder({ items: [row({ renew_order_code: 'AVER-A' }), row({ renew_order_code: 'AVER-B' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({ features: ['speaking'], renew_order_code: 'AVER-A' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({ kind: 'class', renew_order_code: 'AVER-A' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({ state: 'revoked', renew_order_code: 'AVER-A' })] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder({ items: [row({})] }, 'writing'), null);
+  assert.equal(onlineSkillRenewOrder(null, 'writing'), null);
+});

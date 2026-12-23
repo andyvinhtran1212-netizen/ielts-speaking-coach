@@ -28,6 +28,22 @@ describe('settings tabs (FR-080)', () => {
     assert.equal(sectionLabel('other'), 'other');
   });
 
+  it('pending tabs explain themselves without team codes (ADMIN-INTERNAL-CODES-COPY-1, D-411)', () => {
+    const CODES = /\b(Q\d{2}|G\d{2}(-T\d+[a-z]?)?|GOI-\d+|(D|FR)-\d+)\b/;
+    const pending = SETTINGS_TABS.filter((x) => x.pending);
+    assert.equal(pending.length, 6);
+    for (const t of pending) {
+      assert.match(t.pending, /^Chưa mở: /);
+      assert.doesNotMatch(t.pending, CODES, `${t.id}: ${t.pending}`);
+    }
+    assert.equal(SETTINGS_TABS.find((t) => t.id === 'payment').pending, 'Chưa mở: tài khoản nhận học phí và cấu hình đơn đăng ký đang đặt ở máy chủ, chưa sửa được tại đây.');
+    assert.equal(SETTINGS_TABS.find((t) => t.id === 'email').pending, 'Chưa mở: hệ thống chưa có chỗ đọc và sửa các loại thư gửi học viên và địa chỉ gửi.');
+    assert.equal(SETTINGS_TABS.find((t) => t.id === 'legal').pending, 'Chưa mở: nội dung pháp lý chính thức chưa chốt.');
+    assert.equal(SETTINGS_TABS.find((t) => t.id === 'features').pending, 'Chưa mở: máy chủ chưa có chỗ bật/tắt tính năng kèm ghi nhật ký và lý do.');
+    assert.equal(SETTINGS_TABS.find((t) => t.id === 'trial').pending, 'Chưa mở: phần Chấm thử miễn phí chưa làm.');
+    assert.equal(SETTINGS_TABS.find((t) => t.id === 'notices').pending, 'Chưa mở: hệ thống chưa có lịch bảo trì và dải thông báo.');
+  });
+
   it('the sidebar item and the route are live', () => {
     const item = ADMIN_NAV_GROUPS.find((g) => g.id === 'system').items.find((i) => i.id === 'settings');
     assert.equal(item.href, '/admin/settings');

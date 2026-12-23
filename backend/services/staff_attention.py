@@ -29,28 +29,57 @@ Sources (all read at request time, nothing cached):
   ``regrade_hours``; a teacher counts those on the same essays.
 * ``feedback_open`` (admin) — ``user_feedback`` still ``new``, against
   ``feedback_unanswered_hours``.
-* Not shipped yet, so ``unavailable``: ``speaking_mock_pending`` (T38),
-  ``course_tests_awaiting_release`` (GOI-11 E), ``care_due_today`` (mig 442),
-  ``incident_groups_open`` (T07), and the G04 rows ``enrollments_reported``,
+* ``incident_groups_open`` (admin; item 397, D-430) — incident-inbox groups of
+  the ``errors`` and ``grading`` sources whose status is open (``new`` or
+  ``in_review``), by the inbox's own rule (``incident_inbox.effective_status``,
+  so a closed group with a record past its watermark counts again). Feedback
+  groups are left out: ``feedback_open`` is their row. Overdue: any group the
+  inbox marks overdue (``incident_unclaimed_hours``). If either source failed
+  or was cut at the scan limit the row is ``error``, never a short count.
+* ``speaking_mock_pending`` (item 417) — mock-exam sittings waiting for a
+  Speaking band, by ``speaking_mock_queue.pending_items`` (the one rule the
+  grading queue uses), in the caller's classes, test accounts hidden when
+  asked. Count, oldest submission and overdue (``speaking_mock_hours``) only:
+  no names, no bands, no link.
+* ``care_due_today`` (admin count; item 417) — open care notes (not done,
+  not removed) due on or before today in Vietnam time
+  (``learner_care_notes.open_due_by``); overdue when one was due before
+  today. Care notes are admin only (Q16 b), so a teacher gets
+  ``unavailable`` and the table is not read. A missing
+  ``learner_care_notes`` table (mig 442 not applied) makes the row
+  ``unavailable``; any other failed read makes it ``error``, never 0.
+* Not shipped yet, so ``unavailable``: ``course_tests_awaiting_release``
+  (GOI-11 E) and the G04 rows ``enrollments_reported``,
   ``entitlements_expiring``, ``classes_unmetered``.
 
 Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
 at most 8, most reasons first then by name) and, for admins, ``ops_week``.
 
-Logs name the block and the exception type only: no learner data.
+Rows and blocks run side by side on up to six threads (item 440); see
+:func:`build`. Logs name the block, the exception type and the block's ms
+only: no learner data.
 """
 
 from __future__ import annotations
 
 import logging
 import statistics
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from database import supabase_admin
 from services import admin_learner_directory as directory
-from services import learner_attention
+from services import (
+    incident_inbox,
+    learner_attention,
+    learner_care_notes,
+    speaking_mock_queue,
+    test_data_visibility,
+)
 from services.class_membership_service import active_memberships_for_cohorts
 
 logger = logging.getLogger(__name__)
@@ -65,9 +94,13 @@ _REVIEW_STATUSES = ("graded", "failed")
 ADMIN_ONLY_QUEUES = ("exams_today", "enrollments_reported", "incident_groups_open",
                      "feedback_open", "classes_unmetered")
 # Rows whose source ships with a later package.
-UNAVAILABLE = ("speaking_mock_pending", "course_tests_awaiting_release", "care_due_today",
-               "incident_groups_open", "enrollments_reported", "entitlements_expiring",
+UNAVAILABLE = ("course_tests_awaiting_release", "enrollments_reported", "entitlements_expiring",
                "classes_unmetered")
+# Rows a teacher gets as ``unavailable`` while an admin gets the count (the
+# key stays in the teacher body). Care notes are admin only (Q16 b).
+TEACHER_UNAVAILABLE = ("care_due_today",)
+# Inbox sources counted by ``incident_groups_open``; feedback has its own row.
+INCIDENT_SOURCES = ("errors", "grading")
 
 
 def _parse(value: Any) -> Optional[datetime]:
@@ -102,7 +135,19 @@ def _unavailable_queue(**extra: Any) -> dict[str, Any]:
 
 
 class _Ctx:
-    """One request. Shared reads are memoised so two rows never disagree."""
+    """One request. Shared reads are memoised so two rows never disagree.
+
+    Blocks run on several threads (item 440), so the memo is locked per key:
+    the first caller reads, any other caller of the same key waits for that
+    read and gets the same outcome. A read that raises is kept too: every
+    block that needs it fails with the same error, so which panels go blank
+    never depends on which thread asked first. Memoised reads nest only
+    one way (``attention`` → ``people``; ``past_due_work`` → ``past_due`` and
+    ``past_due_writing``), never in a loop, so key locks cannot deadlock.
+
+    ``failed`` is the list of the block that is running on this thread, so
+    blocks never append to one list from several threads; :func:`build`
+    joins them in a fixed order."""
 
     def __init__(self, *, now: datetime, thresholds: Optional[dict[str, Optional[int]]],
                  cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool):
@@ -111,8 +156,16 @@ class _Ctx:
         self.cohort_ids = cohort_ids
         self.viewer_id = viewer_id
         self.hide_test = hide_test
-        self.failed: list[str] = []
-        self._memo: dict[str, Any] = {}
+        self._failed: list[str] = []
+        self._local = threading.local()
+        self._memo: dict[str, tuple[Any, Exception | None]] = {}
+        self._memo_guard = threading.Lock()
+        self._memo_locks: dict[str, threading.Lock] = {}
+
+    @property
+    def failed(self) -> list[str]:
+        mine = getattr(self._local, "failed", None)
+        return self._failed if mine is None else mine
 
     @property
     def is_admin(self) -> bool:
@@ -122,9 +175,18 @@ class _Ctx:
         return (self.thresholds or {}).get(key)
 
     def memo(self, key: str, fn: Callable[[], Any]) -> Any:
-        if key not in self._memo:
-            self._memo[key] = fn()
-        return self._memo[key]
+        with self._memo_guard:
+            lock = self._memo_locks.setdefault(key, threading.Lock())
+        with lock:
+            if key not in self._memo:
+                try:
+                    self._memo[key] = (fn(), None)
+                except Exception as exc:  # noqa: BLE001 - kept, then raised to every caller
+                    self._memo[key] = (None, exc)
+            value, error = self._memo[key]
+        if error is not None:
+            raise error
+        return value
 
 
 # ── Essays a person still has to look at ─────────────────────────────────
@@ -232,8 +294,70 @@ def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
 
 
+def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
+    snap = incident_inbox.snapshot(INCIDENT_SOURCES)
+    if snap.sources_failed or snap.truncated:
+        # A failed or cut source would make the count short: say "error", not a number.
+        logger.warning("staff_attention: incident_groups_open incomplete (failed=%s truncated=%s)",
+                       snap.sources_failed, snap.truncated)
+        ctx.failed.append("incident_groups_open")
+        return _failed_queue()
+    stored = incident_inbox.stored_states(list(snap.groups)) if snap.groups else {}
+    count, oldest, overdue = 0, None, False
+    for key, group in snap.groups.items():
+        state = stored.get(key)
+        status, reopened = incident_inbox.effective_status(group, state)
+        if status not in incident_inbox.OPEN_STATUSES:
+            continue
+        count += 1
+        start = incident_inbox.opened_at(group, state, reopened)
+        if start is not None and (oldest is None or start < oldest):
+            oldest = start
+        if incident_inbox.is_overdue(group, state, status, reopened, ctx.thresholds, ctx.now):
+            overdue = True
+    return _queue(count, oldest, None, ctx.now, overdue=overdue)
+
+
 def vn_today(now: datetime) -> date:
     return now.astimezone(VN).date()
+
+
+def _hidden_user_ids(ctx: _Ctx) -> frozenset[str]:
+    if not ctx.hide_test:
+        return frozenset()
+    return ctx.memo("hidden_user_ids", lambda: frozenset(test_data_visibility.test_user_ids()))
+
+
+def q_speaking_mock_pending(ctx: _Ctx) -> dict[str, Any]:
+    items = speaking_mock_queue.pending_items(cohort_ids=ctx.cohort_ids, hide_user_ids=_hidden_user_ids(ctx),
+                                              overdue_hours=ctx.limit("speaking_mock_hours"), now=ctx.now)
+    times = [t for t in (_parse(i.get("submitted_at")) for i in items) if t is not None]
+    return _queue(len(items), min(times) if times else None, None, ctx.now,
+                  overdue=any(i.get("overdue") for i in items))
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    return code in {"42P01", "PGRST205"} or "42P01" in text or "PGRST205" in text
+
+
+def q_care_due_today(ctx: _Ctx) -> dict[str, Any]:
+    today = vn_today(ctx.now)
+    hidden_students = (ctx.memo("hidden_student_ids", lambda: frozenset(test_data_visibility.hidden_student_ids()))
+                       if ctx.hide_test else frozenset())
+    try:
+        rows = learner_care_notes.open_due_by(today, hide_user_ids=_hidden_user_ids(ctx),
+                                              hide_student_ids=hidden_students)
+    except Exception as exc:
+        if not _is_missing_table(exc):
+            raise
+        # mig 442 not applied here: the package has not shipped, so no number.
+        logger.warning("staff_attention: care_due_today table missing (%s)", type(exc).__name__)
+        return _unavailable_queue()
+    days = sorted({str(r["due_on"])[:10] for r in rows})
+    oldest = datetime.combine(date.fromisoformat(days[0]), datetime.min.time(), tzinfo=VN) if days else None
+    return _queue(len(rows), oldest, None, ctx.now, overdue=bool(days) and days[0] < today.isoformat())
 
 
 def q_exams_today(ctx: _Ctx) -> dict[str, Any]:
@@ -561,10 +685,18 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "assignments_overdue": q_assignments_overdue,
     "regrade_new": q_regrade_new,
     "feedback_open": q_feedback_open,
+    "incident_groups_open": q_incident_groups_open,
+    "speaking_mock_pending": q_speaking_mock_pending,
+    "care_due_today": q_care_due_today,
 }
 QUEUE_ORDER = ("exams_today", "writing_review", "speaking_mock_pending", "course_tests_awaiting_release",
                "assignments_overdue", "regrade_new", "enrollments_reported", "care_due_today",
                "incident_groups_open", "feedback_open", "entitlements_expiring", "classes_unmetered")
+
+
+# Item 440: blocks run on at most this many threads inside the one worker
+# thread the route already uses (``asyncio.to_thread``).
+MAX_WORKERS = 6
 
 
 def _attempt(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> Any:
@@ -576,39 +708,81 @@ def _attempt(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> Any:
         return on_error
 
 
+def _run_block(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> tuple[Any, list[str], int]:
+    """One block on the current thread: its value, the source names it
+    failed (its own list, never shared) and how long it took in ms."""
+    ctx._local.failed = []
+    started = time.perf_counter()
+    try:
+        value = _attempt(ctx, name, fn, on_error)
+        return value, ctx._local.failed, round((time.perf_counter() - started) * 1000)
+    finally:
+        ctx._local.failed = None
+
+
 def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool,
-          thresholds: Optional[dict[str, Optional[int]]], now: Optional[datetime] = None) -> dict[str, Any]:
+          thresholds: Optional[dict[str, Optional[int]]], now: Optional[datetime] = None,
+          timings: dict[str, int] | None = None, max_workers: int = MAX_WORKERS) -> dict[str, Any]:
     """``cohort_ids`` None: the admin body. Otherwise the teacher body for
     those classes, and ``viewer_id`` is the teacher (for the essays they can
     open). ``thresholds`` None: they could not be read, so nothing is marked
-    overdue by age and ``thresholds`` is named in ``sources_failed``."""
+    overdue by age and ``thresholds`` is named in ``sources_failed``.
+
+    Item 440: every row and block is independent, so they run side by side
+    on up to ``max_workers`` threads; shared reads stay single through the
+    locked memo. ``sources_failed`` keeps one fixed order (thresholds, the
+    rows in ``QUEUE_ORDER``, ``classes_week``, ``attention_learners``, then
+    ``ops_week``) whatever finishes first, so ``max_workers=1`` gives the
+    same body. ``timings``, when given, receives each block's ms (block names
+    only, for the route's log line)."""
     ctx = _Ctx(now=now or datetime.now(timezone.utc), thresholds=thresholds, cohort_ids=cohort_ids,
                viewer_id=viewer_id, hide_test=hide_test)
-    if thresholds is None:
-        ctx.failed.append("thresholds")
+    failed: list[str] = ["thresholds"] if thresholds is None else []
     admin = cohort_ids is None
+
     queues: dict[str, Any] = {}
+    blocks: list[tuple[str, Callable[[], Any], Any]] = []
     for key in QUEUE_ORDER:
         if not admin and key in ADMIN_ONLY_QUEUES:
             continue
         extra = {"ai_failed": None} if key == "writing_review" else {}
-        if key in UNAVAILABLE:
+        if key in UNAVAILABLE or (not admin and key in TEACHER_UNAVAILABLE):
             queues[key] = _unavailable_queue(**extra)
         else:
-            queues[key] = _attempt(ctx, key, lambda k=key: _QUEUES[k](ctx), _failed_queue(**extra))
+            queues[key] = None   # filled in below, keeping QUEUE_ORDER
+            blocks.append((key, lambda k=key: _QUEUES[k](ctx), _failed_queue(**extra)))
+    blocks.append(("classes_week", lambda: classes_week(ctx), None))
+    blocks.append(("attention_learners", lambda: attention_learners(ctx), None))
+    if admin:
+        blocks.append(("ops_week.on_time_rate", lambda: on_time_rate(ctx), None))
+        blocks.append(("ops_week.inactive_learners", lambda: inactive_learners(ctx), None))
+        blocks.append(("ops_week.review_wait_median_hours", lambda: review_wait_median_hours(ctx), None))
 
+    workers = max(1, min(max_workers, len(blocks)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="staff-attention") as pool:
+        futures = [(name, pool.submit(_run_block, ctx, name, fn, on_error)) for name, fn, on_error in blocks]
+        results: dict[str, Any] = {}
+        for name, future in futures:
+            value, block_failed, ms = future.result()
+            results[name] = value
+            failed.extend(block_failed)
+            if timings is not None:
+                timings[name] = ms
+
+    for key, row in queues.items():
+        if row is None:
+            queues[key] = results[key]
     out: dict[str, Any] = {
         "queues": queues,
-        "classes_week": _attempt(ctx, "classes_week", lambda: classes_week(ctx), None),
-        "attention_learners": _attempt(ctx, "attention_learners", lambda: attention_learners(ctx), None),
+        "classes_week": results["classes_week"],
+        "attention_learners": results["attention_learners"],
     }
     if admin:
         out["ops_week"] = {
-            "on_time_rate": _attempt(ctx, "ops_week.on_time_rate", lambda: on_time_rate(ctx), None),
-            "inactive_learners": _attempt(ctx, "ops_week.inactive_learners", lambda: inactive_learners(ctx), None),
-            "review_wait_median_hours": _attempt(ctx, "ops_week.review_wait_median_hours",
-                                                 lambda: review_wait_median_hours(ctx), None),
+            "on_time_rate": results["ops_week.on_time_rate"],
+            "inactive_learners": results["ops_week.inactive_learners"],
+            "review_wait_median_hours": results["ops_week.review_wait_median_hours"],
         }
-    out["sources_failed"] = list(dict.fromkeys(ctx.failed))
+    out["sources_failed"] = list(dict.fromkeys(failed))
     out["generated_at"] = ctx.now
     return out

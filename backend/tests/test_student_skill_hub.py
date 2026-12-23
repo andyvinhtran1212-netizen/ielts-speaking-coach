@@ -138,8 +138,29 @@ def wire(monkeypatch):
             raise state["assigned"]
         return state["assigned"]
 
+    def fetch_features(product_ids):
+        if isinstance(state.get("features"), Exception):
+            raise state["features"]
+        return state.get("features", {})
+
+    def skill_bal(items, features_by_product, skill, now):
+        from services.entitlements import parse_ts
+        total = 0
+        for item in items or ():
+            if not isinstance(item, dict):
+                continue
+            usable_from = parse_ts(item.get("usable_from"))
+            if usable_from is not None and usable_from > now:
+                continue
+            pid = str(item.get("product_id") or "")
+            if skill in (features_by_product.get(pid) or ()):
+                total += int(item.get("balance") or 0)
+        return total
+
     credits = types.ModuleType("services.credits")
     credits.charge_plan, credits.CreditUnavailable = plan, _CreditUnavailable
+    credits.fetch_product_features = fetch_features
+    credits.skill_balance = skill_bal
     me = types.ModuleType("routers.me_access")
     me.fetch_credit_balance = balance
     monkeypatch.setitem(sys.modules, "services.credits", credits)
@@ -194,15 +215,15 @@ def test_metering_metered_not_metered_unknown_with_zero_balance(wire, skill):
     db = _DB(_base_tables())
     wire["total"] = 0
     out = _run(db, skill)
-    assert out["credits"] == {"total": 0, "metering": "metered"}
+    assert out["credits"] == {"total": 0, "skill_total": 0, "metering": "metered"}
     assert "credits" not in out["degraded"]
 
     wire["plan"] = _ChargePlan(False, "legacy_class")
-    assert _run(db, skill)["credits"] == {"total": 0, "metering": "not_metered"}
+    assert _run(db, skill)["credits"] == {"total": 0, "skill_total": 0, "metering": "not_metered"}
 
     wire["plan"] = _CreditUnavailable("charge_plan_read")
     out = _run(db, skill)
-    assert out["credits"] == {"total": 0, "metering": "unknown"}
+    assert out["credits"] == {"total": 0, "skill_total": 0, "metering": "unknown"}
     assert "credits" in out["degraded"]
 
 
@@ -325,8 +346,29 @@ def test_resume_excludes_mock_sitting_attempts_by_skill(wire, skill, table, prac
         assert out["resume"][0]["title"] == "Cam 18 R1"
     else:
         assert [r["kind"] for r in out["resume"]] == ["listening", "dictation"]
+        # D-433: the hub card says it is dictation; the listening row keeps the plain name.
+        assert [r["title"] for r in out["resume"]] == [
+            "Cam 18 Test 1", "Chép chính tả Section 2 · Cam 18 Test 1"]
         assert ("dictation_attempts", "sitting_id", "null") not in db.is_filters
     assert (table, "sitting_id", "null") in db.is_filters
+
+
+@pytest.mark.parametrize("section_num,test_id,title", [
+    (None, "L1", "Chép chính tả · Cam 18 Test 1"),
+    (0, "L1", "Chép chính tả · Cam 18 Test 1"),
+    (3, "L-gone", "Chép chính tả Section 3"),
+    (None, "L-gone", "Chép chính tả"),
+])
+def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section_num, test_id, title):
+    """D-433: no section → no "Section"; no test title row → no " · name"."""
+    tables = _base_tables()
+    tables["dictation_attempts"] = [{
+        "id": "d1", "user_id": UID, "status": "in_progress", "test_id": test_id,
+        "section_num": section_num, "started_at": _ts(),
+        "resume_expires_at": (NOW + timedelta(days=1)).isoformat(),
+    }]
+    out = _run(_DB(tables), "listening")
+    assert [(r["kind"], r["title"]) for r in out["resume"]] == [("dictation", title)]
 
 
 def test_writing_resume_is_the_newest_unsubmitted_draft(wire):
@@ -447,10 +489,11 @@ def test_suggestions_follow_source_order_cap_three_and_skill(wire):
     ], False)
     out = _run(_DB(t), "listening")
     kinds = [s["kind"] for s in out["suggestions"]]
-    assert kinds == ["assigned", "assigned", "least_practised"]
-    assert [s["title"] for s in out["suggestions"][:2]] == ["x-late", "x-soon"]
-    assert out["suggestions"][0]["why"] == "Bài lớp giao, đã quá hạn"
-    least = out["suggestions"][2]
+    # D-456: x-late is past its deadline and a Listening give takes no late
+    # hand-in (closed), so it is not suggested any more.
+    assert kinds == ["assigned", "least_practised"]
+    assert [s["title"] for s in out["suggestions"][:1]] == ["x-soon"]
+    least = out["suggestions"][1]
     assert least["title"] == "Mini test" and least["href"] == "/listening/mini-test"
 
     wire["assigned"] = (True, [_assigned(f"y{i}", "listening") for i in range(5)], False)
@@ -546,6 +589,22 @@ def test_speaking_full_test_with_a_part_still_grading_is_pending(wire):
     history = _run(_DB(t), "speaking")["history"]
     assert len(history) == 1 and history[0]["result"]["pending"] is True
     assert history[0]["result"]["band"] is None
+
+
+def test_speaking_history_shows_vietnamese_label_for_custom_topic(wire):
+    """D-340 (item 317): /speaking history reads the learner label, the stored topic is untouched."""
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": "c1", "user_id": UID, "status": "completed", "part": 1, "mode": "practice",
+         "topic": "Custom questions", "overall_band": 6.0, "completed_at": _ts()},
+        {"id": "c2", "user_id": UID, "status": "completed", "part": 2, "mode": "practice",
+         "topic": "Hometown", "overall_band": 6.5, "completed_at": _ts(days=1)},
+        {"id": "c3", "user_id": UID, "status": "completed", "part": 3, "mode": "practice",
+         "topic": None, "overall_band": 7.0, "completed_at": _ts(days=2)},
+    ]
+    history = _run(_DB(t), "speaking")["history"]
+    assert [h["title"] for h in history] == ["Câu hỏi tự soạn", "Hometown", "Speaking Part 3"]
+    assert t["sessions"][0]["topic"] == "Custom questions"
 
 
 def test_writing_history_reads_without_review_mode_column(wire):
@@ -708,7 +767,11 @@ def test_hub_get_shows_only_unsubmitted_homework_without_writing_ledgers(monkeyp
 
     db, _ = _two_student_ledger_db()
     assignment = db.tables["class_assignments"][0]
-    db.tables["class_assignments"].append({**assignment, "id": "unstarted", "title": "Still open"})
+    # The route reads the real clock: the new give is due a week from now so it
+    # still takes a hand-in (D-456 hides a closed one).
+    db.tables["class_assignments"].append({
+        **assignment, "id": "unstarted", "title": "Still open",
+        "due_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()})
     item = db.tables["class_assignment_items"][0]
     db.tables["class_assignment_items"].append({**item, "id": "unstarted-s1", "assignment_id": "unstarted"})
 

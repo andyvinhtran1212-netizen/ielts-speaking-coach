@@ -79,6 +79,23 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
+
+The failed-check copy on Reading practice changed from "Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại." to "Không kiểm tra được câu này. Bạn thử lại nhé." (no technical words for learners). Per `TESTPOLICY-0057`, the source regex pinning the old sentence was retired and replaced by a behaviour test that renders the real `ReadingDetail`:
+
+| Retired source regex | Replacement (renders real `ReadingDetail` / `QuestionCard` in Vitest) |
+|---|---|
+| `frontend/tests/reading-detail-next-behavior.test.mjs:38` (`assert.match(BEHAVIOR, /Bạn có thể thử lại/)`) | `frontend/tests/react/reading-check-skill-label.test.tsx`: a 500 on `/check` and a malformed check reply each show the alert "Không kiểm tra được câu này. Bạn thử lại nhé." (no "contract"); a 409 still shows "Bài đọc đã thay đổi." with the "Tải lại bài" button; a wrong answer names the skill in learner words (`writer_view_TFNG` → "Writer's view (T/F/NG)", unknown tag shown as it came) |
+
+## SITE-OPERATOR-INFO-1 (#293, PR #3511) — 2026-12-21
+
+Adds optional `operator` and `operatorSlot` props to `PublicFooter`, `PublicShell`, and the four guest-aware public frames (`HomeFrame`, `CommerceFrame`, `LibraryFrame`, `PublicV2Frame`) so operator metadata streams cleanly under `cacheComponents: true`. Replaces the four JSX source-regex assertions that broke on those props with behavioral React rendering tests (`TESTPOLICY-0057`).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/landing-links-u09.test.mjs` | Replaced `assert.match(PAGE, /<HomeFrame>/, ...)` and `assert.match(read(..., 'public-shell.tsx'), /<PublicFooter \/>/)` JSX source-regex assertions with rendered `HomePage` and guest frame checks; kept `public-links.ts`, `public-top-nav.tsx`, and dead `#` link checks. | `frontend/tests/react/site-operator-shells.test.tsx` (`HomePage` logo `/` + 6 public footer links without `"Trang chủ"` + `operatorSlot`) |
+| `frontend/tests/library-shelves.test.mjs` | Replaced `assert.match(code, /<LibraryFrame>\{children\}<\/LibraryFrame>/)` and `assert.match(frame, /<PublicShell active="library">/)` JSX source-regex assertions with rendered `PublicLibraryLayout` and guest frame checks; kept `<LearnerShell`, `<AuthProvider>`, `activationGate`, and legacy-cascade checks. | `frontend/tests/react/site-operator-shells.test.tsx` (`PublicLibraryLayout` -> `LibraryFrame` -> `PublicShell` with `Thư viện` `aria-current="page"`, 1 `<main>`, and `operatorSlot`; 4-frame `operator` / `operatorSlot` forwarding) |
+
 ## WR-WORD-COUNT-RULE-1 (D-221) — 2026-12-15
 
 Unifies Writing word counting on `frontend/lib/writing-word-count.mjs` (`countWords`) and re-exports it from `frontend/lib/writing-draft-recovery.mjs`. Replaces the `readFileSync` `'import '` source-text check in `frontend/tests/writing-draft-recovery.test.mjs` with a runtime behavioral purity test (`TESTPOLICY-0057`).
@@ -1234,6 +1251,13 @@ Under `LIS-MINI-CARD-FACTS-1` (`D-123`), `frontend/lib/listening-card-facts.mjs`
 | `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất:[\s\S]*điểm/)` | `frontend/tests/listening-card-facts.test.mjs` (7+ model cases) + `listening-w5b-behavior.test.tsx` rendered Mini cards (`Điểm tốt nhất 8`, `10 câu`, `7/10`, `Đã làm · Tự đối chiếu`, `mixed`) + `verify-listening-mini-test-flow.mjs` (`Điểm tốt nhất 8`) |
 | `frontend/tests/listening-tests-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất/)` | `frontend/tests/react/listening-score-display.test.tsx` rendered Full cards (`Đã làm · Tự đối chiếu`, `Điểm tốt nhất 36/36 · 4 câu tự đối chiếu`, `40 câu`, no chip when unknown) |
 
+## Admin Speaking class view-mode href update & behavioral replacement — 2026-12-11 (SPK-CLASS-VIEW-MODE-1 / D-121)
+
+Under `SPK-CLASS-VIEW-MODE-1`, class submissions (`openArtifact(row, cohortId)`) and student work (`studentWorkAction(item, cohortId)`) link to `/admin/speaking/sessions?session=<id>&view=class&cohort=<cohortId>`, and `/admin/speaking/sessions` switches to class-review layout (`"Bài Speaking của lớp"`, `"← Về lớp"`, collapsed repair `<details>`, per-response `"Chấm lại câu này"` gated on `speakingResponseNeedsRepair`). Accordingly:
+1. `frontend/tests/admin-class-student-work-next-behavior.test.mjs` and `frontend/tooling/verify-admin-class-student-work-flow.mjs` update the intentional `Nghe bài` href expectation to carry `&view=class&cohort=<cohortId>`.
+2. Per `TESTPOLICY-0057`, the retired call-signature regex `assert.match(UI, /studentWorkAction\(item\)/)` in `admin-class-student-work-next-behavior.test.mjs` was removed and replaced by live rendered React assertions (`<AdminClassStudentWork cohortId="cohort-1" ... />` and `openArtifact(..., 'cohort-1')`) in `frontend/tests/react/admin-speaking-sessions-class-view.test.tsx`.
+3. Per `TESTPOLICY-0057`, the retired single-line return regex `assert.match(ARTIFACT, /if \(row\.artifact_kind === 'session' && row\.artifact_id\) return \`\/admin\/speaking\/sessions\?session=\$\{encodeURIComponent\(row\.artifact_id\)\}\`;/)` in `frontend/tests/admin-daily-board.test.mjs` was removed and replaced by executable `openArtifact(row, cohortId)` assertions in `frontend/tests/react/admin-speaking-sessions-class-view.test.tsx`.
+
 ## Admin Vocab Quick-Check Quiz one-shot write warning behavioral replacement — 2026-12-15 (S076-VOCAB-ADMIN-DOD-1)
 
 Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import.tsx` localized the one-shot write failure notice (`"Không xác nhận được thao tác lưu: ... Không tự động thử lại thao tác ghi này."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/admin-vocab-topics-quiz-next-behavior.test.mjs:52` was retired and replaced by an executable React Testing Library test in `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx`:
@@ -1242,6 +1266,14 @@ Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab
 |---|---|
 | `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
 
+## Reading Exam Room `submitRoom` payload behavioral replacement — 2026-12-15 (RD-REIMPORT-GAP-1 / D-208 / PR #3295)
+
+Under `RD-REIMPORT-GAP-1` (`D-208`, PR `#3295`), `submitRoom` in `frontend/app/(authed-reading-player)/reading/exam/session/reading-exam-session.tsx` switched from serializing `[...answersRef.current].map(...)` (which omitted locally cleared answers because `answersRef` deletes empty entries, and re-sent untouched answers) to `readingSubmitAnswers({ coordinator, answers, serverAnswers })`, matching standalone `submit()`. Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/reading-exam-native-controller.test.mjs:436` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/reading-stale-tab-submit.test.tsx`:
+
+| Retired source regex | Replacement (renders `<ReadingExamSession />` in standalone & exam-room modes) |
+|---|---|
+| `reading-exam-native-controller.test.mjs:436`: `assert.match(page, /\[\.\.\.answersRef\.current\]\.map/)` | `frontend/tests/react/reading-stale-tab-submit.test.tsx` renders `<ReadingExamSession />` in both standalone mode (503 `reading_reimport_in_progress` keeps player open with unsynced edits intact and retries via `"Nộp lại"`) and exam-room mode (verifying `submitRoom` and its retry after 503 send `{ answers: [{ q_num: 1, user_answer: '' }] }` for an unsynced cleared answer without re-sending untouched answers) |
+
 ## Admin Listening Audit failure & GET-only retry behavioral replacement — 2026-12-15 (ADMIN-LABELS-LEFTOVER-1 / D-239 / PR #3305)
 
 Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening)/admin/listening/audit/admin-listening-audit.tsx` localized the lookup failure pill (`"Không tra được"`) and failed-items retry button (`"Thử lại N mục lỗi"`). Per `TESTPOLICY-0057`, the two stale `.tsx` UI-string source-reading regexes in `frontend/tests/admin-listening-audit-next-behavior.test.mjs:154-155` were retired (while keeping the GET-only negative write-method guard) and replaced by an executable React Testing Library test in `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx`:
@@ -1249,3 +1281,107 @@ Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening
 | Retired source regex (`admin-listening-audit-next-behavior.test.mjs:154-155`) | Replacement (renders `<AdminListeningAudit />` and retries failed audit GET) |
 |---|---|
 | `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
+
+## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
+
+Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
+
+| Retired source regex | Replacement (executes `<SessionResultBehavior />` with mocked `Audio` in RTL) |
+|---|---|
+| `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |
+
+## Admin Writing Queue partial-success bulk-deliver banner behavioral replacement — 2026-12-18 (MOCK-EMBED-MFA-BANNER-1 / D-171 / PR #3336)
+
+Under `MOCK-EMBED-MFA-BANNER-1` (`D-171`), `frontend/app/(authed-admin-writing-queue)/admin/writing/queue/admin-writing-queue.tsx` localized the partial-success bulk-delivery banner (`"Đã trả N bài; M bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/grade-queue.test.mjs:125` was retired (while keeping the `Q.normalizeBulkDelivery` behavioral model assertions) and replaced by executable React Testing Library assertions in `frontend/tests/react/admin-writing-queue-copy.test.tsx`:
+
+| Retired source regex (`grade-queue.test.mjs:125`) | Replacement (executes `normalizeBulkDelivery` + renders `<AdminWritingQueue />` in RTL) |
+|---|---|
+| `assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị backend bỏ qua/)` | `frontend/tests/grade-queue.test.mjs` retains `Q.normalizeBulkDelivery` partial-success and count-mismatch checks, and `frontend/tests/react/admin-writing-queue-copy.test.tsx` renders `<AdminWritingQueue />`, executes bulk delivery with `{ delivered: ['essay-1'], skipped: [{ id: 'essay-2' }] }`, and asserts the rendered banner `'Đã trả 1 bài; 1 bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt.'` |
+
+## Admin Chrome `Lớp & Người dùng` nav-group behavioral replacement — 2026-12-18 (ADMIN-ENROLLMENT-ORDERS-1 / D-221 / PR #3300)
+
+Under `ADMIN-ENROLLMENT-ORDERS-1` (`D-221`), `/admin/enrollments` (`"Đơn đăng ký"`) is enabled as a live admin navigation entry in `frontend/lib/admin-nav-registry.mjs` (`Khoá học và đăng ký`) and `frontend/public/js/components/aver-admin-chrome.js` (`Lớp & Người dùng`). Per `TESTPOLICY-0057`, the regex-extracted `hrefs('Lớp & Người dùng')` source assertion in `frontend/tests/aver-admin-chrome.test.mjs:210-212` was retired and replaced by executable module + Shadow-DOM rendering assertions:
+
+| Retired source-extracted assertion (`aver-admin-chrome.test.mjs:210-212`) | Replacement (executes `admin-nav-registry.mjs` & mounts `<aver-admin-chrome>` in JSDOM) |
+|---|---|
+| `assert.deepEqual(hrefs('Lớp & Người dùng'), ['/admin/users', '/admin/activation-codes', '/admin/classes', '/admin/instructors'])` | `frontend/tests/admin-nav-registry.test.mjs` executes `ADMIN_NAV_GROUPS` + `adminNavMatch('/admin/enrollments', '')`, and `frontend/tests/react/admin-enrollments.test.tsx` imports `aver-admin-chrome.js`, mounts `<aver-admin-chrome active="enrollments">`, and asserts the rendered Shadow-DOM `'Lớp & Người dùng'` group links (`['/admin/users', '/admin/enrollments', '/admin/activation-codes', '/admin/classes', '/admin/instructors']`) with `/admin/enrollments` marked active (`aria-current="page"`) |
+
+## Instructor Compare `POST /compose` payload & `409 stale_version` behavioral replacement — 2026-12-18 (WRITING-SAVE-STALE-GUARD-2 / D-266 / #242)
+
+Under `WRITING-SAVE-STALE-GUARD-2` (`D-266`), `frontend/app/(authed-instructor-compare)/instructor/compare/instructor-compare.tsx` forwards `snapshot.versions[0]?.version` (`expected_current_version`) via `instructorComposePayload(baseVersion, picks, expectedCurrentVersion)` and surfaces a warning banner without auto-retrying on `409 stale_version`. Per `TESTPOLICY-0057`, the stale two-argument `instructorComposePayload(baseVersion, picks)` source-reading regex in `frontend/tests/instructor-compare-next.test.mjs:148` was retired and replaced by executable model + React Testing Library assertions:
+
+| Retired source regex (`instructor-compare-next.test.mjs:148`) | Replacement (executes `instructorComposePayload` & renders `<InstructorCompare />` in RTL) |
+|---|---|
+| `assert.match(VIEW, /await window\.api\.post\(path, instructorComposePayload\(baseVersion, picks\)\)/)` | `frontend/tests/instructor-compare-next.test.mjs` tests `instructorComposePayload(1, picks, 2)` directly, and `frontend/tests/react/instructor-compare-labels-s076.test.tsx` renders `<InstructorCompare />`, asserts `POST /instructor/essays/essay-1/compose` receives `expected_current_version: 2`, and verifies `409 stale_version` renders `'Bài đã có bản mới hơn, hãy tải lại. Hệ thống không tự gửi lại mutation.'` with `post` called once |
+
+## Order confirm moved to a service — 2026-12-19 (SEPAY-STEP0-CONFIRM-EXTRACT-1 / D-342)
+
+The confirm logic (RPC → read the order → `fn_credit_expire_entitlements`) moved from `backend/routers/admin_commerce.py::confirm` to `backend/services/enrollment_orders.py::confirm_order` so the bank webhook can reuse it. Per `TESTPOLICY-0057`, the source-reading assertions that pinned the call inside the router were replaced by behaviour tests:
+
+| Retired source assertion | Replacement |
+|---|---|
+| `test_staff_guard_inventory.py::test_no_router_passes_client_input_to_expire_or_carry_writes`: `inspect.getsource(confirm)` must pass `order['user']['id']` and contain `order = await _reload(order_id)`; the lifecycle call must live in `admin_commerce._expire_entitlements_after_confirm` | The AST scan now covers `routers/*.py` + `services/enrollment_orders.py` and expects only `enrollment_orders.expire_entitlements_after_confirm`. `test_enrollment_confirm_service.py::test_confirmed_runs_rpc_then_reads_the_order_then_expires_for_the_db_user` calls `confirm_order` with a fake DB and checks the order of calls and that `p_user_id` is the user read from `enrollment_orders`; `test_admin_enrollment_orders_api.py::test_confirm_lifecycle_ignores_body_fields` (unchanged) checks body fields never reach it through the route |
+| `test_migration_385_credit_lifecycle.py::test_callers_pass_server_config`: text of `routers/admin_commerce.py` contains `settings.CREDIT_CARRY_PERCENT` / `CREDIT_CARRY_VALID_DAYS` | Same behaviour test asserts `p_carry_percent`/`p_carry_valid_days` equal the patched settings values (the sweep script check stays) |
+
+## Listening Full test / Mini test list retry and status copy behavioral replacement — 2026-12-19 (LISTENING-LIST-RETRY-1 / D-331 / backlog 302)
+
+Under `LISTENING-LIST-RETRY-1` (`D-331`), `frontend/app/(authed-listening)/listening/tests/listening-tests-behavior.tsx` and `frontend/app/(authed-listening)/listening/mini-test/listening-mini-test-behavior.tsx` add a `retryToken` to the list-load effect, a "Thử lại" button inside the `role="alert"` banner, and status copy that matches the page title ("Đang tải danh sách Full test…", "Không tải được danh sách Full test. Vui lòng thử lại.", and the Mini test equivalents). The Full test banner no longer prints `state.message`; the technical error goes to `console.warn`. Per `TESTPOLICY-0057`, four source-reading regexes that pinned the old dependency list and the old copy were retired and replaced by executable React Testing Library assertions:
+
+| Retired source regex | Replacement (renders `<ListeningTestsBehavior />` / `<ListeningMiniTestBehavior />` with a faked `window.api.getWith`) |
+|---|---|
+| `frontend/tests/listening-tests-next-behavior.test.mjs:33`: `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-list-retry.test.tsx` asserts one failed load, then exactly one more `getWith` call per "Thử lại" click, and the list rendered after the second load. Account keying stays pinned by the retained `key={accountKey \|\| status}` assertion. |
+| `frontend/tests/listening-tests-next-behavior.test.mjs:61`: `assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./)` | `frontend/tests/react/listening-list-retry.test.tsx` asserts the rendered alert text "Không tải được danh sách Full test. Vui lòng thử lại." without technical detail, and the loading `role="status"` text "Đang tải danh sách Full test…"; `frontend/tests/react/listening-w5b-behavior.test.tsx` asserts the same alert for the page-guard overflow case. |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs:33`: `assert.match(BEHAVIOR, /\[accountKey\]/)` | Same retry test, Mini test case. |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs:59`: `assert.match(BEHAVIOR, /Không tải được danh sách mini tests\. Vui lòng thử lại\./)` | Same retry test, Mini test case: alert "Không tải được danh sách Mini test. Vui lòng thử lại." and status "Đang tải danh sách Mini test…". |
+
+## Listening review gate moved into a shared helper — 2026-12-20 (LIS-REVIEW-RETRY-FIRST-1 / D-178 / backlog 140)
+
+`get_listening_test_attempt_review` now runs its owner/Black Eye/submitted/sealed/confidence gate through `_listening_review_gate` (via `run_in_threadpool`), which the new read-only recheck route reuses with `allow_admin=False`. The route source no longer names `_fetch_attempt_or_404` or `_mock_sealed`.
+
+| Retired source assertion | Replacement (behaviour) |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_or_404" in lis and "_mock_sealed" in lis` for `get_listening_test_attempt_review` (the Reading half stays) | `backend/tests/test_listening_review_endpoint.py::test_map_signing_runs_only_after_existing_review_guards` (unchanged) calls the review route and asserts 401/404/409/403/409 for auth, owner, status, sealed and confidence; `backend/tests/test_listening_review_recheck.py` asserts the same gate on the recheck route (404 other user, no admin bypass, 409 not submitted, 403 sealed, 409 confidence, Black Eye 422/404). |
+
+## Writing history filter moved into one helper — 2026-12-20 (WR-HISTORY-SITTING-FILTER-1 / D-380 / item 360)
+
+`get_recurring_patterns`, `get_band_trajectory` and `get_sentence_structure_history` now build their essay filter through `_graded_history_essays` (student, not deleted, no mock sitting, status delivered). The source text names `is_("writing_essays.deleted_at"` once, not three times.
+
+| Retired source assertion | Replacement (behaviour) |
+|---|---|
+| `backend/tests/test_writing_soft_delete.py::test_read_path_filters_deleted_at[services/writing_history.py-3]`: at least 3 `deleted_at` filter strings in `services/writing_history.py` | `backend/tests/test_writing_history.py::test_recurring_patterns_skip_mock_sitting_and_undelivered_essays`, `::test_sentence_structure_history_skips_mock_sitting_and_undelivered_essays`, `::test_history_below_threshold_once_mock_and_undelivered_essays_are_left_out` run all three functions against a fake DB that applies the filters, with a deleted essay, a mock-sitting essay, undelivered essays and another student's essay in the data; none is counted. The other entries of that parametrized test stay. |
+
+## Admin Error Logs `ADMIN_FRAME_V2` redirect behavioral replacement — 2026-12-18 (BACKEND-5XX-BY-ROUTE-1 / D-295)
+
+Under `BACKEND-5XX-BY-ROUTE-1` (`D-295`), `frontend/app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx` accepts Next 16 `searchParams` and forwards `keep = { level }` (never `source`) to `redirectUnderAdminFrameV2('/admin/error-logs', { level })`. Per `TESTPOLICY-0057`, the zero-arg `includes("redirectUnderAdminFrameV2('/admin/error-logs')")` source-string check in `frontend/tests/admin-incidents-model.test.mjs:104` was retired and replaced by executable Vitest behavioral assertions in `frontend/tests/react/admin-overview-backend-5xx.test.tsx`:
+
+| Retired source check (`admin-incidents-model.test.mjs:104`) | Replacement (executes `AdminErrorLogsPage` directly in Vitest) |
+|---|---|
+| `read('app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx').includes("redirectUnderAdminFrameV2('/admin/error-logs')")` | `frontend/tests/react/admin-overview-backend-5xx.test.tsx` calls `AdminErrorLogsPage({ searchParams })` with `ADMIN_FRAME_V2` off (asserting zero redirect and `active="error-logs"`) and with `ADMIN_FRAME_V2='1'` (asserting `?source=backend&level=error` redirects to `/admin/incidents?source=errors&level=error`, preserving `source=errors` and dropping invalid `level` values) |
+
+## Reading entry cutover to `/reading/test` behavioral replacements — 2026-12-15 (READING-ENTRY-TEST-1 / D-221)
+
+Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link `data-tab="reading"`, `speculationrules` `href_matches`, `/reading`, and Student Home CTA) moved from `/reading/vocab` to `/reading/test`, while `/reading?hub=1` and direct links to `/reading/vocab` (including an empty-state suggestion link on `/reading/test`) stay intact. Per `TESTPOLICY-0057`, the stale `aver-chrome.js` source-reading regexes across 4 `.mjs` files were retired and replaced by executable DOM / Shadow DOM / RTL checks in `frontend/tests/react/chrome-active-tab.test.tsx` and `frontend/tests/react/reading-test-empty-suggestion.test.tsx`:
+
+| Retired source regex | Replacement (executes real `<aver-chrome>` Web Component / Next components) |
+|---|---|
+| `frontend/tests/sprint-20-2-l1-reading.test.mjs:90` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` in JSDOM, asserting `0` `span.locked` nodes and `.nav-links a[data-tab="reading"]` href `"/reading/test"` with label `"Reading"` |
+| `frontend/tests/sprint-20-3-l2-skill-and-admin.test.mjs:133` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` Shadow DOM primary-nav and zero-locked-spans behavioral assertions |
+| `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
+| `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |
+
+## `/listening/skills` retry token — 2026-12-21 (LIS-SKILLS-ERROR-RETRY-1 / D-421)
+
+The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can refetch after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ListeningSkillsBehavior` in Vitest) |
+|---|---|
+| `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
+
+## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
+
+Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
+
+| Retired source check (`listening-test-native-controller.test.mjs`, "surfaces audio failures…") | Replacement (`frontend/tests/react/listening-audio-retry-position.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
+| `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |

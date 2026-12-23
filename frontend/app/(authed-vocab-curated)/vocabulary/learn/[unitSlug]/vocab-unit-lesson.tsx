@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { vocabDimensionLabel, vocabMasteryStateLabel } from '@/lib/learning-labels.mjs';
 import { nextCuratedUnitHref, pickNextCuratedUnit, type NextCuratedUnit } from '@/lib/vocab-unit-next.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
 interface Task {
   id: string;
@@ -116,8 +117,8 @@ function TaskCard({ task }: { task: Task }) {
     <h3 id={promptId}>{task.prompt}</h3>
     <form onSubmit={submit}>
       {options.length ? <div className="vc-options" role="group" aria-labelledby={promptId}>{options.map((option) => <label key={option.value}><input type="radio" name={`task-${task.id}`} value={option.value} checked={answer === option.value} disabled={pending} onChange={() => changeAnswer(option.value)} /> <span>{option.label}</span></label>)}</div>
-        : task.task_type === 'productive_transfer' ? <textarea aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} rows={4} placeholder="Viết hoặc nhập câu bạn sẽ nói…" />
-          : <input aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} placeholder="Câu trả lời của bạn" />}
+        : task.task_type === 'productive_transfer' ? <textarea autoCorrect="off" autoCapitalize="off" aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} rows={4} placeholder="Viết hoặc nhập câu bạn sẽ nói…" />
+          : <><input {...EXAM_TEXT_INPUT_PROPS} aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} placeholder="Câu trả lời của bạn" /><p className="lr-telex-hint" role="status">{hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}</p></>}
       <button className="av-button av-button-primary" type="submit" disabled={!answer.trim() || pending}>{pending ? 'Đang chấm…' : 'Kiểm tra'}</button>
     </form>
     {error ? <p className="vc-task-result is-error" role="alert">{error}</p> : null}

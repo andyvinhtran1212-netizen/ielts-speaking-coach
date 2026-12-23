@@ -11,7 +11,7 @@ export const SKILL_LABELS = Object.freeze({
 // The four hubs, Speaking · Writing · Listening · Reading (FR-079 order).
 export const SKILL_HUB_HREFS = Object.freeze({
   speaking: '/speaking', writing: '/writing/dashboard', listening: '/listening',
-  // `/reading` alone stays a server redirect to /reading/vocab (flag off = today).
+  // `/reading` alone stays a server redirect to /reading/test (flag off = today).
   reading: '/reading?hub=1',
 });
 
@@ -75,7 +75,13 @@ export function normalizeSkillHub(raw, skill) {
   return {
     skill,
     credits: credits && intOf(credits.total) !== null && metering
-      ? { total: credits.total, metering } : null,
+      ? {
+          total: credits.total,
+          skillTotal: intOf(credits.skill_total) !== null && credits.skill_total >= 0
+            ? credits.skill_total : null,
+          metering,
+        }
+      : null,
     resume: listOf(body.resume).map(recordOf).filter(Boolean).flatMap((r) => {
       const href = hrefOf(r.href);
       const title = textOf(r.title);
@@ -113,9 +119,12 @@ export function normalizeSkillHub(raw, skill) {
 /**
  * FR-116: only a metered skill with nothing left is "out of credits".
  * `not_metered` and `unknown` never are, whatever the balance says.
+ * Uses `skillTotal` when provided by the server (D-311 / CREDIT-BALANCE-BY-SKILL-1).
  */
 export function creditsEmpty(credits) {
-  return Boolean(credits) && credits.metering === 'metered' && credits.total === 0;
+  if (!credits || credits.metering !== 'metered') return false;
+  const count = Number.isInteger(credits.skillTotal) ? credits.skillTotal : credits.total;
+  return count === 0;
 }
 
 /**
@@ -125,14 +134,17 @@ export function creditsEmpty(credits) {
  * `unknown`, a missing block or any other skill says nothing.
  * Returns `null` or `{ kind: 'count' | 'empty' | 'not_metered', total }`
  * (`total` is `null` for `not_metered`).
+ * Prefers `skillTotal` when the server provides it (D-311).
  */
 export function creditsLine(credits, skill) {
   if (skill !== 'speaking' && skill !== 'writing') return null;
   if (!credits || !Number.isInteger(credits.total)) return null;
   if (credits.metering === 'not_metered') return { kind: 'not_metered', total: null };
   if (credits.metering !== 'metered') return null;
-  if (credits.total === 0) return { kind: 'empty', total: 0 };
-  return credits.total > 0 ? { kind: 'count', total: credits.total } : null;
+  const count = Number.isInteger(credits.skillTotal) ? credits.skillTotal : credits.total;
+  if (count < 0) return null;
+  if (count === 0) return { kind: 'empty', total: 0 };
+  return { kind: 'count', total: count };
 }
 
 const SOURCE_COPY = {
@@ -193,7 +205,7 @@ export function wantsClassicView(search) {
 }
 
 /**
- * `/reading` with the flag off: the old redirect target, query kept. `hub=1`
+ * `/reading` with the flag off: the Reading test library target, query kept. `hub=1`
  * only chose the hub and is not passed on.
  */
 export function readingFallbackHref(search) {
@@ -205,7 +217,7 @@ export function readingFallbackHref(search) {
   } catch {
     query = '';
   }
-  return query ? `/reading/vocab?${query}` : '/reading/vocab';
+  return query ? `/reading/test?${query}` : '/reading/test';
 }
 
 /** The path part of an href, for the live-route registry (no query). */

@@ -12,12 +12,16 @@ import {
   classifyWritingResult,
   countWritingWords,
   formatWritingDate,
+  regradeRequestCopy,
   regradeStatusText,
   selectWritingResultView,
   selectWritingTips,
   writingBandLabel,
   writingTipPreview,
+  writingUpgradeSaveRows,
 } from '@/lib/writing-result-model.mjs';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
+import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { fixLink } from '@/lib/fix-link-model.mjs';
 import { selfPracticeRetryHref } from '@/lib/writing-self-practice-model.mjs';
 import { pendingProgress } from '@/lib/result-pending-model.mjs';
@@ -25,6 +29,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { WritingTopFixes } from './writing-top-fixes';
 import { useClassReviewNextStep } from '@/lib/class-review-next';
+import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { createWritingAdmissionController, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 
@@ -68,6 +73,18 @@ function isEmpty(value: unknown) {
   return value == null
     || (Array.isArray(value) && value.length === 0)
     || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
+}
+
+// Item 287: no "Điều cần nhớ" heading over two empty lists.
+function takeawayListEmpty(list: unknown) {
+  return list == null || (Array.isArray(list) ? list.length === 0 : typeof list === 'string' && !list.trim());
+}
+
+function takeawaysEmpty(value: unknown) {
+  if (isEmpty(value)) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return takeawayListEmpty(record.strengths) && takeawayListEmpty(record.areasForImprovement);
 }
 
 function ChevronLeft() {
@@ -214,6 +231,7 @@ function WritingResultReady({
   accountKey?: string;
 }) {
   const { essay, feedback, feedbackJson: fj, instructorNote } = view;
+  const regradeCopy = regradeRequestCopy(essay);
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [regradeRequest, setRegradeRequest] = useState<any>(undefined);
   const [regradeModal, setRegradeModal] = useState(false);
@@ -260,6 +278,7 @@ function WritingResultReady({
     (sectionKey === 'criteria' && hideScores)
     || (sectionKey === 'counterargument' && isEmpty(value))
     || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
+    || (sectionKey === 'key-takeaways' && takeawaysEmpty(value))
   );
 
   useEffect(() => {
@@ -347,9 +366,8 @@ function WritingResultReady({
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (!response.ok) {
-        let detail = '';
-        try { detail = (await response.json()).detail || ''; } catch {}
-        throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+        setDownloadError(essayDocxErrorCopy(response.status, await essayDocxErrorDetail(response)));
+        return;
       }
       const match = (response.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
       const filename = match?.[1] || `essay_${essayId}.docx`;
@@ -363,7 +381,7 @@ function WritingResultReady({
       URL.revokeObjectURL(objectUrl);
     } catch (caught) {
       console.error('[writing-result] download failed', caught);
-      setDownloadError(`Lỗi tải file: ${messageOf(caught)}`);
+      setDownloadError(essayDocxErrorCopy(null));
     } finally {
       setDownloading(false);
     }
@@ -384,6 +402,16 @@ function WritingResultReady({
     const value = sectionValue(key);
     return <Section sectionKey={key} title={title} value={value} hidden={shouldHide(key, value)} />;
   };
+  const lexicalValue = sectionValue('lexical');
+  const lexicalHidden = shouldHide('lexical', lexicalValue);
+  const upgradeSaveRows = useMemo(
+    () => (lexicalHidden ? [] : writingUpgradeSaveRows(lexicalValue)),
+    [lexicalHidden, lexicalValue],
+  );
+  const vocabBank = useReviewVocabBank(
+    Boolean(accountKey) && !lexicalHidden && upgradeSaveRows.length > 0,
+    accountKey,
+  );
 
   const retryHref = selfPracticeRetryHref(essay);
   const showClassNext = Boolean(fromMyClass && !v2 && accountKey);
@@ -526,10 +554,11 @@ function WritingResultReady({
             {downloadError ? <span id="download-error" className="download-error" role="alert">{downloadError}</span> : null}
             <button id="btn-print" className="btn-icon" title="In bài viết" onClick={() => window.print()}><ActionIcon kind="print" /> In</button>
             {regradeRequest === null ? (
-              <button id="btn-regrade-request" className="btn-icon" title="Yêu cầu giáo viên chấm lại bài này" onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
-                <ActionIcon kind="regrade" /> Yêu cầu chấm lại
+              <button id="btn-regrade-request" className="btn-icon" title={regradeCopy.buttonTitle} onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
+                <ActionIcon kind="regrade" /> {regradeCopy.button}
               </button>
             ) : null}
+            {regradeRequest === null && regradeCopy.note ? <span id="regrade-online-note" className="regrade-status">{regradeCopy.note}</span> : null}
             {regradeStatusText(regradeRequest) ? <span id="regrade-status" className="regrade-status">{regradeStatusText(regradeRequest)}</span> : null}
           </div>
         </header>
@@ -565,7 +594,26 @@ function WritingResultReady({
               </TabPanel>
               <TabPanel active={tab === 'loi'} panel="loi">{section('mistakes', '❌ Lỗi cần sửa')}{section('recurring', '🔁 Lỗi lặp lại')}</TabPanel>
               <TabPanel active={tab === 'nangcao'} panel="nangcao">
-                {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
+                {section('lexical', '📚 Từ vựng')}
+                {!lexicalHidden && vocabBank && upgradeSaveRows.length > 0 ? (
+                  <section id="section-lexical-save" className="grade-section" aria-labelledby="lexical-save-title">
+                    <header className="section-header"><h2 id="lexical-save-title">Lưu từ gợi ý vào sổ từ</h2></header>
+                    <div className="section-content">
+                      <ul className="lexical-save-list">
+                        {upgradeSaveRows.map((row) => (
+                          <li className="lexical-save-row" key={row.entry.headword.toLowerCase()}>
+                            <span className="lexical-save-word">
+                              {row.entry.headword}
+                              {row.original ? ` (thay cho "${row.original}")` : ''}
+                            </span>
+                            <ReviewVocabSaveButton bank={vocabBank} entry={row.entry} contextSentence={null} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </section>
+                ) : null}
+                {section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
               </TabPanel>
               <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}</TabPanel>
               {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Ghi chú của giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
@@ -609,7 +657,7 @@ function WritingResultReady({
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>
 
-      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giáo viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi giáo viên chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi giáo viên chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
+      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để {regradeCopy.reviewer} xem lại (50–500 ký tự).</p><p className="wr-modal__hint">{regradeCopy.online ? 'Aver sẽ phản hồi thắc mắc của bạn trong 3 ngày. Nếu cần chấm lại, Aver sẽ thông báo bước tiếp theo.' : 'Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày.'} Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi {regradeCopy.reviewer} chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi {regradeCopy.reviewer} chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
       {selectedTip ? <div id="tip-reco-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="tip-reco-title"><div id="tip-reco-backdrop" className="wr-modal__backdrop" onClick={() => setSelectedTip(null)} /><div ref={tipDialogRef} className="wr-modal__panel wr-modal__panel--wide" tabIndex={-1}><button ref={tipCloseRef} id="tip-reco-close" type="button" className="wr-modal__close" aria-label="Đóng" onClick={() => setSelectedTip(null)}>✕</button><h2 id="tip-reco-title" className="wr-modal__title">{selectedTip.title || ''}</h2><div id="tip-reco-body" className="md-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedTip.body_markdown || '') }} /></div></div> : null}
     </>
   );

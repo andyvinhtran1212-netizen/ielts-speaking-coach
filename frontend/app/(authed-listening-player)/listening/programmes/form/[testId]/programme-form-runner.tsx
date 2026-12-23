@@ -30,6 +30,7 @@ import { confirmProgrammeOncePlayback, startProgrammeOncePlayback } from '@/lib/
 import { createProgrammeReplayController } from '@/lib/listening-programme-replay.mjs';
 import type { ListeningGuidedStateWire, ListeningProgrammePlayerWire } from '@/lib/listening-programmes-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { EXAM_TEXT_INPUT_PROPS } from '@/lib/exam-text-input';
 
 interface Question { supplement?: components['schemas']['SourceSupplementalQuestion']; q_num: number; source_item_id: string; prompt: string; response_type: string; options: Record<string, string>; visual_url?: string; visual_accessibility?: string; editorial_translation?: unknown; source_block_id?: string; source_display_number?: string; selection_count?: number; fields?: ListeningSourceResponseFieldWire[] }
 type SourceAudio = ApiGetJson<'/api/listening/source-collections/80-days/days/{day_number}/audio'>;
@@ -73,6 +74,17 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const [currentGroup, setCurrentGroup] = useState(0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [submitting, setSubmitting] = useState(false);
+  // Every answer is saved but the submit did not go through (standard frame only):
+  // the footer says that instead of "Có câu chưa lưu được".
+  const [submitFailed, setSubmitFailed] = useState(false);
+  // LIS-PROGRAMME-SUBMIT-RECONCILE-1: the attempt whose refused submit could not be
+  // read back. Keyed by attempt so another form or account never shows it.
+  const [submitUncertainFor, setSubmitUncertainFor] = useState<string | null>(null);
+  const [submitRecheck, setSubmitRecheck] = useState<'idle' | 'checking' | 'failed'>('idle');
+  // The attempt closed (abandoned) under a refused submit: no retry, the draft stays.
+  const [submitClosedFor, setSubmitClosedFor] = useState<string | null>(null);
+  // The attempt whose submit is held (unknown outcome or closed): the room box closes quietly.
+  const submitHeldRef = useRef<string | null>(null);
   const pending = useRef<Record<number, number>>({});
   const saveQueue = useRef<ReturnType<typeof createProgrammeAnswerWriteQueue> | null>(null);
   const draftStore = useRef<ProgrammeDraftStore | null>(null);
@@ -210,6 +222,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       if (!active || !current(scope)) return;
       saveStatusTracker.current.reset();
       setSaveState('idle');
+      setSubmitFailed(false);
       let store: ProgrammeDraftStore;
       let recovered: Record<number, string>;
       if (roomOn) {
@@ -322,6 +335,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   function update(qNum: number, value: string, immediate = false) {
     const scope = scopeRef.current;
     if (submitLock.current || !current(scope) || !canWriteRef.current) return;
+    setSubmitFailed(false);
     draftStore.current?.remember(qNum, value);
     setAnswers((current) => ({ ...current, [qNum]: value }));
     if (pending.current[qNum]) window.clearTimeout(pending.current[qNum]);
@@ -367,6 +381,44 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     }
     finally { if (revealPromises.current.get(qNum) === operation) revealPromises.current.delete(qNum); }
   }
+  // LIS-PROGRAMME-SUBMIT-RECONCILE-1: one read of this attempt (never the create POST).
+  // Only a reply for this exact attempt counts: submitted, in_progress (open) or abandoned
+  // (closed). A reply without the id or a known status confirms nothing ('unknown').
+  async function readSubmitOutcome(scope: FormScope): Promise<'submitted' | 'open' | 'closed' | 'unknown' | 'stale'> {
+    if (state.status !== 'ready') return 'stale';
+    let attempt: Record<string, unknown>;
+    try {
+      attempt = row(await window.api.getWith<unknown>(`/api/listening/tests/attempts/${encodeURIComponent(state.attemptId)}`, undefined, apiOpts(scope)));
+    } catch {
+      return current(scope) ? 'unknown' : 'stale';
+    }
+    if (!current(scope)) return 'stale';
+    if (String(attempt.attempt_id || '') !== state.attemptId) return 'unknown';
+    return attempt.status === 'submitted' ? 'submitted' : attempt.status === 'in_progress' ? 'open' : attempt.status === 'abandoned' ? 'closed' : 'unknown';
+  }
+  function openSubmittedResult() {
+    if (state.status !== 'ready') return;
+    draftStore.current?.clear();
+    // In the room this store is the exam-room device copy: clear() drops it too.
+    window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
+  }
+  async function recheckSubmit() {
+    const scope = scopeRef.current;
+    if (state.status !== 'ready' || submitUncertainFor !== state.attemptId || submitRecheck === 'checking' || !current(scope)) return;
+    setSubmitRecheck('checking');
+    const outcome = await readSubmitOutcome(scope);
+    if (outcome === 'stale') return;
+    if (outcome === 'submitted') { openSubmittedResult(); return; }
+    if (outcome === 'unknown') { setSubmitRecheck('failed'); return; }
+    if (outcome === 'closed') { setSubmitUncertainFor(null); setSubmitRecheck('idle'); setSubmitClosedFor(state.attemptId); return; }
+    // Still open on the server: the earlier submit did not land, so it may be sent again.
+    submitHeldRef.current = null;
+    setSubmitUncertainFor(null);
+    setSubmitRecheck('idle');
+    if (!roomOn) setSubmitFailed(true);
+    submitLock.current = false;
+    setSubmitting(false);
+  }
   async function submit(): Promise<boolean> {
     const scope = scopeRef.current;
     const queue = saveQueue.current;
@@ -374,6 +426,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         || revealPromises.current.size || !current(scope) || !canWriteRef.current) return false;
     submitLock.current = true;
     setSubmitting(true);
+    setSubmitFailed(false);
     const tracker = saveStatusTracker.current;
     const operation = tracker.beginFlush();
     setSaveState(operation.status);
@@ -392,11 +445,38 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       return true;
     } catch (error) {
       if (!current(scope)) return false;
+      if (flushed) {
+        // LIS-PROGRAMME-SUBMIT-RECONCILE-1: the POST may have landed while its reply was
+        // lost. Read the attempt back exactly once before calling the submit a failure.
+        const outcome = await readSubmitOutcome(scope);
+        if (outcome === 'stale') return false;
+        if (outcome === 'submitted') { openSubmittedResult(); return true; }
+        if (outcome === 'unknown') {
+          // Keep the lock and the local draft: a second POST would only meet "already
+          // submitted", and reloading the page opens a new attempt. The learner checks
+          // this same attempt again instead (recheckSubmit).
+          noteError(error);
+          tracker.fail(operation.token);
+          setSubmitRecheck('idle');
+          submitHeldRef.current = state.attemptId;
+          setSubmitUncertainFor(state.attemptId);
+          return false;
+        }
+        if (outcome === 'closed') {
+          // The attempt was closed on the server: another submit can only be refused.
+          noteError(error);
+          tracker.fail(operation.token);
+          submitHeldRef.current = state.attemptId;
+          setSubmitClosedFor(state.attemptId);
+          return false;
+        }
+      }
       noteError(error);
       tracker.fail(operation.token);
       // In the exam room a refused submit after a good flush is not a save failure:
       // the box stays open with its own error (FR-004).
-      if (!(roomOn && flushed)) setSaveState('error');
+      if (!flushed) setSaveState('error');
+      else if (!roomOn) setSubmitFailed(true);
       submitLock.current = false;
       setSubmitting(false);
       return false;
@@ -527,8 +607,8 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   {question.visual_url && state.form.programmeId !== 'ielts-80-days-listening' ? <figure className="programme-question-visual"><div className="programme-question-visual__viewport" role="region" aria-label={`Sơ đồ câu ${question.q_num}, có thể cuộn ngang`} tabIndex={0}><img src={question.visual_url} alt={question.visual_accessibility || 'Sơ đồ cho câu hỏi'} lang={languages.length ? activeLanguage : undefined} /></div><figcaption>Trên màn hình nhỏ, vuốt ngang hoặc dùng phím mũi tên để xem toàn bộ sơ đồ.</figcaption></figure> : null}
   {['single_choice', 'map_label'].includes(question.response_type) ? <div className="programme-options">{Object.entries(question.options).map(([key, label]) => <label key={key}><input type="radio" name={`programme-${testId}-q-${question.q_num}`} checked={answers[question.q_num] === key} disabled={submitting || revealing} onChange={() => update(question.q_num, key, true)} /><span lang={optionLanguage}>{!question.source_block_id || /^[A-Za-z]$/.test(key) ? <strong>{key}</strong> : null}{label}</span></label>)}</div> : null}
   {question.response_type === 'multiple_choice' ? <div className="programme-options">{Object.entries(question.options).map(([key, label]) => <label key={key}><input type="checkbox" checked={(answers[question.q_num] || '').split(',').map((value) => value.trim()).includes(key)} disabled={submitting || revealing} onChange={() => toggleMultiple(question, key)} /><span lang={optionLanguage}>{!question.source_block_id || /^[A-Za-z]$/.test(key) ? <strong>{key}</strong> : null}{label}</span></label>)}</div> : null}
-  {question.response_type === 'multi_gap_completion' ? <fieldset className="source-multiple-gaps"><legend>Điền từng chỗ trống của câu {questionLabel(question)}</legend>{question.fields?.map((field) => <label key={field.field_id}>{field.prompt}{field.word_limit ? <small>Không quá {field.word_limit} từ cho chỗ trống này.</small> : null}<input value={readSourceGapAnswers(answers[question.q_num])[field.field_id] || ''} disabled={submitting || revealing} onChange={(event) => { const next = { ...readSourceGapAnswers(answers[question.q_num]), [field.field_id]: event.target.value }; update(question.q_num, writeSourceGapAnswers(next)); }} onBlur={() => { if (pending.current[question.q_num]) window.clearTimeout(pending.current[question.q_num]); delete pending.current[question.q_num]; void save(question.q_num, answers[question.q_num] || ''); }} /></label>)}</fieldset> : null}
-  {['short_answer', 'written', 'open_rubric'].includes(question.response_type) ? <textarea rows={question.response_type === 'open_rubric' ? 5 : 2} value={answers[question.q_num] || ''} disabled={submitting || revealing} onChange={(event) => update(question.q_num, event.target.value)} onBlur={(event) => { if (pending.current[question.q_num]) window.clearTimeout(pending.current[question.q_num]); delete pending.current[question.q_num]; void save(question.q_num, event.target.value); }} placeholder="Nhập câu trả lời của bạn" /> : null}
+  {question.response_type === 'multi_gap_completion' ? <fieldset className="source-multiple-gaps"><legend>Điền từng chỗ trống của câu {questionLabel(question)}</legend>{question.fields?.map((field) => <label key={field.field_id}>{field.prompt}{field.word_limit ? <small>Không quá {field.word_limit} từ cho chỗ trống này.</small> : null}<input {...EXAM_TEXT_INPUT_PROPS} value={readSourceGapAnswers(answers[question.q_num])[field.field_id] || ''} disabled={submitting || revealing} onChange={(event) => { const next = { ...readSourceGapAnswers(answers[question.q_num]), [field.field_id]: event.target.value }; update(question.q_num, writeSourceGapAnswers(next)); }} onBlur={() => { if (pending.current[question.q_num]) window.clearTimeout(pending.current[question.q_num]); delete pending.current[question.q_num]; void save(question.q_num, answers[question.q_num] || ''); }} /></label>)}</fieldset> : null}
+  {['short_answer', 'written', 'open_rubric'].includes(question.response_type) ? <textarea {...(question.response_type === 'short_answer' ? EXAM_TEXT_INPUT_PROPS : {})} rows={question.response_type === 'open_rubric' ? 5 : 2} value={answers[question.q_num] || ''} disabled={submitting || revealing} onChange={(event) => update(question.q_num, event.target.value)} onBlur={(event) => { if (pending.current[question.q_num]) window.clearTimeout(pending.current[question.q_num]); delete pending.current[question.q_num]; void save(question.q_num, event.target.value); }} placeholder="Nhập câu trả lời của bạn" /> : null}
   <div className="programme-question-feedback-action"><button type="button" disabled={!!item || !state.form.guidanceAvailable || !answers[question.q_num]?.trim() || revealing || submitting || revealStatus[question.q_num] === 'unavailable'} onClick={() => void reveal(question.q_num)}>{item ? 'Đã đối chiếu câu này' : revealing ? 'Đang đối chiếu…' : 'Đối chiếu câu này'}</button>{revealStatus[question.q_num] === 'error' ? <p role="alert">Chưa đối chiếu được. Câu trả lời của bạn vẫn còn; hãy thử lại.</p> : null}{revealStatus[question.q_num] === 'unavailable' ? <p role="alert">Lượt luyện hoặc câu hỏi này không còn cho phép đối chiếu. <a href="/listening">Về thư viện nghe</a></p> : null}</div>
   {item ? <section className="programme-question-feedback" aria-label={`Đối chiếu câu ${question.q_num}`}>
     <div className="programme-question-feedback__status"><span>Nhìn lại câu vừa nghe</span><strong>{item.state === 'checked' ? item.correct ? 'Bạn nghe đúng từ lần đầu' : 'Đây là chỗ đáng nghe lại' : 'Tự đối chiếu với gợi ý'}</strong></div>
@@ -544,6 +624,11 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   </div>
   {mode === 'guided' ? <nav className="programme-step-actions" aria-label="Chuyển câu hỏi"><button type="button" disabled={selectedGroup === 0} onClick={() => moveToGroup(selectedGroup - 1)}>Câu trước</button><span>Có thể quay lại và sửa câu trả lời bất cứ lúc nào.</span><button type="button" disabled={selectedGroup >= groups.length - 1} onClick={() => moveToGroup(selectedGroup + 1)}>Câu tiếp theo</button></nav> : null}
 </section>;
+  const submitUncertain = submitUncertainFor === state.attemptId
+    ? <div className="programme-submit-uncertain" role="alert"><p>Chưa xác nhận được bài đã nộp hay chưa. Câu trả lời của bạn vẫn được giữ trên máy này.{submitRecheck === 'failed' ? ' Vẫn chưa kiểm tra được, hãy thử lại sau ít phút.' : ''}</p><button type="button" disabled={submitRecheck === 'checking'} onClick={() => void recheckSubmit()}>{submitRecheck === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra lại lần nộp'}</button></div>
+    : submitClosedFor === state.attemptId
+      ? <div className="programme-submit-uncertain" role="alert"><p>Lượt làm này đã đóng nên không nộp được nữa. Câu trả lời của bạn vẫn được giữ trên máy này.</p><a href={lessonHref}>Về bài học</a></div>
+      : null;
   if (roomOn) {
     // EXAMLISTENP-0069 FR-001: the one branch point, after every hook.
     const form = state.form;
@@ -588,7 +673,12 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       onSubmit={async () => {
         // FR-003: a click during a check waits for it instead of being swallowed.
         await Promise.all([...revealPromises.current.values()].map((operation) => operation.catch(() => undefined)));
-        if (!(await submit())) throw new Error('Chưa hoàn thành được. Câu trả lời của bạn vẫn còn.');
+        if (!(await submit())) {
+          // An unknown outcome closes the box so its own advice and re-check button show;
+          // the local copy stays because the submit is not confirmed.
+          if (submitHeldRef.current === attemptId) return;
+          throw new Error('Chưa hoàn thành được. Câu trả lời của bạn vẫn còn.');
+        }
         clearLocalCopy(safeLocalStorage(), { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId || '', attemptKey: attemptId });
       }}
       flush={flushRoom}
@@ -623,7 +713,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         <p>{form.replayPolicy === 'once' ? 'Bài này chỉ cho nghe một lần trong lượt làm hiện tại, không tạm dừng. Chuyển cách luyện không tạo lượt nghe mới.' : form.audioGranularity === 'whole_day' ? 'Audio toàn buổi. Bạn có thể nghe và lặp đoạn của từng câu bên dưới.' : 'Bạn có thể nghe lại toàn bài trong lúc làm hoặc sửa câu trả lời.'}</p>
       </>}
       progress={<p className="programme-learning-progress"><span>{answeredCount}/{form.questions.length} câu đã thử · {Object.keys(feedback).length} câu đã đối chiếu{supplements?.length ? ` · ${supplements.length} câu tự luyện lưu trên thiết bị` : ''}</span></p>}
-      body={<>{learningControls}{guidanceNote}{stage}</>}
+      body={<>{learningControls}{guidanceNote}{stage}{submitUncertain}</>}
     /></Suspense>;
   }
   return <Container className={`programme-runner shell${state.form.sourceDay ? ' is-source-practice' : ''}`}>
@@ -643,6 +733,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       </aside>
       {stage}
     </div>
-    <footer className="programme-submit"><span aria-live="polite">{saveState === 'saving' ? 'Đang lưu…' : saveState === 'saved' ? 'Đã lưu' : saveState === 'error' ? 'Có câu chưa lưu được — hãy thử lại' : 'Câu trả lời được tự động lưu'}{Object.keys(feedback).length ? ' · Lượt học có hỗ trợ' : ''}</span><button type="button" onClick={() => void submit()} disabled={submitting || Object.values(revealStatus).includes('revealing')}>{submitting ? 'Đang hoàn thành…' : 'Hoàn thành và xem lại'}</button></footer>
+    {submitUncertain}
+    <footer className="programme-submit"><span aria-live="polite">{submitFailed ? 'Chưa hoàn thành được. Câu trả lời đã lưu, hãy bấm lại.' : saveState === 'saving' ? 'Đang lưu…' : saveState === 'saved' ? 'Đã lưu' : saveState === 'error' ? 'Có câu chưa lưu được — hãy thử lại' : 'Câu trả lời được tự động lưu'}{Object.keys(feedback).length ? ' · Lượt học có hỗ trợ' : ''}</span><button type="button" onClick={() => void submit()} disabled={submitting || Object.values(revealStatus).includes('revealing')}>{submitting && !submitUncertain ? 'Đang hoàn thành…' : 'Hoàn thành và xem lại'}</button></footer>
   </Container>;
 }

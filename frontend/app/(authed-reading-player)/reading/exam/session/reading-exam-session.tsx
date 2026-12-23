@@ -25,7 +25,8 @@ import {
   reconcileReadingReload,
   readingReviewHref,
 } from '@/lib/reading-exam-controller.mjs';
-import { corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import { corePlayerRouteRetired, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
@@ -52,6 +53,7 @@ import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-libra
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
@@ -60,8 +62,10 @@ import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSes
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
+import { readingResultBandCell } from '@/lib/reading-result-band';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
@@ -141,6 +145,31 @@ type Attempt = {
   /** EXAMREAD-0067 FR-005: past the time limit plus grace; a missing field means not overdue. */
   submit_deadline_passed?: boolean;
 };
+
+/**
+ * The attempt is over for this tab: submitted here or elsewhere, confirmed,
+ * flushed into a mock, overdue, or closed/replaced. Shared by the D-242
+ * highlight cleanup and the D-330 leave guard so both read one condition.
+ */
+function readingAttemptFinished({ phase, submitOutcome, mockFlushed, closedAttemptId, attempt }: {
+  phase: ExamPhase;
+  submitOutcome: ExamRoomSubmitOutcome;
+  mockFlushed: boolean;
+  closedAttemptId: string | null;
+  attempt: Attempt | null;
+}) {
+  const attemptId = attempt?.attempt_id ?? null;
+  const attemptStatus = (attempt as { status?: string } | null)?.status;
+  return phase === 'results'
+    || phase === 'capture'
+    || phase === 'sealed'
+    || submitOutcome === 'confirmed'
+    || submitOutcome === 'expired_unsubmitted'
+    || mockFlushed
+    || (attemptId !== null && closedAttemptId !== null && closedAttemptId === attemptId)
+    || attemptStatus === 'submitted'
+    || attempt?.submit_deadline_passed === true;
+}
 
 function formatTime(seconds: number) {
   const mins = Math.floor(seconds / 60);
@@ -240,7 +269,7 @@ function InlineGap({ question, value, onChange }: {
       {before}
       <input
         aria-label={`Answer ${question.q_num}`}
-        autoComplete="off"
+        {...EXAM_TEXT_INPUT_PROPS}
         className="exam-q__gap exam-q__gap--inline reading-next-inline-gap"
         name={`q-${question.q_num}`}
         readOnly={!writable}
@@ -262,6 +291,34 @@ function rendersInlinePrompt(question: Question, options: Option[]) {
 // EXAMREAD-0067 FR-017 (0066): a tab that is not the writer shows its answer fields read-only (the frame also
 // disables the panes; this puts the state on the fields themselves). The legacy page is always writable.
 const ReadingWriteContext = createContext(true);
+
+function readingSelectOptions(question: Question, options: Option[]): string[] | null {
+  const type = question.question_type || '';
+  if (['matching_headings', 'matching_sentence_endings'].includes(type)
+      || (type === 'summary_completion' && options.length)) {
+    return options.map(optionValue);
+  }
+  if (type === 'matching_information') {
+    const flatLabels = question.payload?.paragraph_labels;
+    const authored = Array.isArray(flatLabels) && flatLabels.length
+      ? flatLabels : question.payload?.template?.paragraph_labels;
+    return Array.isArray(authored) && authored.length
+      ? authored.map(String)
+      : options.length ? options.map(optionValue)
+        : ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  }
+  return null;
+}
+
+function isReadingGapQuestion(question: Question, sharedOptions?: Option[]): boolean {
+  const type = question.question_type || '';
+  const options = sharedOptions?.length ? sharedOptions : questionOptions(question);
+  if (type === 'true_false_not_given' || type === 'yes_no_not_given' || type === 'mcq_single' || type === 'mcq_multi') {
+    return false;
+  }
+  if (rendersInlinePrompt(question, options)) return true;
+  return !readingSelectOptions(question, options);
+}
 
 function QuestionControl({ question, value, onChange, includePrompt = true }: {
   question: Question;
@@ -327,19 +384,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
     </div>;
   }
 
-  let selectOptions: string[] | null = null;
-  if (['matching_headings', 'matching_sentence_endings'].includes(type)
-      || (type === 'summary_completion' && options.length)) {
-    selectOptions = options.map(optionValue);
-  } else if (type === 'matching_information') {
-    const flatLabels = question.payload?.paragraph_labels;
-    const authored = Array.isArray(flatLabels) && flatLabels.length
-      ? flatLabels : question.payload?.template?.paragraph_labels;
-    selectOptions = Array.isArray(authored) && authored.length
-      ? authored.map(String)
-      : options.length ? options.map(optionValue)
-        : ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
-  }
+  const selectOptions = readingSelectOptions(question, options);
   if (selectOptions) {
     return (
       <select className="exam-q__select" aria-label={`Answer ${question.q_num}`} value={value} disabled={!writable} onChange={(event) => onChange(event.target.value)}>
@@ -352,7 +397,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   return (
     <input
       aria-label={`Answer ${question.q_num}`}
-      autoComplete="off"
+      {...EXAM_TEXT_INPUT_PROPS}
       className="exam-q__gap"
       name={`q-${question.q_num}`}
       placeholder="Type your answer…"
@@ -389,6 +434,11 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
         {question.payload?.image_url ? <img className="exam-diagram-image" src={question.payload.image_url} alt={`Question ${question.q_num} diagram`} /> : null}
         {!hasInlinePrompt ? <p className="exam-q__prompt">{question.prompt || ''}</p> : null}
         <QuestionControl question={question} value={answer} onChange={onAnswer} />
+        {isReadingGapQuestion(question) ? (
+          <p className="lr-telex-hint" role="status">
+            {hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}
+          </p>
+        ) : null}
         {saveState ? <small role="status" aria-live="polite">
           {saveState === 'pending' ? 'Saving…' : saveState === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
         </small> : null}
@@ -515,12 +565,20 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
     return nodes;
   };
 
+  const showTelexSlot = run.some((question) => isReadingGapQuestion(question, sharedOptions));
+  const telexHint = showTelexSlot ? (
+    <p className="lr-telex-hint" role="status">
+      {run.some((question) => hasVietnameseLetters(answers.get(question.q_num) || '')) ? TELEX_WARNING_TEXT : ''}
+    </p>
+  ) : null;
+
   const tableHeaders = Array.isArray(first.payload?.template?.headers)
     ? first.payload.template.headers : [];
   const tableRows = Array.isArray(first.payload?.template?.rows)
     ? first.payload.template.rows : [];
+  let content: ReactNode;
   if (type === 'table_completion' && tableHeaders.length && tableRows.length) {
-    return <div className="exam-summary-table-wrap" data-question-type={type}>
+    content = <div className="exam-summary-table-wrap" data-question-type={type}>
       <table className="exam-summary-table">
         {first.payload?.template?.heading ? <caption>{String(first.payload.template.heading)}</caption> : null}
         <thead><tr>{tableHeaders.map((header: any, index: number) => <th scope="col" key={index}>{String(header ?? '')}</th>)}</tr></thead>
@@ -533,16 +591,13 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
         })}</tr>)}</tbody>
       </table>
     </div>;
-  }
-
-  if (MONO_COMPLETION_TYPES.has(type)) {
-    return <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
+  } else if (MONO_COMPLETION_TYPES.has(type)) {
+    content = <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
       <div className="exam-summary__mono">{renderTemplate(summary, 'mono')}</div>
     </div>;
-  }
-  if (STRUCTURED_COMPLETION_TYPES.has(type)) {
+  } else if (STRUCTURED_COMPLETION_TYPES.has(type)) {
     const lines = summary.split('\n').map((line) => line.trim()).filter(Boolean);
-    return <div className="exam-gap-box exam-gap-box--summary exam-gap-box--notes" data-question-type={type}>
+    content = <div className="exam-gap-box exam-gap-box--summary exam-gap-box--notes" data-question-type={type}>
       {lines.map((line, index) => {
         const bullet = /^[••\-*]\s+(.*)$/.exec(line);
         const className = bullet ? 'exam-note__bullet'
@@ -551,10 +606,12 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
         return <div className={className} key={`${index}-${line}`}>{renderTemplate(bullet?.[1] || line, `line-${index}`)}</div>;
       })}
     </div>;
+  } else {
+    content = <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
+      <p className="exam-summary__prose">{renderTemplate(summary, 'prose')}</p>
+    </div>;
   }
-  return <div className="exam-gap-box exam-gap-box--summary" data-question-type={type}>
-    <p className="exam-summary__prose">{renderTemplate(summary, 'prose')}</p>
-  </div>;
+  return <>{content}{telexHint}</>;
 }
 
 function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, currentQuestion, onAnswer, onFlag, onCurrent }: Omit<QuestionRunProps, 'part'>) {
@@ -580,7 +637,7 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
       <span className="exam-diagram-row__prompt">{plainDiagramPrompt(question.prompt)}</span>
       <input
         aria-label={`Answer ${question.q_num}`}
-        autoComplete="off"
+        {...EXAM_TEXT_INPUT_PROPS}
         className="exam-diagram-row__input"
         name={`q-${question.q_num}`}
         readOnly={!writable}
@@ -590,6 +647,9 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
       <button className="reading-next-flow-flag" type="button" aria-label={`Flag question ${question.q_num} for review`} aria-pressed={flagged.has(question.q_num)} disabled={!flagReady} onClick={() => onFlag(question.q_num)}>⚑</button>
       <SaveHint state={saveStates.get(question.q_num)} />
     </li>)}</ol>
+    <p className="lr-telex-hint" role="status">
+      {run.some((question) => hasVietnameseLetters(answers.get(question.q_num) || '')) ? TELEX_WARNING_TEXT : ''}
+    </p>
   </div>;
 }
 
@@ -742,7 +802,9 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
   const score = Number.isFinite(Number(result?.score)) ? Number(result.score) : rows.filter((row: any) => row.correct).length;
   const outcomes = examResultOutcomes(rows);
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
-  const isGeneralTrainingRaw = (result?.module || module) === 'general_training' && result?.band_estimate == null;
+  const bandCell = readingResultBandCell({
+    band: result?.band_estimate, score, maxScore, isGeneralTraining: (result?.module || module) === 'general_training',
+  });
   return (
     <main className="exam-result-shell reading-next-state">
       <section className="exam-result-page" aria-labelledby="reading-result-title">
@@ -757,9 +819,9 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
-            <span>{isGeneralTrainingRaw ? 'Điểm thô' : 'Band ước lượng'}</span>
-            <strong>{isGeneralTrainingRaw ? `${score}/${maxScore}` : (result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1))}</strong>
-            <small>{isGeneralTrainingRaw ? 'General Training · chưa quy đổi band' : 'Kết quả luyện tập'}</small>
+            <span>{bandCell.label}</span>
+            <strong>{bandCell.value}</strong>
+            <small>{bandCell.note}</small>
           </div>
           <div className="exam-result-metrics">
             <div><span>Đúng</span><strong>{score}<small>/{maxScore}</small></strong></div>
@@ -829,11 +891,18 @@ export function readingSubmitAnswers({
   return out;
 }
 
+const READING_REIMPORT_IN_PROGRESS_CODE = 'reading_reimport_in_progress';
+const READING_REIMPORT_503_FALLBACK =
+  'Đề đang được cập nhật nên chưa thể chấm bài lúc này. Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút.';
+
 export function ReadingExamSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof readingExamParams> | null>(null);
   const [phase, setPhase] = useState<ExamPhase>('loading');
+  // D-442: attempt pinned to the removed legacy page; show the notice, never navigate there.
+  const [retiredAttempt, setRetiredAttempt] = useState(false);
   const [error, setError] = useState('');
+  const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [test, setTest] = useState<ReadingTest | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [resumeAvailable, setResumeAvailable] = useState(false);
@@ -890,6 +959,7 @@ export function ReadingExamSession() {
   const [passwordNeeded, setPasswordNeeded] = useState(false);
   const [passwordWrong, setPasswordWrong] = useState(false);
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
+  const [expiredError, setExpiredError] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [ask, setAsk] = useState<ReadingAskItem[]>([]);
   const passwordTriedRef = useRef(false);
@@ -1045,6 +1115,11 @@ export function ReadingExamSession() {
       headers: params.share ? anonHeaders() : undefined,
     });
     if (canonical !== 'next') {
+      if (corePlayerRouteRetired('reading_exam', canonical)) {
+        reportRetiredCorePlayerAttempt('reading_exam', attemptId);
+        setRetiredAttempt(true);
+        return false;
+      }
       window.location.replace(corePlayerUrl('reading_exam', canonical, readingPlayerQuery(params)));
       return false;
     }
@@ -1121,7 +1196,9 @@ export function ReadingExamSession() {
 
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
+    setRetiredAttempt(false);
     setError('');
+    setSubmitNotice(null);
     setPasswordNeeded(false);
     setCambridgeBlocked(false);
     setPhase('loading');
@@ -1173,6 +1250,7 @@ export function ReadingExamSession() {
         }
       }
     }
+    setExpiredError(false);
     setError(params.share && [403, 404].includes(caught?.status)
       ? 'Liên kết chia sẻ này đã hết hạn hoặc không hợp lệ.'
       : 'Không tải được bài thi. Kiểm tra kết nối và thử lại.');
@@ -1315,6 +1393,7 @@ export function ReadingExamSession() {
     answersRef.current = restored;
     setAnswers(new Map(restored));
     setResult(null);
+    setExpiredError(false);
     setSubmitOpen(false);
     setSubmitOutcome('idle');
     setMockFlushed(false);
@@ -1374,11 +1453,11 @@ export function ReadingExamSession() {
   // FR-005: an attempt past its submit deadline can no longer be sent, so its device copy goes (once per attempt).
   const overdueClearedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!roomOn || phase !== 'prestart' || !resumeAvailable || attempt?.submit_deadline_passed !== true || !copyScope) return;
+    if (phase !== 'prestart' || !resumeAvailable || attempt?.submit_deadline_passed !== true || !copyScope) return;
     if (overdueClearedRef.current === attempt.attempt_id) return;
     overdueClearedRef.current = attempt.attempt_id;
     clearLocalCopy(deviceStorage(), copyScope);
-  }, [attempt, copyScope, deviceStorage, phase, resumeAvailable, roomOn]);
+  }, [attempt, copyScope, deviceStorage, phase, resumeAvailable]);
 
   /**
    * `previousId` is the attempt shown now, used to tell "still the old one" from "replaced" when a reply is lost.
@@ -1457,6 +1536,7 @@ export function ReadingExamSession() {
       }
       const shareStartRateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
       const detail = caught?.detail;
+      setExpiredError(false);
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
         : 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.');
@@ -1515,48 +1595,6 @@ export function ReadingExamSession() {
     } else flagApi.toggle(qNum);
   }, [flagApi.toggle, params?.adminPreview, phase]);
 
-  const submit = useCallback(async () => {
-    if (!attempt || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
-    setSubmitOpen(false);
-    setPhase('submitting');
-    try {
-      await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-      const body = {
-        answers: readingSubmitAnswers({
-          coordinator: coordinatorRef.current,
-          answers: answersRef.current,
-          serverAnswers: serverAnswersRef.current,
-        }),
-      };
-      const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
-      const accessHeaders = params?.share ? anonHeaders() : undefined;
-      const response = await coreOperationRequest({
-        accountId: params?.share ? null : user?.id, method: 'POST', path, input: body,
-        anonymousScope: params?.share ? anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'] }) : null,
-        acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
-      }, (headers: Record<string, string>) => window.api.postWith(
-        path, body, { ...accessHeaders, ...headers }, { noRedirect: !!params?.share },
-      ));
-      const hook = (window as any).MockHook;
-      if (hook?.isSealedResponse?.(response)) {
-        setPhase('sealed');
-        if (!params?.mockEmbed) hook.showSealedAndReturn('reading');
-        return;
-      }
-      if (response?.post_test_capture_required) {
-        setResult(response);
-        setPhase('capture');
-        return;
-      }
-      setResult(response);
-      setPhase('results');
-    } catch (caught: any) {
-      setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
-      setPhase('error');
-    }
-  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, phase, user?.id]);
-
-  // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
   const pastGrace = useCallback(() => !!attempt
     && Date.now() + clockOffsetMsRef.current > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
 
@@ -1600,6 +1638,92 @@ export function ReadingExamSession() {
     }
   }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
 
+  const submit = useCallback(async () => {
+    if (!attempt || submittingRef.current || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
+    submittingRef.current = true;
+    setSubmitOpen(false);
+    setSubmitNotice(null);
+    setExpiredError(false);
+    setPhase('submitting');
+    try {
+      await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
+      const body = {
+        answers: readingSubmitAnswers({
+          coordinator: coordinatorRef.current,
+          answers: answersRef.current,
+          serverAnswers: serverAnswersRef.current,
+        }),
+      };
+      const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
+      const accessHeaders = params?.share ? anonHeaders() : undefined;
+      const response = await coreOperationRequest({
+        accountId: params?.share ? null : user?.id, method: 'POST', path, input: body,
+        anonymousScope: params?.share ? anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'] }) : null,
+        acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
+      }, (headers: Record<string, string>) => window.api.postWith(
+        path, body, { ...accessHeaders, ...headers }, { noRedirect: !!params?.share },
+      ));
+      setSubmitNotice(null);
+      const hook = (window as any).MockHook;
+      if (hook?.isSealedResponse?.(response)) {
+        setPhase('sealed');
+        if (!params?.mockEmbed) hook.showSealedAndReturn('reading');
+        return;
+      }
+      if (response?.post_test_capture_required) {
+        setResult(response);
+        setPhase('capture');
+        return;
+      }
+      setResult(response);
+      setPhase('results');
+    } catch (caught: any) {
+      const isReimportCode = caught?.detail?.error_code === READING_REIMPORT_IN_PROGRESS_CODE;
+      const isReimport503 =
+        caught?.status === 503
+        || isReimportCode;
+      // READING-MANUAL-SUBMIT-RECOVER-1: unless the server said the paper is being re-imported (it did not take the
+      // submit), a lost or failed reply may hide a stored submit. One GET; only this attempt's stored result counts.
+      const stored = isReimportCode ? null : await recoverSubmitted();
+      if (stored && stored.attempt_id === attempt.attempt_id) {
+        setSubmitNotice(null);
+        setExpiredError(false);
+        setResult(stored);
+        setPhase('results');
+        return;
+      }
+      if (isReimport503) {
+        if (readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes) === 0) {
+          autoSubmittedRef.current = true;
+        }
+        const rawDetailMessage = typeof caught?.detail?.message === 'string' ? caught.detail.message.trim() : '';
+        const rawErrorMessage =
+          typeof caught?.message === 'string' && caught.message.trim() && !/^HTTP\s+503$/i.test(caught.message.trim())
+            ? caught.message.trim()
+            : '';
+        setSubmitNotice(rawDetailMessage || rawErrorMessage || READING_REIMPORT_503_FALLBACK);
+        setPhase('inprogress');
+        return;
+      }
+      if (caught?.status === 422 && pastGrace()) {
+        const live = await readAttemptState();
+        if (live.state === 'in_progress' && live.deadlinePassed === true) {
+          setExpiredError(true);
+          setError('Bài này đã hết giờ trước khi được nộp nên không có điểm.');
+          setPhase('error');
+          return;
+        }
+      }
+      setExpiredError(false);
+      setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
+      setPhase('error');
+    } finally {
+      submittingRef.current = false;
+    }
+  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
+
+  // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
+
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
     if (
@@ -1616,7 +1740,13 @@ export function ReadingExamSession() {
     if (auto) setSubmitOutcome('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-      const body = { answers: [...answersRef.current].map(([q_num, user_answer]) => ({ q_num, user_answer })) };
+      const body = {
+        answers: readingSubmitAnswers({
+          coordinator: coordinatorRef.current,
+          answers: answersRef.current,
+          serverAnswers: serverAnswersRef.current,
+        }),
+      };
       const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
       const accessHeaders = params?.share ? anonHeaders() : undefined;
       const response = await coreOperationRequest({
@@ -1955,6 +2085,13 @@ export function ReadingExamSession() {
   const unsavedFailed = [...saveStates.values()].filter((state) => state === 'failed').length;
   const unsavedRetrying = [...saveStates.values()].filter((state) => state === 'retrying').length;
   const unsavedPending = [...saveStates.values()].filter((state) => state === 'pending').length;
+  const attemptFinished = readingAttemptFinished({ phase, submitOutcome, mockFlushed, closedAttemptId, attempt });
+  // D-330: the normal surface asks before the tab closes or the page changes
+  // while answers are still unsaved; the exam room keeps its own shell guard.
+  useUnsavedAnswersLeaveGuard(
+    phase === 'inprogress' && !roomOn && !params?.adminPreview && !attemptFinished
+    && unsavedPending + unsavedRetrying + unsavedFailed > 0,
+  );
   const total = test?.total_questions || test?.questions.length || 0;
   const backHref = params?.adminPreview ? '/admin/mock-exams#test-library' : readingLibraryHref(params?.from, params?.sittingId);
 
@@ -2050,19 +2187,7 @@ export function ReadingExamSession() {
 
     if (!currId) return;
 
-    const attemptStatus = (attempt as { status?: string } | null)?.status;
-    const isFinished =
-      phase === 'results'
-      || phase === 'capture'
-      || phase === 'sealed'
-      || submitOutcome === 'confirmed'
-      || submitOutcome === 'expired_unsubmitted'
-      || mockFlushed
-      || (closedAttemptId !== null && closedAttemptId === currId)
-      || attemptStatus === 'submitted'
-      || attempt?.submit_deadline_passed === true;
-
-    if (isFinished) {
+    if (attemptFinished) {
       clearHighlightStore(storage, currId);
       highlightStoreRef.current = {};
       highlightRangesRef.current = [];
@@ -2076,7 +2201,7 @@ export function ReadingExamSession() {
     if (phase === 'inprogress' || phase === 'prestart') {
       trackedHighlightAttemptRef.current = currId;
     }
-  }, [attempt, closedAttemptId, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
+  }, [attempt, attemptFinished, closedAttemptId, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
 
   // Rebuild CSS.highlights Ranges whenever passage, rendered HTML, or stored spans change.
   useEffect(() => {
@@ -2319,6 +2444,7 @@ export function ReadingExamSession() {
     else if (button.right > viewport.right - 4) strip.scrollLeft += button.right - viewport.right + 4;
   }, [currentQuestion, currentPart, phase]);
 
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={backHref} className="exam-state-shell reading-next-state" />;
   if (phase === 'results') return <ResultView
     result={result}
     title={test?.title || 'IELTS Reading Practice Test'}
@@ -2563,7 +2689,16 @@ export function ReadingExamSession() {
       ) : (
         <main className="exam-state-shell reading-next-state">
           <p className="exam-state-msg exam-state-msg--error" role="alert">{error}</p>
-          <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="exam-btn" href={backHref}>← Về danh sách đề</a></div>
+          <div className="reading-next-error-actions">
+            {expiredError ? (
+              !(isFullReadingEntry && !allowNarrowSectionEntry) ? (
+                <button className="exam-btn exam-btn--primary" type="button" onClick={() => void startFreshIfAllowed()}>Làm lượt mới</button>
+              ) : null
+            ) : (
+              <button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button>
+            )}
+            <a className="exam-btn" href={backHref}>← Về danh sách đề</a>
+          </div>
         </main>
       )) : null}
       {phase === 'prestart' && admissionRequired ? (
@@ -2601,13 +2736,24 @@ export function ReadingExamSession() {
               <h1 className="exam-card__title">{test.title}</h1>
               <div className="exam-card__meta">{test.passages.length} passages · {total} questions · {test.time_limit_minutes} minutes</div>
               <div className="exam-rules"><h3>Before you start</h3><ul><li>The timer runs continuously once you start.</li><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>Your answers are submitted automatically when time runs out.</li></ul></div>
+              {resumeAvailable && attempt?.submit_deadline_passed === true ? (
+                <p className="exam-card__note" role="status">Your previous attempt ran out of time while you were away. It could not be submitted and has no score.</p>
+              ) : null}
               <div className="reading-next-prestart-actions">
                 <a className="exam-btn" href={backHref}>← Back</a>
-                {resumeAvailable ? <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button> : null}
+                {resumeAvailable && attempt?.submit_deadline_passed !== true ? (
+                  <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button>
+                ) : null}
                 {!(isFullReadingEntry && !allowNarrowSectionEntry) ? (
-                  <button className="exam-btn" type="button" onClick={() => {
-                    if (!resumeAvailable || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFreshIfAllowed();
-                  }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+                  <button
+                    className={resumeAvailable && attempt?.submit_deadline_passed === true ? 'exam-btn exam-btn--primary' : 'exam-btn'}
+                    type="button"
+                    onClick={() => {
+                      if (!resumeAvailable || attempt?.submit_deadline_passed === true || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) {
+                        void startFreshIfAllowed();
+                      }
+                    }}
+                  >{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
                 ) : null}
               </div>
             </div>
@@ -2685,6 +2831,19 @@ export function ReadingExamSession() {
               </div>;
             })}
           </div>
+          {submitNotice ? (
+            <div className="reading-next-save-banner" role="alert">
+              <span>{submitNotice}</span>
+              <button
+                className="exam-btn exam-btn--primary"
+                type="button"
+                disabled={phase === 'submitting'}
+                onClick={() => void submit()}
+              >
+                Nộp lại
+              </button>
+            </div>
+          ) : null}
           {saveStates.size ? <p className="reading-next-save-banner" role="status">
             {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
             {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}

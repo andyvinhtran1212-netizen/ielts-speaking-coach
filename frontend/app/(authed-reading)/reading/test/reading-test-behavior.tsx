@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 
+import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
@@ -180,7 +182,9 @@ function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
       key: `${href}-${index}`,
       title: textValue(raw.title) || 'Bài thi Reading',
       kind: textValue(raw.kind) || 'Bài đã nộp',
-      submittedAt: textValue(raw.submitted_at).slice(0, 10),
+      // LIS-ANALYTICS-VN-DATE-1: dd/mm/yyyy on the Vietnam calendar day;
+      // a missing or unreadable date stays '' so the card says "ĐÃ NỘP".
+      submittedAt: formatVnDate(textValue(raw.submitted_at)) ?? '',
       scoreText: formatAttemptResult(raw.result),
       href,
     }];
@@ -204,6 +208,8 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [resumeItems, setResumeItems] = useState<ResumeReadingItem[]>([]);
   const [recentAttempts, setRecentAttempts] = useState<RecentReadingAttempt[]>([]);
+  const [historyRetryToken, setHistoryRetryToken] = useState(0);
+  const [historyFailed, setHistoryFailed] = useState(false);
 
   useEffect(() => {
     if (!accountKey) {
@@ -255,6 +261,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
     if (!accountKey) {
       setResumeItems([]);
       setRecentAttempts([]);
+      setHistoryFailed(false);
       return undefined;
     }
 
@@ -277,12 +284,13 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));
+          setHistoryFailed(false);
         }
-      } catch {
-        if (!disposed) {
-          setResumeItems([]);
-          setRecentAttempts([]);
-        }
+      } catch (caught: unknown) {
+        // D-419: say so instead of silently hiding the resume card and history.
+        // Keep what was already shown; an abort on unmount is not a failure.
+        if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
+        setHistoryFailed(true);
       }
     })();
 
@@ -290,7 +298,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, historyRetryToken]);
 
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
@@ -311,6 +319,12 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       structureCount={structureLabel}
       durationCount={durationLabel}
     >
+      {historyFailed ? (
+        <p className="rv-error" id="reading-history-error" role="status">
+          Chưa tải được bài đang làm và lịch sử.{' '}
+          <button type="button" onClick={() => setHistoryRetryToken((value) => value + 1)}>Thử lại</button>
+        </p>
+      ) : null}
       {resumeItems.length ? (
         <section className="rv-library rv-resume" id="reading-resume" aria-labelledby="rv-resume-title">
           <header className="rv-library__toolbar">
@@ -370,10 +384,22 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         <div className="rv-empty" id="state-loading">Đang chuẩn bị đề thi…</div>
       ) : null}
       {state.status === 'ready' && !state.tests.length ? (
-        <div className="rv-empty" id="state-empty">Chưa có bài thi nào.</div>
+        <div className="rv-empty" id="state-empty">
+          <p>Chưa có bài thi nào.</p>
+          <p style={{ marginTop: 8 }}>
+            Bạn có thể luyện{' '}
+            <Link
+              href="/reading/vocab"
+              style={{ color: 'var(--av-primary)', fontWeight: 600, textDecoration: 'underline' }}
+            >
+              Đọc theo từ vựng
+            </Link>
+            {' '}hoặc chọn nhóm bài luyện khác ở phía trên.
+          </p>
+        </div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">

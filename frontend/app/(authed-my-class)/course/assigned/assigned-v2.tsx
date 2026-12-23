@@ -31,7 +31,9 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import {
   ACTION_LABELS,
@@ -65,7 +67,10 @@ const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' }) ?? '/speaking';
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
-const OVERDUE_NOTE = 'Giáo viên vẫn nhận bài nộp trễ đến ngày ghi ở từng bài. Bài nộp sau hạn được ghi "Nộp trễ" kèm số ngày.';
+// D-439: one sentence for every skill. Whether a late row is still accepted is
+// the row's own `accepting` flag (student_assigned.py), so the note promises
+// nothing per skill; the row shows "Nộp trễ" or "Không còn nhận bài" itself.
+const OVERDUE_NOTE = 'Bài nào còn nhận sẽ có nút làm bài và được ghi "Nộp trễ" kèm số ngày; bài đã đóng hiện "Không còn nhận bài".';
 const REPRACTICE_NOTE = 'Bài trong khoá luyện lại không phải bài được giao: không có hạn nộp, không vào danh sách bài được giao. '
   + 'Bài Writing vẫn được AI chấm, giáo viên duyệt rồi trả; Speaking AI chấm, trả ngay. Cả hai dùng lượt lớp cấp cho bạn kèm mã.';
 const GRADING_STEPS = [
@@ -281,8 +286,8 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)
-        : caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+        : learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       clearOpening();
     }
   }, [accountId, clearOpening, router]);
@@ -329,7 +334,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
   }
 
   return (
-    <div className={`av2-root ${styles.page}`}>
+    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
       <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
