@@ -51,7 +51,7 @@ const PAGE_SPEC = {
   '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: ['/css/admin-mock-reviews-next.css', '/css/admin-exam-ops-next.css'] },
   '/admin/mock-tests': { active: 'mock-tests', sheets: ['/css/admin-mock-tests-next.css', '/css/admin-exam-ops-next.css'] },
   '/admin/writing': { active: 'writing', sheets: ['/css/admin-writing-hub-next.css'] },
-  '/admin/writing/new': { active: 'writing', sheets: ['/css/admin-writing-new-next.css'] },
+  '/admin/writing/new': { active: 'writing', sheets: [] },
 };
 const PAGES = Object.keys(PAGE_SPEC);
 // The 4 admin base sheets owned by (authed-admin)/layout.tsx, in order.
