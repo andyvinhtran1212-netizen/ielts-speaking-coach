@@ -142,6 +142,7 @@ it('Writing dashboard failed essay pill and submit notices say "giáo viên", ne
       getWith: vi.fn(async () => ({ assignments: [], essays: [] })),
     };
     (window as any).WritingSubmitReceipt = {
+      read: () => null,
       begin: (_acc: string, _asg: string, essayText: string) => ({
         account: 'learner-1',
         assignmentId: 'a-1',
