@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
+import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
@@ -129,6 +130,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
       <p>{s.meta}</p>
       <h2>{s.promptTitle}</h2>
       <p className={styles.prompt}>{s.promptText}</p>
+      {s.taskType === 'task1_academic' && !timed ? <Task1LearnLinks className={styles.prompt} /> : null}
       {s.promptImageUrl ? <img className={styles.chart} src={s.promptImageUrl} alt="Biểu đồ hoặc hình minh họa của đề Writing Task 1" /> : null}
       {s.promptImageFailed ? (
         <Notice kind="warning" live="alert" action={<Button variant="secondary" size="sm" onClick={() => void controller.retryImage()}>Tải lại hình</Button>}>
