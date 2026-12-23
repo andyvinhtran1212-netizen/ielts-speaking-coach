@@ -85,6 +85,13 @@ read-only inventory; it grants no deletion approval.
 |---|---|---|
 | `frontend/tests/library-shelves.test.mjs` | Retired source-reading assertions `assert.match(frame, /<SessionShell /)` and `assert.match(frame, /from '@\/components\/ui\/shell\/session-shell'/)` per `TESTPOLICY-0057`. | `frontend/tests/react/ui/session-shell-remount-661.test.tsx` (behavioral verification of `LibraryFrame` single `SessionShell` mount preservation across hydration/same-user refresh and remount on session boundaries). |
 
+## Mục 726 PR A (D-862) — L3 Reading list behavioral replacement — 2026-12-23
+
+| Test file | Retired source inspection | Covered by |
+|---|---|---|
+| `frontend/tests/admin-polish.test.mjs` | Retired `_l3_test_rows(status, fetch_count - 1)` source regex (`TESTPOLICY-0057`). | `backend/tests/test_admin_list_current_726.py::test_reading_list_without_library_groups_l3_tests_excludes_raw_passages_and_sorts_by_updated_at`. |
+| `frontend/tests/l3-action-consistency.test.mjs` | Retired `_l3_test_rows(status, fetch_count - 1)` source regex (`TESTPOLICY-0057`). | `backend/tests/test_admin_list_current_726.py::test_reading_list_without_library_groups_l3_tests_excludes_raw_passages_and_sorts_by_updated_at`. |
+
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
 Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:
