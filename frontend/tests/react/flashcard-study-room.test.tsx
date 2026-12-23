@@ -121,6 +121,7 @@ describe('flag on: a stack that does not load', () => {
     openStack('nonsense');
     render(<FlashcardStudyPlayer />);
     const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Liên kết này bị thiếu hoặc không đúng. Bạn chọn bộ thẻ khác nhé.');
     expect(within(alert).queryByRole('button', { name: 'Tải lại' })).toBeNull();
     expect(within(alert).getByRole('link', { name: 'Chọn bộ khác' })).toBeTruthy();
   });
@@ -307,6 +308,143 @@ describe('flag on: personal stack', () => {
   });
 });
 
+describe('flag on: a rating the server does not take', () => {
+  const GONE = 'Từ này không còn trong sổ từ của bạn.';
+  const QUOTA = 'Bạn đã dùng hết lượt ôn hôm nay. Đánh giá thẻ này chưa được lưu; các đánh giá trước đó đã lưu. Lượt mới có từ 0 giờ.';
+  const REFUSED = 'Máy chủ không nhận đánh giá này.';
+  const NETWORK = 'Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.';
+  const answer = (status: number, detail: unknown) => () => new Response(JSON.stringify({ detail }), { status });
+  const gone = answer(404, 'Vocabulary entry not found.');
+  const refused = answer(422, 'Unprocessable error');
+  const limit = (exercise_type: string) => answer(429, { error: 'rate_limit_exceeded', message: 'Daily limit of 500 flashcard reviews reached.', exercise_type });
+  const accepted = (id: string) => new Response(JSON.stringify(receipt(id)), { status: 200 });
+  const turnAndRate = (name = 'Nhớ') => {
+    fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+    fireEvent.click(rate(name));
+  };
+  const serveCards = (count: number) => {
+    const real = globalThis.fetch;
+    const cards = Array.from({ length: count }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, headword: `word-${i + 1}`, definition_vi: 'nghĩa', source_type: 'manual', review: null }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => (
+      url.includes('/api/flashcards/stacks/') ? new Response(JSON.stringify({ stack_id: 'auto:due', cards })) : real(url, init)
+    )));
+  };
+  const leaveAsks = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it.each([
+    ['no network', () => { throw new TypeError('Failed to fetch'); }, NETWORK, true, false],
+    ['404', gone, GONE, false, true],
+    ['no reviews left today', limit('FLASHCARD'), QUOTA, false, false],
+    ['429 for another reason', answer(429, 'Too many requests error'), NETWORK, true, false],
+    ['429 for another limit', limit('D1'), NETWORK, true, false],
+    ['another 4xx', refused, REFUSED, true, true],
+    ['a receipt of the wrong shape', () => new Response('{}'), NETWORK, true, false],
+  ])('%s: the right words and the right way on', async (_name, fail, copy, retry, skip) => {
+    reviewResponse = fail as () => Response;
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 2/);
+    turnAndRate();
+    await screen.findByText(copy);
+    expect(document.body.textContent).not.toMatch(/failed to fetch|not found|HTTP \d|error|daily limit|too many/i);
+    expect(Boolean(screen.queryByRole('button', { name: 'Thử lưu lại' }))).toBe(retry);
+    expect(Boolean(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' }))).toBe(skip);
+    // The bar says "đang thử lại" only when sending again is the way on.
+    expect(Boolean(screen.queryByText(/đang thử lại/))).toBe(retry && !skip);
+    // Whatever the reason, neither a button nor a number key sends another rating.
+    for (const name of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) expect(rate(name).disabled).toBe(true);
+    for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(document.body, { key });
+    await act(async () => {});
+    expect(reviews).toHaveLength(1);
+  });
+
+  it('after a skip the next card must be turned before it is rated, and the end counts what is left', async () => {
+    reviewResponse = (id) => (id === CARD_A ? gone() : accepted(id));
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 2/);
+    turnAndRate();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+    await screen.findByText(/Thẻ 1 trên 1/);
+    expect(screen.queryByText(GONE)).toBeNull();
+    expect(rate('Nhớ').disabled).toBe(true);
+    fireEvent.keyDown(document.body, { key: '3' });
+    await act(async () => {});
+    expect(reviews).toHaveLength(1);
+    turnAndRate();
+    await screen.findByText('Xong 1 thẻ. Hôm nay không còn thẻ đến hạn.');
+    expect(reviews.map((r) => r.id)).toEqual([CARD_A, CARD_B]);
+  });
+
+  it('skipping the last card goes to the summary', async () => {
+    reviewResponse = (id) => (id === CARD_B ? gone() : accepted(id));
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 2/);
+    turnAndRate('Khó nhớ');
+    await screen.findByText(/Thẻ 2 trên 2/);
+    turnAndRate();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+    await screen.findByText('Xong 1 thẻ. Hôm nay không còn thẻ đến hạn.');
+    expect(screen.getByText('Khó nhớ').parentElement?.textContent).toContain('1 thẻ');
+  });
+
+  it.each([['404: the word is no longer due', gone, 40], ['another 4xx: the card is still due', refused, 41]])(
+    '60 due cards, one skipped after a %s', async (_name, fail, left) => {
+      serveCards(60);
+      let first = true;
+      reviewResponse = (id) => { if (first) { first = false; return fail(); } return accepted(id); };
+      render(<FlashcardStudyPlayer />);
+      await screen.findByText(/Thẻ 1 trên 20/);
+      turnAndRate();
+      fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+      for (let i = 1; i <= 19; i += 1) {
+        await screen.findByText(new RegExp(`Thẻ ${i} trên 19`));
+        turnAndRate();
+      }
+      await screen.findByText(`Xong 19 thẻ. Còn ${left} thẻ đến hạn hôm nay.`);
+    });
+
+  it('a stack of one deleted word ends on the empty screen, with nothing said to be left', async () => {
+    serveCards(1);
+    reviewResponse = gone;
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 1/);
+    turnAndRate();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+    await screen.findByRole('heading', { name: 'Chưa có thẻ để học' });
+    expect(document.body.textContent).not.toMatch(/còn \d+ thẻ/i);
+  });
+
+  it('no reviews left: the bar does not say "Chưa lưu" and leaving does not ask', async () => {
+    reviewResponse = limit('FLASHCARD');
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 2/);
+    turnAndRate();
+    await screen.findByText(QUOTA);
+    expect(screen.queryByText(/^Chưa lưu/)).toBeNull();
+    expect(leaveAsks()).toBe(false);
+    expect(document.querySelectorAll('dialog[open]')).toHaveLength(0);
+    expect(screen.getByRole('link', { name: 'Chọn bộ khác' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Thoát/ }));
+    await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/vocabulary/flashcards'));
+    expect(document.querySelectorAll('dialog[open]')).toHaveLength(0);
+  });
+
+  it('signed in again, then refused: the sign-in box closes and the reason shows', async () => {
+    reviewResponse = answer(401, 'expired');
+    render(<FlashcardStudyPlayer />);
+    await screen.findByText(/Thẻ 1 trên 2/);
+    turnAndRate();
+    await waitFor(() => expect(document.querySelector('dialog[open]')).not.toBeNull());
+    reviewResponse = gone;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await screen.findByText(GONE);
+    await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  });
+});
+
 describe('flag on: public stack', () => {
   it('locks both marks until the card is turned; the long back keeps the marks in view', async () => {
     openStack('wiki:environment');
@@ -343,6 +481,16 @@ describe('flag off: the page as today', () => {
     render(<FlashcardStudyPlayer />);
     expect((await screen.findByRole('alert')).textContent).toContain('Stack not found.');
     expect(screen.queryByRole('button', { name: 'Tải lại' })).toBeNull();
+  });
+
+  it('keeps its own words when the server does not take a rating, and no skip', async () => {
+    setFlag(false);
+    reviewResponse = () => new Response(JSON.stringify({ detail: 'Vocabulary entry not found.' }), { status: 404 });
+    render(<FlashcardStudyPlayer />);
+    await screen.findAllByText('resilient');
+    fireEvent.keyDown(document.body, { key: '3' });
+    await screen.findByText(/Chưa lưu được đánh giá: Vocabulary entry not found\./);
+    expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });
 
   it('renders the old player; rating is not gated by the flip', async () => {
