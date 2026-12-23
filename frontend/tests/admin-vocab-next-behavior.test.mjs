@@ -12,18 +12,16 @@ const CLIENT = read('app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'stats', 
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(vocab)', 'layout.tsx');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const OVERVIEW = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
-const LEGACY_HUB = read('public', 'pages', 'admin', 'vocab', 'index.html');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('Admin Vocabulary native ownership', () => {
-  test('owns clean hub and stats routes while retaining rollback HTML', () => {
+  test('owns clean hub and stats routes', () => {
+    // Legacy public/pages/admin/vocab/index.html retired before v2 migration (TESTPOLICY-0057).
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(STATS_PAGE, /<AdminAccessGate>/);
     assert.match(CHROME, /section: 'vocab',[^\n]*href: '\/admin\/vocab'/);
     assert.match(CHROME, /slug: 'stats'[^\n]*href: '\/admin\/vocab\/stats'/);
     assert.match(OVERVIEW, /vocab: '\/admin\/vocab'/);
-    assert.match(LEGACY_HUB, /href="\/admin\/vocab\/stats"/);
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'stats.html')));
   });
 
   test('hub exposes all real consoles and learner preview without business reads', () => {

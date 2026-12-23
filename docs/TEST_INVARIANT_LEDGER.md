@@ -79,6 +79,13 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 667 PR 1 (D-799) — Vocab content v2 self-audit — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-vocab-next-behavior.test.mjs` | Retired legacy `public/pages/admin/vocab/index.html` read (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-hub-labels-s076.test.tsx` and `frontend/tooling/verify-admin-vocab-flow.mjs`. |
+| `frontend/tests/admin-vocab-content-next-behavior.test.mjs` | Retired legacy `public/pages/admin/vocab/content.html` check and strict JSX literal `<details className="avv-content-import" open={importOpen} onToggle=` (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-content-labels-s076.test.tsx`. |
+
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
 The failed-check copy on Reading practice changed from "Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại." to "Không kiểm tra được câu này. Bạn thử lại nhé." (no technical words for learners). Per `TESTPOLICY-0057`, the source regex pinning the old sentence was retired and replaced by a behaviour test that renders the real `ReadingDetail`:

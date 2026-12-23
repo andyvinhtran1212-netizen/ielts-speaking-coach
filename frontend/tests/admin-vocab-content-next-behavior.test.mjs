@@ -12,9 +12,9 @@ const HUB = read('app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'page.tsx');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 
 describe('Admin Vocabulary Content native ownership', () => {
-  test('owns the clean route while retaining the rollback artifact', () => {
+  test('owns the clean route', () => {
+    // Legacy public/pages/admin/vocab/content.html retired (TESTPOLICY-0057).
     assert.match(PAGE, /<AdminAccessGate>/);
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'content.html')));
     assert.match(HUB, /href: '\/admin\/vocab\/content'/);
     assert.match(CHROME, /slug: 'content'[^\n]*href: '\/admin\/vocab\/content'/);
   });
@@ -61,6 +61,7 @@ describe('Admin Vocabulary Content native ownership', () => {
     assert.match(CLIENT, /kind: 'bulk'; words: Word\[\]/);
     assert.match(CLIENT, /Xóa \$\{confirmState\.words\.length\} từ đã chọn/);
     assert.match(CLIENT, /Kokoro · bf_emma/);
-    assert.match(CLIENT, /<details className="avv-content-import" open=\{importOpen\} onToggle=/);
+    // <details className={cx('avv-content-import', ...)}> verified in Vitest (TESTPOLICY-0057).
+    assert.match(CLIENT, /<details[\s\S]*?className=\{cx\('avv-content-import'/);
   });
 });
