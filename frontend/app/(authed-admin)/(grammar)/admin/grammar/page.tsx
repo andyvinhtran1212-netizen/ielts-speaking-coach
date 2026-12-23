@@ -1,6 +1,15 @@
 import type { Metadata } from 'next';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import {
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
+
+import styles from './admin-grammar-hub.module.css';
 
 export const metadata: Metadata = {
   title: 'Grammar workspace · Quản trị',
@@ -18,6 +27,7 @@ const destinations = [
     href: '/admin/grammar/articles',
     status: 'CHỈ ĐỌC',
     statusClass: 'is-readonly',
+    pillTone: undefined,
     featured: true,
   },
   {
@@ -29,6 +39,7 @@ const destinations = [
     href: '/admin/grammar/analytics',
     status: 'ĐANG CHẠY',
     statusClass: 'is-live',
+    pillTone: adminV2Styles.pillOk,
     featured: false,
   },
   {
@@ -40,6 +51,7 @@ const destinations = [
     href: '/admin/grammar/recommend-test',
     status: 'ĐANG CHẠY',
     statusClass: 'is-live',
+    pillTone: adminV2Styles.pillOk,
     featured: false,
   },
   {
@@ -51,6 +63,7 @@ const destinations = [
     href: '/admin/vocab/topics?skill_area=grammar',
     status: 'DÙNG CHUNG',
     statusClass: 'is-new',
+    pillTone: undefined,
     featured: false,
   },
   {
@@ -62,6 +75,7 @@ const destinations = [
     href: '/admin/classes',
     status: 'THỬ NGHIỆM',
     statusClass: 'is-new',
+    pillTone: adminV2Styles.pillWarn,
     featured: false,
   },
 ] as const;
@@ -70,74 +84,74 @@ export default function AdminGrammarPage() {
   return (
     <aver-admin-chrome active="grammar">
       <AdminAccessGate>
-        <main className="grh-shell">
-          <header className="grh-hero">
-            <div className="grh-hero__copy">
-              <p className="grh-eyebrow">Nội dung học tập</p>
-              <h1>Grammar workspace</h1>
-              <p className="grh-subtitle">
-                Một điểm vào để kiểm tra kho bài viết, tín hiệu sử dụng và chất lượng gợi ý
-                trước khi nội dung đến với học viên.
-              </p>
-            </div>
-            <a className="grh-preview-link" href="/grammar">
-              <span className="grh-preview-link__label">Xem phía học viên</span>
-              <span aria-hidden="true">↗</span>
-            </a>
-          </header>
+        <AdminV2Page className="grh-shell">
+          <AdminV2Header
+            eyebrow="Nội dung học tập"
+            title="Grammar workspace"
+            subtitle="Một điểm vào để kiểm tra kho bài viết, tín hiệu sử dụng và chất lượng gợi ý trước khi nội dung đến với học viên."
+            actions={
+              <a className={adminV2Styles.actionLink} href="/grammar">
+                <span>Xem phía học viên</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            }
+          />
 
-          <section className="grh-publishing" aria-labelledby="grammar-publishing-title">
-            <div className="grh-publishing__intro">
-              <span className="adm-status-pill is-readonly">FILE-BASED</span>
-              <div>
-                <h2 id="grammar-publishing-title">Nguồn xuất bản nằm trong kho mã nguồn</h2>
-                <p>
-                  Trang quản trị này không sửa trực tiếp bài viết. Nội dung chuẩn nằm tại{' '}
-                  <code>backend/content/&lt;category&gt;/&lt;slug&gt;.md</code>.
-                </p>
+          <AdminV2Section id="grammar-publishing-title">
+            <div className={styles.publishingBody}>
+              <div className={styles.publishingIntro}>
+                <span className={cx('adm-status-pill', 'is-readonly', adminV2Styles.pill)}>FILE-BASED</span>
+                <div>
+                  <h2 id="grammar-publishing-title" className={styles.publishingTitle}>
+                    Nguồn xuất bản nằm trong kho mã nguồn
+                  </h2>
+                  <p>
+                    Trang quản trị này không sửa trực tiếp bài viết. Nội dung chuẩn nằm tại{' '}
+                    <code className={adminV2Styles.code}>backend/content/&lt;category&gt;/&lt;slug&gt;.md</code>.
+                  </p>
+                </div>
               </div>
+              <ol className={styles.steps} aria-label="Quy trình xuất bản Grammar">
+                <li><span className={styles.stepNum}>1</span><strong>Sửa Markdown</strong><small>trong kho mã nguồn</small></li>
+                <li><span className={styles.stepNum}>2</span><strong>Review &amp; commit</strong><small>kiểm siêu dữ liệu và liên kết</small></li>
+                <li><span className={styles.stepNum}>3</span><strong>Auto-deploy</strong><small>phát hành qua Vercel</small></li>
+              </ol>
             </div>
-            <ol className="grh-publishing__steps" aria-label="Quy trình xuất bản Grammar">
-              <li><span>1</span><strong>Sửa Markdown</strong><small>trong kho mã nguồn</small></li>
-              <li><span>2</span><strong>Review &amp; commit</strong><small>kiểm siêu dữ liệu và liên kết</small></li>
-              <li><span>3</span><strong>Auto-deploy</strong><small>phát hành qua Vercel</small></li>
-            </ol>
-          </section>
+          </AdminV2Section>
 
-          <section className="grh-workspaces" aria-labelledby="grammar-workspaces-title">
-            <div className="grh-section-heading">
-              <div>
-                <p className="grh-eyebrow">Công cụ vận hành</p>
-                <h2 id="grammar-workspaces-title">Bạn muốn kiểm tra gì?</h2>
-              </div>
-              <p>Chọn đúng khu vực làm việc để giữ luồng thao tác gọn và có chủ đích.</p>
-            </div>
-
-            <div className="grh-grid">
+          <AdminV2Section
+            id="grammar-workspaces-title"
+            eyebrow="Công cụ vận hành"
+            title="Bạn muốn kiểm tra gì?"
+            aside={<p className={adminV2Styles.muted}>Chọn đúng khu vực làm việc để giữ luồng thao tác gọn và có chủ đích.</p>}
+          >
+            <div className={styles.grid}>
               {destinations.map((item) => (
                 <a
-                  className={`grh-card${item.featured ? ' grh-card--featured' : ''}`}
+                  className={cx(styles.card, item.featured && styles.cardFeatured)}
                   href={item.href}
                   key={item.number}
                 >
-                  <div className="grh-card__topline">
-                    <span className="grh-card__number" aria-hidden="true">{item.number}</span>
-                    <span className={`adm-status-pill ${item.statusClass}`}>{item.status}</span>
+                  <div className={styles.cardTop}>
+                    <span className={styles.cardNum} aria-hidden="true">{item.number}</span>
+                    <span className={cx('adm-status-pill', item.statusClass, adminV2Styles.pill, item.pillTone)}>
+                      {item.status}
+                    </span>
                   </div>
-                  <div className="grh-card__body">
-                    <p className="grh-card__eyebrow">{item.eyebrow}</p>
-                    <h3>{item.title}</h3>
-                    <p>{item.description}</p>
+                  <div className={styles.cardBody}>
+                    <p className={styles.cardEyebrow}>{item.eyebrow}</p>
+                    <h3 className={styles.cardTitle}>{item.title}</h3>
+                    <p className={styles.cardDesc}>{item.description}</p>
                   </div>
-                  <div className="grh-card__footer">
+                  <div className={styles.cardFooter}>
                     <span>{item.detail}</span>
-                    <span className="grh-card__arrow" aria-hidden="true">→</span>
+                    <span className={styles.cardArrow} aria-hidden="true">→</span>
                   </div>
                 </a>
               ))}
             </div>
-          </section>
-        </main>
+          </AdminV2Section>
+        </AdminV2Page>
       </AdminAccessGate>
     </aver-admin-chrome>
   );
