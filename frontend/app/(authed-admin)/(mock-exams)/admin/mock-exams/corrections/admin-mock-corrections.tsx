@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Header, AdminV2Page, AdminV2Section, Button, Notice, PageState, adminV2MessageOf as messageOf, adminV2Styles } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   normalizeCorrectionContentHealth,
   normalizeCorrectionPerformance,
   normalizeCorrectionTimeline,
 } from '@/lib/admin-mock-corrections-model.mjs';
+
+import styles from './admin-mock-corrections.module.css';
 
 type Performance = ReturnType<typeof normalizeCorrectionPerformance>;
 type Health = ReturnType<typeof normalizeCorrectionContentHealth>;
@@ -114,9 +117,10 @@ export function AdminMockCorrections() {
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [timelineError, setTimelineError] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true); setError(''); setTimeline(null); setSelectedId('');
+    setLoading(true); setError(''); setTimeline(null); setTimelineError(''); setSelectedId('');
     const params = new URLSearchParams();
     if (learnerId.trim()) params.set('learner_id', learnerId.trim());
     if (skill) params.set('skill', skill);
@@ -141,20 +145,27 @@ export function AdminMockCorrections() {
   useEffect(() => { void load(); }, []);
 
   const openTimeline = async (itemId: string) => {
-    setSelectedId(itemId); setTimeline(null); setError('');
+    setSelectedId(itemId); setTimeline(null); setTimelineError('');
     try {
       const value = normalizeCorrectionTimeline(await window.api.get<unknown>(`/admin/mock-corrections/items/${encodeURIComponent(itemId)}/timeline`));
       if (!value) throw new Error('Nhật ký sửa lỗi sai định dạng backend.');
       setTimeline(value);
-    } catch (caught) { setError(messageOf(caught)); }
+    } catch (caught) { setTimelineError(messageOf(caught)); }
   };
 
   const summary = performance?.summary || {};
   const funnel = summary.correction_funnel || {};
+  // Without a read there are no numbers: "—", never 0.
+  const count = (value: unknown) => (performance ? String(value || 0) : '—');
   const versions = health ? Object.entries(health.versions) : [];
 
-  return <main className="mcd-shell">
-    <header className="mcd-hero"><div><p className="mex-kicker">Chữa bài thi thử · Kiểm tra nội dung</p><h1>Hiệu quả làm bài và luồng sửa lỗi</h1><p>Dữ liệu chuẩn hoá từ các lượt làm câu, phiên sửa lỗi và nhật ký thao tác.</p></div><a className="adm-btn-secondary" href="/admin/mock-exams">Về kho đề</a></header>
+  return <AdminV2Page className={cx('mcd-shell', styles.corrections)}>
+    <AdminV2Header
+      eyebrow="Chữa bài thi thử · Kiểm tra nội dung"
+      title="Hiệu quả làm bài và luồng sửa lỗi"
+      subtitle="Dữ liệu chuẩn hoá từ các lượt làm câu, phiên sửa lỗi và nhật ký thao tác."
+      actions={<Button variant="secondary" href="/admin/mock-exams">Về kho đề</Button>}
+    />
 
     <section className="mcd-health" aria-label="Trạng thái nội dung kiểm tra">
       <div><strong>{health?.object_count ?? '—'}</strong><span>mục nội dung đã nhập</span></div>
@@ -166,36 +177,36 @@ export function AdminMockCorrections() {
       <label>Kỹ năng<select value={skill} onChange={(event) => setSkill(event.target.value)}><option value="">Tất cả</option><option value="reading">Reading</option><option value="listening">Listening</option></select></label>
       <label>Mã bài giao lớp<input value={classAssignmentId} onChange={(event) => { setClassAssignmentId(event.target.value); if (event.target.value) setMockExamId(''); }} placeholder="Một phạm vi mỗi lần" /></label>
       <label>Mã đề thi thử<input value={mockExamId} onChange={(event) => { setMockExamId(event.target.value); if (event.target.value) setClassAssignmentId(''); }} placeholder="Một phạm vi mỗi lần" /></label>
-      <button className="adm-btn-primary" type="submit" disabled={loading}>{loading ? 'Đang tải…' : 'Áp dụng'}</button>
+      <Button type="submit" disabled={loading}>{loading ? 'Đang tải…' : 'Áp dụng'}</Button>
     </form>
 
-    {error ? <div className="mex-alert is-error" role="alert">{error}</div> : null}
-    {performance?.malformedCount ? <div className="mex-alert is-warning" role="alert">{performance.malformedCount} mục sai định dạng đã bị loại khỏi bảng.</div> : null}
+    {error ? <Notice kind="error" action={<Button size="sm" variant="secondary" onClick={() => void load()}>Thử lại</Button>}>{error}</Notice> : null}
+    {performance?.malformedCount ? <Notice kind="warning">{performance.malformedCount} mục sai định dạng đã bị loại khỏi bảng.</Notice> : null}
 
     <section className="mcd-cards" aria-label="Tổng quan kết quả">
-      <div><span>Độ chính xác</span><strong>{percent(summary.accuracy)}</strong><small>{summary.correct_items || 0}/{summary.scored_items || 0} câu</small></div>
+      <div><span>Độ chính xác</span><strong>{percent(summary.accuracy)}</strong><small>{count(summary.correct_items)}/{count(summary.scored_items)} câu</small></div>
       <div><span>Độ tự tin TB</span><strong>{summary.average_confidence ?? '—'}</strong><small>thang 1–5</small></div>
-      <div className="is-attention"><span>Tự tin cao nhưng sai</span><strong>{summary.high_confidence_errors || 0}</strong><small>ưu tiên giáo viên xem</small></div>
-      <div><span>Tỉ lệ đổi đáp án</span><strong>{percent(summary.revision_rate)}</strong><small>{summary.revised_items || 0} câu đổi đáp án</small></div>
-      <div><span>Hoàn thành sửa lỗi</span><strong>{percent(summary.correction_completion_rate)}</strong><small>{summary.correction_output_items || 0}/{summary.wrong_items || 0} câu sai</small></div>
+      <div className="is-attention"><span>Tự tin cao nhưng sai</span><strong>{count(summary.high_confidence_errors)}</strong><small>ưu tiên giáo viên xem</small></div>
+      <div><span>Tỉ lệ đổi đáp án</span><strong>{percent(summary.revision_rate)}</strong><small>{count(summary.revised_items)} câu đổi đáp án</small></div>
+      <div><span>Hoàn thành sửa lỗi</span><strong>{percent(summary.correction_completion_rate)}</strong><small>{count(summary.correction_output_items)}/{count(summary.wrong_items)} câu sai</small></div>
     </section>
 
-    <section className="mcd-funnel"><h2>Phễu sửa lỗi</h2><div>{Object.entries(funnel).map(([key, value]) => <span key={key}><small>{mapLabel(FUNNEL_STEP_LABEL, key, 'Bước khác', 'Bước khác')}</small><strong>{String(value)}</strong></span>)}</div><p>Mở lời giải đầy đủ chưa được tính là hoàn thành; mốc hoàn thành hiện tại là đã nộp bài sửa.</p></section>
+    <AdminV2Section id="mcd-funnel-title" title="Phễu sửa lỗi" className="mcd-funnel"><div>{Object.entries(funnel).map(([key, value]) => <span key={key}><small>{mapLabel(FUNNEL_STEP_LABEL, key, 'Bước khác', 'Bước khác')}</small><strong>{String(value)}</strong></span>)}</div><p>Mở lời giải đầy đủ chưa được tính là hoàn thành; mốc hoàn thành hiện tại là đã nộp bài sửa.</p></AdminV2Section>
 
     <section className="mcd-workspace">
-      <div className="mcd-table-wrap"><table><thead><tr><th>Câu hỏi</th><th>Kết quả</th><th>Độ tự tin</th><th>Đổi đáp án</th><th>Lý do tự chọn</th><th>Trạng thái sửa lỗi</th></tr></thead><tbody>
-        {(performance?.items || []).slice(0, 500).map((item: any) => <tr key={item.id} className={selectedId === item.id ? 'is-selected' : ''}>
+      <div className={cx('mcd-table-wrap', adminV2Styles.tableWrap)} role="region" aria-label="Các câu đã làm" tabIndex={0}><table className={adminV2Styles.table}><thead><tr><th>Câu hỏi</th><th>Kết quả</th><th>Độ tự tin</th><th>Đổi đáp án</th><th>Lý do tự chọn</th><th>Trạng thái sửa lỗi</th></tr></thead><tbody>
+        {(performance?.items || []).slice(0, 500).map((item: any) => <tr key={item.id} className={selectedId === item.id ? 'is-selected' : ''} aria-current={selectedId === item.id ? 'true' : undefined}>
           <td><button className="mcd-item-link" type="button" onClick={() => void openTimeline(item.id)}><strong>{mapLabel(SKILL_LABEL, item.skill, 'Kỹ năng', 'Kỹ năng')} · Câu {item.question_number}</strong><small>{item.object_id || 'Chưa gắn mã nội dung'}</small></button></td>
           <td>{item.is_correct == null ? '—' : item.is_correct ? 'Đúng' : 'Sai'}</td><td>{item.post_test_confidence ?? '—'}</td><td>{item.revision_count || 0}</td>
           <td>{(item.pre_reveal_self_attribution || []).map((code: unknown) => mapLabel(SELF_ATTRIBUTION_LABEL, code, 'Khác', 'Lý do khác')).join(', ') || '—'}</td><td title={unknownRawTitle(STATE_LABEL, item.correction_state)}>{mapLabel(STATE_LABEL, item.correction_state, 'Chưa mở sửa lỗi')}</td>
         </tr>)}
-      </tbody></table>{(performance?.items || []).length > 500 ? <p className="mcd-empty">Đang hiển thị 500 câu mới nhất; tổng hợp vẫn tính toàn bộ dữ liệu.</p> : null}{!loading && !(performance?.items || []).length ? <p className="mcd-empty">Chưa có lượt làm câu nào trong phạm vi này.</p> : null}</div>
+      </tbody></table>{(performance?.items || []).length > 500 ? <p className="mcd-empty">Đang hiển thị 500 câu mới nhất; tổng hợp vẫn tính toàn bộ dữ liệu.</p> : null}{loading && !performance ? <PageState kind="loading" title="Đang tải…" /> : null}{!loading && performance && !performance.items.length ? <p className="mcd-empty">Chưa có lượt làm câu nào trong phạm vi này.</p> : null}{!loading && !performance ? <p className="mcd-empty">Không tải được dữ liệu.</p> : null}</div>
 
-      <aside className="mcd-timeline"><h2>Diễn biến từng câu</h2>{selectedId && !timeline ? <p>Đang tải diễn biến…</p> : !timeline ? <p>Chọn một câu để xem thứ tự thao tác và chi tiết kiểm tra.</p> : <>
+      <aside className="mcd-timeline"><h2>Diễn biến từng câu</h2>{timelineError ? <Notice kind="error" action={<Button size="sm" variant="secondary" onClick={() => void openTimeline(selectedId)}>Thử lại</Button>}>{timelineError}</Notice> : selectedId && !timeline ? <p role="status">Đang tải diễn biến…</p> : !timeline ? <p>Chọn một câu để xem thứ tự thao tác và chi tiết kiểm tra.</p> : <>
         <div className="mcd-timeline__state"><strong title={unknownRawTitle(STATE_LABEL, (timeline.correction as any)?.state)}>{mapLabel(STATE_LABEL, (timeline.correction as any)?.state, 'Chưa có phiên sửa')}</strong><span>{mapLabel(RIGHTS_STATUS_LABEL, (timeline.content as any)?.rights_status, 'Chưa có nội dung', 'Chưa duyệt bản quyền')} · {mapLabel(EDITORIAL_STATUS_LABEL, (timeline.content as any)?.editorial_status, 'Chưa có trạng thái biên tập', 'Chưa duyệt biên tập')}</span></div>
         <ol>{timeline.events.map((event: any) => <li key={event.event_id}><div><strong>{event.sequence_no ?? '—'}. {mapLabel(EVENT_NAME_LABEL, event.event_name, 'Thao tác khác', 'Thao tác khác')}</strong><time>{event.server_received_at ? new Date(event.server_received_at).toLocaleString('vi-VN') : '—'}</time></div><pre>{JSON.stringify(event.payload || {}, null, 2)}</pre></li>)}</ol>
-        {timeline.events_truncated ? <p className="mex-alert is-warning">Nhật ký đã giới hạn ở 500 sự kiện.</p> : null}
+        {timeline.events_truncated ? <Notice kind="warning" live="none">Nhật ký đã giới hạn ở 500 sự kiện.</Notice> : null}
       </>}</aside>
     </section>
-  </main>;
+  </AdminV2Page>;
 }

@@ -1,0 +1,61 @@
+/* Item 679: correction results on the v2 content UI. Only --av2-*.
+   The `mcd-*` names stay on the markup; public/css/admin-mock-corrections.css is no longer loaded here. */
+.corrections.corrections { max-width: 1480px; gap: var(--av2-space-7); }
+
+.corrections :is(:global(.mcd-health), :global(.mcd-cards)) { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--av2-rule-w); border: var(--av2-rule-w) solid var(--av2-rule); background: var(--av2-surface); }
+.corrections :is(:global(.mcd-health), :global(.mcd-cards)) > div { display: grid; align-content: start; gap: var(--av2-space-1); min-width: 0; padding: var(--av2-space-5) var(--av2-space-6); box-shadow: 0 0 0 var(--av2-rule-w) var(--av2-rule); }
+.corrections :is(:global(.mcd-health), :global(.mcd-cards)) :is(span, small) { color: var(--av2-muted); font-size: var(--av2-fs-13); overflow-wrap: anywhere; }
+.corrections :is(:global(.mcd-health), :global(.mcd-cards)) strong { font-size: var(--av2-fs-24); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.corrections :global(.mcd-cards) :global(.is-attention) strong { color: var(--av2-mark); }
+
+.corrections :global(.mcd-filters) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; align-items: end; gap: var(--av2-space-6); }
+.corrections :global(.mcd-filters) label { display: grid; gap: var(--av2-space-2); min-width: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.corrections :global(.mcd-filters) :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+  font-size: var(--av2-fs-16);
+  font-weight: var(--av2-fw-regular);
+}
+.corrections :is(input, select, button):focus-visible,
+.corrections :global(.mcd-table-wrap):focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+.corrections :global(.mcd-funnel) > div:not(:first-child) { display: flex; gap: var(--av2-space-4); overflow-x: auto; }
+.corrections :global(.mcd-funnel) > div > span { display: grid; flex: 1 0 130px; align-content: space-between; gap: var(--av2-space-2); padding-block-start: var(--av2-space-3); border-block-start: var(--av2-rule-strong-w) solid var(--av2-ink); }
+.corrections :global(.mcd-funnel) small,
+.corrections :global(.mcd-funnel) > p { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.corrections :global(.mcd-funnel) > div > span > strong { font-size: var(--av2-fs-20); font-variant-numeric: tabular-nums; }
+
+.corrections :global(.mcd-workspace) { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr); align-items: start; gap: var(--av2-space-7); }
+.corrections :global(.mcd-table-wrap) table { min-width: 720px; }
+.corrections :global(.mcd-table-wrap) tbody tr:is(:hover, :global(.is-selected)) td { background: var(--av2-tint); }
+.corrections :global(.mcd-item-link) { display: grid; gap: var(--av2-space-1); min-height: var(--av2-control-md); padding: 0; border: 0; background: transparent; color: var(--av2-link); font: inherit; text-align: start; cursor: pointer; }
+.corrections :global(.mcd-item-link) small { max-width: 280px; color: var(--av2-muted); font-size: var(--av2-fs-13); overflow-wrap: anywhere; }
+.corrections :global(.mcd-empty) { margin: 0; padding: var(--av2-space-8); color: var(--av2-muted); text-align: center; }
+
+.corrections :global(.mcd-timeline) { position: sticky; top: var(--av2-space-7); display: grid; gap: var(--av2-space-5); max-height: calc(100vh - 2 * var(--av2-space-7)); padding: var(--av2-space-7); overflow: auto; border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.corrections :global(.mcd-timeline) h2 { margin: 0; font-size: var(--av2-fs-20); }
+.corrections :global(.mcd-timeline) > p { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.corrections :global(.mcd-timeline__state) { display: grid; gap: var(--av2-space-1); padding: var(--av2-space-5); background: var(--av2-tint); }
+.corrections :global(.mcd-timeline__state) span,
+.corrections :global(.mcd-timeline) time { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.corrections :global(.mcd-timeline) ol { margin: 0; padding: 0; list-style: none; }
+.corrections :global(.mcd-timeline) li { margin: 0; padding-block: var(--av2-space-5); border-block-start: var(--av2-rule-w) solid var(--av2-rule); }
+.corrections :global(.mcd-timeline) li > div { display: grid; gap: var(--av2-space-1); }
+.corrections :global(.mcd-timeline) pre { max-width: 100%; margin: var(--av2-space-3) 0 0; padding: var(--av2-space-4); background: var(--av2-off); color: var(--av2-ink); font-size: var(--av2-fs-12); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 1000px) {
+  .corrections :global(.mcd-filters) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .corrections :global(.mcd-workspace) { grid-template-columns: minmax(0, 1fr); }
+  .corrections :global(.mcd-timeline) { position: static; max-height: none; }
+}
+@media (max-width: 640px) {
+  .corrections :global(.mcd-filters) { grid-template-columns: minmax(0, 1fr); }
+}
