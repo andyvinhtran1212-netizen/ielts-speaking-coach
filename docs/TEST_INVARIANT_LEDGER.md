@@ -1438,3 +1438,13 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+
+## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
+
+`openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/writing-archived-draft-readonly.test.mjs` (reads the opening function) | Same assertions, pointed at `openAssignmentEditor`; "archived class never asks and writes nothing" is also executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tests/writing-admission-integration.test.mjs` (runs the opening function in a VM) | Same assertions; the fixture lists its assignment as untimed so the editor opens at once. The question itself is executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tooling/verify-writing-admission-flow.mjs` (timed fixture) | Presses "Bắt đầu làm bài" where the clock has not started; a bare link now asks instead of showing "Bấm Bắt đầu" |
