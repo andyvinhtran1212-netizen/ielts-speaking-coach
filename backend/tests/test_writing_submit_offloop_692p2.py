@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -165,19 +166,24 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
         loop_tid = threading.get_ident()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            t0 = time.monotonic()
-            submit_task = asyncio.create_task(
-                client.post(
-                    f"/api/writing/my-assignments/{AID}/submit",
-                    json={"essay_text": db.draft_text},
-                    headers={"Authorization": "Bearer tok"},
+            gc.collect()
+            gc.disable()
+            try:
+                t0 = time.monotonic()
+                submit_task = asyncio.create_task(
+                    client.post(
+                        f"/api/writing/my-assignments/{AID}/submit",
+                        json={"essay_text": db.draft_text},
+                        headers={"Authorization": "Bearer tok"},
+                    )
                 )
-            )
-            await asyncio.sleep(0.02)
-            await asyncio.sleep(0.01)
-            sibling_elapsed = time.monotonic() - t0
-            res = await submit_task
-            return loop_tid, sibling_elapsed, res
+                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
+                sibling_elapsed = time.monotonic() - t0
+                res = await submit_task
+                return loop_tid, sibling_elapsed, res
+            finally:
+                gc.enable()
 
     loop_tid, sibling_elapsed, res = asyncio.run(_run())
     assert res.status_code == 200, res.text
