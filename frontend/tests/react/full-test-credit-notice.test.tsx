@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
@@ -11,11 +11,19 @@ vi.mock('next/link', () => ({
 import { FullTestCreditNotice } from '@/components/learner/full-test-credit-notice';
 import { formatFullTestCreditNotice, parseInsufficientCredits402 } from '@/lib/full-test-credits';
 
-function renderPanel(apiGet: (path: string) => Promise<unknown>) {
+function installApi(apiGet: (path: string) => Promise<unknown>) {
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: { get: apiGet },
   });
+}
+
+async function runtimeReady() {
+  await act(async () => { window.dispatchEvent(new Event('aver:supabase-runtime-ready')); });
+}
+
+function renderPanel(apiGet?: (path: string) => Promise<unknown>) {
+  if (apiGet) installApi(apiGet);
   return render(
     <aside className="fulltest-start-panel">
       <p id="ft-error" className="tab-error mb-3"></p>
@@ -69,6 +77,41 @@ it('disables start button with /account link and no part hint when online balanc
   const link = screen.getByRole('link', { name: 'Xem khoá học và lượt AI' });
   expect(link.getAttribute('href')).toBe('/account');
   expect((document.getElementById('ft-start') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('reads the credits once when api.js arrives after the panel (D-882)', async () => {
+  renderPanel();
+  expect(screen.queryByRole('status')).toBeNull();
+  const get = vi.fn(async () => ({ metered: true, required: 6, balance: 3, credit_source: 'class' }));
+  installApi(get);
+  await runtimeReady();
+  expect((await screen.findByRole('status')).textContent).toContain('bạn còn 3 lượt Speaking.');
+  expect(get.mock.calls).toEqual([['/sessions/full-test-credits']]);
+  expect((document.getElementById('ft-start') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('reads on mount without waiting for the event when api.js is already there', async () => {
+  const get = vi.fn(async () => ({ metered: true, required: 6, balance: 8, credit_source: 'online' }));
+  renderPanel(get);
+  await screen.findByRole('status');
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the start button usable when the late read fails', async () => {
+  renderPanel();
+  installApi(vi.fn(async () => { throw new Error('down'); }));
+  await runtimeReady();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect((document.getElementById('ft-start') as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('does not read after the learner has left the page', async () => {
+  const { unmount } = renderPanel();
+  const get = vi.fn(async () => ({ metered: false }));
+  installApi(get);
+  unmount();
+  await runtimeReady();
+  expect(get).not.toHaveBeenCalled();
 });
 
 it('parses 402 insufficient_credits payload cleanly without "Lỗi:" prefix', () => {
