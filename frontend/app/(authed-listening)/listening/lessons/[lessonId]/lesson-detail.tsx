@@ -13,9 +13,10 @@ interface FormCard { id: string; title: string; purpose: string; replay: string;
 interface Lesson { programmeId: string; title: string; instructions: string; outcomes: string[]; forms: FormCard[]; partial: boolean }
 type State = { status: 'loading' } | { status: 'error'; missing: boolean } | { status: 'ready'; lesson: Lesson };
 function row(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
-const PURPOSE: Record<string, string> = { practice: 'Luyện tập', transfer: 'Vận dụng', checkpoint: 'Kiểm tra' };
+export const PURPOSE: Record<string, string> = { practice: 'Luyện tập', transfer: 'Vận dụng', checkpoint: 'Kiểm tra' };
 
-export function ListeningLessonDetail({ lessonId, embedded = false }: { lessonId: string; embedded?: boolean }) {
+/** One read of the lesson, its return links and the retry; shared by both trees. */
+export function useListeningLesson(lessonId: string) {
   const { status, user } = useAuth();
   const params = useSearchParams();
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -38,25 +39,38 @@ export function ListeningLessonDetail({ lessonId, embedded = false }: { lessonId
   }, [lessonId, retryToken, status, user?.id]);
 
   const programmeHref = state.status === 'ready' ? listeningProgrammeReturnHref(state.lesson.programmeId, params || undefined) : '/listening';
-  const ShellTag = embedded ? 'div' : 'main';
-  return <ShellTag className="shell listening-lesson-detail">
+  const retry = () => { setState({ status: 'loading' }); setRetryToken((value) => value + 1); };
+  /** A submitted form opens its result, any other form opens the exercise. */
+  const formLinks = (form: FormCard) => {
+    const programmeId = state.status === 'ready' ? state.lesson.programmeId : '';
+    return {
+      resultHref: form.status === 'completed' && form.attemptId ? listeningProgrammeResultHref(programmeId, form.attemptId, params || undefined) : null,
+      formHref: listeningProgrammeFormHref(programmeId, form.id, params || undefined),
+    };
+  };
+  return { state, retry, programmeHref, formLinks };
+}
+
+export function ListeningLessonDetail({ lessonId }: { lessonId: string }) {
+  const { state, retry, programmeHref, formLinks } = useListeningLesson(lessonId);
+  return <main className="shell listening-lesson-detail">
     <a className="listening-back" href={programmeHref}>← Thư viện chương trình</a>
     {state.status === 'loading' ? <div className="listening-state" role="status">Đang tải bài học…</div> : null}
     {state.status === 'error' && state.missing ? <div className="listening-state is-error" role="alert"><p>Bài học này không còn.</p><a href={programmeHref}>← Thư viện chương trình</a></div> : null}
-    {state.status === 'error' && !state.missing ? <div className="listening-state is-error" role="alert"><p>Không tải được bài học.</p><button type="button" onClick={() => { setState({ status: 'loading' }); setRetryToken((value) => value + 1); }}>Thử lại</button></div> : null}
+    {state.status === 'error' && !state.missing ? <div className="listening-state is-error" role="alert"><p>Không tải được bài học.</p><button type="button" onClick={retry}>Thử lại</button></div> : null}
     {state.status === 'ready' ? <>
       <header className="listening-library__hero"><p className="listening-kicker">Bài học</p><h1>{state.lesson.title}</h1><p>{state.lesson.instructions}</p></header>
       {state.lesson.outcomes.length ? <section className="listening-outcomes"><h2>Mục tiêu luyện tập</h2><ul>{state.lesson.outcomes.map((outcome) => <li key={outcome}>{outcome}</li>)}</ul></section> : null}
       {state.lesson.partial ? <div className="error-banner" role="status">Tiến độ tạm thời chưa đầy đủ.</div> : null}
       <section className="listening-form-list" aria-labelledby="form-list-title"><div className="listening-section-heading"><div><p className="listening-kicker">Các lượt luyện</p><h2 id="form-list-title">Chọn bài nghe</h2></div><span>Không chấm band · có thể đối chiếu từng câu</span></div>
         {state.lesson.forms.length ? state.lesson.forms.map((form, index) => {
-          const resultHref = form.status === 'completed' && form.attemptId ? listeningProgrammeResultHref(state.lesson.programmeId, form.attemptId, params || undefined) : null;
+          const { resultHref, formHref } = formLinks(form);
           const duration = form.durationSeconds ? `${Math.max(1, Math.ceil(form.durationSeconds / 60))} phút` : 'Chưa rõ thời lượng';
           const feedback = [form.checkedCount ? `${form.checkedCount} câu kiểm tra tự động` : '', form.selfReviewCount ? `${form.selfReviewCount} câu tự đối chiếu` : ''].filter(Boolean).join(' · ');
           const support = form.support === 'available' ? 'Có hỗ trợ' : 'Hỗ trợ ở chế độ riêng';
-          return <article className="listening-form-card" key={form.id}><span className="listening-form-card__index">{String(index + 1).padStart(2, '0')}</span><div><p>{PURPOSE[form.purpose] || 'Bài nghe'} · {form.itemCount} câu · {duration}{form.assisted ? ' · Có hỗ trợ' : ''}</p><h3>{form.title}</h3><small>{form.replay === 'once' ? 'Nghe một lần' : 'Được nghe lại'} · {support}{feedback ? ` · ${feedback}` : ''}</small></div><a href={resultHref || listeningProgrammeFormHref(state.lesson.programmeId, form.id, params || undefined)}>{resultHref ? 'Xem lại' : form.status === 'in_progress' ? 'Tiếp tục' : 'Bắt đầu'} →</a></article>;
+          return <article className="listening-form-card" key={form.id}><span className="listening-form-card__index">{String(index + 1).padStart(2, '0')}</span><div><p>{PURPOSE[form.purpose] || 'Bài nghe'} · {form.itemCount} câu · {duration}{form.assisted ? ' · Có hỗ trợ' : ''}</p><h3>{form.title}</h3><small>{form.replay === 'once' ? 'Nghe một lần' : 'Được nghe lại'} · {support}{feedback ? ` · ${feedback}` : ''}</small></div><a href={resultHref || formHref}>{resultHref ? 'Xem lại' : form.status === 'in_progress' ? 'Tiếp tục' : 'Bắt đầu'} →</a></article>;
         }) : <div className="listening-state"><p>Chưa có bài nghe được xuất bản.</p></div>}
       </section>
     </> : null}
-  </ShellTag>;
+  </main>;
 }

@@ -20,7 +20,7 @@
 
 .lpr-next-back:hover,
 .lpr-next-back:focus-visible {
-  color: var(--av-brand-teal-700);
+  color: var(--av-primary);
   text-decoration: underline;
 }
 
@@ -30,7 +30,7 @@
 
 .lpr-next-eyebrow {
   margin: 0 0 var(--av-space-2);
-  color: var(--av-brand-teal-700);
+  color: var(--av-primary);
   font-size: var(--av-fs-xs);
   font-weight: var(--av-fw-bold);
   letter-spacing: .12em;
@@ -112,12 +112,12 @@
 }
 
 .lpr-next-dot.is-current {
-  box-shadow: 0 0 0 2px var(--av-brand-teal-200);
+  box-shadow: 0 0 0 2px var(--av-primary-border);
 }
 
 .lpr-next-dot.is-correct {
-  border-color: var(--av-brand-teal-700);
-  background: var(--av-brand-teal-700);
+  border-color: var(--av-primary);
+  background: var(--av-primary);
 }
 
 .lpr-next-dot.is-wrong {
@@ -148,7 +148,7 @@
 
 .lpr-next-link-button:hover,
 .lpr-next-link-button:focus-visible {
-  color: var(--av-brand-teal-700);
+  color: var(--av-primary);
   text-decoration: underline;
 }
 
@@ -174,7 +174,7 @@
 }
 
 .lpr-next-question h2 > span {
-  color: var(--av-brand-teal-700);
+  color: var(--av-primary);
   font-family: var(--av-font-mono);
 }
 
@@ -190,7 +190,7 @@
 
 .lpr-next-input:focus,
 .lpr-next-options label:focus-within {
-  outline: 2px solid var(--av-brand-teal-700);
+  outline: 2px solid var(--av-primary);
   outline-offset: 2px;
 }
 
@@ -212,8 +212,8 @@
 
 .lpr-next-options label:hover,
 .lpr-next-options label.is-selected {
-  border-color: var(--av-brand-teal-700);
-  background: var(--av-brand-teal-50);
+  border-color: var(--av-primary);
+  background: var(--av-primary-soft);
 }
 
 .lpr-next-options input {
@@ -255,9 +255,9 @@
   justify-content: center;
   min-height: 44px;
   padding: var(--av-space-3) calc(var(--av-space-4) + var(--av-space-1));
-  border: 1px solid var(--av-brand-teal-700);
+  border: 1px solid var(--av-primary);
   border-radius: var(--av-radius-md);
-  background: var(--av-brand-teal-700);
+  background: var(--av-primary);
   color: var(--av-text-on-primary);
   font: inherit;
   font-weight: var(--av-fw-semibold);
@@ -267,7 +267,7 @@
 
 .lpr-next-button:hover:not(:disabled),
 .lpr-next-button:focus-visible {
-  background: var(--av-brand-teal-800);
+  background: var(--av-primary-hover);
 }
 
 .lpr-next-button.is-secondary {
@@ -278,9 +278,9 @@
 
 .lpr-next-button.is-secondary:hover:not(:disabled),
 .lpr-next-button.is-secondary:focus-visible {
-  border-color: var(--av-brand-teal-700);
+  border-color: var(--av-primary);
   background: transparent;
-  color: var(--av-brand-teal-700);
+  color: var(--av-primary);
 }
 
 .lpr-next-button:disabled,
@@ -327,7 +327,7 @@
 }
 
 .lpr-next-summary li.is-correct > span:first-child {
-  color: var(--av-brand-teal-700);
+  color: var(--av-primary);
 }
 
 .lpr-next-summary li.is-wrong > span:first-child {

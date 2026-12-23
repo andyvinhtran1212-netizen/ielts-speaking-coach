@@ -1,5 +1,7 @@
 .avv-shell {
   width: min(1180px, calc(100% - 48px));
+  max-width: 100%;
+  min-width: 0;
   margin: 0 auto;
   padding: 42px 0 72px;
   color: var(--av-text-primary);
@@ -8,10 +10,12 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
+  flex-wrap: wrap;
   gap: 32px;
   padding-bottom: 30px;
   border-bottom: 1px solid var(--av-border-default);
 }
+.avv-hero > div, .avv-stats-hero > div { min-width: 0; }
 .avv-hero h1, .avv-stats-hero h1 { margin: 5px 0 10px; font-size: clamp(2rem, 4vw, 3.25rem); line-height: 1.02; letter-spacing: -0.045em; }
 .avv-hero p, .avv-stats-hero p { max-width: 690px; margin: 0; color: var(--av-text-secondary); line-height: 1.7; }
 .avv-eyebrow { color: var(--av-primary) !important; font-size: .72rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
@@ -104,12 +108,12 @@
 .avv-console-count span { color: var(--av-text-muted); font-size: .7rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .avv-console-count strong { font-family: var(--av-font-mono); font-size: 1.35rem; }
 .avv-filterbar { display: grid; grid-template-columns: minmax(140px, .65fr) minmax(140px, .65fr) minmax(250px, 1.4fr) auto; align-items: end; gap: 12px; padding: 18px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-sunken); }
-.avv-filterbar label, .avv-dialog-card label { display: grid; gap: 7px; color: var(--av-text-muted); font-size: .72rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.avv-filterbar label, .avv-dialog-card label { display: grid; gap: 7px; min-width: 0; color: var(--av-text-muted); font-size: .72rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
 .avv-filterbar input, .avv-filterbar select, .avv-searchbar input, .avv-dialog-card input, .avv-dialog-card select, .avv-dialog-card textarea, .avv-edit-grid input, .avv-edit-grid textarea { width: 100%; min-height: 42px; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; letter-spacing: normal; text-transform: none; }
 .avv-filterbar__actions { display: flex; gap: 8px; }
 .avv-searchbar { display: grid; grid-template-columns: minmax(260px, 1fr) auto auto; gap: 9px; }
 .avv-searchbar label { min-width: 0; }
-.avv-table-wrap { overflow-x: auto; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-card); }
+.avv-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-card); }
 .avv-table { width: 100%; border-collapse: collapse; }
 .avv-table th, .avv-table td { padding: 14px 15px; border-bottom: 1px solid var(--av-border-default); text-align: left; vertical-align: top; }
 .avv-table th { background: var(--av-surface-sunken); color: var(--av-text-muted); font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
@@ -420,6 +424,12 @@
 .avv-exercises-generate-meta > div { display: grid; align-content: center; gap: 3px; padding: 9px 11px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); }
 .avv-exercises-generate-meta span { color: var(--av-text-muted); font-size: .65rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
 .avv-exercises-generate-meta strong { color: var(--av-text-primary); font-family: var(--av-font-mono); font-size: .8rem; }
+@media (min-width: 681px) and (max-width: 1180px) {
+  .avv-filterbar:not(.avv-content-filters) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .avv-filterbar:not(.avv-content-filters) .avv-filterbar__wide,
+  .avv-filterbar:not(.avv-content-filters) .avv-filterbar__actions { grid-column: 1 / -1; }
+  .avv-filterbar:not(.avv-content-filters) .avv-filterbar__actions { justify-content: flex-end; }
+}
 @media (max-width: 900px) {
   .avv-stats-grid, .avv-quiz-analytics .avv-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .avv-pilot-shell .avv-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
