@@ -316,16 +316,28 @@ def test_check_practice_answer_loop_gate_and_concurrent_first_answer_wins(monkey
         assert set(reread_threads) <= set(grade_threads)
         assert all(t != loop_thread for t in grade_threads)
 
-        # Reveal must NOT call bind_owned_attempt.
-        bind_threads.clear()
-        with pytest.raises(HTTPException) as exc:
-            await mod.check_listening_practice_answer(
-                ATTEMPT_ID, mod.PracticeCheckRequest(q_num=1, user_answer="", reveal=True), authorization="Bearer t",
-            )
-        assert exc.value.status_code == 422
-        assert bind_threads == []
-
     asyncio.run(run())
+
+
+def test_check_practice_answer_reveal_skips_bind_owned_attempt(monkeypatch):
+    bind_threads: list[int] = []
+    db = _FakeDb(_base_tables(test_type="practice", scoring_policy="diagnostic"), rpc_handler=_rpc_insert_once)
+    _wire_common(monkeypatch, db)
+    monkeypatch.setattr(mod, "bind_owned_attempt", lambda _a: bind_threads.append(threading.get_ident()))
+
+    # Seed the exact correct first answer deterministically before testing reveal.
+    first = asyncio.run(mod.check_listening_practice_answer(
+        ATTEMPT_ID, mod.PracticeCheckRequest(q_num=1, user_answer="cat", reveal=False), authorization="Bearer t",
+    ))
+    assert first["recorded"] is True
+    bind_threads.clear()
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(mod.check_listening_practice_answer(
+            ATTEMPT_ID, mod.PracticeCheckRequest(q_num=1, user_answer="", reveal=True), authorization="Bearer t",
+        ))
+    assert exc.value.status_code == 422
+    assert bind_threads == []
 
 
 def test_playback_started_loop_gate_and_two_devices_one_accepted(monkeypatch):
