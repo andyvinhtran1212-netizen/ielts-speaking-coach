@@ -867,6 +867,61 @@ def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
     return None
 
 
+def _lookup_l3_test_status(test_id: str) -> str | None:
+    """Read existing reading_tests.status before any write (mục 730 · D-867).
+
+    Deliberately does NOT swallow errors: a failed status check on commit must
+    abort with 500 instead of risking overwriting an archived historical paper.
+    """
+    res = (
+        supabase_admin.table("reading_tests")
+        .select("status")
+        .eq("test_id", test_id)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None)
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None
+    status = rows[0].get("status")
+    return status if isinstance(status, str) else None
+
+
+def _lookup_archived_replacement_code(test_id: str) -> str | None:
+    """Best-effort lookup of dup_cleanup_R new_state.thay_bang in the ledger."""
+    try:
+        res = (
+            supabase_admin.table("mock_correction_release_events")
+            .select("new_state")
+            .eq("scope_type", "reading_test")
+            .eq("scope_id", test_id)
+            .eq("action", "dup_cleanup_R")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None)
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            return None
+        new_state = rows[0].get("new_state")
+        if isinstance(new_state, dict):
+            code = str(new_state.get("thay_bang") or "").strip()
+            return code or None
+    except Exception as exc:
+        logger.warning("lookup archived replacement failed test_id=%s: %s", test_id, exc)
+    return None
+
+
+def _archived_test_message(test_id: str) -> str:
+    replacement = _lookup_archived_replacement_code(test_id)
+    if replacement:
+        return (
+            "Mã này là bản đã cất. Hãy dùng mã khác, hoặc nhập vào bản đang dùng: "
+            f"{clip_user_value(replacement)}."
+        )
+    return "Mã này là bản đã cất. Hãy dùng mã khác."
+
+
 async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
@@ -883,6 +938,21 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
     }
     if dry_run or errors:
         if dry_run and not errors:
+            if parsed.test_id:
+                try:
+                    existing_status = await asyncio.to_thread(
+                        _lookup_l3_test_status, parsed.test_id
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "dry-run reading status check failed test_id=%s: %s",
+                        parsed.test_id, exc,
+                    )
+                    existing_status = None
+                if existing_status == "archived":
+                    result["warnings"].append(
+                        await asyncio.to_thread(_archived_test_message, parsed.test_id)
+                    )
             if parsed.test_id and not getattr(parsed, "time_limit_minutes_explicit", False):
                 existing_limit = await asyncio.to_thread(
                     _lookup_existing_l3_time_limit, parsed.test_id
@@ -907,6 +977,20 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
     for row in clashes:
         _refuse_foreign_passage_slug(row, row.get("slug"), owner_test_id=owner_uuid,
                                      require_owner=True)
+
+    if parsed.test_id:
+        try:
+            existing_status = await asyncio.to_thread(_lookup_l3_test_status, parsed.test_id)
+        except Exception as exc:
+            logger.error(
+                "import_reading_content L3 status check failed test_id=%s: %s",
+                parsed.test_id,
+                exc,
+            )
+            raise HTTPException(500, "Không kiểm được trạng thái của test. Vui lòng thử lại.")
+        if existing_status == "archived":
+            msg = await asyncio.to_thread(_archived_test_message, parsed.test_id)
+            raise HTTPException(409, msg)
 
     if parsed.test_id:
         try:
