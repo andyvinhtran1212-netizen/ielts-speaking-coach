@@ -458,7 +458,7 @@ def test_admin_summary_keeps_prior_repeated_failure_while_a_new_attempt_is_in_pr
 
 def test_legacy_required_sections_use_the_live_bank_shape_once_snapshot_is_absent():
     with patch.object(qs, "_course_live_required_sections",
-                      lambda bank_id: ["quiz", "writing"] if bank_id == "bank-1" else []):
+                      lambda bank_id, *_a, **_k: ["quiz", "writing"] if bank_id == "bank-1" else []):
         assert qs.course_required_sections({"content_id": "bank-1"}) == ["quiz", "writing"]
 
 
