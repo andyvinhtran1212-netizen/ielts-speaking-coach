@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
+import { Button, adminV2Styles } from '@/components/admin/v2';
 import { buildExamCreatePayload } from '@/lib/admin-mock-exams-model.mjs';
 
 type Picker = { id: string; title?: string; test_id?: string; task_type?: string; name?: string; is_public?: boolean };
@@ -71,7 +72,7 @@ function SearchablePicker({ label, kind, value, onChange, onStatus, optionLabel 
   return <div className="mex-picker-field">
     <label><span>{label} · tìm toàn bộ kho</span><input type="search" maxLength={100} value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} placeholder={`Tìm ${label.toLocaleLowerCase('vi')}…`} /></label>
     <label><span>{label}</span><select value={value} onChange={(event) => { const row = options.find((item) => item.id === event.target.value); setSelected(row || null); onChange(event.target.value, row); }}><option value="">Không dùng</option>{options.map((row) => <option key={row.id} value={row.id}>{optionLabel(row)}</option>)}</select></label>
-    {loading ? <small role="status">Đang tìm trong kho đề…</small> : error ? <small className="mex-blocked-copy" role="alert">{error}</small> : <div className="mex-picker-pages"><small>{total ? `${offset + 1}–${Math.min(offset + rows.length, total)} / ${total}` : 'Không có nội dung phù hợp.'}</small><button type="button" className="adm-btn-secondary" onClick={() => setOffset(Math.max(0, offset - 25))} disabled={offset === 0}>Trước</button><button type="button" className="adm-btn-secondary" onClick={() => setOffset(offset + 25)} disabled={offset + rows.length >= total}>Tiếp</button></div>}
+    {loading ? <small role="status">Đang tìm trong kho đề…</small> : error ? <small className="mex-blocked-copy" role="alert">{error}</small> : <div className="mex-picker-pages"><small>{total ? `${offset + 1}–${Math.min(offset + rows.length, total)} / ${total}` : 'Không có nội dung phù hợp.'}</small><Button variant="secondary" onClick={() => setOffset(Math.max(0, offset - 25))} disabled={offset === 0}>Trước</Button><Button variant="secondary" onClick={() => setOffset(offset + 25)} disabled={offset + rows.length >= total}>Tiếp</Button></div>}
     {value && selected?.is_public && (kind === 'reading' || kind === 'listening') && <p className="mex-hide-source-warning" role="alert">{PUBLIC_SOURCE_HIDE_WARNING}</p>}
     {value && selected?.is_public && (kind === 'reading' || kind === 'listening') && <small>Đề nguồn đang công khai; học viên có thể đã xem đề trước khi ẩn.</small>}
   </div>;
@@ -96,7 +97,7 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
   return (
     <form className="mex-card mex-create" onSubmit={submit}>
       <div className="mex-section-head">
-        <div><p className="mex-kicker">01 · Soạn đề</p><h2>Tạo đề nháp</h2><p className="mex-section-copy">Hoàn tất lần lượt thông tin, nội dung và thời lượng trước khi phát hành.</p></div>
+        <div><p className={adminV2Styles.eyebrow}>01 · Soạn đề</p><h2>Tạo đề nháp</h2><p className="mex-section-copy">Hoàn tất lần lượt thông tin, nội dung và thời lượng trước khi phát hành.</p></div>
         <div className="mex-create-summary"><strong>{paperCount}/4</strong><span>nội dung đã chọn</span></div>
       </div>
       <div className="mex-create-layout">
@@ -118,10 +119,10 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
             <label><span>Writing · phút</span><input type="number" min="1" value={form.writingMinutes} onChange={(event) => set('writingMinutes', event.target.value)} /></label>
             <label><span>Tổng thời gian ước tính</span><input type="number" min="1" value={form.totalMinutes} onChange={(event) => set('totalMinutes', event.target.value)} /></label>
             <label><span>Web explanation</span><select value={form.webExplanationMode} onChange={(event) => set('webExplanationMode', event.target.value)}><option value="with_result">Theo lúc admin trả kết quả</option><option value="admin_release">Admin mở sau</option><option value="disabled">Không hiện</option></select><small>Bật lời giải đồng thời xác nhận duyệt 40 lời giải của từng đề Reading/Listening đã chọn.</small></label>
-            <label><input type="checkbox" checked={form.postTestCaptureRequired} onChange={(event) => set('postTestCaptureRequired', event.target.checked)} /> Thu mức chắc chắn trước khi trả kết quả</label>
+            <label className="mex-check"><input type="checkbox" checked={form.postTestCaptureRequired} onChange={(event) => set('postTestCaptureRequired', event.target.checked)} /> Thu mức chắc chắn trước khi trả kết quả</label>
           </div></fieldset>
         </div>
-        <aside className="mex-create-aside"><p className="aop-section-label">Bước tiếp theo</p><h3>Lưu thành bản nháp</h3><p>Đề chưa hiển thị cho học viên. Sau khi rà soát, phát hành để giao đề và mở phòng thi.</p><dl><div><dt>Hình thức</dt><dd>{form.examMode === 'retake' ? 'Test lại cá nhân' : 'Thi theo lớp'}</dd></div><div><dt>Nội dung</dt><dd>{paperCount ? `${paperCount} mục đã chọn` : 'Chưa chọn'}</dd></div><div><dt>Ước tính</dt><dd>{form.totalMinutes || '—'} phút</dd></div></dl><button className="adm-btn-primary" type="submit" disabled={disabled || !allPickersReady}>{disabled ? 'Đang tạo…' : Object.values(pickerReady).some((ready) => ready === false) ? 'Kho đề chưa sẵn sàng' : !allPickersReady ? 'Đang xác nhận kho đề…' : 'Lưu đề nháp'}</button><p className="mex-help">Bạn vẫn có thể rà soát trước khi phát hành.</p></aside>
+        <aside className="mex-create-aside"><p className={adminV2Styles.eyebrow}>Bước tiếp theo</p><h3>Lưu thành bản nháp</h3><p>Đề chưa hiển thị cho học viên. Sau khi rà soát, phát hành để giao đề và mở phòng thi.</p><dl><div><dt>Hình thức</dt><dd>{form.examMode === 'retake' ? 'Test lại cá nhân' : 'Thi theo lớp'}</dd></div><div><dt>Nội dung</dt><dd>{paperCount ? `${paperCount} mục đã chọn` : 'Chưa chọn'}</dd></div><div><dt>Ước tính</dt><dd>{form.totalMinutes || '—'} phút</dd></div></dl><Button type="submit" disabled={disabled || !allPickersReady}>{disabled ? 'Đang tạo…' : Object.values(pickerReady).some((ready) => ready === false) ? 'Kho đề chưa sẵn sàng' : !allPickersReady ? 'Đang xác nhận kho đề…' : 'Lưu đề nháp'}</Button><p className="mex-help">Bạn vẫn có thể rà soát trước khi phát hành.</p></aside>
       </div>
     </form>
   );

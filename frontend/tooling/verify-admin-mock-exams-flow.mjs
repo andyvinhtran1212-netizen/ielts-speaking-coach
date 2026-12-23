@@ -342,6 +342,13 @@ check('tablet kho đề không tràn viewport', await page.evaluate(() => docume
 await page.setViewportSize({ width: 390, height: 844 });
 const mobile = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, control: parseFloat(getComputedStyle(document.querySelector('.mex-toolbar input')).minHeight) }));
 check('mobile không tràn trang và control đạt 44px', mobile.width <= mobile.viewport && mobile.control >= 44, `${mobile.width}/${mobile.viewport}, ${mobile.control}px`);
+const controls = await page.evaluate(() => [...document.querySelectorAll('main button, main a, main select, main summary, main input:not([type="checkbox"])')]
+  .filter((node) => node.getClientRects().length).map((node) => ({ name: node.textContent?.trim() || node.tagName, height: node.getBoundingClientRect().height })));
+check('mobile mọi nút và ô nhập của trang cao từ 44px', controls.length > 0 && controls.every((item) => item.height >= 43.5), JSON.stringify(controls.filter((item) => item.height < 43.5)));
+await page.locator('.mex-toolbar input').first().focus();
+await page.keyboard.press('Tab');
+const focusRing = await page.evaluate(() => { const style = getComputedStyle(document.activeElement); return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) }; });
+check('đi bàn phím thấy viền focus', focusRing.style !== 'none' && focusRing.width >= 2, JSON.stringify(focusRing));
 check('không có lỗi JavaScript', errors.length === 0, errors.join(' | '));
 
 await browser.close();

@@ -1,0 +1,165 @@
+/* Item 679: exam papers and the content library on the v2 content UI. Only --av2-*.
+   The `mex-*` names stay on the markup: the browser scripts and tests find the parts by them.
+   The old sheets (admin-mock-exams-next.css, admin-exam-ops-next.css) are no longer loaded here. */
+.exams.exams { max-width: 1240px; gap: var(--av2-space-7); }
+/* Inside the console's iframe the frame already draws the edge. */
+.embedded.embedded { max-width: none; padding: var(--av2-space-6); background: var(--av2-surface); }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.exams :global(.mex-overview) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--av2-rule-w); border: var(--av2-rule-w) solid var(--av2-rule); background: var(--av2-surface); }
+.exams :global(.mex-overview) > div { display: grid; gap: var(--av2-space-1); padding: var(--av2-space-5) var(--av2-space-6); box-shadow: 0 0 0 var(--av2-rule-w) var(--av2-rule); }
+.exams :global(.mex-overview) span { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-overview) strong { font-size: var(--av2-fs-24); font-variant-numeric: tabular-nums; line-height: 1.2; }
+
+.exams :global(.mex-workspaces) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-block-end: var(--av2-rule-w) solid var(--av2-ink); }
+.exams :global(.mex-workspaces) button { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-6); min-width: 0; min-height: var(--av2-control-md); padding: var(--av2-space-5) var(--av2-space-6); border: 0; border-block-end: 3px solid transparent; background: transparent; color: var(--av2-ink); font: inherit; text-align: start; cursor: pointer; }
+.exams :global(.mex-workspaces) button:hover { background: var(--av2-tint); }
+.exams :global(.mex-workspaces) button[aria-selected='true'] { border-block-end-color: var(--av2-ink); background: var(--av2-tint); }
+.exams :global(.mex-workspaces) :is(span, strong, small) { display: block; }
+.exams :global(.mex-workspaces) strong { font-weight: var(--av2-fw-strong); }
+.exams :global(.mex-workspaces) small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-workspaces) b { flex: none; font-variant-numeric: tabular-nums; }
+.exams :global(.mex-workspace-panel),
+.exams :global(.mex-list-section) { display: grid; gap: var(--av2-space-7); min-width: 0; }
+
+.exams :is(:global(.mex-section-head), :global(.mex-exam-head)) { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--av2-space-6); }
+.exams :global(.mex-section-head) > div { min-width: 0; }
+.exams :global(.mex-section-head) h2 { margin: 0; font-size: var(--av2-fs-24); line-height: 1.25; }
+.exams :is(:global(.mex-section-copy), :global(.mex-help)),
+.dialog :global(.mex-help) { margin: var(--av2-space-2) 0 0; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.exams :global(.mex-card-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); }
+.exams :global(.mex-ended) { color: var(--av2-muted); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+
+.exams :global(.mex-exam-grid) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av2-space-7); }
+.exams :global(.mex-exam) { display: flex; flex-direction: column; gap: var(--av2-space-6); min-width: 0; padding: var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.exams :global(.mex-exam) > :global(.mex-card-actions) { margin-block-start: auto; }
+.exams :global(.mex-exam-head) > div:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.exams :global(.mex-exam-head) strong { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-exam-head) h3 { margin: 0; font-size: var(--av2-fs-20); line-height: 1.25; }
+.exams :global(.mex-pill-row) { display: flex; flex-wrap: wrap; gap: var(--av2-space-3); }
+.exams :global(.mex-exam-flow) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--av2-space-3); margin: 0; padding: 0; list-style: none; }
+.exams :global(.mex-exam-flow) li { margin: 0; padding-block-start: var(--av2-space-3); border-block-start: 3px solid var(--av2-rule); color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-exam-flow) li:global(.is-done) { border-color: var(--av2-ok); }
+.exams :global(.mex-exam-flow) li:global(.is-current) { border-color: var(--av2-ink); color: var(--av2-ink); font-weight: var(--av2-fw-strong); }
+.exams :global(.mex-meta) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av2-space-6); margin: 0; }
+.exams :global(.mex-meta) dt { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-meta) dd { margin: 0; font-weight: var(--av2-fw-strong); overflow-wrap: anywhere; }
+.exams :global(.mex-progress-row) { display: grid; border-block-start: var(--av2-rule-w) solid var(--av2-rule); }
+.exams :global(.mex-progress-row) span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--av2-space-1) var(--av2-space-6); padding: var(--av2-space-4) var(--av2-space-3); border-block-end: var(--av2-rule-w) solid var(--av2-rule); font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; }
+.exams :global(.mex-progress-row) span:global(.is-active) { background: var(--av2-tint); }
+
+/* Create form */
+.exams :is(:global(.mex-create), :global(.mex-content)) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-7); min-width: 0; padding: var(--av2-space-8); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.exams :global(.mex-create-summary) strong { display: block; font-size: var(--av2-fs-24); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.exams :global(.mex-create-summary) span { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-create-layout) { display: grid; grid-template-columns: minmax(0, 1fr) 260px; align-items: start; gap: var(--av2-space-8); }
+.exams :global(.mex-create-steps) { display: grid; gap: var(--av2-space-8); min-width: 0; }
+.exams :global(.mex-form-step) { min-width: 0; margin: 0; padding: var(--av2-space-6) 0 0; border: 0; border-block-start: var(--av2-rule-w) solid var(--av2-ink); }
+.exams :global(.mex-form-step) legend { display: flex; align-items: baseline; gap: var(--av2-space-4); padding: 0 var(--av2-space-6) 0 0; }
+.exams :global(.mex-form-step) legend > b { font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); }
+.exams :global(.mex-form-step) legend :is(strong, small) { display: block; }
+.exams :global(.mex-form-step) legend small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-create-aside) { position: sticky; top: var(--av2-space-7); display: grid; gap: var(--av2-space-5); padding: var(--av2-space-7); background: var(--av2-tint); }
+.exams :global(.mex-create-aside) :is(h3, p) { margin: 0; }
+.exams :global(.mex-create-aside) h3 { font-size: var(--av2-fs-20); }
+.exams :global(.mex-create-aside) p { font-size: var(--av2-fs-14); }
+.exams :global(.mex-create-aside) dl { margin: 0; border-block: var(--av2-rule-w) solid var(--av2-rule); }
+.exams :global(.mex-create-aside) dl > div { display: flex; justify-content: space-between; gap: var(--av2-space-5); padding-block: var(--av2-space-4); font-size: var(--av2-fs-14); }
+.exams :global(.mex-create-aside) dt { color: var(--av2-muted); }
+.exams :global(.mex-create-aside) dd { margin: 0; font-weight: var(--av2-fw-strong); text-align: end; }
+
+/* Fields: page, content library and its dialogs */
+:is(.exams, .dialog) :global(.mex-form-grid) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--av2-space-6); }
+.exams :global(.mex-form-grid.is-three) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dialog :global(.mex-dialog-grid) { display: grid; grid-template-columns: 2fr 1fr 1fr; align-items: end; gap: var(--av2-space-6); }
+.exams :global(.mex-toolbar) { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); align-items: end; gap: var(--av2-space-6); }
+.exams :is(:global(.mex-form-grid), :global(.mex-toolbar), :global(.mex-pagination)) label,
+.dialog label { display: grid; gap: var(--av2-space-2); min-width: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.exams :global(.mex-form-grid) label > small { color: var(--av2-muted); font-size: var(--av2-fs-13); font-weight: var(--av2-fw-regular); }
+.exams :is(:global(.mex-form-grid), :global(.mex-toolbar), :global(.mex-pagination)) :is(input, select),
+.dialog :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+  font-size: var(--av2-fs-16);
+  font-weight: var(--av2-fw-regular);
+}
+.exams :is(input, select):disabled,
+.dialog :is(input, select):disabled { border-color: var(--av2-rule); background: var(--av2-off); color: var(--av2-muted); }
+.exams :global(.mex-form-grid) label:global(.mex-check),
+.dialog label:global(.mex-check) { display: flex; align-items: center; gap: var(--av2-space-4); min-height: var(--av2-control-md); font-weight: var(--av2-fw-regular); }
+.exams input[type='checkbox'][type='checkbox'],
+.dialog input[type='checkbox'][type='checkbox'] { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--av2-accent); }
+.exams :is(button, a, input, select, summary):focus-visible,
+.exams :global(.mex-table-wrap):focus-visible,
+.dialog :is(input, select):focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+.exams :global(.mex-picker-field) { display: grid; align-content: start; gap: var(--av2-space-4); min-width: 0; padding: var(--av2-space-6); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); }
+.exams :global(.mex-picker-field) small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-picker-pages) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-3); }
+.exams :global(.mex-picker-pages) small { margin-inline-end: auto; font-variant-numeric: tabular-nums; }
+.exams :global(.mex-hide-source-warning) { margin: 0; padding: var(--av2-space-4) var(--av2-space-5); border: var(--av2-rule-w) solid var(--av2-mark); border-inline-start-width: 4px; background: var(--av2-warn-bg); font-size: var(--av2-fs-14); }
+.exams :global(.mex-blocked-copy.mex-blocked-copy) { color: var(--av2-danger); }
+.exams :global(.mex-ready-copy.mex-ready-copy) { color: var(--av2-ok); }
+
+/* Content library */
+.exams :is(:global(.mex-quick-filters), :global(.mex-level-tabs)) { display: flex; flex-wrap: wrap; gap: var(--av2-space-3); }
+.exams :is(:global(.mex-quick-filters), :global(.mex-level-tabs)) button,
+.exams :global(.mex-row-menu) summary { display: inline-flex; align-items: center; gap: var(--av2-space-2); min-height: var(--av2-control-md); padding: 0 var(--av2-space-5); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); color: var(--av2-ink); font: inherit; font-size: var(--av2-fs-14); cursor: pointer; }
+.exams :is(:global(.mex-quick-filters), :global(.mex-level-tabs)) button:global(.is-active) { border-color: var(--av2-ink); background: var(--av2-tint); font-weight: var(--av2-fw-strong); }
+.exams :global(.mex-level-tabs) small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-table-wrap) > p,
+.dialog :global(.mex-table-wrap) > p { margin: 0; padding: var(--av2-space-7); color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.exams :global(.mex-table) { min-width: 1060px; }
+.exams :global(.mex-table) :is(td strong, td small) { display: block; }
+.exams :global(.mex-table) td small { margin-block-start: var(--av2-space-1); color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.exams :global(.mex-chip-list) { display: flex; flex-wrap: wrap; gap: var(--av2-space-2); min-width: 110px; }
+.exams :global(.mex-chip-list) span { padding: 0 var(--av2-space-3); background: var(--av2-off); font-size: var(--av2-fs-13); overflow-wrap: anywhere; }
+.exams :global(.mex-chip-list) em { color: var(--av2-muted); font-style: normal; }
+.exams :global(.mex-level-value) { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-4); min-width: 130px; }
+.exams :global(.mex-row-menu) summary { list-style: none; }
+.exams :global(.mex-row-menu) summary::-webkit-details-marker { display: none; }
+.exams :global(.mex-inline-actions) { display: grid; gap: var(--av2-space-3); min-width: 200px; margin-block-start: var(--av2-space-3); }
+.exams :global(.mex-pagination) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-6); font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; }
+.exams :global(.mex-pagination) :is(label, div) { display: flex; align-items: center; gap: var(--av2-space-4); }
+.exams :global(.mex-pagination) select { width: auto; min-width: 76px; }
+
+/* Dialogs (their own top layer, so they cannot inherit from the page) */
+.dialog > div { min-width: 0; }
+.dialog :global(.mex-help) { margin: 0; }
+.dialog :global(.mex-cohort-list) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--av2-space-6); margin-block-start: var(--av2-space-5); }
+.dialog :global(.mex-cohort-list) label { display: flex; align-items: center; gap: var(--av2-space-4); min-height: var(--av2-control-md); font-weight: var(--av2-fw-regular); }
+.dialog :global(.mex-table) :is(th, td) { vertical-align: middle; }
+.dialog :global(.mex-current) h3 { margin: 0; font-size: var(--av2-fs-16); }
+.dialog :global(.mex-current) > p { color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.dialog :global(.mex-current) ul { margin: 0; padding: 0; list-style: none; }
+.dialog :global(.mex-current) li { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-6); margin: 0; padding-block: var(--av2-space-4); border-block-end: var(--av2-rule-w) solid var(--av2-rule); }
+.dialog :global(.mex-current) li :is(strong, small) { display: block; }
+.dialog :global(.mex-current) li small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.wide.wide.wide { width: 920px; }
+.stack { display: grid; gap: var(--av2-space-6); }
+
+@media (max-width: 960px) {
+  .exams :global(.mex-overview) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .exams :is(:global(.mex-exam-grid), :global(.mex-create-layout)) { grid-template-columns: minmax(0, 1fr); }
+  .exams :global(.mex-create-aside) { position: static; }
+  .exams :global(.mex-toolbar) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exams :global(.mex-search) { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .exams :global(.mex-overview) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exams :is(:global(.mex-form-grid), :global(.mex-form-grid.is-three), :global(.mex-workspaces)),
+  .dialog :is(:global(.mex-form-grid), :global(.mex-dialog-grid), :global(.mex-cohort-list)) { grid-template-columns: minmax(0, 1fr); }
+  .exams :is(:global(.mex-create), :global(.mex-content)) { padding: var(--av2-space-6); }
+  .exams :global(.mex-exam-flow) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  .wide.wide.wide { width: 100%; }
+}

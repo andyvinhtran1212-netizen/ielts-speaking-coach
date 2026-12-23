@@ -5,13 +5,16 @@ import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
-import { messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Header, AdminV2Page, Button, Notice, PageState, adminV2MessageOf as messageOf, adminV2Styles } from '@/components/admin/v2';
+import { ExamWorkflowSteps } from '@/components/admin/exam-workflow-steps';
+import { cx } from '@/components/ui/cx';
 import {
   nextExamSection,
   normalizeExam,
   normalizeExamList,
   normalizeProgress,
 } from '@/lib/admin-mock-exams-model.mjs';
+import styles from './admin-mock-exams.module.css';
 import { ExamContentLibrary } from './exam-content-library';
 import { ExamCreateForm } from './exam-create-form';
 import { RetakeAssignmentDialog } from './retake-assignment-dialog';
@@ -24,7 +27,7 @@ type Exam = {
 };
 type Picker = { id: string; title?: string; test_id?: string; task_type?: string; name?: string; is_public?: boolean };
 type Progress = { activeSection: string; sections: Record<string, { submitted: number; total: number }> };
-type Notice = { kind: 'success' | 'error' | 'warning'; message: string };
+type PageNotice = { kind: 'success' | 'error' | 'warning'; message: string };
 type Workspace = 'exams' | 'library';
 
 const SECTION_LABEL: Record<string, string> = {
@@ -40,7 +43,8 @@ export function AdminMockExams() {
   const [cohorts, setCohorts] = useState<Picker[]>([]);
   const [cohortsReady, setCohortsReady] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [listFailed, setListFailed] = useState(false);
+  const [notice, setNotice] = useState<PageNotice | null>(null);
   const [examContractWarning, setExamContractWarning] = useState<string | null>(null);
   const [cohortWarning, setCohortWarning] = useState<string | null>(null);
   const [progressWarning, setProgressWarning] = useState<string | null>(null);
@@ -80,6 +84,7 @@ export function AdminMockExams() {
         else failedProgress += 1;
       }
       setExams(nextExams);
+      setListFailed(false);
       examsRef.current = nextExams;
       setProgress(progressMap);
       setProgressWarning(failedProgress ? `${failedProgress} đề đã phát hành không tải được tiến độ; không chuyển phần khi thiếu dữ liệu.` : null);
@@ -87,6 +92,7 @@ export function AdminMockExams() {
       return true;
     } catch (caught) {
       if (request === requestRef.current && accountRef.current === account) {
+        setListFailed(true);
         setNotice({ kind: 'error', message: `${examsRef.current.length ? 'Không làm mới được; đang giữ dữ liệu cũ. ' : ''}${messageOf(caught)}` });
       }
       return false;
@@ -99,7 +105,7 @@ export function AdminMockExams() {
   useEffect(() => {
     let dead = false;
     const account = profile.id;
-    setExams([]); setProgress({}); setCohorts([]); setCohortsReady(false); setNotice(null); setExamContractWarning(null); setCohortWarning(null); setAssignmentExam(null);
+    setExams([]); setListFailed(false); setProgress({}); setCohorts([]); setCohortsReady(false); setNotice(null); setExamContractWarning(null); setCohortWarning(null); setAssignmentExam(null);
     (async () => {
       let rows: Picker[];
       try {
@@ -230,20 +236,37 @@ export function AdminMockExams() {
     await mutate(`${exam.id}:advance`, () => window.api.post<unknown>(`/admin/mock-exams/${encodeURIComponent(exam.id)}/advance`, { from_section: current }), `Đã chuyển ${exam.code} sang ${SECTION_LABEL[next]}.`, () => examsRef.current.some((row) => row.id === exam.id && row.activeSection === next));
   };
 
+  // Not read yet, or not readable: never say there is nothing.
+  const listUnknown = !exams.length && (loading || listFailed);
+  const countOf = (value: number) => (listUnknown ? '—' : value);
+
   return (
-    <main className={`mex-shell${embedded ? ' is-embedded' : ''}`}>
-      {!embedded && <>
-        <header className="mex-hero"><div><p className="mex-kicker">Mock Test · Soạn & giao đề</p><h1>Quản lý đề thi</h1><p>Tạo bản nháp, gắn nội dung, giao đúng lớp và chuyển đề sang phòng thi trực tiếp.</p></div><div className="mex-card-actions"><a className="adm-btn-secondary" href="/admin/mock-exams/corrections">Hiệu quả chữa bài</a><a className="adm-btn-secondary" href="/admin/mock-tests">Trung tâm vận hành</a></div></header>
-        <section className="mex-overview" aria-label="Tổng quan quản lý đề"><div><span>Tổng đề</span><strong>{exams.length}</strong></div><div><span>Đang soạn</span><strong>{examCounts.drafts}</strong></div><div><span>Đã publish</span><strong>{examCounts.published}</strong></div><div className={examCounts.open ? 'is-live' : ''}><span>Phòng đang mở</span><strong>{examCounts.open}</strong></div><div><span>Đề test lại</span><strong>{examCounts.retakes}</strong></div></section>
-        <nav className="aop-workflow" aria-label="Quy trình vận hành đề thi"><div className="aop-workflow__step is-current"><b>01</b><span><strong>Soạn đề</strong><small>Nội dung & thời lượng</small></span></div><div className="aop-workflow__step is-current"><b>02</b><span><strong>Giao đề</strong><small>Publish & gán lớp</small></span></div><div className="aop-workflow__step"><b>03</b><span><strong>Phòng trực tiếp</strong><small>Mở phần & theo dõi</small></span></div><div className="aop-workflow__step"><b>04</b><span><strong>Thu bài</strong><small>Thu bài & đối chiếu</small></span></div><div className="aop-workflow__step"><b>05</b><span><strong>Chấm nháp</strong><small>Nhận hồ sơ & chốt band</small></span></div><div className="aop-workflow__step"><b>06</b><span><strong>Trả kết quả</strong><small>Công bố kết quả chuẩn</small></span></div></nav>
-      </>}
-      {notice && <div className={`mex-alert is-${notice.kind}`} role={notice.kind === 'success' ? 'status' : 'alert'}>{notice.message}</div>}
-      {examContractWarning && <div className="mex-alert is-warning" role="alert">{examContractWarning}</div>}
-      {cohortWarning && <div className="mex-alert is-error" role="alert">{cohortWarning}</div>}
-      {progressWarning && <div className="mex-alert is-warning" role="alert">{progressWarning}</div>}
+    <AdminV2Page className={cx('mex-shell', styles.exams, embedded && styles.embedded)}>
+      {embedded
+        ? <h1 className={styles.hidden}>Quản lý đề thi</h1>
+        : <>
+          <AdminV2Header
+            eyebrow="Mock Test · Soạn & giao đề"
+            title="Quản lý đề thi"
+            subtitle="Tạo bản nháp, gắn nội dung, giao đúng lớp và chuyển đề sang phòng thi trực tiếp."
+            actions={<><Button variant="secondary" href="/admin/mock-exams/corrections">Hiệu quả chữa bài</Button><Button variant="secondary" href="/admin/mock-tests">Trung tâm vận hành</Button></>}
+          />
+          <section className="mex-overview" aria-label="Tổng quan quản lý đề">
+            <div><span>Tổng đề</span><strong>{countOf(exams.length)}</strong></div>
+            <div><span>Đang soạn</span><strong>{countOf(examCounts.drafts)}</strong></div>
+            <div><span>Đã publish</span><strong>{countOf(examCounts.published)}</strong></div>
+            <div><span>Phòng đang mở</span><strong>{countOf(examCounts.open)}</strong></div>
+            <div><span>Đề test lại</span><strong>{countOf(examCounts.retakes)}</strong></div>
+          </section>
+          <ExamWorkflowSteps stage="manage" notes={{ '02': 'Publish & gán lớp' }} />
+        </>}
+      {notice && <Notice kind={notice.kind}>{notice.message}</Notice>}
+      {examContractWarning && <Notice kind="warning">{examContractWarning}</Notice>}
+      {cohortWarning && <Notice kind="error">{cohortWarning}</Notice>}
+      {progressWarning && <Notice kind="warning">{progressWarning}</Notice>}
       <nav className="mex-workspaces" role="tablist" aria-label="Không gian quản lý đề">
         <button id="mex-exams-tab" className={workspace === 'exams' ? 'is-active' : ''} type="button" role="tab" aria-selected={workspace === 'exams'} aria-controls="mex-exams-workspace" onClick={() => selectWorkspace('exams')}>
-          <span><strong>Đề Mock Test</strong><small>Tạo, publish và quản lý đề đã tạo</small></span><b>{exams.length}</b>
+          <span><strong>Đề Mock Test</strong><small>Tạo, publish và quản lý đề đã tạo</small></span><b>{countOf(exams.length)}</b>
         </button>
         <button id="mex-library-tab" className={workspace === 'library' ? 'is-active' : ''} type="button" role="tab" aria-selected={workspace === 'library'} aria-controls="test-library" onClick={() => selectWorkspace('library')}>
           <span><strong>Kho đề nội dung</strong><small>Reading, Listening và Writing của toàn web</small></span>
@@ -252,11 +275,11 @@ export function AdminMockExams() {
 
       {workspace === 'exams' && <section className="mex-workspace-panel" id="mex-exams-workspace" role="tabpanel" aria-labelledby="mex-exams-tab">
         {creating ? <>
-          <div className="mex-workspace-toolbar"><button className="adm-btn-secondary" type="button" onClick={() => setCreating(false)}>← Về danh sách đề</button></div>
+          <div className="mex-workspace-toolbar"><Button variant="secondary" onClick={() => setCreating(false)}>← Về danh sách đề</Button></div>
           <ExamCreateForm key={profile.id} cohorts={cohorts} disabled={busyKey === 'create' || !cohortsReady || Boolean(cohortWarning)} onCreate={async (payload) => { const created = await create(payload); if (created) setCreating(false); return created; }} onError={(message) => setNotice({ kind: 'error', message })} />
         </> : <section className="mex-list-section">
-        <div className="mex-section-head"><div><p className="mex-kicker">Đề đã tạo</p><h2>Đề Mock Test</h2><p className="mex-section-copy">Publish, giao lớp và chuyển đề sang phòng thi từ danh sách chuẩn.</p></div><div className="mex-card-actions"><button className="adm-btn-secondary" type="button" onClick={() => void loadExams()} disabled={loading}>Tải lại</button><button className="adm-btn-primary" type="button" onClick={() => setCreating(true)}>Tạo đề mới</button></div></div>
-        {loading && !exams.length ? <div className="mex-empty" role="status">Đang tải danh sách đề…</div> : !exams.length ? <div className="mex-empty">Chưa có đề nào.</div> : <div className="mex-exam-grid">{exams.map((exam) => {
+        <div className="mex-section-head"><div><p className={adminV2Styles.eyebrow}>Đề đã tạo</p><h2>Đề Mock Test</h2><p className="mex-section-copy">Publish, giao lớp và chuyển đề sang phòng thi từ danh sách chuẩn.</p></div><div className="mex-card-actions"><Button variant="secondary" onClick={() => void loadExams()} disabled={loading}>Tải lại</Button><Button onClick={() => setCreating(true)}>Tạo đề mới</Button></div></div>
+        {loading && !exams.length ? <PageState kind="loading" title="Đang tải danh sách đề…" /> : listUnknown ? <PageState kind="error" title="Không tải được danh sách đề." action={<Button variant="secondary" onClick={() => void loadExams()}>Thử lại</Button>} /> : !exams.length ? <PageState kind="empty" title="Chưa có đề nào." /> : <div className="mex-exam-grid">{exams.map((exam) => {
           const snapshot = progress[exam.id];
           const active = snapshot?.activeSection || exam.activeSection;
           const next = nextExamSection(exam, active);
@@ -267,22 +290,22 @@ export function AdminMockExams() {
           // visible and Advance stays locked until final-save ACKs settle.
           const canAdvance = !isRetake && exam.status === 'published' && Boolean(snapshot) && active === 'not_started' && Boolean(next);
           return <article className="mex-card mex-exam" key={exam.id}>
-            <div className="mex-exam-head"><div><strong>{exam.code || 'Chưa có mã'}</strong><h3>{exam.title || 'Chưa có tiêu đề'}</h3></div><div className="mex-pill-row"><span className={`mex-pill is-${exam.status}`}>{exam.status === 'published' ? 'Đã publish' : exam.status === 'draft' ? 'Bản nháp' : exam.status}</span><span className="mex-pill">{isRetake ? 'Test lại' : 'Theo lớp'}</span>{!isRetake && <span className={`mex-pill ${exam.isOpen ? 'is-open' : ''}`}>{exam.isOpen ? 'Phòng đang mở' : 'Phòng đóng'}</span>}</div></div>
+            <div className="mex-exam-head"><div><strong>{exam.code || 'Chưa có mã'}</strong><h3>{exam.title || 'Chưa có tiêu đề'}</h3></div><div className="mex-pill-row"><span className={cx('mex-pill', `is-${exam.status}`, adminV2Styles.pill, exam.status === 'published' && adminV2Styles.pillOk)}>{exam.status === 'published' ? 'Đã publish' : exam.status === 'draft' ? 'Bản nháp' : exam.status}</span><span className={cx('mex-pill', adminV2Styles.pill)}>{isRetake ? 'Test lại' : 'Theo lớp'}</span>{!isRetake && <span className={cx('mex-pill', adminV2Styles.pill, exam.isOpen && adminV2Styles.pillOk)}>{exam.isOpen ? 'Phòng đang mở' : 'Phòng đóng'}</span>}</div></div>
             <ol className="mex-exam-flow" aria-label="Tiến trình đề"><li className="is-done">Soạn đề</li><li className={exam.status === 'published' ? 'is-done' : 'is-current'}>Publish & giao</li><li className={exam.isOpen || active !== 'not_started' ? 'is-done' : exam.status === 'published' ? 'is-current' : ''}>Phòng thi</li><li className={active === 'done' ? 'is-done' : active !== 'not_started' ? 'is-current' : ''}>Thu & chấm</li></ol>
             <dl className="mex-meta"><div><dt>Lớp</dt><dd>{exam.cohortId ? cohortNames.get(exam.cohortId) || exam.cohortId : isRetake ? 'Gán từng học viên' : 'Chưa gán'}</dd></div><div><dt>Phần hiện tại</dt><dd>{SECTION_LABEL[active] || active}</dd></div></dl>
             {!isRetake && snapshot && <div className="mex-progress-row">{['listening', 'reading', 'writing'].filter((section) => section === 'writing' || (section === 'listening' ? exam.listeningTestId : exam.readingTestId)).map((section) => { const item = snapshot.sections[section] || { submitted: 0, total: 0 }; return <span key={section} className={active === section ? 'is-active' : ''}><strong>{SECTION_LABEL[section]}</strong>{item.submitted}/{item.total} đã nộp{active === section && item.total > item.submitted ? ` · ${item.total - item.submitted} đang làm` : ''}</span>; })}</div>}
-            {!isRetake && exam.status === 'published' && !snapshot && <div className="mex-alert is-warning">Không có snapshot tiến độ; thao tác chuyển phần đã bị khóa.</div>}
+            {!isRetake && exam.status === 'published' && !snapshot && <Notice kind="warning" live="none">Không có snapshot tiến độ; thao tác chuyển phần đã bị khóa.</Notice>}
             <div className="mex-card-actions">
-              {exam.status === 'draft' && <button className="adm-btn-primary" type="button" onClick={() => void publish(exam)} disabled={busy}>Publish & sẵn sàng giao</button>}
-              {isRetake ? <button className="adm-btn-primary" type="button" onClick={() => setAssignmentExam(exam)} disabled={busy}>Gán test lại</button> : <>
-                {!(active === 'done' && !exam.isOpen) && <button className={exam.isOpen ? 'adm-btn-secondary' : 'adm-btn-primary'} type="button" onClick={() => void toggleOpen(exam)} disabled={busy || (exam.status !== 'published' && !exam.isOpen)}>{exam.isOpen ? 'Đóng kỳ' : 'Mở kỳ'}</button>}
+              {exam.status === 'draft' && <Button onClick={() => void publish(exam)} disabled={busy}>Publish & sẵn sàng giao</Button>}
+              {isRetake ? <Button onClick={() => setAssignmentExam(exam)} disabled={busy}>Gán test lại</Button> : <>
+                {!(active === 'done' && !exam.isOpen) && <Button variant={exam.isOpen ? 'secondary' : 'primary'} onClick={() => void toggleOpen(exam)} disabled={busy || (exam.status !== 'published' && !exam.isOpen)}>{exam.isOpen ? 'Đóng kỳ' : 'Mở kỳ'}</Button>}
                 {active === 'done' && !exam.isOpen && <span className="mex-ended">Kỳ thi đã kết thúc</span>}
-                {canAdvance && <button className="adm-btn-primary" type="button" onClick={() => void advance(exam, active, snapshot)} disabled={busy}>{busyKey === `${exam.id}:advance` ? 'Đang chuyển…' : `Mở ${SECTION_LABEL[next || '']}`}</button>}
+                {canAdvance && <Button onClick={() => void advance(exam, active, snapshot)} disabled={busy}>{busyKey === `${exam.id}:advance` ? 'Đang chuyển…' : `Mở ${SECTION_LABEL[next || '']}`}</Button>}
                 {!isRetake && active !== 'not_started' && active !== 'done' && <span className="mex-ended">Thu bài và chuyển phần tại Phòng thi trực tiếp</span>}
-                {exam.status === 'published' && <a className="adm-btn-secondary" href={`/admin/mock-tests?tab=live&exam_id=${encodeURIComponent(exam.id)}`} target={embedded ? '_top' : undefined}>Phòng thi trực tiếp</a>}
+                {exam.status === 'published' && <Button variant="secondary" href={`/admin/mock-tests?tab=live&exam_id=${encodeURIComponent(exam.id)}`} target={embedded ? '_top' : undefined}>Phòng thi trực tiếp</Button>}
               </>}
-              <a className="adm-btn-secondary" href={`/admin/mock-tests?tab=review&exam_id=${encodeURIComponent(exam.id)}`} target={embedded ? '_top' : undefined}>Duyệt bài</a>
-              {exam.webExplanationMode === 'admin_release' && !exam.webExplanationsReleasedAt ? <button className="adm-btn-secondary" type="button" onClick={() => void releaseWebExplanations(exam)} disabled={busy}>Duyệt web explanation</button> : null}
+              <Button variant="secondary" href={`/admin/mock-tests?tab=review&exam_id=${encodeURIComponent(exam.id)}`} target={embedded ? '_top' : undefined}>Duyệt bài</Button>
+              {exam.webExplanationMode === 'admin_release' && !exam.webExplanationsReleasedAt ? <Button variant="secondary" onClick={() => void releaseWebExplanations(exam)} disabled={busy}>Duyệt web explanation</Button> : null}
             </div>
           </article>;
         })}</div>}
@@ -291,6 +314,6 @@ export function AdminMockExams() {
 
       {workspace === 'library' && <ExamContentLibrary accountId={profile.id} cohorts={cohorts} />}
       {assignmentExam && <RetakeAssignmentDialog exam={assignmentExam} exams={exams} cohorts={cohorts} onClose={() => setAssignmentExam(null)} onChanged={async () => { await loadExams(true, true); }} />}
-    </main>
+    </AdminV2Page>
   );
 }
