@@ -105,6 +105,31 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
   });
 }
 
+/**
+ * CLASS-GIVE-DUP-WARN-1 (#122 · D-473): find the first open (published) class
+ * assignment targeting the exact same content as the current editor draft.
+ * Returns null for lesson/speaking/course/grammar Diagnostic, archived rows,
+ * null/missing assignments, or unselected content.
+ */
+export function openDuplicateOf(assignments, draft) {
+  if (!Array.isArray(assignments) || !draft || draft.kind !== 'daily') return null;
+  const skill = text(draft.skill);
+  const contentId = text(draft.contentId);
+  if (!contentId || !['reading', 'listening', 'grammar_lesson'].includes(skill)) return null;
+  for (const row of assignments) {
+    if (!row || row.status !== 'published') continue;
+    if (skill === 'grammar_lesson') {
+      const cfg = object(row.content_config);
+      if (row.skill === 'grammar' && cfg.assignment_type === 'grammar_lesson' && text(cfg.lesson_id) === contentId) {
+        return row;
+      }
+    } else if (row.skill === skill && text(row.content_id) === contentId) {
+      return row;
+    }
+  }
+  return null;
+}
+
 export function defaultVietnamDueDate(at = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false,
@@ -122,6 +147,63 @@ export function homeworkDraft(at = new Date()) {
     questionMode: 'random', questionIds: [], dueDate: defaultVietnamDueDate(at), dueTime: '19:00',
     dueDays: '7', instructions: '', recipientScope: 'class', studentIds: [], passPct: '', retakeSize: '', completionMode: 'mastery', timeLimitMinutes: '', error: '',
     deliveryMode: 'standard', webExplanationMode: 'disabled', postTestCaptureRequired: true,
+  };
+}
+
+const HOMEWORK_TITLE_MAX = 300;
+
+/**
+ * ADMIN-HOMEWORK-GIVE-NEXT-1 (#584 · D-692): mọi chỗ bỏ đề đang chọn đều đi qua
+ * đây, để tên tự điền theo đề cũ không đi kèm đề mới. Tên đã sửa tay thì giữ.
+ */
+export function clearHomeworkContent(draft) {
+  const autoTitle = text(draft.autoTitle);
+  return {
+    ...draft, contentId: '', questionIds: [], autoTitle: '', error: '',
+    title: autoTitle && draft.title === autoTitle ? '' : draft.title,
+  };
+}
+
+/** Chọn đề (hoặc bỏ chọn khi `item` rỗng) và tự điền tên bài theo tên đề. */
+export function pickHomeworkContent(draft, item) {
+  const next = {
+    ...clearHomeworkContent(draft),
+    passPct: '', retakeSize: '', completionMode: 'mastery', timeLimitMinutes: '',
+    // Luyện kỹ năng: chỉ tích sẵn khi đúng bài này đủ transcript. Kho đề Listening
+    // dùng `dictationMode`, là cách giao chứ không phải thuộc tính của đề nên giữ.
+    dictationRequired: draft.dictationPreferred === true && item?.dictation_ready === true,
+  };
+  if (!item) return next;
+  next.contentId = item.id;
+  if (!text(next.title).trim()) {
+    next.title = text(item.title).trim().slice(0, HOMEWORK_TITLE_MAX);
+    next.autoTitle = next.title;
+  }
+  return next;
+}
+
+/**
+ * Hộp giao bài kế tiếp cho cùng lớp: giữ cách giao vừa dùng, bỏ mọi thứ thuộc về
+ * riêng đề trước. Hạn đã qua (giờ Việt Nam) về mặc định; học viên đã rời lớp bị
+ * bỏ khỏi nhóm nhận nhưng phạm vi không bao giờ tự đổi sang cả lớp.
+ */
+export function nextHomeworkDraft(previous, members = [], at = new Date()) {
+  const base = homeworkDraft(at);
+  const inClass = new Set((Array.isArray(members) ? members : []).map((member) => member.student_id));
+  const dueAt = previous.dueDate
+    ? Date.parse(`${previous.dueDate}T${previous.dueTime || '19:00'}:00+07:00`) : Number.NaN;
+  const keepDue = !previous.dueDate || dueAt > at.getTime();
+  return {
+    ...base,
+    kind: previous.kind, skill: previous.skill, mode: previous.mode, part: previous.part,
+    listeningLibrary: previous.listeningLibrary, drillGroup: previous.drillGroup,
+    questionMode: previous.questionMode, deliveryMode: previous.deliveryMode,
+    dictationMode: previous.dictationMode, dictationPreferred: previous.dictationPreferred,
+    dueDays: previous.dueDays,
+    dueDate: keepDue ? previous.dueDate : base.dueDate,
+    dueTime: keepDue || previous.kind === 'lesson' ? previous.dueTime : base.dueTime,
+    recipientScope: previous.recipientScope,
+    studentIds: previous.studentIds.filter((id) => inClass.has(id)),
   };
 }
 

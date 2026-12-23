@@ -12,13 +12,17 @@ import {
   EXPLANATION_NONE_MESSAGE,
   assignmentSummary,
   buildOtherClassGive,
+  clearHomeworkContent,
   dueParts,
   homeworkDraft,
   isOverdueAssignment,
+  nextHomeworkDraft,
   normalizeActionLog,
   normalizeAssignmentsPayload,
   normalizeCatalog,
   normalizeQuestions,
+  openDuplicateOf,
+  pickHomeworkContent,
   selectAssignments,
   validateHomeworkDraft,
   vietnamDateLabel,
@@ -177,6 +181,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState('');
+  const [canGiveNext, setCanGiveNext] = useState(false);
   const [canGiveOtherClass, setCanGiveOtherClass] = useState(false);
   const [otherClassModal, setOtherClassModal] = useState<OtherClassModalState | null>(null);
   const listSequence = useRef(0);
@@ -188,6 +193,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const previewAudio = useRef<HTMLAudioElement | null>(null);
   const grammarGiveRetry = useRef<{ body: string; id: string } | null>(null);
   const lastGive = useRef<{ cohortId: string; body: Record<string, unknown> } | null>(null);
+  const lastEditor = useRef<{ cohortId: string; draft: HomeworkDraft } | null>(null);
   const otherClassRequestIds = useRef<Record<string, string>>({});
   const otherClassResultsRef = useRef<Record<string, OtherClassResult>>({});
   const [previewingQuestion, setPreviewingQuestion] = useState<string | null>(null);
@@ -358,6 +364,10 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     () => catalog.find((item) => item.id === editor?.contentId) || null,
     [catalog, editor?.contentId],
   );
+  const openDuplicate = useMemo(
+    () => openDuplicateOf(assignments, editor) as ClassAssignment | null,
+    [assignments, editor?.kind, editor?.skill, editor?.contentId],
+  );
   const editingDrill = editor?.skill === 'listening' && editor.listeningLibrary === 'drill';
   const drillGroups = editingDrill ? [...new Set(catalog.flatMap((item) => item.category ? [item.category] : []))].sort() : [];
   const visibleCatalog = editingDrill && editor?.drillGroup
@@ -376,6 +386,8 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       lastGive.current = null;
       otherClassRequestIds.current = {};
       otherClassResultsRef.current = {};
+      lastEditor.current = null;
+      setCanGiveNext(false);
       setCanGiveOtherClass(false);
       setOtherClassModal(null);
     }
@@ -390,6 +402,8 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     lastGive.current = null;
     otherClassRequestIds.current = {};
     otherClassResultsRef.current = {};
+    lastEditor.current = null;
+    setCanGiveNext(false);
     setCanGiveOtherClass(false);
     setOtherClassModal(null);
   }, [cohortId, courseId]);
@@ -518,6 +532,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
         content_config?: Record<string, unknown>;
       }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, submittedBody);
       lastGive.current = { cohortId, body: submittedBody };
+      lastEditor.current = { cohortId, draft: editor };
       otherClassRequestIds.current = {};
       otherClassResultsRef.current = {};
       closeEditor();
@@ -544,6 +559,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
           };
         }
       }
+      if (lastEditor.current?.cohortId === cohortId) setCanGiveNext(true);
       if (courseId && lastGive.current?.cohortId === cohortId) setCanGiveOtherClass(true);
       if (canonical && result?.unactivated_count) setBanner({ kind: 'error', text: `${base} ${result.unactivated_count} bạn chưa kích hoạt nên chưa nhận được bài.` });
     } catch (caught) { setEditor({ ...editor, error: messageOf(caught) }); }
@@ -685,6 +701,11 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     stopQuestionPreview(); setCoursePreview(null); setCoursePreviewError('');
     grammarGiveRetry.current = null; setEditor(null);
   };
+  const openNextHomework = () => {
+    const last = lastEditor.current;
+    if (!last || last.cohortId !== cohortId || busy) return;
+    setEditor(nextHomeworkDraft(last.draft, members) as HomeworkDraft);
+  };
   const toggleQuestion = (id: string) => setEditor((current) => current ? { ...current, questionIds: current.questionIds.includes(id) ? current.questionIds.filter((item) => item !== id) : [...current.questionIds, id], error: '' } : current);
   const toggleQuestionPreview = (question: QuestionOption) => {
     if (!question.audio_url) return;
@@ -703,9 +724,13 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
-      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp từ sổ cái chuẩn. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
-      <StatusBanner banner={banner} action={canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
-        ? <button className="adm-btn-secondary adm-btn-sm ach-banner-action" type="button" onClick={openOtherClassModal} disabled={busy}>Giao bài này cho lớp khác</button>
+      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
+      <StatusBanner banner={banner} action={canGiveNext && lastEditor.current?.cohortId === cohortId
+        ? <div className="ach-banner-action">
+          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openNextHomework} disabled={busy}>Giao thêm bài cho lớp này</button>
+          {canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
+            && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openOtherClassModal} disabled={busy}>Giao bài này cho lớp khác</button>}
+        </div>
         : null}
       />
       <ExerciseBookAdminEntry cohortId={cohortId} />
@@ -715,31 +740,35 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       {error && <div className={assignments ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không đọc được danh sách bài giao</strong><span>{error}{assignments ? ' Danh sách dưới đây là ảnh chụp trước đó.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadAssignments()} disabled={loading}>Thử lại</button></div>}
       <div className="acd-kpis" aria-label="Tóm tắt bài tập"><div className="acd-kpi"><span>Đang mở</span><strong>{assignments ? summary.open : '—'}</strong></div><div className="acd-kpi"><span>Sắp đến hạn</span><strong>{assignments ? summary.dueSoon : '—'}</strong></div><div className="acd-kpi"><span>Hết hạn</span><strong>{assignments ? summary.overdue : '—'}</strong></div><div className="acd-kpi"><span>Đã đóng</span><strong>{assignments ? summary.closed : '—'}</strong></div></div>
       <div className="acx-roster-toolbar"><Field label="Tìm bài tập"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên bài, kỹ năng…" /></Field><Field label="Trạng thái"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tất cả</option><option value="open">Đang mở</option><option value="due-soon">Sắp đến hạn</option><option value="overdue">Hết hạn</option><option value="archived">Đã đóng</option></select></Field><span>{visible.length} / {assignments?.length || 0} bài</span></div>
-      {loading && !assignments ? <div className="acd-state"><strong>Đang đối chiếu bài giao…</strong><span>Hệ thống đang sửa sổ cái từ các lượt hoàn thành trước khi hiển thị.</span></div> : assignments && !assignments.length ? <div className="acd-state"><strong>Chưa giao bài nào</strong><span>Giao bài đầu tiên để học viên thấy công việc trong My Class.</span></div> : assignments && !visible.length ? <div className="acd-state"><strong>Không có bài khớp bộ lọc</strong><span>Thử đổi từ khoá hoặc trạng thái.</span></div> : assignments ? <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng bài tập của lớp, có thể cuộn ngang"><table className="acd-table ach-table"><thead><tr><th>Bài giao</th><th>Hạn nộp</th><th>Tình hình nộp</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map((assignment) => { const state = statusOf(assignment, renderNow); const progress = assignment.progress; return <tr key={assignment.id}><td><div className="ach-title"><strong>{assignment.title}</strong><span className={`adm-status-pill ${state.tone}`}>{state.label}</span></div><small>{assignmentSub(assignment)} · {assignment.recipient_scope === 'subset' ? 'Theo nhóm' : 'Cả lớp'}</small></td><td className="ach-due-cell"><strong>{formatDue(assignment.due_at)}</strong><small>Giờ Việt Nam</small></td><td className="ach-progress-cell">{progress ? <div className="ach-progress"><strong>{progress.submitted}/{progress.assigned} đã nộp</strong>{progress.late > 0 && <span>{progress.late} nộp trễ</span>}{progress.missing > 0 && <span className="is-warning">{progress.missing} chưa nộp, đã quá hạn</span>}{progress.no_account > 0 && <span>{progress.no_account} chưa kích hoạt</span>}{progress.left > 0 && <span className="is-left">{progress.left} đã rời lớp</span>}</div> : <span className="acd-unknown">Không đọc được</span>}</td><td><div className="ach-actions"><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => onOpenSubmissions?.(assignment)}>Nhận bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment, studentIds: [], error: '' })} disabled={busy}>Bù học viên</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openDue(assignment)} disabled={busy}>Đổi hạn</button>{assignment.status === 'archived' ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'published')} disabled={busy}>Mở lại</button> : progress == null || progress.submitted > 0 || assignment.timed_started_at ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'archived')} disabled={busy}>Đóng bài</button> : <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete', assignment })} disabled={busy}>Xóa</button>}</div></td></tr>; })}</tbody></table></div> : null}
+      {loading && !assignments ? <div className="acd-state"><strong>Đang tải bài giao…</strong><span>Hệ thống đang cập nhật trạng thái từ các lượt hoàn thành trước khi hiển thị.</span></div> : assignments && !assignments.length ? <div className="acd-state"><strong>Chưa giao bài nào</strong><span>Giao bài đầu tiên để học viên thấy công việc trong Lớp của tôi.</span></div> : assignments && !visible.length ? <div className="acd-state"><strong>Không có bài khớp bộ lọc</strong><span>Thử đổi từ khoá hoặc trạng thái.</span></div> : assignments ? <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng bài tập của lớp, có thể cuộn ngang"><table className="acd-table ach-table"><thead><tr><th>Bài giao</th><th>Hạn nộp</th><th>Tình hình nộp</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map((assignment) => { const state = statusOf(assignment, renderNow); const progress = assignment.progress; return <tr key={assignment.id}><td><div className="ach-title"><strong>{assignment.title}</strong><span className={`adm-status-pill ${state.tone}`}>{state.label}</span></div><small>{assignmentSub(assignment)} · {assignment.recipient_scope === 'subset' ? 'Theo nhóm' : 'Cả lớp'}</small></td><td className="ach-due-cell"><strong>{formatDue(assignment.due_at)}</strong><small>Giờ Việt Nam</small></td><td className="ach-progress-cell">{progress ? <div className="ach-progress"><strong>{progress.submitted}/{progress.assigned} đã nộp</strong>{progress.late > 0 && <span>{progress.late} nộp trễ</span>}{progress.missing > 0 && <span className="is-warning">{progress.missing} chưa nộp, đã quá hạn</span>}{progress.no_account > 0 && <span>{progress.no_account} chưa kích hoạt</span>}{progress.left > 0 && <span className="is-left">{progress.left} đã rời lớp</span>}</div> : <span className="acd-unknown">Không đọc được</span>}</td><td><div className="ach-actions"><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => onOpenSubmissions?.(assignment)}>Nhận bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment, studentIds: [], error: '' })} disabled={busy}>Bù học viên</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openDue(assignment)} disabled={busy}>Đổi hạn</button>{assignment.status === 'archived' ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'published')} disabled={busy}>Mở lại</button> : progress == null || progress.submitted > 0 || assignment.timed_started_at ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'archived')} disabled={busy}>Đóng bài</button> : <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete', assignment })} disabled={busy}>Xóa</button>}</div></td></tr>; })}</tbody></table></div> : null}
 
       <details className="ach-log" open={logOpen} onToggle={(event) => { const open = event.currentTarget.open; setLogOpen(open); if (open && !actionLog && !logLoading) void loadLog(); }}><summary>Nhật ký thao tác — đổi hạn và trả bài</summary><div>{logLoading && !actionLog ? <p className="acd-muted">Đang tải…</p> : logError ? <div className="acd-inline-error" role="alert">Không đọc được nhật ký: {logError}</div> : actionLog && !actionLog.actions.length ? <p className="acd-muted">Chưa có thao tác nào được ghi.</p> : actionLog ? <>{actionLog.actions.map((row) => { const detail = actionDetail(row); return <article className="ach-log-row" key={row.id}><time>{formatLogWhen(row.created_at)}</time><div><strong>{row.action === 'due_change' ? 'Đổi hạn nộp' : row.action === 'return_work' ? 'Trả bài cho học viên' : row.action}</strong><span>{[row.assignment_title, row.student_name].filter(Boolean).join(' · ') || 'Không rõ đối tượng'} · {row.actor_email || 'không rõ ai'}</span>{detail && <small>{detail}</small>}</div></article>; })}{actionLog.has_more && actionLog.next_before && <button className="adm-btn-secondary" type="button" onClick={() => void loadLog(actionLog.next_before)} disabled={logLoading}>Xem thao tác cũ hơn</button>}</> : null}</div></details>
 
-      <Dialog open={Boolean(editor)} title="Giao bài mới" description="Chọn nội dung, kiểm tra đề, người nhận và hạn trước khi ghi vào sổ bài giao." busy={busy} onClose={closeEditor} panelClassName="ach-assignment-dialog" actions={<><button className="adm-btn-secondary" type="button" onClick={closeEditor} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="ach-homework-form" disabled={busy || catalogLoading}>{busy ? 'Đang giao…' : editor?.recipientScope === 'subset' ? `Giao cho ${editor.studentIds.length} học viên` : 'Giao cho cả lớp'}</button></>}>
+      <Dialog open={Boolean(editor)} title="Giao bài mới" description="Chọn nội dung, kiểm tra đề, người nhận và hạn trước khi ghi vào sổ bài giao." busy={busy} onClose={closeEditor} panelClassName="ach-assignment-dialog" actions={<><button className="adm-btn-secondary" type="button" onClick={closeEditor} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="ach-homework-form" disabled={busy || catalogLoading}>{busy ? 'Đang giao…' : `${openDuplicate ? 'Vẫn g' : 'G'}${editor?.recipientScope === 'subset' ? `iao cho ${editor.studentIds.length} học viên` : 'iao cho cả lớp'}`}</button></>}>
         <form id="ach-homework-form" className="acd-form ach-form" onSubmit={submitHomework}>
-          <div className="ach-kind" role="radiogroup" aria-label="Loại bài"><label><input type="radio" name="ach-homework-kind" checked={editor?.kind === 'daily'} onChange={() => editor && setEditor({ ...editor, kind: 'daily', contentId: '', questionIds: [], error: '' })} />Bài hằng ngày</label><label><input type="radio" name="ach-homework-kind" checked={editor?.kind === 'lesson'} onChange={() => editor && setEditor({ ...editor, kind: 'lesson', skill: 'speaking', contentId: '', questionIds: [], error: '' })} />Bài sau buổi học</label></div>
-          {editor?.kind === 'daily' && <Field label="Kỹ năng"><select value={editor.skill} onChange={(event) => setEditor({ ...editor, skill: event.target.value as HomeworkDraft['skill'], contentId: '', questionIds: [], error: '' })}><option value="speaking">Speaking</option><option value="reading">Reading</option><option value="listening">Listening</option><option value="course">Bài tập theo buổi</option><option value="grammar">Grammar Diagnostic</option><option value="grammar_lesson">Grammar lesson B01–B30</option></select></Field>}
-          {editor?.skill === 'speaking' && editor.kind === 'daily' && <div className="acx-form-row"><Field label="Kiểu luyện"><select value={editor.mode} onChange={(event) => setEditor({ ...editor, mode: event.target.value as HomeworkDraft['mode'], error: '' })}><option value="practice">Luyện tập</option><option value="test_part">Luyện từng Part</option></select></Field><Field label="Part"><select value={editor.part} onChange={(event) => setEditor({ ...editor, part: event.target.value as HomeworkDraft['part'], contentId: '', questionIds: [], error: '' })}><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></Field></div>}
+          <div className="ach-kind" role="radiogroup" aria-label="Loại bài"><label><input type="radio" name="ach-homework-kind" checked={editor?.kind === 'daily'} onChange={() => editor && setEditor(clearHomeworkContent({ ...editor, kind: 'daily', contentId: '', questionIds: [], error: '', dictationRequired: false, dictationPreferred: false, dictationMode: 'none' }) as HomeworkDraft)} />Bài hằng ngày</label><label><input type="radio" name="ach-homework-kind" checked={editor?.kind === 'lesson'} onChange={() => editor && setEditor(clearHomeworkContent({ ...editor, kind: 'lesson', skill: 'speaking', contentId: '', questionIds: [], error: '', dictationRequired: false, dictationPreferred: false, dictationMode: 'none' }) as HomeworkDraft)} />Bài sau buổi học</label></div>
+          {editor?.kind === 'daily' && <Field label="Kỹ năng"><select value={editor.skill} onChange={(event) => setEditor(clearHomeworkContent({ ...editor, skill: event.target.value as HomeworkDraft['skill'], dictationRequired: false, dictationPreferred: false, dictationMode: 'none' }) as HomeworkDraft)}><option value="speaking">Speaking</option><option value="reading">Reading</option><option value="listening">Listening</option><option value="course">Bài tập theo buổi</option><option value="grammar">Grammar Diagnostic</option><option value="grammar_lesson">Grammar lesson B01–B30</option></select></Field>}
+          {editor?.skill === 'speaking' && editor.kind === 'daily' && <div className="acx-form-row"><Field label="Kiểu luyện"><select value={editor.mode} onChange={(event) => setEditor({ ...editor, mode: event.target.value as HomeworkDraft['mode'], error: '' })}><option value="practice">Luyện tập</option><option value="test_part">Luyện từng Part</option></select></Field><Field label="Part"><select value={editor.part} onChange={(event) => setEditor(clearHomeworkContent({ ...editor, part: event.target.value as HomeworkDraft['part'] }) as HomeworkDraft)}><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></Field></div>}
           {editor?.skill === 'listening' && <Field label="Kho Listening">
-            <select value={editor.listeningLibrary || 'exam'} onChange={(event) => setEditor({
+            <select value={editor.listeningLibrary || 'exam'} onChange={(event) => setEditor(clearHomeworkContent({
               ...editor, listeningLibrary: event.target.value as 'exam' | 'drill', drillGroup: '',
-              dictationRequired: false, dictationMode: 'none', contentId: '', deliveryMode: 'standard', webExplanationMode: 'disabled', error: '',
-            })}><option value="exam">Kho đề Listening</option><option value="drill">Luyện kỹ năng</option></select>
+              dictationRequired: false, dictationPreferred: false, dictationMode: 'none', deliveryMode: 'standard', webExplanationMode: 'disabled',
+            }) as HomeworkDraft)}><option value="exam">Kho đề Listening</option><option value="drill">Luyện kỹ năng</option></select>
           </Field>}
           {editingDrill && editor && drillGroups.length > 0 && <Field label="Dạng kỹ năng">
-            <select value={editor.drillGroup || ''} onChange={(event) => setEditor({
-              ...editor, drillGroup: event.target.value, contentId: '', dictationRequired: false, dictationMode: 'none', error: '',
-            })}><option value="">Tất cả dạng</option>{drillGroups.map((group) => <option key={group}>{group}</option>)}</select>
+            <select value={editor.drillGroup || ''} onChange={(event) => setEditor(clearHomeworkContent({
+              ...editor, drillGroup: event.target.value, dictationRequired: false, dictationPreferred: false, dictationMode: 'none',
+            }) as HomeworkDraft)}><option value="">Tất cả dạng</option>{drillGroups.map((group) => <option key={group}>{group}</option>)}</select>
           </Field>}
-          <Field label={editor?.kind === 'lesson' ? 'Bộ đề của buổi' : editor?.skill === 'course' ? 'Bộ bài tập' : editor?.skill === 'speaking' ? 'Chủ đề' : editor?.skill === 'grammar_lesson' ? 'Bài Grammar' : 'Đề'} hint={catalogError || undefined}><select value={editor?.contentId || ''} onChange={(event) => { if (!editor) return; coursePreviewSequence.current += 1; setCoursePreviewLoading(false); setEditor({ ...editor, contentId: event.target.value, dictationRequired: false, dictationMode: 'none', questionIds: [], passPct: '', retakeSize: '', completionMode: 'mastery', timeLimitMinutes: '', error: '' }); }} disabled={catalogLoading || Boolean(catalogError)}><option value="">{catalogLoading ? 'Đang tải…' : 'Chọn nội dung'}</option>{visibleCatalog.map((item) => <option key={item.id} value={item.id} disabled={!item.ready || (item.already_given && !item.can_regive)}>{editor?.skill === 'grammar_lesson' ? '' : item.lesson_no != null ? `Buổi ${item.lesson_no} · ` : ''}{item.code ? `${item.code} · ` : ''}{item.title}{item.category ? ` · ${item.category}` : ''}{item.reason ? ` · ${item.reason}` : ''}</option>)}</select></Field>
+          <Field label={editor?.kind === 'lesson' ? 'Bộ đề của buổi' : editor?.skill === 'course' ? 'Bộ bài tập' : editor?.skill === 'speaking' ? 'Chủ đề' : editor?.skill === 'grammar_lesson' ? 'Bài Grammar' : 'Đề'} hint={catalogError || undefined}><select value={editor?.contentId || ''} onChange={(event) => { if (!editor) return; coursePreviewSequence.current += 1; setCoursePreviewLoading(false); setEditor(pickHomeworkContent(editor, catalog.find((item) => item.id === event.target.value) || null) as HomeworkDraft); }} disabled={catalogLoading || Boolean(catalogError)}><option value="">{catalogLoading ? 'Đang tải…' : 'Chọn nội dung'}</option>{visibleCatalog.map((item) => <option key={item.id} value={item.id} disabled={!item.ready || (item.already_given && !item.can_regive)}>{editor?.skill === 'grammar_lesson' ? '' : item.lesson_no != null ? `Buổi ${item.lesson_no} · ` : ''}{item.code ? `${item.code} · ` : ''}{item.title}{item.category ? ` · ${item.category}` : ''}{item.reason ? ` · ${item.reason}` : ''}</option>)}</select></Field>
           {selectedCatalogItem?.already_given && selectedCatalogItem.can_regive && <div className="acd-warning" role="status"><strong>{(() => { const day = vietnamDateLabel(selectedCatalogItem.last_given_at); return day ? `Lớp này đã được giao bài này ngày ${day}.` : 'Lớp này đã từng được giao bài này.'; })()}</strong> Giao lại sẽ tạo một bài giao mới; học viên làm lại từ đầu, kết quả lần trước vẫn giữ nguyên.</div>}
+          {openDuplicate && <div className="acd-warning" role="status">
+            <span>{`Lớp đang có bài giao "${openDuplicate.title}"${openDuplicate.due_at ? ` (hạn ${formatDue(openDuplicate.due_at)})` : ''} cho đúng đề này, chưa đóng. Giao thêm sẽ tạo thẻ thứ hai cho học viên.`}</span>
+            {onOpenSubmissions && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { const target = openDuplicate; closeEditor(); onOpenSubmissions(target); }}>Mở bài cũ</button>}
+          </div>}
           {editingDrill && editor && <div className="ach-correction-policy">
             <label><input type="checkbox" checked={editor.dictationRequired === true} disabled={!selectedCatalogItem?.dictation_ready}
-              onChange={(event) => setEditor({ ...editor, dictationRequired: event.target.checked, error: '' })} /> Bắt buộc chép chính tả</label>
+              onChange={(event) => setEditor({ ...editor, dictationRequired: event.target.checked, dictationPreferred: event.target.checked, error: '' })} /> Bắt buộc chép chính tả</label>
             <p className="acd-muted">{selectedCatalogItem && !selectedCatalogItem.dictation_ready
               ? 'Bài chưa đủ transcript để bắt buộc chép chính tả.'
               : 'Học viên chép chính tả sau khi nộp phần nghe. Bài vẫn mở trong thư viện chung.'}</p>
@@ -773,12 +802,12 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
             </fieldset>
             <fieldset className="ach-policy-group">
               <legend>Khi nào mở lời giải tương tác?</legend>
-              <label className="ach-policy-card"><input type="radio" name="ach-explanation-mode" checked={editor.webExplanationMode === 'disabled'} onChange={() => setEditor({ ...editor, webExplanationMode: 'disabled', error: '' })} /><span><b>Không dùng lời giải tương tác</b><small>Học viên nhận kết quả và phần chữa bài thường; web explanation object không được mở.</small></span></label>
+              <label className="ach-policy-card"><input type="radio" name="ach-explanation-mode" checked={editor.webExplanationMode === 'disabled'} onChange={() => setEditor({ ...editor, webExplanationMode: 'disabled', error: '' })} /><span><b>Không dùng lời giải tương tác</b><small>Học viên nhận kết quả và phần chữa bài thường; phần lời giải chi tiết không được mở.</small></span></label>
               <label className="ach-policy-card"><input type="radio" name="ach-explanation-mode" checked={editor.webExplanationMode === 'immediate_after_capture'} onChange={() => setEditor({ ...editor, webExplanationMode: 'immediate_after_capture', postTestCaptureRequired: true, error: '' })} /><span><b>Tự mở sau tự đánh giá ngắn</b><small>Bật lựa chọn này đồng thời xác nhận duyệt 40 lời giải của đề; học viên nhận lời giải theo từng bước.</small></span></label>
               <label className="ach-policy-card"><input type="radio" name="ach-explanation-mode" checked={editor.webExplanationMode === 'admin_release'} onChange={() => setEditor({ ...editor, webExplanationMode: 'admin_release', postTestCaptureRequired: true, error: '' })} /><span><b>Giáo viên mở lời giải sau</b><small>Điểm và đáp án thường không bị giữ bởi lựa chọn này; chỉ web explanation chờ giáo viên duyệt.</small></span></label>
             </fieldset>
             {selectedCatalogItem && selectedCatalogItem.explanation_state === 'none' && editor.webExplanationMode !== 'disabled' && <div className="acd-warning" role="alert">{EXPLANATION_NONE_MESSAGE}</div>}
-            {selectedCatalogItem && !['ready', 'none'].includes(selectedCatalogItem.explanation_state) && editor.webExplanationMode !== 'disabled' && <div className="acd-warning">Đang chờ admin duyệt ({selectedCatalogItem.explanation_ready_count ?? '—'}/{selectedCatalogItem.explanation_count ?? '—'} câu). Khi bấm giao, hệ thống sẽ xác nhận duyệt đúng 40 lời giải của đề này; đề thiếu object hoặc có matcher/serving blocker vẫn bị chặn.</div>}
+            {selectedCatalogItem && !['ready', 'none'].includes(selectedCatalogItem.explanation_state) && editor.webExplanationMode !== 'disabled' && <div className="acd-warning">Đang chờ admin duyệt ({selectedCatalogItem.explanation_ready_count ?? '—'}/{selectedCatalogItem.explanation_count ?? '—'} câu). Khi bấm giao, hệ thống sẽ xác nhận duyệt đúng 40 lời giải của đề này; đề thiếu lời giải hoặc còn lỗi chưa xử lý vẫn bị chặn.</div>}
             <label className={`ach-confidence-option${editor.webExplanationMode === 'disabled' ? ' is-disabled' : ''}`}><input type="checkbox" checked={editor.webExplanationMode !== 'disabled' && editor.postTestCaptureRequired} disabled={editor.webExplanationMode === 'disabled'} onChange={(event) => setEditor({ ...editor, postTestCaptureRequired: event.target.checked, error: '' })} /><span><b>Thu mức chắc chắn 1–5 trước khi hiện đáp án</b><small>Không ảnh hưởng điểm. Dùng để phát hiện câu đoán đúng và lỗi hiểu sai nhưng confidence cao.</small></span></label>
             <div className="ach-policy-summary" role="status"><b>Học viên sẽ trải qua:</b> {editor.webExplanationMode === 'disabled'
               ? 'Nộp bài → xem kết quả và phần chữa bài thường.'
