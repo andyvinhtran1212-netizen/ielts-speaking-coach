@@ -265,6 +265,34 @@ describe('progress model (FR-077)', () => {
     );
   });
 
+  test('Writing (PROGRESS-HIDDEN-BAND-FALLBACK-1): the newest essay without a band never falls back to an older band', () => {
+    const essay = (id, task_type, overall_band_score, day) => ({
+      id, status: 'delivered', task_type, overall_band_score, created_at: `2026-12-${day}T10:00:00Z`,
+    });
+    const t2Hidden = essay('t2-new', 'task2', null, '12');
+    const t2Old = essay('t2-old', 'task2', 6.5, '05');
+    const t1Hidden = essay('t1-new', 'task1_general', null, '11');
+    const t1Banded = essay('t1-band', 'task1_academic', 6.0, '10');
+    const t2Banded = essay('t2-band', 'task2', 6.5, '13');
+    const waiting = [{ status: 'submitted', task_type: 'task2' }, { status: 'grading', task_type: 'task2' }];
+    const cases = [
+      ['both have a band', [t2Banded, t1Banded], 'Task 2 Band 6.5 · Task 1 Band 6.0'],
+      ['only Task 2 lacks one', [t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0'],
+      ['only Task 1 lacks one', [t2Banded, t1Hidden, t1Banded], 'Task 2 Band 6.5 · Task 1 chưa có band'],
+      ['both lack one', [t2Hidden, t1Hidden, t2Old, t1Banded], 'Chưa có band'],
+      ['one group, newest lacks one', [t2Hidden, t2Old], 'Chưa có band'],
+      ['one group with a band', [t2Banded, t2Old], 'Band 6.5 (Task 2)'],
+      ['untyped newest lacks one', [essay('u', undefined, null, '14'), t2Old], 'Chưa có band'],
+      ['Task 2 lacks one, two waiting', [...waiting, t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0 · 2 bài đang chấm'],
+      ['nothing to show, two waiting', [...waiting, t2Hidden, t2Old], 'Đang chấm'],
+    ];
+    for (const [name, essays, result] of cases) {
+      const row = { done: `${essays.length} bài đã nộp`, result };
+      assert.deepEqual(writingRow({ essays }), row, name);
+      assert.deepEqual(writingRow({ essays: [...essays].reverse() }), row, `${name}, reversed`);
+    }
+  });
+
   test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {
     // Updated from /api/listening/overview to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1)
     // so full + mini Listening tests are counted consistently with the Reading row.

@@ -48,18 +48,22 @@ function parseEssayCreatedAt(value) {
 /**
  * `GET /api/writing/my-essays` → row facts.
  *
- * Groups delivered banded essays into Task 1 (`task1_academic`, `task1_general`)
- * and Task 2 (`task2`) and selects the newest essay per group by `created_at`
+ * Groups delivered essays into Task 1 (`task1_academic`, `task1_general`) and
+ * Task 2 (`task2`) and selects the newest essay per group by `created_at`
  * descending (falling back to input order when `created_at` is absent or tied),
- * so out-of-order arrays still resolve the newest band deterministically while
+ * so out-of-order arrays still resolve the newest essay deterministically while
  * minimal fixtures without timestamps keep working.
+ *
+ * The band is read only after the essay is chosen: when the newest one has no
+ * band (hidden score, sealed mock) the row says so instead of showing an older
+ * essay's band as if it were the latest.
  */
 export function writingRow(raw) {
   const essays = Array.isArray(raw?.essays) ? raw.essays : null;
   if (!essays) return null;
   const sent = essays.filter((e) => e && typeof e.status === 'string' && e.status !== 'draft');
-  const deliveredBanded = sent
-    .filter((e) => e.status === 'delivered' && isBand(e.overall_band_score))
+  const delivered = sent
+    .filter((e) => e.status === 'delivered')
     .map((essay, index) => ({
       essay,
       index,
@@ -71,28 +75,32 @@ export function writingRow(raw) {
     }))
     .sort((a, b) => (a.time !== b.time ? (b.time > a.time ? 1 : -1) : a.index - b.index));
 
-  const latestOverall = deliveredBanded[0] ?? null;
-  const latestTask2Index = deliveredBanded.findIndex((item) => item.group === 'Task 2');
-  const latestTask1Index = deliveredBanded.findIndex((item) => item.group === 'Task 1');
-  const latestUntypedIndex = deliveredBanded.findIndex((item) => item.group === null);
+  const latestOverall = delivered[0] ?? null;
+  const latestTask2Index = delivered.findIndex((item) => item.group === 'Task 2');
+  const latestTask1Index = delivered.findIndex((item) => item.group === 'Task 1');
+  const latestUntypedIndex = delivered.findIndex((item) => item.group === null);
 
-  const latestTask2 = latestTask2Index !== -1 ? deliveredBanded[latestTask2Index].essay : null;
-  const latestTask1 = latestTask1Index !== -1 ? deliveredBanded[latestTask1Index].essay : null;
+  const latestTask2 = latestTask2Index !== -1 ? delivered[latestTask2Index].essay : null;
+  const latestTask1 = latestTask1Index !== -1 ? delivered[latestTask1Index].essay : null;
   const untypedShadowsTaskGroups =
     latestUntypedIndex !== -1
     && !(latestTask2 && latestTask1 && latestTask2Index < latestUntypedIndex && latestTask1Index < latestUntypedIndex);
 
+  const bandOf = (essay) => (isBand(essay?.overall_band_score) ? formatBand(essay.overall_band_score) : null);
+  const task2Band = bandOf(latestTask2);
+  const task1Band = bandOf(latestTask1);
+
   let result = null;
-  if (latestOverall) {
-    if (untypedShadowsTaskGroups) {
-      result = formatBand(latestOverall.essay.overall_band_score);
-    } else if (latestTask2 && latestTask1) {
-      result = `Task 2 ${formatBand(latestTask2.overall_band_score)} · Task 1 ${formatBand(latestTask1.overall_band_score)}`;
-    } else if (latestTask2) {
-      result = `${formatBand(latestTask2.overall_band_score)} (Task 2)`;
-    } else if (latestTask1) {
-      result = `${formatBand(latestTask1.overall_band_score)} (Task 1)`;
+  if (untypedShadowsTaskGroups) {
+    result = bandOf(latestOverall?.essay);
+  } else if (latestTask2 && latestTask1) {
+    if (task2Band || task1Band) {
+      result = `Task 2 ${task2Band ?? 'chưa có band'} · Task 1 ${task1Band ?? 'chưa có band'}`;
     }
+  } else if (task2Band) {
+    result = `${task2Band} (Task 2)`;
+  } else if (task1Band) {
+    result = `${task1Band} (Task 1)`;
   }
 
   const pending = sent.filter((e) => PENDING_WRITING.has(e.status)).length;
