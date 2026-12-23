@@ -27,7 +27,7 @@
 .acx-hero > div:first-child > p:last-child { max-width: 780px; margin: var(--av-space-3) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); line-height: 1.6; }
 .acx-meta { margin-top: var(--av-space-3); display: flex; align-items: center; flex-wrap: wrap; gap: var(--av-space-2); }
 .acx-meta code { padding: 3px 7px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-sunken); color: var(--av-text-secondary); font-family: var(--av-font-mono); font-size: var(--av-fs-xs); }
-.acx-hero-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--av-space-2); }
+.acx-hero-actions { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--av-space-2); }
 .acx-hero-grant-note { flex-basis: 100%; color: var(--av-text-secondary); font-size: var(--av-fs-xs); text-align: right; }
 .acx-grant-extra-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--av-space-2); }
 .acx-grant-extra-fieldset > legend { margin-bottom: var(--av-space-1); padding: 0; color: var(--av-text-secondary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }

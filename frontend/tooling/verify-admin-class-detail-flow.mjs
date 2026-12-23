@@ -264,6 +264,26 @@ await page.waitForTimeout(250);
 check('progress lỗi liên tục chỉ fetch một lần rồi chờ admin thử lại', progressReadCount() === readsBeforeStickyFailure + 1);
 failProgress = false;
 
+await page.setViewportSize({ width: 1024, height: 900 });
+const heroOverflow1024 = await page.evaluate(() => {
+  const hero = document.querySelector('.acx-hero');
+  if (!hero) return { ok: false, detail: 'missing .acx-hero' };
+  const heroRect = hero.getBoundingClientRect();
+  const buttons = [...hero.querySelectorAll('.acx-hero-actions button')];
+  if (!buttons.length) return { ok: false, detail: 'missing .acx-hero-actions button' };
+  const overflowing = buttons
+    .map((btn) => ({ text: btn.textContent?.trim() || '', right: btn.getBoundingClientRect().right }))
+    .filter((item) => item.right > heroRect.right + 1);
+  if (overflowing.length) {
+    return {
+      ok: false,
+      detail: `hero.right=${heroRect.right.toFixed(1)}, overflowing=${overflowing.map((i) => `${i.text}:${i.right.toFixed(1)}`).join(', ')}`,
+    };
+  }
+  return { ok: true, detail: `hero.right=${heroRect.right.toFixed(1)}, buttons=${buttons.length}` };
+});
+check('1024px: mép phải các nút đầu trang không vượt mép khung .acx-hero', heroOverflow1024.ok, heroOverflow1024.detail);
+
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 
