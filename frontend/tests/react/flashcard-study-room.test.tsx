@@ -99,7 +99,7 @@ describe('flag on: personal stack', () => {
     expect(rate('Rất dễ').disabled).toBe(true);
     fireEvent.keyDown(document.body, { key: ' ' });
     fireEvent.keyDown(document.body, { key: '4' });
-    await screen.findByText(/Xong bộ thẻ: 2 thẻ/);
+    await screen.findByText(/Xong 2 thẻ\. Hôm nay không còn thẻ đến hạn\./);
     expect(reviews.map((r) => r.body.rating)).toEqual(['good', 'easy']);
     expect(screen.getByText('Nhớ').closest('div')?.textContent).toContain('1 thẻ');
   });
@@ -258,7 +258,7 @@ describe('flag off: the page as today', () => {
     await screen.findByText('2 / 2');
     fireEvent.click(screen.getByRole('button', { name: /^Nhớ/ }));
     expect(await screen.findByText('Hoàn thành phiên ôn')).toBeTruthy();
-    expect(screen.getByText('Đã hoàn thành 2 thẻ')).toBeTruthy();
+    expect(screen.getByText('Xong 2 thẻ. Hôm nay không còn thẻ đến hạn.')).toBeTruthy();
     expect(screen.queryByText(/session complete/i)).toBeNull();
     expect(reviews).toHaveLength(2);
   });
