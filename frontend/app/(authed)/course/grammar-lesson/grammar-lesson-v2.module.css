@@ -1,0 +1,21 @@
+/* `GrammarLessonFeedback` and `GrammarText` are shared with the old page and
+   the admin report, whose CSS is not loaded here: their classes get the v2
+   look inside `.feedback` only. Tokens only. */
+.feedback {
+  display: grid;
+  gap: var(--av2-space-4);
+  max-width: 76ch;
+  padding-left: var(--av2-space-7);
+  border-left: 2px solid var(--av2-rule);
+}
+.feedback:focus { outline: none; }
+.feedback:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.feedback :global(.agl-feedback) { display: grid; gap: var(--av2-space-4); }
+.feedback :global(.agl-feedback.is-correct > strong) { color: var(--av2-ok); }
+.feedback :global(.agl-feedback.is-incorrect > strong) { color: var(--av2-danger); }
+.feedback :global(.agl-prewrap) { white-space: pre-wrap; }
+.feedback h4 { margin: var(--av2-space-4) 0 0; font: var(--av2-fw-strong) var(--av2-fs-14) / var(--av2-lh-body) var(--av2-font-sans); }
+.feedback summary { min-height: 44px; padding-block: var(--av2-space-5); cursor: pointer; }
+.feedback :global(.agl-feedback__links) { display: flex; flex-wrap: wrap; gap: var(--av2-space-2) var(--av2-space-7); }
+.feedback :global(.agl-feedback__links) a { display: inline-flex; align-items: center; min-height: 44px; color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
+.prewrap :global(.agl-prewrap) { white-space: pre-wrap; }

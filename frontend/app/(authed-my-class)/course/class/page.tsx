@@ -10,11 +10,5 @@ export const metadata: Metadata = {
 // LEARNERCORE-0063 amendment 6 (G07-T30c): behind `learner_v2`; flag off
 // replaces the URL with /my-class (FR-119).
 export default function ClassSessionsPage() {
-  return (
-    <>
-      {/* @ts-ignore -- aver-chrome is the coexistence Web Component. */}
-      <aver-chrome active="class" />
-      <ClassGate />
-    </>
-  );
+  return <ClassGate />;
 }
