@@ -211,8 +211,8 @@ def _is_viewable_completed_speaking_session(row: Dict[str, Any]) -> bool:
 
 
 def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
-    from services.mock_exam_service import sealed_sitting_ids
     from services.speaking_session_links import (
+        learner_speaking_summary,
         resolve_complete_full_test_p1_map,
         resolve_speaking_completed_target,
     )
@@ -232,12 +232,7 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
     total = sessions_res.count if sessions_res.count is not None else len(rows)
 
     latest = rows[0] if rows else None
-    last_band: Optional[float] = None
-    last_activity: Optional[str] = None
-    latest_sitting_id = latest.get("sitting_id") if latest else None
-    if latest:
-        last_activity = latest.get("started_at")
-        last_band = latest.get("overall_band")
+    last_activity: Optional[str] = latest.get("started_at") if latest else None
 
     now = datetime.now(timezone.utc)
     latest_resumable = bool(latest and _is_resumable_speaking_session(latest, now))
@@ -245,41 +240,12 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         latest and _is_viewable_completed_speaking_session(latest)
     )
 
-    # Find recent graded sessions whenever latest has no band or belongs to a
-    # mock sitting so sealed 4-skill mock scores are redacted without blanking
-    # valid older self-practice bands.
-    completed_rows: List[Dict[str, Any]] = []
-    if last_band is None or latest_sitting_id:
-        completed_res = (
-            sb.table("sessions")
-            .select("overall_band, sitting_id")
-            .eq("user_id", user_id)
-            .eq("status", "completed")
-            .not_.is_("overall_band", "null")
-            .order("started_at", desc=True)
-            .limit(10)
-            .execute()
-        )
-        completed_rows = completed_res.data or []
-
-    sitting_ids = sorted({
-        str(r["sitting_id"])
-        for r in [*rows, *completed_rows]
-        if r.get("sitting_id")
-    })
-    sealed = sealed_sitting_ids(sitting_ids, db=sb) if sitting_ids else set()
-
-    if latest_sitting_id and str(latest_sitting_id) in sealed:
-        last_band = None
-
-    if last_band is None:
-        for row in completed_rows:
-            sid = row.get("sitting_id")
-            if sid and str(sid) in sealed:
-                continue
-            if row.get("overall_band") is not None:
-                last_band = row.get("overall_band")
-                break
+    # Canonical Speaking attempt count + latest band shared with /sessions/stats
+    # and /progress (SPK-FULLTEST-ONE-NUMBER-1 / D-518). `primary_cta` still
+    # checks `total` (whether any session exists) rather than completed count.
+    speaking_summary = learner_speaking_summary(sb, user_id)
+    last_band: Optional[float] = speaking_summary["latest_band"]
+    sessions_count: int = int(speaking_summary["attempts_count"])
 
     # For the quick CTA link, filter out mock sitting rows BEFORE limit(1) so
     # an older completed self-practice session still surfaces even when the most
@@ -332,7 +298,7 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         "status": "active",
         "last_activity_at": last_activity,
         "last_band": float(last_band) if last_band is not None else None,
-        "sessions_count": int(total),
+        "sessions_count": sessions_count,
         "last_session_id": last_session_id,
         "last_session_status": last_session_status,
         "last_session_url": last_session_url,
