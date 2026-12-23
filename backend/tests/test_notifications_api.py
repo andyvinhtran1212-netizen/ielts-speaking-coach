@@ -883,3 +883,26 @@ def test_listening_submit_invalidates_overdue_on_all_three_paths(mode):
         )
     assert out is not None
     mock_inv.assert_called_once_with(USER_A)
+
+
+def test_summary_missing_table_with_bodyless_head_404_returns_disabled():
+    """PostgREST answers a HEAD on a missing table with an empty 404 (no PGRST205).
+
+    The summary must learn "table missing" from the GET, before the HEAD count.
+    """
+    class _MissingTableQuery(_FakeQuery):
+        def execute(self):
+            if getattr(self, "_head", False):
+                raise RuntimeError("{'message': 'JSON could not be generated', 'code': 404, 'details': \"b''\"}")
+            raise RuntimeError("{'code': 'PGRST205', 'message': \"Could not find the table 'public.learner_notifications' in the schema cache\"}")
+
+    class _MissingTableDB(_FakeDB):
+        def table(self, name: str):
+            return _MissingTableQuery(self, name)
+
+    with patch.object(notifications, "supabase_admin", _MissingTableDB()), \
+         patch.object(notifications, "is_notifications_enabled", return_value=True), \
+         patch.object(learner_overdue, "count_overdue", return_value=2):
+        assert notifications.get_summary(USER_A) == {
+            "enabled": False, "unread": 0, "overdue": 2, "latest": [],
+        }
