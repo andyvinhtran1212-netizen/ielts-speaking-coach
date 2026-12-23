@@ -3,6 +3,7 @@
 // groups, empty groups hidden, the overdue strip with its count, the button by
 // `action`, filters and "Bỏ lọc", the query keeps the choice, flag off renders
 // the legacy tree; plus the T30b button.
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Activity } from 'react';
@@ -12,6 +13,10 @@ import { selfPracticeHref } from '@/app/(authed-my-class)/course/assigned/assign
 
 const push = vi.fn();
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+// The real frame is covered by course-frame-517.test.tsx.
+vi.mock('@/components/learner/learner-frame', () => ({
+  LearnerFrame: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const admission = vi.hoisted(() => vi.fn(async (_surface: string, query: Record<string, string>) => `/practice/session?session_id=${query.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', async (original) => ({
