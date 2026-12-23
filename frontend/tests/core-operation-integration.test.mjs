@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { anonymousReadingScope, createCoreOperationTransport, coreOperationHeaders, clearCoreOperationIntents } from '../lib/core-operation-intent.mjs';
+import { createDraftQueue } from '../lib/writing-draft-queue.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../lib/learner-tab-drafts.mjs';
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
@@ -151,6 +152,8 @@ test('actual Writing draft uses the exact textarea snapshot and preserves retry 
     hideDraftSaveError: () => { saveError.shown = false; saveError.text = ''; },
     // R119: the tab-local copy is covered in tests/react/writing-local-draft.test.tsx.
     settleModalLocalDraft() {},
+    // Item 703: ordering is covered in tests/react/writing-draft-serial.test.tsx.
+    writingDraftQueue: createDraftQueue(), DRAFT_SAVE_TIMEOUT_MS: 30_000, clearTimeout() {},
     window: { api: { patchWith: async (path, body, headers) => {
       calls.push({ path, body, headers });
       if (calls.length === 1) throw new Error('offline');
@@ -199,7 +202,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   try {
     const submit = actualHandler('writing', 'submitFromModal', {
       $: id => id === 'modal-essay-textarea' ? { value: 'Unsaved new editor text' } : null,
-      countWords: () => 300, showSubmissionNotice() {}, coreOperationHeaders,
+      countWords: () => 300, showSubmissionNotice() {}, coreOperationHeaders, writingDraftQueue: createDraftQueue(),
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
