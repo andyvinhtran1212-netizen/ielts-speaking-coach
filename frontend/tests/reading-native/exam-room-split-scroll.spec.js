@@ -107,6 +107,8 @@ test('1280x720: the keyboard scrolls a column, and another passage starts at its
   await passage(page).focus();
   await page.keyboard.press('PageDown');
   await expect.poll(() => scrolled(passage(page))).toBeGreaterThan(200);
+  // PageDown scrolls over several frames; changing the passage before it ends leaves the last frame's pixel.
+  await expect.poll(async () => { const at = await scrolled(passage(page)); await page.waitForTimeout(120); return (await scrolled(passage(page))) - at; }).toBe(0);
   await page.getByRole('button', { name: /^Passage 2\b/ }).first().click();
   await expect.poll(() => scrolled(passage(page))).toBe(0);
 });
