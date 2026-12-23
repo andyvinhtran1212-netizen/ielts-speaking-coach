@@ -978,3 +978,171 @@ def test_postgres_backfill_6b_status_guard_and_chain(pg_schema):
     cv_c = _query(f"SELECT version_no, role FROM {s}.content_versions WHERE entity_id = $1", r_chain_c)[0]
     assert (cv_b["version_no"], cv_b["role"], cv_b["replaced_by"]) == (1, "old", r_chain_c)
     assert (cv_c["version_no"], cv_c["role"]) == (2, "current")
+
+
+def test_postgres_reading_in_place_edit_solution_only_preserves_other_payload_keys(pg_schema):
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    r_id = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('SOL-1', 'S', 'published') RETURNING id")[0]["id"]
+    p_id = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'sol-1-p1') RETURNING id", r_id)[0]["id"]
+    orig_payload = {"image": "fig1.png", "options": ["A", "B"], "solution": {"summary": "old"}}
+    q_id = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, payload, answer, explanation) "
+        f"VALUES ($1, 1, $2::jsonb, '{{\"value\":\"A\"}}'::jsonb, 'orig-exp') RETURNING id",
+        p_id,
+        json.dumps(orig_payload),
+    )[0]["id"]
+
+    res = json.loads(
+        _query(
+            f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'fix sol', $3) AS r",
+            r_id,
+            json.dumps([{"id": str(q_id), "solution": {"summary": "new", "quote": "line 2"}}]),
+            actor,
+        )[0]["r"]
+    )
+    assert res["updated_count"] == 1
+    row = _query(f"SELECT payload, answer, explanation FROM {s}.reading_questions WHERE id = $1", q_id)[0]
+    assert json.loads(row["payload"]) == {"image": "fig1.png", "options": ["A", "B"], "solution": {"summary": "new", "quote": "line 2"}}
+    assert json.loads(row["answer"]) == {"value": "A"}
+    assert row["explanation"] == "orig-exp"
+
+
+def test_postgres_reading_in_place_edit_solution_and_answer_together(pg_schema):
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    r_id = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('SOL-2', 'S', 'published') RETURNING id")[0]["id"]
+    p_id = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'sol-2-p1') RETURNING id", r_id)[0]["id"]
+    q_id = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, payload, answer) "
+        f"VALUES ($1, 1, '{{\"image\":\"fig2.png\",\"solution\":\"old\"}}'::jsonb, '{{\"value\":\"A\"}}'::jsonb) RETURNING id",
+        p_id,
+    )[0]["id"]
+
+    res = json.loads(
+        _query(
+            f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['answer','solution'], 'answer_key_fix', 'both', $3) AS r",
+            r_id,
+            json.dumps([{"id": str(q_id), "answer": {"value": "B"}, "solution": "updated"}]),
+            actor,
+        )[0]["r"]
+    )
+    assert res["updated_count"] == 1
+    row = _query(f"SELECT payload, answer FROM {s}.reading_questions WHERE id = $1", q_id)[0]
+    assert json.loads(row["payload"]) == {"image": "fig2.png", "solution": "updated"}
+    assert json.loads(row["answer"]) == {"value": "B"}
+
+
+def test_postgres_reading_in_place_edit_solution_with_empty_or_null_payload(pg_schema):
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    r_id = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('SOL-3', 'S', 'published') RETURNING id")[0]["id"]
+    p_id = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'sol-3-p1') RETURNING id", r_id)[0]["id"]
+    q_empty = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, payload) VALUES ($1, 1, '{{}}'::jsonb) RETURNING id",
+        p_id,
+    )[0]["id"]
+    q_null = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, payload) VALUES ($1, 2, NULL) RETURNING id",
+        p_id,
+    )[0]["id"]
+
+    res = json.loads(
+        _query(
+            f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'empty payload', $3) AS r",
+            r_id,
+            json.dumps([
+                {"id": str(q_empty), "solution": {"note": "from empty"}},
+                {"id": str(q_null), "solution": {"note": "from null"}},
+            ]),
+            actor,
+        )[0]["r"]
+    )
+    assert res["updated_count"] == 2
+    assert json.loads(_query(f"SELECT payload FROM {s}.reading_questions WHERE id = $1", q_empty)[0]["payload"]) == {"solution": {"note": "from empty"}}
+    assert json.loads(_query(f"SELECT payload FROM {s}.reading_questions WHERE id = $1", q_null)[0]["payload"]) == {"solution": {"note": "from null"}}
+
+
+def test_postgres_reading_in_place_edit_rejects_unknown_keys_and_listening_solution(pg_schema):
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    r_id = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('SOL-4', 'S', 'published') RETURNING id")[0]["id"]
+    p_id = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'sol-4-p1') RETURNING id", r_id)[0]["id"]
+    q_id = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, payload) VALUES ($1, 1, '{{\"solution\":\"keep\"}}'::jsonb) RETURNING id",
+        p_id,
+    )[0]["id"]
+    l_id = _query(f"INSERT INTO {s}.listening_tests (test_id, title, status) VALUES ('SOL-L4', 'L', 'published') RETURNING id")[0]["id"]
+    c_id = _query(f"INSERT INTO {s}.listening_content (test_id, section_num, title) VALUES ($1, 1, 'S1') RETURNING id", l_id)[0]["id"]
+    e_id = _query(
+        f"INSERT INTO {s}.listening_exercises (content_id, exercise_type, payload) VALUES ($1, 'mcq', '{{\"ans\":\"A\"}}'::jsonb) RETURNING id",
+        c_id,
+    )[0]["id"]
+
+    for bad_update in (
+        [{"id": str(q_id), "solution": "x", "extra": 1}],
+        [{"id": str(q_id), "solution": "x", "payload": {"whole": True}}],
+    ):
+        with pytest.raises(asyncpg.PostgresError, match="content_version_invalid_in_place_fields"):
+            _query(
+                f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'reject', $3)",
+                r_id,
+                json.dumps(bad_update),
+                actor,
+            )
+
+    with pytest.raises(asyncpg.PostgresError, match="content_version_invalid_in_place_fields"):
+        _query(
+            f"SELECT {s}.fn_apply_content_in_place_edit('listening_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'reject L', $3)",
+            l_id,
+            json.dumps([{"id": str(e_id), "solution": "x"}]),
+            actor,
+        )
+
+    assert _query(f"SELECT COUNT(*) c FROM {s}.content_change_log")[0]["c"] == 0
+    assert json.loads(_query(f"SELECT payload FROM {s}.reading_questions WHERE id = $1", q_id)[0]["payload"]) == {"solution": "keep"}
+    assert json.loads(_query(f"SELECT payload FROM {s}.listening_exercises WHERE id = $1", e_id)[0]["payload"]) == {"ans": "A"}
+
+
+def test_postgres_reading_in_place_edit_solution_logs_exact_before_snapshot(pg_schema):
+    s = pg_schema
+    _query(_rewrite_schema(SQL, s))
+    actor = uuid4()
+    _query(f"INSERT INTO {s}.users (id) VALUES ($1)", actor)
+
+    r_id = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('SOL-5', 'S', 'published') RETURNING id")[0]["id"]
+    p_id = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'sol-5-p1') RETURNING id", r_id)[0]["id"]
+    old_payload = {"image": "keep.png", "solution": {"text": "old explanation"}}
+    q_id = _query(
+        f"INSERT INTO {s}.reading_questions (passage_id, q_num, payload, answer) "
+        f"VALUES ($1, 1, $2::jsonb, '{{\"value\":\"C\"}}'::jsonb) RETURNING id",
+        p_id,
+        json.dumps(old_payload),
+    )[0]["id"]
+
+    res = json.loads(
+        _query(
+            f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'log check', $3) AS r",
+            r_id,
+            json.dumps([{"id": str(q_id), "solution": {"text": "new explanation"}}]),
+            actor,
+        )[0]["r"]
+    )
+    log_row = _query(f"SELECT before, changed_fields, change_type FROM {s}.content_change_log WHERE id = $1", res["log_id"])[0]
+    before_items = json.loads(log_row["before"])
+    assert before_items[0]["payload"] == old_payload
+    assert before_items[0]["answer"] == {"value": "C"}
+    assert log_row["changed_fields"] == ["solution"]
+    assert log_row["change_type"] == "in_place_edit"
