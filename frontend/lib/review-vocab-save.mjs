@@ -1,8 +1,12 @@
 import { listeningTranscriptDisplayText } from './listening-review-model.mjs';
 
 const VIETNAMESE_DIACRITICS_RE = /[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/i;
-const IPA_SLASH_RE = /\s*\/(?=[^/\n]*[əɜɪʊɒɔæʌʃʒθðŋˈˌːɑː.])[^/\n]+\/\s*/g;
+// "/…/" is a pronunciation when it holds a phonetic symbol, or a syllable dot right
+// after an unspaced opening slash. So "roughly / approx. /ˈrʌf.li/" loses only the last part.
+const IPA_SLASH_RE = /\s*\/(?:(?=\S)(?=[^/\n]*[əɜɪʊɒɔæʌʃʒθðŋˈˌːɑː.])|(?=[^/\n]*[əɜɪʊɒɔæʌʃʒθðŋˈˌːɑ]))[^/\n]+\/\s*/g;
 const POS_TAG_RE = /\s*\((?:n|v|adj|adv|phr|phr\.?\s*v|prep|conj|pron|det|idiom|collocation|n\/adj|adj\/n|v\/n|n\/v|plural|pl|sing)\.?\)/gi;
+// Only when the brackets hold exactly the label, so a Vietnamese note stays a note.
+const POS_TAG_VI_RE = /\s*\((?:cụm(?: (?:từ|danh từ|động từ|tính từ|trạng từ|giới từ))?|danh từ|động từ|tính từ|trạng từ|giới từ|liên từ|đại từ|thành ngữ|số ít|số nhiều)\)/gi;
 const ENTRY_SIGNAL_RE = /(?:=|—|\s+–\s+|\*\*[^*]+\*\*|`[^`]+`|\/[^/\s]+\/)/;
 
 function hasVocabEntrySignal(part) {
@@ -84,6 +88,7 @@ export function parseReviewVocabEntry(raw) {
     .replace(/[*`]/g, '')
     .replace(IPA_SLASH_RE, ' ')
     .replace(POS_TAG_RE, '')
+    .replace(POS_TAG_VI_RE, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[.,:;]+$/, '')
