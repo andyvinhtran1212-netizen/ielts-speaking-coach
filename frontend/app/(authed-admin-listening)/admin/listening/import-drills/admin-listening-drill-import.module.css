@@ -691,3 +691,13 @@
     font-weight: var(--av2-fw-strong);
   }
 }
+
+.notice.notice {
+  min-width: 0;
+}
+
+.notice.notice p {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

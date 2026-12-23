@@ -434,8 +434,8 @@ export function AdminListeningFulltestImport() {
       <div className={styles.receiptActions}><Button variant="primary" size="md" disabled={Boolean(busy)} onClick={() => void reconcile()}>Đối chiếu canonical</Button><Button variant="secondary" size="md" href={fulltestTestsHref(pending.testId)}>Mở Kho test</Button><Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => setDialog('discard-receipt')}>Bỏ receipt…</Button></div>
     </section>}
 
-    {error && <Notice kind="error" className="alc-banner is-error"><strong>Cần kiểm tra</strong> <span>{error}</span></Notice>}
-    {notice && <Notice kind="success" className="alc-banner is-success"><strong>Đã đối chiếu</strong> <span>{notice}</span></Notice>}
+    {error && <Notice kind="error" className={cx('alc-banner is-error', styles.notice)}><strong>Cần kiểm tra</strong> <span>{error}</span></Notice>}
+    {notice && <Notice kind="success" className={cx('alc-banner is-success', styles.notice)}><strong>Đã đối chiếu</strong> <span>{notice}</span></Notice>}
 
     <div className={cx('alfi-workspace', styles.workspace)}>
       <div className={cx('alfi-main', styles.main)}>
@@ -459,7 +459,7 @@ export function AdminListeningFulltestImport() {
         </section>}
 
         {canonical && <section className={cx('alfi-card alfi-result', styles.card)} aria-labelledby="alfi-result-title">
-          <Notice kind="warning" live="status" className="alc-banner is-warning"><span>{PUBLIC_VISIBILITY_WARNING} <a className={styles.warningLink} href={fulltestTestsHref(canonical.testId)}>Mở Kho test</a></span></Notice>
+          <Notice kind="warning" live="status" className={cx('alc-banner is-warning', styles.notice)}><span>{PUBLIC_VISIBILITY_WARNING} <a className={styles.warningLink} href={fulltestTestsHref(canonical.testId)}>Mở Kho test</a></span></Notice>
           <div className={styles.cardHead}><div><p className={adminV2Styles.eyebrow}>03 · Kết quả xác nhận</p><h2 id="alfi-result-title" className={styles.cardTitle}>{canonical.testId} đã được backend xác nhận</h2><p className={styles.cardCopy}>{canonical.title} · {canonical.type === 'mini' ? 'Mini test' : 'Full test'} · {canonical.sectionCount} section</p></div><span className={cx('adm-status-pill', adminV2Styles.pill, canonical.status === 'published' ? adminV2Styles.pillOk : canonical.status === 'archived' ? styles.pillFail : adminV2Styles.pillWarn)}>{canonical.status}</span></div>
           {commitAck && <dl className={styles.metrics}><div><dt>Số phần</dt><dd>{commitAck.sectionsCreated}</dd></div><div><dt>Khối bài tập</dt><dd>{commitAck.exercisesCreated}</dd></div><div><dt>Âm thanh</dt><dd>{formatFulltestBytes(commitAck.sizeBytes)}</dd></div><div><dt>Thời lượng</dt><dd>{Math.round(commitAck.durationSeconds / 60)} phút</dd></div></dl>}
           <div className={styles.resultActions}><Button variant="secondary" size="md" href={`/admin/listening/tests/${encodeURIComponent(canonical.id)}`}>Mở trang chi tiết đề</Button><Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => void refreshCanonical()}>Đọc lại trạng thái</Button>{canonical.status === 'draft' && <Button variant="primary" size="md" disabled={Boolean(busy)} onClick={() => setDialog('publish')}>Phát hành…</Button>}<Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={reset}>Nhập gói khác</Button></div>

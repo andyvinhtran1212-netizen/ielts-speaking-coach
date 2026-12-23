@@ -192,7 +192,7 @@ describe('native route, write boundary and responsive contract', () => {
     assert.ok(CLIENT.includes(`const PUBLIC_VISIBILITY_WARNING = '${warning}';`));
     const resultCard = CLIENT.slice(CLIENT.indexOf('{canonical && <section'), CLIENT.indexOf('<aside'));
     // Warning banner uses Notice with live="status" (TESTPOLICY-0057).
-    assert.match(resultCard, /<Notice kind="warning" live="status" className="alc-banner is-warning"/);
+    assert.match(resultCard, /<Notice kind="warning" live="status" className=\{cx\('alc-banner is-warning', styles\.notice\)\}/);
     assert.match(resultCard, /\{PUBLIC_VISIBILITY_WARNING\}/);
     assert.match(resultCard, /href=\{fulltestTestsHref\(canonical\.testId\)\}>Mở Kho test/);
     const publish = CLIENT.slice(CLIENT.indexOf('const publish = async'), CLIENT.indexOf('const refreshCanonical'));

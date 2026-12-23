@@ -64,7 +64,19 @@ try {
     check(`A-DATA04 report-only detail ${index} preserves ${counts[index]} question rows`, await rows.count() === counts[index] && await page.getByText(/Không tính điểm: kết quả từng câu/).count() === 1 && await page.locator('.ala-detail__summary').getByText('Không quy đổi', { exact: true }).count() === 1);
     if (index === 0) {
       const stateLabels = await rows.locator('td[data-label="Kết quả"]').allTextContents();
-      check('A-DATA04 blank/unscored/technical states never become incorrect grades', JSON.stringify(stateLabels) === JSON.stringify(['✓', '✕', 'Tự đối chiếu', 'Lỗi kiểm tra', 'Bỏ trống', '✓']) && await rows.nth(4).getAttribute('class') === '' && await rows.nth(0).locator('td[data-label="Đáp án"]').innerText() === 'A / Alternative');
+      const rowTints = await rows.evaluateAll((list) => ({
+        correctBg: getComputedStyle(list[0]).backgroundColor,
+        wrongBg: getComputedStyle(list[1]).backgroundColor,
+        blankBg: getComputedStyle(list[4]).backgroundColor,
+        blankClass: list[4].getAttribute('class') || '',
+      }));
+      check('A-DATA04 blank/unscored/technical states never become incorrect grades',
+        JSON.stringify(stateLabels) === JSON.stringify(['✓', '✕', 'Tự đối chiếu', 'Lỗi kiểm tra', 'Bỏ trống', '✓'])
+        && rowTints.blankClass === ''
+        && rowTints.blankBg !== rowTints.wrongBg
+        && rowTints.blankBg !== rowTints.correctBg
+        && await rows.nth(0).locator('td[data-label="Đáp án"]').innerText() === 'A / Alternative',
+        JSON.stringify(rowTints));
     }
     await page.locator('.ala-detail').getByRole('button', { name: 'Đóng', exact: true }).click();
     await page.waitForFunction(() => !new URL(location.href).searchParams.has('attempt'));

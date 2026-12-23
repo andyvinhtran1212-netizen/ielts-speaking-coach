@@ -495,8 +495,8 @@ export function AdminListeningDrillImport() {
     </ol>
 
     {visiblePending && <section className={cx('aldi-receipt', styles.receipt)} aria-labelledby="aldi-receipt-title"><div><p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p><h2 id="aldi-receipt-title" className={styles.receiptTitle}>Lượt import {visiblePending.testId} cần đối chiếu</h2><p className={styles.receiptCopy}>Receipt tạo lúc {new Date(visiblePending.startedAt).toLocaleString('vi-VN')}. Queue đã dừng; tuyệt đối không chọn lại file hoặc gửi POST lần hai.</p></div><div className={styles.receiptActions}><Button variant="primary" size="md" disabled={Boolean(busy)} onClick={() => void reconcile()}>Đối chiếu canonical</Button><Button variant="secondary" size="md" href={drillTestsHref(visiblePending.testId)}>Mở Kho test</Button><Button variant="secondary" size="md" disabled={Boolean(busy)} onClick={() => setDialog('discard')}>Bỏ receipt…</Button></div></section>}
-    {error && <Notice kind="error" className="alc-banner is-error" action={!receiptReady ? <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Tải lại sau khi cấp quyền lưu trữ</Button> : undefined}><strong>Cần kiểm tra</strong> <span>{error}</span></Notice>}
-    {notice && <Notice kind="success" className="alc-banner is-success"><strong>Trạng thái</strong> <span>{notice}</span></Notice>}
+    {error && <Notice kind="error" className={cx('alc-banner is-error', styles.notice)} action={!receiptReady ? <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Tải lại sau khi cấp quyền lưu trữ</Button> : undefined}><strong>Cần kiểm tra</strong> <span>{error}</span></Notice>}
+    {notice && <Notice kind="success" className={cx('alc-banner is-success', styles.notice)}><strong>Trạng thái</strong> <span>{notice}</span></Notice>}
 
     <div className={cx('aldi-workspace', styles.workspace)}>
       <div className={cx('aldi-main', styles.main)}>

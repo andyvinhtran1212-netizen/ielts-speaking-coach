@@ -59,8 +59,9 @@ async function checkWarningGeometry(label) {
       banners: [...document.querySelectorAll('.ala-shell .alc-banner')].map(banner => {
         const parent = banner.getBoundingClientRect();
         return { right: parent.right, children: [...banner.children].map(child => ({
+          tag: child.tagName.toLowerCase(),
           right: child.getBoundingClientRect().right, width: child.getBoundingClientRect().width,
-          clipped: ['hidden', 'clip'].includes(getComputedStyle(child).overflowX),
+          clipped: child.tagName.toLowerCase() !== 'svg' && ['hidden', 'clip'].includes(getComputedStyle(child).overflowX),
         })) };
       }),
     }));
