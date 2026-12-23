@@ -1369,8 +1369,10 @@ def _submit_review_sync(
             .execute()
         ).data or []
     except Exception as e:
-        logger.warning("[flashcards] review existing fetch failed (using defaults): %s", e)
-        existing = []
+        # Log ONLY the exception class name (0 PII); never fall back to defaults
+        # because writing 1-day/ease-2.5 would wipe a mature card's schedule.
+        logger.warning("[flashcards] review existing fetch failed: %s", type(e).__name__)
+        raise HTTPException(503, "Máy chủ đang bận. Bạn thử lại nhé.") from None
 
     if existing:
         cur = existing[0]
