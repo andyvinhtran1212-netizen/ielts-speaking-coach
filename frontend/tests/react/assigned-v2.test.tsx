@@ -11,6 +11,7 @@ import { AssignedV2 } from '@/app/(authed-my-class)/course/assigned/assigned-v2'
 import { selfPracticeHref } from '@/app/(authed-my-class)/course/assigned/assigned-v2-open';
 
 const push = vi.fn();
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const admission = vi.hoisted(() => vi.fn(async (_surface: string, query: Record<string, string>) => `/practice/session?session_id=${query.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', async (original) => ({

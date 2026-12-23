@@ -1525,20 +1525,22 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
     ])
     assert out_completed["state"] == "learning"
 
-    # 6) Read error on course_lesson_progress -> logs warning, falls back to learning, no 500 or degraded.
+    # 6) Read error on course_lesson_progress -> first_day falls back to learning without failing the route;
+    #    returning (D-235) also reads course_lesson_progress and reports degraded=["returning"] per spec.
     caplog.set_level(logging.WARNING, logger=st.__name__)
     out_err, _ = _run_case([], fail=("course_lesson_progress",))
-    assert out_err["state"] == "learning" and out_err["degraded"] == []
+    assert out_err["state"] == "learning" and out_err["degraded"] == ["returning"]
     assert any("lesson progress check failed" in r.getMessage() for r in caplog.records)
 
     # 7) next_lesson is None -> downgrades first_day to learning so an empty first-day block never renders.
     out_no_lesson, _ = _run_case([], next_card=None)
     assert out_no_lesson["state"] == "learning" and out_no_lesson["next_lesson"] is None
 
-    # 8) Class-only learner (no online course) -> learning without touching course_lesson_progress.
+    # 8) Class-only learner (no online course) -> learning without access touching course_lesson_progress;
+    #    returning (D-235) still reads course_lesson_progress and reports degraded=["returning"] on failure.
     _wire_g04(monkeypatch, items=[])
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
     db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
     out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
-    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == []
+    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == ["returning"]

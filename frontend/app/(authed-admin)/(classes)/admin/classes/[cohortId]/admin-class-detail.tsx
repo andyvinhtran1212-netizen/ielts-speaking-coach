@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
+import { ClassSpeakingBoards } from '@/components/admin/class-speaking-boards';
 import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
@@ -318,6 +319,10 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   }, [roster?.cohort.name]);
 
   const members = roster?.members || [];
+  const activeMemberIds = useMemo(
+    () => (roster ? new Set(roster.members.map((member) => member.student_id)) : null),
+    [roster],
+  );
   const visibleMembers = useMemo(() => selectRoster(members, { search, account }) as Member[], [members, search, account]);
   const visibleProgress = useMemo(() => selectProgressRows(progress?.students, { sort: progressSort, filter: progressFilter }) as ProgressRow[], [progress?.students, progressSort, progressFilter]);
   const unsubmittedReminder = useMemo(
@@ -820,6 +825,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
               )}
             </>
           ) : null}
+          <ClassSpeakingBoards cohortId={cohortId} activeMemberIds={activeMemberIds} />
         </section>
       )}
 
