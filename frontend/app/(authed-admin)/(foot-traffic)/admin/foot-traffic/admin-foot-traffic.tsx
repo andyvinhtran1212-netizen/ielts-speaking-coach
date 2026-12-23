@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { AdminV2Header, AdminV2Page, AdminV2Section, Button, Notice } from '@/components/admin/v2';
 import {
   dateInputToIso,
   defaultTrafficDates,
@@ -12,18 +13,50 @@ import {
   normalizeFootTrafficPayload,
 } from '@/lib/admin-foot-traffic-model.mjs';
 
+import styles from './admin-foot-traffic.module.css';
 import type { FootTrafficPayload, TrafficDay } from './admin-foot-traffic-types';
 
 function DailyChart({ rows, partial }: { rows: TrafficDay[]; partial: boolean }) {
   const max = Math.max(1, ...rows.map((row) => row.views));
-  if (!rows.length) return <div className="aft-empty"><strong>Chưa có lượt xem trong khoảng này</strong><span>Thử mở rộng khoảng ngày hoặc bỏ lọc đường dẫn.</span></div>;
-  return <div className="aft-chart" role="region" aria-label={`Biểu đồ lượt xem theo ngày UTC${partial ? ', số liệu chưa đầy đủ' : ''}`} tabIndex={0}>
-    {rows.map((row) => <div className="aft-bar" key={row.date} aria-hidden="true">
-      <span className="aft-bar-value" title={formatTrafficCount(row.views, partial)}>{formatTrafficCount(row.views, partial)}</span>
-      <div className="aft-bar-track"><span style={{ height: `${Math.max(3, Math.round((row.views / max) * 100))}%` }} /></div>
-      <time dateTime={row.date}>{row.date.slice(5)}</time>
-    </div>)}<table className="aft-sr-table"><caption>Lượt xem theo ngày UTC</caption><thead><tr><th scope="col">Ngày</th><th scope="col">Lượt xem</th></tr></thead><tbody>{rows.map((row) => <tr key={row.date}><td>{row.date}</td><td>{formatTrafficCount(row.views, partial)}</td></tr>)}</tbody></table>
-  </div>;
+  if (!rows.length) {
+    return (
+      <div className={styles.empty}>
+        <strong>Chưa có lượt xem trong khoảng này</strong>
+        <span>Thử mở rộng khoảng ngày hoặc bỏ lọc đường dẫn.</span>
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`${styles.chart} aft-chart`}
+      role="region"
+      aria-label={`Biểu đồ lượt xem theo ngày UTC${partial ? ', số liệu chưa đầy đủ' : ''}`}
+      tabIndex={0}
+    >
+      {rows.map((row) => (
+        <div className={`${styles.bar} aft-bar`} key={row.date} aria-hidden="true">
+          <span className={styles.barValue} title={formatTrafficCount(row.views, partial)}>
+            {formatTrafficCount(row.views, partial)}
+          </span>
+          <div className={styles.barTrack}>
+            <span style={{ height: `${Math.max(3, Math.round((row.views / max) * 100))}%` }} />
+          </div>
+          <time dateTime={row.date}>{row.date.slice(5)}</time>
+        </div>
+      ))}
+      <table className={`${styles.srTable} aft-sr-table`}>
+        <caption>Lượt xem theo ngày UTC</caption>
+        <thead>
+          <tr><th scope="col">Ngày</th><th scope="col">Lượt xem</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.date}><td>{row.date}</td><td>{formatTrafficCount(row.views, partial)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export function AdminFootTraffic() {
@@ -100,33 +133,105 @@ export function AdminFootTraffic() {
   };
 
   const partial = payload?.status === 'partial';
-  return <main className="aft-shell">
-    <header className="aft-header"><div><p className="aft-eyebrow">Vận hành · Phân tích</p><h1>Lưu lượng truy cập</h1><p className="aft-subtitle">Theo dõi lượt xem trang, khách đăng nhập và lưu lượng ẩn danh. Đây là số lượt xem trang theo sự kiện, không phải số phiên học.</p></div><button className="btn-secondary" type="button" onClick={() => void load(urlFrom, urlTo, urlRoute)} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></header>
+  return (
+    <AdminV2Page as="main" className={`${styles.shell} aft-shell`}>
+      <AdminV2Header
+        eyebrow="Vận hành · Phân tích"
+        title="Lưu lượng truy cập"
+        subtitle="Theo dõi lượt xem trang, khách đăng nhập và lưu lượng ẩn danh. Đây là số lượt xem trang theo sự kiện, không phải số phiên học."
+        actions={
+          <Button variant="secondary" size="sm" type="button" onClick={() => void load(urlFrom, urlTo, urlRoute)} disabled={loading}>
+            {loading ? 'Đang làm mới…' : 'Làm mới'}
+          </Button>
+        }
+      />
 
-    <section className="aft-filters" aria-label="Bộ lọc lưu lượng">
-      <label>Từ ngày<input aria-label="Từ ngày" type="date" max={defaults.to} value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-      <label>Đến ngày<input aria-label="Đến ngày" type="date" max={defaults.to} value={to} onChange={(event) => setTo(event.target.value)} /></label>
-      <label className="aft-route-filter">Đường dẫn<input aria-label="Đường dẫn" value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)} placeholder="Ví dụ /home" /></label>
-      <button className="btn-primary" type="button" onClick={apply} disabled={loading}>Áp dụng</button>
-    </section>
-
-    {error && <div className="aft-banner is-error" role="alert"><div><strong>{payload ? 'Không thể làm mới — đang giữ số liệu trước đó.' : 'Không tải được lưu lượng.'}</strong><span>{error}</span></div><button className="btn-secondary" type="button" onClick={apply} disabled={loading}>Thử lại</button></div>}
-    {loading && !payload && <div className="aft-state" role="status">Đang tổng hợp lượt xem…</div>}
-    {payload?.status === 'unavailable' && <div className="aft-state is-error" role="alert"><strong>Số liệu hiện không khả dụng</strong><span>Nguồn thống kê không đọc được; dấu — không có nghĩa là 0 lượt xem.</span></div>}
-
-    {payload && payload.status !== 'unavailable' && <>
-      {partial && <div className="aft-banner is-warning" role="status"><div><strong>Số liệu chưa đầy đủ.</strong><span>Khoảng này chạm giới hạn đọc hoặc gián đoạn giữa chừng. Các tổng được hiển thị với dấu ≥; hãy thu hẹp khoảng ngày.</span></div></div>}
-      {payload.malformedCount > 0 && <div className="aft-banner is-warning" role="status"><div><strong>Một phần dữ liệu không hợp lệ đã bị loại.</strong><span>{payload.malformedCount} điểm dữ liệu sai định dạng không được đưa vào biểu đồ hoặc bảng.</span></div></div>}
-      <section className="aft-summary" aria-label="Tổng quan lưu lượng">
-        <div><span>Tổng lượt xem</span><strong>{formatTrafficCount(payload.totalViews, partial)}</strong></div>
-        <div><span>Khách đăng nhập duy nhất</span><strong>{formatTrafficCount(payload.uniqueVisitors, partial)}</strong></div>
-        <div><span>Lượt ẩn danh</span><strong>{formatTrafficCount(payload.anonymousHits, partial)}</strong></div>
+      <section className={styles.filters} aria-label="Bộ lọc lưu lượng">
+        <label className={styles.filterField}>
+          Từ ngày
+          <input className={styles.input} aria-label="Từ ngày" type="date" max={defaults.to} value={from} onChange={(event) => setFrom(event.target.value)} />
+        </label>
+        <label className={styles.filterField}>
+          Đến ngày
+          <input className={styles.input} aria-label="Đến ngày" type="date" max={defaults.to} value={to} onChange={(event) => setTo(event.target.value)} />
+        </label>
+        <label className={`${styles.filterField} ${styles.routeFilter}`}>
+          Đường dẫn
+          <input className={styles.input} aria-label="Đường dẫn" value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)} placeholder="Ví dụ /home" />
+        </label>
+        <Button variant="primary" size="sm" type="button" onClick={apply} disabled={loading}>Áp dụng</Button>
       </section>
-      <p className="aft-context">{payload.route ? <>Đang lọc chính xác <code>{payload.route}</code> · </> : 'Toàn bộ đường dẫn · '}Dữ liệu UTC đến {formatTrafficDate(payload.effectiveTo)}</p>
-      <section className="aft-panel"><div className="aft-panel-head"><div><p>Xu hướng</p><h2>Lượt xem theo ngày (UTC)</h2></div><span>{payload.daily.length} ngày có dữ liệu</span></div><DailyChart rows={payload.daily} partial={partial} /></section>
-      <section className="aft-panel"><div className="aft-panel-head"><div><p>Xếp hạng</p><h2>Trang xem nhiều nhất</h2></div><span>Tối đa 10 đường dẫn</span></div>
-        {payload.topPages.length ? <div className="aft-table-wrap" role="region" aria-label="Bảng trang xem nhiều nhất" tabIndex={0}><table className="aft-table"><thead><tr><th scope="col">Đường dẫn</th><th scope="col">Lượt xem</th><th scope="col">Tỷ trọng</th></tr></thead><tbody>{payload.topPages.map((row) => <tr key={row.path}><td data-label="Đường dẫn"><code>{row.path}</code></td><td data-label="Lượt xem" className="is-number">{formatTrafficCount(row.views, partial)}</td><td data-label="Tỷ trọng"><div className="aft-share"><span style={{ width: `${payload.totalViews ? Math.min(100, row.views / payload.totalViews * 100) : 0}%` }} /></div></td></tr>)}</tbody></table></div> : <div className="aft-empty"><strong>Chưa có đường dẫn nào</strong><span>Không có lượt xem trang phù hợp với bộ lọc hiện tại.</span></div>}
-      </section>
-    </>}
-  </main>;
+
+      {error && (
+        <Notice
+          kind="error"
+          title={payload ? 'Không thể làm mới — đang giữ số liệu trước đó.' : 'Không tải được lưu lượng.'}
+          className={styles.notice}
+          action={<Button variant="secondary" size="sm" type="button" onClick={apply} disabled={loading}>Thử lại</Button>}
+        >
+          {error}
+        </Notice>
+      )}
+      {loading && !payload && <div className={styles.state} role="status">Đang tổng hợp lượt xem…</div>}
+      {payload?.status === 'unavailable' && (
+        <Notice kind="error" title="Số liệu hiện không khả dụng" className={styles.notice}>
+          Nguồn thống kê không đọc được; dấu — không có nghĩa là 0 lượt xem.
+        </Notice>
+      )}
+
+      {payload && payload.status !== 'unavailable' && <>
+        {partial && (
+          <Notice kind="warning" title="Số liệu chưa đầy đủ." live="status" className={styles.notice}>
+            Khoảng này chạm giới hạn đọc hoặc gián đoạn giữa chừng. Các tổng được hiển thị với dấu ≥; hãy thu hẹp khoảng ngày.
+          </Notice>
+        )}
+        {payload.malformedCount > 0 && (
+          <Notice kind="warning" title="Một phần dữ liệu không hợp lệ đã bị loại." live="status" className={styles.notice}>
+            {payload.malformedCount} điểm dữ liệu sai định dạng không được đưa vào biểu đồ hoặc bảng.
+          </Notice>
+        )}
+        <section className={styles.summary} aria-label="Tổng quan lưu lượng">
+          <div className={styles.summaryCard}><span>Tổng lượt xem</span><strong>{formatTrafficCount(payload.totalViews, partial)}</strong></div>
+          <div className={styles.summaryCard}><span>Khách đăng nhập duy nhất</span><strong>{formatTrafficCount(payload.uniqueVisitors, partial)}</strong></div>
+          <div className={styles.summaryCard}><span>Lượt ẩn danh</span><strong>{formatTrafficCount(payload.anonymousHits, partial)}</strong></div>
+        </section>
+        <p className={styles.context}>
+          {payload.route ? <>Đang lọc chính xác <code className={styles.code}>{payload.route}</code> · </> : 'Toàn bộ đường dẫn · '}
+          Dữ liệu UTC đến {formatTrafficDate(payload.effectiveTo)}
+        </p>
+        <AdminV2Section eyebrow="Xu hướng" title="Lượt xem theo ngày (UTC)" aside={<span className={styles.asideText}>{payload.daily.length} ngày có dữ liệu</span>}>
+          <DailyChart rows={payload.daily} partial={partial} />
+        </AdminV2Section>
+        <AdminV2Section eyebrow="Xếp hạng" title="Trang xem nhiều nhất" aside={<span className={styles.asideText}>Tối đa 10 đường dẫn</span>}>
+          {payload.topPages.length ? (
+            <div className={styles.tableWrap} role="region" aria-label="Bảng trang xem nhiều nhất" tabIndex={0}>
+              <table className={`${styles.table} aft-table`}>
+                <thead>
+                  <tr><th scope="col">Đường dẫn</th><th scope="col">Lượt xem</th><th scope="col">Tỷ trọng</th></tr>
+                </thead>
+                <tbody>
+                  {payload.topPages.map((row) => (
+                    <tr key={row.path}>
+                      <td data-label="Đường dẫn"><code className={styles.code}>{row.path}</code></td>
+                      <td data-label="Lượt xem" className={styles.numberCell}>{formatTrafficCount(row.views, partial)}</td>
+                      <td data-label="Tỷ trọng">
+                        <div className={styles.share}>
+                          <span style={{ width: `${payload.totalViews ? Math.min(100, row.views / payload.totalViews * 100) : 0}%` }} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className={styles.empty}>
+              <strong>Chưa có đường dẫn nào</strong>
+              <span>Không có lượt xem trang phù hợp với bộ lọc hiện tại.</span>
+            </div>
+          )}
+        </AdminV2Section>
+      </>}
+    </AdminV2Page>
+  );
 }
