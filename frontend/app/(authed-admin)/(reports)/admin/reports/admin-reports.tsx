@@ -108,7 +108,7 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
     };
   }
   if (tab === 'chi-phi-ai') {
-    const out = aiCostReport(await getBrowserJson('/admin/ai-usage', new URLSearchParams({ days: String(range) }), signal));
+    const out = aiCostReport(await getBrowserJson('/admin/ai-usage', new URLSearchParams({ days: String(range), include_users: 'false' }), signal));
     if (!out) return null;
     const warnings = [
       out.truncated ? 'Nhật ký lượt gọi đã chạm giới hạn đọc: chi phí và lượt gọi là số tối thiểu (≥).' : null,

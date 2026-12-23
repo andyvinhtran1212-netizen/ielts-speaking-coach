@@ -80,6 +80,8 @@ export function normalizeAiUsagePayload(value) {
       returnedRows,
       totalMatchingRows,
       truncated: value.meta.truncated === true,
+      perUserTruncated: value.meta.per_user_truncated === true,
+      perUserFrom: text(value.meta.per_user_from),
       supplementalWritingRows,
       writingLookupFailed: value.meta.writing_lookup_failed === true,
       ledgerReturnedRows,
@@ -120,9 +122,19 @@ export function serviceLabel(value) {
   return ({ claude: 'Claude', gemini: 'Gemini', whisper: 'Whisper', tts: 'TTS', azure_speech: 'Azure Speech', elevenlabs: 'ElevenLabs' })[value] || value || 'Không rõ';
 }
 
+/** Why the account list covers less than the totals above it, or null. */
+export function accountListNote(meta) {
+  if (!meta?.perUserTruncated) return null;
+  const from = new Date(meta.perUserFrom ?? NaN);
+  const since = Number.isNaN(from.getTime())
+    ? `${formatCount(meta.queryLimit)} lượt gọi mới nhất`
+    : `từ ${from.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}`;
+  return `Danh sách theo người chỉ tính ${since}. Số tổng ở trên vẫn đủ.`;
+}
+
 export function coverageMessage(meta) {
   if (!meta) return null;
-  if (meta.truncated) return `Đang hiển thị ít nhất ${formatCount(meta.returnedRows)} lượt gọi; dữ liệu đã chạm giới hạn ${formatCount(meta.queryLimit)} log.`;
+  if (meta.truncated) return `Đang hiển thị ít nhất ${formatCount(meta.returnedRows)} lượt gọi; nguồn chưa đọc hết phạm vi này.`;
   if (meta.totalMatchingRows == null) return `Đã tổng hợp ${formatCount(meta.returnedRows)} log; backend chưa xác nhận tổng số bản ghi khớp.`;
   return `Đã tổng hợp đủ ${formatCount(meta.returnedRows)} / ${formatCount(meta.totalMatchingRows)} log trong phạm vi.`;
 }

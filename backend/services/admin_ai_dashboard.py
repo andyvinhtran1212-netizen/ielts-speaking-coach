@@ -58,6 +58,10 @@ class DashboardNotMigrated(RuntimeError):
     pass
 
 
+class RollupTooLarge(RuntimeError):
+    """The rollup has more rows than the caller allows; no partial total."""
+
+
 async def _execute(query: Any) -> Any:
     """Run a sync PostgREST query off the event loop."""
     return await asyncio.to_thread(query.execute)
@@ -260,11 +264,13 @@ async def models_view(client: Any, s: Any) -> dict[str, Any]:
 
 
 async def _rpc_all(client: Any, name: str, params: dict[str, Any],
-                   order: Iterable[str]) -> list[dict[str, Any]]:
+                   order: Iterable[str], *, max_rows: int | None = None) -> list[dict[str, Any]]:
     """Every row of a set-returning RPC, paging past PostgREST's max-rows.
 
     ``order`` must be a unique key of the RPC's rows: the rollups have no
     ORDER BY, and without one each page may see the groups in another order.
+    Every page repeats the whole aggregation, so a caller with an open-ended
+    window passes ``max_rows``; more rows than that raise ``RollupTooLarge``.
     """
     rows: list[dict[str, Any]] = []
     offset = 0
@@ -280,6 +286,8 @@ async def _rpc_all(client: Any, name: str, params: dict[str, Any],
             raise
         page = list(res.data or [])
         rows.extend(page)
+        if max_rows is not None and len(rows) > max_rows:
+            raise RollupTooLarge(name)
         if len(page) < RPC_PAGE:
             return rows
         offset += RPC_PAGE
@@ -360,6 +368,48 @@ def aggregate_usage(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "by_feature": _sorted(by_feature, "feature"),
         "by_provider": _sorted(by_provider, "provider"),
     }
+
+
+def aggregate_usage_by_service(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Rollup rows → the totals and per-service split of ``GET /admin/ai-usage``.
+
+    Prices come from ``aggregate_usage`` so both admin pages follow one rule.
+    Legacy rows (no ``pricing_version``) are grouped apart: the priced ones
+    among them are the calls whose cost was recalculated.
+    """
+    groups: dict[tuple[str, bool], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        legacy = row.get("cost_source") != "unpriced" and not row.get("pricing_version")
+        groups[(str(row.get("service") or "unknown"), legacy)].append(row)
+
+    overall: dict[str, Any] = {
+        "calls": 0, "priced_calls": 0, "unpriced_calls": 0, "failed_calls": 0,
+        "legacy_repriced_calls": 0, "cost_usd": 0.0, "by_service": {},
+    }
+    for (service, legacy), group in groups.items():
+        totals = aggregate_usage(group)["totals"]
+        if not totals["calls"]:
+            continue
+        bucket = overall["by_service"].setdefault(service, {
+            "calls": 0, "priced_calls": 0, "unpriced_calls": 0, "cost_usd": 0.0,
+        })
+        for target in (overall, bucket):
+            for key in ("calls", "priced_calls", "unpriced_calls"):
+                target[key] += totals[key]
+            target["cost_usd"] = round(target["cost_usd"] + totals["cost_usd"], 6)
+        overall["failed_calls"] += totals["failed_calls"]
+        if legacy:
+            overall["legacy_repriced_calls"] += totals["priced_calls"]
+    return overall
+
+
+async def ledger_totals(client: Any, start: datetime, end: datetime, *,
+                        max_rows: int) -> dict[str, Any]:
+    """Complete ledger totals for ``[start, end)``, grouped in the database."""
+    rows = await _rpc_all(client, "fn_admin_ai_usage_rollup",
+                          {"p_start": start.isoformat(), "p_end": end.isoformat()},
+                          USAGE_ROLLUP_ORDER, max_rows=max_rows)
+    return aggregate_usage_by_service(rows)
 
 
 async def usage_view(client: Any, key: str, now: datetime | None = None) -> dict[str, Any]:

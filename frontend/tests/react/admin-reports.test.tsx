@@ -114,7 +114,7 @@ describe('AdminReports', () => {
     nav.search = 'tab=chi-phi-ai&range=7';
     render(<AdminReports />);
     await settle();
-    expect(api.getWith).toHaveBeenCalledWith('/admin/ai-usage?days=7', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.getWith).toHaveBeenCalledWith('/admin/ai-usage?days=7&include_users=false', undefined, { signal: expect.any(AbortSignal) });
     expect(screen.getByText('Chi phí trong kỳ').nextElementSibling?.textContent).toBe('1,50 US$');
     expect(screen.getByText('Lượt gọi chưa có chi phí đơn vị').nextElementSibling?.textContent).toBe('2');
     expect(screen.getByRole('rowheader', { name: 'Claude' })).toBeTruthy();

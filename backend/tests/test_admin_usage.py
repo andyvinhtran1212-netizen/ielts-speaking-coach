@@ -8,11 +8,18 @@ assignments, 404, and the admin guard.
 """
 
 import asyncio
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from fastapi import HTTPException
+
 from routers import admin as admin_module
+from routers.admin import ai_usage as ai_usage_module
+from services.writing_self_practice import COMMITTED_ESSAY_OR_FILTER
+
+POSTGREST_MAX_ROWS = 1000
 
 
 def _cmp_val(val):
@@ -49,12 +56,11 @@ class _B:
     def __init__(self, name, tables, calls):
         self._name, self._t, self._calls, self._eqs, self._ins = name, tables, calls, [], []
         self._gtes, self._gts, self._ltes, self._lts = [], [], [], []
-        self._order_col, self._order_desc, self._limit = None, False, None
+        self._orders, self._limit, self._before = [], None, None
 
     def select(self, *a, **k): return self
     def order(self, col, *a, **k):
-        self._order_col = col
-        self._order_desc = bool(k.get("desc"))
+        self._orders.append((col, bool(k.get("desc"))))
         return self
     def limit(self, value):
         self._limit = value
@@ -77,6 +83,16 @@ class _B:
 
     def eq(self, col, val):
         self._eqs.append((col, val))
+        return self
+    def or_(self, expression):
+        """The committed-essay filter, or the AI list's newest-first keyset."""
+        if expression == COMMITTED_ESSAY_OR_FILTER:
+            return self   # filter_committed_essays applies the same rule to the rows
+        at, same_at, row_id = re.fullmatch(
+            r"created_at\.lt\.(.+?),and\(created_at\.eq\.(.+?),id\.lt\.(.+?)\)", expression,
+        ).groups()
+        assert at == same_at
+        self._before = (_cmp_val(at), row_id)
         return self
 
     def execute(self):
@@ -101,20 +117,63 @@ class _B:
         for col, val in self._lts:
             cval = _cmp_val(val)
             rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) < cval]
-        if self._order_col:
-            rows.sort(
-                key=lambda row: row.get(self._order_col) or "",
-                reverse=self._order_desc,
-            )
+        if self._before:
+            rows = [r for r in rows if (_cmp_val(r["created_at"]), r["id"]) < self._before]
+        for col, desc in reversed(self._orders):
+            rows.sort(key=lambda row: row.get(col) or "", reverse=desc)
         total = len(rows)
-        if self._limit is not None:
-            rows = rows[:self._limit]
+        # PostgREST never returns more than max-rows, whatever the limit says.
+        rows = rows[:min(self._limit or POSTGREST_MAX_ROWS, POSTGREST_MAX_ROWS)]
         return _Exec(rows, count=total)
+
+
+class _Rollup:
+    """fn_admin_ai_usage_rollup (migration 322) over the canned ledger rows."""
+
+    _KEYS = ("feature", "service", "model", "status", "cost_source", "pricing_version")
+    _SUMS = ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens",
+             "cache_write_tokens", "audio_seconds", "text_chars")
+
+    def __init__(self, tables, calls, params):
+        self._t, self._calls, self._params = tables, calls, params
+
+    def order(self, *_a, **_k): return self
+    def range(self, first, last):
+        self._range = (first, last)
+        return self
+
+    def execute(self):
+        self._calls.append("rollup")
+        rows = self._t.get("ai_usage_logs", [])
+        rows = rows() if callable(rows) else rows
+        start, end = _cmp_val(self._params["p_start"]), _cmp_val(self._params["p_end"])
+        groups: dict = {}
+        for i, row in enumerate(rows):
+            if not start <= _cmp_val(row["created_at"]) < end:
+                continue
+            single = not row.get("pricing_version") and row.get("cost_source") != "unpriced"
+            key = (*(row.get(k) for k in self._KEYS), i if single else None)
+            groups.setdefault(key, []).append(row)
+        out = []
+        for key, group in groups.items():
+            costs = [r["cost_usd_est"] for r in group if r.get("cost_usd_est") is not None]
+            out.append({
+                **dict(zip(self._KEYS, key)), "calls": len(group),
+                **{k: sum(r.get(k) or 0 for r in group) for k in self._SUMS},
+                "cost_usd": sum(costs) if costs else None, "priced_calls": len(costs),
+                "last_at": max(r["created_at"] for r in group),
+            })
+        first, last = self._range
+        return _Exec(out[first:last + 1][:POSTGREST_MAX_ROWS])
 
 
 class _Stub:
     def __init__(self, tables, calls):
         self._t, self._calls = tables, calls
+
+    def rpc(self, name, params):
+        assert name == "fn_admin_ai_usage_rollup"
+        return _Rollup(self._t, self._calls, params)
 
     def table(self, name):
         return _B(name, self._t, self._calls)
@@ -503,34 +562,6 @@ def test_ai_usage_merges_writing_and_reports_source_metadata(monkeypatch):
     assert out["meta"]["total_matching_rows"] == 2
 
 
-def test_ai_usage_falls_back_to_legacy_ledger_schema(monkeypatch):
-    class LegacyColumnError(RuntimeError):
-        code = "PGRST204"
-
-    attempts = {"count": 0}
-
-    def ledger_source():
-        attempts["count"] += 1
-        if attempts["count"] == 1:
-            raise LegacyColumnError("pricing_version missing from schema cache")
-        return [{
-            "user_id": "u1", "service": "legacy-provider", "model": "old-model",
-            "cost_usd_est": 0.04, "created_at": "2026-01-01T00:00:00Z",
-        }]
-
-    _install(monkeypatch, {
-        "ai_usage_logs": ledger_source,
-        "writing_feedback": [],
-        "users": [{"id": "u1", "email": "a@x"}],
-    })
-
-    out = _run(admin_module.get_ai_usage(authorization="x"))
-
-    assert attempts["count"] == 2
-    assert out["overall"]["cost_usd"] == 0.04
-    assert out["meta"]["ledger_schema_legacy"] is True
-
-
 def test_ai_usage_reconciles_partially_logged_writing_job(monkeypatch):
     _install(monkeypatch, {
         "ai_usage_logs": [{
@@ -640,75 +671,250 @@ def test_usage_by_user_reconciles_claude_led_writing_job(monkeypatch):
     assert out[0]["ai_cost_usd"] == 0.05
 
 
-def test_ai_usage_marks_each_truncated_source(monkeypatch):
-    logs = [
-        {"user_id": "u1", "service": "azure_speech",
-         "model": "pronunciation-assessment", "created_at": f"2026-01-01T00:{i % 60:02}:00Z"}
-        for i in range(10_001)
-    ]
-    writing = [
-        {"id": f"f{i}", "essay_id": f"e{i}", "model_used": "legacy-non-gemini",
-         "created_at": f"2026-01-01T00:{i % 60:02}:00Z"}
-        for i in range(10_001)
-    ]
-    _install(monkeypatch, {
-        "ai_usage_logs": logs,
-        "writing_feedback": writing,
-        "users": [{"id": "u1", "email": "a@x"}],
-    })
-
-    out = _run(admin_module.get_ai_usage(authorization="x"))
-
-    assert out["meta"]["ledger_truncated"] is True
-    assert out["meta"]["writing_source_truncated"] is True
-    assert out["meta"]["truncated"] is True
-    assert out["meta"]["total_matching_rows"] is None
-
-
-def test_ai_usage_dedupes_writing_against_ledger_rows_outside_display_cap(monkeypatch):
-    logs = [
-        {
-            "id": f"new-{i:05}",
-            "user_id": "u1",
-            "service": "azure_speech",
-            "model": "pronunciation-assessment",
-            "created_at": f"2026-01-{1 + (i % 28):02}T00:00:00Z",
-        }
-        for i in range(10_000)
-    ]
-    # This canonical row is older than every displayed row, so the capped
-    # newest-first list omits it. The dedicated dedupe query must still find it.
-    logs.append({
-        "id": "ledger-old",
-        "user_id": "u1",
-        "service": "gemini",
-        "model": "gemini-2.5-pro",
-        "feature": "writing_grading",
-        "resource_id": "e-old",
-        "cost_usd_est": 0.02,
+def _ledger(count, *, spacing, cost=32 / 5130, users=3, **extra):
+    """``count`` priced calls, one every ``spacing``, newest first."""
+    now = datetime.now(timezone.utc) - timedelta(minutes=1)
+    return [{
+        "id": f"l{i:06}", "user_id": f"u{i % users}", "service": "claude",
+        "model": "claude-sonnet-5-5", "cost_usd_est": cost, "status": "success",
         "pricing_version": "stored:test",
-        "status": "success",
-        "usage_event_id": "writing:j-old:attempt:1:run:r1:pass1:api:1",
-        "created_at": "2025-01-01T00:00:00Z",
-    })
+        "created_at": (now - i * spacing).isoformat(), **extra,
+    } for i in range(count)]
+
+
+def _people(count):
+    return [{"id": f"u{i}", "email": f"u{i}@x", "display_name": f"U{i}"} for i in range(count)]
+
+
+def test_ai_usage_counts_every_call_past_the_response_cap(monkeypatch):
+    # 5,130 calls a week, for 30 days: the rate measured on production.
     _install(monkeypatch, {
-        "ai_usage_logs": logs,
-        "writing_feedback": [{
-            "id": "f-old", "essay_id": "e-old",
-            "model_used": "gemini-2.5-pro",
-            "tokens_input": 100, "tokens_output": 50, "cost_usd": 0.02,
-            "provenance": {"job_id": "j-old"},
-            "created_at": "2025-02-01T00:00:00Z",
-        }],
-        "writing_essays": [{"id": "e-old", "student_id": "student-1"}],
-        "students": [{"id": "student-1", "user_id": "u1"}],
-        "users": [{"id": "u1", "email": "a@x"}],
+        "ai_usage_logs": _ledger(21_986, spacing=timedelta(days=7) / 5130),
+        "users": _people(3),
+    })
+
+    week = _run(admin_module.get_ai_usage(days=7, authorization="x"))
+    month = _run(admin_module.get_ai_usage(days=30, authorization="x"))
+
+    assert week["overall"]["calls"] == pytest.approx(5130, abs=1)
+    assert week["overall"]["cost_usd"] == pytest.approx(32, abs=0.01)
+    assert month["overall"]["calls"] == 21_986
+    assert month["overall"]["cost_usd"] == pytest.approx(21_986 * 32 / 5130, abs=1e-3)
+    assert week["meta"]["truncated"] is month["meta"]["truncated"] is False
+    # Below the account-list cap, the accounts add up to the totals.
+    assert week["meta"]["per_user_truncated"] is False
+    assert week["meta"]["per_user_from"] is None
+    assert sum(u["calls"] for u in week["per_user"]) == week["overall"]["calls"]
+    assert sum(u["cost_usd"] for u in week["per_user"]) == pytest.approx(
+        week["overall"]["cost_usd"], abs=1e-5)
+    assert week["per_user"][0]["email"] == "u0@x"
+    # Above it the totals stay complete and the list says where it starts.
+    assert month["meta"]["query_limit"] == 20_000
+    assert month["meta"]["per_user_truncated"] is True
+    assert sum(u["calls"] for u in month["per_user"]) == 20_000
+
+
+def test_ai_usage_account_list_keeps_the_newest_calls(monkeypatch):
+    monkeypatch.setattr(ai_usage_module, "_PER_USER_MAX_ROWS", 2500)
+    # Ids run against the clock and ten calls share each second, so an id walk
+    # or a page boundary inside a second would show up as a wrong count.
+    base = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=1)
+    logs = [{
+        "id": f"l{i:06}", "user_id": "new" if i >= 500 else "old", "service": "claude",
+        "cost_usd_est": 0.01, "pricing_version": "stored:test", "status": "success",
+        "created_at": (base - timedelta(seconds=(3000 - 1 - i) // 10)).isoformat(),
+    } for i in range(3000)]
+    writing = [
+        {"id": f"f{n}", "essay_id": f"e{n}", "model_used": "gemini-2.5-pro",
+         "tokens_input": 1, "tokens_output": 1, "cost_usd": 0.5,
+         "created_at": (base - timedelta(seconds=age)).isoformat()}
+        for n, age in enumerate((10, 5000))
+    ]
+    _install(monkeypatch, {
+        "ai_usage_logs": logs, "writing_feedback": writing,
+        "writing_essays": [{"id": f"e{n}", "student_id": f"s{n}"} for n in range(2)],
+        "students": [{"id": f"s{n}", "user_id": f"writer{n}"} for n in range(2)],
     })
 
     out = _run(admin_module.get_ai_usage(authorization="x"))
 
-    assert out["meta"]["ledger_truncated"] is True
+    assert {u["user_id"]: u["calls"] for u in out["per_user"]} == {"new": 2500, "writer0": 1}
+    assert out["meta"]["per_user_truncated"] is True
+    assert out["meta"]["per_user_from"] == logs[500]["created_at"]
+    # The older Writing row leaves the list but not the total.
+    assert out["overall"]["calls"] == 3002
+    assert out["overall"]["cost_usd"] == pytest.approx(31, abs=1e-6)
+
+
+def test_ai_usage_list_of_exactly_the_cap_is_complete(monkeypatch):
+    monkeypatch.setattr(ai_usage_module, "_PER_USER_MAX_ROWS", 2000)
+    _install(monkeypatch, {"ai_usage_logs": _ledger(2000, spacing=timedelta(seconds=1))})
+
+    out = _run(admin_module.get_ai_usage(authorization="x"))
+
+    assert out["meta"]["per_user_truncated"] is False
+    assert sum(u["calls"] for u in out["per_user"]) == 2000
+
+
+def test_ai_usage_without_users_reads_no_ledger_row(monkeypatch):
+    calls = _install(monkeypatch, {
+        "ai_usage_logs": _ledger(3, spacing=timedelta(hours=1), cost=0.5),
+        "users": _people(3),
+    })
+
+    out = _run(admin_module.get_ai_usage(days=7, include_users=False, authorization="x"))
+
+    assert calls == ["rollup", "writing_feedback"]
+    assert out["per_user"] == []
+    assert out["overall"]["cost_usd"] == 1.5
+
+
+def test_ai_usage_totals_price_each_kind_of_call_like_the_account_list(monkeypatch):
+    at = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    base = {"user_id": "u0", "created_at": at, "status": "success"}
+    _install(monkeypatch, {"ai_usage_logs": [
+        {**base, "id": "1", "service": "claude", "model": "m", "cost_usd_est": 0.2,
+         "pricing_version": "v1"},
+        {**base, "id": "2", "service": "claude", "model": "m", "cost_usd_est": None,
+         "pricing_version": "v1", "status": "error"},
+        {**base, "id": "3", "service": "azure_speech", "model": "p", "cost_usd_est": 0,
+         "cost_source": "unpriced"},
+        # Before price versions: one priced from the catalog, one from its stored
+        # estimate, one with neither.
+        {**base, "id": "4", "service": "gemini", "model": "gemini-2.5-pro",
+         "input_tokens": 1_000_000, "output_tokens": 0, "cost_usd_est": 99},
+        {**base, "id": "5", "service": "retired", "model": "old", "cost_usd_est": 0.04},
+        {**base, "id": "6", "service": "retired", "model": "old", "cost_usd_est": None},
+    ]})
+
+    out = _run(admin_module.get_ai_usage(authorization="x"))
+    overall = out["overall"]
+
+    assert (overall["calls"], overall["priced_calls"], overall["unpriced_calls"],
+            overall["failed_calls"], overall["legacy_repriced_calls"]) == (6, 3, 2, 1, 2)
+    assert overall["by_service"]["claude"] == {
+        "calls": 2, "priced_calls": 1, "unpriced_calls": 0, "cost_usd": 0.2}
+    assert overall["by_service"]["azure_speech"]["unpriced_calls"] == 1
+    assert overall["by_service"]["retired"] == {
+        "calls": 2, "priced_calls": 1, "unpriced_calls": 1, "cost_usd": 0.04}
+    assert 0 < overall["by_service"]["gemini"]["cost_usd"] < 99
+    user = out["per_user"][0]
+    assert user["cost_usd"] == pytest.approx(overall["cost_usd"], abs=1e-6)
+    assert {k: v["cost_usd"] for k, v in user["by_service"].items()} == pytest.approx(
+        {k: v["cost_usd"] for k, v in overall["by_service"].items()})
+
+
+def test_ai_usage_refuses_a_total_that_would_be_partial(monkeypatch):
+    monkeypatch.setattr(ai_usage_module, "_ROLLUP_MAX_ROWS", 2000)
+    old_calls = _ledger(2000, spacing=timedelta(seconds=1), pricing_version=None)
+    tables = {"ai_usage_logs": old_calls}
+    _install(monkeypatch, tables)
+    assert _run(admin_module.get_ai_usage(authorization="x"))["overall"]["calls"] == 2000
+
+    tables["ai_usage_logs"] = old_calls + _ledger(
+        1, spacing=timedelta(seconds=1), pricing_version=None)
+    with pytest.raises(HTTPException) as caught:
+        _run(admin_module.get_ai_usage(authorization="x"))
+    assert caught.value.status_code == 422
+    assert "khoảng ngắn hơn" in caught.value.detail
+
+
+@pytest.mark.parametrize("failing_read", [1, 2, 3])
+def test_ai_usage_fails_instead_of_returning_a_short_count(monkeypatch, failing_read):
+    """The rollup, the first and a middle page of the list."""
+    logs = _ledger(2500, spacing=timedelta(seconds=1))
+    reads = {"count": 0}
+
+    def source():
+        reads["count"] += 1
+        if reads["count"] == failing_read:
+            raise RuntimeError("db down")
+        return logs
+
+    _install(monkeypatch, {"ai_usage_logs": source})
+
+    with pytest.raises(HTTPException) as caught:
+        _run(admin_module.get_ai_usage(authorization="x"))
+    assert caught.value.status_code == 500
+
+
+def test_ai_usage_reads_every_writing_row(monkeypatch):
+    at = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    _install(monkeypatch, {"writing_feedback": [
+        {"id": f"f{i:05}", "essay_id": f"e{i}", "model_used": "gemini-2.5-pro",
+         "tokens_input": 1, "tokens_output": 1, "cost_usd": 0.01, "created_at": at}
+        for i in range(2300)
+    ]})
+
+    out = _run(admin_module.get_ai_usage(days=7, include_users=False, authorization="x"))
+
+    assert out["overall"]["calls"] == 2300
+    assert out["overall"]["cost_usd"] == pytest.approx(23, abs=1e-6)
+    assert out["meta"]["writing_source_total_rows"] == 2300
+
+
+@pytest.mark.parametrize("provenance", [None, {"job_id": "j1"}])
+def test_ai_usage_does_not_add_writing_whose_call_predates_the_window(monkeypatch, provenance):
+    now = datetime.now(timezone.utc)
+    call_at, saved_at = now - timedelta(days=7, minutes=5), now - timedelta(days=6, hours=23)
+    _install(monkeypatch, {
+        "ai_usage_logs": [{
+            "id": "l1", "user_id": "u1", "service": "gemini", "model": "gemini-2.5-pro",
+            "feature": "writing_grading", "resource_id": "e1", "cost_usd_est": 0.02,
+            "pricing_version": "stored:test", "status": "success",
+            "usage_event_id": "writing:j1:attempt:1:run:r1:pass1:api:1",
+            "created_at": call_at.isoformat(),
+        }],
+        "writing_feedback": [{
+            "id": "f1", "essay_id": "e1", "model_used": "gemini-2.5-pro",
+            "tokens_input": 100, "tokens_output": 50, "cost_usd": 0.02,
+            "provenance": provenance, "created_at": saved_at.isoformat(),
+        }],
+    })
+
+    out = _run(admin_module.get_ai_usage(days=7, authorization="x"))
+
+    assert out["overall"]["calls"] == 0
     assert out["meta"]["supplemental_writing_rows"] == 0
+
+
+def test_ai_usage_names_every_account_past_one_id_chunk(monkeypatch):
+    seen: list[int] = []
+    original = _B.in_
+
+    def in_(self, col, values):
+        if self._name == "users":
+            seen.append(len(values))
+        return original(self, col, values)
+
+    monkeypatch.setattr(_B, "in_", in_)
+    _install(monkeypatch, {
+        "ai_usage_logs": _ledger(450, spacing=timedelta(seconds=1), users=450),
+        "users": _people(450),
+    })
+
+    out = _run(admin_module.get_ai_usage(authorization="x"))
+
+    assert max(seen) <= 200
+    assert all(user["email"] for user in out["per_user"]) and len(out["per_user"]) == 450
+
+
+def test_ai_usage_failed_names_are_logged_and_keep_the_amounts(monkeypatch, caplog):
+    def down():
+        raise RuntimeError("db down")
+
+    _install(monkeypatch, {
+        "ai_usage_logs": _ledger(2, spacing=timedelta(seconds=1), cost=0.5, users=1),
+        "users": down,
+    })
+
+    out = _run(admin_module.get_ai_usage(authorization="x"))
+
+    assert out["per_user"][0] == {
+        "user_id": "u0", "email": "", "display_name": "", "calls": 2, "cost_usd": 1.0,
+        "by_service": {"claude": {"calls": 2, "cost_usd": 1.0}},
+    }
+    assert "user names failed" in caplog.text
 
 
 # ── GET /admin/access-codes/{id}/usage ───────────────────────────────────────────

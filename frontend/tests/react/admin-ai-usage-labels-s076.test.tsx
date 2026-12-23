@@ -56,3 +56,26 @@ it('renders Vietnamese ledger, pricing, model-log, and empty-state copy while pr
 
   expect(screen.queryByText(/Ledger đang chạy schema|trước khi ledger mới|trong catalog|log cũ|theo model|Chưa có log sử dụng AI/)).toBeNull();
 });
+
+it('says from which day the account list counts, next to totals that are complete', async () => {
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      get: vi.fn(async () => ({
+        overall: { calls: 22000, cost_usd: 137.14, by_service: {} },
+        per_user: [{ user_id: 'u1', email: 'an@example.com', display_name: 'An', calls: 20000, cost_usd: 124.76, by_service: {} }],
+        meta: {
+          query_limit: 20000, returned_rows: 22000, total_matching_rows: 22000, truncated: false,
+          per_user_truncated: true, per_user_from: '2026-11-26T01:00:00+00:00',
+        },
+      })),
+    },
+  });
+
+  render(<AdminAiUsage />);
+
+  expect(await screen.findByText('Danh sách theo người chỉ tính từ 26/11. Số tổng ở trên vẫn đủ.')).toBeTruthy();
+  expect(screen.getByText('Đã tổng hợp đủ 22.000 / 22.000 log trong phạm vi.')).toBeTruthy();
+  // More accounts may exist before that day, so their number is a minimum.
+  expect(screen.getByText('Người dùng / nguồn').nextElementSibling?.textContent).toBe('≥ 1');
+});
