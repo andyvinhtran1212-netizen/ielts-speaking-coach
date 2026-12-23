@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -19,10 +21,6 @@ function finite(value) {
 
 function count(value) {
   return Math.max(0, finite(value) || 0);
-}
-
-function fold(value) {
-  return text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi-VN');
 }
 
 export function normalizeAssignmentsPayload(value) {
@@ -88,7 +86,7 @@ export function assignmentSummary(assignments, nowValue = Date.now()) {
 }
 
 export function selectAssignments(assignments, filters = {}, nowValue = Date.now()) {
-  const query = fold(text(filters.search).trim());
+  const query = foldVietnamese(text(filters.search));
   const status = text(filters.status) || 'all';
   const soon = nowValue + 48 * 60 * 60 * 1000;
   return (Array.isArray(assignments) ? assignments : []).filter((row) => {
@@ -100,7 +98,7 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
     if (status === 'overdue' && !overdue) return false;
     if (status === 'archived' && row.status !== 'archived') return false;
     const cfg = object(row.content_config);
-    const haystack = fold(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
+    const haystack = foldVietnamese(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
     return !query || haystack.includes(query);
   });
 }
