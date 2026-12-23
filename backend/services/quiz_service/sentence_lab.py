@@ -721,6 +721,52 @@ def _course_terminal_timeout_payload(item: dict, cfg: dict) -> dict:
     return payload
 
 
+def course_bank_key_fingerprint(key: dict[str, dict]) -> str:
+    """Vân tay qid:answer của đề (sort theo qid, sha256[:12]).
+
+    Tách nguyên trạng từ ``course_verdict`` để dùng chung với báo cáo theo buổi
+    (LESSONREPORT-0043). Đổi công thức sẽ làm gãy đối chiếu ``mastery.bank_rev``.
+    """
+    return hashlib.sha256("|".join(
+        f"{qid}:{q.get('answer')}" for qid, q in sorted(key.items())
+    ).encode()).hexdigest()[:12]
+
+
+def select_first_quiz_answers(
+    att: list[dict],
+    *,
+    key: dict[str, dict],
+    known_non_quiz: set[str],
+    cutoff: datetime | None = None,
+) -> dict[str, dict]:
+    """Giữ lượt đầu của mỗi câu theo ``created_at`` trên máy chủ.
+
+    Tách nguyên trạng từ ``course_verdict`` (LESSONREPORT-0043):
+    - bỏ lượt sau ``cutoff`` (hoặc thiếu ``created_at`` khi có ``cutoff``);
+    - câu bổ trợ thuộc chính bộ đề (``known_non_quiz``) thì bỏ qua, ``qid`` xa lạ thì 422;
+    - sắp theo giờ máy chủ và giữ lượt sớm nhất.
+    """
+    seen: dict = {}
+    for a in sorted(att, key=lambda x: x.get("created_at") or ""):
+        if cutoff is not None:
+            created_at = _at(a.get("created_at"))
+            if created_at is None or created_at > cutoff:
+                continue
+        qid = a.get("qid")
+        if qid not in key:
+            # Một số phiên production đã bị client cũ nhét câu bổ trợ của CHÍNH
+            # bank vào lane Grammar. Chúng không được tính điểm, nhưng cũng không
+            # được làm hỏng 90 câu Grammar hợp lệ đã lưu. Qid thật sự xa lạ vẫn
+            # bị bác để client không thể tự co mẫu số.
+            if qid in known_non_quiz:
+                continue
+            raise HTTPException(422, "Có lượt làm không thuộc bộ đề này")
+        if qid in seen:
+            continue
+        seen[qid] = a
+    return seen
+
+
 def course_verdict(
     *, user_id: str, bank_id: str, session_ids: list[str],
     assignment_item_id: str | None = None, timed_out: bool = False,
@@ -943,9 +989,7 @@ def course_verdict(
         raise HTTPException(422, "Bộ đề không có câu trắc nghiệm nào")
     # Vân tay đề tại thời điểm xét — thứ tự độc lập (sort theo qid) vì nó phục
     # vụ kiểm toán, không cần khớp vân tay phía runner.
-    bank_rev = hashlib.sha256("|".join(
-        f"{qid}:{q.get('answer')}" for qid, q in sorted(key.items())
-    ).encode()).hexdigest()[:12]
+    bank_rev = course_bank_key_fingerprint(key)
 
     # Một câu có thể xuất hiện HAI LẦN khi em ấy làm lại một chặng — chuyện
     # thường, không phải dấu gian lận. Bản trước bác cả lượt, và một học viên
@@ -956,24 +1000,9 @@ def course_verdict(
     # ("lần em ấy thật sự nghĩ"). Client KHÔNG chọn được lượt nào thắng: thứ tự
     # do dấu thời gian trên máy chủ quyết, nên nộp thêm phiên chỉ có thể kéo về
     # lượt SỚM HƠN, không bao giờ về lượt điểm cao hơn.
-    seen: dict = {}
-    for a in sorted(att, key=lambda x: x.get("created_at") or ""):
-        if cutoff is not None:
-            created_at = _at(a.get("created_at"))
-            if created_at is None or created_at > cutoff:
-                continue
-        qid = a.get("qid")
-        if qid not in key:
-            # Một số phiên production đã bị client cũ nhét câu bổ trợ của CHÍNH
-            # bank vào lane Grammar. Chúng không được tính điểm, nhưng cũng không
-            # được làm hỏng 90 câu Grammar hợp lệ đã lưu. Qid thật sự xa lạ vẫn
-            # bị bác để client không thể tự co mẫu số.
-            if qid in known_non_quiz:
-                continue
-            raise HTTPException(422, "Có lượt làm không thuộc bộ đề này")
-        if qid in seen:
-            continue
-        seen[qid] = a
+    seen = select_first_quiz_answers(
+        att, key=key, known_non_quiz=known_non_quiz, cutoff=cutoff,
+    )
 
     # ── Phủ ĐỦ đề — chặn cả gian lận lẫn dương tính giả ─────────────────────
     # Lượt chính phải trả lời ĐỦ MỌI câu trắc nghiệm của bộ: client chỉ nêu tên
