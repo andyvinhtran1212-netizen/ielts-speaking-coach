@@ -153,3 +153,55 @@ describe('compare.html + grade.html entry', () => {
     assert.match(GRADE_JS, /\/instructor\/compare\?essay_id=/);
   });
 });
+
+describe('Mục 775 (D-967) — numbered argument masking parity with backend _without_stale_claim', () => {
+  const CASES_775 = JSON.parse(
+    readFileSync(
+      join(__dirname, '..', '..', 'backend', 'tests', 'fixtures', 'writing_argument_numbered_cases.json'),
+      'utf8',
+    ),
+  );
+  const KNOWN_KHO_155 = new Set(['Điểm tổng thể: 6.0.', 'Điểm số 6.']);
+
+  function runSummary(sentence) {
+    // Recomputed overall = 8.0 so every score in the fixture (all <= 6.5) is stale.
+    const base = {
+      overallBandScore: 5.5,
+      overallBandScoreSummary: sentence,
+      bandTrajectoryAnalysis: null,
+      criteriaFeedback: {
+        mainCriterion: { bandScore: 8, feedback: 'ok' },
+        coherenceCohesion: { bandScore: 8, feedback: 'ok' },
+        lexicalResource: { bandScore: 8, feedback: 'ok' },
+        grammaticalRange: { bandScore: 8, feedback: 'ok' },
+      },
+    };
+    const out = assembleComposed({ 1: base }, 1, {
+      mainCriterion: 1,
+      coherenceCohesion: 1,
+      lexicalResource: 1,
+      grammaticalRange: 1,
+    });
+    return out.overallBandScoreSummary;
+  }
+
+  test('keeps all 9 numbered argument sentences', () => {
+    assert.equal(CASES_775.keep.length, 9);
+    for (const sentence of CASES_775.keep) {
+      assert.equal(runSummary(sentence), sentence, `expected keep: ${sentence}`);
+    }
+  });
+
+  test('drops score sentences (25 dropped, 2 known kho 155 exceptions unchanged)', () => {
+    assert.equal(CASES_775.drop.length, 27);
+    for (const sentence of CASES_775.drop) {
+      const actual = runSummary(sentence);
+      if (KNOWN_KHO_155.has(sentence)) {
+        assert.equal(actual, sentence, `known kho 155 exception: ${sentence}`);
+      } else {
+        assert.notEqual(actual, sentence, `expected dropped: ${sentence}`);
+        assert.match(actual, /^Bài viết đạt band 8\.0\./, `expected rewritten summary for: ${sentence}`);
+      }
+    }
+  });
+});
