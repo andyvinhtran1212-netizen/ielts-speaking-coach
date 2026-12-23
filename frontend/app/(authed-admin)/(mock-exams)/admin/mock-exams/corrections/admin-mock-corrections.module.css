@@ -35,6 +35,8 @@
 
 .corrections :global(.mcd-workspace) { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr); align-items: start; gap: var(--av2-space-7); }
 .corrections :global(.mcd-table-wrap) table { min-width: 720px; }
+.corrections :global(.mcd-table-wrap) :is(th, td):first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--av2-surface); }
+.corrections :global(.mcd-table-wrap) thead th:first-child { background: var(--av2-paper); }
 .corrections :global(.mcd-table-wrap) tbody tr:is(:hover, :global(.is-selected)) td { background: var(--av2-tint); }
 .corrections :global(.mcd-item-link) { display: grid; gap: var(--av2-space-1); min-height: var(--av2-control-md); padding: 0; border: 0; background: transparent; color: var(--av2-link); font: inherit; text-align: start; cursor: pointer; }
 .corrections :global(.mcd-item-link) small { max-width: 280px; color: var(--av2-muted); font-size: var(--av2-fs-13); overflow-wrap: anywhere; }
