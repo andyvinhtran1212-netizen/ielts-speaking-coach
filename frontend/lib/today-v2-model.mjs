@@ -143,13 +143,19 @@ function normalizeReturning(value) {
   return { daysAway, lastDay, last };
 }
 
+function isDegraded(degraded, key) {
+  if (degraded instanceof Set) return degraded.has(key);
+  if (Array.isArray(degraded)) return degraded.includes(key);
+  return false;
+}
+
 /**
  * Single next-step CTA for returning learners (TODAY-RETURNING-1 / D-235):
  * assigned[0] -> resume[0] -> next_lesson -> skill hub of last.skill (or /practice).
  */
 export function returningNextAction(today) {
   const assigned = listOf(today?.assigned);
-  if (!today?.degraded?.has('assigned') && assigned.length > 0) {
+  if (!isDegraded(today?.degraded, 'assigned') && assigned.length > 0) {
     return { kind: 'assigned', label: 'Làm bài được giao', item: assigned[0] };
   }
   const resume = listOf(today?.resume);
