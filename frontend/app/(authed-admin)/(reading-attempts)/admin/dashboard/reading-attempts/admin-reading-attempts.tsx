@@ -44,7 +44,7 @@ function Distribution({ rows, partial, submittedWindow }: { rows: Payload['bands
     {rows.map((row) => <div className={styles.bar} key={row.band}>
       <span>Band {row.band}</span><div aria-hidden="true"><i style={{ width: `${Math.max(3, Math.round(row.count / max * 100))}%` }} /></div><strong>{formatReadingCount(row.count, partial)}</strong>
     </div>)}
-    <table className={`${styles.srTable} ara-sr-table`}><caption>Phân bố band</caption><thead><tr><th>Band</th><th>Lượt</th></tr></thead><tbody>{rows.map((row) => <tr key={row.band}><td>{row.band}</td><td>{formatReadingCount(row.count, partial)}</td></tr>)}</tbody></table>
+    <div className={`${styles.srTable} ara-sr-table`}><table><caption>Phân bố band</caption><thead><tr><th>Band</th><th>Lượt</th></tr></thead><tbody>{rows.map((row) => <tr key={row.band}><td>{row.band}</td><td>{formatReadingCount(row.count, partial)}</td></tr>)}</tbody></table></div>
   </div>;
 }
 
