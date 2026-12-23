@@ -21,7 +21,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 from database import supabase_admin
-from services.pg_search import ilike_or_filter
+from services.name_search import fold, id_batches, match_folded_rows
 from services.errors import clip_user_value
 from services.class_membership_service import active_memberships_for_students
 
@@ -96,22 +96,57 @@ def list_students(
     include_archived: bool = False,
     exclude_ids: Optional[list[str]] = None,
 ) -> list[dict]:
-    """List students; optionally filter by case-insensitive substring match
+    """List students; optionally filter by accent-insensitive substring match
     against student_code or full_name. Archived learners are excluded unless
     ``include_archived`` (STUDENTARCHIVE-0029). ``exclude_ids`` (staging test
     data, TASK B2) is applied in SQL so pages stay full.
     """
-    q = supabase_admin.table("students").select("*").order("created_at", desc=True)
-    if not include_archived:
-        q = q.is_("archived_at", "null")
-    if exclude_ids:
-        q = q.not_.in_("id", exclude_ids)
-    if search:
-        # F2 — PostgREST-safe or_(): the value is double-quoted so commas/parens
-        # in the term don't break the logic tree, and LIKE wildcards are escaped.
-        q = q.or_(ilike_or_filter(["student_code", "full_name"], search))
-    r = q.range(offset, offset + limit - 1).execute()
-    rows = r.data or []
+    needle = fold(search) if search else ""
+    if not needle:
+        q = (
+            supabase_admin.table("students")
+            .select("*")
+            .order("created_at", desc=True)
+            .order("id", desc=True)
+        )
+        if not include_archived:
+            q = q.is_("archived_at", "null")
+        if exclude_ids:
+            q = q.not_.in_("id", exclude_ids)
+        rows = q.range(offset, offset + limit - 1).execute().data or []
+    else:
+        def _build_search_q():
+            sq = supabase_admin.table("students").select("id, student_code, full_name, created_at")
+            if not include_archived:
+                sq = sq.is_("archived_at", "null")
+            if exclude_ids:
+                sq = sq.not_.in_("id", exclude_ids)
+            return sq
+
+        matched = match_folded_rows(
+            _build_search_q,
+            columns=("student_code", "full_name"),
+            term=search,
+        ) or []
+        matched.sort(
+            key=lambda row: (str(row.get("created_at") or ""), str(row.get("id") or "")),
+            reverse=True,
+        )
+        page_ids = [str(row["id"]) for row in matched[offset:offset + limit] if row.get("id")]
+        rows = []
+        if page_ids:
+            by_id: dict[str, dict] = {}
+            for batch in id_batches(page_ids):
+                hq = supabase_admin.table("students").select("*").in_("id", batch)
+                if not include_archived:
+                    hq = hq.is_("archived_at", "null")
+                if exclude_ids:
+                    hq = hq.not_.in_("id", exclude_ids)
+                for row in (hq.execute().data or []):
+                    if row.get("id") is not None:
+                        by_id[str(row["id"])] = row
+            # Keep exact (created_at desc, id desc) order; drop rows deleted mid-read.
+            rows = [by_id[sid] for sid in page_ids if sid in by_id]
 
     cohort_lookup_failed = not _attach_cohort_memberships(rows)
     for row in rows:

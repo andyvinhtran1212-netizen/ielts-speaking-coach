@@ -47,7 +47,12 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
-from services.pg_search import ilike_or_filter
+from services.name_search import (
+    USER_BATCH_SIZE as _DICTATION_USER_FILTER_BATCH_SIZE,
+    fetch_ordered_rows_for_user_batches,
+    id_batches,
+    matching_ids,
+)
 from services.dictation_trends import classify_trends
 from models.listening_dictation import (
     AdminDictationReportDetailResponse, AdminDictationReportListResponse,
@@ -1217,31 +1222,20 @@ async def flag_listening_dictation(
     return {"id": flag_id, "status": "new"}
 
 
-def _all_dictation_user_ids(user_query: str) -> list:
-    """Resolve every matching learner ID without a silent search cap."""
-    user_ids: list = []
-    page_size = 1000
-    offset = 0
-    while True:
-        page = (supabase_admin.table("users").select("id")
-                .or_(ilike_or_filter(["email", "display_name"], user_query.strip()))
-                .order("id")
-                .range(offset, offset + page_size - 1).execute().data or [])
-        user_ids.extend(row["id"] for row in page if row.get("id"))
-        if len(page) < page_size:
-            return list(dict.fromkeys(user_ids))
-        offset += page_size
-
-
-_DICTATION_USER_FILTER_BATCH_SIZE = 100
+def _all_dictation_user_ids(user_query: str) -> list[str] | None:
+    """Resolve every matching learner ID without a silent search cap (accent-insensitive)."""
+    return matching_ids(
+        lambda: supabase_admin.table("users").select("id,email,display_name"),
+        columns=("email", "display_name"),
+        term=user_query,
+    )
 
 
 def _dictation_user_batches(user_ids: list | None) -> list[list | None]:
     """Keep PostgREST ``in`` filters below practical URL-length limits."""
     if user_ids is None:
         return [None]
-    return [user_ids[start:start + _DICTATION_USER_FILTER_BATCH_SIZE]
-            for start in range(0, len(user_ids), _DICTATION_USER_FILTER_BATCH_SIZE)]
+    return id_batches(user_ids, batch_size=_DICTATION_USER_FILTER_BATCH_SIZE)
 
 
 def _dictation_list_rows_for_users(
@@ -1250,36 +1244,19 @@ def _dictation_list_rows_for_users(
     user_ids: list,
     candidate_limit: int,
 ) -> tuple[list[dict], int]:
-    """Read ordered per-batch candidates and sum disjoint exact totals.
+    """Read ordered per-batch candidates and sum disjoint exact totals."""
+    def _build_batch(user_batch: list[str]):
+        q = supabase_admin.table("dictation_sessions").select(select_fields, count="exact")
+        if test_id:
+            q = q.eq("test_id_external", test_id)
+        return q.in_("user_id", user_batch)
 
-    The global first N rows must be contained in the first N rows of every
-    disjoint user batch, so this avoids loading the entire filtered history.
-    """
-    rows: list[dict] = []
-    total = 0
-    page_size = 1000
-    for user_batch in _dictation_user_batches(user_ids):
-        offset = 0
-        remaining = candidate_limit
-        batch_total: int | None = None
-        while remaining > 0:
-            take = min(page_size, remaining)
-            q = supabase_admin.table("dictation_sessions").select(select_fields, count="exact")
-            if test_id:
-                q = q.eq("test_id_external", test_id)
-            response = (q.in_("user_id", user_batch)
-                        .order("created_at", desc=True).order("id", desc=True)
-                        .range(offset, offset + take - 1).execute())
-            page = response.data or []
-            if batch_total is None:
-                batch_total = getattr(response, "count", None) or 0
-                total += batch_total
-            rows.extend(page)
-            if len(page) < take:
-                break
-            offset += take
-            remaining -= take
-    return rows, total
+    return fetch_ordered_rows_for_user_batches(
+        _build_batch,
+        user_ids,
+        candidate_limit,
+        batch_size=_DICTATION_USER_FILTER_BATCH_SIZE,
+    )
 
 
 @admin_router.get("/dictation-reports", response_model=AdminDictationReportListResponse,
@@ -1293,25 +1270,36 @@ async def admin_list_dictation_reports(
     authorization: str | None = Header(default=None),
 ):
     """Admin: list dictation sessions (newest first), filter theo external test
-    id và/hoặc học viên (user_query ilike email/tên). Mỗi item kèm danh tính
-    học viên (audit 2026-07-17: list từng trả user_id trần — admin không biết
-    "học viên nào"). Returns {items, total, limit, offset}."""
+    id và/hoặc học viên (user_query accent-insensitive email/tên). Mỗi item kèm
+    danh tính học viên (audit 2026-07-17). Returns {items, total, limit, offset}."""
     await require_admin(authorization)
+    return await run_in_threadpool(
+        _admin_list_dictation_reports_sync,
+        test_id=test_id,
+        user_query=user_query,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def _admin_list_dictation_reports_sync(
+    *,
+    test_id: str | None,
+    user_query: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
     select_fields = ("id,user_id,test_id_external,section_num,section_title,"
                      "total_sentences,correct_count,accuracy,total_time_seconds,"
                      "completed_at,created_at,grading_version,reference_sha256")
-    if user_query:
-        uids = _all_dictation_user_ids(user_query)
+    uids = _all_dictation_user_ids(user_query) if user_query else None
+    if uids is not None:
         if not uids:
             return {"items": [], "total": 0, "limit": limit, "offset": offset,
                     "association_lookup_failed": False,
                     "association_lookup_failures": []}
         matching_rows, total = _dictation_list_rows_for_users(
             select_fields, test_id, uids, offset + limit)
-        matching_rows.sort(
-            key=lambda row: (str(row.get("created_at") or ""), str(row.get("id") or "")),
-            reverse=True,
-        )
         items = matching_rows[offset:offset + limit]
     else:
         q = supabase_admin.table("dictation_sessions").select(select_fields, count="exact")
@@ -1369,14 +1357,24 @@ async def admin_dictation_reports_aggregate(
     Nhận CÙNG bộ lọc với list (test_id + user_query) — số tổng hợp phải cùng
     phạm vi với bảng phiên, không được lệch (review P2, PR #809)."""
     await require_admin(authorization)
-    user_ids = None
-    if user_query:
-        user_ids = _all_dictation_user_ids(user_query)
-        if not user_ids:
-            return {"session_count": 0, "mean_accuracy": 0.0,
-                    "mean_accuracy_basis": "mean_of_session_sentence_scores",
-                    "versions": [],
-                    **classify_trends([])}
+    return await run_in_threadpool(
+        _admin_dictation_reports_aggregate_sync,
+        test_id=test_id,
+        user_query=user_query,
+    )
+
+
+def _admin_dictation_reports_aggregate_sync(
+    *,
+    test_id: str | None,
+    user_query: str | None,
+) -> dict:
+    user_ids = _all_dictation_user_ids(user_query) if user_query else None
+    if user_ids is not None and not user_ids:
+        return {"session_count": 0, "mean_accuracy": 0.0,
+                "mean_accuracy_basis": "mean_of_session_sentence_scores",
+                "versions": [],
+                **classify_trends([])}
     rows = _all_dictation_aggregate_rows(test_id, user_ids)
 
     # Classify the complete persisted counters before top-N truncation. This

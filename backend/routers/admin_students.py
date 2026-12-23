@@ -10,6 +10,7 @@ inline, matching routers/admin.py.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 from uuid import UUID
 
@@ -96,6 +97,24 @@ async def list_students(
     student_code or full_name. Archived learners are listed only with
     ``include_archived=true``."""
     admin = await require_admin(authorization)
+    return await asyncio.to_thread(
+        _list_students_sync,
+        admin,
+        search=search,
+        limit=limit,
+        offset=offset,
+        include_archived=include_archived,
+    )
+
+
+def _list_students_sync(
+    admin: dict,
+    *,
+    search: Optional[str],
+    limit: int,
+    offset: int,
+    include_archived: bool,
+) -> list[dict]:
     hidden = {}
     if test_data_visibility.hide_for(email=admin.get("email"), is_admin=True):
         # Staging test data (TASK B2); excluded in SQL so pages stay full.
