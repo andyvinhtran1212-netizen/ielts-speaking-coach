@@ -8,7 +8,8 @@
 //   `banner` as the server returns them, never re-derived here (FR-019).
 // - Each block gets its own slice and its own `degraded` flag (FR-026): a broken
 //   part fails only its block; a source that does not exist yet is simply empty
-//   and its block is hidden.
+//   and its block is hidden. "Thử lại" in a failed block reads the page again
+//   quietly (item 696).
 // - Links go only to live routes (`liveHref`), so no block points at a 404.
 // - The only write is `POST /api/student/today/seen`, once the learner has
 //   scrolled to the last row of "Vừa có kết quả" (FR-078, Scenario 5); a failure
@@ -25,6 +26,7 @@ import '@/styles/av2/base.css';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -87,14 +89,6 @@ const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
 function enrollHref(code: string): string | null {
   return liveHref({ href: `/enroll/${encodeURIComponent(code)}`, today: null });
-}
-
-function BlockError({ title }: { title: string }) {
-  return (
-    <Notice kind="warning" title={title} live="none">
-      Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.
-    </Notice>
-  );
 }
 
 function Section({ title, children, label }: { title: string; children: React.ReactNode; label?: string }) {
@@ -564,9 +558,10 @@ export function TodayV2({ accountId }: { accountId: string }) {
 
   // `quiet` (item 615, the tab is shown again or the learner came back): what
   // is on screen stays until an answer replaces it, and stays when the read
-  // fails. `entry`: the page was opened, not only its tab.
-  const load = useCallback(async (quiet = false, entry = !quiet) => {
-    if (quiet && (loadRef.current || openingRef.current)) return;
+  // fails. `entry`: the page was opened, not only its tab. Resolves to false
+  // when this read never reached the screen.
+  const load = useCallback(async (quiet = false, entry = !quiet): Promise<boolean> => {
+    if (quiet && (loadRef.current || openingRef.current)) return false;
     noteRead(readKey);
     loadRef.current?.abort();
     const controller = new AbortController();
@@ -579,12 +574,12 @@ export function TodayV2({ accountId }: { accountId: string }) {
     if (!quiet) setPhase({ kind: 'loading' });
     try {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
-      if (stale()) return;
-      if (!ok) { fail(false); return; }
+      if (stale()) return false;
+      if (!ok) { fail(false); return true; }
       const raw: unknown = await getBrowserJson('/api/student/today', undefined, controller.signal);
-      if (stale()) return;
+      if (stale()) return false;
       const today = normalizeToday(raw);
-      if (!today) { fail(false); return; }
+      if (!today) { fail(false); return true; }
       setPhase((was) => ({ kind: 'ready', owner,
         today: quiet && was.kind === 'ready' && was.owner === owner ? mergeToday(was.today, today) : today }));
       if (entry) {
@@ -594,10 +589,12 @@ export function TodayV2({ accountId }: { accountId: string }) {
         const debt = (window as unknown as { SpeakingDebt?: { retryAll?: () => unknown } }).SpeakingDebt;
         if (debt && typeof debt.retryAll === 'function') debt.retryAll();
       }
+      return true;
     } catch (caught) {
-      if (stale()) return;
+      if (stale()) return false;
       const err = caught as { status?: number; code?: string | null };
       fail(err?.status === 409 && err?.code === 'session_not_current');
+      return true;
     } finally {
       if (loadRef.current === controller) loadRef.current = null;
     }
@@ -610,6 +607,14 @@ export function TodayV2({ accountId }: { accountId: string }) {
     void load(kept !== null, true);
   }, [accountId, load]);
   useTabRefresh(readKey, useCallback(() => void load(true), [load]));
+  // "Thử lại" in a failed block (item 696). It takes the place of a read under
+  // way, and of what that one owed (`entry`), so there is still only one.
+  const retryBlocks = useCallback(async () => {
+    if (openingRef.current) return false;
+    loadRef.current?.abort();
+    loadRef.current = null;
+    return load(true, true);
+  }, [load]);
 
   // Data drawn and acted on only by the account that loaded it.
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase : null;
@@ -724,7 +729,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
   return (
     <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
       <LearnerFrame>
-        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</div>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+          <BlockRetry key={accountId} read={retryBlocks}>{body}</BlockRetry>
+        </div>
       </LearnerFrame>
     </div>
   );
