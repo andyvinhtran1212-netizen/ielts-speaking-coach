@@ -3,8 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import { useAdminProfile } from '@/components/admin-access-gate';
+import {
+  AdminV2Dialog, AdminV2Field, AdminV2Header, AdminV2Page, AdminV2StatusBanner,
+  Button, Notice, adminV2MessageOf,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 import {
   normalizePromptDeactivate,
@@ -22,6 +26,7 @@ import { WRITING_COURSES, promptCourses, promptContentTags, tagsWithCourses, pro
 import { embedSkillHref } from '@/lib/admin-content-skill-model.mjs';
 
 import type { AnalysisDraft, Difficulty, PromptAction, PromptDraft, TaskType, WritingPrompt } from './admin-writing-prompts-types';
+import styles from './admin-writing-prompts.module.css';
 
 const TASK_LABELS: Record<TaskType, string> = { task1_academic: 'Task 1 Academic', task1_general: 'Task 1 General', task2: 'Task 2' };
 const DIFFICULTY_LABELS: Record<Difficulty, string> = { beginner: 'Cơ bản', intermediate: 'Trung cấp', advanced: 'Nâng cao' };
@@ -89,6 +94,13 @@ function actionCopy(action: PromptAction | null) {
   return action.prompt.examOnly
     ? { title: 'Trả đề về thư viện học viên?', description: 'Học viên có thể luyện đề này. Hệ thống sẽ từ chối nếu đề còn được một kỳ thi chưa lưu trữ sử dụng.', button: 'Trả về thư viện', danger: false }
     : { title: 'Dành riêng cho kỳ thi?', description: 'Đề sẽ biến mất khỏi ngân hàng tự luyện của học viên nhưng vẫn hoạt động trong Mock Exam.', button: 'Chuyển sang đề thi', danger: false };
+}
+
+function analysisToneClass(key: string) {
+  if (key === 'ready' || key === 'approved') return styles.analysisReady;
+  if (key === 'error' || key === 'failed') return styles.analysisError;
+  if (key === 'pending') return styles.analysisPending;
+  return undefined;
 }
 
 export function AdminWritingPrompts({ embedded = false, secondaryCreate = false }: { embedded?: boolean; secondaryCreate?: boolean } = {}) {
@@ -166,7 +178,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       return data;
     } catch (caught) {
       if (requestId === sequence.current && profileRef.current === account) {
-        setListError(`${preserve && current ? 'Không thể làm mới — đang giữ dữ liệu lần tải trước. ' : ''}${messageOf(caught)}`);
+        setListError(`${preserve && current ? 'Không thể làm mới — đang giữ dữ liệu lần tải trước. ' : ''}${adminV2MessageOf(caught)}`);
       }
       return null;
     } finally {
@@ -199,19 +211,15 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
 
   const openEditor = (prompt: WritingPrompt | null) => {
     pendingCreate.current = null;
-    setEditor(prompt || 'new'); setDraft(prompt ? draftOf(prompt) : { ...EMPTY_DRAFT, courses: WRITING_COURSES.includes(filters.course) ? [filters.course] : [] }); setImageFile(null); setImageDragActive(false); setRemoveImage(false); setFormError(null);
+    setEditor(prompt || 'new');
+    setDraft(prompt ? draftOf(prompt) : { ...EMPTY_DRAFT, courses: WRITING_COURSES.includes(filters.course) ? [filters.course] : [] });
+    setImageFile(null); setImageDragActive(false); setRemoveImage(false); setFormError(null);
   };
 
   const selectImage = (file: File | null) => {
     if (!file) return;
-    if (!PROMPT_IMAGE_TYPES.has(file.type)) {
-      setFormError('Ảnh phải ở định dạng PNG, JPG hoặc WebP.');
-      return;
-    }
-    if (file.size > PROMPT_IMAGE_MAX_BYTES) {
-      setFormError('Ảnh vượt quá giới hạn 5 MB.');
-      return;
-    }
+    if (!PROMPT_IMAGE_TYPES.has(file.type)) { setFormError('Ảnh phải ở định dạng PNG, JPG hoặc WebP.'); return; }
+    if (file.size > PROMPT_IMAGE_MAX_BYTES) { setFormError('Ảnh vượt quá giới hạn 5 MB.'); return; }
     setImageFile(file); setRemoveImage(false); setFormError(null);
   };
 
@@ -256,10 +264,12 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       const ack = normalizePromptWrite(raw, editing ? editing.id : '') as WritingPrompt | null;
       if (!ack) throw new Error('Máy chủ không xác nhận đúng prompt vừa lưu.');
       acknowledged = true;
-      if (!editing) pendingCreate.current = {
-        id: ack.id,
-        expected: { title, promptText, taskType: draft.taskType, difficulty: draft.difficulty || null, imagePublicId, tags },
-      };
+      if (!editing) {
+        pendingCreate.current = {
+          id: ack.id,
+          expected: { title, promptText, taskType: draft.taskType, difficulty: draft.difficulty || null, imagePublicId, tags },
+        };
+      }
       const saved = await readPrompt(ack.id);
       if (!saved.isActive || saved.title !== title || saved.promptText !== promptText || saved.taskType !== draft.taskType || saved.difficulty !== (draft.difficulty || null) || saved.imagePublicId !== imagePublicId || !promptTagsEqual(saved.tags, tags)) throw new Error('Đọc lại không khớp prompt vừa lưu.');
       const canonical = await readAll();
@@ -268,14 +278,10 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       setBanner({ kind: 'success', text: `${editing ? 'Đã cập nhật' : 'Đã tạo'} prompt và đối chiếu lại từ máy chủ.` });
     } catch (caught) {
       const status = httpStatusOf(caught);
-      // A network failure after the write starts is ambiguous: the DB may have
-      // committed even though the response was lost, so deleting the uploaded
-      // object could corrupt canonical state. Explicit 4xx responses prove the
-      // write was rejected and are safe to clean up.
       if (uploaded && !acknowledged && (!writeStarted || (status !== null && status >= 400 && status < 500))) {
         try { await window.api.post('/admin/writing/prompts/discard-image', { public_id: uploaded.publicId }); } catch { /* server logs cleanup failure */ }
       }
-      if (profileRef.current === account) setFormError(messageOf(caught));
+      if (profileRef.current === account) setFormError(adminV2MessageOf(caught));
     } finally { mutationLock.current = false; setBusy(false); }
   };
 
@@ -305,7 +311,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       if (profileRef.current !== account) return;
       setCanonical(canonical); setConfirming(null);
       setBanner({ kind: 'success', text: 'Đã áp dụng thay đổi và đối chiếu lại từ máy chủ.' });
-    } catch (caught) { if (profileRef.current === account) setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) { if (profileRef.current === account) setBanner({ kind: 'error', text: adminV2MessageOf(caught) }); }
     finally { mutationLock.current = false; setBusy(false); }
   };
 
@@ -320,13 +326,16 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     if (notableData.some((row) => !row.label || !row.value)) { setAnalysisError('Mỗi số liệu cần đúng dạng “Nhãn | Giá trị | Đơn vị”.'); return; }
     const account = profile.id; mutationLock.current = true; setBusy(true); setAnalysisError(null);
     try {
-      const body = { analysis: {
-        chart_type: analysisDraft.chartType, overview,
-        key_features: analysisDraft.keyFeatures.split('\n').map((line) => line.trim()).filter(Boolean),
-        notable_data: notableData,
-        axes_or_categories: analysisDraft.axesOrCategories.trim() || null,
-        grading_note: analysisDraft.gradingNote.trim() || null,
-      }, reviewed: true, expected_image_public_id: analysisEditor.imagePublicId };
+      const body = {
+        analysis: {
+          chart_type: analysisDraft.chartType, overview,
+          key_features: analysisDraft.keyFeatures.split('\n').map((line) => line.trim()).filter(Boolean),
+          notable_data: notableData,
+          axes_or_categories: analysisDraft.axesOrCategories.trim() || null,
+          grading_note: analysisDraft.gradingNote.trim() || null,
+        },
+        reviewed: true, expected_image_public_id: analysisEditor.imagePublicId,
+      };
       const ack = normalizePromptWrite(await window.api.patch<unknown>(`/admin/writing/prompts/${encodeURIComponent(analysisEditor.id)}/analysis`, body), analysisEditor.id) as WritingPrompt | null;
       if (!ack || !ack.analysisReviewed) throw new Error('Máy chủ không xác nhận đáp án đã duyệt.');
       const saved = await readPrompt(analysisEditor.id);
@@ -334,7 +343,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       const canonical = await readAll();
       if (profileRef.current !== account) return;
       setCanonical(canonical); setAnalysisEditor(null); setBanner({ kind: 'success', text: 'Đã duyệt answer key và đối chiếu lại từ máy chủ.' });
-    } catch (caught) { if (profileRef.current === account) setAnalysisError(messageOf(caught)); }
+    } catch (caught) { if (profileRef.current === account) setAnalysisError(adminV2MessageOf(caught)); }
     finally { mutationLock.current = false; setBusy(false); }
   };
 
@@ -345,78 +354,302 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
   } : { active: 0, archived: 0, exam: 0, review: 0 };
   const copy = actionCopy(confirming);
 
-  const Shell = embedded ? 'div' : 'main';
-  return <Shell className="awp-shell">
-    {!embedded ? (
-      <header className="awp-header">
-        <div><p className="acd-eyebrow">Writing · Quản lý nội dung</p><h1>Kho đề Writing</h1><p>Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài.</p></div>
-        <div className="awp-header__actions"><a className="adm-btn-secondary" href="/admin/writing">← Không gian Writing</a><button className="adm-btn-primary" type="button" onClick={() => openEditor(null)}>Tạo đề</button></div>
-      </header>
-    ) : (
-      <div className="awp-header__actions"><button className={secondaryCreate ? 'adm-btn-secondary' : 'adm-btn-primary'} type="button" onClick={() => openEditor(null)}>Tạo đề lẻ</button></div>
-    )}
+  return (
+    <AdminV2Page as={embedded ? 'div' : 'main'} className={cx(styles.shell, !embedded && styles.standalone)}>
+      {!embedded ? (
+        <AdminV2Header
+          eyebrow="Writing · Quản lý nội dung"
+          title="Kho đề Writing"
+          subtitle="Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài."
+          actions={(
+            <div className={styles.headerActions}>
+              <Button variant="secondary" size="sm" href="/admin/writing">← Không gian Writing</Button>
+              <Button variant="primary" size="sm" onClick={() => openEditor(null)}>Tạo đề</Button>
+            </div>
+          )}
+        />
+      ) : (
+        <div className={styles.headerActions}>
+          <Button variant={secondaryCreate ? 'secondary' : 'primary'} size="sm" onClick={() => openEditor(null)}>Tạo đề lẻ</Button>
+        </div>
+      )}
 
-    <section className="awp-overview" aria-label="Tổng quan kho đề theo bộ lọc máy chủ">
-      <div><span>Đang hoạt động</span><strong>{counts.active}</strong><small>Trong bộ lọc máy chủ</small></div>
-      <div><span>Đã lưu trữ</span><strong>{counts.archived}</strong><small>Có thể khôi phục</small></div>
-      <div><span>Chỉ dùng cho thi</span><strong>{counts.exam}</strong><small>Không hiện khi tự luyện</small></div>
-      <div><span>Cần duyệt đáp án</span><strong>{counts.review}</strong><small>Sẵn sàng hoặc lỗi</small></div>
-    </section>
+      <section className={styles.overview} aria-label="Tổng quan kho đề theo bộ lọc máy chủ">
+        <div className={styles.overviewCard}><span>Đang hoạt động</span><strong>{counts.active}</strong><small>Trong bộ lọc máy chủ</small></div>
+        <div className={styles.overviewCard}><span>Đã lưu trữ</span><strong>{counts.archived}</strong><small>Có thể khôi phục</small></div>
+        <div className={styles.overviewCard}><span>Chỉ dùng cho thi</span><strong>{counts.exam}</strong><small>Không hiện khi tự luyện</small></div>
+        <div className={styles.overviewCard}><span>Cần duyệt đáp án</span><strong>{counts.review}</strong><small>Sẵn sàng hoặc lỗi</small></div>
+      </section>
 
-    <section className="awp-course-library" aria-labelledby="awp-course-title">
-      <div><h2 id="awp-course-title">Kho đề theo khóa học</h2><p>Một đề có thể dùng cho nhiều khóa. Lọc kho đề rồi chọn đề để giao cho lớp mới.</p></div>
-      <div className="awp-course-tabs" role="group" aria-label="Lọc theo khóa học">
-        {['', ...WRITING_COURSES, 'unassigned'].map((course) => <button key={course} type="button" aria-pressed={filters.course === course} onClick={() => navigate({ course })}>
-          <strong>{course === '' ? 'Tất cả' : course === 'unassigned' ? 'Chưa phân bổ' : `Course ${course}`}</strong>
-          <span>{current ? sourceRows.filter((row) => promptMatches(row, { ...filters, course, q: '' })).length : '—'} đề</span>
-        </button>)}
-      </div>
-      <small>Số lượng theo vòng đời, task, độ khó và phạm vi đang chọn. Đề chỉ kỳ thi vẫn giữ phạm vi sử dụng.</small>
-    </section>
+      <section className={styles.panel} aria-labelledby="awp-course-title">
+        <div>
+          <h2 id="awp-course-title">Kho đề theo khóa học</h2>
+          <p>Một đề có thể dùng cho nhiều khóa. Lọc kho đề rồi chọn đề để giao cho lớp mới.</p>
+        </div>
+        <div className={styles.courseTabs} role="group" aria-label="Lọc theo khóa học">
+          {['', ...WRITING_COURSES, 'unassigned'].map((course) => (
+            <button className={styles.courseTab} key={course} type="button" aria-pressed={filters.course === course} onClick={() => navigate({ course })}>
+              <strong>{course === '' ? 'Tất cả' : course === 'unassigned' ? 'Chưa phân bổ' : `Course ${course}`}</strong>
+              <span>{current ? sourceRows.filter((row) => promptMatches(row, { ...filters, course, q: '' })).length : '—'} đề</span>
+            </button>
+          ))}
+        </div>
+        <small>Số lượng theo vòng đời, task, độ khó và phạm vi đang chọn. Đề chỉ kỳ thi vẫn giữ phạm vi sử dụng.</small>
+      </section>
 
-    <StatusBanner banner={banner} />
-    {listError && <div className="awp-stale" role="alert"><div><strong>{current ? 'Dữ liệu đang xem có thể đã cũ' : 'Không tải được kho đề'}</strong><span>{listError}</span></div><button className="adm-btn-secondary" type="button" onClick={() => void load(true)} disabled={loading}>{loading ? 'Đang thử lại…' : 'Thử lại'}</button></div>}
-    {current?.malformed ? <div className="awp-warning" role="status"><strong>⚠ {current.malformed} bản ghi không hợp lệ đã bị loại</strong><span>Không dùng dữ liệu sai định dạng để đưa ra quyết định vận hành.</span></div> : null}
-    {current?.capped ? <div className="awp-warning" role="status"><strong>Đã chạm giới hạn 500 bản ghi</strong><span>Tìm kiếm trên trình duyệt chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.</span></div> : null}
+      <AdminV2StatusBanner banner={banner} className={styles.notice} />
+      {listError && (
+        <Notice
+          kind="error"
+          className={styles.notice}
+          title={current ? 'Dữ liệu đang xem có thể đã cũ' : 'Không tải được kho đề'}
+          action={<Button variant="secondary" size="sm" loading={loading} loadingLabel="Đang thử lại…" onClick={() => void load(true)}>Thử lại</Button>}
+        >
+          {listError}
+        </Notice>
+      )}
+      {current?.malformed ? (
+        <Notice kind="warning" className={styles.notice} title={`${current.malformed} bản ghi không hợp lệ đã bị loại`}>
+          Không dùng dữ liệu sai định dạng để đưa ra quyết định vận hành.
+        </Notice>
+      ) : null}
+      {current?.capped ? (
+        <Notice kind="warning" className={styles.notice} title="Đã chạm giới hạn 500 bản ghi">
+          Tìm kiếm trên trình duyệt chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.
+        </Notice>
+      ) : null}
 
-    <section className="awp-controls" aria-label="Bộ lọc kho đề">
-      <div className="awp-tabs" role="group" aria-label="Trạng thái đề">
-        <button className={filters.lifecycle === 'active' ? 'is-active' : ''} type="button" onClick={() => navigate({ lifecycle: 'active' })}>Đang hoạt động <span>{counts.active}</span></button>
-        <button className={filters.lifecycle === 'archived' ? 'is-active' : ''} type="button" onClick={() => navigate({ lifecycle: 'archived' })}>Đã lưu trữ <span>{counts.archived}</span></button>
-      </div>
-      <div className="awp-filters">
-        <label><span>Task</span><select value={filters.taskType} onChange={(event) => navigate({ taskType: event.target.value })}><option value="">Tất cả task</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option><option value="task2">Task 2</option></select></label>
-        <label><span>Độ khó</span><select value={filters.difficulty} onChange={(event) => navigate({ difficulty: event.target.value })}><option value="">Tất cả mức</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option></select></label>
-        <label><span>Phạm vi</span><select value={filters.visibility} onChange={(event) => navigate({ visibility: event.target.value as Filters['visibility'] })}><option value="all">Tất cả</option><option value="student">Thư viện học viên</option><option value="exam">Chỉ kỳ thi</option></select></label>
-        <form onSubmit={(event) => { event.preventDefault(); navigate({ q: searchDraft }); }}><label htmlFor="awp-search">Tìm trong tập đang tải</label><div><input id="awp-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Tiêu đề, nội dung hoặc thẻ…"/><button className="adm-btn-secondary" type="submit">Tìm</button></div></form>
-      </div>
-    </section>
+      <section className={styles.panel} aria-label="Bộ lọc kho đề">
+        <div className={styles.lifecycleTabs} role="group" aria-label="Trạng thái đề">
+          <button className={cx(styles.lifecycleTab, filters.lifecycle === 'active' && styles.lifecycleTabActive)} type="button" onClick={() => navigate({ lifecycle: 'active' })}>
+            Đang hoạt động <span>{counts.active}</span>
+          </button>
+          <button className={cx(styles.lifecycleTab, filters.lifecycle === 'archived' && styles.lifecycleTabActive)} type="button" onClick={() => navigate({ lifecycle: 'archived' })}>
+            Đã lưu trữ <span>{counts.archived}</span>
+          </button>
+        </div>
+        <div className={styles.filters}>
+          <label className={styles.filterField}>
+            <span>Task</span>
+            <select value={filters.taskType} onChange={(event) => navigate({ taskType: event.target.value })}>
+              <option value="">Tất cả task</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option><option value="task2">Task 2</option>
+            </select>
+          </label>
+          <label className={styles.filterField}>
+            <span>Độ khó</span>
+            <select value={filters.difficulty} onChange={(event) => navigate({ difficulty: event.target.value })}>
+              <option value="">Tất cả mức</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option>
+            </select>
+          </label>
+          <label className={styles.filterField}>
+            <span>Phạm vi</span>
+            <select value={filters.visibility} onChange={(event) => navigate({ visibility: event.target.value as Filters['visibility'] })}>
+              <option value="all">Tất cả</option><option value="student">Thư viện học viên</option><option value="exam">Chỉ kỳ thi</option>
+            </select>
+          </label>
+          <form className={styles.searchForm} onSubmit={(event) => { event.preventDefault(); navigate({ q: searchDraft }); }}>
+            <label htmlFor="awp-search">Tìm trong tập đang tải</label>
+            <div className={styles.searchRow}>
+              <input id="awp-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Tiêu đề, nội dung hoặc thẻ…" />
+              <Button variant="secondary" size="md" type="submit">Tìm</Button>
+            </div>
+          </form>
+        </div>
+      </section>
 
-    <section className="awp-library" aria-labelledby="awp-library-title">
-      <header><div><p className="acd-eyebrow">{filters.lifecycle === 'active' ? 'Thư viện đang hoạt động' : 'Kho lưu trữ'}</p><h2 id="awp-library-title">{visibleRows.length} đề phù hợp</h2><p>{current ? `Đối chiếu lúc ${formatTime(current.readAt)}` : 'Đang chờ dữ liệu chuẩn'}</p></div><button className="adm-btn-secondary" type="button" onClick={() => void load(true)} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></header>
-      {!current && loading ? <div className="awp-empty" role="status"><span className="awp-spinner"/><h3>Đang tải kho đề…</h3></div> : null}
-      {current && !visibleRows.length ? <div className="awp-empty"><h3>Không có đề phù hợp</h3><p>Đổi bộ lọc hoặc tạo đề mới cho thư viện này.</p></div> : null}
-      <div className="awp-grid">{visibleRows.map((prompt) => {
-        const analysis = promptAnalysisState(prompt);
-        return <article className="awp-card" key={prompt.id}>
-          <div className="awp-card__visual">{prompt.imageUrl ? <img src={prompt.imageUrl} alt={`Hình minh hoạ cho ${prompt.title}`} loading="lazy"/> : prompt.imageLookupFailed ? <p className="awp-card__image-failed" role="status">⚠ Không tải được hình đề. Ảnh vẫn được lưu; tải lại trang để thử lại.</p> : <div aria-hidden="true"><span>{prompt.taskType === 'task1_academic' ? 'T1A' : prompt.taskType === 'task1_general' ? 'T1G' : 'T2'}</span></div>}<span className={`awp-analysis is-${analysis.key}`}>{analysis.label}</span></div>
-          <div className="awp-card__body"><div className="awp-card__meta"><span>{TASK_LABELS[prompt.taskType]}</span>{prompt.difficulty && <span>{DIFFICULTY_LABELS[prompt.difficulty]}</span>}<span className={prompt.examOnly ? 'is-exam' : 'is-student'}>{prompt.examOnly ? 'Chỉ kỳ thi' : 'Thư viện học viên'}</span></div><h3>{prompt.title}</h3><p>{prompt.promptText}</p><div className="awp-course-badges">{promptCourses(prompt.tags).length ? promptCourses(prompt.tags).map((course) => <span key={course}>Course {course}</span>) : <span className="is-unassigned">Chưa phân bổ</span>}</div><div className="awp-tags">{promptContentTags(prompt.tags).map((tag) => <span key={tag}>#{tag}</span>)}</div>{prompt.analysisError && <div className="awp-card__error">{prompt.analysisError}</div>}{prompt.malformedOptional ? <div className="awp-card__error">Dữ liệu đáp án không nhất quán; cần phân tích hoặc duyệt lại.</div> : null}</div>
-          <footer>{filters.lifecycle === 'active' ? <><a className="adm-btn-primary" href={assignmentHref({}, { promptId: prompt.id })}>Giao đề này</a><button className="adm-btn-secondary" type="button" onClick={() => openEditor(prompt)}>Sửa prompt</button><button className="adm-btn-secondary" type="button" onClick={() => openEditor(prompt)}>Phân bổ khóa học</button>{prompt.taskType === 'task1_academic' && prompt.imagePublicId ? prompt.analysisStatus === 'pending' ? <button className="adm-btn-secondary" type="button" disabled>Đang phân tích…</button> : <button className="adm-btn-secondary" type="button" onClick={() => prompt.analysisStatus === 'ready' ? openAnalysis(prompt) : setConfirming({ kind: 'reanalyze', prompt })}>{prompt.analysisStatus === 'ready' ? 'Duyệt answer key' : 'Phân tích hình'}</button> : null}<button className="adm-btn-secondary" type="button" onClick={() => setConfirming({ kind: 'visibility', prompt })}>{prompt.examOnly ? 'Trả về thư viện' : 'Dành cho kỳ thi'}</button><button className="adm-btn-danger" type="button" onClick={() => setConfirming({ kind: 'archive', prompt })}>Lưu trữ</button></> : <button className="adm-btn-primary" type="button" onClick={() => setConfirming({ kind: 'restore', prompt })}>Khôi phục prompt</button>}</footer>
-        </article>;
-      })}</div>
-    </section>
+      <section className={styles.panel} aria-labelledby="awp-library-title">
+        <div className={styles.sectionHead}>
+          <div>
+            <p className={styles.eyebrow}>{filters.lifecycle === 'active' ? 'Thư viện đang hoạt động' : 'Kho lưu trữ'}</p>
+            <h2 id="awp-library-title">{visibleRows.length} đề phù hợp</h2>
+            <p>{current ? `Đối chiếu lúc ${formatTime(current.readAt)}` : 'Đang chờ dữ liệu chuẩn'}</p>
+          </div>
+          <Button variant="secondary" size="sm" loading={loading} loadingLabel="Đang làm mới…" onClick={() => void load(true)}>Làm mới</Button>
+        </div>
+        {!current && loading ? <div className={styles.empty} role="status"><h3>Đang tải kho đề…</h3></div> : null}
+        {current && !visibleRows.length ? <div className={styles.empty}><h3>Không có đề phù hợp</h3><p>Đổi bộ lọc hoặc tạo đề mới cho thư viện này.</p></div> : null}
+        <div className={styles.grid}>
+          {visibleRows.map((prompt) => {
+            const analysis = promptAnalysisState(prompt);
+            return (
+              <article className={styles.card} key={prompt.id}>
+                <div className={styles.cardVisual}>
+                  {prompt.imageUrl ? (
+                    <img src={prompt.imageUrl} alt={`Hình minh hoạ cho ${prompt.title}`} loading="lazy" />
+                  ) : prompt.imageLookupFailed ? (
+                    <p className={styles.imageFailed} role="status">Không tải được hình đề. Ảnh vẫn được lưu; tải lại trang để thử lại.</p>
+                  ) : (
+                    <span className={styles.cardVisualCode} aria-hidden="true">{prompt.taskType === 'task1_academic' ? 'T1A' : prompt.taskType === 'task1_general' ? 'T1G' : 'T2'}</span>
+                  )}
+                  <span className={cx(styles.analysisBadge, analysisToneClass(analysis.key))}>{analysis.label}</span>
+                </div>
+                <div className={styles.cardBody}>
+                  <div className={styles.cardMeta}>
+                    <span className={styles.metaPill}>{TASK_LABELS[prompt.taskType]}</span>
+                    {prompt.difficulty && <span className={styles.metaPill}>{DIFFICULTY_LABELS[prompt.difficulty]}</span>}
+                    <span className={cx(styles.metaPill, prompt.examOnly ? styles.pillExam : styles.pillStudent)}>{prompt.examOnly ? 'Chỉ kỳ thi' : 'Thư viện học viên'}</span>
+                  </div>
+                  <h3>{prompt.title}</h3>
+                  <p>{prompt.promptText}</p>
+                  <div className={styles.courseBadges}>
+                    {promptCourses(prompt.tags).length
+                      ? promptCourses(prompt.tags).map((course) => <span className={styles.courseBadge} key={course}>Course {course}</span>)
+                      : <span className={cx(styles.courseBadge, styles.pillUnassigned)}>Chưa phân bổ</span>}
+                  </div>
+                  <div className={styles.tags}>{promptContentTags(prompt.tags).map((tag) => <span className={styles.tag} key={tag}>#{tag}</span>)}</div>
+                  {prompt.analysisError && <div className={styles.cardError}>{prompt.analysisError}</div>}
+                  {prompt.malformedOptional ? <div className={styles.cardError}>Dữ liệu đáp án không nhất quán; cần phân tích hoặc duyệt lại.</div> : null}
+                </div>
+                <footer className={styles.cardFoot}>
+                  {filters.lifecycle === 'active' ? (
+                    <>
+                      <Button variant="primary" size="sm" href={assignmentHref({}, { promptId: prompt.id })}>Giao đề này</Button>
+                      <Button variant="secondary" size="sm" onClick={() => openEditor(prompt)}>Sửa prompt</Button>
+                      <Button variant="secondary" size="sm" onClick={() => openEditor(prompt)}>Phân bổ khóa học</Button>
+                      {prompt.taskType === 'task1_academic' && prompt.imagePublicId ? (
+                        prompt.analysisStatus === 'pending' ? (
+                          <Button variant="secondary" size="sm" disabled>Đang phân tích…</Button>
+                        ) : (
+                          <Button variant="secondary" size="sm" onClick={() => prompt.analysisStatus === 'ready' ? openAnalysis(prompt) : setConfirming({ kind: 'reanalyze', prompt })}>
+                            {prompt.analysisStatus === 'ready' ? 'Duyệt answer key' : 'Phân tích hình'}
+                          </Button>
+                        )
+                      ) : null}
+                      <Button variant="secondary" size="sm" onClick={() => setConfirming({ kind: 'visibility', prompt })}>{prompt.examOnly ? 'Trả về thư viện' : 'Dành cho kỳ thi'}</Button>
+                      <Button variant="danger" size="sm" onClick={() => setConfirming({ kind: 'archive', prompt })}>Lưu trữ</Button>
+                    </>
+                  ) : (
+                    <Button variant="primary" size="sm" onClick={() => setConfirming({ kind: 'restore', prompt })}>Khôi phục prompt</Button>
+                  )}
+                </footer>
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
-    <Dialog open={editor !== null} title={editor === 'new' ? 'Tạo đề mới' : 'Sửa đề'} description="Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng." onClose={() => !busy && setEditor(null)} busy={busy} panelClassName="awp-dialog-wide" actions={<><button className="adm-btn-secondary" type="button" onClick={() => setEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void savePrompt()} disabled={busy}>{busy ? 'Đang lưu…' : pendingCreate.current ? 'Thử đối chiếu lại' : 'Lưu đề'}</button></>}>
-      <div className="awp-form"><fieldset className="awp-course-editor" disabled={busy}><legend>Phân bổ khóa học</legend><p>Chọn một hoặc nhiều khóa để tái sử dụng đề cho các lớp sau. Bỏ chọn tất cả để đưa về Chưa phân bổ.</p><div>{WRITING_COURSES.map((course) => <label key={course}><input type="checkbox" checked={draft.courses.includes(course)} onChange={(event) => setDraft((current) => ({ ...current, courses: event.target.checked ? [...current.courses, course] : current.courses.filter((value) => value !== course) }))}/><span>Course {course}</span></label>)}</div></fieldset><Field label="Tiêu đề"><input value={draft.title} maxLength={200} onChange={(event) => setDraft({ ...draft, title: event.target.value })}/></Field><div className="awp-form-grid"><Field label="Loại bài"><select value={draft.taskType} onChange={(event) => { const taskType = event.target.value as TaskType; setDraft({ ...draft, taskType }); if (taskType !== 'task1_academic') { setImageFile(null); setRemoveImage(true); } }}><option value="task2">Task 2</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option></select></Field><Field label="Độ khó"><select value={draft.difficulty} onChange={(event) => setDraft({ ...draft, difficulty: event.target.value as PromptDraft['difficulty'] })}><option value="">Chưa phân loại</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option></select></Field></div><Field label="Đề bài" hint={`${draft.promptText.length}/5000`}><textarea rows={8} maxLength={5000} value={draft.promptText} onChange={(event) => setDraft({ ...draft, promptText: event.target.value })}/></Field><Field label="Thẻ nội dung" hint="Phân cách bằng dấu phẩy; tối đa 20 thẻ."><input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })}/></Field>
-        {draft.taskType === 'task1_academic' ? <section className="awp-image-field"><div><strong>Hình Task 1 Academic</strong><span id="awp-image-help">PNG, JPG hoặc WebP · tối đa 5 MB. Tệp chỉ tải lên khi bạn bấm Lưu.</span></div>{!removeImage && (localImagePreview || draft.imageUrl) ? <div className="awp-image-preview">{localImagePreview ? <img src={localImagePreview} alt="Xem trước hình mới"/> : <img src={draft.imageUrl} alt="Hình hiện tại"/>}<div><strong>{imageFile?.name || 'Hình đang sử dụng'}</strong>{imageFile && <span>{(imageFile.size / 1024 / 1024).toFixed(2)} MB</span>}<button className="adm-btn-secondary" type="button" onClick={() => { setImageFile(null); setRemoveImage(true); if (imageInputRef.current) imageInputRef.current.value = ''; }}>Bỏ hình</button></div></div> : !removeImage && draft.imagePublicId ? <p className="awp-card__image-failed" role="status">⚠ Không tải được hình hiện tại. Ảnh vẫn được giữ khi lưu; chọn ảnh khác để thay.</p> : null}<label className={`awp-upload${imageDragActive ? ' is-dragging' : ''}`} onDragEnter={(event) => { event.preventDefault(); if (!busy) setImageDragActive(true); }} onDragOver={(event) => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setImageDragActive(true); } }} onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setImageDragActive(false); }} onDrop={(event) => { if (busy) { event.preventDefault(); return; } dropImage(event); }}><span className="awp-upload__icon" aria-hidden="true">↑</span><strong>{localImagePreview || (!removeImage && draft.imageUrl) ? 'Kéo thả ảnh khác để thay' : 'Kéo thả ảnh vào đây'}</strong><span>hoặc bấm để chọn từ máy</span><input ref={imageInputRef} className="awp-upload__input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="awp-image-help" disabled={busy} onChange={(event) => selectImage(event.target.files?.[0] || null)}/></label></section> : null}
-        {formError && <div className="acd-form-error" role="alert">{formError}</div>}
-      </div>
-    </Dialog>
+      <AdminV2Dialog
+        open={editor !== null}
+        size="md"
+        title={editor === 'new' ? 'Tạo đề mới' : 'Sửa đề'}
+        description="Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng."
+        onClose={() => !busy && setEditor(null)}
+        busy={busy}
+        actions={(
+          <div className={styles.dialogActions}>
+            <Button variant="secondary" size="sm" onClick={() => setEditor(null)} disabled={busy}>Hủy</Button>
+            <Button variant="primary" size="sm" loading={busy} loadingLabel="Đang lưu…" onClick={() => void savePrompt()}>
+              {pendingCreate.current ? 'Thử đối chiếu lại' : 'Lưu đề'}
+            </Button>
+          </div>
+        )}
+      >
+        <div className={styles.form}>
+          <fieldset className={styles.courseEditor} disabled={busy}>
+            <legend>Phân bổ khóa học</legend>
+            <p>Chọn một hoặc nhiều khóa để tái sử dụng đề cho các lớp sau. Bỏ chọn tất cả để đưa về Chưa phân bổ.</p>
+            <div className={styles.courseChecks}>
+              {WRITING_COURSES.map((course) => (
+                <label className={styles.courseCheck} key={course}>
+                  <input type="checkbox" checked={draft.courses.includes(course)} onChange={(event) => setDraft((current) => ({ ...current, courses: event.target.checked ? [...current.courses, course] : current.courses.filter((value) => value !== course) }))} />
+                  <span>Course {course}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <AdminV2Field label="Tiêu đề"><input value={draft.title} maxLength={200} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></AdminV2Field>
+          <div className={styles.formGrid}>
+            <AdminV2Field label="Loại bài">
+              <select value={draft.taskType} onChange={(event) => { const taskType = event.target.value as TaskType; setDraft({ ...draft, taskType }); if (taskType !== 'task1_academic') { setImageFile(null); setRemoveImage(true); } }}>
+                <option value="task2">Task 2</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option>
+              </select>
+            </AdminV2Field>
+            <AdminV2Field label="Độ khó">
+              <select value={draft.difficulty} onChange={(event) => setDraft({ ...draft, difficulty: event.target.value as PromptDraft['difficulty'] })}>
+                <option value="">Chưa phân loại</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option>
+              </select>
+            </AdminV2Field>
+          </div>
+          <AdminV2Field label="Đề bài" hint={`${draft.promptText.length}/5000`}><textarea rows={8} maxLength={5000} value={draft.promptText} onChange={(event) => setDraft({ ...draft, promptText: event.target.value })} /></AdminV2Field>
+          <AdminV2Field label="Thẻ nội dung" hint="Phân cách bằng dấu phẩy; tối đa 20 thẻ."><input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} /></AdminV2Field>
+          {draft.taskType === 'task1_academic' ? (
+            <section className={styles.imageField}>
+              <div className={styles.imageHead}><strong>Hình Task 1 Academic</strong><span id="awp-image-help">PNG, JPG hoặc WebP · tối đa 5 MB. Tệp chỉ tải lên khi bạn bấm Lưu.</span></div>
+              {!removeImage && (localImagePreview || draft.imageUrl) ? (
+                <div className={styles.imagePreview}>
+                  {localImagePreview ? <img src={localImagePreview} alt="Xem trước hình mới" /> : <img src={draft.imageUrl} alt="Hình hiện tại" />}
+                  <div className={styles.imagePreviewMeta}>
+                    <strong>{imageFile?.name || 'Hình đang sử dụng'}</strong>
+                    {imageFile && <span>{(imageFile.size / 1024 / 1024).toFixed(2)} MB</span>}
+                    <Button variant="secondary" size="sm" onClick={() => { setImageFile(null); setRemoveImage(true); if (imageInputRef.current) imageInputRef.current.value = ''; }}>Bỏ hình</Button>
+                  </div>
+                </div>
+              ) : !removeImage && draft.imagePublicId ? (
+                <p className={styles.imageFailed} role="status">Không tải được hình hiện tại. Ảnh vẫn được giữ khi lưu; chọn ảnh khác để thay.</p>
+              ) : null}
+              <label
+                className={cx(styles.upload, imageDragActive && styles.uploadDragging)}
+                onDragEnter={(event) => { event.preventDefault(); if (!busy) setImageDragActive(true); }}
+                onDragOver={(event) => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setImageDragActive(true); } }}
+                onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setImageDragActive(false); }}
+                onDrop={(event) => { if (busy) { event.preventDefault(); return; } dropImage(event); }}
+              >
+                <span aria-hidden="true">↑</span>
+                <strong>{localImagePreview || (!removeImage && draft.imageUrl) ? 'Kéo thả ảnh khác để thay' : 'Kéo thả ảnh vào đây'}</strong>
+                <span>hoặc bấm để chọn từ máy</span>
+                <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="awp-image-help" disabled={busy} onChange={(event) => selectImage(event.target.files?.[0] || null)} />
+              </label>
+            </section>
+          ) : null}
+          {formError && <Notice kind="error" className={styles.notice}>{formError}</Notice>}
+        </div>
+      </AdminV2Dialog>
 
-    <Dialog open={analysisEditor !== null} title="Duyệt answer key hình" description={analysisEditor ? `Đáp án này chỉ hợp lệ cho ảnh ${analysisEditor.imagePublicId}.` : undefined} onClose={() => !busy && setAnalysisEditor(null)} busy={busy} panelClassName="awp-dialog-analysis" actions={<><button className="adm-btn-secondary" type="button" onClick={() => setAnalysisEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void saveAnalysis()} disabled={busy}>{busy ? 'Đang đối chiếu…' : 'Lưu & duyệt'}</button></>}>
-      <div className="awp-form"><div className="awp-form-grid"><Field label="Dạng hình"><select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>{['line','bar','pie','table','map','process','mixed'].map((type) => <option value={type} key={type}>{type}</option>)}</select></Field><Field label="Model phân tích"><input value={analysisEditor?.analysisModel || 'Không rõ'} disabled/></Field></div><Field label="Tổng quan"><textarea rows={3} value={analysisDraft.overview} onChange={(event) => setAnalysisDraft({ ...analysisDraft, overview: event.target.value })}/></Field><Field label="Trục, danh mục hoặc khung thời gian"><textarea rows={3} value={analysisDraft.axesOrCategories} onChange={(event) => setAnalysisDraft({ ...analysisDraft, axesOrCategories: event.target.value })}/></Field><Field label="Đặc điểm chính" hint="Mỗi dòng một ý."><textarea rows={5} value={analysisDraft.keyFeatures} onChange={(event) => setAnalysisDraft({ ...analysisDraft, keyFeatures: event.target.value })}/></Field><Field label="Số liệu đáng chú ý" hint="Mỗi dòng: Nhãn | Giá trị | Đơn vị"><textarea rows={6} value={analysisDraft.notableData} onChange={(event) => setAnalysisDraft({ ...analysisDraft, notableData: event.target.value })}/></Field><Field label="Ghi chú chấm"><textarea rows={3} value={analysisDraft.gradingNote} onChange={(event) => setAnalysisDraft({ ...analysisDraft, gradingNote: event.target.value })}/></Field>{analysisError && <div className="acd-form-error" role="alert">{analysisError}</div>}</div>
-    </Dialog>
+      <AdminV2Dialog
+        open={analysisEditor !== null}
+        size="md"
+        title="Duyệt answer key hình"
+        description={analysisEditor ? `Đáp án này chỉ hợp lệ cho ảnh ${analysisEditor.imagePublicId}.` : undefined}
+        onClose={() => !busy && setAnalysisEditor(null)}
+        busy={busy}
+        actions={(
+          <div className={styles.dialogActions}>
+            <Button variant="secondary" size="sm" onClick={() => setAnalysisEditor(null)} disabled={busy}>Hủy</Button>
+            <Button variant="primary" size="sm" loading={busy} loadingLabel="Đang đối chiếu…" onClick={() => void saveAnalysis()}>Lưu & duyệt</Button>
+          </div>
+        )}
+      >
+        <div className={styles.form}>
+          <div className={styles.formGrid}>
+            <AdminV2Field label="Dạng hình">
+              <select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>
+                {['line', 'bar', 'pie', 'table', 'map', 'process', 'mixed'].map((type) => <option value={type} key={type}>{type}</option>)}
+              </select>
+            </AdminV2Field>
+            <AdminV2Field label="Model phân tích"><input value={analysisEditor?.analysisModel || 'Không rõ'} disabled /></AdminV2Field>
+          </div>
+          <AdminV2Field label="Tổng quan"><textarea rows={3} value={analysisDraft.overview} onChange={(event) => setAnalysisDraft({ ...analysisDraft, overview: event.target.value })} /></AdminV2Field>
+          <AdminV2Field label="Trục, danh mục hoặc khung thời gian"><textarea rows={3} value={analysisDraft.axesOrCategories} onChange={(event) => setAnalysisDraft({ ...analysisDraft, axesOrCategories: event.target.value })} /></AdminV2Field>
+          <AdminV2Field label="Đặc điểm chính" hint="Mỗi dòng một ý."><textarea rows={5} value={analysisDraft.keyFeatures} onChange={(event) => setAnalysisDraft({ ...analysisDraft, keyFeatures: event.target.value })} /></AdminV2Field>
+          <AdminV2Field label="Số liệu đáng chú ý" hint="Mỗi dòng: Nhãn | Giá trị | Đơn vị"><textarea rows={6} value={analysisDraft.notableData} onChange={(event) => setAnalysisDraft({ ...analysisDraft, notableData: event.target.value })} /></AdminV2Field>
+          <AdminV2Field label="Ghi chú chấm"><textarea rows={3} value={analysisDraft.gradingNote} onChange={(event) => setAnalysisDraft({ ...analysisDraft, gradingNote: event.target.value })} /></AdminV2Field>
+          {analysisError && <Notice kind="error" className={styles.notice}>{analysisError}</Notice>}
+        </div>
+      </AdminV2Dialog>
 
-    <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => !busy && setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirming(null)} disabled={busy}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void runAction()} disabled={busy}>{busy ? 'Đang đối chiếu…' : copy.button}</button></>}/>
-  </Shell>;
+      <AdminV2Dialog
+        open={confirming !== null}
+        title={copy.title}
+        description={copy.description}
+        onClose={() => !busy && setConfirming(null)}
+        busy={busy}
+        actions={(
+          <div className={styles.dialogActions}>
+            <Button variant="secondary" size="sm" onClick={() => setConfirming(null)} disabled={busy}>Hủy</Button>
+            <Button variant={copy.danger ? 'danger' : 'primary'} size="sm" loading={busy} loadingLabel="Đang đối chiếu…" onClick={() => void runAction()}>{copy.button}</Button>
+          </div>
+        )}
+      />
+    </AdminV2Page>
+  );
 }
