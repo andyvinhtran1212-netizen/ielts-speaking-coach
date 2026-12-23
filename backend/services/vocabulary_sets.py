@@ -1,11 +1,10 @@
 """Shared content only; legacy wallet/SRS tables retain their owners."""
-import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from fastapi import HTTPException
 from models.vocabulary_sets import SharedCard, SetOut, SessionOut, SessionBrief
-from routers.exercises import _grade_d1
 from services.srs import due_cutoff, update_srs
+from services.vocab_answer_forms import forms_pattern, is_accepted
 
 
 def is_review_due(next_review_at, cutoff: datetime | None = None) -> bool:
@@ -111,7 +110,7 @@ def study_items(cards, mode):
     items = []
     for card in cards:
         expected = card["headword"].strip()
-        pattern = re.compile(r"(?<!\w)" + re.escape(expected) + r"(?!\w)", re.I)
+        pattern = forms_pattern(expected)
         if mode == "flashcards":
             prompt = expected
         elif mode == "cloze":
@@ -202,7 +201,7 @@ def answer_session(db, row, user_id, client_id, payload, raw_answers):
         if mode != "flashcards" and rating is not None:
             raise HTTPException(422, "Phiên luyện nhớ dùng câu trả lời, không dùng tự đánh giá.")
         answers.append({"index": index, "answer": answer, "expected": item["expected"],
-                        "correct": None if mode == "flashcards" else _grade_d1(answer, item["expected"]), "rating": rating})
+                        "correct": None if mode == "flashcards" else is_accepted(answer, item["expected"]), "rating": rating})
     for _ in range(4):
         old = {p["card_id"]: p for p in progress_rows(db, user_id, [row["items"][a["index"]]["card_id"] for a in answers])}
         changes = []
