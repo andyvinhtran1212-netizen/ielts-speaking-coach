@@ -36,10 +36,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from database import supabase_admin  # noqa: E402
 from services import notifications  # noqa: E402
-from services.account_erasure import EMAIL_TOMBSTONE  # noqa: E402
+from services.class_assignment_service import (  # noqa: E402
+    is_assignment_open,
+    test_attempt_handins,
+)
+from services.class_membership_service import (  # noqa: E402
+    _paged,
+    active_memberships_for_students,
+)
+from services.mock_exam_service import resolve_sealed_sitting_ids_fail_closed  # noqa: E402
 from services.quiz_service import (  # noqa: E402
     COURSE_COMPLETION_SINGLE_ATTEMPT,
     course_completion_mode,
+    course_item_handins,
 )
 
 logger = logging.getLogger("notification_sweep")
@@ -50,6 +59,8 @@ ID_CHUNK = 100
 MAX_PARAMS_BYTES = 2000
 MAX_DEDUPE_LEN = 200
 MAX_GROUP_LEN = 200
+_ERASED_EMAIL_SUFFIX = "@erased.invalid"
+_NEVER_EXPIRES = datetime.max.replace(tzinfo=timezone.utc)
 _VALID_SEVERITIES = frozenset({"normal", "warning"})
 _VALID_TARGET_TYPES = frozenset({
     "class_item",
@@ -129,11 +140,11 @@ def _is_uuid(raw: Any) -> bool:
 
 
 def _is_missing_relation(exc: Exception) -> bool:
+    """Match missing table/relation errors ONLY (never 42703 missing-column errors)."""
     lower = str(exc).lower()
     return (
         "pgrst205" in lower
         or "42p01" in lower
-        or "does not exist" in lower
         or "could not find the table" in lower
     )
 
@@ -142,7 +153,7 @@ def _is_missing_rpc(exc: Exception, rpc_name: str) -> bool:
     lower = str(exc).lower()
     return (
         rpc_name.lower() in lower
-        and ("pgrst202" in lower or "42883" in lower or "does not exist" in lower)
+        and ("pgrst202" in lower or "42883" in lower)
     )
 
 
@@ -152,12 +163,19 @@ def _is_user_row_active(row: dict[str, Any]) -> bool:
         return False
     if row.get("is_active") is not True:
         return False
-    if row.get("deleted_at") is not None:
-        return False
     email = row.get("email")
-    if isinstance(email, str) and email.strip().lower() == EMAIL_TOMBSTONE.lower():
+    if isinstance(email, str) and email.strip().lower().endswith(_ERASED_EMAIL_SUFFIX):
         return False
     return True
+
+
+def _task_label(raw: Any) -> str:
+    text = str(raw or "").strip().lower()
+    if text.startswith("task1"):
+        return "Task 1"
+    if text.startswith("task2"):
+        return "Task 2"
+    return "Writing"
 
 
 def _filter_active_user_ids(db: Any, user_ids: Iterable[str]) -> set[str]:
@@ -348,6 +366,18 @@ def _fetch_students_map(db: Any, student_ids: Iterable[str]) -> dict[str, dict[s
     return out
 
 
+def _active_membership_pairs(db: Any, student_ids: Iterable[str]) -> set[tuple[str, str]]:
+    ids = sorted({str(sid) for sid in student_ids if sid})
+    if not ids:
+        return set()
+    rows = active_memberships_for_students(db, ids)
+    return {
+        (str(r["student_id"]), str(r["cohort_id"]))
+        for r in rows
+        if r.get("student_id") and r.get("cohort_id")
+    }
+
+
 def _fetch_assignment_items(
     db: Any,
     assignment_ids: Iterable[str],
@@ -360,28 +390,106 @@ def _fetch_assignment_items(
     out: list[dict[str, Any]] = []
     for start in range(0, len(ids), ID_CHUNK):
         chunk = ids[start:start + ID_CHUNK]
-        q = (
-            db.table("class_assignment_items")
-            .select("id, assignment_id, student_id, submitted_at")
-            .in_("assignment_id", chunk)
-        )
-        if only_unsubmitted:
-            q = q.is_("submitted_at", "null")
-        out.extend(q.execute().data or [])
+
+        def _make_query(c=chunk):
+            q = (
+                db.table("class_assignment_items")
+                .select("id, assignment_id, student_id, submitted_at")
+                .in_("assignment_id", c)
+            )
+            if only_unsubmitted:
+                q = q.is_("submitted_at", "null")
+            return q
+
+        out.extend(_paged(_make_query))
     return out
 
 
-def _fetch_published_assignments(db: Any, *, due_gte: Optional[datetime] = None, due_lte: Optional[datetime] = None) -> list[dict[str, Any]]:
-    q = (
-        db.table("class_assignments")
-        .select("id, cohort_id, skill, title, due_at, publish_at, created_at, status, content_config")
-        .eq("status", "published")
-    )
-    if due_gte is not None:
-        q = q.gte("due_at", _iso(due_gte))
-    if due_lte is not None:
-        q = q.lte("due_at", _iso(due_lte))
-    return list(q.execute().data or [])
+def _fetch_published_assignments(
+    db: Any,
+    *,
+    due_gte: Optional[datetime] = None,
+    due_lte: Optional[datetime] = None,
+    published_gte: Optional[datetime] = None,
+    published_lte: Optional[datetime] = None,
+) -> list[dict[str, Any]]:
+    def _make_query():
+        q = (
+            db.table("class_assignments")
+            .select("id, cohort_id, skill, title, due_at, publish_at, created_at, status, content_config")
+            .eq("status", "published")
+        )
+        if due_gte is not None:
+            q = q.gte("due_at", _iso(due_gte))
+        if due_lte is not None:
+            q = q.lte("due_at", _iso(due_lte))
+        if published_gte is not None and published_lte is not None:
+            lo = _iso(published_gte)
+            hi = _iso(published_lte)
+            q = q.or_(
+                f"and(publish_at.gte.{lo},publish_at.lte.{hi}),"
+                f"and(publish_at.is.null,created_at.gte.{lo},created_at.lte.{hi})"
+            )
+        return q
+
+    return _paged(_make_query)
+
+
+def _filter_unsubmitted_reconciled(
+    db: Any,
+    rows: list[dict[str, Any]],
+    assignments_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop items already handed in via Reading/Listening/Course tables (mirrors _project_handed_in_items).
+
+    Fail-closed on reconciliation errors: skip those affected items for this run
+    instead of notifying a learner that submitted work is due/overdue.
+    """
+    if not rows:
+        return []
+    skip_item_ids: set[str] = set()
+
+    test_assignments = [
+        a for a in assignments_by_id.values()
+        if a.get("skill") in ("reading", "listening")
+    ]
+    test_rows = [
+        r for r in rows
+        if assignments_by_id.get(str(r.get("assignment_id") or ""), {}).get("skill") in ("reading", "listening")
+    ]
+    if test_assignments and test_rows:
+        try:
+            hits = test_attempt_handins(db, test_assignments, test_rows)
+            skip_item_ids.update(str(iid) for iid in hits.keys())
+        except Exception as exc:
+            logger.warning("[notify] test hand-in check failed; skipping %d items: %s", len(test_rows), type(exc).__name__)
+            skip_item_ids.update(str(r["id"]) for r in test_rows if r.get("id"))
+
+    course_by_student: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        a = assignments_by_id.get(str(r.get("assignment_id") or ""))
+        if not a or a.get("skill") != "course":
+            continue
+        sid = str(r.get("student_id") or "")
+        if sid:
+            course_by_student.setdefault(sid, []).append(r)
+
+    for sid, s_rows in course_by_student.items():
+        c_ids = sorted({str(r["assignment_id"]) for r in s_rows if r.get("assignment_id")})
+        try:
+            hits, stale = course_item_handins(db, c_ids, s_rows, student_id=sid)
+            if stale:
+                logger.warning("[notify] course hand-in check stale; skipping %d items", len(s_rows))
+                skip_item_ids.update(str(r["id"]) for r in s_rows if r.get("id"))
+            else:
+                skip_item_ids.update(str(iid) for iid in hits.keys())
+        except Exception as exc:
+            logger.warning("[notify] course hand-in check failed; skipping %d items: %s", len(s_rows), type(exc).__name__)
+            skip_item_ids.update(str(r["id"]) for r in s_rows if r.get("id"))
+
+    if not skip_item_ids:
+        return rows
+    return [r for r in rows if str(r.get("id") or "") not in skip_item_ids]
 
 
 def _assignment_item_events(
@@ -390,6 +498,7 @@ def _assignment_item_events(
     assignments: list[dict[str, Any]],
     only_unsubmitted: bool,
     exclude_single_attempt_closed: bool,
+    reconcile_handins: bool = False,
     build_item: Callable[[dict[str, Any], dict[str, Any], dict[str, Any], str], dict[str, Any]],
     dry_run: bool,
 ) -> dict[str, Any]:
@@ -413,18 +522,31 @@ def _assignment_item_events(
         return _empty_counts()
 
     rows = _fetch_assignment_items(db, open_assignments.keys(), only_unsubmitted=only_unsubmitted)
+    if not rows:
+        return _empty_counts()
     students = _fetch_students_map(db, (r.get("student_id") for r in rows))
-    items: list[dict[str, Any]] = []
+    memberships = _active_membership_pairs(db, students.keys())
+
+    eligible_rows: list[dict[str, Any]] = []
     for row in rows:
-        student = students.get(str(row.get("student_id") or ""))
-        if not student:
-            continue
+        sid = str(row.get("student_id") or "")
+        student = students.get(sid)
         assignment = open_assignments.get(str(row.get("assignment_id") or ""))
-        if not assignment:
+        if not student or not assignment:
             continue
-        cohort = cohorts.get(str(assignment.get("cohort_id") or ""))
-        if not cohort:
+        cid = str(assignment.get("cohort_id") or "")
+        if (sid, cid) not in memberships:
             continue
+        eligible_rows.append(row)
+
+    if reconcile_handins:
+        eligible_rows = _filter_unsubmitted_reconciled(db, eligible_rows, open_assignments)
+
+    items: list[dict[str, Any]] = []
+    for row in eligible_rows:
+        student = students[str(row["student_id"])]
+        assignment = open_assignments[str(row["assignment_id"])]
+        cohort = cohorts[str(assignment["cohort_id"])]
         uid = str(student["user_id"])
         items.append(build_item(row, assignment, cohort, uid))
     return _emit_items(db, items, dry_run=dry_run)
@@ -434,7 +556,7 @@ def step_assignment_new(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]
     lookback_h = _env_int("NOTIFY_SWEEP_LOOKBACK_HOURS", 48)
     floor = now - timedelta(hours=lookback_h)
     recent: list[dict[str, Any]] = []
-    for a in _fetch_published_assignments(db):
+    for a in _fetch_published_assignments(db, published_gte=floor, published_lte=now):
         pub_at = _parse_ts(a.get("publish_at")) or _parse_ts(a.get("created_at"))
         if pub_at is None or pub_at < floor or pub_at > now:
             continue
@@ -470,14 +592,13 @@ def step_assignment_new(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]
     )
 
     try:
-        wg_rows = (
-            db.table("writing_assignments")
-            .select("id, student_id, cohort_id, title, due_at, created_at")
-            .gte("created_at", _iso(floor))
-            .lte("created_at", _iso(now))
-            .execute()
-            .data
-            or []
+        wg_rows = _paged(
+            lambda: (
+                db.table("writing_assignments")
+                .select("id, student_id, cohort_id, name, deadline, due_at, created_at")
+                .gte("created_at", _iso(floor))
+                .lte("created_at", _iso(now))
+            )
         )
     except Exception as exc:
         if _is_missing_relation(exc):
@@ -487,22 +608,27 @@ def step_assignment_new(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]
     if wg_rows:
         cohorts = _fetch_cohorts_map(db, (r.get("cohort_id") for r in wg_rows))
         students = _fetch_students_map(db, (r.get("student_id") for r in wg_rows))
+        memberships = _active_membership_pairs(db, students.keys())
         wg_items: list[dict[str, Any]] = []
         for row in wg_rows:
             cid = str(row.get("cohort_id") or "")
+            sid = str(row.get("student_id") or "")
             cohort = cohorts.get(cid)
-            student = students.get(str(row.get("student_id") or ""))
+            student = students.get(sid)
             pub_at = _parse_ts(row.get("created_at"))
             if not cohort or not student or pub_at is None:
+                continue
+            if (sid, cid) not in memberships:
                 continue
             uid = str(student["user_id"])
             gid = str(row["id"])
             params = {
-                "assignment_title": str(row.get("title") or "Bài viết")[:120],
+                "assignment_title": str(row.get("name") or "Bài viết")[:120],
                 "cohort_name": str(cohort.get("name") or "")[:120],
             }
-            if row.get("due_at"):
-                params["due_at"] = str(row["due_at"])
+            due_val = row.get("deadline") or row.get("due_at")
+            if due_val:
+                params["due_at"] = str(due_val)
             wg_items.append({
                 "user_id": uid,
                 "kind": "assignment_new",
@@ -526,7 +652,9 @@ def step_due_soon(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
     ceiling = now + timedelta(hours=soon_h)
     assignments = [
         a for a in _fetch_published_assignments(db, due_gte=now, due_lte=ceiling)
-        if (due := _parse_ts(a.get("due_at"))) is not None and due > now
+        if is_assignment_open(a, now=now)
+        and (due := _parse_ts(a.get("due_at"))) is not None
+        and due > now
     ]
 
     def _build(row: dict[str, Any], a: dict[str, Any], _cohort: dict[str, Any], uid: str) -> dict[str, Any]:
@@ -551,6 +679,7 @@ def step_due_soon(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
         assignments=assignments,
         only_unsubmitted=True,
         exclude_single_attempt_closed=False,
+        reconcile_handins=True,
         build_item=_build,
         dry_run=dry_run,
     )
@@ -561,7 +690,9 @@ def step_overdue(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
     floor = now - timedelta(hours=lookback_h)
     assignments = [
         a for a in _fetch_published_assignments(db, due_gte=floor, due_lte=now)
-        if (due := _parse_ts(a.get("due_at"))) is not None and floor <= due < now
+        if is_assignment_open(a, now=now)
+        and (due := _parse_ts(a.get("due_at"))) is not None
+        and floor <= due < now
     ]
 
     def _build(row: dict[str, Any], a: dict[str, Any], _cohort: dict[str, Any], uid: str) -> dict[str, Any]:
@@ -586,6 +717,7 @@ def step_overdue(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
         assignments=assignments,
         only_unsubmitted=True,
         exclude_single_attempt_closed=True,
+        reconcile_handins=True,
         build_item=_build,
         dry_run=dry_run,
     )
@@ -594,31 +726,40 @@ def step_overdue(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
 def step_result_ready(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
     lookback_h = _env_int("NOTIFY_SWEEP_LOOKBACK_HOURS", 48)
     floor = now - timedelta(hours=lookback_h)
-    rows = (
-        db.table("writing_essays")
-        .select("id, user_id, task_type, delivered_at, status, deleted_at")
-        .eq("status", "delivered")
-        .is_("deleted_at", "null")
-        .gte("delivered_at", _iso(floor))
-        .lte("delivered_at", _iso(now))
-        .execute()
-        .data
-        or []
+    rows = _paged(
+        lambda: (
+            db.table("writing_essays")
+            .select("id, student_id, task_type, delivered_at, status, deleted_at, sitting_id")
+            .eq("status", "delivered")
+            .is_("deleted_at", "null")
+            .gte("delivered_at", _iso(floor))
+            .lte("delivered_at", _iso(now))
+        )
     )
+    if not rows:
+        return _empty_counts()
+
+    students = _fetch_students_map(db, (r.get("student_id") for r in rows))
+    sitting_ids = {str(r["sitting_id"]) for r in rows if r.get("sitting_id")}
+    sealed_sittings = resolve_sealed_sitting_ids_fail_closed(sitting_ids, db=db) if sitting_ids else set()
+
     items: list[dict[str, Any]] = []
     for row in rows:
         eid = row.get("id")
-        uid = row.get("user_id")
+        sid = row.get("sitting_id")
+        if sid and str(sid) in sealed_sittings:
+            continue
+        student = students.get(str(row.get("student_id") or ""))
+        uid = student.get("user_id") if student else None
         ts = _parse_ts(row.get("delivered_at"))
         if not eid or not uid or ts is None:
             continue
-        task = str(row.get("task_type") or "Writing")[:40]
         items.append({
             "user_id": str(uid),
             "kind": "result_ready",
             "severity": "normal",
             "target": {"type": "essay", "id": str(eid)},
-            "params": {"task_label": task},
+            "params": {"task_label": _task_label(row.get("task_type"))},
             "group_key": f"results:{_vn_day(ts)}",
             "dedupe_key": f"essay:{eid}:delivered",
         })
@@ -629,14 +770,13 @@ def step_course_test_released(db: Any, now: datetime, dry_run: bool) -> dict[str
     lookback_h = _env_int("NOTIFY_SWEEP_LOOKBACK_HOURS", 48)
     floor = now - timedelta(hours=lookback_h)
     try:
-        rows = (
-            db.table("course_result_releases")
-            .select("id, user_id, assignment_id, test_title, level, created_at")
-            .gte("created_at", _iso(floor))
-            .lte("created_at", _iso(now))
-            .execute()
-            .data
-            or []
+        rows = _paged(
+            lambda: (
+                db.table("course_result_releases")
+                .select("id, user_id, assignment_id, test_title, level, created_at")
+                .gte("created_at", _iso(floor))
+                .lte("created_at", _iso(now))
+            )
         )
     except Exception as exc:
         if _is_missing_relation(exc):
@@ -667,14 +807,13 @@ def step_enrollment_order(db: Any, now: datetime, dry_run: bool) -> dict[str, An
     lookback_h = _env_int("NOTIFY_SWEEP_LOOKBACK_HOURS", 48)
     floor = now - timedelta(hours=lookback_h)
     try:
-        events = (
-            db.table("enrollment_order_events")
-            .select("id, order_id, to_status, created_at")
-            .gte("created_at", _iso(floor))
-            .lte("created_at", _iso(now))
-            .execute()
-            .data
-            or []
+        events = _paged(
+            lambda: (
+                db.table("enrollment_order_events")
+                .select("id, order_id, to_status, created_at")
+                .gte("created_at", _iso(floor))
+                .lte("created_at", _iso(now))
+            )
         )
     except Exception as exc:
         if _is_missing_relation(exc):
@@ -732,15 +871,14 @@ def step_credits_granted(db: Any, now: datetime, dry_run: bool) -> dict[str, Any
     lookback_h = _env_int("NOTIFY_SWEEP_LOOKBACK_HOURS", 48)
     floor = now - timedelta(hours=lookback_h)
     try:
-        rows = (
-            db.table("credit_ledger")
-            .select("id, user_id, entitlement_id, delta, reason, created_at")
-            .eq("reason", "grant_extra")
-            .gte("created_at", _iso(floor))
-            .lte("created_at", _iso(now))
-            .execute()
-            .data
-            or []
+        rows = _paged(
+            lambda: (
+                db.table("credit_ledger")
+                .select("id, user_id, entitlement_id, delta, reason, created_at")
+                .eq("reason", "grant_extra")
+                .gte("created_at", _iso(floor))
+                .lte("created_at", _iso(now))
+            )
         )
     except Exception as exc:
         if _is_missing_relation(exc):
@@ -775,13 +913,12 @@ def _online_entitlement_items(
     dry_run: bool,
 ) -> dict[str, Any]:
     try:
-        rows = (
-            db.table("entitlements")
-            .select("id, user_id, product_id, course_id, source, status, expires_at")
-            .eq("status", "active")
-            .execute()
-            .data
-            or []
+        rows = _paged(
+            lambda: (
+                db.table("entitlements")
+                .select("id, user_id, product_id, course_id, source, status, expires_at")
+                .eq("status", "active")
+            )
         )
     except Exception as exc:
         if _is_missing_relation(exc):
@@ -817,8 +954,12 @@ def _online_entitlement_items(
     for row in rows:
         uid = str(row.get("user_id") or "")
         cid = str(row.get("course_id") or "")
-        exp = _parse_ts(row.get("expires_at"))
-        if not uid or not cid or exp is None:
+        if not uid or not cid:
+            continue
+        raw_exp = row.get("expires_at")
+        # NULL expires_at = unlimited entitlement -> always outranks finite expiry dates.
+        exp = _NEVER_EXPIRES if raw_exp is None else _parse_ts(raw_exp)
+        if exp is None:
             continue
         key = (uid, cid)
         if key not in latest_expiry or exp > latest_expiry[key]:
@@ -889,48 +1030,9 @@ def step_course_expired(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]
 
 
 def step_mock_exams(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
-    """Emit mock exam notifications; skips cleanly when mock_exam_events/audiences are absent."""
-    lookback_h = _env_int("NOTIFY_SWEEP_LOOKBACK_HOURS", 48)
-    floor = now - timedelta(hours=lookback_h)
-    try:
-        events = (
-            db.table("mock_exam_events")
-            .select("id, exam_id, user_id, sitting_id, kind, exam_title, closes_at, created_at")
-            .gte("created_at", _iso(floor))
-            .lte("created_at", _iso(now))
-            .execute()
-            .data
-            or []
-        )
-    except Exception as exc:
-        if _is_missing_relation(exc):
-            return {"skipped": "missing_table"}
-        raise
-    items: list[dict[str, Any]] = []
-    for ev in events:
-        kind = str(ev.get("kind") or "")
-        uid = ev.get("user_id")
-        exam_id = ev.get("exam_id")
-        ts = _parse_ts(ev.get("created_at"))
-        if not uid or not exam_id or ts is None:
-            continue
-        if kind not in ("mock_assigned", "mock_closing", "mock_result"):
-            continue
-        target_type = "mock_sitting" if kind == "mock_result" else "mock_exam"
-        target_id = str(ev.get("sitting_id") or exam_id) if kind == "mock_result" else str(exam_id)
-        params: dict[str, Any] = {"exam_title": str(ev.get("exam_title") or "Mock test")[:120]}
-        if ev.get("closes_at"):
-            params["closes_at"] = str(ev["closes_at"])
-        items.append({
-            "user_id": str(uid),
-            "kind": kind,
-            "severity": "warning" if kind == "mock_closing" else "normal",
-            "target": {"type": target_type, "id": target_id},
-            "params": params,
-            "group_key": None,
-            "dedupe_key": f"mock:{exam_id}:{uid}:{kind}:{_epoch(ts)}",
-        })
-    return _emit_items(db, items, dry_run=dry_run)
+    """Deferred until mock_exam_events table exists with confirmed columns."""
+    _ = (db, now, dry_run)
+    return {"skipped": "missing_table"}
 
 
 def step_purge(db: Any, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -993,11 +1095,13 @@ def run_sweep(
             out = STEPS[name](client, ts, dry_run)
             results[name] = out
             logger.info(
-                "[notify] step=%s created=%s grouped=%s duplicate=%s skipped=%s",
+                "[notify] step=%s created=%s grouped=%s duplicate=%s skipped_invalid=%s failed_items=%s skipped=%s",
                 name,
                 out.get("created", 0),
                 out.get("grouped", 0),
                 out.get("duplicate", 0),
+                out.get("skipped_invalid", 0),
+                out.get("failed_items", 0),
                 out.get("skipped", "-"),
             )
         except Exception as exc:
