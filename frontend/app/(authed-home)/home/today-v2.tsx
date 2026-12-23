@@ -44,9 +44,9 @@ import {
   emptyDay,
   emptyDayOnlineOnly,
   goalCopy,
+  greetingCopy,
   hasAssignedWork,
   hasClassCredits,
-  headingCopy,
   lessonActionCopy,
   minutesCopy,
   noCourseLead,
@@ -54,7 +54,7 @@ import {
   orderStatusCopy,
   resumeKindCopy,
   returningNextAction,
-  todayCount,
+  todayHeading,
   vnDateCopy,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
@@ -593,7 +593,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
     body = (
       <>
         <header className={styles.header}>
-          <h1 className={styles.heading}>{inCourse ? headingCopy(t.name, todayCount(t)) : `Chào ${t.name || 'bạn'}.`}</h1>
+          <h1 className={styles.heading}>{inCourse ? todayHeading(t) : greetingCopy(t.name)}</h1>
           {goal ? (
             PROGRESS ? <a className={styles.link} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
           ) : null}

@@ -11,7 +11,7 @@ import { GrammarLessonFeedback, GrammarText, type GrammarLessonQuestion } from '
 import { grammarLessonLabel, grammarQuestionFormatLabel } from '@/lib/learning-labels.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
-type Lesson = ApiGetJson<'/api/grammar/lessons/items/{item_id}'>;
+export type Lesson = ApiGetJson<'/api/grammar/lessons/items/{item_id}'>;
 type Started = ApiPostJson<'/api/grammar/lessons/items/{item_id}/start'>;
 type Answered = ApiPostJson<'/api/grammar/lessons/items/{item_id}/answers'>;
 
@@ -19,7 +19,7 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Không thể kết nối. Vui lòng thử lại.';
 }
 
-function LessonNotes({ value }: { value: string }) {
+export function LessonNotes({ value }: { value: string }) {
   const [html, setHtml] = useState('');
   useEffect(() => {
     setHtml(DOMPurify.sanitize(marked.parse(value, { async: false }) as string));
@@ -29,11 +29,14 @@ function LessonNotes({ value }: { value: string }) {
     : <div className="agl-notes agl-notes-loading">{value}</div>;
 }
 
-export function AssignedGrammarLesson() {
+/** The assigned lesson: load, start, answers and unsent drafts, for both trees. */
+export function useAssignedGrammarLesson() {
   const { status: authStatus, user } = useAuth();
   const itemId = useSearchParams()?.get('assignment_item') || '';
   const requestSequence = useRef(0);
   const [lesson, setLesson] = useState<Lesson | null>(null);
+  // The account and assignment `lesson` was loaded for: they change one render before `lesson` does.
+  const [loadedFor, setLoadedFor] = useState('');
   const [choices, setChoices] = useState<Record<string, number>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftContext = useRef('');
@@ -50,7 +53,7 @@ export function AssignedGrammarLesson() {
     setLoading(true); setLesson(null); setBusy(false); setError('');
     try {
       const value = await window.api.get<Lesson>(`/api/grammar/lessons/items/${encodeURIComponent(itemId)}`);
-      if (requestId === requestSequence.current) setLesson(value);
+      if (requestId === requestSequence.current) { setLoadedFor(`${user?.id}:${itemId}`); setLesson(value); }
     } catch (caught) { if (requestId === requestSequence.current) setError(errorText(caught)); }
     finally { if (requestId === requestSequence.current) setLoading(false); }
   }, [authStatus, user?.id, itemId]);
@@ -101,14 +104,13 @@ export function AssignedGrammarLesson() {
     finally { if (requestId === requestSequence.current) setBusy(false); }
   };
 
-  if (authStatus === 'initial-loading' || loading) return <main className="agl-shell" role="status">Đang tải bài Grammar…</main>;
-  if (authStatus === 'signed-out') return <main className="agl-shell"><p>Đăng nhập để mở bài Grammar được giao.</p><a href="/login">Đăng nhập</a></main>;
-  // U-16: without ?assignment_item there is nothing to load or retry.
-  // G02-T11: the loader sends a link without its item back to My class;
-  // this card is only what shows while the browser leaves.
-  if (!itemId) return <main className="agl-shell"><div className="agl-alert" role="alert">Đường dẫn này chưa cho biết bài Grammar nào được giao. Hãy mở bài từ trang Lớp của tôi.</div><a className="av-button av-button-primary" href="/course/assigned">← Về Lớp của tôi</a></main>;
-  if (!lesson) return <main className="agl-shell"><a href="/course/assigned">← Lớp của tôi</a><div className="agl-alert" role="alert">{error || 'Không tìm thấy bài này.'}</div><button type="button" onClick={() => void reload()}>Thử lại</button></main>;
+  return {
+    authStatus, userId: user?.id || '', itemId, lesson, loadedFor, choices, setChoices, drafts, setDrafts, loading, busy, error, reload, start, answer,
+  };
+}
 
+/** Where a learner reviews this lesson in the Grammar Wiki, and what is left to do. */
+export function lessonLinks(lesson: Lesson) {
   const article = lesson.article;
   const articleHref = article ? `/grammar/${encodeURIComponent(article.category)}/${encodeURIComponent(article.slug)}` : null;
   const wikiSearchQuery = (lesson.title || lesson.focus || '').trim();
@@ -122,6 +124,27 @@ export function AssignedGrammarLesson() {
   const remaining = lesson.question_count - lesson.answered_count;
   const hasTeaching = Boolean(lesson.lesson_notes || articleHref);
   const objectiveCount = lesson.objective_count ?? lesson.question_count;
+  return {
+    article, articleHref, wikiReviewHref, wikiReviewLabel, quizPracticeHref, remaining, hasTeaching, objectiveCount,
+  };
+}
+
+export function AssignedGrammarLesson() {
+  const {
+    authStatus, itemId, lesson, choices, setChoices, drafts, setDrafts, loading, busy, error, reload, start, answer,
+  } = useAssignedGrammarLesson();
+
+  if (authStatus === 'initial-loading' || loading) return <main className="agl-shell" role="status">Đang tải bài Grammar…</main>;
+  if (authStatus === 'signed-out') return <main className="agl-shell"><p>Đăng nhập để mở bài Grammar được giao.</p><a href="/login">Đăng nhập</a></main>;
+  // U-16: without ?assignment_item there is nothing to load or retry.
+  // G02-T11: the loader sends a link without its item back to My class;
+  // this card is only what shows while the browser leaves.
+  if (!itemId) return <main className="agl-shell"><div className="agl-alert" role="alert">Đường dẫn này chưa cho biết bài Grammar nào được giao. Hãy mở bài từ trang Lớp của tôi.</div><a className="av-button av-button-primary" href="/course/assigned">← Về Lớp của tôi</a></main>;
+  if (!lesson) return <main className="agl-shell"><a href="/course/assigned">← Lớp của tôi</a><div className="agl-alert" role="alert">{error || 'Không tìm thấy bài này.'}</div><button type="button" onClick={() => void reload()}>Thử lại</button></main>;
+
+  const {
+    article, articleHref, wikiReviewHref, wikiReviewLabel, quizPracticeHref, remaining, hasTeaching, objectiveCount,
+  } = lessonLinks(lesson);
   return <main className="agl-shell">
     <a className="agl-back" href="/course/assigned">← Lớp của tôi</a>
     <header className="agl-hero"><p>BÀI NGỮ PHÁP ĐƯỢC GIAO</p><h1>{grammarLessonLabel(lesson.lesson_id)} · {lesson.title}</h1><p>{lesson.focus}</p>

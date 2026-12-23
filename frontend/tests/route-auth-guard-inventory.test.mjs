@@ -129,25 +129,11 @@ describe('route auth-guard inventory (U-03)', () => {
     });
   }
 
-  test('grammar review route reads its report only once signed in', () => {
-    // A pre-auth window.api call threw before api.js loaded; the error boundary
-    // then unmounted the component and its signed-out guard never ran.
-    const source = code(GUARDED['/course/grammar-checkup/review/[routeId]']);
-    assert.match(source, /if \(status !== 'signed-in'\) return;\s*let active = true;\s*void window\.api\.get/);
-    assert.match(source, /\}, \[routeId, session, status\]\);/);
-  });
-
   test('guarded routes boot only once signed in and render nothing private before (G-01)', () => {
     // A direct /grammar-checkup load called window.api.get before api.js
     // created it, and the routes briefly rendered content or an error box
     // before the signed-out redirect. Behaviour: tests/react/learner-route-auth-boot.
-    const checkup = code(GUARDED['/course/grammar-checkup']);
-    // BL-08: boot once per signed-in account, not once per mount.
-    assert.match(checkup, /const account = status === 'signed-in' \? user\?\.id \|\| '' : '';/);
-    assert.match(checkup, /if \(!account \|\| bootedFor\.current === account\) return;\s*const switched = bootedFor\.current !== '';\s*bootedFor\.current = account;/);
-    assert.match(checkup, /\}, \[account, assignmentItem, enterSession, requestedSession, requestedView, router, showReport\]\);/);
-    assert.match(checkup, /if \(status !== 'signed-in' \|\| owner !== account \|\| phase === 'loading'\) return <main/);
-    assert.match(code(GUARDED['/course/grammar-checkup/review/[routeId]']), /if \(status !== 'signed-in'\) return <main[^\n]*Đang mở tuyến ôn…/);
+    // The two grammar check-up routes are covered there by behaviour only.
     const advanced = code(GUARDED['/course/vocabulary']);
     assert.match(advanced, /if \(status !== 'signed-in' \|\| loadedOnce\.current\) return;\s*loadedOnce\.current = true;\s*void load\(\);/);
     assert.match(advanced, /if \(status !== 'signed-in' \|\| phase === 'loading'\) return <main/);
