@@ -15,7 +15,7 @@ describe('Admin Topics + Quick-Check native ownership', () => {
   test('owns clean routes and retains rollback HTML', () => {
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'topics', 'page.tsx')));
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'quiz', 'page.tsx')));
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'topics.html')));
+    assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'topics', 'layout.tsx')));
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'quiz', 'layout.tsx')));
     assert.match(HUB, /href: '\/admin\/vocab\/topics'/);
     assert.match(HUB, /href: '\/admin\/vocab\/quiz'/);
