@@ -1124,7 +1124,12 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
         }
         raise _error(409, exc.status, messages[exc.status]) from None
     status = result.get("status")
-    order = await _reload(order_id)
+    try:
+        order = await _reload(order_id)
+    except HTTPException as exc:
+        # The confirm has committed: a failed re-read must not look like a refusal.
+        logger.warning("[enroll] %s, order reload failed: http %s", status, exc.status_code)
+        order = None
     if status == "confirmed":
         logger.info("[enroll] confirmed credits=%s reopened=%s", result.get("credits_granted"),
                     bool(result.get("reopened")))

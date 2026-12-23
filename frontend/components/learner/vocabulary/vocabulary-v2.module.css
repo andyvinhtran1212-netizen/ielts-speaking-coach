@@ -1,0 +1,98 @@
+/* v2 vocabulary pages (sheets TuVungHocVien, BaiTapTuVungNguPhap). Only
+   var(--av2-*). Two classes per text rule: they beat `.av2-root p/a` and the
+   legacy tag rules that stay loaded on these routes. */
+.sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-10); }
+.stats { margin: 0 0 var(--av2-space-8); }
+
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--av2-space-5);
+  padding-top: var(--av2-space-6);
+  border-top: var(--av2-rule-strong-w) solid var(--av2-ink);
+}
+.sectionHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--av2-space-7); }
+.sections .sectionTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+  color: var(--av2-ink);
+}
+.sections .note { margin: 0; font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); color: var(--av2-muted); }
+.sections .text { max-width: 70ch; margin: 0; font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); color: var(--av2-ink); }
+
+/* Pathways */
+.paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av2-space-9) var(--av2-space-10); }
+.path { min-width: 0; }
+.sections .pathTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+.sections .pathUnits { margin: var(--av2-space-4) 0 0; padding: 0 0 0 var(--av2-space-8); list-style: decimal; }
+.pathUnits li { margin: 0; }
+.sections .pathUnits a,
+.sections .sources a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  color: var(--av2-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.details summary { min-height: var(--av2-control-md); padding: var(--av2-space-5) 0; color: var(--av2-link); cursor: pointer; }
+
+/* Lesson */
+.sections .concepts { margin: 0; }
+.concepts > div {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: var(--av2-space-7);
+  padding: var(--av2-space-6) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.concepts dt { font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-muted); }
+.concepts dd { display: grid; gap: var(--av2-space-3); margin: 0; }
+.sections .conceptHead {
+  max-width: 70ch;
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-ink);
+}
+.sections .examples,
+.sections .tasks { margin: 0; padding: 0; list-style: none; }
+.examples li {
+  display: grid;
+  gap: var(--av2-space-2);
+  margin: 0;
+  padding: var(--av2-space-6) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.sections .task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--av2-space-5);
+  margin: 0;
+  padding: var(--av2-space-7) 0 var(--av2-space-8);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.form { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--av2-space-6); max-width: 640px; }
+.form > * { width: 100%; }
+.form > .submit { width: auto; }
+.result { display: grid; gap: var(--av2-space-3); padding-left: var(--av2-space-6); border-left: var(--av2-rule-strong-w) solid var(--av2-ink); }
+.right { border-color: var(--av2-ok); }
+.wrong { border-color: var(--av2-mark); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); margin: 0; }
+.sections .sources { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--av2-space-7); margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+
+@media (max-width: 767px) {
+  .paths { grid-template-columns: minmax(0, 1fr); }
+  .concepts > div { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-3); }
+  .actions > * { width: 100%; }
+}

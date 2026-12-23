@@ -15,7 +15,8 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; onRetry(): void };
+  /** `stopped`: nothing is being re-sent right now, so the text must not say it is. */
+  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry(): void };
 
 export type ExamRoomSubmitOutcome =
   | 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual' | 'closed_unconfirmed'
@@ -28,7 +29,11 @@ export type ExamRoomTimer =
   | null;
 
 export type ExamRoomLayout =
-  | { kind: 'split'; left: ReactNode; right: ReactNode; leftLabel: string; rightLabel: string }
+  | {
+    kind: 'split'; left: ReactNode; right: ReactNode; leftLabel: string; rightLabel: string;
+    /** Which text the left column shows: when it changes, that column starts at its top. */
+    leftKey?: string | number;
+  }
   | { kind: 'single'; body: ReactNode };
 
 export interface ExamRoomSubmit {

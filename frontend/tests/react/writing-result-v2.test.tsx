@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { WritingResultBehavior } from '@/app/(authed-writing-result)/writing/result/writing-result-behavior';
 
@@ -68,6 +68,9 @@ function mount(
   Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post: vi.fn() } });
   return render(node);
 }
+
+// The v2 parts load through next/dynamic: compiling them on a busy machine can outlast the 1 s of findByText.
+beforeAll(async () => { await import('@/app/(authed-writing-result)/writing/result/writing-result-v2'); });
 
 beforeEach(() => {
   const runtime = { window: {} as { WritingRenderers?: unknown } };
