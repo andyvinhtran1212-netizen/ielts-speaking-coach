@@ -6,13 +6,11 @@ tests before the code. No `[P]` task: all backend tasks touch
 
 #2091 (J411R2) is on `staging` (merged `c7ed31b32`).
 
-- **Đợt 1 (đã duyệt một phần theo `D-913`, mục `751` / `D-927`, `approval-decision.md`):**
+- **Đợt 1 (đã duyệt riêng theo `D-913`, mục `751` / `D-927` / `D-939`, tách sang [`SERVERCHECK-0108`](../0108-quiz-server-check-phase1/spec.md)):**
   `T001`, `T002`, `T003`, `T005`, `T006` — `0` migration (KHÔNG cần bước `A0`),
   `0` AI, `0` env, `0` cờ. Ghi chú: đợt 1 chỉ giấu đáp án, chưa chống tự sửa
-  điểm (`T004`, đợt 2). Bước 1 chỉ viết từ sau `30/12`. **`spec.md` giữ
-  `status: draft`**, nên PR mã nêu `Spec: SERVERCHECK-0046` đang chờ xưởng/anh
-  Andy chốt cách qua cổng `backend/scripts/validate_specs.py` (không hỗ trợ
-  duyệt một phần).
+  điểm (`T004`, đợt 2). Bước 1 chỉ viết từ sau `30/12`. PR mã đợt 1 dùng
+  `Spec: SERVERCHECK-0108`; `0046/spec.md` giữ `status: draft` cho đợt 2.
 - **Đợt 2 (CHƯA duyệt — spec còn `draft`, KHÔNG làm trong mục `751`):**
   `T011` (migration `A0`), `T004`, `T007`, `T008`, và nghiệm thu trọn spec
   `T009`, `T010`.

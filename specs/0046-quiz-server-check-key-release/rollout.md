@@ -3,11 +3,11 @@
 ## Preconditions
 
 - #2091 (J411R2) on `staging` (done, `c7ed31b32`).
-- **Đợt 1 — đã duyệt một phần (`D-913`, mục `751` / `D-927`, `approval-decision.md`):**
+- **Đợt 1 — đã duyệt một phần (`D-913`, mục `751` / `D-927` / `D-939`, tách sang [`SERVERCHECK-0108`](../0108-quiz-server-check-phase1/spec.md)):**
   - Phạm vi: **`T001`, `T002`, `T003`, `T005`, `T006`** (`FR-001`–`FR-005`, `FR-009`, `FR-010`, `FR-016`).
   - **`0` migration (bước `A0` KHÔNG thuộc đợt 1)**, `0` environment variable, `0` flag, `0` AI.
   - Key removal (`FR-009` / `T006`) is ordered by deploy steps and enforced by the server's client-contract gate, not by a flag. Deployment order does not upgrade already-open tabs.
-  - Lưu ý cổng kiểm spec: `spec.md` vẫn là `status: draft` (chỉ đợt 1 được duyệt); `backend/scripts/validate_specs.py` hiện không có trạng thái duyệt một phần nên PR nêu `Spec: SERVERCHECK-0046` đang bị chặn ở bước `validate_pull_request` cho tới khi xưởng/anh Andy chốt cách qua cổng.
+  - PR mã đợt 1 dùng `Spec: SERVERCHECK-0108` (`status: approved` trong `specs/0108-quiz-server-check-phase1/`); `0046/spec.md` giữ `status: draft` cho đợt 2.
   - Giới hạn hiệu lực: **đợt 1 chỉ giấu đáp án, chưa chống việc tự sửa điểm (`T004`, đợt 2).** Tác dụng trọn khi đáp án quiz cũng ra khỏi repo công khai.
 - **Đợt 2 — chưa duyệt (spec vẫn `status: draft`, KHÔNG triển khai trong mục `751`):**
   - Phạm vi: `T011`, `T004`, `T007`, `T008` (và `T009`, `T010` nghiệm thu trọn spec).
