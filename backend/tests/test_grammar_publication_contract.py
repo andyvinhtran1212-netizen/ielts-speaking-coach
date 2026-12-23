@@ -199,7 +199,8 @@ async def test_removed_document_detail_is_404_without_database_or_auth(monkeypat
 
 def test_real_catalog_preserves_all_authored_lessons_and_references():
     service = gc.GrammarContentService()
-    assert len(service.articles_by_slug) == 137
+    # 137 prior + task1-map-grammar restored from archive (#157).
+    assert len(service.articles_by_slug) == 138
     assert "README" not in service.articles_by_slug
     assert "speaking_bank" not in service.articles_by_category
     for article in service.articles_by_slug.values():

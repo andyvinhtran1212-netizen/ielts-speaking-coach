@@ -189,7 +189,7 @@ def _prepare_d1_srs_state(
     try:
         existing = (
             sb.table("flashcard_reviews")
-            .select("ease_factor, interval_days, review_count, lapse_count")
+            .select("ease_factor, interval_days, review_count, lapse_count, last_reviewed_at, next_review_at")
             .eq("user_id", user_id)
             .eq("vocabulary_id", vocab_id)
             .limit(1)
@@ -210,7 +210,13 @@ def _prepare_d1_srs_state(
         )
 
     try:
-        new_state = update_srs(previous, rating, floor=_D1_SRS_FLOOR_DAYS)
+        new_state = update_srs(
+            previous,
+            rating,
+            floor=_D1_SRS_FLOOR_DAYS,
+            last_reviewed_at=current.get("last_reviewed_at") if isinstance(current, dict) else None,
+            next_review_at=current.get("next_review_at") if isinstance(current, dict) else None,
+        )
     except Exception as exc:
         logger.warning(
             "[exercises] D1 SRS calculation failed vocab=%s rating=%s: %s",

@@ -1,0 +1,3 @@
+# Ngoại lệ của check_no_new_answer_keys.py (mục 704, D-828).
+# Mỗi dòng đúng một tệp: đường dẫn | lý do | mã D
+# Không nhận ký tự đại diện hay thư mục. Fixture giả lớn hơn ngưỡng cũng ghi ở đây.
