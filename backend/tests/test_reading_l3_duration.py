@@ -222,6 +222,8 @@ def test_import_bundle_dry_run_and_commit_write_computed_duration_for_13_questio
                     inserted_rows.append({"table": self._name, "row": dict(self._payload)})
                     return MagicMock(data=[{"id": f"{self._name}-uuid-1"}])
                 return MagicMock(data=[])
+            if self._op == "update":  # item 698: the final status write hits the draft row
+                return MagicMock(data=[{"id": f"{self._name}-uuid-1", **self._payload}])
             return MagicMock(data=[])
 
     commit_db = MagicMock()

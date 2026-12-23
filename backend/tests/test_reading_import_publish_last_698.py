@@ -230,16 +230,20 @@ def test_existing_published_test_never_downgrades_to_draft(monkeypatch):
     assert db.final_update_filters is None
 
 
-def test_existing_archived_test_failure_stays_draft_never_published(monkeypatch):
-    db = _FakeDB(existing_status="archived", fail_passage_slug="p3")
+def test_test_archived_after_the_check_is_refused_and_stays_archived(monkeypatch):
+    db = _FakeDB(existing_status="archived")
     _wire(monkeypatch, db, status="published")
+    # The pre-check still saw a draft; an admin archived the test right after it.
+    monkeypatch.setattr(ar, "_lookup_l3_test_identity_and_status", lambda _tid: ("t-uuid-698", "draft"))
+    monkeypatch.setattr(ar, "_lookup_archived_replacement_code", lambda _tid: None)
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
-    assert exc.value.status_code == 500
-    assert NOTICE in exc.value.detail
-    assert db.tests[0]["status"] == "draft"
-    assert "published" not in db.test_status_history
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "Mã này là bản đã cất. Hãy dùng mã khác."
+    assert db.tests[0]["status"] == "archived"
+    assert db.test_status_history == []
+    assert db.passages == []
 
 
 def test_file_with_draft_status_stays_draft_and_runs_guarded_final_update(monkeypatch):

@@ -8,6 +8,7 @@ every name; tests patch ``routers.listening``, never this module (see __init__.p
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from typing import Any, Literal, Optional
@@ -664,6 +665,51 @@ def _read_text_upload(upload: UploadFile, label: str, *, exts: tuple) -> bytes:
     return data
 
 
+def _fulltest_dup_sections(result) -> list[tuple[int | None, str]]:
+    """Match listening_fulltest_import.py:733-740 transcript construction (no placeholder)."""
+    display = result.display_transcript or {}
+    questions = list(getattr(result, "questions", None) or [])
+    by_q = {q["q_num"]: q for q in questions if isinstance(q, dict) and q.get("q_num") is not None}
+    section_nums = sorted(
+        set(display.keys())
+        | {q.get("section_num") for q in questions if isinstance(q, dict) and q.get("section_num") is not None}
+    )
+    sections: list[tuple[int | None, str]] = []
+    for sec_num in section_nums:
+        disp = display.get(sec_num)
+        if disp:
+            text = "\n\n".join(disp)
+        else:
+            script_bits = [
+                (by_q[q].get("solution") or {}).get("script")
+                for q in sorted(by_q)
+                if by_q[q].get("section_num") == sec_num
+            ]
+            text = "\n\n".join(s for s in script_bits if s)
+        sections.append((sec_num, text))
+    return sections
+
+
+def _append_listening_dup_warnings(
+    preview: dict,
+    *,
+    test_id: str,
+    raw_title: str,
+    sections: list[tuple[int | None, str]],
+) -> None:
+    """Append read-only duplicate warnings without altering errors/ok (Mục 722)."""
+    from services.content_duplicate_check import check_listening_duplicates
+
+    _matches, dup_warnings = check_listening_duplicates(
+        supabase_admin,
+        test_id=test_id,
+        raw_title=raw_title,
+        sections=sections,
+    )
+    if dup_warnings:
+        preview["warnings"] = list(preview.get("warnings") or []) + dup_warnings
+
+
 @admin_router.post("/import-fulltest")
 async def admin_import_fulltest_dry_run(
     question_paper: UploadFile = File(...),
@@ -707,6 +753,14 @@ async def admin_import_fulltest_dry_run(
                 f"— archive bản cũ trước khi import lại, hoặc đổi test_id.")
             preview["duplicate_test_id"] = True
 
+    sections = _fulltest_dup_sections(result)
+    await asyncio.to_thread(
+        _append_listening_dup_warnings,
+        preview,
+        test_id=test_id_external or "",
+        raw_title=str((result.metadata or {}).get("title") or ""),
+        sections=sections,
+    )
     return preview
 
 
@@ -1223,6 +1277,13 @@ async def admin_import_drill_dry_run(
             preview["warnings"] = list(preview["warnings"]) + [
                 f"Test ID '{test_ext}' đang ACTIVE (status={dup.data[0].get('status')}) "
                 f"— archive bản cũ trước khi import lại."]
+    await asyncio.to_thread(
+        _append_listening_dup_warnings,
+        preview,
+        test_id=test_ext,
+        raw_title=str(sj.get("title") or ""),
+        sections=[(res.section_num or 1, str((res.content_row or {}).get("transcript") or ""))],
+    )
     return preview
 
 

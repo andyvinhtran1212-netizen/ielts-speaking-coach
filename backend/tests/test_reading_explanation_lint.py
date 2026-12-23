@@ -186,4 +186,10 @@ Body paragraph with enough text for a valid passage.
     assert "explanation" in messages
     assert "solution.trap_analysis" in messages
     assert "''" in messages
-    assert db.table.call_count == 0
+    # Dry-run may perform read-only duplicate checks, never writes.
+    write_verbs = {"insert", "update", "upsert", "delete"}
+    write_calls = [
+        call for call in db.mock_calls
+        if any(part in write_verbs for part in call[0].split("."))
+    ]
+    assert write_calls == []
