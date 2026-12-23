@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const navState = vi.hoisted(() => ({
   search: '',
@@ -23,6 +23,13 @@ let prevApiDescriptor: PropertyDescriptor | undefined;
 
 const TOPIC_ID = '00000000-0000-4000-8000-000000000001';
 const WORD_ID = '00000000-0000-4000-8000-000000000002';
+
+beforeAll(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (see tests/react/ui/overlays.test.tsx).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 beforeEach(() => {
   navState.search = '';
