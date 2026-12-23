@@ -19,6 +19,13 @@ overlays the state a person decided (``incident_groups``, migration 451).
   snapshot's rows; when ``errors`` was truncated, every undismissed row up to
   the watermark, past the scan window too); the per-row dismiss
   endpoints of ``routers/error_logs.py`` are unchanged.
+* Closing a ``feedback`` group (resolve or ignore) closes its open
+  ``user_feedback`` rows of the checked snapshot, because "Việc cần làm"
+  counts those rows and not the group. Each row gets exactly the group's
+  ``resolved_at``: reopening the group, which is also what "Hoàn tác" does,
+  opens only the rows with that time, so a row closed by hand stays closed.
+  Changing a closed group from resolved to ignored gives it a new time; its
+  rows keep the old one and a later reopen leaves them closed.
 """
 
 from __future__ import annotations
@@ -354,4 +361,36 @@ def dismiss_error_rows(record_ids: list[str], actor: str) -> None:
          .update({"dismissed_at": now, "dismissed_by": actor})
          .in_("id", record_ids[i:i + _ID_CHUNK])
          .is_("dismissed_at", "null")
+         .execute())
+
+
+def close_feedback_rows(fp: str, record_ids: list[str], actor: str) -> None:
+    """Close the still-open ``user_feedback`` rows of a group that was just
+    closed, stamped with the group's own ``resolved_at`` (module docstring)."""
+    if not record_ids:
+        return
+    stored = stored_states([("feedback", fp)]).get(("feedback", fp)) or {}
+    closed_at = stored.get("resolved_at")
+    if stored.get("status") not in ("resolved", "ignored") or not closed_at:
+        raise RuntimeError("feedback group is not closed")
+    for i in range(0, len(record_ids), _ID_CHUNK):
+        (supabase_admin.table("user_feedback")
+         .update({"status": "resolved", "resolved_at": closed_at, "resolved_by": actor})
+         .in_("id", record_ids[i:i + _ID_CHUNK])
+         .eq("status", "new")
+         .execute())
+
+
+def reopen_feedback_rows(group: Optional[Group], stored: Optional[dict]) -> None:
+    """Open the rows that closing this group closed. Runs before the group's
+    own transition, which clears the ``resolved_at`` that identifies them."""
+    status, _ = effective_status(group, stored)
+    closed_at = (stored or {}).get("resolved_at")
+    if group is None or status not in ("resolved", "ignored") or not closed_at:
+        return
+    for i in range(0, len(group.record_ids), _ID_CHUNK):
+        (supabase_admin.table("user_feedback")
+         .update({"status": "new", "resolved_at": None, "resolved_by": None})
+         .in_("id", group.record_ids[i:i + _ID_CHUNK])
+         .eq("status", "resolved").eq("resolved_at", closed_at)
          .execute())
