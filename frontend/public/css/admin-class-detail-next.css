@@ -154,6 +154,7 @@
 }
 
 @media (max-width: 768px) {
+  .acx-shell > .acd-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--av-space-2); }
   .acx-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acx-hero, .acx-section-head, .acx-lesson-head { align-items: stretch; flex-direction: column; }
   .acx-hero-actions, .acx-section-head > button { width: 100%; }
@@ -166,10 +167,15 @@
 }
 
 @media (max-width: 520px) {
-  .acx-tabs, .acx-roster-toolbar, .acx-form-row { grid-template-columns: 1fr; }
+  .acx-roster-toolbar, .acx-form-row { grid-template-columns: 1fr; }
+  .acx-shell .acd-kpi { padding: var(--av-space-3); justify-content: space-between; gap: var(--av-space-1); }
+  .acx-shell .acd-kpi > span { letter-spacing: 0; text-transform: none; }
+  .acx-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acx-tabs button, .acx-legacy-workspace { min-height: 56px; text-align: center; align-items: center; }
+  .acx-tabs button { min-height: 48px; padding: var(--av-space-2); }
+  .acx-tabs button small { display: none; }
   .acx-hero { padding: var(--av-space-4); }
-  .acx-hero-actions { flex-direction: column; }
+  .acx-hero-actions { flex-direction: row; }
   .acx-lesson-card { padding: var(--av-space-3); }
 }
 
