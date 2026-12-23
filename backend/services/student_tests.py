@@ -408,7 +408,9 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         done.setdefault(str(s.get("mock_exam_id")), s)
     exam_ids = sorted({str(e["id"]) for e in open_rows} | set(done))
     meta = _tests_by_id(sb, "mock_exams", "id, cohort_id, total_minutes", exam_ids)
-    retake = {str(x) for x in ms._retake_assigned_exam_ids(user_id)}
+    # Assigned by name: the old assignment table, or (flag on) the exam's own list.
+    named = ({str(x) for x in ms._retake_assigned_exam_ids(user_id)}
+             | ms.audience_selected_exam_ids(user_id))
 
     out: List[Dict[str, Any]] = []
     for e in open_rows:
@@ -417,7 +419,7 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         if exam_id in done and not mine:
             continue  # already sat: the finished sitting row below stands for it
         cohort_id = (meta.get(exam_id) or {}).get("cohort_id")
-        if not (mine or exam_id in retake or (cohort_id and ms._user_in_cohort(user_id, cohort_id))):
+        if not (mine or exam_id in named or (cohort_id and ms._user_in_cohort(user_id, cohort_id))):
             continue  # open to everyone is not "assigned"
         href = (f"/mock-exam?{urlencode({'sitting': str(mine)})}" if mine
                 else f"/mock-exam?{urlencode({'code': str(e.get('code') or '')})}")

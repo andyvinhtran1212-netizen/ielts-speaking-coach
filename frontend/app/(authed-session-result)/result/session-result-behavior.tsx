@@ -52,6 +52,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { speakingResultIsRevisit, trackSpeakingResultEvent } from '@/lib/speaking-result-events';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { topicLabel } from '@/lib/speaking-topic-label.mjs';
+import { weakestKps } from '@/lib/weakest-kps.mjs';
 
 const EMPTY_AUDIO_MAP: Record<string, string> = {};
 
@@ -75,6 +76,8 @@ interface WeakKpItem {
   title?: string | null;
   category?: string | null;
   anchor?: string | null;
+  score?: number | null;
+  evidence_count?: number | null;
 }
 
 type ToastState = { id: number; message: string } | null;
@@ -328,7 +331,7 @@ function GrammarResources({
   );
 }
 
-function KpWeakWidget({ requestKey }: { requestKey: string }) {
+export function KpWeakWidget({ requestKey }: { requestKey: string }) {
   const [state, setState] = useState<KeyedState<WeakKpItem[]> | null>(null);
   const items = state?.key === requestKey ? state.value : [];
 
@@ -367,7 +370,7 @@ function KpWeakWidget({ requestKey }: { requestKey: string }) {
         {items.length} điểm ngữ pháp cần củng cố qua các buổi luyện của bạn.
       </p>
       <div style={{ marginBottom: 'var(--av-space-3)' }}>
-        {items.slice(0, 3).map((item, index) => {
+        {weakestKps(items, 3).map((item, index) => {
           const title = item.title || prettySlug(item.ref_slug);
           const chip = (
             <span style={{
