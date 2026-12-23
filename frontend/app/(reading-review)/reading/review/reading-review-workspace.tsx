@@ -55,7 +55,7 @@ import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
-import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import { ReviewNote, ReviewNotesLeaveGuard, useReviewNotes } from '@/components/review-v2/review-note';
 import { measureStrip, revealInRow } from '@/components/review-v2/measure-strip';
 import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
 import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
@@ -937,7 +937,8 @@ export function ReadingReviewWorkspace() {
   const MainTag = v2 ? 'div' : 'main';
   // FR-106: no note box on an anonymous share link or a preview.
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview && !params?.anonId;
-  const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled);
+  const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled,
+    user?.id ? ownerKey : null);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
   const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
   const vocabBank = useReviewVocabBank(
@@ -1151,6 +1152,7 @@ export function ReadingReviewWorkspace() {
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
   return <>
+    <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
       skill="Reading"
       skillHref="/reading"
@@ -1321,9 +1323,7 @@ export function ReadingReviewWorkspace() {
             webExplanationAccess={data.webExplanationAccess}
             flagged={flaggedSet.has(item.q_num)}
             note={notesEnabled && (notes.status === 'loading' || notes.status === 'ready')
-              ? <ReviewNote skill="reading" attemptId={data.attemptId} qNum={item.q_num}
-                stored={notes.notes.get(item.q_num) ?? null} loading={notes.status === 'loading'}
-                  onSaved={(note) => notes.remember(item.q_num, note)} />
+              ? <ReviewNote skill="reading" attemptId={data.attemptId} qNum={item.q_num} notes={notes} />
               : null}
             retryHidden={readingRetryHides(item, retry)}
             retryResult={retrying ? retry.results.get(item.q_num) ?? null : null}
