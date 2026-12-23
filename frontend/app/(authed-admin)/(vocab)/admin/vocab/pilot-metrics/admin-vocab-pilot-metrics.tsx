@@ -4,13 +4,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import {
+  AdminV2Header,
+  AdminV2Page,
+  Button,
+} from '@/components/admin/v2';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { cx } from '@/components/ui/cx';
 import { curatedReadFailure } from '@/lib/admin-curated-read-state.mjs';
 import {
   formatPilotMetric,
   isPilotSampleReady,
   normalizePilotMetrics,
 } from '@/lib/admin-vocab-pilot-metrics-model.mjs';
+
+import styles from './admin-vocab-pilot-metrics.module.css';
 
 type Percentage = number | null;
 type Immediate = { eligible_unit_starts: number; completed_unit_starts: number; attempts: number; completion_rate_percent: Percentage; accuracy_percent: Percentage };
@@ -38,16 +46,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const messageOf = (value: unknown) => value instanceof Error ? value.message : String(value || 'lỗi không xác định');
 
 function Tile({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return <article className="avv-stat"><span>{label}</span><strong>{value}</strong><small>{hint}</small></article>;
+  return <article className={styles.tile}><span>{label}</span><strong>{value}</strong><small>{hint}</small></article>;
 }
 
 function Outcome({ id, eyebrow, title, data, delayed = false }: { id: string; eyebrow: string; title: string; data: Immediate | Delayed; delayed?: boolean }) {
   const eligible = data.eligible_unit_starts;
   const measured = delayed ? (data as Delayed).assessed_unit_starts : (data as Immediate).completed_unit_starts;
   const ready = isPilotSampleReady(eligible);
-  return <section className="avv-metric-section" aria-labelledby={id}>
-    <div className="avv-section-head"><div><p className="avv-eyebrow">{eyebrow}</p><h2 id={id}>{title}</h2></div><span className={`avv-sample ${ready ? 'is-ready' : 'is-early'}`}>{ready ? 'Đủ mẫu tối thiểu để đọc xu hướng' : `Mẫu sớm · ${eligible}/10 unit-start đủ hạn`}</span></div>
-    <div className="avv-stats-grid">
+  return <section className={styles.metricSection} aria-labelledby={id}>
+    <div className={styles.sectionHead}><div><p className={styles.eyebrow}>{eyebrow}</p><h2 id={id}>{title}</h2></div><span className={cx(styles.pill, ready ? styles.pillOk : styles.pillWarn)}>{ready ? 'Đủ mẫu tối thiểu để đọc xu hướng' : `Mẫu sớm · ${eligible}/10 unit-start đủ hạn`}</span></div>
+    <div className={styles.statsGrid}>
       <Tile label="Đủ cửa sổ đo" value={formatPilotMetric(eligible)} hint={delayed ? 'Chỉ cohort đã đi hết toàn bộ cửa sổ' : 'Đã đủ 24 giờ từ lần bắt đầu'} />
       <Tile label={delayed ? 'Có kiểm tra lại' : 'Hoàn tất bài học'} value={formatPilotMetric(measured)} hint={delayed ? 'Không tính chưa làm thành sai' : 'Đã thử đủ bài tập của đúng phiên bản'} />
       <Tile label={delayed ? 'Tỷ lệ kiểm tra lại' : 'Tỷ lệ hoàn tất'} value={formatPilotMetric(delayed ? (data as Delayed).followup_rate_percent : (data as Immediate).completion_rate_percent, '%')} hint="Mẫu số chỉ gồm cohort đủ hạn" />
@@ -139,21 +147,33 @@ export function AdminVocabPilotMetrics() {
     } finally { setSaving(false); }
   };
 
-  return <main className="avv-shell avv-stats-shell avv-pilot-shell">
-    <header className="avv-stats-hero"><div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Từ vựng tinh chọn · Thí điểm</p><h1>Learning outcomes, không phải page views</h1><p>Đo completion tức thời, delayed check ngày 7 và retention ngày 28 từ các lượt làm bài đã lưu. Mẫu chưa đủ được giữ ở trạng thái “chưa kết luận”.</p></div><div className="avv-stats-actions"><label>Khoảng cohort<select value={days} disabled={loading} onChange={(event) => changeDays(event.target.value)}>{PERIODS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><button className="btn-secondary" disabled={loading} type="button" onClick={() => void load(days)}>{loading ? 'Đang tải…' : readPhase === 'error' || readPhase === 'unavailable' ? 'Thử lại số liệu' : 'Làm mới'}</button></div></header>
-    {error ? <div className="avv-banner is-error" role="alert"><strong>{readPhase === 'unavailable' ? 'Pilot Metrics chưa khả dụng trên môi trường này' : 'Chưa đọc được số liệu pilot'}</strong><p>{error}</p><span>Chưa thể kết luận số liệu hoặc thay đổi cohort cho tới khi đọc thành công.</span></div> : null}
-    {notice ? <div className={`avv-banner is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
-    {loading && !metrics ? <div className="avv-state" role="status">Đang tổng hợp dữ liệu học…</div> : null}
+  return <AdminV2Page className={cx('avv-pilot-shell', styles.shell)}>
+    <AdminV2Header
+      backHref="/admin/vocab"
+      backLabel="← Không gian Từ vựng"
+      eyebrow="Từ vựng tinh chọn · Thí điểm"
+      title="Learning outcomes, không phải page views"
+      subtitle="Đo completion tức thời, delayed check ngày 7 và retention ngày 28 từ các lượt làm bài đã lưu. Mẫu chưa đủ được giữ ở trạng thái “chưa kết luận”."
+      actions={
+        <div className={styles.heroActions}>
+          <label className={styles.field}>Khoảng cohort<select value={days} disabled={loading} onChange={(event) => changeDays(event.target.value)}>{PERIODS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+          <Button variant="secondary" disabled={loading} onClick={() => void load(days)}>{loading ? 'Đang tải…' : readPhase === 'error' || readPhase === 'unavailable' ? 'Thử lại số liệu' : 'Làm mới'}</Button>
+        </div>
+      }
+    />
+    {error ? <div className={cx(styles.banner, styles.bannerError)} role="alert"><strong>{readPhase === 'unavailable' ? 'Pilot Metrics chưa khả dụng trên môi trường này' : 'Chưa đọc được số liệu pilot'}</strong><p>{error}</p><span>Chưa thể kết luận số liệu hoặc thay đổi cohort cho tới khi đọc thành công.</span></div> : null}
+    {notice ? <div className={cx(styles.banner, notice.kind === 'error' ? styles.bannerError : styles.bannerSuccess)} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
+    {loading && !metrics ? <div className={styles.state} role="status">Đang tổng hợp dữ liệu học…</div> : null}
     {metrics && readPhase === 'ready' ? <>
-      <section className="avv-pilot-flags" aria-label="Rollout gates"><div><span>Cohort đang bật</span><strong>{formatPilotMetric(metrics.cohort.enabled_users)}</strong><small>{metrics.cohort.learners_started} học viên đã bắt đầu · {metrics.cohort.unit_starts} unit-start trong {metrics.period_days} ngày</small></div>{Object.entries(metrics.runtime_flags).map(([key, enabled]) => <span className={`adm-status-pill ${enabled ? 'is-live' : 'is-readonly'}`} key={key}>{FLAG_LABELS[key] || key}: {enabled ? 'ON' : 'OFF'}</span>)}</section>
+      <section className={styles.flagsBar} aria-label="Rollout gates"><div className={styles.cohortSummary}><span>Cohort đang bật</span><strong>{formatPilotMetric(metrics.cohort.enabled_users)}</strong><small>{metrics.cohort.learners_started} học viên đã bắt đầu · {metrics.cohort.unit_starts} unit-start trong {metrics.period_days} ngày</small></div>{Object.entries(metrics.runtime_flags).map(([key, enabled]) => <span className={cx(styles.pill, enabled && styles.pillOk)} key={key}>{FLAG_LABELS[key] || key}: {enabled ? 'ON' : 'OFF'}</span>)}</section>
       <Outcome id="pilot-immediate" eyebrow="0–24 giờ" title="Hoàn tất và kiểm soát ban đầu" data={metrics.immediate} />
       <Outcome id="pilot-day7" eyebrow="Ngày 6–10" title="Kiểm tra lại khoảng ngày 7" data={metrics.day7} delayed />
       <Outcome id="pilot-day28" eyebrow="Ngày 25–35" title="Kiểm tra ghi nhớ khoảng ngày 28" data={metrics.day28} delayed />
-      <section className="avv-metric-section" aria-labelledby="pilot-recommendations"><div className="avv-section-head"><div><p className="avv-eyebrow">Speaking → Học từ vựng</p><h2 id="pilot-recommendations">Vòng đời đề xuất học</h2></div><p>Đã mở là lượt mở từ đề xuất; hoàn tất có thể đến từ mọi lối vào bài học. Cả hai đều theo vòng đời từ máy chủ.</p></div><div className="avv-stats-grid"><Tile label="Đã tạo" value={formatPilotMetric(metrics.recommendations.created)} hint="Đề xuất đã lưu" /><Tile label="Đã mở từ đề xuất" value={formatPilotMetric(metrics.recommendations.opened)} hint={formatPilotMetric(metrics.recommendations.open_rate_percent, '%')} /><Tile label="Đã hoàn tất bài học" value={formatPilotMetric(metrics.recommendations.completed)} hint={formatPilotMetric(metrics.recommendations.completion_rate_percent, '%')} /><Tile label="Đã bỏ qua" value={formatPilotMetric(metrics.recommendations.dismissed)} hint="Chưa có nút bỏ qua ở bản V1" /></div></section>
-      <section className="avv-metric-section"><div className="avv-section-head"><div><p className="avv-eyebrow">Rà soát nội dung</p><h2>Theo bài học từ vựng</h2></div><p>Không xếp hạng bài học khi số mẫu còn nhỏ; bảng giúp phát hiện nội dung cần kiểm tra.</p></div><div className="avv-table-wrap"><table className="avv-table avv-pilot-table"><thead><tr><th>Bài học</th><th>Đã bắt đầu</th><th>Tức thời</th><th>Ngày 7</th><th>Ngày 28</th></tr></thead><tbody>{metrics.units.length ? metrics.units.map((unit) => <tr key={unit.unit_slug}><td data-label="Bài học"><strong>{unit.display_headword}</strong><small>{unit.unit_slug}</small></td><td data-label="Đã bắt đầu">{unit.started}</td><td data-label="Tức thời">{unit.immediate_completed}/{unit.immediate_eligible}</td><td data-label="Ngày 7">{unit.day7_assessed}/{unit.day7_eligible}<small>{formatPilotMetric(unit.day7_accuracy_percent, '%')} độ chính xác</small></td><td data-label="Ngày 28">{unit.day28_assessed}/{unit.day28_eligible}<small>{formatPilotMetric(unit.day28_accuracy_percent, '%')} độ chính xác</small></td></tr>) : <tr><td colSpan={5} data-label="Trạng thái">Chưa có lượt bắt đầu bài học trong khoảng đã chọn.</td></tr>}</tbody></table></div></section>
-      <section className="avv-pilot-definitions"><h2>Cách đọc đúng</h2><dl><div><dt>Tức thời</dt><dd>24 giờ đầu sau lượt làm đầu tiên; tính hoàn tất khi đã thử đủ bài tập của đúng phiên bản đang phát hành.</dd></div><div><dt>Ngày 7</dt><dd>Lượt làm từ ngày 6 đến trước ngày 10. Chỉ nhóm thí điểm đã đi hết 10 ngày mới vào mẫu số.</dd></div><div><dt>Ngày 28</dt><dd>Lượt làm từ ngày 25 đến trước ngày 35. Chỉ nhóm thí điểm đã đi hết 35 ngày mới vào mẫu số.</dd></div><div><dt>Chưa đủ dữ liệu</dt><dd>Giữ nguyên trạng thái chưa có số liệu; tuyệt đối không hiển thị thành 0% hoặc kết luận thất bại.</dd></div></dl><small>Cập nhật số liệu lúc {new Date(metrics.computed_at).toLocaleString('vi-VN')}.</small></section>
+      <section className={styles.metricSection} aria-labelledby="pilot-recommendations"><div className={styles.sectionHead}><div><p className={styles.eyebrow}>Speaking → Học từ vựng</p><h2 id="pilot-recommendations">Vòng đời đề xuất học</h2></div><p>Đã mở là lượt mở từ đề xuất; hoàn tất có thể đến từ mọi lối vào bài học. Cả hai đều theo vòng đời từ máy chủ.</p></div><div className={styles.statsGrid}><Tile label="Đã tạo" value={formatPilotMetric(metrics.recommendations.created)} hint="Đề xuất đã lưu" /><Tile label="Đã mở từ đề xuất" value={formatPilotMetric(metrics.recommendations.opened)} hint={formatPilotMetric(metrics.recommendations.open_rate_percent, '%')} /><Tile label="Đã hoàn tất bài học" value={formatPilotMetric(metrics.recommendations.completed)} hint={formatPilotMetric(metrics.recommendations.completion_rate_percent, '%')} /><Tile label="Đã bỏ qua" value={formatPilotMetric(metrics.recommendations.dismissed)} hint="Chưa có nút bỏ qua ở bản V1" /></div></section>
+      <section className={styles.metricSection}><div className={styles.sectionHead}><div><p className={styles.eyebrow}>Rà soát nội dung</p><h2>Theo bài học từ vựng</h2></div><p>Không xếp hạng bài học khi số mẫu còn nhỏ; bảng giúp phát hiện nội dung cần kiểm tra.</p></div><div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Bài học</th><th>Đã bắt đầu</th><th>Tức thời</th><th>Ngày 7</th><th>Ngày 28</th></tr></thead><tbody>{metrics.units.length ? metrics.units.map((unit) => <tr key={unit.unit_slug}><td data-label="Bài học"><strong>{unit.display_headword}</strong><small>{unit.unit_slug}</small></td><td data-label="Đã bắt đầu">{unit.started}</td><td data-label="Tức thời">{unit.immediate_completed}/{unit.immediate_eligible}</td><td data-label="Ngày 7">{unit.day7_assessed}/{unit.day7_eligible}<small>{formatPilotMetric(unit.day7_accuracy_percent, '%')} độ chính xác</small></td><td data-label="Ngày 28">{unit.day28_assessed}/{unit.day28_eligible}<small>{formatPilotMetric(unit.day28_accuracy_percent, '%')} độ chính xác</small></td></tr>) : <tr><td colSpan={5} data-label="Trạng thái">Chưa có lượt bắt đầu bài học trong khoảng đã chọn.</td></tr>}</tbody></table></div></section>
+      <section className={styles.definitions}><h2>Cách đọc đúng</h2><dl><div><dt>Tức thời</dt><dd>24 giờ đầu sau lượt làm đầu tiên; tính hoàn tất khi đã thử đủ bài tập của đúng phiên bản đang phát hành.</dd></div><div><dt>Ngày 7</dt><dd>Lượt làm từ ngày 6 đến trước ngày 10. Chỉ nhóm thí điểm đã đi hết 10 ngày mới vào mẫu số.</dd></div><div><dt>Ngày 28</dt><dd>Lượt làm từ ngày 25 đến trước ngày 35. Chỉ nhóm thí điểm đã đi hết 35 ngày mới vào mẫu số.</dd></div><div><dt>Chưa đủ dữ liệu</dt><dd>Giữ nguyên trạng thái chưa có số liệu; tuyệt đối không hiển thị thành 0% hoặc kết luận thất bại.</dd></div></dl><small>Cập nhật số liệu lúc {new Date(metrics.computed_at).toLocaleString('vi-VN')}.</small></section>
     </> : null}
-    <section className="avv-flag" aria-labelledby="pilot-cohort-title"><div><p className="avv-eyebrow">Nhóm thử nghiệm đã lưu</p><h2 id="pilot-cohort-title">Quyền thí điểm từ vựng</h2><p>Thay đổi quyền tham gia và ghi nhật ký được lưu cùng nhau. Sau đó số lượng học viên được đọc lại để đối chiếu.</p></div><div className="avv-flag__controls"><label htmlFor="pilot-user-id">User ID</label><input id="pilot-user-id" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="00000000-0000-4000-8000-000000000000" autoComplete="off" /><div><button className="btn-primary" disabled={saving || loading || readPhase !== 'ready'} type="button" onClick={() => requestCohortChange(true)}>Thêm vào pilot</button><button className="btn-danger" disabled={saving || loading || readPhase !== 'ready'} type="button" onClick={() => requestCohortChange(false)}>Rút khỏi pilot</button></div></div></section>
+    <section className={styles.cohortCard} aria-labelledby="pilot-cohort-title"><div><p className={styles.eyebrow}>Nhóm thử nghiệm đã lưu</p><h2 id="pilot-cohort-title">Quyền thí điểm từ vựng</h2><p>Thay đổi quyền tham gia và ghi nhật ký được lưu cùng nhau. Sau đó số lượng học viên được đọc lại để đối chiếu.</p></div><div className={styles.cohortControls}><label className={styles.field} htmlFor="pilot-user-id">User ID<input id="pilot-user-id" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="00000000-0000-4000-8000-000000000000" autoComplete="off" /></label><div className={styles.cohortActions}><Button variant="primary" disabled={saving || loading || readPhase !== 'ready'} onClick={() => requestCohortChange(true)}>Thêm vào pilot</Button><Button variant="danger" disabled={saving || loading || readPhase !== 'ready'} onClick={() => requestCohortChange(false)}>Rút khỏi pilot</Button></div></div></section>
     <ConfirmDialog
       open={confirmCohort !== null}
       tone={confirmCohort?.enabled === false ? 'warning' : 'default'}
@@ -173,5 +193,5 @@ export function AdminVocabPilotMetrics() {
         if (pending) void setCohort(pending.enabled, pending.userId);
       }}
     />
-  </main>;
+  </AdminV2Page>;
 }
