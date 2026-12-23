@@ -1,18 +1,17 @@
 """Read independently published synthetic audio without replacing source assets."""
 from functools import lru_cache
-import json
-from pathlib import Path
 from typing import Callable
 
 from fastapi import HTTPException
 from models.listening_source_audio import SourceAudioResponse
+from services import private_content
 
-CATALOG_PATH = Path(__file__).resolve().parents[1] / "content/listening/80-days-audio-variants-v1.json"
+CATALOG_PATH = "listening/80-days-audio-variants-v1.json"
 
 
 @lru_cache(maxsize=1)
 def audio_catalog() -> dict:
-    data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    data = private_content.store.read_json(CATALOG_PATH)
     if data.get("schema") != "80-days-audio-variants/1" or [row.get("day") for row in data["days"]] != list(range(1, 81)):
         raise ValueError("Invalid audio catalog")
     for row in data["days"]:

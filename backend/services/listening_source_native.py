@@ -9,12 +9,12 @@ from __future__ import annotations
 from functools import lru_cache
 import hashlib
 import json
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from models.listening_source_collection import SourceInstruction, SourceNativePresentation, SourceOption, SourceResponseField
+from services import private_content
 
-CONTENT = Path(__file__).resolve().parents[1] / "content/listening/80-days-native-v1.json"
+CONTENT = "listening/80-days-native-v1.json"
 SVG_TAGS = frozenset({"svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "title", "desc", "defs", "marker"})
 SVG_ATTRIBUTES = frozenset({"xmlns", "viewBox", "width", "height", "x", "y", "x1", "x2", "y1", "y2", "cx", "cy", "r", "rx", "ry", "d", "points", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline", "transform", "opacity", "fill-opacity", "stroke-opacity", "id", "marker-end", "marker-start", "markerWidth", "markerHeight", "refX", "refY", "orient", "role", "aria-labelledby", "aria-label"})
 
@@ -46,7 +46,7 @@ def block_digest(block: dict) -> str:
 
 @lru_cache(maxsize=1)
 def revision() -> dict:
-    content = json.loads(CONTENT.read_text(encoding="utf-8"))
+    content = private_content.store.read_json(CONTENT)
     if content.get("schema_version") != "80-days-native/1":
         raise ValueError("Invalid native source revision")
     for row in content["blocks"].values():

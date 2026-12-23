@@ -10,18 +10,17 @@ from __future__ import annotations
 
 from functools import lru_cache
 import hashlib
-import json
-from pathlib import Path
 import re
+from services import private_content
 
-CONTENT = Path(__file__).resolve().parents[1] / "content/listening/80-days-text-overrides-v1.json"
+CONTENT = "listening/80-days-text-overrides-v1.json"
 FIELDS = re.compile(r"^(instruction\.source_en|description|options\.[A-Za-z0-9]+)$")
 CJK = re.compile("[　-〿぀-ヿ㐀-䶿一-鿿가-힯＀-￯]")
 
 
 @lru_cache(maxsize=1)
 def revision() -> dict:
-    content = json.loads(CONTENT.read_text(encoding="utf-8"))
+    content = private_content.store.read_json(CONTENT)
     if content.get("schema_version") != "80-days-text-overrides/1":
         raise ValueError("Invalid source text override revision")
     index = {}

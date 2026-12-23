@@ -1,15 +1,14 @@
 """Public timing-free clip projection; immutable original bindings stay private."""
 from functools import lru_cache
-import json
-from pathlib import Path
 from fastapi import HTTPException
 from models.listening_source_audio import SourceQuestionClip
+from services import private_content
 
-CONTENT = Path(__file__).resolve().parents[1] / 'content/listening/80-days-original-clips-v1.json'
+CONTENT = 'listening/80-days-original-clips-v1.json'
 
 @lru_cache(maxsize=1)
 def clip_catalog():
-    content = json.loads(CONTENT.read_text(encoding='utf-8'))
+    content = private_content.store.read_json(CONTENT)
     if content.get('schema') != '80-days-original-clips/1' or len({row['item_id'] for row in content['clips']}) != len(content['clips']):
         raise ValueError('Invalid original clip inventory')
     return content
