@@ -216,7 +216,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/writing_student.py", "_persist_flagged_submission", "cur"): (1, DB_VALUE),
     ("routers/writing_student.py", "_replay_committed_submission", "assignment.get('status', 'unknown')"): (1, DB_VALUE),
     ("routers/writing_student.py", "claim_writing_assignment_renderer_affinity", "assignment['status']"): (1, DB_VALUE),
-    ("routers/writing_student.py", "log_paste", "a_resp.data[0]['status']"): (1, DB_VALUE),
+    ("routers/writing_student.py", "_log_paste_sync", "a_resp.data[0]['status']"): (1, DB_VALUE),
     ("routers/writing_student.py", "start_assignment", "row['status']"): (1, DB_VALUE),
     ("routers/writing_student.py", "submit_my_assignment", "cur"): (1, DB_VALUE),
     ("routers/writing_student.py", "upsert_my_draft", "assignment['status']"): (1, DB_VALUE),
