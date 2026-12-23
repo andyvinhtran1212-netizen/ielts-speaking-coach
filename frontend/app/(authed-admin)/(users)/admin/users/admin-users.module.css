@@ -1,0 +1,471 @@
+/*
+ * Styles for /admin/users (mục 673 · D-799).
+ * Uses ONLY --av2-* tokens declared in styles/av2/tokens.css (zero hex, zero --av-*, zero shadow).
+ * Scoped under .shell (.au-shell) so /admin/activation-codes (mục 674) is unaffected.
+ */
+
+.shell.shell {
+  gap: var(--av2-space-7);
+}
+
+.header.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--av2-space-6);
+  padding-bottom: var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.eyebrow {
+  margin: 0 0 var(--av2-space-2);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.header h1 {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-40);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+}
+
+.header p:last-child {
+  margin: var(--av2-space-2) 0 0;
+  max-width: 68ch;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-15);
+}
+
+.headerMeta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  font-size: var(--av2-fs-13);
+}
+
+.headerMeta span {
+  color: var(--av2-muted);
+}
+
+.headerMeta strong {
+  color: var(--av2-ink);
+  overflow-wrap: anywhere;
+}
+
+.relatedLink {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.relatedLink a {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.shell.shell :global(.au-pane) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+}
+
+.shell.shell :global(.au-stat-grid) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.shell.shell :global(.au-stat) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.shell.shell :global(.au-stat) span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.au-stat) strong {
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.shell.shell :global(.au-banner),
+.shell.shell :global(.au-inline-warning),
+.shell.shell :global(.au-inline-error) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-left-width: var(--av2-rule-strong-w);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.au-banner.is-success) {
+  border-color: var(--av2-ok);
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+}
+
+.shell.shell :global(.au-banner.is-error),
+.shell.shell :global(.au-inline-error) {
+  border-color: var(--av2-danger);
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
+}
+
+.shell.shell :global(.au-inline-warning) {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+}
+
+.shell.shell :global(.au-toolbar) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.shell.shell :global(.au-field) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.au-field) small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-regular);
+}
+
+.shell.shell :is(input, select, textarea) {
+  min-height: var(--av2-control-sm);
+  padding: var(--av2-space-2) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-regular);
+}
+
+.shell.shell textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+
+.shell.shell :global(.au-state),
+.shell.shell :global(.au-empty) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-w) dashed var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  text-align: center;
+}
+
+.shell.shell :global(.au-empty) strong {
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-table-scroll) {
+  width: 100%;
+  overflow-x: auto;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.shell.shell :global(.au-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av2-fs-13);
+}
+
+.shell.shell :global(.au-table) th,
+.shell.shell :global(.au-table) td {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.shell.shell :global(.au-table) thead th {
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.shell.shell :global(.au-table) tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.shell.shell :global(.au-sort) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--av2-muted);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.shell.shell :global(.au-sort.is-active) {
+  color: var(--av2-accent);
+}
+
+.shell.shell :global(.au-user-cell),
+.shell.shell :global(.au-code-cell) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+}
+
+.shell.shell :global(.au-user-cell) strong {
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-user-cell) span,
+.shell.shell :global(.au-muted),
+.shell.shell :global(.au-code-cell) span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  overflow-wrap: anywhere;
+}
+
+.shell.shell :global(.au-warning-text) {
+  color: var(--av2-mark);
+  font-weight: var(--av2-fw-strong);
+  font-size: var(--av2-fs-12);
+}
+
+.shell.shell :global(.au-cohort-list) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+}
+
+.shell.shell :global(.adm-chip),
+.shell.shell :global(.au-role),
+.shell.shell :global(.adm-status-pill) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+}
+
+.shell.shell :global(.adm-status-pill.is-active) {
+  border-color: var(--av2-ok);
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+}
+
+.shell.shell :global(.adm-status-pill.is-revoked) {
+  border-color: var(--av2-danger);
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
+}
+
+.shell.shell :global(.adm-status-pill.is-inactive) {
+  border-color: var(--av2-rule);
+  background: var(--av2-off);
+  color: var(--av2-muted);
+}
+
+.shell.shell :global(.adm-status-pill.is-draft) {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+}
+
+.shell.shell :global(.au-number) {
+  font-variant-numeric: tabular-nums;
+}
+
+.shell.shell :global(.au-row-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-2);
+  min-width: 180px;
+}
+
+.shell.shell :global(.adm-btn-primary),
+.shell.shell :global(.adm-btn-secondary),
+.shell.shell :global(.adm-btn-danger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.shell.shell :global(.adm-btn-primary) {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.shell.shell :global(.adm-btn-primary):hover:not(:disabled) {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+}
+
+.shell.shell :global(.adm-btn-secondary) {
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.adm-btn-secondary):hover:not(:disabled) {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.shell.shell :global(.adm-btn-danger) {
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.shell.shell :is(:global(.adm-btn-primary), :global(.adm-btn-secondary), :global(.adm-btn-danger)):disabled {
+  background: var(--av2-off);
+  border-color: var(--av2-rule);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.shell.shell :global(.au-dialog) {
+  background: var(--av2-surface);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.au-dialog__head) h2 {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+}
+
+.shell.shell :global(.au-dialog__description) {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.au-permissions) {
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.shell.shell :global(.au-form-grid) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-4);
+}
+
+@media (max-width: 1024px) {
+  .shell.shell :global(.au-stat-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .header h1 {
+    font-size: var(--av2-fs-24);
+  }
+
+  .headerMeta {
+    align-items: flex-start;
+    width: 100%;
+  }
+
+  .shell.shell :global(.au-stat-grid),
+  .shell.shell :global(.au-form-grid) {
+    grid-template-columns: 1fr;
+  }
+
+  .shell.shell :is(input, select, :global(.adm-btn-primary), :global(.adm-btn-secondary), :global(.adm-btn-danger)) {
+    min-height: var(--av2-control-md);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell.shell * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

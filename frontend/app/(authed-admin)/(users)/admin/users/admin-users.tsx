@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import { normalizeCohortsPayload } from '@/lib/admin-users-model.mjs';
 
 import type { AdminCohort } from './admin-user-types';
 import { AdminUsersPanel } from './admin-users-panel';
+import styles from './admin-users.module.css';
 import { messageOf } from './admin-user-ui';
 
 // ADMINIA-0074 FR-048: activation codes moved to their own ledger page,
@@ -39,22 +42,22 @@ export function AdminUsers() {
   }, [profile.id, loadCohorts]);
 
   return (
-    <main className="au-shell">
-      <header className="au-header">
+    <AdminV2Page className={cx('au-shell', styles.shell)}>
+      <header className={cx('au-header', styles.header)}>
         <div>
-          <p className="au-eyebrow">Quản trị tài khoản</p>
+          <p className={cx('au-eyebrow', styles.eyebrow)}>Quản trị tài khoản</p>
           <h1>Người dùng</h1>
           <p>Quản lý tài khoản đăng nhập, phân quyền và bảo mật phiên từ cùng một nguồn dữ liệu backend.</p>
         </div>
-        <div className="au-header__meta">
+        <div className={cx('au-header__meta', styles.headerMeta)}>
           <span>Admin đang thao tác</span>
           <strong>{profile.email || profile.id}</strong>
         </div>
       </header>
 
-      <p className="au-related-link">Mã kích hoạt nằm ở trang riêng: <a href="/admin/activation-codes">Mở sổ tra cứu mã kích hoạt</a> · Hồ sơ học viên, xếp lớp và nhập CSV nằm ở trang riêng: <a href="/admin/students">Mở danh bạ học viên</a></p>
+      <p className={cx('au-related-link', styles.relatedLink)}>Mã kích hoạt nằm ở trang riêng: <a href="/admin/activation-codes">Mở sổ tra cứu mã kích hoạt</a> · Hồ sơ học viên, xếp lớp và nhập CSV nằm ở trang riêng: <a href="/admin/students">Mở danh bạ học viên</a></p>
 
       <AdminUsersPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} />
-    </main>
+    </AdminV2Page>
   );
 }
