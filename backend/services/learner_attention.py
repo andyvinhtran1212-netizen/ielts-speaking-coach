@@ -215,8 +215,17 @@ def class_work(student_ids: Iterable[str], now: datetime,
     any evidence is read; it is filtered in the query. Work of an archived
     class (``is_active`` false and ``archived_at`` set, as
     ``class_archive_service`` reads it) is left out: it is history, not
-    something the learner can still hand in. Raises when a table cannot be
-    read.
+    something the learner can still hand in. Unsubmitted class-assignment items
+    (including ``unconfirmed``) for a ``(student_id, cohort_id)`` pair where the
+    learner has left (``is_active = false`` and ``left_at IS NOT NULL``) are
+    also left out — before, after, or with no deadline — checked only after
+    durable hand-in evidence is applied and only when at least one learner has
+    an unsubmitted item. Submitted items from a left class, standalone
+    ``writing_assignments`` (``wa:``), rejoined memberships, and learners with
+    no membership row are all kept. Because submitted rows of departed learners
+    stay in the denominator while their unsubmitted rows are omitted, the 7-day
+    on-time rate (``staff_attention.on_time_rate``) edges slightly higher.
+    Raises when a table cannot be read.
 
     Each row: ``{item_id, assignment_id, cohort_id, title, due_at,
     submitted_at, handed_in, unconfirmed}`` with datetimes (``due_at`` may be
@@ -325,6 +334,24 @@ def class_work(student_ids: Iterable[str], now: datetime,
             "due_at": due, "submitted_at": submitted, "unconfirmed": unconfirmed,
             "handed_in": not unconfirmed and (submitted is not None or item.get("state") in ("submitted", "graded")),
         })
+    pending_sids = sorted({
+        sid for sid, rows in out.items()
+        if any(not row["handed_in"] for row in rows)
+    })
+    if pending_sids:
+        from services.class_membership_service import left_memberships_for_students
+
+        left_pairs = _timed(
+            timings,
+            f"{sub_pfx}left_memberships",
+            lambda: left_memberships_for_students(supabase_admin, pending_sids),
+        )
+        if left_pairs:
+            for sid in pending_sids:
+                out[sid] = [
+                    row for row in out[sid]
+                    if row["handed_in"] or (sid, row["cohort_id"]) not in left_pairs
+                ]
     for wa in writing_rows:
         due = _parse(wa.get("deadline"))
         submitted = _parse(wa.get("submitted_at"))

@@ -205,6 +205,37 @@ def left_memberships_for_cohort(
     return out
 
 
+def left_memberships_for_students(
+    db, student_ids: Iterable[str]
+) -> set[tuple[str, str]]:
+    """Return ``(student_id, cohort_id)`` pairs where the learner has left.
+
+    Reads ``student_cohort_memberships`` rows with ``is_active = false`` and a
+    non-null ``left_at``, chunked by ``_ID_CHUNK`` and paged via ``_paged`` to
+    mirror :func:`left_memberships_for_cohort`. Rejoined learners have
+    ``is_active = true`` and never appear; learners with no membership row are
+    omitted (treated as still in the class). Read errors propagate so callers
+    report the source unread instead of guessing.
+    """
+    ids = list(dict.fromkeys(str(value) for value in student_ids if value))
+    if not ids:
+        return set()
+    left: set[tuple[str, str]] = set()
+    for offset in range(0, len(ids), _ID_CHUNK):
+        chunk = ids[offset:offset + _ID_CHUNK]
+        rows = _paged(lambda c=chunk: db.table("student_cohort_memberships")
+                      .select("id, student_id, cohort_id, left_at")
+                      .eq("is_active", False)
+                      .not_.is_("left_at", "null")
+                      .in_("student_id", c))
+        for row in rows:
+            sid = row.get("student_id")
+            cid = row.get("cohort_id")
+            if sid and cid and row.get("left_at"):
+                left.add((str(sid), str(cid)))
+    return left
+
+
 def parse_left_at(raw: Any) -> datetime | None:
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return None
