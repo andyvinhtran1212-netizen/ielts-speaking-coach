@@ -85,6 +85,10 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
   một chỗ khi mở trình soạn. Cờ tắt: không đổi DOM, id, chuỗi, class, request hay thứ tự
   gọi API so với hôm nay. Cờ bật: cùng URL, cùng request, cùng thứ tự; chỉ lớp giao diện
   của trình soạn khác.
+  Trước chỗ rẽ có một cửa hỏi chung cho cả hai nhánh (WRITING-TIMED-START-GUARD-1): bài
+  có giờ chưa bắt đầu thì đọc `GET /my-assignments/{id}` và hỏi học viên, chỉ khi bấm
+  "Bắt đầu làm bài" mới đi tiếp các request trên. Bài không giờ và bài đã bắt đầu không
+  bị hỏi.
 - **FR-002:** Nhánh mới giữ các id mà test và luồng ghi đang dùng (`submit-modal`,
   `modal-essay-textarea`, `modal-btn-submit`, `modal-btn-save`, `modal-timer-display`);
   hộp mới có thuộc tính `data-exam-room-*` riêng (ví dụ
