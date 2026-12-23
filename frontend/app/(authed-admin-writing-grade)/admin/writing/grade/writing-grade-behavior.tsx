@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
@@ -1471,7 +1472,9 @@ export function AdminWritingGradeBehavior({
       if (typeof detail.review_active_seconds === 'number') {
         setReviewSeconds(detail.review_active_seconds);
       }
-      updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined, staleConflict: false }));
+      // Rendered at once: Lưu & bài kế leaves right after this, and the leave
+      // guard must already see the draft as saved.
+      flushSync(() => updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined, staleConflict: false })));
       setLastSaved(`Lưu lúc ${new Date().toLocaleTimeString()}`);
       setMessage('success', 'Đã lưu chỉnh sửa.'); return true;
     } catch (caught) {

@@ -248,6 +248,21 @@ describe('WRITING-GRADE-OPEN-EDIT-LOST-1 text typed in an open section', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('leaving is not asked about once the save has gone through', async () => {
+    await openPage();
+    openSection('overview');
+    fireEvent.change(boxes('overview')[0], { target: { value: TYPED } });
+    fireEvent.click(within(section('overview')).getByRole('button', { name: 'Lưu vào draft' }));
+    // Lưu & bài kế leaves in the same tick as this toast.
+    const asked: boolean[] = [];
+    Object.defineProperty(window, 'showToast', {
+      configurable: true,
+      value: vi.fn(() => { asked.push(leaveIsAsked()); }),
+    });
+    saveAll();
+    await waitFor(() => expect(asked).toEqual([false]));
+  });
+
   it('after moving to another essay, leaving is not asked about the old one', async () => {
     const view = await openPage();
     openSection('overview');
