@@ -23,6 +23,8 @@ OWNER = "00000000-0000-0000-0000-00000000bbbb"
 OTHER = "00000000-0000-0000-0000-00000000cccc"
 AUTH = {"Authorization": "Bearer fake.user.jwt"}
 _AB = [{"label": "A", "text": "a river"}, {"label": "B", "text": "a lake"}, {"label": "C", "text": "a sea"}]
+OWED = {"attempt_id": ATTEMPT_ID, "post_test_capture_required": True,
+        "question_states": [{"question_number": 1, "blank": True}]}
 _TWO = "Which TWO places are named?"
 
 
@@ -206,7 +208,7 @@ def test_same_gate_as_the_review_for_admins_too(world):
         world.attempt["status"] = "in_progress"
         assert world.recheck(1, "colour").status_code == 409
         world.attempt["status"] = "submitted"
-        world.confidence = {"post_test_capture_required": True}
+        world.confidence = OWED
         assert world.recheck(1, "colour").status_code == 409
         world.confidence = None
         world.attempt["sitting_id"], world.sealed = "s1", True
@@ -219,7 +221,7 @@ def test_the_review_keeps_its_own_gate_and_its_admin_bypass(world):
     world.caller = OTHER
     assert world.review().status_code == 403
     world.caller = OWNER
-    world.confidence = {"post_test_capture_required": True}
+    world.confidence = OWED
     assert world.review().status_code == 409
     world.confidence = None
     world.attempt["sitting_id"], world.sealed = "s1", True
@@ -237,7 +239,7 @@ def test_retry_allowed_follows_the_recheck_gate(world):
     assert world.review().json()["retry_allowed"] is True
     world.admin = True
     assert world.review().json()["retry_allowed"] is True  # an admin's own open attempt
-    world.confidence = {"post_test_capture_required": True}
+    world.confidence = OWED
     assert world.review().json()["retry_allowed"] is False
     world.confidence = None
     world.attempt["sitting_id"], world.sealed = "s1", True
