@@ -107,6 +107,7 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/courses/{slug}/preview/{lesson_code}"): "FR-049: a stranger reads a preview lesson; a token only adds learner_href; rate limited per hashed IP",
     ("GET", "/api/me/courses"): "caller's own courses and credits, read before activation (pending online enrollment)",
     ("GET", "/api/me/credits"): "caller's own credit history (read-only), visible before activation",
+    ("GET", "/api/me/credits/summary"): "caller's own top-bar AI credit balance summary (read-only), visible before activation (mục 690 · D-812)",
     ("POST", "/api/enrollment-orders"): "an online enrollee creates the order that, once confirmed, activates them",
     ("GET", "/api/enrollment-orders/me"): "caller's own enrollment orders, read before the confirm that activates",
     ("GET", "/api/enrollment-orders/{order_code}"): "caller's own order page with the transfer details",

@@ -15,9 +15,10 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import BaseModel
 
 from config import settings
 from database import supabase_admin
@@ -340,3 +341,99 @@ async def my_credits(
         logger.warning("[me] credits read failed user=%s: %s", user.get("id"), exc)
         raise _error(503, "access_unavailable", "Chưa tải được lịch sử lượt chấm. Bạn thử lại sau ít phút nhé.")
     return build_credit_history(ledger, sources, courses, total, limit, cursor_id)
+
+
+# ── /api/me/credits/summary (TOPBAR-CREDITS-1 · mục 690 · D-812) ─────────
+
+CreditsSummaryStatus = Literal["metered", "not_metered", "unknown", "none"]
+_CLASS_KINDS = ("class", "repractice")
+
+
+class CreditsSummaryOut(BaseModel):
+    status: CreditsSummaryStatus
+    remaining: Optional[int] = None
+
+
+def build_credits_summary(
+    bal_items,
+    features_by_product: dict,
+    *,
+    speaking_metered: bool,
+    writing_metered: bool,
+    now: datetime,
+) -> dict:
+    """Compute the top-bar AI credits summary per mục 690 · D-812 Bản 1.1.
+
+    A currently usable entitlement counts once when it opens speaking or writing
+    AND either (that skill is metered for self-practice OR its product_kind is
+    ``class`` / ``repractice``). When nothing qualifies, return ``none`` if at
+    least one skill is still metered, otherwise ``not_metered``.
+    """
+    from services import credits as credits_svc
+
+    eligible: list[dict] = []
+    for item in bal_items or ():
+        if not isinstance(item, dict):
+            continue
+        usable_from = ent.parse_ts(item.get("usable_from"))
+        if usable_from is not None and usable_from > now:
+            continue
+        pid = str(item.get("product_id") or "")
+        features = (features_by_product or {}).get(pid) or ()
+        opens_speaking = "speaking" in features
+        opens_writing = "writing" in features
+        if not (opens_speaking or opens_writing):
+            continue
+        is_class_pkg = item.get("product_kind") in _CLASS_KINDS
+        if is_class_pkg or (speaking_metered and opens_speaking) or (writing_metered and opens_writing):
+            eligible.append(item)
+
+    if not eligible:
+        status: CreditsSummaryStatus = "none" if (speaking_metered or writing_metered) else "not_metered"
+        return {"status": status, "remaining": None}
+
+    # Reuse credits.skill_balance without double-counting dual-skill packages.
+    speaking_sum = credits_svc.skill_balance(eligible, features_by_product, "speaking", now)
+    writing_only = [
+        item for item in eligible
+        if "speaking" not in ((features_by_product or {}).get(str(item.get("product_id") or "")) or ())
+    ]
+    writing_sum = credits_svc.skill_balance(writing_only, features_by_product, "writing", now)
+    return {"status": "metered", "remaining": speaking_sum + writing_sum}
+
+
+def _credits_summary_sync(user_id: str) -> dict:
+    from services import credits as credits_svc
+
+    speaking_plan = credits_svc.charge_plan(user_id, "speaking_grading")
+    if speaking_plan.reason == "flag_off":
+        return {"status": "not_metered", "remaining": None}
+    writing_plan = credits_svc.charge_plan(user_id, "writing_grading")
+    if writing_plan.reason == "flag_off":
+        return {"status": "not_metered", "remaining": None}
+
+    balance = fetch_credit_balance(user_id)
+    bal_items = balance.get("items") or []
+    product_ids = [
+        item.get("product_id")
+        for item in bal_items
+        if isinstance(item, dict) and item.get("product_id")
+    ]
+    features_by_product = credits_svc.fetch_product_features(product_ids)
+    return build_credits_summary(
+        bal_items,
+        features_by_product,
+        speaking_metered=speaking_plan.metered,
+        writing_metered=writing_plan.metered,
+        now=datetime.now(timezone.utc),
+    )
+
+
+@router.get("/credits/summary", response_model=CreditsSummaryOut)
+async def my_credits_summary(authorization: Optional[str] = Header(None)):
+    user = await get_supabase_user(authorization)
+    try:
+        return await asyncio.to_thread(_credits_summary_sync, str(user["id"]))
+    except Exception as exc:
+        logger.warning("[me] credits summary failed user=%s: %s", user.get("id"), type(exc).__name__)
+        return {"status": "unknown", "remaining": None}

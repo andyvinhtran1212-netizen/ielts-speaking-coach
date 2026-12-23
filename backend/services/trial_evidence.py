@@ -99,6 +99,7 @@ REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/library/writing-samples/{slug}"),
     ("GET", "/api/me/courses"),
     ("GET", "/api/me/credits"),
+    ("GET", "/api/me/credits/summary"),
     ("GET", "/api/me/open-alerts"),
     ("GET", "/api/public-stats"),
     ("GET", "/api/public/site-info"),
