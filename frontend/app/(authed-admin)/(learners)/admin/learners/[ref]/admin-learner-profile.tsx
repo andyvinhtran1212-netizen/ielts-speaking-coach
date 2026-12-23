@@ -322,7 +322,10 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       {tab === 'khoa-va-quyen' ? (
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
       ) : tab === 'hoc-tap' ? (
-        <LearnerAttemptsTab learnerRef={learnerRef} />
+        <LearnerAttemptsTab
+          learnerRef={learnerRef}
+          showSpeakingProgress4w={admin?.role !== 'instructor'}
+        />
       ) : tab === 'ghi-chu' ? (
         <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} />
       ) : tab === 'nhat-ky' ? (
