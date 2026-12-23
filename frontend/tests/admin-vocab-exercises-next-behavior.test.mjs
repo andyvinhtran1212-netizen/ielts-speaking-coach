@@ -50,6 +50,5 @@ describe('Admin Vocabulary Exercises native ownership', () => {
     assert.match(CLIENT, /role="tablist"/);
     assert.match(CLIENT, /aria-selected=\{status === item\}/);
     assert.match(CLIENT, /ArrowLeft/);
-    assert.match(CLIENT, /aria-modal="true"/);
   });
 });

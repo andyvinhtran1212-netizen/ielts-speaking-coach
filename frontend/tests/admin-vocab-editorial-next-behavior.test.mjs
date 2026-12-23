@@ -50,8 +50,6 @@ describe('native curated editorial workspace', () => {
     assert.match(CLIENT, /Tìm kiếm áp dụng cho trang đang tải/);
     assert.match(CLIENT, /Lọc inbox áp dụng cho trang đang tải/);
     assert.match(CLIENT, /setReviewNotes\(''\)/);
-    assert.match(CLIENT, /rollbackCancelRef\.current\?\.focus\(\)/);
-    assert.match(CLIENT, /trigger\?\.focus\(\)/);
     assert.match(CLIENT, /requestAnimationFrame\(\(\) => detailHeadingRef\.current\?\.focus\(\)\)/);
     assert.match(CLIENT, /aria-describedby=\{total > units\.length \? 'avv-editorial-inbox-scope' : undefined\}/);
     assert.match(CLIENT, /aria-describedby="avv-editorial-search-scope"/);

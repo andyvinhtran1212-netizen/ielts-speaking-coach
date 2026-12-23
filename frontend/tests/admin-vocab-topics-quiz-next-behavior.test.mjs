@@ -52,7 +52,6 @@ describe('Admin Topics + Quick-Check native ownership', () => {
     assert.match(QUIZ, /const \[committed, setCommitted\] = useState\(false\)/);
     assert.match(QUIZ, /!!preview && !committed/);
     assert.match(QUIZ, /setPreview\(value as ImportPreview\); setCommitted\(true\)/);
-    assert.match(QUIZ, /className="av-modal-backdrop avv-dialog"/);
     assert.doesNotMatch(QUIZ, /\bconfirm\(|\balert\(/);
   });
 });

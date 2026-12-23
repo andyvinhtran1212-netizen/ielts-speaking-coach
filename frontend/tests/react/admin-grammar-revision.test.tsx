@@ -143,6 +143,7 @@ describe('account-owned Grammar revision console', () => {
     const opener = screen.getByRole('button', { name: 'Kiểm tra và xác nhận bản sửa' });
     opener.focus(); fireEvent.click(opener);
     const dialog = screen.getByRole('dialog');
+    for (const el of dialog.querySelectorAll('button')) el.getClientRects = () => ({ length: 1 } as DOMRectList);
     const first = within(dialog).getByRole('button', { name: 'Đóng' });
     const last = within(dialog).getByRole('button', { name: 'Xác nhận tạo bản sửa' });
     last.focus(); fireEvent.keyDown(document, { key: 'Tab' }); expect(document.activeElement).toBe(first);

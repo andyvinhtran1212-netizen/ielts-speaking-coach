@@ -79,6 +79,15 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 667, 668 (D-799) — AdminV2Dialog test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-vocab-editorial-next-behavior.test.mjs` | Retired `rollbackCancelRef.current?.focus()` and `trigger?.focus()` source regexes after moving rollback confirm to `AdminV2Dialog` (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-editorial-labels-s076.test.tsx` and `frontend/tests/react/ui/overlays.test.tsx` (`useDialogFocus` initial focus and restore). |
+| `frontend/tests/admin-vocab-exercises-next-behavior.test.mjs` | Retired `aria-modal="true"` source regex after moving confirm/generate modals to native `<dialog>.showModal()` via `AdminV2Dialog` (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-exercises-labels-s076.test.tsx` (`getByRole('dialog', { name: 'Generate D1 drafts' })`) and `frontend/tooling/verify-admin-vocab-flow.mjs`. |
+| `frontend/tests/admin-vocab-quiz-analytics-next-behavior.test.mjs` | Retired manual `event.key === 'Escape'` and `onClick={closeDetail}` source regexes after moving student detail modal to `AdminV2Dialog` (`onClose={closeDetail}`, `TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-quiz-analytics-labels-s076.test.tsx`, `frontend/tests/react/ui/overlays.test.tsx`, and `frontend/tooling/verify-admin-vocab-flow.mjs`. |
+| `frontend/tests/admin-vocab-topics-quiz-next-behavior.test.mjs` | Retired `className="av-modal-backdrop avv-dialog"` source regex after moving delete bank modal to `AdminV2Dialog` (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-vocab-flow.mjs` (`getByRole('dialog', { name: 'Xóa Quick‑Check bank?' })`) and `frontend/tests/react/admin-grammar-revision.test.tsx`. |
+
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |
