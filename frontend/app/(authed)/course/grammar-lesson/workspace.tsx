@@ -61,8 +61,9 @@ export function useAssignedGrammarLesson() {
   useEffect(() => {
     if (authStatus === 'signed-in') {
       const context = `${user?.id}:${itemId}`;
-      if (draftContext.current !== context) { setDrafts({}); draftContext.current = context; }
-      setChoices({}); void reload();
+      // This also runs when Back shows the page again: same lesson, so what is not sent yet stays.
+      if (draftContext.current !== context) { setDrafts({}); setChoices({}); draftContext.current = context; }
+      void reload();
     }
     else {
       ++requestSequence.current;
