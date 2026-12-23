@@ -35,7 +35,12 @@ export const SENTRY_DATA_COLLECTION = {
   frameContextLines: 0,
 };
 const QUERY_DATA_KEY = /query|fragment/i;
-const DROPPED_INTEGRATIONS = /replay|feedback/i;
+// Default integrations that may run: the ones that ran with SDK 11.10. Anything a
+// later SDK adds stays off until it is added here; replay and feedback never run.
+export const BROWSER_INTEGRATIONS = new Set([
+  'EventFilters', 'FunctionToString', 'ConversationId', 'BrowserApiErrors', 'Breadcrumbs', 'Console',
+  'GlobalHandlers', 'LinkedErrors', 'Dedupe', 'HttpContext', 'CultureContext', 'BrowserSession',
+]);
 
 const URL_QUERY = /(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/g;
 const PATH_QUERY = /(^|[\s'"(])(\/[^\s?#'"<>]*)[?#][^\s'"<>]*/g;
@@ -176,7 +181,7 @@ export function initSentryClient(config, loadSdk) {
         // Without this marker the SDK ignores the callback for static spans.
         beforeSendSpan: Sentry.withStaticSpan(scrubSentrySpan),
         integrations: (defaults) => [
-          ...defaults.filter((integration) => !DROPPED_INTEGRATIONS.test(integration.name)),
+          ...defaults.filter((integration) => BROWSER_INTEGRATIONS.has(integration.name)),
           ...extra,
         ],
       });

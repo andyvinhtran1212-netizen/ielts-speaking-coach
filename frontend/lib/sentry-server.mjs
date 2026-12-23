@@ -50,6 +50,61 @@ export function scrubSentryServerEvent(event) {
   }
 }
 
+// Default integrations that may run. These are the ones that ran with SDK 11.10;
+// anything a later SDK adds stays off until it is added here. Left out on
+// purpose: ProcessSession and the default Http (session envelopes), ContextLines
+// (source text).
+export const NODE_INTEGRATIONS = new Set([
+  'EventFilters', 'FunctionToString', 'LinkedErrors', 'Dedupe', 'RequestData', 'NodeSystemError', 'ConversationId',
+  'Console', 'NodeFetch', 'OnUncaughtException', 'OnUnhandledRejection', 'LocalVariablesAsync', 'Context',
+  'ChildProcess', 'WorkerThreads', 'Modules', 'Express', 'Fastify', 'Hapi', 'Hono', 'Koa', 'Nitro', 'NextjsUseCache',
+]);
+export const EDGE_INTEGRATIONS = new Set([
+  'Dedupe', 'EventFilters', 'FunctionToString', 'ConversationId', 'LinkedErrors', 'WinterCGFetch', 'Console', 'RequestData',
+]);
+
+const SERVER_TIMING_TRACE = /(?:,\s*)?(?:sentry-trace|baggage);desc="[^"]*"/g;
+
+function stripServerTiming(value) {
+  const text = Array.isArray(value) ? value.join(', ') : value;
+  return typeof text === 'string' ? text.replace(SERVER_TIMING_TRACE, '').replace(/^,\s*/, '') : text;
+}
+
+// Since 11.13 the Next SDK writes the trace of the request into the
+// `Server-Timing` header of every page, with no option to turn it off. Tracing
+// is off here, so the header would only add an id to each response. The SDK
+// wraps writeHead after init; this wrapper is set up during init, so it is the
+// inner one and runs last. Other Server-Timing entries are kept.
+export function noServerTimingTrace() {
+  return {
+    name: 'NoServerTimingTrace',
+    setup(client) {
+      client.on('httpServerRequest', (_request, response) => {
+        if (typeof response?.writeHead !== 'function') return;
+        const writeHead = response.writeHead.bind(response);
+        response.writeHead = (...args) => {
+          const current = response.headersSent ? undefined : response.getHeader('server-timing');
+          if (current !== undefined) {
+            const kept = stripServerTiming(current);
+            if (kept) response.setHeader('Server-Timing', kept);
+            else response.removeHeader('server-timing');
+          }
+          const headers = args.length > 1 ? args[args.length - 1] : null;
+          if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+            const key = Object.keys(headers).find((name) => name.toLowerCase() === 'server-timing');
+            if (key) {
+              const kept = stripServerTiming(headers[key]);
+              if (kept) headers[key] = kept;
+              else delete headers[key];
+            }
+          }
+          return writeHead(...args);
+        };
+      });
+    },
+  };
+}
+
 export function sentryServerOptions({ dsn, environment, release } = {}) {
   const value = typeof dsn === 'string' ? dsn.trim() : '';
   if (!value) return null;

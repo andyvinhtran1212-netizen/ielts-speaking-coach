@@ -82,7 +82,9 @@ test('node and edge configs share privacy hooks, existing tags and error-only op
       assert.equal(options.enableOpenTelemetrySetup, false);
       assert.equal(options.includeLocalVariables, false);
       // The default Http (sessions on) is replaced by an isolation-only one.
-      assert.deepEqual(options.integrations(['ProcessSession', 'Http', 'ContextLines', 'LocalVariables', 'RequestData'].map((name) => ({ name }))), [
+      const kept = options.integrations(['ProcessSession', 'Http', 'ContextLines', 'LocalVariables', 'SomethingNew', 'RequestData'].map((name) => ({ name })));
+      assert.deepEqual(kept.map(({ name }) => name), ['RequestData', 'Http', 'NoServerTimingTrace']);
+      assert.deepEqual(kept.slice(0, 2), [
         { name: 'RequestData' },
         { name: 'Http', options: { sessions: false, spans: false, disableIncomingRequestSpans: true, maxRequestBodySize: 'none' } },
       ]);
@@ -132,6 +134,72 @@ test('server breadcrumbs lose query/fragment fields and url suffixes; encoded e-
   });
   assert.equal(event.message, 'lookup [email] and [email] failed');
   assert.deepEqual(event.breadcrumbs, [expected, { category: 'http', message: 'q=[email]' }]);
+});
+
+// The integrations that run are written out here, so an SDK update that brings a
+// new default one (or renames one) has to be looked at. Real SDK defaults, node
+// and edge builds.
+const DEFAULTS_SCRIPT = `
+  import * as Sentry from '@sentry/nextjs';
+  Sentry.init({
+    dsn: ${JSON.stringify(DSN)}, tracesSampleRate: null, enableOpenTelemetrySetup: false,
+    transport: () => ({ send: async () => ({}), flush: async () => true }),
+    integrations: (defaults) => { console.log(JSON.stringify(defaults.map(({ name }) => name))); return []; },
+  });
+  await Sentry.close(500);
+`;
+for (const [file, flags, expected] of [
+  ['sentry.server.config.ts', [], [
+    'EventFilters', 'FunctionToString', 'LinkedErrors', 'Dedupe', 'RequestData', 'NodeSystemError', 'ConversationId', 'Console',
+    'NodeFetch', 'OnUncaughtException', 'OnUnhandledRejection', 'LocalVariablesAsync', 'Context', 'ChildProcess', 'WorkerThreads',
+    'Modules', 'Express', 'Fastify', 'Hapi', 'Hono', 'Koa', 'Nitro', 'NextjsUseCache', 'Http', 'NoServerTimingTrace',
+  ]],
+  ['sentry.edge.config.ts', ['--conditions=edge'], [
+    'Dedupe', 'EventFilters', 'FunctionToString', 'ConversationId', 'LinkedErrors', 'WinterCGFetch', 'Console', 'RequestData',
+  ]],
+]) {
+  test(`${file}: exactly the known integrations run with the installed SDK`, () => {
+    const result = spawnSync(process.execPath, [...flags, '--input-type=module', '--eval', DEFAULTS_SCRIPT], {
+      cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8', timeout: 20000,
+    });
+    assert.equal(result.status, 0, result.stderr || result.error?.message);
+    const defaults = JSON.parse(result.stdout.trim().split('\n').at(-1)).map((name) => ({ name }));
+    let options;
+    loadTs(file, enabled, {
+      '@sentry/nextjs': { init: (value) => { options = value; }, httpIntegration: () => ({ name: 'Http' }) },
+      './lib/sentry-server.mjs': server,
+    });
+    assert.deepEqual(options.integrations(defaults).map(({ name }) => name).sort(), [...expected].sort());
+  });
+}
+
+test('pages carry no trace id in Server-Timing; other entries stay', async () => {
+  const Sentry = require('@sentry/nextjs');
+  let client;
+  loadTs('sentry.server.config.ts', enabled, {
+    '@sentry/nextjs': { httpIntegration: Sentry.httpIntegration, init: (options) => {
+      client = Sentry.init({ ...options, transport: () => ({ send: async () => ({ statusCode: 200 }), flush: async () => true }) });
+    } },
+    './lib/sentry-server.mjs': server,
+  });
+  const app = createServer((request, response) => {
+    const html = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' };
+    if (request.url === '/own') response.setHeader('Server-Timing', 'db;dur=5, app;desc="a, b"');
+    if (request.url === '/inline') response.writeHead(200, { ...html, 'server-timing': 'db;dur=7' });
+    else response.writeHead(200, html);
+    response.end('<p>ok</p>');
+  });
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  const timing = async (path) => (await fetch(`http://127.0.0.1:${app.address().port}${path}`)).headers.get('server-timing');
+  try {
+    assert.equal(await timing('/'), null);
+    assert.equal(await timing('/own'), 'db;dur=5, app;desc="a, b"');
+    assert.equal(await timing('/inline'), 'db;dur=7');
+  } finally {
+    await client.close(2000);
+    Sentry.setCurrentClient(undefined);
+    await new Promise((resolve) => app.close(resolve));
+  }
 });
 
 // Server-side grammar search sends learner text in q= (lib/grammar-api.ts).

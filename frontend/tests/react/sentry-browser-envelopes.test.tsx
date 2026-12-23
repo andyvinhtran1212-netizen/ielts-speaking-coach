@@ -54,6 +54,15 @@ afterEach(async () => {
 });
 
 describe('browser Sentry: what leaves the page', () => {
+  it('runs exactly the known integrations of the installed SDK, and no replay', () => {
+    // Written out, so an SDK update that brings a new default one has to be looked at.
+    const running = Sentry.getClient()!.getOptions().integrations.map(({ name }) => name);
+    expect([...running].sort()).toEqual([
+      'BrowserApiErrors', 'BrowserSession', 'BrowserTracing', 'Breadcrumbs', 'Console', 'ConversationId', 'CultureContext',
+      'Dedupe', 'EventFilters', 'FunctionToString', 'GlobalHandlers', 'HttpContext', 'LinkedErrors',
+    ].sort());
+  });
+
   it('an error keeps its name, stack and page path, without anything private', async () => {
     sdk.captureException(new TypeError(`save failed for learner@example.com, row ${ID}`));
     await Sentry.flush(500);
