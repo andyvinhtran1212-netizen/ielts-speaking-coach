@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LessonPage from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
+import styles from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page.module.css';
+import { LESSON_TAB_TITLE } from '@/lib/course-learner-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } } as { status: string; me: Record<string, unknown> | null } }));
@@ -718,4 +720,69 @@ it.each([
   expect(fallbackLink.getAttribute('href')).toBe('/account');
   expect(screen.queryByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ })).toBeNull();
   expect(document.querySelector('a[href="/courses"]')).toBeNull();
+});
+
+describe('reading column', () => {
+  // Widths are measured in a browser; here only which layout the page asks for.
+  it.each([
+    ['headings', BODY, true],
+    ['no headings', 'Một đoạn.\n\n- Ý một\n- Ý hai\n', false],
+    ['only a level-1 heading', '# Tên bài\n\nMột đoạn.\n', false],
+    ['no text at all', '', false],
+  ])('a lesson with %s keeps room for "Trong bài này" only when the list is drawn', async (_name, body, listed) => {
+    install({ ...LESSON, body_md: body });
+    const view = mount();
+    await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+    const column = view.container.querySelector('article')?.parentElement as HTMLElement;
+    expect(screen.queryByRole('navigation', { name: 'Trong bài này' }) !== null).toBe(listed);
+    expect(column.classList.contains(styles.withToc)).toBe(listed);
+    expect(column.classList.contains(styles.withoutToc)).toBe(!listed);
+  });
+});
+
+describe('browser tab title', () => {
+  const page = (lessonCode: string) => <LessonPage key={lessonCode} courseCode="C1" lessonCode={lessonCode} />;
+  beforeEach(() => { document.title = LESSON_TAB_TITLE; });
+
+  it('names the lesson once it is open, not before', async () => {
+    let open: (value: unknown) => void = () => {};
+    install();
+    getWith.mockImplementation((path: string) => (path.endsWith('/lessons')
+      ? Promise.resolve(OUTLINE)
+      : new Promise((resolve) => { open = resolve; })));
+    render(page('B02'));
+    await waitFor(() => expect(getWith.mock.calls.some(([path]) => /B02$/.test(path as string))).toBe(true));
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+    await act(async () => { open(LESSON); });
+    await waitFor(() => expect(document.title).toBe('Thì quá khứ — Aver Learning'));
+  });
+
+  it('a refused lesson does not show a name', async () => {
+    install(httpError(403, 'course_access_required'));
+    render(page('B02'));
+    await waitFor(() => expect(screen.queryByText('Đang tải bài giảng')).toBeNull());
+    expect(screen.queryByRole('heading', { name: 'Thì quá khứ' })).toBeNull();
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+  });
+
+  it('moving on to a refused lesson drops the previous name at once', async () => {
+    install({ ...LESSON, title: 'Thì  quá khứ' }); // the browser collapses the double space
+    const view = render(page('B02'));
+    await waitFor(() => expect(document.title).toBe('Thì quá khứ — Aver Learning'));
+    install(httpError(403, 'course_access_required'));
+    view.rerender(page('B03'));
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+    await waitFor(() => expect(screen.queryByText('Đang tải bài giảng')).toBeNull());
+    expect(screen.queryByRole('heading', { name: 'Thì quá khứ' })).toBeNull();
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+  });
+
+  it('leaving keeps the title the next page has already set', async () => {
+    install();
+    const view = render(page('B02'));
+    await waitFor(() => expect(document.title).toBe('Thì quá khứ — Aver Learning'));
+    document.title = 'Lộ trình — Aver Learning';
+    view.unmount();
+    expect(document.title).toBe('Lộ trình — Aver Learning');
+  });
 });
