@@ -80,13 +80,6 @@
   color: var(--av2-mark);
 }
 
-.notice.notice,
-.notice.notice p {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
 .errorBox.errorBox {
   display: flex;
   align-items: center;
