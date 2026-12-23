@@ -200,10 +200,10 @@ def _base_tables():
             {"id": "R1", "status": "published", "is_public": True, "test_type": "full"},
             {"id": "R2", "status": "published", "is_public": True, "test_type": "full"},
         ],
-        "listening_tests": [{"id": "L1", "title": "Cam 18 Test 1", "test_type": "full"},
-                            {"id": "L2", "title": "Mini 1", "test_type": "mini"}],
-        "reading_tests": [{"id": "R1", "test_id": "cam18-1", "title": "Cam 18 R1", "test_type": "full"},
-                          {"id": "R2", "test_id": "cam18-2", "title": "Cam 18 R2", "test_type": "full"}],
+        "listening_tests": [{"id": "L1", "title": "Cam 18 Test 1", "test_type": "full", "status": "published"},
+                            {"id": "L2", "title": "Mini 1", "test_type": "mini", "status": "published"}],
+        "reading_tests": [{"id": "R1", "test_id": "cam18-1", "title": "Cam 18 R1", "test_type": "full", "status": "published"},
+                          {"id": "R2", "test_id": "cam18-2", "title": "Cam 18 R2", "test_type": "full", "status": "published"}],
     }
 
 
@@ -353,14 +353,14 @@ def test_resume_excludes_mock_sitting_attempts_by_skill(wire, skill, table, prac
     assert (table, "sitting_id", "null") in db.is_filters
 
 
-@pytest.mark.parametrize("section_num,test_id,title", [
-    (None, "L1", "Chép chính tả · Cam 18 Test 1"),
-    (0, "L1", "Chép chính tả · Cam 18 Test 1"),
-    (3, "L-gone", "Chép chính tả Section 3"),
-    (None, "L-gone", "Chép chính tả"),
+@pytest.mark.parametrize("section_num,test_id,expected", [
+    (None, "L1", [("dictation", "Chép chính tả · Cam 18 Test 1")]),
+    (0, "L1", [("dictation", "Chép chính tả · Cam 18 Test 1")]),
+    (3, "L-gone", []),
+    (None, "L-gone", []),
 ])
-def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section_num, test_id, title):
-    """D-433: no section → no "Section"; no test title row → no " · name"."""
+def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section_num, test_id, expected):
+    """D-433: no section → no "Section"; Mục 710: missing test row → no "Làm tiếp" card."""
     tables = _base_tables()
     tables["dictation_attempts"] = [{
         "id": "d1", "user_id": UID, "status": "in_progress", "test_id": test_id,
@@ -368,7 +368,7 @@ def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section
         "resume_expires_at": (NOW + timedelta(days=1)).isoformat(),
     }]
     out = _run(_DB(tables), "listening")
-    assert [(r["kind"], r["title"]) for r in out["resume"]] == [("dictation", title)]
+    assert [(r["kind"], r["title"]) for r in out["resume"]] == expected
 
 
 def test_writing_resume_is_the_newest_unsubmitted_draft(wire):

@@ -44,38 +44,6 @@ def submit_deadline_passed(
     return elapsed > limit_seconds + SUBMIT_GRACE_SECONDS
 
 
-def drop_expired_reading(sb, rows: List[Dict[str, Any]], now: datetime) -> List[Dict[str, Any]]:
-    """Filter out in-progress Reading attempts whose submit deadline has passed.
-
-    Reads ``time_limit_minutes`` via a separate ``reading_tests`` select so
-    ``student_today._reading_codes`` keeps its ``Dict[str, str]`` return type.
-    Uses the caller-supplied ``now`` so all resume checks share one instant.
-    """
-    if not rows:
-        return []
-    test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-    tests_by_id: Dict[str, Dict[str, Any]] = {}
-    if test_ids:
-        test_rows = (
-            sb.table("reading_tests")
-            .select("id, time_limit_minutes")
-            .in_("id", test_ids)
-            .execute()
-            .data
-            or []
-        )
-        tests_by_id = {str(t["id"]): t for t in test_rows if t.get("id")}
-    return [
-        r
-        for r in rows
-        if not submit_deadline_passed(
-            r,
-            tests_by_id.get(str(r.get("test_id") or "")) or {},
-            now=now,
-        )
-    ]
-
-
 def keep_published_attempts(
     rows: List[Dict[str, Any]],
     tests_by_id: Dict[str, Dict[str, Any]],

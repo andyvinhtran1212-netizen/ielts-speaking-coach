@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from services import reading_deadline
 from services.student_skill_hub import _resume_for
-from services.student_today import RESUME_LIMIT, _reading_codes, build_resume
+from services.student_today import RESUME_LIMIT, build_resume
 
 NOW = datetime(2026, 12, 22, 12, 0, 0, tzinfo=timezone.utc)
 USER_ID = "user-433"
@@ -113,8 +113,6 @@ def test_reading_15m_expired_8h_ago_dropped_and_5m_ago_kept_on_both_paths() -> N
     today_items, hub_items = _both_paths(db)
     assert [i["title"] for i in today_items] == ["Open 15m"]
     assert [i["title"] for i in hub_items] == ["Open 15m"]
-    # _reading_codes return type stays Dict[str, str].
-    assert _reading_codes(db, ["rt-exp", "rt-ok"]) == {"rt-exp": "CODE-EXP", "rt-ok": "CODE-OK"}
 
 
 def test_exact_grace_boundary_and_missing_time_limit_on_both_paths() -> None:

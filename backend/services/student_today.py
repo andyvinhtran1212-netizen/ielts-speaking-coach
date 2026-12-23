@@ -188,29 +188,12 @@ def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
     return {str(r["id"]): r.get("title") or "" for r in rows}
 
 
-def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
-    if not ids:
-        return {}
-    rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
-    return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
-
-
 # Programmes whose forms run on /listening/programmes/form/<id>: the ones the
 # Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
 # a test keeps the two equal).
 _FORM_PROGRAMMES = frozenset({
     "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
 })
-
-
-def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
-    """Titles, plus which of these tests are programme forms, in one read."""
-    if not ids:
-        return {}, frozenset()
-    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
-            .execute()).data or []
-    return ({str(r["id"]): r.get("title") or "" for r in rows},
-            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
 
 
 def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
