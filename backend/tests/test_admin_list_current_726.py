@@ -335,3 +335,45 @@ def test_admin_available_reading_tests_pages_past_1000_rows(monkeypatch):
     assert len(all_non_copies) == 1205
     assert all(r["id"] != "copy-x" for r in all_non_copies)
     assert all_non_copies[-1]["id"] == "r-1204"
+
+
+def test_reading_list_without_library_groups_l3_tests_excludes_raw_passages_and_sorts_by_updated_at(monkeypatch):
+    db = _SqlDB({
+        "reading_passages": [
+            {
+                "id": "p-l1", "slug": "l1-vocab-article", "title": "L1 Article",
+                "library": "l1_vocab", "status": "published", "band_target": 6.5,
+                "updated_at": "2026-12-23T02:00:00Z",
+            },
+            {
+                "id": "p-l3-raw", "slug": "l3-raw-passage-1", "title": "Raw L3 Passage",
+                "library": "l3_test", "status": "published", "band_target": 7.0,
+                "updated_at": "2026-12-23T05:00:00Z",
+            },
+        ],
+        "reading_tests": [
+            {
+                "id": "t-1", "test_id": "ILR-L3-OLD", "title": "Old L3 Test",
+                "status": "published", "test_type": "full", "metadata": {},
+                "is_public": True, "content_package_id": None,
+                "updated_at": "2026-12-23T01:00:00Z",
+            },
+            {
+                "id": "t-2", "test_id": "ILR-L3-NEW", "title": "New L3 Test",
+                "status": "published", "test_type": "full", "metadata": {},
+                "is_public": True, "content_package_id": None,
+                "updated_at": "2026-12-23T03:00:00Z",
+            },
+        ],
+    })
+    monkeypatch.setattr(ar, "supabase_admin", db)
+    monkeypatch.setattr(ar, "require_admin", AsyncMock(return_value={"id": "adm"}))
+
+    res = asyncio.run(ar.list_reading_content(
+        library=None, status=None, identity=None,
+        limit=100, offset=0, authorization="Bearer t",
+    ))
+    slugs = [r["slug"] for r in res["items"]]
+    assert slugs == ["ILR-L3-NEW", "l1-vocab-article", "ILR-L3-OLD"]
+    assert "l3-raw-passage-1" not in slugs
+    assert res["total"] == 3
