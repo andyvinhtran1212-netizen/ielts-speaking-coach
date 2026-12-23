@@ -79,6 +79,14 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-grammar-next-behavior.test.mjs` | Retired legacy `public/pages/admin/grammar/index.html` and `public/css/admin-grammar-hub-next.css` reads after v2 migration (`TESTPOLICY-0057`); matched `grh-card` via `cx(...)`. | `frontend/tooling/verify-admin-grammar-flow.mjs` (browser check with `.grh-grid`, `.grh-publishing`, `a.grh-card[href]`) and `verify-admin-route-group-flow.mjs` (`sheets: []`). |
+| `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
+| `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
+
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
 The failed-check copy on Reading practice changed from "Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại." to "Không kiểm tra được câu này. Bạn thử lại nhé." (no technical words for learners). Per `TESTPOLICY-0057`, the source regex pinning the old sentence was retired and replaced by a behaviour test that renders the real `ReadingDetail`:

@@ -382,10 +382,9 @@ export function AdminListeningTrueFalse({ contentId, requestedExerciseId }: { co
                       maxLength={MAX_TF_STATEMENT_LENGTH}
                       disabled={locked}
                       aria-invalid={Boolean(errors[`statement-${index}`])}
-                      aria-describedby={`altf-help-${index}${errors[`statement-${index}`] ? ` altf-error-${index}` : ''}`}
+                      aria-describedby={errors[`statement-${index}`] ? `altf-error-${index}` : undefined}
                       onChange={(event) => updateStatement(index, { text: event.target.value })}
                     />
-                    <span id={`altf-help-${index}`} className={styles.srOnly}>Một ý duy nhất, không gài bằng diễn đạt mơ hồ. {statement.text.length}/{MAX_TF_STATEMENT_LENGTH}</span>
                     {errors[`statement-${index}`] && <strong id={`altf-error-${index}`} className={styles.fieldError} role="alert">{errors[`statement-${index}`]}</strong>}
                   </AdminV2Field>
                   <fieldset className={styles.answerGrid} aria-describedby={errors[`answer-${index}`] ? `altf-answer-error-${index}` : undefined}>
@@ -456,7 +455,7 @@ export function AdminListeningTrueFalse({ contentId, requestedExerciseId }: { co
         <div className={styles.actionsButtons}>
           <Button variant="secondary" size="md" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</Button>
           <Button variant="secondary" size="md" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</Button>
-          <Button className="adm-btn-primary" variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
+          <Button variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
             {busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}
           </Button>
         </div>

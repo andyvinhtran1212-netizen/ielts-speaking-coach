@@ -93,7 +93,7 @@ function Ranking({
           <span>Dấu — không có nghĩa là 0. Thử tải lại hoặc kiểm tra backend logs.</span>
         </div>
       ) : rows?.length ? (
-        <div className={adminV2Styles.tableWrap} role="region" aria-label={title} tabIndex={0}>
+        <div className={cx('gax-table-wrap', adminV2Styles.tableWrap)} role="region" aria-label={title} tabIndex={0}>
           <table className={adminV2Styles.table}>
             <thead>
               <tr>
