@@ -17,8 +17,6 @@ main.py::get_topics::db.execute	1	G7	Existing inline sync DB execution; offload 
 routers/admin/_common.py::_generate_questions_for_topic::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/_common.py::_generate_questions_for_topic::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/_common.py::_replace_topic_questions_with_visibility_swap::db.execute	7	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::_run_regrade_response::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::_run_regrade_response::routers.admin.sessions._reattach_pronunciation_for_regrade	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/sessions.py::_run_regrade_response::services.grading_telemetry.log_fallback_events	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/users_stats.py::admin_cleanup_e2e_session::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/users_stats.py::admin_cleanup_e2e_session::storage.remove	1	G5	Existing sync Storage network call; offload in G5.

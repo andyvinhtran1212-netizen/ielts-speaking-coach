@@ -2063,6 +2063,45 @@ def _record_progress_mark(response_id: str, session_id: str, user_id: str) -> No
                        response_id, exc)
 
 
+def _insert_grammar_recommendations(
+    recs: list[dict],
+    *,
+    user_id: str,
+    session_id: str,
+    response_id: str,
+    created_at: str | None = None,
+) -> list[dict]:
+    """Insert ``grammar_recommendations`` rows with pre-minted ids and raise on failure."""
+    if not recs:
+        return recs
+    rows = []
+    for r in recs:
+        rec_id = r.get("rec_id") or str(uuid.uuid4())
+        r["rec_id"] = rec_id   # ensure the in-memory rec carries it too
+        row = {
+            "id":                   rec_id,
+            "user_id":              user_id,
+            "session_id":           session_id,
+            "response_id":          response_id,
+            "grammar_issue":        r["issue"],
+            "recommended_slug":     r["slug"],
+            "recommended_category": r["category"],
+            "recommended_title":    r["title"],
+            "similarity_score":     r["score"],
+            # Sprint 4 Phase 6: persist deep-link anchor (migration 032).
+            # Falls back to NULL when matcher couldn't resolve a specific
+            # anchor — frontend then renders the article-level URL.
+            "recommended_anchor":   r.get("anchor"),
+        }
+        if created_at is not None:
+            row["created_at"] = created_at
+        rows.append(row)
+    supabase_admin.table("grammar_recommendations").insert(rows).execute()
+    logger.info("[grading] saved %d grammar_recommendations for response=%s", len(rows), response_id)
+    # rec_id is the pre-minted id we just inserted — no read-back needed.
+    return [{**orig, "rec_id": row["id"]} for orig, row in zip(recs, rows)]
+
+
 def _save_grammar_recommendations(
     recs: list[dict],
     *,
@@ -2083,29 +2122,12 @@ def _save_grammar_recommendations(
     if not recs:
         return recs
     try:
-        rows = []
-        for r in recs:
-            rec_id = r.get("rec_id") or str(uuid.uuid4())
-            r["rec_id"] = rec_id   # ensure the in-memory rec carries it too
-            rows.append({
-                "id":                   rec_id,
-                "user_id":              user_id,
-                "session_id":           session_id,
-                "response_id":          response_id,
-                "grammar_issue":        r["issue"],
-                "recommended_slug":     r["slug"],
-                "recommended_category": r["category"],
-                "recommended_title":    r["title"],
-                "similarity_score":     r["score"],
-                # Sprint 4 Phase 6: persist deep-link anchor (migration 032).
-                # Falls back to NULL when matcher couldn't resolve a specific
-                # anchor — frontend then renders the article-level URL.
-                "recommended_anchor":   r.get("anchor"),
-            })
-        supabase_admin.table("grammar_recommendations").insert(rows).execute()
-        logger.info("[grading] saved %d grammar_recommendations for response=%s", len(rows), response_id)
-        # rec_id is the pre-minted id we just inserted — no read-back needed.
-        return [{**orig, "rec_id": row["id"]} for orig, row in zip(recs, rows)]
+        return _insert_grammar_recommendations(
+            recs,
+            user_id=user_id,
+            session_id=session_id,
+            response_id=response_id,
+        )
     except Exception as e:
         # Primary source for frontend recs (CLAUDE.md layer #4). A full-insert
         # failure leaves the feedback blob referencing pre-minted rec_ids with no
