@@ -563,3 +563,45 @@ it('D-125 paired fixtures: Task 1 Academic & Task 2 treat essays with and withou
     rooms.splice(0).forEach((room) => room.dispose());
   }
 });
+
+it('WR-T1-MAP-WIKI-1 (#157): shows Task 1 grammar links only for untimed task1_academic assignments', async () => {
+  const cases = [
+    { taskType: 'task1_academic', isTimed: false, visible: true },
+    { taskType: 'task1_academic', isTimed: true, visible: false },
+    { taskType: 'task2', isTimed: false, visible: false },
+    { taskType: 'task1_general', isTimed: false, visible: false },
+  ];
+  for (const c of cases) {
+    setup({
+      data: {
+        assignment: {
+          id: A,
+          name: 'Bài thử',
+          writing_prompts: { task_type: c.taskType, title: 'Đề', prompt_text: 'Viết.' },
+        },
+        draft: { draft_text: '', updated_at: '2026-11-30T08:00:00Z' },
+        timer: c.isTimed
+          ? { is_timed: true, time_limit_minutes: 20, time_remaining_seconds: 900, is_expired: false }
+          : { is_timed: false },
+      },
+    });
+    await writable();
+    const block = screen.queryByLabelText('Ngôn ngữ cho Task 1');
+    if (c.visible) {
+      expect(block).toBeTruthy();
+      const hrefs = Array.from(block!.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+      expect(hrefs).toEqual([
+        '/grammar/grammar-for-writing/grammar-in-task1',
+        '/grammar/grammar-for-writing/task1-trend-grammar',
+        '/grammar/grammar-for-writing/task1-map-grammar',
+      ]);
+      for (const a of Array.from(block!.querySelectorAll('a'))) {
+        expect(a.getAttribute('target')).toBe('_blank');
+      }
+    } else {
+      expect(block).toBeNull();
+    }
+    cleanup();
+    rooms.splice(0).forEach((room) => room.dispose());
+  }
+});
