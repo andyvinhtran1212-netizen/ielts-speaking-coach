@@ -783,6 +783,7 @@ def test_list_my_essays_redacts_sealed_and_missing_sittings_in_one_batch_query(m
                 "delivered_at": "2026-12-15T11:05:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": None,
+                "hide_subbands": False,
                 "deleted_at": None,
             },
             {
@@ -795,6 +796,7 @@ def test_list_my_essays_redacts_sealed_and_missing_sittings_in_one_batch_query(m
                 "delivered_at": "2026-12-15T11:04:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": "sit-open",
+                "hide_subbands": False,
                 "deleted_at": None,
             },
             {
@@ -889,6 +891,7 @@ def test_list_my_essays_fails_closed_on_db_error_while_preserving_regular_essays
                 "delivered_at": "2026-12-15T11:05:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": None,
+                "hide_subbands": False,
                 "deleted_at": None,
             },
             {
@@ -901,6 +904,7 @@ def test_list_my_essays_fails_closed_on_db_error_while_preserving_regular_essays
                 "delivered_at": "2026-12-15T11:04:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": "sit-open",
+                "hide_subbands": False,
                 "deleted_at": None,
             },
         ],

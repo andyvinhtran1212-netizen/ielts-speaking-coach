@@ -292,27 +292,26 @@ await scenario('Step-up trên /admin/users vào thẳng: hộp thoại có style
   const input = dialog.getByLabel('Mã 6 số', { exact: true });
   await input.waitFor({ state: 'visible' });
   check('vào thẳng /admin/users, không qua /admin/mfa', pathOf(page) === '/admin/users' && !state.requests.some((item) => item.path === '/admin/mfa'), pathOf(page));
-  await page.waitForFunction((href) => [...document.styleSheets].some((sheet) => sheet.href && new URL(sheet.href).pathname === href), '/css/admin-mfa-dialog.css', { timeout: 10000 })
-    .then(() => check('stylesheet hộp thoại được nạp trên trang không liệt kê nó', true))
-    .catch(() => check('stylesheet hộp thoại được nạp trên trang không liệt kê nó', false));
   const styles = await dialog.evaluate((panel) => {
-    const backdrop = panel.parentElement;
-    const b = getComputedStyle(backdrop);
-    const p = getComputedStyle(panel);
-    const rect = panel.getBoundingClientRect();
-    const field = panel.querySelector('input');
+    const dlg = panel.closest('dialog') || panel;
+    const isNativeDialog = dlg.tagName === 'DIALOG' && dlg.hasAttribute('open');
+    const backdropStyle = getComputedStyle(dlg, '::backdrop');
+    const card = dlg.tagName === 'DIALOG' && dlg.firstElementChild ? dlg.firstElementChild : panel;
+    const p = getComputedStyle(card);
+    const rect = card.getBoundingClientRect();
+    const field = card.querySelector('input');
     return {
-      backdrop: { position: b.position, zIndex: b.zIndex, top: b.top, left: b.left, width: backdrop.getBoundingClientRect().width, background: b.backgroundColor },
-      panel: { background: p.backgroundColor, radius: p.borderTopLeftRadius, borderStyle: p.borderTopStyle, display: p.display },
+      isNativeDialog,
+      backdrop: { background: backdropStyle.backgroundColor, position: getComputedStyle(dlg).position },
+      panel: { background: p.backgroundColor, radius: p.borderTopLeftRadius, borderStyle: p.borderTopStyle },
       input: field ? getComputedStyle(field).minHeight : null,
       rect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
       viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth },
     };
   });
-  check('backdrop phủ cố định toàn màn hình (position fixed, z-index 1200, inset 0)',
-    styles.backdrop.position === 'fixed' && styles.backdrop.zIndex === '1200' && styles.backdrop.top === '0px' && styles.backdrop.left === '0px'
-      && Math.round(styles.backdrop.width) === styles.viewport.width && styles.backdrop.background !== 'rgba(0, 0, 0, 0)', JSON.stringify(styles.backdrop));
-  check('panel có nền, viền và bo góc', styles.panel.background !== 'rgba(0, 0, 0, 0)' && styles.panel.radius !== '0px' && styles.panel.borderStyle === 'solid' && styles.panel.display === 'grid', JSON.stringify(styles.panel));
+  check('hộp dùng dialog[open] native với ::backdrop',
+    styles.isNativeDialog && styles.backdrop.position === 'fixed' && styles.backdrop.background !== 'rgba(0, 0, 0, 0)', JSON.stringify(styles));
+  check('panel có nền, viền và bo góc', styles.panel.background !== 'rgba(0, 0, 0, 0)' && styles.panel.radius !== '0px' && styles.panel.borderStyle === 'solid', JSON.stringify(styles.panel));
   check('ô mã cao tối thiểu 44 px', styles.input === '44px', String(styles.input));
   check('mobile 390: panel nằm trong màn hình, không tràn ngang',
     styles.rect.left >= 0 && styles.rect.right <= styles.viewport.width + 0.5 && styles.rect.bottom <= styles.viewport.height + 0.5
@@ -330,7 +329,7 @@ await scenario('Step-up trên /admin/users vào thẳng: hộp thoại có style
     const rect = panel.getBoundingClientRect();
     return { width: rect.width, center: rect.left + rect.width / 2, viewport: window.innerWidth };
   });
-  check('desktop: panel rộng tối đa 480 px, ở giữa', desktop.width <= 480.5 && Math.abs(desktop.center - desktop.viewport / 2) <= 1, JSON.stringify(desktop));
+  check('desktop: panel rộng tối đa 520 px, ở giữa', desktop.width <= 520.5 && Math.abs(desktop.center - desktop.viewport / 2) <= 1, JSON.stringify(desktop));
   await input.fill('123456');
   await dialog.getByRole('button', { name: 'Xác thực' }).click();
   await dialog.waitFor({ state: 'detached' });
@@ -421,6 +420,87 @@ await scenario('Gate từ chối admin không hoạt động', { isActive: false
   await page.goto(`${BASE}/admin/system`, { waitUntil: 'domcontentloaded' });
   await page.getByText('Tài khoản chưa được kích hoạt — liên hệ admin').waitFor({ state: 'visible' });
   check('admin không hoạt động: denied + thông báo, không render trang', await page.getByRole('heading', { name: 'Hệ thống', exact: true }).count() === 0);
+});
+
+await scenario('Step-up trên hộp Chuyển block ở /admin/listening/tf: gửi lại 1 lần và Esc chỉ đóng hộp mã', {
+  token: 'aal2-token',
+  factors: [factor('factor-main', 'verified')],
+  verify: ['ok'],
+}, async (page, state) => {
+  let saveCalls = 0;
+  await page.route((url) => url.pathname === '/admin/listening/content/tf-content-1', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
+    body: JSON.stringify({ id: 'tf-content-1', title: 'TF Sample', status: 'draft', source_type: 'manual', audio_url: null, audio_duration_seconds: 120 }),
+  }));
+  await page.route((url) => url.pathname === '/admin/listening/exercises', (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
+        body: JSON.stringify({
+          exercises: [
+            {
+              id: 'tf-b1', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 1, status: 'draft', updated_at: '2026-12-20T00:00:00Z',
+              payload: { statements: [
+                { idx: 0, text: 'First statement', answer: 'T' },
+                { idx: 1, text: 'Second statement', answer: 'F' },
+                { idx: 2, text: 'Third statement', answer: 'NG' },
+              ] },
+            },
+            {
+              id: 'tf-b2', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 2, status: 'draft', updated_at: '2026-12-20T00:00:00Z',
+              payload: { statements: [
+                { idx: 0, text: 'Fourth statement', answer: 'NG' },
+                { idx: 1, text: 'Fifth statement', answer: 'T' },
+                { idx: 2, text: 'Sixth statement', answer: 'F' },
+              ] },
+            },
+          ],
+        }),
+      });
+    }
+    saveCalls += 1;
+    if (saveCalls === 1) {
+      return route.fulfill({
+        status: 403, contentType: 'application/json',
+        headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
+        body: JSON.stringify({ detail: { code: 'step_up_required', next_step: 'challenge', max_age_seconds: 900, message: 'Thao tác này cần nhập lại mã xác thực 2 bước.' } }),
+      });
+    }
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      headers: { 'access-control-allow-origin': route.request().headers().origin || '*' },
+      body: JSON.stringify({ id: 'tf-b1', content_id: 'tf-content-1', exercise_type: 'true_false', order_num: 1, status: 'draft', updated_at: '2026-12-20T00:01:00Z' }),
+    });
+  });
+
+  await page.goto(`${BASE}/admin/listening/tf?content_id=tf-content-1`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#altf-text-0').fill('Edited statement');
+  await page.locator('#altf-block').selectOption('tf-b2');
+  const confirmDialog = page.getByRole('dialog', { name: 'Chuyển block và bỏ thay đổi?' });
+  await confirmDialog.waitFor({ state: 'visible' });
+
+  // Trigger a step-up challenge while the underlying confirm dialog is open.
+  await page.evaluate(() => { window.api.post('/admin/listening/exercises', { x: 1 }).catch(() => {}); });
+  const stepUpDialog = page.getByRole('dialog', { name: 'Xác thực 2 bước' });
+  await stepUpDialog.waitFor({ state: 'visible' });
+  const codeInput = stepUpDialog.getByLabel('Mã 6 số', { exact: true });
+  await codeInput.fill('123456');
+
+  // First Escape closes ONLY the top step-up dialog; confirm dialog stays open.
+  await page.keyboard.press('Escape');
+  await stepUpDialog.waitFor({ state: 'detached' });
+  check('Esc lần đầu chỉ đóng hộp mã bước 2, giữ hộp Chuyển block', await confirmDialog.isVisible());
+
+  // Re-trigger step-up, verify 6-digit code, confirm resend happens exactly once.
+  saveCalls = 0;
+  await page.evaluate(() => { window.api.post('/admin/listening/exercises', { x: 1 }).catch(() => {}); });
+  await stepUpDialog.waitFor({ state: 'visible' });
+  await stepUpDialog.getByLabel('Mã 6 số', { exact: true }).fill('123456');
+  await stepUpDialog.getByRole('button', { name: 'Xác thực' }).click();
+  await stepUpDialog.waitFor({ state: 'detached' });
+  check('xác thực mã 6 số gửi lại thao tác đúng 1 lần', saveCalls === 2, String(saveCalls));
 });
 
 await browser.close();
