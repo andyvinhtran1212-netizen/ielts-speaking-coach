@@ -22,6 +22,26 @@ describe('spellingVariantOf (#171)', () => {
     assert.equal(spellingVariantOf('hundred', '100'), true);
   });
 
+  it('ignores punctuation at either end, as the grader does (683)', () => {
+    for (const [a, b] of [['centre.', 'center.'], ['centre', 'center,'], ['fifteen,', '15'], ['café!', 'cafe'], ['¿Colour…', 'color?!']]) {
+      assert.equal(spellingVariantOf(a, b), true, `${a} / ${b}`);
+      assert.equal(spellingVariantOf(b, a), true, `${b} / ${a}`);
+    }
+    const different = [
+      ['its.', "it's."],
+      ['its.', 'it\u2019s.'],
+      ["it's.", 'it\u2019s'],
+      ['centre.', 'centre'],
+      ['twenty-five.', '25'],
+      ['.', ','],
+      ['river.', 'centre.'],
+    ];
+    for (const [a, b] of different) {
+      assert.equal(spellingVariantOf(a, b), false, `${a} / ${b}`);
+      assert.equal(spellingVariantOf(b, a), false, `${b} / ${a}`);
+    }
+  });
+
   it('rejects contractions, apostrophe omissions, compound 21–99, and forbidden meaning-different pairs', () => {
     assert.equal(spellingVariantOf('do not', "don't"), false);
     assert.equal(spellingVariantOf('Its', "It's"), false);
