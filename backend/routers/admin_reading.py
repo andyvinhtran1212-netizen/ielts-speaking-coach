@@ -456,6 +456,38 @@ def _l3_slug_preflight(test_id: str, slugs: list) -> tuple:
     ).data if slugs else []
     return owner_uuid, clashes or []
 
+def _reading_passage_dup_warnings(parsed) -> list[str]:
+    from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_passage_duplicates
+
+    try:
+        _matches, warnings = check_reading_passage_duplicates(
+            supabase_admin,
+            slug=getattr(parsed, "slug", None) or "",
+            title=getattr(parsed, "title", None) or "",
+            body_markdown=getattr(parsed, "body_markdown", None) or "",
+        )
+        return warnings
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] reading passage check failed: %s", type(exc).__name__)
+        return [READ_ERROR_WARNING]
+
+
+def _reading_test_dup_warnings(parsed) -> list[str]:
+    from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_test_duplicates
+
+    try:
+        _matches, warnings = check_reading_test_duplicates(
+            supabase_admin,
+            test_id=getattr(parsed, "test_id", None) or "",
+            title=getattr(parsed, "title", None) or "",
+            passages=list(getattr(parsed, "passages", None) or []),
+        )
+        return warnings
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] reading test check failed: %s", type(exc).__name__)
+        return [READ_ERROR_WARNING]
+
+
 @router.post("/import")
 async def import_reading_content(
     file: UploadFile = File(...),
@@ -525,8 +557,10 @@ async def import_reading_content(
         # Audit 2026-07-17 — HEAD-check ảnh ngoài (Cloudinary URL dán tay)
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
         # chặn import (fail-soft cả khi mạng lỗi/timeout).
-        if dry_run and parsed.image_url:
-            result["warnings"].extend(_check_image_url_reachable(parsed.image_url))
+        if dry_run:
+            if parsed.image_url:
+                result["warnings"].extend(_check_image_url_reachable(parsed.image_url))
+            result["warnings"].extend(await asyncio.to_thread(_reading_passage_dup_warnings, parsed))
         return result
 
     # ── Commit: upsert by slug ──
@@ -534,13 +568,15 @@ async def import_reading_content(
     try:
         existing = (
             supabase_admin.table("reading_passages")
-            .select("id, test_id")
+            .select("id, test_id, status")
             .eq("slug", parsed.slug)
             .limit(1)
             .execute()
         )
         if existing.data:
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
+            if existing.data[0].get("status") == "archived":
+                raise HTTPException(409, "Mã này là bản đã cất. Hãy dùng mã khác.")
             upd = (
                 supabase_admin.table("reading_passages").update(payload)
                 .eq("slug", parsed.slug).is_("test_id", "null").execute()
@@ -667,9 +703,10 @@ async def import_reading_test_bundle(
             1 for p in parsed.passages for q in (p.get("questions") or [])
             if q.get("solution")),
     }
-    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels) so
-    # the admin preview can show a red banner instead of losing answers silently.
-    result["warnings"] = list(getattr(parsed, "warnings", []) or [])
+    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels)
+    # FIRST, then append duplicate-check warnings from _commit_l3_parsed (Mục 722).
+    dup_warnings = list(result.get("warnings") or [])
+    result["warnings"] = list(getattr(parsed, "warnings", []) or []) + dup_warnings
     return result
 
 
@@ -869,6 +906,83 @@ def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
     return None
 
 
+def _lookup_l3_test_identity_and_status(test_id: str) -> tuple[str | None, str | None]:
+    """Read existing reading_tests (id, status) before any write (mục 730 · D-867).
+
+    Deliberately does NOT swallow errors: a failed status check on commit must
+    abort with 500 instead of risking overwriting an archived historical paper.
+    """
+    res = (
+        supabase_admin.table("reading_tests")
+        .select("id,status")
+        .eq("test_id", test_id)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None)
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None, None
+    row_id = rows[0].get("id")
+    status = rows[0].get("status")
+    return (
+        str(row_id) if row_id is not None else None,
+        status if isinstance(status, str) else None,
+    )
+
+
+def _lookup_archived_replacement_code(test_uuid: str | None) -> str | None:
+    """Best-effort lookup of dup_cleanup_R replacement test_id from UUID ledger keys."""
+    if not test_uuid:
+        return None
+    try:
+        res = (
+            supabase_admin.table("mock_correction_release_events")
+            .select("new_state")
+            .eq("scope_type", "reading_test")
+            .eq("scope_id", test_uuid)
+            .eq("action", "dup_cleanup_R")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None)
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            return None
+        new_state = rows[0].get("new_state")
+        replacement_id = (
+            str(new_state.get("thay_bang") or "").strip()
+            if isinstance(new_state, dict)
+            else ""
+        )
+        if not replacement_id:
+            return None
+        repl_res = (
+            supabase_admin.table("reading_tests")
+            .select("test_id")
+            .eq("id", replacement_id)
+            .limit(1)
+            .execute()
+        )
+        repl_rows = getattr(repl_res, "data", None)
+        if not isinstance(repl_rows, list) or not repl_rows or not isinstance(repl_rows[0], dict):
+            return None
+        code = str(repl_rows[0].get("test_id") or "").strip()
+        return code or None
+    except Exception as exc:
+        logger.warning("lookup archived replacement failed test_uuid=%s: %s", test_uuid, exc)
+    return None
+
+
+def _archived_test_message(test_uuid: str | None) -> str:
+    replacement = _lookup_archived_replacement_code(test_uuid)
+    if replacement:
+        return (
+            "Mã này là bản đã cất. Hãy dùng mã khác, hoặc nhập vào bản đang dùng: "
+            f"{clip_user_value(replacement)}."
+        )
+    return "Mã này là bản đã cất. Hãy dùng mã khác."
+
+
 async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
@@ -881,19 +995,33 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         "dry_run":           dry_run,
         "committed_id":      None,
         "action":            None,
+        "warnings":          [],
     }
     if dry_run or errors:
-        if (
-            dry_run
-            and not errors
-            and parsed.test_id
-            and not getattr(parsed, "time_limit_minutes_explicit", False)
-        ):
-            existing_limit = await asyncio.to_thread(
-                _lookup_existing_l3_time_limit, parsed.test_id
-            )
-            if existing_limit is not None:
-                result["parsed_data"]["time_limit_minutes"] = existing_limit
+        if dry_run and not errors:
+            if parsed.test_id:
+                try:
+                    existing_id, existing_status = await asyncio.to_thread(
+                        _lookup_l3_test_identity_and_status, parsed.test_id
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "dry-run reading status check failed test_id=%s: %s",
+                        parsed.test_id, exc,
+                    )
+                    existing_id, existing_status = None, None
+                    result["warnings"].append("Chưa kiểm được đề đã cất hay chưa.")
+                if existing_status == "archived":
+                    result["warnings"].append(
+                        await asyncio.to_thread(_archived_test_message, existing_id)
+                    )
+            if parsed.test_id and not getattr(parsed, "time_limit_minutes_explicit", False):
+                existing_limit = await asyncio.to_thread(
+                    _lookup_existing_l3_time_limit, parsed.test_id
+                )
+                if existing_limit is not None:
+                    result["parsed_data"]["time_limit_minutes"] = existing_limit
+            result["warnings"].extend(await asyncio.to_thread(_reading_test_dup_warnings, parsed))
         return result
 
     plan = build_reading_test_payloads(parsed)
@@ -911,6 +1039,22 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
     for row in clashes:
         _refuse_foreign_passage_slug(row, row.get("slug"), owner_test_id=owner_uuid,
                                      require_owner=True)
+
+    if parsed.test_id:
+        try:
+            existing_id, existing_status = await asyncio.to_thread(
+                _lookup_l3_test_identity_and_status, parsed.test_id
+            )
+        except Exception as exc:
+            logger.error(
+                "import_reading_content L3 status check failed test_id=%s: %s",
+                parsed.test_id,
+                exc,
+            )
+            raise HTTPException(500, "Không kiểm được trạng thái của test. Vui lòng thử lại.")
+        if existing_status == "archived":
+            msg = await asyncio.to_thread(_archived_test_message, existing_id)
+            raise HTTPException(409, msg)
 
     if parsed.test_id:
         try:
