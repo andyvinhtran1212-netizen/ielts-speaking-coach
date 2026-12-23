@@ -187,7 +187,7 @@ export interface paths {
         /**
          * Create Session
          * @description Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
-         *     Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
+         *     Không giới hạn số session mỗi ngày, trừ khi MAX_SESSIONS_PER_USER_PER_DAY > 0.
          */
         post: operations["create_session_sessions_post"];
         delete?: never;
