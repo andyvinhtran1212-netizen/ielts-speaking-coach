@@ -935,15 +935,16 @@ def _course_section_weights(assignment: dict, required: list[str]) -> dict[str, 
     return _normalize_course_weights(raw, required)
 
 
-def _course_live_required_sections(bank_id: str) -> list[str]:
+def _course_live_required_sections(bank_id: str, *, db=None) -> list[str]:
     """Required sections for legacy assignments that predate shape snapshots."""
+    client = supabase_admin if db is None else db
     try:
-        bank_rows = (supabase_admin.table("quiz_banks").select("meta")
+        bank_rows = (client.table("quiz_banks").select("meta")
                      .eq("id", bank_id).limit(1).execute().data) or []
-        questions = (supabase_admin.table("quiz_questions")
+        questions = (client.table("quiz_questions")
                      .select("id, type, counts_toward_mastery")
                      .eq("bank_id", bank_id).limit(2000).execute().data) or []
-        pronunciation_sets = (supabase_admin.table("course_pronunciation_sets")
+        pronunciation_sets = (client.table("course_pronunciation_sets")
                               .select("id").eq("bank_id", bank_id)
                               .eq("is_active", True).limit(1).execute().data) or []
     except Exception as exc:  # noqa: BLE001
@@ -971,7 +972,7 @@ def _course_live_required_sections(bank_id: str) -> list[str]:
 
 
 def course_required_sections(
-    assignment: dict | None, bank_id: str | None = None,
+    assignment: dict | None, bank_id: str | None = None, *, db=None,
 ) -> list[str]:
     """Một mẫu số phần bắt buộc dùng chung cho mọi mặt admin.
 
@@ -983,7 +984,7 @@ def course_required_sections(
     if snap:
         return snap
     resolved_bank_id = bank_id or (assignment or {}).get("content_id")
-    return _course_live_required_sections(resolved_bank_id) if resolved_bank_id else []
+    return _course_live_required_sections(resolved_bank_id, db=db) if resolved_bank_id else []
 
 
 def _course_completion_evidence(

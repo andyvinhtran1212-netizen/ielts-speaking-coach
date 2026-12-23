@@ -2789,6 +2789,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/lesson-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Assignment Lesson Report
+         * @description Read-only per-lesson report for one Course class assignment (LESSONREPORT-0043).
+         */
+        get: operations["assignment_lesson_report_admin_cohorts__cohort_id__assignments__assignment_id__lesson_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/tally": {
         parameters: {
             query?: never;
@@ -19301,6 +19321,206 @@ export interface components {
             /** Class Item */
             class_item?: string | null;
         };
+        /** CourseLessonClassRow */
+        CourseLessonClassRow: {
+            /** Tag */
+            tag: string;
+            /** Correct */
+            correct: number;
+            /** Total */
+            total: number;
+            /** Pct */
+            pct?: number | null;
+            /**
+             * Weak
+             * @default false
+             */
+            weak: boolean;
+            /**
+             * Weak Learners
+             * @default 0
+             */
+            weak_learners: number;
+        };
+        /** CourseLessonLearnerCell */
+        CourseLessonLearnerCell: {
+            /** Tag */
+            tag: string;
+            /** Correct */
+            correct: number;
+            /** Answered */
+            answered: number;
+            /** Total */
+            total: number;
+            /** Pct */
+            pct?: number | null;
+            /**
+             * Weak
+             * @default false
+             */
+            weak: boolean;
+        };
+        /** CourseLessonLearnerRow */
+        CourseLessonLearnerRow: {
+            /** Student Id */
+            student_id: string;
+            /** Name */
+            name?: string | null;
+            /** Student Code */
+            student_code?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "no_account" | "untouched" | "in_progress" | "graded" | "timed_out" | "unreadable";
+            /**
+             * Unreadable
+             * @default false
+             */
+            unreadable: boolean;
+            /**
+             * Moved Or Archived
+             * @default false
+             */
+            moved_or_archived: boolean;
+            /** Score */
+            score?: number | null;
+            /**
+             * Score Mismatch
+             * @default false
+             */
+            score_mismatch: boolean;
+            /**
+             * Reconciled
+             * @default false
+             */
+            reconciled: boolean;
+            /** Baseline */
+            baseline?: "first_attempt" | null;
+            /**
+             * Quiz Only
+             * @default true
+             */
+            quiz_only: boolean;
+            /** Lessons */
+            lessons?: components["schemas"]["CourseLessonLearnerCell"][];
+            /** Weakest */
+            weakest?: string[];
+        };
+        /** CourseLessonMeta */
+        CourseLessonMeta: {
+            /** Tag */
+            tag: string;
+            /** Label */
+            label: string;
+            /** Total */
+            total: number;
+        };
+        /** CourseLessonReport */
+        CourseLessonReport: {
+            assignment: components["schemas"]["CourseLessonReportAssignment"];
+            bank: components["schemas"]["CourseLessonReportBank"];
+            /**
+             * Lesson Tags
+             * @enum {string}
+             */
+            lesson_tags: "complete" | "partial" | "none";
+            /**
+             * Untagged Count
+             * @default 0
+             */
+            untagged_count: number;
+            tag_sources: components["schemas"]["CourseLessonReportTagSources"];
+            /**
+             * Tag Conflicts
+             * @default 0
+             */
+            tag_conflicts: number;
+            /** Excluded Sections */
+            excluded_sections?: string[];
+            /**
+             * Revision State
+             * @enum {string}
+             */
+            revision_state: "verified" | "keys_verified" | "unknown";
+            /**
+             * Weak Pct
+             * @default 60
+             */
+            weak_pct: number;
+            /** Lessons */
+            lessons: components["schemas"]["CourseLessonMeta"][];
+            class: components["schemas"]["CourseLessonReportClass"];
+            /** Learners */
+            learners: components["schemas"]["CourseLessonLearnerRow"][];
+            /**
+             * Unmatched Answers
+             * @default 0
+             */
+            unmatched_answers: number;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** CourseLessonReportAssignment */
+        CourseLessonReportAssignment: {
+            /** Id */
+            id: string;
+            /** Title */
+            title?: string | null;
+            /** Completion Mode */
+            completion_mode: string;
+            /** Due At */
+            due_at?: string | null;
+            /** Sealed */
+            sealed: boolean;
+        };
+        /** CourseLessonReportBank */
+        CourseLessonReportBank: {
+            /** Id */
+            id: string;
+            /** Code */
+            code?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Quiz Question Count */
+            quiz_question_count: number;
+        };
+        /** CourseLessonReportClass */
+        CourseLessonReportClass: {
+            /** Counted */
+            counted: number;
+            /** Assigned */
+            assigned: number;
+            /** Sample Low */
+            sample_low: boolean;
+            /** Lessons */
+            lessons: components["schemas"]["CourseLessonClassRow"][];
+            /** Weakest */
+            weakest: string[];
+        };
+        /** CourseLessonReportTagSources */
+        CourseLessonReportTagSources: {
+            /**
+             * Meta
+             * @default 0
+             */
+            meta: number;
+            /**
+             * Skill
+             * @default 0
+             */
+            skill: number;
+            /**
+             * Item Key
+             * @default 0
+             */
+            item_key: number;
+        };
         /** CourseListeningAudioBody */
         CourseListeningAudioBody: {
             /** Bank Id */
@@ -35130,6 +35350,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assignment_lesson_report_admin_cohorts__cohort_id__assignments__assignment_id__lesson_report_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseLessonReport"];
                 };
             };
             /** @description Validation Error */
