@@ -60,6 +60,7 @@ import {
   promptBankDifficulties,
   promptBankDifficultyLabel,
   promptBankFacetCounts,
+  promptBankFilterFromUrl,
   promptBankTaskCounts,
   promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
@@ -95,6 +96,7 @@ import {
   readLocalDraft,
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
+import { saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
 import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
@@ -141,6 +143,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  // `task` from a hub link, held until the prompts are loaded; null once used.
+  pbFilterFromUrl: string | null;
   pbTopicFilter: string;
   pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
@@ -165,7 +169,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -678,31 +682,37 @@ function keepModalLocalDraft(ms: ModalState): boolean {
   });
 }
 
-/** After a server ack: drop the copy if it is that text (unless a pending receipt covers older text), else rebase it. */
-function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown) {
-  if (typeof updatedAt === 'string' && updatedAt) ms.draftBase = updatedAt;
+/**
+ * After a server ack: drop the copy if it is that text (unless a pending receipt covers older text), else rebase it.
+ * `accountId` is the one the save was made for: the ack may come after the editor closed (item 703).
+ */
+function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown, accountId = ms.accountId) {
+  const shown = ms.accountId === accountId && ms.assignmentId === assignmentId;
+  let base = shown ? ms.draftBase : null;
+  if (typeof updatedAt === 'string' && updatedAt) {
+    base = updatedAt;
+    if (shown) ms.draftBase = updatedAt;
+  }
   const storage = draftStorage();
-  const pendingReceipt = (window as any).WritingSubmitReceipt?.read?.(ms.accountId, assignmentId);
-  const local = readLocalDraft(storage, ms.accountId, assignmentId);
+  const pendingReceipt = (window as any).WritingSubmitReceipt?.read?.(accountId, assignmentId);
+  const local = readLocalDraft(storage, accountId, assignmentId);
   if (!local) {
+    // Nothing is kept again for an account that has left: its copies were cleared.
     if (
       pendingReceipt
+      && ms.accountId === accountId
       && pendingReceipt.essayText !== savedText
       && savedText.trim()
       && (!($('modal-essay-textarea')) || ms.assignmentId !== assignmentId || ($('modal-essay-textarea') as HTMLTextAreaElement).value === savedText)
     ) {
-      keepLocalDraft(storage, {
-        accountId: ms.accountId, assignmentId, text: savedText, base: ms.draftBase,
-      });
+      keepLocalDraft(storage, { accountId, assignmentId, text: savedText, base });
     }
     return;
   }
   if (local.text === savedText && (!pendingReceipt || pendingReceipt.essayText === local.text)) {
-    clearLocalDraft(storage, ms.accountId, assignmentId);
+    clearLocalDraft(storage, accountId, assignmentId);
   } else {
-    keepLocalDraft(storage, {
-      accountId: ms.accountId, assignmentId, text: local.text, base: ms.draftBase,
-    });
+    keepLocalDraft(storage, { accountId, assignmentId, text: local.text, base: base ?? local.base });
   }
 }
 
@@ -1347,6 +1357,15 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
   const topics = promptBankTopics(ps.allPrompts);
   const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbFilterFromUrl !== null) {
+    ps.pbFilter = promptBankFilterFromUrl(ps.pbFilterFromUrl, taskCounts);
+    ps.pbFilterFromUrl = null;
+    // Drop `task` so a reload does not override the chip picked since then.
+    // Keep history.state: it may carry the library marker used by Back.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('task');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
   if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
   if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
     ps.pbTopicFilter = 'all';
@@ -1511,6 +1530,7 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
   const btns = document.querySelectorAll<HTMLElement>('[data-pb-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
+      ps.pbFilterFromUrl = null;
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
       btns.forEach((b) => {
         const active = b === btn;
@@ -1901,6 +1921,8 @@ function scheduleModalAutoSave(ms: ModalState) {
   ms.autoSaveTimer = setTimeout(() => saveDraft(ms), 3000);
 }
 
+const DRAFT_SAVE_TIMEOUT_MS = 30_000;
+
 async function saveDraft(ms: ModalState) {
   if (ms.selfPractice) return saveSelfPracticeDraft(ms, spHooks());
   if (ms.composeScratchpad) {
@@ -1919,6 +1941,7 @@ async function saveDraft(ms: ModalState) {
   if (!ms.assignmentId || !ms.workspaceReady || ms.dead || ms.draftRecovery) return;
   const generation = ms.openGeneration;
   const assignmentId = ms.assignmentId;
+  const accountId = ms.accountId;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.assignmentId === assignmentId;
   const pending = $('modal-save-pending');
   const saved = $('modal-save-status');
@@ -1927,32 +1950,64 @@ async function saveDraft(ms: ModalState) {
   if (pending) pending.classList.remove('hidden');
   if (saved) saved.classList.add('hidden');
 
-  try {
-    const path = '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/draft';
-    const body = { draft_text: textarea ? textarea.value || '' : '' };
-    const acknowledged = (reply: { assignment_id?: string } | null | undefined) => reply?.assignment_id === assignmentId;
-    const reply: any = await coreOperationRequest({
-      accountId: ms.accountId, method: 'PATCH', path, input: body, acknowledged,
-    }, (headers: Record<string, string>) => (window as any).api.patchWith(path, body, headers));
-    if (!isCurrent()) return;
-    // The browser transport returns null when a displaced session is sent to login.
-    if (!acknowledged(reply)) throw new Error('Máy chủ chưa xác nhận bản nháp.');
-    settleModalLocalDraft(ms, assignmentId, body.draft_text, reply?.updated_at);
+  // The text is taken now: when it has to wait for a running save, the editor
+  // may be closed, or show another assignment, by the time it is sent.
+  const text = textarea ? textarea.value || '' : '';
+  const base = ms.draftBase;
+  const path = '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/draft';
+  const acknowledged = (reply: { assignment_id?: string } | null | undefined) => reply?.assignment_id === assignmentId;
+  const timeIsUp = (err: any) => String(err?.message || '').indexOf('Hết giờ') !== -1;
+  const outcome = await writingDraftQueue.save({
+    accountId, assignmentId, text, stops: timeIsUp,
+    send: async (draftText: string, previous: any) => {
+      // A request that never answers must not hold back every later save.
+      const stalled = new AbortController();
+      const deadline = setTimeout(() => stalled.abort(), DRAFT_SAVE_TIMEOUT_MS);
+      try {
+        return await saveDraftRevision({
+          text: draftText,
+          base: previous?.updated_at ?? base,
+          patch: async (body) => {
+            const reply: any = await coreOperationRequest({
+              accountId, method: 'PATCH', path, input: body, acknowledged,
+            }, (headers: Record<string, string>) => (window as any).api.patchWith(path, body, headers, {
+              signal: stalled.signal,
+              // Never one learner's text on another's session.
+              assertSessionOwner: (ownerId: string | null) => {
+                if (ownerId !== accountId) throw new Error('Phiên đăng nhập đã thay đổi.');
+              },
+            }));
+            // The browser transport returns null when a displaced session is sent to login.
+            if (!acknowledged(reply)) throw new Error('Máy chủ chưa xác nhận bản nháp.');
+            return reply;
+          },
+        });
+      } catch (error) {
+        throw stalled.signal.aborted ? new Error('máy chủ chưa trả lời') : error;
+      } finally {
+        clearTimeout(deadline);
+      }
+    },
+  });
+
+  if (outcome.status === 'saved') settleModalLocalDraft(ms, assignmentId, text, outcome.reply?.updated_at, accountId);
+  if (!isCurrent() || outcome.status === 'replaced') return;
+  if (outcome.status === 'failed' && timeIsUp(outcome.error)) {
     if (pending) pending.classList.add('hidden');
+    showTimerToast('⏰ Hết giờ — đang nộp bài tự động.');
+    await submitFromModal(ms, true);
+    return;
+  }
+  // Newer text is on its way: the line keeps saying so until that save ends.
+  if (outcome.status !== 'dropped' && outcome.more) return;
+  if (pending) pending.classList.add('hidden');
+  if (outcome.status === 'saved') {
     if (saved) saved.classList.remove('hidden');
     // A later successful save supersedes an earlier "draft not saved" error.
     hideDraftSaveError();
     setTimeout(() => { if (isCurrent() && saved) saved.classList.add('hidden'); }, 2000);
-  } catch (err: any) {
-    if (!isCurrent()) return;
-    if (pending) pending.classList.add('hidden');
-    const msg = (err && err.message) || 'lỗi khi lưu';
-    if (msg.indexOf('Hết giờ') !== -1) {
-      showTimerToast('⏰ Hết giờ — đang nộp bài tự động.');
-      await submitFromModal(ms, true);
-      return;
-    }
-    showDraftSaveError('Không lưu được bản nháp: ' + msg);
+  } else if (outcome.status === 'failed') {
+    showDraftSaveError('Không lưu được bản nháp: ' + (outcome.error?.message || 'lỗi khi lưu'));
   }
 }
 
@@ -2184,6 +2239,10 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     ms.autoSaveTimer = null;
   }
 
+  // From here no draft save may follow the submission (item 703).
+  const releaseDrafts = writingDraftQueue.hold(accountId, assignmentId);
+  let saveAgain: 'always' | 'if-dropped' | null = null;
+
   if (receipt.essayText !== text) {
     showSubmissionNotice(
       'warning',
@@ -2240,7 +2299,9 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       helper.remove(accountId, assignmentId);
       const rejection = learnerErrorMessage(err, 'yêu cầu bị từ chối');
       if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
+      saveAgain = 'always';
     } else {
+      saveAgain = 'if-dropped';
       if (ms.draftRecovery === 'offered') {
         ms.draftRecovery = 'receipt_pending';
         submitBtn?.classList.remove('hidden');
@@ -2260,6 +2321,11 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       if (submitBtn) submitBtn.disabled = false;
       if (saveBtn) saveBtn.disabled = false;
     }
+    // The learner goes on editing: the text on screen goes to the server, since
+    // the save that was to carry it has been dropped. Not after an expired
+    // timer, where every save is refused and would submit again.
+    const dropped = releaseDrafts();
+    if (saveAgain && !force && isCurrent() && (saveAgain === 'always' || dropped)) void saveDraft(ms);
   }
 }
 
@@ -2296,6 +2362,8 @@ function closeModal(ms: ModalState) {
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
+  // A save still running draws nothing once the editor is closed.
+  $('modal-save-pending')?.classList.add('hidden');
   resetOutlinePanel(ms);
   const wasScratchpad = ms.composeScratchpad;
   ms.assignmentId = null;
@@ -2873,6 +2941,10 @@ async function openSubmitModal(
       await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
       return;
     }
+    // A save left from the last opening is still going out: read the draft after
+    // it, or this learner's own text would come back as "saved elsewhere".
+    await writingDraftQueue.idle(accountId, assignmentId, 5000);
+    if (!isCurrent()) return;
     const data = await api.get(
       '/api/writing/my-assignments/' + encodeURIComponent(assignmentId)
     );
@@ -3210,6 +3282,8 @@ export function WritingBehavior() {
     ps.allPrompts = [];
     ps.pbRendered = false;
     ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
+    const openedWith = new URLSearchParams(window.location.search);
+    ps.pbFilterFromUrl = openedWith.get('tab') === 'prompt-bank' ? openedWith.get('task') : null;
     document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
     });
@@ -3273,6 +3347,7 @@ export function WritingBehavior() {
     ms.dead = false;
     ms.accountId = user.id;
     clearForeignLocalDrafts(draftStorage(), user.id);
+    writingDraftQueue.keepOnly(user.id);
     clearForeignTask2Outlines(outlineStorage(), user.id);
 
     const cleanups: Array<() => void> = [];
@@ -3283,6 +3358,7 @@ export function WritingBehavior() {
     };
     on(document, 'av-chrome-signed-out', () => {
       clearForeignLocalDrafts(draftStorage(), null);
+      writingDraftQueue.keepOnly(null);
       clearForeignTask2Outlines(outlineStorage(), null);
     });
     // R119 (ENROLL-0060 FR-052): when the server says another device took
@@ -3361,6 +3437,7 @@ export function WritingBehavior() {
           pbDifficultyFilter: ps.pbDifficultyFilter,
         }),
         restoreFilters: filters => {
+          ps.pbFilterFromUrl = null; // coming back from a prompt wins over the link
           Object.assign(ps, {
             tipFilter: filters.tipFilter,
             tipTypeFilter: filters.tipTypeFilter,
@@ -3652,6 +3729,6 @@ export function WritingBehavior() {
 // extractors in tests/core-operation-integration.test.mjs still see plain
 // function declarations.
 export {
-  createModalState, createPageState, keepModalLocalDraft, reconcileSubmission, renderModal,
+  closeModal, createModalState, createPageState, keepModalLocalDraft, reconcileSubmission, renderModal,
   loadAssignments, renderRetainedDrafts, saveDraft, submitFromModal,
 };

@@ -33,6 +33,7 @@ import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import {
   ACTION_LABELS,
@@ -333,7 +334,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
   }
 
   return (
-    <div className={`av2-root ${styles.page}`}>
+    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
       <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
