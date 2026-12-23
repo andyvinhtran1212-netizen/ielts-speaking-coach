@@ -2,21 +2,22 @@ import type { ReactNode } from 'react';
 
 import { AuthedShell } from '@/components/authed-shell';
 import { RouteScriptChain } from '@/components/route-script-chain';
+import { av2FontClass } from '@/styles/av2/fonts';
 
+// Mục 677 · D-799: page styles live in admin-writing-grade.module.css; fonts
+// load here so they stay available even when ADMIN_FRAME_V2 is off.
 export default function AdminWritingGradeLayout({ children }: { children: ReactNode }) {
   return (
     <AuthedShell
       chrome="admin"
-      bodyClass="av-page font-sans antialiased av-admin-surface"
+      bodyClass="av-page av-admin-surface"
       utilityLayer={false}
-      tailwindLayer
+      tailwindLayer={false}
       pageStylesheets={[
         {
           href: '/css/aver-design/admin-surface.css',
           dataAverAdminSurface: true,
         },
-        '/css/admin-writing.css',
-        '/css/admin-writing-grade.css',
         '/css/image-lightbox.css',
       ]}
       extraScripts={<RouteScriptChain scripts={[
@@ -25,7 +26,7 @@ export default function AdminWritingGradeLayout({ children }: { children: ReactN
         { src: '/js/image-lightbox.js' },
       ]} />}
     >
-      {children}
+      <div className={av2FontClass}>{children}</div>
     </AuthedShell>
   );
 }

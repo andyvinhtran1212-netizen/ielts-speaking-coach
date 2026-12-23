@@ -15,6 +15,10 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { CommentBank } from '@/components/admin/comment-bank';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+
+import styles from './admin-writing-grade.module.css';
 import {
   ADMIN_GRADE_SECTIONS,
   ADMIN_GRADE_TABS,
@@ -189,15 +193,15 @@ function notify(tone: 'success' | 'warn' | 'error', message: string) {
 }
 
 export function AdminWritingGradeLoading() {
-  return <div className="flex items-center justify-center py-32" role="status"><p className="aw-state-loading__text text-sm">Đang tải bài viết…</p></div>;
+  return <div className={`av2-root ${styles.root} ${styles.stateLoading}`} role="status"><p className={`aw-state-loading__text ${styles.stateLoadingText}`}>Đang tải bài viết…</p></div>;
 }
 
 function ErrorState({ message, returnHref }: { message: string; returnHref: string }) {
   return (
-    <div className="max-w-xl mx-auto px-6 py-20 text-center" role="alert">
-      <h2 className="aw-state-denied__title text-xl font-bold">Không tải được bài viết</h2>
-      <p>{message}</p>
-      <a className="btn mt-4" href={returnHref}>← Quay lại Writing</a>
+    <div className={`av2-root ${styles.root} ${styles.stateError}`} role="alert">
+      <h2 className={`aw-state-denied__title ${styles.stateErrorTitle}`}>Không tải được bài viết</h2>
+      <p className={`aw-subtitle ${styles.stateErrorCopy}`}>{message}</p>
+      <a className="btn" href={returnHref}>← Quay lại Writing</a>
     </div>
   );
 }
@@ -949,7 +953,7 @@ function RegradeModal({ currentLevel, onCancel, onConfirm }: { currentLevel: num
     if (failure) { setError(failure); setPending(false); }
   };
   return (
-    <div className="regrade-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onCancel(); }}>
+    <div className={`av2-root ${styles.root} ${styles.modalBackdrop} regrade-modal-backdrop`} onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onCancel(); }}>
       <div className="regrade-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title" onKeyDown={onKeyDown}>
         <h2 id="regrade-modal-title" className="regrade-modal__title">Chấm lại bằng AI</h2>
         <p className="regrade-modal__body">Xóa AI feedback hiện tại + chỉnh sửa thủ công của admin, giữ nguyên note giảng viên, tăng regrade_count.</p>
@@ -1942,7 +1946,7 @@ export function AdminWritingGradeBehavior({
   };
 
   return (
-    <div id="state-ready">
+    <div id="state-ready" className={`av2-root ${styles.root}`}>
       {notice ? <div id="alert-area" className={`aw-alert aw-alert--${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
       {view.workspace.saveState === 'refresh-failed' ? <button className="btn" type="button" onClick={() => setReloadToken((value) => value + 1)}>Tải lại kết quả</button> : null}
       {view.workspace.staleConflict ? (

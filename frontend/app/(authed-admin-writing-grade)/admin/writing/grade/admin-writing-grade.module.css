@@ -1,0 +1,1176 @@
+/*
+ * V2 content styles for /admin/writing/grade (mục 677 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ * Rules targeting elements and legacy/renderer classes repeat `.root.root`
+ * to outrank `.av2-root` element rules in `styles/av2/base.css` and legacy
+ * `admin-surface.css`.
+ */
+
+.root.root {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.stateLoading.stateLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--av2-space-12) var(--av2-space-7);
+  text-align: center;
+}
+
+.stateLoadingText.stateLoadingText {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.stateError.stateError {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--av2-space-11) var(--av2-space-7);
+  text-align: center;
+}
+
+.stateErrorTitle.stateErrorTitle {
+  margin: 0 0 var(--av2-space-4);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.stateErrorCopy.stateErrorCopy {
+  margin: 0 0 var(--av2-space-7);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-15);
+}
+
+.root.root :global(.grade-fieldset) {
+  min-width: 0;
+  min-inline-size: 0;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* ── Sticky grading header ─────────────────────────────────────────── */
+
+.root.root :global(.grade-header) {
+  position: sticky;
+  top: 0;
+  z-index: var(--av2-z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-5) var(--av2-space-7);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--av2-space-5) var(--av2-space-8);
+  background: var(--av2-surface);
+  border-bottom: var(--av2-rule-w) solid var(--av2-ink);
+}
+
+:global(aver-admin-chrome[embed]) .root.root :global(.grade-header),
+:global(aver-admin-chrome[embed]) .root.root :global(.grade-tabs) {
+  position: static;
+}
+
+.root.root :global(.header-left) {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-6);
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.root.root :global(.essay-meta) {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.root.root :global(.back-link) {
+  flex-shrink: 0;
+  color: var(--av2-link);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+}
+
+.root.root :global(.back-link:hover) {
+  color: var(--av2-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.root.root :global(.essay-meta h1) {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+  color: var(--av2-ink);
+  overflow-wrap: anywhere;
+}
+
+.root.root :global(.meta-line) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: var(--av2-space-2);
+  margin: var(--av2-space-1) 0 0;
+  font-size: var(--av2-fs-13);
+  line-height: 1.4;
+  color: var(--av2-muted);
+}
+
+.root.root :global(.meta-line .separator) {
+  margin: 0 var(--av2-space-3);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.band-score) {
+  color: var(--av2-accent);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.root.root :global(.header-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.root.root :global(.header-actions > *) {
+  max-width: 100%;
+}
+
+.root.root :global(#header-email) {
+  min-width: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  overflow-wrap: anywhere;
+}
+
+.root.root :global(#last-saved) {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Pills & badges ────────────────────────────────────────────────── */
+
+.root.root :global(.pill),
+.root.root :global(.badge-manual),
+.root.root :global(.badge-regraded),
+.root.root :global(.tier-badge),
+.root.root :global(.review-timer-pill) {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--av2-space-1) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-off);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.root.root :global(.pill[data-status="graded"]),
+.root.root :global(.tier-instructor) {
+  background: var(--av2-ok-bg);
+  border-color: var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.pill[data-status="reviewed"]),
+.root.root :global(.badge-regraded),
+.root.root :global(.tier-standard) {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+  color: var(--av2-accent);
+}
+
+.root.root :global(.pill[data-status="delivered"]) {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.pill[data-status="failed"]),
+.root.root :global(.tier-deep) {
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.root.root :global(.pill[data-status="pending"]),
+.root.root :global(.pill[data-status="grading"]),
+.root.root :global(.badge-manual) {
+  background: var(--av2-warn-bg);
+  border-color: var(--av2-mark);
+  color: var(--av2-mark);
+}
+
+/* ── Buttons & controls (beat admin-surface.css:198/202) ───────────── */
+
+.root.root :global(.btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--av2-space-3);
+  min-height: var(--av2-control-sm);
+  margin: 0;
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.root.root :global(.btn:hover:not(:disabled)) {
+  background: var(--av2-tint);
+}
+
+.root.root :global(.btn-primary) {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.btn-primary:hover:not(:disabled)) {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.btn-success) {
+  background: var(--av2-ok-bg);
+  border-color: var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.btn-success:hover:not(:disabled)) {
+  background: var(--av2-ok);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.btn-warn) {
+  background: var(--av2-warn-bg);
+  border-color: var(--av2-mark);
+  color: var(--av2-mark);
+}
+
+.root.root :global(.btn-warn:hover:not(:disabled)) {
+  background: var(--av2-mark);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.btn-dirty) {
+  background: var(--av2-mark);
+  border-color: var(--av2-mark);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.btn-dirty:hover:not(:disabled)) {
+  background: var(--av2-danger);
+  border-color: var(--av2-danger);
+  color: var(--av2-on-accent);
+}
+
+.root.root :global(.btn:disabled),
+.root.root :global(button:disabled),
+.root.root :global(input:disabled),
+.root.root :global(textarea:disabled),
+.root.root :global(select:disabled) {
+  opacity: 1;
+  background: var(--av2-off);
+  border-color: var(--av2-rule);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.root.root :global(.btn-edit) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+}
+
+.root.root :global(.btn-edit:hover:not(:disabled)) {
+  background: var(--av2-tint);
+  border-color: var(--av2-ink);
+}
+
+.root.root :global(.hide-subbands-toggle) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.root.root :global(.av-theme-toggle) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--av2-control-sm);
+  height: var(--av2-control-sm);
+  padding: 0;
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  cursor: pointer;
+}
+
+.root.root :global(.av-theme-toggle svg) {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:global(:root[data-theme="dark"]) .root.root :global(.icon-sun),
+:global(:root:not([data-theme="dark"])) .root.root :global(.icon-moon) {
+  display: none;
+}
+
+.root.root :global(:focus-visible) {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+/* ── Alerts & banners ──────────────────────────────────────────────── */
+
+.root.root :global(.aw-alert) {
+  margin: var(--av2-space-5) var(--av2-space-8) 0;
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 4px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.root.root :global(.aw-alert--warn) {
+  background: var(--av2-warn-bg);
+  border-color: var(--av2-mark);
+  border-left-color: var(--av2-mark);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.aw-alert--error) {
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  border-left-color: var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.root.root :global(.aw-alert--success) {
+  background: var(--av2-ok-bg);
+  border-color: var(--av2-ok);
+  border-left-color: var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.aw-subtitle) {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(#prompt-box) {
+  margin-bottom: var(--av2-space-4);
+}
+
+/* ── Blind grading / AI compare / Instructor / Learner context ─────── */
+
+.root.root :global(.blind-grading-panel),
+.root.root :global(.ai-compare-details),
+.root.root :global(.instructor-panel),
+.root.root :global(.learner-context-panel) {
+  max-width: 960px;
+  margin: var(--av2-space-5) auto;
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.blind-grading-panel) {
+  border-left: 4px solid var(--av2-mark);
+  background: var(--av2-warn-bg);
+}
+
+.root.root :global(.blind-grading-panel__head) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  margin-bottom: var(--av2-space-5);
+}
+
+.root.root :global(.blind-grading-panel__head p) {
+  margin: 0;
+  font-size: var(--av2-fs-14);
+}
+
+.root.root :global(.blind-grading-panel__grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.root.root :global(.blind-criterion-field) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.blind-criterion-field select),
+.root.root :global(.blind-criterion-field input),
+.root.root :global(.blind-criterion-field textarea),
+.root.root :global(.text-edit),
+.root.root :global(#gr-note),
+.root.root :global(#instructor-note-input),
+.root.root :global(.mistake-edit-field input),
+.root.root :global(.mistake-edit-field textarea),
+.root.root :global(.regrade-modal__select) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.ai-compare-details summary),
+.root.root :global(.learner-context-summary) {
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+  color: var(--av2-ink);
+}
+
+.root.root :global(.instructor-panel) {
+  border-left: 4px solid var(--av2-ok);
+  background: var(--av2-ok-bg);
+}
+
+.root.root :global(.instructor-panel.locked) {
+  border-left-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+}
+
+.root.root :global(.instructor-panel.delivered) {
+  border-left-color: var(--av2-rule);
+  background: var(--av2-off);
+}
+
+.root.root :global(.instructor-panel-title) {
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.instructor-panel-meta),
+.root.root :global(.instructor-panel-hint) {
+  margin: var(--av2-space-2) 0 0;
+  font-size: var(--av2-fs-13);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.instructor-panel-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+  margin-top: var(--av2-space-4);
+}
+
+.root.root :global(.gr-star) {
+  min-width: var(--av2-control-sm);
+  min-height: var(--av2-control-sm);
+  margin-right: var(--av2-space-2);
+  padding: 0;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-20);
+  cursor: pointer;
+}
+
+.root.root :global(.gr-star[aria-pressed="true"]) {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+}
+
+.root.root :global(#gr-stars) {
+  margin: var(--av2-space-3) 0 var(--av2-space-4);
+}
+
+.root.root :global(.learner-context-head) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.root.root :global(.learner-context-title) {
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.learner-context-profile-link),
+.root.root :global(.learner-context-open-link) {
+  color: var(--av2-link);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.root.root :global(.learner-context-list) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  margin: var(--av2-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.root.root :global(.learner-context-item) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3) var(--av2-space-5);
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(.learner-context-band) {
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.root.root :global(.learner-context-date),
+.root.root :global(.learner-context-task),
+.root.root :global(.learner-context-note),
+.root.root :global(.learner-context-summary-note),
+.root.root :global(.learner-context-empty) {
+  color: var(--av2-muted);
+}
+
+.root.root :global(.learner-context-error) {
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(.learner-context-repeated-list) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  margin-top: var(--av2-space-3);
+}
+
+.root.root :global(.learner-context-repeated-chip) {
+  padding: var(--av2-space-1) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+/* ── Tabs & main content ───────────────────────────────────────────── */
+
+.root.root :global(.grade-body) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.root.root :global(.grade-tabs) {
+  position: sticky;
+  top: 64px;
+  z-index: var(--av2-z-sticky);
+  display: flex;
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-4) var(--av2-space-10);
+  background: var(--av2-surface);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.root.root :global(.grade-tabs::-webkit-scrollbar) {
+  display: none;
+}
+
+.root.root :global(.tab-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--av2-muted);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.root.root :global(.tab-btn:hover) {
+  color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.root.root :global(.tab-btn.is-active) {
+  color: var(--av2-ink);
+  border-bottom-color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.root.root :global(.tab-panel) {
+  display: none;
+}
+
+.root.root :global(.tab-panel.is-active) {
+  display: block;
+}
+
+.root.root :global(.grade-content) {
+  width: 100%;
+  max-width: 960px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: var(--av2-space-8) var(--av2-space-8) var(--av2-space-11);
+}
+
+.root.root :global(.grade-section),
+.root.root :global(.essay-section) {
+  min-width: 0;
+  margin: 0 0 var(--av2-space-7);
+  padding: var(--av2-space-7) var(--av2-space-8);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  scroll-margin-top: 96px;
+}
+
+.root.root :global(.section-header) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  margin-bottom: var(--av2-space-5);
+  padding-bottom: var(--av2-space-4);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.root.root :global(.section-header h2) {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.essay-original),
+.root.root :global(.essay-improved-block) {
+  margin: 0;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-16);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.root.root :global(.prompt-chart-img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  cursor: zoom-in;
+}
+
+.root.root :global(.prompt-chart-failed) {
+  margin: 0 0 var(--av2-space-5);
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(.edit-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4);
+  margin-top: var(--av2-space-4);
+}
+
+.root.root :global(.edit-error),
+.root.root :global(.mistake-edit-card-error) {
+  margin: 0;
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+/* ── Editors (mistakes / analysis cards / forms / takeaways) ───────── */
+
+.root.root :global(.mistake-edit-toolbar) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  margin-bottom: var(--av2-space-5);
+}
+
+.root.root :global(.mistake-edit-count),
+.root.root :global(.mistake-edit-empty) {
+  font-size: var(--av2-fs-13);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.mistake-json-link) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--av2-link);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.root.root :global(.mistake-edit-list),
+.root.root :global(.mistake-edit-fields),
+.root.root :global(.analysis-form-fields),
+.root.root :global(.lexical-list) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+}
+
+.root.root :global(.mistake-edit-field) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.mistake-edit-undo) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) dashed var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(.mistake-edit-card__top) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.root.root :global(.mistake-edit-card__btns) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+}
+
+/* ── Shared feedback renderer markup (`writing-renderers.js`) ──────── */
+
+.root.root :global(.prose-block) {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.root.root :global(.empty-state) {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  font-style: italic;
+}
+
+.root.root :global(.subsection-heading),
+.root.root :global(.takeaway-heading) {
+  margin: var(--av2-space-5) 0 var(--av2-space-3);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--av2-muted);
+}
+
+.root.root :global(.criteria-grid),
+.root.root :global(.takeaway-grid),
+.root.root :global(.criterion-mini-grid) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.root.root :global(.stat-grid) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--av2-space-5);
+}
+
+.root.root :global(.card-criterion),
+.root.root :global(.stat-tile),
+.root.root :global(.criterion-mini),
+.root.root :global(.mistake-card),
+.root.root :global(.lexical-card),
+.root.root :global(.coherence-card),
+.root.root :global(.idea-card),
+.root.root :global(.issue-card),
+.root.root :global(.rewrite-card),
+.root.root :global(.takeaway-block),
+.root.root :global(.focus-theme-card),
+.root.root :global(.counter-block),
+.root.root :global(.instructor-note-block) {
+  min-width: 0;
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  overflow-wrap: anywhere;
+}
+
+.root.root :global(.card-criterion-head),
+.root.root :global(.mistake-header),
+.root.root :global(.coherence-card-head),
+.root.root :global(.idea-card-head),
+.root.root :global(.issue-card-head),
+.root.root :global(.lexical-row),
+.root.root :global(.likelihood-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+}
+
+.root.root :global(.band-pill),
+.root.root :global(.mistake-type-badge),
+.root.root :global(.idea-paragraph-tag),
+.root.root :global(.issue-count),
+.root.root :global(.counter-pill) {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--av2-space-1) var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.root.root :global(.mistake-criterion),
+.root.root :global(.coherence-location),
+.root.root :global(.stat-label),
+.root.root :global(.criterion-mini-label),
+.root.root :global(.diff-label),
+.root.root :global(.rewrite-label),
+.root.root :global(.action-label),
+.root.root :global(.callout-label),
+.root.root :global(.focus-theme-eyebrow),
+.root.root :global(.complexity-label) {
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.stat-value),
+.root.root :global(.criterion-mini-value),
+.root.root :global(.focus-theme-title) {
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.root.root :global(.mistake-diff) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  margin: var(--av2-space-3) 0;
+}
+
+.root.root :global(.mistake-original code),
+.root.root :global(.mistake-suggestion code),
+.root.root :global(.rewrite-text) {
+  padding: var(--av2-space-1) var(--av2-space-3);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
+  overflow-wrap: anywhere;
+}
+
+.root.root :global(.callout-info),
+.root.root :global(.callout-action) {
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-accent);
+  border-left: 4px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.chip-list) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+}
+
+.root.root :global(.chip) {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--av2-space-1) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(.chip-success .chip),
+.root.root :global(.takeaway-success) {
+  border-color: var(--av2-ok);
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.chip-warning .chip),
+.root.root :global(.takeaway-warning) {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+}
+
+.root.root :global(.likelihood-track) {
+  flex: 1 1 120px;
+  height: 8px;
+  border-radius: var(--av2-radius);
+  background: var(--av2-off);
+  overflow: hidden;
+}
+
+.root.root :global(.likelihood-fill) {
+  height: 100%;
+  background: var(--av2-accent);
+}
+
+.root.root :global(.takeaway-list) {
+  margin: 0;
+  padding-left: var(--av2-space-7);
+  color: var(--av2-ink);
+}
+
+/* ── Regrade modal (carries `.av2-root` directly) ──────────────────── */
+
+.modalBackdrop.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--av2-z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--av2-space-7);
+  background: color-mix(in srgb, var(--av2-ink) 45%, transparent);
+}
+
+.modalBackdrop.modalBackdrop :global(.regrade-modal) {
+  width: 100%;
+  max-width: 440px;
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-strong-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.modalBackdrop.modalBackdrop :global(.regrade-modal__title) {
+  margin: 0 0 var(--av2-space-4);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.modalBackdrop.modalBackdrop :global(.regrade-modal__body),
+.modalBackdrop.modalBackdrop :global(.regrade-modal__hint) {
+  margin: 0 0 var(--av2-space-4);
+  font-size: var(--av2-fs-14);
+  color: var(--av2-muted);
+}
+
+.modalBackdrop.modalBackdrop :global(.regrade-modal__field-label) {
+  display: block;
+  margin-bottom: var(--av2-space-2);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.modalBackdrop.modalBackdrop :global(.regrade-modal__actions) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--av2-space-4);
+  margin-top: var(--av2-space-6);
+}
+
+/* ── Responsive breakpoints (1280 / 1024 / 390) ────────────────────── */
+
+@media (max-width: 1024px) {
+  .root.root :global(.grade-header) {
+    padding: var(--av2-space-5) var(--av2-space-6);
+  }
+  .root.root :global(.grade-tabs) {
+    padding: var(--av2-space-3) var(--av2-space-6);
+  }
+  .root.root :global(.grade-content) {
+    padding: var(--av2-space-6) var(--av2-space-5) var(--av2-space-10);
+  }
+  .root.root :global(.criteria-grid),
+  .root.root :global(.stat-grid),
+  .root.root :global(.takeaway-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .root.root :global(.blind-grading-panel),
+  .root.root :global(.ai-compare-details),
+  .root.root :global(.instructor-panel),
+  .root.root :global(.learner-context-panel) {
+    margin: var(--av2-space-4) var(--av2-space-5);
+  }
+}
+
+@media (max-width: 640px) {
+  .root.root :global(.grade-header) {
+    position: static;
+    padding: var(--av2-space-5);
+  }
+  .root.root :global(.grade-tabs) {
+    position: static;
+    padding: var(--av2-space-2) var(--av2-space-4);
+  }
+  .root.root :global(.grade-section),
+  .root.root :global(.essay-section) {
+    padding: var(--av2-space-5);
+  }
+  .root.root :global(.btn),
+  .root.root :global(.btn-edit),
+  .root.root :global(.hide-subbands-toggle),
+  .root.root :global(.av-theme-toggle),
+  .root.root :global(.gr-star) {
+    min-height: var(--av2-control-md);
+  }
+  .root.root :global(.av-theme-toggle),
+  .root.root :global(.gr-star) {
+    min-width: var(--av2-control-md);
+  }
+  .root.root :global(.tab-label) {
+    display: none;
+  }
+}
