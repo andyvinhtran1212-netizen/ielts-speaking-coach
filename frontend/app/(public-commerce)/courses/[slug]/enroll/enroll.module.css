@@ -9,7 +9,9 @@
 .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-8); }
 .main { min-width: 0; max-width: 680px; }
 
-.title { margin: 0 0 var(--av2-space-6); font-family: var(--av2-font-serif); }
+/* Doubled class: base.css `.av2-root h1` outranks a single one. */
+.title.title { margin: 0 0 var(--av2-space-6); font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); }
+@media (max-width: 767px) { .title.title { font-size: var(--av2-fs-24); } }
 .steps { margin-bottom: var(--av2-space-8); }
 
 .section { padding-top: var(--av2-space-6); border-top: var(--av2-rule-w) solid var(--av2-rule); }
