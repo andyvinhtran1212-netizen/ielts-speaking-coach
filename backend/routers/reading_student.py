@@ -1274,14 +1274,11 @@ async def unlock_reading_test(
 # F1 lock by design). The bundle is still answer-key + solution stripped.
 
 
-@router.get("/test/share/{share_token}/boot")
-async def boot_shared_reading_test(
+def _boot_shared_reading_test_sync(
     share_token: str,
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Anonymous boot via share-link. Validates the token + expiry, returns the
-    student-safe bundle (lock bypassed), and — if the caller already holds an
-    anon_id for an in-progress attempt on this test — the resume payload."""
+    x_reading_anon: str | None,
+) -> dict:
+    """Read-only body of boot_shared_reading_test; runs in a worker thread."""
     test = _resolve_share(share_token, by_token=True)
     if is_cambridge_paper(test):
         raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
@@ -1314,6 +1311,19 @@ async def boot_shared_reading_test(
     return {"test": detail, "in_progress": in_progress}
 
 
+@router.get("/test/share/{share_token}/boot")
+async def boot_shared_reading_test(
+    share_token: str,
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Anonymous boot via share-link. Validates the token + expiry, returns the
+    student-safe bundle (lock bypassed), and — if the caller already holds an
+    anon_id for an in-progress attempt on this test — the resume payload."""
+    return await asyncio.to_thread(
+        _boot_shared_reading_test_sync, share_token, x_reading_anon
+    )
+
+
 class _ReadingAttemptStartRequest(BaseModel):
     """Opt in to first-player renderer claiming for a new attempt.
 
@@ -1331,20 +1341,8 @@ class _ReadingAttemptRendererAffinityRequest(BaseModel):
     renderer_affinity: Literal["legacy", "next"]
 
 
-@router.post("/test/share/{share_token}/attempts", responses=MAINTENANCE_RESPONSES)
-@observe_operation("reading_exam", "start", correlate_by=("share_token", "body"))
-async def start_shared_reading_test_attempt(
-    share_token: str,
-    request: Request,
-    body: _ReadingAttemptStartRequest | None = None,
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Anonymous start via share-link. Validates the token, mints a NEW anon_id
-    capability token (the client stores + replays it on submit/review) when one
-    isn't supplied, records a SALTED IP hash (anon_src — never the raw IP), and
-    creates an attempt with user_id NULL. Returns attempt_id + anon_id."""
-    import uuid as _uuid
-    _throttle_share_start(request)        # before any DB read or write
+def _resolve_shared_start_test_sync(share_token: str) -> dict:
+    """Resolve and gate a share-link test before maintenance / lock acquisition."""
     test = _resolve_share(share_token, by_token=True)
     if is_cambridge_paper(test):
         raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
@@ -1356,11 +1354,21 @@ async def start_shared_reading_test_attempt(
         # an owned attempt, and submit/review then exposes the answer key
         # (Codex adversarial review, 2026-07-26).
         raise HTTPException(404, "Không tìm thấy đề đọc này.")
+    return test
+
+
+def _start_shared_reading_test_attempt_sync(
+    test: dict,
+    body: _ReadingAttemptStartRequest | None,
+    anon_id: str,
+    client_ip: str | None,
+) -> dict:
+    """Sync body of start_shared_reading_test_attempt; runs in a worker thread."""
+    import uuid as _uuid
+
     test_uuid = test["id"]
     share = ((test.get("metadata") or {}).get("share") or {})
 
-    await ablock_new_work()  # FR-016: an anonymous start is always a NEW attempt
-    anon_id = x_reading_anon or _gen_anon_id()
     admit_start()
     # Maintain one active anonymous attempt per (anon_id, test): abandon any
     # open one this session held (mirror of the authed invariant, anon-scoped).
@@ -1381,7 +1389,7 @@ async def start_shared_reading_test_attempt(
         "anon_id":     anon_id,
         "share_token": share.get("token"),
         "attempt_purpose": "practice",
-        "anon_src":    _hash_anon_src(_client_ip(request)),
+        "anon_src":    _hash_anon_src(client_ip),
         "status":      "in_progress",
         "answers":     [],
         "started_at":  started_at,
@@ -1406,6 +1414,40 @@ async def start_shared_reading_test_attempt(
         "renderer_affinity":   None if affinity_aware else "legacy",
         "server_now":         datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.post("/test/share/{share_token}/attempts", responses=MAINTENANCE_RESPONSES)
+@observe_operation("reading_exam", "start", correlate_by=("share_token", "body"))
+async def start_shared_reading_test_attempt(
+    share_token: str,
+    request: Request,
+    body: _ReadingAttemptStartRequest | None = None,
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Anonymous start via share-link. Validates the token, mints a NEW anon_id
+    capability token (the client stores + replays it on submit/review) when one
+    isn't supplied, records a SALTED IP hash (anon_src — never the raw IP), and
+    creates an attempt with user_id NULL. Returns attempt_id + anon_id."""
+    _throttle_share_start(request)        # before any DB read or write
+    client_ip = _client_ip(request)
+    test = await asyncio.to_thread(_resolve_shared_start_test_sync, share_token)
+
+    # Keep ablock_new_work outside _learner_write and before minting anon_id.
+    await ablock_new_work()  # FR-016: an anonymous start is always a NEW attempt
+    if x_reading_anon:
+        anon_id = x_reading_anon
+        # Scope lock by (anon_id, test_id) — never bare _learner_key — so
+        # unrelated share links with a reused anon_id do not queue behind each other.
+        return await _learner_write(
+            (f"anon:{anon_id}:{test['id']}",),
+            _start_shared_reading_test_attempt_sync,
+            test, body, anon_id, client_ip,
+        )
+    anon_id = _gen_anon_id()
+    return await asyncio.to_thread(
+        _start_shared_reading_test_attempt_sync,
+        test, body, anon_id, client_ip,
+    )
 
 
 def _abandon_open_attempts(user_id: str, test_uuid: str) -> None:

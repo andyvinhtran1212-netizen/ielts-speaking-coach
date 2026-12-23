@@ -395,7 +395,7 @@ def test_review_admin_skips_authorize_rpc_and_student_offloads_to_thread():
 
     async def recording_to_thread(fn, *args, **kwargs):
         nonlocal caller_thread_id
-        if fn is recording_assemble:
+        if fn is rs._review_reading_test_attempt_sync:
             caller_thread_id = threading.get_ident()
         return await orig_to_thread(fn, *args, **kwargs)
 
