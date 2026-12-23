@@ -44,7 +44,7 @@
 
 .cardNum {
   color: var(--av2-muted);
-  font-family: var(--av2-font-mono);
+  font-family: var(--av2-font-mono, monospace);
   font-size: var(--av2-fs-12);
   font-weight: var(--av2-fw-strong);
   letter-spacing: 0.06em;

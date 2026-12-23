@@ -179,7 +179,7 @@
 
 .previewItemMeta small {
   color: var(--av2-muted);
-  font-family: var(--av2-font-mono);
+  font-family: var(--av2-font-mono, monospace);
   font-size: var(--av2-fs-12);
 }
 
@@ -399,7 +399,7 @@
 }
 
 .editorField textarea.codeArea {
-  font-family: var(--av2-font-mono);
+  font-family: var(--av2-font-mono, monospace);
   font-size: var(--av2-fs-13);
 }
 

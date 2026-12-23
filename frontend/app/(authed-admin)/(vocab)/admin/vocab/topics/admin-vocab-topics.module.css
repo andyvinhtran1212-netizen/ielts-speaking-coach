@@ -183,7 +183,7 @@
 
 .topicBtnCopy small {
   color: var(--av2-muted);
-  font-family: var(--av2-font-mono);
+  font-family: var(--av2-font-mono, monospace);
   font-size: var(--av2-fs-12);
   overflow-wrap: anywhere;
 }
@@ -318,7 +318,7 @@
 
 .bankMeta strong {
   color: var(--av2-ink);
-  font-family: var(--av2-font-mono);
+  font-family: var(--av2-font-mono, monospace);
   font-size: var(--av2-fs-14);
 }
 
@@ -376,7 +376,7 @@
 
 .confirmTarget {
   color: var(--av2-ink);
-  font-family: var(--av2-font-mono);
+  font-family: var(--av2-font-mono, monospace);
   font-size: var(--av2-fs-14);
   overflow-wrap: anywhere;
 }
