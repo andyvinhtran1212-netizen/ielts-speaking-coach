@@ -377,3 +377,30 @@ def test_build_assigned_exams_does_not_increase_db_reads(fake_db, svc, monkeypat
         assert counter.counts.get("mock_exam_audiences", 0) <= 2
     else:
         assert counter.counts.get("mock_exam_audiences", 0) == 0
+
+
+def test_list_my_sittings_public_keys_unchanged(fake_db, svc):
+    u = str(uuid4())
+    exam = _seed_exam(fake_db)
+    _seed_sitting(
+        fake_db, exam["id"], u, status="released",
+        assigned_skills=["writing"],
+        writing_not_applicable_at=_iso(NOW - timedelta(minutes=10)),
+    )
+    public = svc.list_my_sittings(u)
+    context = svc.list_my_sittings_context(u)
+    assert len(public) == 1 and len(context) == 1
+    assert set(public[0].keys()) == {
+        "sitting_id",
+        "mock_exam_id",
+        "code",
+        "title",
+        "status",
+        "released",
+        "overall",
+        "released_at",
+        "overall_min_skills",
+        "banded_skill_count",
+    }
+    assert context[0]["assigned_skills"] == ["writing"]
+    assert context[0]["writing_not_applicable_at"] is not None

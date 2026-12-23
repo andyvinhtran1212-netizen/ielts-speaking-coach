@@ -177,12 +177,6 @@ def _retake_assignments_by_exam(user_id: str) -> dict[str, dict]:
     return out
 
 
-def _retake_assigned_exam_ids(user_id: str) -> set:
-    """Exam ids this user is assigned to for retake AND is currently inside the
-    window for (locked out before open_from / after open_until)."""
-    return set(_retake_assignments_by_exam(user_id))
-
-
 def list_open_exams_context(user_id: str) -> dict:
     """Open exams plus the single-read assignment/audience context used to
     decide them, so callers like ``student_tests.build_assigned_exams`` do not
@@ -295,11 +289,24 @@ def overall_readiness(final_bands: Optional[dict]) -> dict:
     }
 
 
-def list_my_sittings(user_id: str) -> list[dict]:
-    """The caller's own mock sittings — powers the student home: what to resume
-    and which results are RELEASED. A released sitting carries its overall band +
-    released_at (from the review) so the home can show a result tile without a
-    second fetch. Voided sittings are excluded; newest first."""
+_PUBLIC_SITTING_KEYS = (
+    "sitting_id",
+    "mock_exam_id",
+    "code",
+    "title",
+    "status",
+    "released",
+    "overall",
+    "released_at",
+    "overall_min_skills",
+    "banded_skill_count",
+)
+
+
+def list_my_sittings_context(user_id: str) -> list[dict]:
+    """Caller's own mock sittings including internal fields needed by
+    ``student_tests.build_assigned_exams`` (``assigned_skills`` and
+    ``writing_not_applicable_at``). Voided sittings are excluded; newest first."""
     rows = (supabase_admin.table("mock_exam_sittings")
             .select("id, mock_exam_id, status, created_at, assigned_skills, writing_not_applicable_at")
             .eq("user_id", str(user_id)).neq("status", "void")
@@ -339,6 +346,14 @@ def list_my_sittings(user_id: str) -> list[dict]:
             **overall_readiness(fb if released else None),
         })
     return out
+
+
+def list_my_sittings(user_id: str) -> list[dict]:
+    """The caller's own mock sittings — powers the student home: what to resume
+    and which results are RELEASED. A released sitting carries its overall band +
+    released_at (from the review) so the home can show a result tile without a
+    second fetch. Voided sittings are excluded; newest first."""
+    return [{k: r[k] for k in _PUBLIC_SITTING_KEYS} for r in list_my_sittings_context(user_id)]
 
 
 def get_published_exam(code: str) -> Optional[dict]:
@@ -981,16 +996,6 @@ def _audience_rows_for_user(user_id: str) -> dict:
     for r in rows:
         out.setdefault(str(r["exam_id"]), []).append(r)
     return out
-
-
-def audience_selected_exam_ids(user_id: str) -> set:
-    """Exam ids whose audience list names this learner as selected; empty while
-    the learner flag is off. Entry gates (window, room open) are not applied:
-    that is ``list_open_exams``."""
-    if not audiences_learner_enabled():
-        return set()
-    return {exam_id for exam_id, rows in _audience_rows_for_user(user_id).items()
-            if _pick_audience(rows)}
 
 
 def _audience_row(exam_id, user_id) -> Optional[dict]:
