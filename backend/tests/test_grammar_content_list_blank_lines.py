@@ -10,11 +10,9 @@ import pytest
 from services.grammar_content import _MD_EXTENSIONS, _MD_EXT_CONFIGS, grammar_service
 
 _CONTENT = Path(__file__).resolve().parents[1] / "content"
-# Quiz-bank sources whose bytes are pinned by the exact-form parser fixture
-# (frontend/tests/grammar-exact-form-engine.test.mjs, spec 0019 after_sha256).
-# G03-R2 defers their 21 stuck paragraphs: update both lessons, the exact-form
-# fixture and spec pins together in the follow-up, then remove this exception.
-_HASH_PINNED = {
+# G03-R2 deferred the 21 stuck paragraphs of these two lessons. Fix both, then
+# remove this exception.
+_DEFERRED = {
     "foundations/phrase-vs-clause.md",
     "tenses/past-perfect.md",
 }
@@ -117,7 +115,7 @@ def test_grammar_content_lists_are_separated_from_prose():
     failures = []
     for path in sorted(_CONTENT.rglob("*.md")):
         relative = path.relative_to(_CONTENT)
-        if "_archive" in relative.parts or relative.as_posix() in _HASH_PINNED:
+        if "_archive" in relative.parts or relative.as_posix() in _DEFERRED:
             continue
         indexes, _ = list_blank_line_candidates(path.read_bytes().decode("utf-8"))
         failures.extend(f"{path.relative_to(_CONTENT)}:{i + 1}" for i in indexes)
@@ -166,7 +164,7 @@ def test_grammar_rendered_lists_have_zero_stuck_paragraphs():
     failures = []
     for article in grammar_service.articles_by_slug.values():
         path = f"{article['category']}/{article['slug']}.md"
-        if path in _HASH_PINNED:
+        if path in _DEFERRED:
             continue
         failures.extend(f"{path}: {text}" for text in stuck_list_paragraphs(article["html"]))
     assert not failures, "Lists swallowed into rendered paragraphs:\n" + "\n".join(failures)

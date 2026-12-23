@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate backend/content/quiz/grammar_item_labels.json from docs/grammar-quiz-banks/G-*.md.
+"""Generate backend/content/quiz/grammar_item_labels.json from the private G-*.md banks.
 
 Reads each question block's `headword` frontmatter (`item_key`) and maps
 `(bank_code, item_key)` to the Vietnamese label on the section heading
@@ -17,7 +17,9 @@ import sys
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_BANKS_DIR = REPO_ROOT / "docs" / "grammar-quiz-banks"
+sys.path.insert(0, str(REPO_ROOT / "backend"))
+from scripts.grammar_banks_dir import BANKS_DIR as DEFAULT_BANKS_DIR  # noqa: E402
+
 DEFAULT_OUTPUT_PATH = REPO_ROOT / "backend" / "content" / "quiz" / "grammar_item_labels.json"
 
 _HEADING_RE = re.compile(r"^#\s*=+\s*item_key\s+\d+\s*·\s*(.+?)\s*=*\s*$")
@@ -111,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="Exit non-zero if committed JSON differs from docs.")
     args = parser.parse_args(argv)
 
+    if not any(args.banks_dir.glob("G-*.md")):
+        parser.error(f"no G-*.md banks in {args.banks_dir}; set AVER_CONTENT_DIR to the private content repo")
     rendered = render_grammar_item_labels_json(args.banks_dir)
     if args.check:
         if not args.output.is_file():

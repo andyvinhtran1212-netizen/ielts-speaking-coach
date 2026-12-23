@@ -136,7 +136,7 @@ Player chỉ có **1 ô nhập** và chấm **exact-match** (+ dung sai 1 ký t�
 - ❌ CẤM nhét bài True/False/**Not Given** (3 đáp án) vào widget 2 nút — dùng `mcq` 3 option, hoặc viết lại thành phán đoán 1 chiều ("câu Y phản ánh ĐÚNG mức chắc chắn của câu gốc X?").
 
 > **Cổng kiểm tra 2 lớp trước khi import cả loạt:**
-> 1. **Tĩnh (CI, bắt buộc):** `python scripts/validate_grammar_quiz_bank.py ../docs/grammar-quiz-banks/*.md` — cấu trúc + mastery + `content_lint` (đáp án tự-mâu-thuẫn, accept khó gõ, `/` trong accept, "để trống/ø" trong prompt gap_text, accept[0] > 3 từ; audit 2026-07-17: ngoặc-trong-prompt/hint chứa nguyên văn đáp án — trừ cloze `____ (make)` và hint lựa chọn "chọn X hoặc Y"; instruction nhúng "— write…"/ngoặc hướng dẫn cuối câu).
+> 1. **Tĩnh (người soạn tự chạy, bắt buộc):** `python scripts/validate_grammar_quiz_bank.py <repo riêng>/docs/grammar-quiz-banks/*.md` — cấu trúc + mastery + `content_lint` (đáp án tự-mâu-thuẫn, accept khó gõ, `/` trong accept, "để trống/ø" trong prompt gap_text, accept[0] > 3 từ; audit 2026-07-17: ngoặc-trong-prompt/hint chứa nguyên văn đáp án — trừ cloze `____ (make)` và hint lựa chọn "chọn X hoặc Y"; instruction nhúng "— write…"/ngoặc hướng dẫn cuối câu).
 > 2. **Phản biện (LLM, thủ công/agent):** `docs/QA2_REVIEWER_PROMPT.md` + `scripts/qa2_extract_questions.py` — giải lại độc lập từng câu để bắt lớp **mơ hồ >1 đáp án** mà lint tĩnh không thấy. Reviewer LLM **dao động giữa các lần chạy** → chạy **≥3 lượt, gộp (union)** các cờ `ambiguous` rồi review tay.
 
 ---
@@ -241,6 +241,7 @@ Gắn `subtype: basic|intermediate|advanced` cho mỗi câu. Chọn level trọn
 ---
 
 ## 12. Tham chiếu
+- Kho câu hỏi nằm ở repo nội dung riêng tư (`docs/PRIVATE_CONTENT.md`); các đường dẫn dưới đây tính từ gốc repo đó.
 - Khuôn trống: `docs/grammar-quiz-banks/_TEMPLATE.md`
 - Bài mẫu chuẩn (làm theo): `docs/grammar-quiz-banks/G-tenses-present-perfect.md`
 - Danh sách chủ đề bắt buộc phủ: `docs/GRAMMAR_QUIZ_COVERAGE_MATRIX.md`

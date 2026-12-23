@@ -6,9 +6,9 @@ Adaptive Mastery (mỗi item_key cần ≥ correct_to_master skill khác nhau + 
 production `input: text`). Không đụng DB — an toàn chạy offline.
 
 Dùng:
-    cd backend && python scripts/validate_grammar_quiz_bank.py ../docs/grammar-quiz-banks/G-tenses-present-perfect.md
+    cd backend && python scripts/validate_grammar_quiz_bank.py <repo riêng>/docs/grammar-quiz-banks/G-tenses-present-perfect.md
     # nhiều file:
-    python scripts/validate_grammar_quiz_bank.py ../docs/grammar-quiz-banks/*.md
+    python scripts/validate_grammar_quiz_bank.py <repo riêng>/docs/grammar-quiz-banks/*.md
 
 Exit code 0 = sạch; 1 = có lỗi (in chi tiết). Dùng được trong CI/loop của agent.
 """

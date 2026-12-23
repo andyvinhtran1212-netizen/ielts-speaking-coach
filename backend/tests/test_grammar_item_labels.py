@@ -4,44 +4,49 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts import gen_grammar_item_labels
 from services import quiz_service
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BANKS_DIR = REPO_ROOT / "docs" / "grammar-quiz-banks"
 LABELS_JSON = REPO_ROOT / "backend" / "content" / "quiz" / "grammar_item_labels.json"
-MULTI_LABEL_EXCEPTIONS = {("G-tenses-future-forms", "ff-be-going-to-plan-evidence")}
 
 
-def test_grammar_item_labels_json_matches_docs_and_invariants():
-    assert LABELS_JSON.is_file()
-    assert gen_grammar_item_labels.main(["--check"]) == 0
+_BANK = """---
+kind: quiz
+code: "G-sample"
+---
 
+# ===== item_key 1 · Nhãn thứ nhất =====
+
+---
+id: "s1"
+type: "mcq"
+headword: "sample-one"
+---
+
+# ===== item_key 2 · Nhãn thứ hai =====
+
+---
+id: "s2"
+type: "mcq"
+headword: "sample-two"
+---
+"""
+
+
+def test_committed_labels_cover_every_bank_and_keep_their_invariants():
     committed = json.loads(LABELS_JSON.read_text(encoding="utf-8"))
-    labels_by_bank, banks_per_key, labels_seen = gen_grammar_item_labels.inspect_grammar_item_labels(BANKS_DIR)
-
-    assert committed == labels_by_bank
-    assert len(labels_by_bank) == 137
-    assert sum(len(entries) for entries in labels_by_bank.values()) == 561
+    assert len(committed) == 137
+    assert sum(len(entries) for entries in committed.values()) == 561
 
     # Every item_key is globally unique so item_key fallback lookup cannot collide.
-    non_unique = {k: sorted(banks) for k, banks in banks_per_key.items() if len(banks) != 1}
-    assert non_unique == {}
-
-    # Every (bank, item_key) has one label, except the hand-pinned future-forms split.
-    multi = {pair: labels for pair, labels in labels_seen.items() if len(labels) != 1}
-    assert set(multi) == MULTI_LABEL_EXCEPTIONS
+    keys = [item_key for entries in committed.values() for item_key in entries]
+    assert len(keys) == len(set(keys))
     assert (
-        labels_by_bank["G-tenses-future-forms"]["ff-be-going-to-plan-evidence"]
+        committed["G-tenses-future-forms"]["ff-be-going-to-plan-evidence"]
         == "be going to — kế hoạch có sẵn & dự đoán có bằng chứng"
-    )
-    assert (
-        labels_by_bank["G-tenses-present-simple"]["ps-adverbs-frequency"]
-        == "Trạng từ tần suất (always/usually/often/never...)"
-    )
-    assert (
-        labels_by_bank["G-grammar-for-reading-appositives-and-parentheticals"]["appositive-function"]
-        == "Chêm để làm gì"
     )
 
     # Zero stored labels may expose their own internal item_key code.
@@ -54,20 +59,24 @@ def test_grammar_item_labels_json_matches_docs_and_invariants():
     assert leaked == []
 
 
-def test_grammar_item_labels_check_fails_when_docs_drift(tmp_path):
-    sample = BANKS_DIR / "G-tenses-present-simple.md"
-    modified = sample.read_text(encoding="utf-8").replace(
-        "Trạng từ tần suất",
-        "Nhãn đã sửa nhưng chưa sinh lại JSON",
-        1,
-    )
-    (tmp_path / sample.name).write_text(modified, encoding="utf-8")
+def test_labels_are_generated_from_banks_and_check_reports_drift(tmp_path):
+    bank = tmp_path / "G-sample.md"
+    bank.write_text(_BANK, encoding="utf-8")
+    output = tmp_path / "labels.json"
+    args = ["--banks-dir", str(tmp_path), "--output", str(output)]
 
-    assert gen_grammar_item_labels.main([
-        "--banks-dir", str(tmp_path),
-        "--output", str(LABELS_JSON),
-        "--check",
-    ]) == 1
+    assert gen_grammar_item_labels.main(args) == 0
+    assert json.loads(output.read_text(encoding="utf-8")) == {
+        "G-sample": {"sample-one": "Nhãn thứ nhất", "sample-two": "Nhãn thứ hai"}}
+    assert gen_grammar_item_labels.main([*args, "--check"]) == 0
+
+    bank.write_text(_BANK.replace("Nhãn thứ hai", "Nhãn đã sửa"), encoding="utf-8")
+    assert gen_grammar_item_labels.main([*args, "--check"]) == 1
+
+
+def test_generator_refuses_a_missing_banks_folder(tmp_path):
+    with pytest.raises(SystemExit):
+        gen_grammar_item_labels.main(["--banks-dir", str(tmp_path / "none"), "--check"])
 
 
 class _FakeQuery:

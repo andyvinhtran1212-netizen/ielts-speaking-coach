@@ -343,7 +343,6 @@
 "tests/test_grammar_search_normalisation.py": 4.23,
 "tests/test_grammar_self_serve_session_idempotent.py": 0.31,
 "tests/test_grammar_smoke.py": 0.0,
-"tests/test_grammar_stative_quiz_semantics.py": 1.96,
 "tests/test_grammar_wiki_ref_drift.py": 5.37,
 "tests/test_gv1a_version_readpath.py": 0.05,
 "tests/test_gv1b_version_writepath.py": 0.01,

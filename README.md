@@ -49,13 +49,11 @@ does not prove that a release is pending or complete.
   migrations helper, agent config). New product or content scripts go here, not
   in `scripts/`.
 - Content with answer keys is moving to a private repo
-  (`docs/PRIVATE_CONTENT.md`). What is still here has four homes:
+  (`docs/PRIVATE_CONTENT.md`), the Grammar quiz banks included. What is still here has three homes:
   - `backend/content/<category>/` — Grammar Wiki articles; the directory name is
     the article category.
   - `backend/content/advanced_vocab/` with media under
     `frontend/public/assets/advanced-vocab/` — Advanced Vocabulary.
-  - `docs/grammar-quiz-banks/` — import sources for Grammar quiz banks, not
-    documentation.
   - `backend/data/` — reference data read by backend services.
 
 ## Local setup

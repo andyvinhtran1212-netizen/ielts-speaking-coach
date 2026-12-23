@@ -77,7 +77,7 @@ jobs:
   # trong `specs/**` VÀ không phải tệp spec mà test đọc. Mọi đường dẫn khác
   # (docs/**, data/**, tệp gốc, …) đều chạy test: skip = đạt check bắt buộc, nên
   # một bộ lọc kiểu «chỉ chạy khi khớp danh sách» sẽ cho PR chỉ sửa fixture
-  # (docs/grammar-quiz-banks/*.md, data/rubric/*.json, …) xanh mà không chạy gì.
+  # (data/rubric/*.json, …) xanh mà không chạy gì.
   # Push và mọi lỗi ở đây đều fail CLOSED: output rỗng/thiếu ⇒ chạy hết.
   # Cheap gate, allowlist form: heavy jobs skip only when EVERY changed file is
   # under specs/ and is not a spec file a test reads. Push events and any
@@ -122,8 +122,6 @@ jobs:
               - 'specs/README.md'
               - 'specs/_meta/**'
               - 'specs/_templates/**'
-              # grammar-exact-form-engine.test.mjs
-              - 'specs/0019-grammar-audit-remediation/source-scope.json'
               # test_migration_332_staff_security_audit.py
               - 'specs/0032-admin-aal2-staff-guard/rollout.md'
             # D-407: backend pytest runs on anything outside frontend/, plus the

@@ -1,9 +1,4 @@
 {
-  "provenance": {
-    "academic_frame_sha256": "d4505ca8685299454778126ab26cd4ca75a445b36c840d35ac1a6c66a62c7cf5",
-    "approved_source_manifest_sha256": "004ce84fab271f98d2ae9c5d89c2e958b1038890cc2a931129cd529d50125b3e",
-    "boundary": "Authored academic test targets only; actual question data comes solely from the real-parser bank fixture. No grade/credit outputs supplied."
-  },
   "controls": [
     {
       "code": "G-error-clinic-dangling-modifiers",
@@ -11,9 +6,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "the candidat",
+          "answer": "sample form one of dm part i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -23,9 +18,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "she rushes",
+          "answer": "sample form one of dm subj i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -35,9 +30,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "she has lived",
+          "answer": "sample form one of dm clause i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -47,9 +42,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "consumers should recycled",
+          "answer": "sample form one of dm toinf i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -59,9 +54,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "claus",
+          "answer": "sample form one of pvc pc i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -71,9 +66,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "remain",
+          "answer": "sample form one of pvc frag i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -83,19 +78,19 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": ".",
+          "answer": "unrelated answer 1",
           "correct": false,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "a different answer"
         },
         {
-          "answer": ",",
+          "answer": "unrelated answer 2",
           "correct": false,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "a different answer"
         },
         {
-          "answer": " ; ",
+          "answer": "sample form one of pvc run i2",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -105,9 +100,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "she celebrates",
+          "answer": "sample form one of pvc dang i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -117,9 +112,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "governments must implemen",
+          "answer": "sample form one of lsu main i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -129,9 +124,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "the results demonstrate",
+          "answer": "sample form one of lsu strip i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -141,9 +136,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "governments prioritize",
+          "answer": "sample form one of lsu pitfall i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -153,9 +148,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "study economic impacts",
+          "answer": "sample form one of pc ving i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -165,9 +160,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "approving by authorities",
+          "answer": "sample form one of pc v3 i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -177,9 +172,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "having conduct",
+          "answer": "sample form one of pc having i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -189,9 +184,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "lacking fund",
+          "answer": "sample form one of pc meaning i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -201,9 +196,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "employing by firms",
+          "answer": "sample form one of rrc ving i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -213,9 +208,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "that was published in journals",
+          "answer": "sample form one of rrc v3 i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -225,9 +220,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "recommend",
+          "answer": "sample form one of rrc main i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -237,9 +232,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "understands",
+          "answer": "sample form one of verb stat i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -249,9 +244,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "boil",
+          "answer": "sample form one of verb sva i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -261,9 +256,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "build",
+          "answer": "sample form one of verb pp i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -273,9 +268,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "caln",
+          "answer": "unrelated answer 1",
           "correct": false,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "a different answer"
         }
       ]
     },
@@ -285,9 +280,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "have been solved",
+          "answer": "sample form one of pv form i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -297,9 +292,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "have been discovered",
+          "answer": "sample form one of pv use a",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -309,9 +304,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "arrives",
+          "answer": "sample form one of pv intr i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -321,9 +316,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "will be announce",
+          "answer": "sample form one of pv err i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -333,9 +328,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "was live",
+          "answer": "sample form one of pc form i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -345,9 +340,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "was you doing",
+          "answer": "sample form one of pc form i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -357,9 +352,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "was walk",
+          "answer": "sample form one of pc interrupt i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -369,9 +364,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "was taking",
+          "answer": "sample form one of pc interrupt i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -381,9 +376,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "were take",
+          "answer": "sample form one of pc while i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -393,9 +388,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "were increasing",
+          "answer": "sample form one of pc while i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -405,9 +400,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "want",
+          "answer": "sample form one of pc stative i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -417,9 +412,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "believe",
+          "answer": "sample form one of pc stative i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -429,9 +424,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has already left",
+          "answer": "sample form one of pqp form i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -441,9 +436,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has lived",
+          "answer": "sample form one of pqp seq i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -453,9 +448,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has finished",
+          "answer": "sample form one of pqp bytime i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -465,9 +460,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has been introduced",
+          "answer": "sample form one of pqp cond3 i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -477,9 +472,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has submitted",
+          "answer": "sample form one of pqp reported i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -489,9 +484,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "were you laughing",
+          "answer": "sample form one of pc form i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -501,9 +496,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "are writing",
+          "answer": "sample form one of pc ing i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -513,9 +508,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "is becoming",
+          "answer": "sample form one of pc trend i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -525,9 +520,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "are working",
+          "answer": "sample form one of pc temp i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -537,9 +532,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "want",
+          "answer": "sample form one of pc stative i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -549,9 +544,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "hasn't been sleeping",
+          "answer": "sample form one of ppc form i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -561,9 +556,9 @@
       "mode": "legacy",
       "negative_or_legacy_cases": [
         {
-          "answer": "sinc",
+          "answer": "sample form one of ppc forsince i",
           "correct": true,
-          "reason": "preserve existing code-read legacy guard/fuzzy outcome; later actual engine differential must confirm"
+          "reason": "one letter off: tolerant matching accepts it"
         }
       ]
     },
@@ -573,9 +568,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "have been working",
+          "answer": "sample form one of ppc vspp i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -585,9 +580,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has known",
+          "answer": "sample form one of ppc stative i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -597,9 +592,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "has been experiencing",
+          "answer": "sample form one of ppc vspc i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -609,9 +604,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "wash",
+          "answer": "sample form one of ps 3s i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -621,9 +616,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "explain",
+          "answer": "sample form one of ps 3s i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -633,9 +628,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "don't drink",
+          "answer": "sample form one of ps dd i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -645,9 +640,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "does you believe",
+          "answer": "sample form one of ps dd i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -657,9 +652,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "argues",
+          "answer": "sample form one of ps truth i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -669,9 +664,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "close",
+          "answer": "sample form one of ps truth i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -681,9 +676,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "often works",
+          "answer": "sample form one of ps adv i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -693,9 +688,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "are rarely",
+          "answer": "sample form one of ps adv i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     },
@@ -705,9 +700,9 @@
       "mode": "exact",
       "negative_or_legacy_cases": [
         {
-          "answer": "don't eat",
+          "answer": "sample form one of ps vspc i",
           "correct": false,
-          "reason": "outside visibly requested tense/agreement/transform/word cues; not a universal grammaticality verdict"
+          "reason": "one letter short: exact matching rejects it"
         }
       ]
     }

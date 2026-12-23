@@ -88,7 +88,7 @@ Run all of these from `cd backend` (the `scripts` package lives under `backend/`
 - Reading: `python -m scripts.gen_reading_solutions <private repo>/backend/content/reading/<test>.md --out drafts/x.yaml [--dry-run]`
   → review ⚠ → paste `solution:` into the .md. (reading content is under `backend/content/`)
 - Quiz: `python -m scripts.backfill_quiz_why_wrong --out drafts/q.yaml --workers 6` (batch,
-  above) or per-bank `python -m scripts.gen_quiz_why_wrong ../docs/grammar-quiz-banks/<bank>.md --out …`;
+  above) or per-bank `python -m scripts.gen_quiz_why_wrong <private repo>/docs/grammar-quiz-banks/<bank>.md --out …`;
   pick banks with `python -m scripts.check_quiz_why_wrong --rank`.
 - Vocab: `python -m scripts.gen_d1_distractor_review` + `python -m scripts.check_d1_item_stats --flagged-only`.
 

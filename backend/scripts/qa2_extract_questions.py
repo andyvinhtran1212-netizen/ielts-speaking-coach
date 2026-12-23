@@ -31,8 +31,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.qa_grammar_banks import is_bank_file, _norm_prompt  # noqa: E402,F401 (reuse)
-
-BANK_DIR = Path(__file__).resolve().parents[2] / "docs" / "grammar-quiz-banks"
+from scripts.grammar_banks_dir import BANKS_DIR as BANK_DIR  # noqa: E402
 
 
 def _docs(text: str) -> list[dict]:

@@ -503,7 +503,6 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
     ['specs/README.md', 'specs/README.md'],
     ['specs/_meta/rules.md', 'specs/_meta/rules.md'],
     ['specs/_templates/spec.md', 'specs/_templates/spec.md'],
-    ['specs/0019-grammar-audit-remediation/source-scope.json', 'specs/0019-grammar-audit-remediation/source-scope.json'],
     ['specs/0032-admin-aal2-staff-guard/rollout.md', 'specs/0032-admin-aal2-staff-guard/rollout.md'],
     ['backend/main.py', 'backend/main.py'],
     ['docs/note.md', 'docs/note.md'],

@@ -11,8 +11,8 @@ from services import grammar_quiz_revisions as owner
 from services.grammar_quiz_revision_source import REVIEWED_SOURCES, parse_reviewed_source
 from test_grammar_quiz_revision_boundary import pg, encoded
 from test_grammar_quiz_revisions import canonical_engine, canonical
+from tests.grammar_bank_samples import raw_source
 
-ROOT = Path(__file__).parents[2]
 FOLLOWUP_CODE = 'G-grammar-for-reading-long-sentence-untangling'
 
 
@@ -32,10 +32,9 @@ async def history(pg):
 
 @pytest.mark.asyncio
 async def test_lsu_followup_preserves_both_edges_history_and_old_receipt_retry(pg, monkeypatch):
-    frozen = json.loads((ROOT/'frontend/tests/fixtures/grammar-exact-form-banks.json').read_text())
-    old_raw = next(b['raw_source'] for b in frozen['banks'] if b['code']==FOLLOWUP_CODE)
+    old_raw = raw_source(FOLLOWUP_CODE, first_review=True)
     old_source = parse_reviewed_source(FOLLOWUP_CODE, old_raw)
-    final_raw = (ROOT/'docs/grammar-quiz-banks'/f'{FOLLOWUP_CODE}.md').read_text()
+    final_raw = raw_source(FOLLOWUP_CODE)
     await pg.c.execute('SELECT quiz_replace_questions($1,$2::jsonb)',pg.old,encoded(old_source.questions))
     await pg.c.execute('UPDATE quiz_banks SET code=$2,title=$3,source=$4,words_count=$5,meta=$6::jsonb WHERE id=$1',
         pg.old,FOLLOWUP_CODE,old_source.metadata['title'],old_source.metadata['source'],old_source.metadata['words_count'],encoded(old_source.metadata['meta']))
@@ -103,7 +102,7 @@ async def test_lsu_followup_preserves_both_edges_history_and_old_receipt_retry(p
 @pytest.mark.asyncio
 async def test_only_named_words_count_fix_keeps_old_metadata_and_question_ids(pg):
     code='G-foundations-singular-vs-plural'
-    raw=(ROOT/'docs/grammar-quiz-banks'/f'{code}.md').read_text()
+    raw=raw_source(code)
     source=parse_reviewed_source(code,raw)
     await pg.c.execute('SELECT quiz_replace_questions($1,$2::jsonb)',pg.old,encoded(source.questions))
     await pg.c.execute('UPDATE quiz_banks SET code=$2,title=$3,source=$4,words_count=5,meta=$5::jsonb WHERE id=$1',

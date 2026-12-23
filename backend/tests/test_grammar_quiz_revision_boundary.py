@@ -18,6 +18,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.engine import make_url
 
+from tests.grammar_bank_samples import install, raw_source, rebind
+
 MIGRATIONS = Path(__file__).resolve().parents[1] / 'migrations'
 CODE = 'G-tenses-present-simple'
 OLD_REVISION, NEW_REVISION, SOURCE = 'a' * 64, 'b' * 64, 'c' * 64
@@ -38,6 +40,7 @@ class GrammarPg:
             'application_name': self.schema, 'statement_timeout': '5000'})
 
     def adapted(self, source):
+        source = rebind(source)
         source = source.replace('public.', self.schema + '.')
         source = source.replace('auth.users', self.schema + '.users')
         source = re.sub(r"\bpublic\b(?=\s*,\s*pg_temp)", self.schema, source)
@@ -111,7 +114,7 @@ class GrammarPg:
         from services import grammar_quiz_revisions as owner
         from models.grammar_quiz_revisions import GrammarRevisionPreviewRequest, GrammarRevisionCommitRequest
         from test_grammar_quiz_revisions import canonical_engine
-        raw=(MIGRATIONS.parents[1]/'docs/grammar-quiz-banks'/(code+'.md')).read_text()
+        raw=raw_source(code)
         source=parse_reviewed_source(code,raw)
         await self.c.execute('SELECT quiz_replace_questions($1,$2::jsonb)',self.old,encoded(source.questions))
         original_meta={k:v for k,v in source.metadata['meta'].items() if k!='text_match_by_qid'}
@@ -185,7 +188,8 @@ class GrammarPg:
 
 
 @pytest_asyncio.fixture
-async def pg():
+async def pg(monkeypatch):
+    install(monkeypatch)
     raw = os.environ.get('GRAMMAR_QUIZ_REVISION_TEST_DATABASE_URL')
     if not raw:
         if os.environ.get('REQUIRE_PG') == '1':

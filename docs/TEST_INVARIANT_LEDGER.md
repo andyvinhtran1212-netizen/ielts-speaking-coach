@@ -1407,3 +1407,15 @@ Content with answer keys leaves the public repository (item 718). Tests that rea
 | `frontend/tests/react/reading-practice-support.test.tsx` and `frontend/tooling/verify-reading-detail-flow.mjs` over the real core articles | Same files, over `frontend/tests/fixtures/reading-practice-sample.mjs` |
 | `frontend/tests/fixtures/reading-admin-canonical-solutions.json` with two real questions | Same file and tests, with two invented questions |
 | `backend/tests/test_exam_service.py` "seed exam content valid and KP links resolve" over `backend/content/exams/*.md` | Same file, "exam file is valid and its KP links resolve", over one invented exam |
+
+The grammar quiz banks leave the public repository (item 717). The service accepts a bank only by the hash of its bytes, so `backend/tests/grammar_bank_samples.py` writes an invented bank for each of the 93 approvals and moves the approved hashes to it, in the service and in the migrations a test applies. Whether a real bank matches its real hash is still checked by the service on every publication.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_grammar_quiz_banks.py` over `docs/grammar-quiz-banks/G-*.md` | Same file: the gate script passes a complete invented bank and reports seven kinds of broken bank. Editors run the script on the real banks in the private repo |
+| `backend/tests/test_grammar_item_labels.py` "labels JSON matches docs" | Same file: invariants of the committed labels, and generation and drift on an invented bank |
+| `backend/tests/test_grammar_quiz_revision_source.py` "reviewed stative answer identity", `backend/tests/test_grammar_stative_quiz_semantics.py` | None in this repo: both pinned real answers. Boolean storage and grading stay covered by `test_grammar_quiz_revision_source.py` "every reviewed code passes the real parser" and `test_quiz_service.py` |
+| `backend/tests/test_grammar_quiz_followup_codes.py` "v3 source is v2 plus exactly the approved lines" | Same file, "second review changes exactly the approved fields" |
+| `backend/tests/test_grammar_{quiz_revisions,quiz_revision_boundary,quiz_revision_routes,audit_publication,quiz_policy_boundary}.py` over the real banks | Same tests over invented banks |
+| `frontend/tests/grammar-audit-engine.test.mjs` (90 real banks) | `frontend/tests/grammar-exact-form-engine.test.mjs`: the same engine and credit checks for every question of 12 complete banks |
+| `frontend/tests/grammar-exact-form-engine.test.mjs` "wire is the byte-exact real parser export" | Same file, "each bank keeps the hash of its own source and one meta" |

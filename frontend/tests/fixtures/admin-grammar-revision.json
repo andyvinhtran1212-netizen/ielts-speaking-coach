@@ -5,7 +5,7 @@
   "operation_id": "22222222-2222-4222-8222-222222222222",
   "source_fixture": {
     "path": "frontend/tests/fixtures/grammar-exact-form-banks.json",
-    "sha256": "18edc40a8fa317bb87b423feafb1a95552836194310e15d37d405bffa101def6"
+    "sha256": "c5b7ff0186a2eb0623bc8694310aae2e146268fefcf87e30cec3cba7b17d9f51"
   },
   "rows": [
     {
@@ -72,7 +72,7 @@
             "a6f0155d-28de-5dbe-b908-d6702235314f"
           ]
         },
-        "source_sha256": "36e8b94fa47dfb8fc2316a1e1cab6003d79639e1e593f7c42d2d660b258afc9d",
+        "source_sha256": "61f77df14be815b9e8ebc71522905e7e67c74694f90e05f0bf29f896634dcdf2",
         "manifest_sha256": "e43ebcca9b399eadfa4b030434fdb4d91fd1b9bef2326b4c4d10836ea5843ed5",
         "preview_fingerprint": "4747549c2affc7c531fab732b779f151b27a6496ff4f9be3b53e160817e70052",
         "proposed_revision": "a999f67408b8e089e56b46f3fe0834f73a19bc4377774d6188b52e84a28661d3",
@@ -133,7 +133,7 @@
         "outcome": "applied",
         "original_bank_id": "a6f0155d-28de-5dbe-b908-d6702235314f",
         "corrected_bank_id": "93e01d2c-4a88-5e29-a708-d2d80c624fd8",
-        "source_sha256": "36e8b94fa47dfb8fc2316a1e1cab6003d79639e1e593f7c42d2d660b258afc9d",
+        "source_sha256": "61f77df14be815b9e8ebc71522905e7e67c74694f90e05f0bf29f896634dcdf2",
         "committed_revision": "5e7511ccd2f7946f7e8a2e46ce3c95205b8a9688ac5d6f2f8b97f47159415851",
         "current_revision": "5e7511ccd2f7946f7e8a2e46ce3c95205b8a9688ac5d6f2f8b97f47159415851",
         "current_matches_committed": true,
@@ -236,7 +236,7 @@
             "942f1a7f-fd5c-59f5-8412-9df032ba2c05"
           ]
         },
-        "source_sha256": "2299da1f37da6ab306821c0eb34dc5735837156dfac4a7a8a480e3861fe5d866",
+        "source_sha256": "eb8dae5ca011d44238fd9cb20a371c3b045b677279e8515f3f49c91eb408c744",
         "manifest_sha256": "4d29060817b67b558767e3a9111c926df00eb184294506f9e6accdd772323ddd",
         "preview_fingerprint": "41d7094c821a164893d78c33dffb239baf8e3d28ca11214d7b21eba7db6677a8",
         "proposed_revision": "a424ec50bb54cef2a92ccd15daf58535836b647f13714c6c1dfe47a333f66bc7",
@@ -301,7 +301,7 @@
         "outcome": "applied",
         "original_bank_id": "942f1a7f-fd5c-59f5-8412-9df032ba2c05",
         "corrected_bank_id": "5e286920-fc5c-5236-ba67-8ec555560a8b",
-        "source_sha256": "2299da1f37da6ab306821c0eb34dc5735837156dfac4a7a8a480e3861fe5d866",
+        "source_sha256": "eb8dae5ca011d44238fd9cb20a371c3b045b677279e8515f3f49c91eb408c744",
         "committed_revision": "d74f9d52f710e96a6bc60c9b1ec7f62431c26ae2cc9e251e0743ef1535e2e702",
         "current_revision": "d74f9d52f710e96a6bc60c9b1ec7f62431c26ae2cc9e251e0743ef1535e2e702",
         "current_matches_committed": true,
@@ -404,7 +404,7 @@
             "2dc8cb47-462d-5d46-a581-b341b34203b6"
           ]
         },
-        "source_sha256": "1d75f48d70c9e476423383ec269f2a55fcc9eb8ca01307c45c4050c861bb11a6",
+        "source_sha256": "9d16edee4aff16de85a90957d3aeba53ba48b90e8f2a8da9224b0e47c6b32208",
         "manifest_sha256": "719d77f2f13ca1f67fcbcd6ae82c0b1351cdb1aca8bd7106c081cc16ac68d0db",
         "preview_fingerprint": "ff63ee3ae2f4a410e9664383aab806c603829b0c5ffb63348cba2cfcf3331a88",
         "proposed_revision": "a74ca12e599ca300a13781a6006b8925f8466daa73e474f87ae2f108c9767b1d",
@@ -635,7 +635,7 @@
         "outcome": "applied",
         "original_bank_id": "2dc8cb47-462d-5d46-a581-b341b34203b6",
         "corrected_bank_id": "c15ab4cb-1486-5cfa-9fa8-1f1823463883",
-        "source_sha256": "1d75f48d70c9e476423383ec269f2a55fcc9eb8ca01307c45c4050c861bb11a6",
+        "source_sha256": "9d16edee4aff16de85a90957d3aeba53ba48b90e8f2a8da9224b0e47c6b32208",
         "committed_revision": "aa3acfc51d4ba0d7f818e446825af87bb4d282bccf0cb43b551e182c095e17f4",
         "current_revision": "aa3acfc51d4ba0d7f818e446825af87bb4d282bccf0cb43b551e182c095e17f4",
         "current_matches_committed": true,
@@ -738,7 +738,7 @@
             "3f25b300-a3ad-5527-8986-73022b168a0c"
           ]
         },
-        "source_sha256": "711e42becddee32bfee93f6d0b691a318403b1b4ffef01302d28d2dbed1c037a",
+        "source_sha256": "a6c6ae92e582077e715452a7425c5116503cf48e7842fc2c99b9878baf2cefc2",
         "manifest_sha256": "140828a526bfe896663156422e7a0488490bb4289f25d2e310853e3cfe31c5b1",
         "preview_fingerprint": "a0a19de50cdfb539472c5dae3c34c4378e7f38caa2ede3545f50ab53ac8f9b34",
         "proposed_revision": "47b5cae1d91b2a369476591e945d7b34394a8e7957f1ebafa5b85db19e5a7876",
@@ -938,7 +938,7 @@
         "outcome": "applied",
         "original_bank_id": "3f25b300-a3ad-5527-8986-73022b168a0c",
         "corrected_bank_id": "5e83dd44-1c45-5497-906f-335f34a0d1e7",
-        "source_sha256": "711e42becddee32bfee93f6d0b691a318403b1b4ffef01302d28d2dbed1c037a",
+        "source_sha256": "a6c6ae92e582077e715452a7425c5116503cf48e7842fc2c99b9878baf2cefc2",
         "committed_revision": "abec2ee5b3fd212b6401ad238006f2046fe2c72c92e937740d738853116fd39e",
         "current_revision": "abec2ee5b3fd212b6401ad238006f2046fe2c72c92e937740d738853116fd39e",
         "current_matches_committed": true,
@@ -1041,7 +1041,7 @@
             "f1c8fdfc-b9e5-598d-bcc6-e5bff4ab6ef3"
           ]
         },
-        "source_sha256": "67ffbc97e73fdb1d43a88644a77d0ebfbb93b845b8f2dd6c8575dec93d84ef3a",
+        "source_sha256": "6bd1b75e8e0a9d2dead66a762fb758b9cc4f2efc0e861627c92a22d3633ea24b",
         "manifest_sha256": "1520fc1a79b33814b518901fc674b2c287d31a7946bb4d924d5312cfb5586c36",
         "preview_fingerprint": "d9dc642651357824e1d86516b3671f05fb9b309f19b917392cf5d7f95617a3f9",
         "proposed_revision": "2cb35e34eb07afada03f980017d0f68dcfd55da99f841565b6106240bcd4fa6a",
@@ -1215,7 +1215,7 @@
         "outcome": "applied",
         "original_bank_id": "f1c8fdfc-b9e5-598d-bcc6-e5bff4ab6ef3",
         "corrected_bank_id": "4ffa0728-bcfe-5660-bfac-d37593f4db59",
-        "source_sha256": "67ffbc97e73fdb1d43a88644a77d0ebfbb93b845b8f2dd6c8575dec93d84ef3a",
+        "source_sha256": "6bd1b75e8e0a9d2dead66a762fb758b9cc4f2efc0e861627c92a22d3633ea24b",
         "committed_revision": "561ae98115b3bc540099b76533df60002905c4fe7ce2634b4f85907b7b8ce5ff",
         "current_revision": "561ae98115b3bc540099b76533df60002905c4fe7ce2634b4f85907b7b8ce5ff",
         "current_matches_committed": true,
@@ -1318,7 +1318,7 @@
             "d6870202-5865-5cd5-83a5-7c54629e3643"
           ]
         },
-        "source_sha256": "97d6af8d735ff80ca24c7e499a7443c53218444d804273e28d6c304eb6634670",
+        "source_sha256": "c7cb9cd6fce52d6ab5683212bfaa5f46588a6a5828d9e15b998746fcae3cc2f7",
         "manifest_sha256": "cc5f490add6a475b8638fcf2866f5e07987e7eebd46edfa1e3c9674ef753651c",
         "preview_fingerprint": "4427260a7f98d6b13d561c9f6210d6a64f741287fc8c183fec1b9d415e489b61",
         "proposed_revision": "c3eae4e8f43d84d5e9d0e9cb57836faf556dd5c3b9139afb801fc094869b7698",
@@ -1498,7 +1498,7 @@
         "outcome": "applied",
         "original_bank_id": "d6870202-5865-5cd5-83a5-7c54629e3643",
         "corrected_bank_id": "4308e748-5d7b-517c-8398-b065aede827a",
-        "source_sha256": "97d6af8d735ff80ca24c7e499a7443c53218444d804273e28d6c304eb6634670",
+        "source_sha256": "c7cb9cd6fce52d6ab5683212bfaa5f46588a6a5828d9e15b998746fcae3cc2f7",
         "committed_revision": "3b2046bf1e353b1f12ff5a296eeb843e712cf23e7c76cdf97e0a557a50791933",
         "current_revision": "3b2046bf1e353b1f12ff5a296eeb843e712cf23e7c76cdf97e0a557a50791933",
         "current_matches_committed": true,
@@ -1601,7 +1601,7 @@
             "7ba0a1f8-5be3-5574-9851-c57175f07b46"
           ]
         },
-        "source_sha256": "f63edb03e73d2e657a82d16b4adfff004b01b9bf2e7bb9f2a93b3a6e3eb4a730",
+        "source_sha256": "6bdcd76d3e7a9876f83832532c36773cd76833e0d58adbfbd619903174a96cd0",
         "manifest_sha256": "85e04eb57d0a0ad72c44dddaf3d3584ba6c2a0d106330245c917b26645eee133",
         "preview_fingerprint": "73e1f18d4781b09a7d80dc0b9c7c713992d06b193870d66fdd27c9b4662ffd74",
         "proposed_revision": "3f2733287f6e1ab1eda863690e1c3d29a13b9b5a7fe5aa6266798e4dc7b139ed",
@@ -1723,7 +1723,7 @@
         "outcome": "applied",
         "original_bank_id": "7ba0a1f8-5be3-5574-9851-c57175f07b46",
         "corrected_bank_id": "c927cae1-c9f3-5296-9842-2ad01cf30952",
-        "source_sha256": "f63edb03e73d2e657a82d16b4adfff004b01b9bf2e7bb9f2a93b3a6e3eb4a730",
+        "source_sha256": "6bdcd76d3e7a9876f83832532c36773cd76833e0d58adbfbd619903174a96cd0",
         "committed_revision": "b14f4bc47489959a813c429148e3e50e4ef0e7e5c5de4dd2cd360918df4e609c",
         "current_revision": "b14f4bc47489959a813c429148e3e50e4ef0e7e5c5de4dd2cd360918df4e609c",
         "current_matches_committed": true,
@@ -1826,7 +1826,7 @@
             "f6cdf3ff-17ee-58a9-9042-08ef2f444fa6"
           ]
         },
-        "source_sha256": "f272f1d183cb766746c269510f0d226bf88036606dbdb2c3dfa246b716c6fcf0",
+        "source_sha256": "1d1a82c0629b8575865c7782d242b0969baf31dff946c8c74d0bf7fedcaf1b99",
         "manifest_sha256": "8c0a7a893647ecb8b72379d50f5fbc1b045b4fd13a86365c89f0a76e1b0792bc",
         "preview_fingerprint": "80fae9277267b9df60738841eb86f7507ef1256ff1777f8b40a709c1b83ac8a3",
         "proposed_revision": "de23ea068e68be1421af98e977f9944049e0ff515d0311e11911e0b5124f865a",
@@ -1967,7 +1967,7 @@
         "outcome": "applied",
         "original_bank_id": "f6cdf3ff-17ee-58a9-9042-08ef2f444fa6",
         "corrected_bank_id": "3cbf04c2-6adc-5b1e-9c31-46b24832b970",
-        "source_sha256": "f272f1d183cb766746c269510f0d226bf88036606dbdb2c3dfa246b716c6fcf0",
+        "source_sha256": "1d1a82c0629b8575865c7782d242b0969baf31dff946c8c74d0bf7fedcaf1b99",
         "committed_revision": "520f6e7103fe4138ac85c57868ec31c3ed829313d84d7a59d98ee361c661f925",
         "current_revision": "520f6e7103fe4138ac85c57868ec31c3ed829313d84d7a59d98ee361c661f925",
         "current_matches_committed": true,
@@ -2070,7 +2070,7 @@
             "7d5fdf02-8a61-5908-9a27-2ab83686e725"
           ]
         },
-        "source_sha256": "f9c0cab2ce4292531dfeda4d8353f6044d5d77d55d38068e8567f83730d3884d",
+        "source_sha256": "65edbaa98ca8d79edf7ffbb3fda3a71f276e83a906aef94f45be9604f53754d1",
         "manifest_sha256": "bb08f18af7392830fac4aa0dc1f88e1fc69d49fc37275f42b25776f2b973e7b0",
         "preview_fingerprint": "6bb0f338eec61469cc6da12a0ed33af8bd1964170ad6191d6794ce179b83590e",
         "proposed_revision": "e1613724bfd808baff31a3c93c34f63879c221e9132a94a8972a2e0292661ee8",
@@ -2166,7 +2166,7 @@
         "outcome": "applied",
         "original_bank_id": "7d5fdf02-8a61-5908-9a27-2ab83686e725",
         "corrected_bank_id": "5b4e73e0-02c9-5e81-a3a3-def597c062af",
-        "source_sha256": "f9c0cab2ce4292531dfeda4d8353f6044d5d77d55d38068e8567f83730d3884d",
+        "source_sha256": "65edbaa98ca8d79edf7ffbb3fda3a71f276e83a906aef94f45be9604f53754d1",
         "committed_revision": "fb192f771c1232f066731dfa129afd4b7823fe45f045f0b244fbe4d9b48ad3a7",
         "current_revision": "fb192f771c1232f066731dfa129afd4b7823fe45f045f0b244fbe4d9b48ad3a7",
         "current_matches_committed": true,
@@ -2269,7 +2269,7 @@
             "a2a25432-ffd1-5360-8f6e-f8d3a702ffb8"
           ]
         },
-        "source_sha256": "297a5ae369e3bc727601e4c39157b32f43b759d2e33872201cc1df8e58222183",
+        "source_sha256": "e7c9e6b17595b7f961dfb6e805f2302fe9c654ebd290bb570dd179b8d9901605",
         "manifest_sha256": "dc18875c1ada1a3e72c05db2b67267cfb7cb2c64abd4402ec53c01aa42b3bc85",
         "preview_fingerprint": "90dc8823f6b60da0352726a5ad26fba186f98fdfc88024b6b3406d01dd730cd7",
         "proposed_revision": "34bda2e86c0ba33ce223f4311877f723fe8f8d25e64036fa6ff2145ec2f488a4",
@@ -2425,7 +2425,7 @@
         "outcome": "applied",
         "original_bank_id": "a2a25432-ffd1-5360-8f6e-f8d3a702ffb8",
         "corrected_bank_id": "2747fd3e-c223-5d85-9d72-c982807c737d",
-        "source_sha256": "297a5ae369e3bc727601e4c39157b32f43b759d2e33872201cc1df8e58222183",
+        "source_sha256": "e7c9e6b17595b7f961dfb6e805f2302fe9c654ebd290bb570dd179b8d9901605",
         "committed_revision": "e44845436c287e8997d8ad864a1a3024fc44f3c2be97f7a02b30b24fcb01fdaf",
         "current_revision": "e44845436c287e8997d8ad864a1a3024fc44f3c2be97f7a02b30b24fcb01fdaf",
         "current_matches_committed": true,
@@ -2528,7 +2528,7 @@
             "8351a1e3-d27b-56a6-8a87-69845bb57676"
           ]
         },
-        "source_sha256": "66dfacf3a82258a91252cb33c3624967183c9313291b958b02ef64648a619dd9",
+        "source_sha256": "b7ffb96d234b48f03ea558dffd235cb375f02f4811bb6ad8d6dc7815a2f19637",
         "manifest_sha256": "c336148456499027f89fb349aaf87fc18039395108292c03657ef8255e45f35d",
         "preview_fingerprint": "b71f05e4c7b7eb92f673f27275ef52e241048a6c35655403d439345010ed2bef",
         "proposed_revision": "023e85eb24e1e1f24e6b1ea107688c592144cd58b64d1a3b8871f3e5b611a832",
@@ -2623,7 +2623,7 @@
         "outcome": "applied",
         "original_bank_id": "8351a1e3-d27b-56a6-8a87-69845bb57676",
         "corrected_bank_id": "1f3ed0df-a0a0-5785-9121-37639cfe555b",
-        "source_sha256": "66dfacf3a82258a91252cb33c3624967183c9313291b958b02ef64648a619dd9",
+        "source_sha256": "b7ffb96d234b48f03ea558dffd235cb375f02f4811bb6ad8d6dc7815a2f19637",
         "committed_revision": "a7d4c578dbd6456daae8e83d88b6c758b79cd0917fc8e67c6c4f7d425b782c1f",
         "current_revision": "a7d4c578dbd6456daae8e83d88b6c758b79cd0917fc8e67c6c4f7d425b782c1f",
         "current_matches_committed": true,
@@ -2726,7 +2726,7 @@
             "87c82820-abe7-5b2e-886d-789cec0c207b"
           ]
         },
-        "source_sha256": "8606094f523bdd1a95666ebeb6139a3e71d1efd6f712aecba06e5bfebd20dec4",
+        "source_sha256": "61509fa7364b2b6ab754d15812b86f339f99a1682126dfb23d7eead17d788942",
         "manifest_sha256": "477ae949146cb4343d997d709280e69428bb2bf4baed0771fbe2cf62c03f46f7",
         "preview_fingerprint": "bd208989fa5de0889e55d1934eb507e22184f1886b5de798750fca9922d7cab9",
         "proposed_revision": "960693d4ab4e943df550cebddb93015bad41b6892debf48ddfd605529eae9794",
@@ -2893,7 +2893,7 @@
         "outcome": "applied",
         "original_bank_id": "87c82820-abe7-5b2e-886d-789cec0c207b",
         "corrected_bank_id": "5b536662-94e5-512b-8f6c-0781e244bcf2",
-        "source_sha256": "8606094f523bdd1a95666ebeb6139a3e71d1efd6f712aecba06e5bfebd20dec4",
+        "source_sha256": "61509fa7364b2b6ab754d15812b86f339f99a1682126dfb23d7eead17d788942",
         "committed_revision": "a24ad52296c79dfda12832e1d005b792225199595f4c5e3d3132af39ddd7277d",
         "current_revision": "a24ad52296c79dfda12832e1d005b792225199595f4c5e3d3132af39ddd7277d",
         "current_matches_committed": true,
@@ -2937,7 +2937,7 @@
     "provenance": {
       "artifact": "grammar-audit-admin-public-wire.json",
       "boundary": "actual local PostgreSQL + ASGI; synthetic Auth, users and history; no production or RLS acceptance",
-      "source_sha256": "97d6af8d735ff80ca24c7e499a7443c53218444d804273e28d6c304eb6634670",
+      "source_sha256": "c7cb9cd6fce52d6ab5683212bfaa5f46588a6a5828d9e15b998746fcae3cc2f7",
       "extraction": "Exact public read/preview/applied/replayed/current wire; no private receipt or learner rows."
     },
     "actor_id": "a7b84b0b-4e07-4ca9-acf1-baca21211996",
@@ -3016,7 +3016,7 @@
               "authoritative_review_required": false
             }
           },
-          "source_sha256": "97d6af8d735ff80ca24c7e499a7443c53218444d804273e28d6c304eb6634670",
+          "source_sha256": "c7cb9cd6fce52d6ab5683212bfaa5f46588a6a5828d9e15b998746fcae3cc2f7",
           "manifest_sha256": "cc5f490add6a475b8638fcf2866f5e07987e7eebd46edfa1e3c9674ef753651c",
           "preview_fingerprint": "230e0d9376d2a99a4378a70a2cd415d2af40a75daee77a0ef3e4bcb42ad418ef",
           "proposed_revision": "07e139011a182e15b826823d60e5d790b87cb5187c6328cfac82215401f12203",
@@ -3050,7 +3050,7 @@
           "outcome": "applied",
           "original_bank_id": "a9853691-3d2b-43f3-ab80-c0836ad3fbae",
           "corrected_bank_id": "f173575b-b287-43a9-9b9f-dc109051d406",
-          "source_sha256": "97d6af8d735ff80ca24c7e499a7443c53218444d804273e28d6c304eb6634670",
+          "source_sha256": "c7cb9cd6fce52d6ab5683212bfaa5f46588a6a5828d9e15b998746fcae3cc2f7",
           "committed_revision": "76e5f4d5b3df987cd051663d27e7e5a0477f5a67078ae704a8fe5dee208ec557",
           "current_revision": "76e5f4d5b3df987cd051663d27e7e5a0477f5a67078ae704a8fe5dee208ec557",
           "current_matches_committed": true,
@@ -3104,7 +3104,7 @@
           "outcome": "already_applied",
           "original_bank_id": "a9853691-3d2b-43f3-ab80-c0836ad3fbae",
           "corrected_bank_id": "f173575b-b287-43a9-9b9f-dc109051d406",
-          "source_sha256": "97d6af8d735ff80ca24c7e499a7443c53218444d804273e28d6c304eb6634670",
+          "source_sha256": "c7cb9cd6fce52d6ab5683212bfaa5f46588a6a5828d9e15b998746fcae3cc2f7",
           "committed_revision": "76e5f4d5b3df987cd051663d27e7e5a0477f5a67078ae704a8fe5dee208ec557",
           "current_revision": "76e5f4d5b3df987cd051663d27e7e5a0477f5a67078ae704a8fe5dee208ec557",
           "current_matches_committed": true,
