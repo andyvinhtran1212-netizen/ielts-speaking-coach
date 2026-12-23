@@ -227,6 +227,7 @@ export function normalizeToday(value) {
   const cursor = objectOf(row.new_results_cursor);
   const nextLesson = normalizeNextLesson(row.next_lesson);
   const newResults = listOf(row.new_results).map(normalizeResult).filter(Boolean);
+  const seenKeys = new Set(listOf(row.new_results).filter((item) => objectOf(item)?.seen === true).map((item) => item.key));
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
@@ -245,8 +246,9 @@ export function normalizeToday(value) {
     orders: listOf(row.orders_open).map(normalizeOrder).filter(Boolean),
     goal: normalizeGoal(row.goal),
     newResults,
-    // The rows not scrolled to yet; `newResults` may also hold seen ones (`mergeToday`).
-    unseenKeys: newResults.map((result) => result.key),
+    // The rows not scrolled to yet. The server also sends the latest seen ones
+    // (item 749); a backend that does not say `seen` yet only sends unseen rows.
+    unseenKeys: newResults.map((result) => result.key).filter((key) => !seenKeys.has(key)),
     seenCursor: textOf(cursor?.seen_until) && textOf(cursor?.seen_key)
       ? { seen_until: textOf(cursor.seen_until), seen_key: textOf(cursor.seen_key) } : null,
     repeatError: normalizeRepeatError(row.repeat_error),
@@ -275,8 +277,8 @@ const STATE_FIELDS = ['state', 'banner', 'hasClass', 'trialTodayLeft'];
 /**
  * Item 615: a quiet re-read laid over the page on screen, part by part. A part
  * that failed this time keeps what is shown; every other part is the new one.
- * Results already shown stay below the new ones, although the server stops
- * sending them once they are marked seen.
+ * Results already shown stay below the new ones, although the server sends
+ * only the latest seen ones. A seen row this page did not have goes last.
  */
 export function mergeToday(shown, fresh) {
   const merged = { ...fresh, degraded: new Set(fresh.degraded) };
@@ -292,7 +294,9 @@ export function mergeToday(shown, fresh) {
     const had = new Set(shown.newResults.map((result) => result.key));
     // An answer that left before "seen" was saved still sends the seen rows.
     merged.unseenKeys = fresh.unseenKeys.filter((key) => !had.has(key) || shown.unseenKeys.includes(key));
-    merged.newResults = [...fresh.newResults.filter((result) => !had.has(result.key)), ...shown.newResults];
+    const added = fresh.newResults.filter((result) => !had.has(result.key));
+    const isNew = (result) => fresh.unseenKeys.includes(result.key);
+    merged.newResults = [...added.filter(isNew), ...shown.newResults, ...added.filter((result) => !isNew(result))];
   }
   return merged;
 }

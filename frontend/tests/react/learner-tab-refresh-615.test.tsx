@@ -303,6 +303,49 @@ describe('"Vừa có kết quả"', () => {
     expect(sent()).toEqual(['writing:c']);
   });
 
+  // Item 749: the server also sends the latest seen results, below the unseen ones.
+  const withSeen = (unseen: string[], seen: string[]) => ({ ...results(...unseen),
+    new_results: [...unseen.map((id) => ({ ...result(id), seen: false })), ...seen.map((id) => ({ ...result(id), seen: true }))] });
+
+  it('a seen row is shown like the others, and only the unseen one is watched', async () => {
+    await open('Hôm nay', { [TODAY]: today([], withSeen(['c', 'b'], ['a'])) });
+    expect(names()).toEqual(['Kết quả c', 'Kết quả b', 'Kết quả a']);
+    scrollTo('a');
+    scrollTo('c');
+    expect(sent()).toEqual([]);
+    scrollTo('b');
+    expect(sent()).toEqual(['writing:c']);
+  });
+
+  it('a page loaded from the start keeps both seen results and marks nothing again', async () => {
+    await open('Hôm nay', { [TODAY]: today([], withSeen([], ['b', 'a'])) });
+    expect(names()).toEqual(['Kết quả b', 'Kết quả a']);
+    scrollTo('b');
+    scrollTo('a');
+    expect(sent()).toEqual([]);
+  });
+
+  it('a quiet re-read with seen rows doubles nothing, and unseen rows stay on top', async () => {
+    await open('Hôm nay', { [TODAY]: today([], withSeen(['b'], ['a'])) });
+    scrollTo('b');
+    answers[TODAY] = today([], withSeen(['c'], ['b', 'z']));
+    await away(61);
+    expect(names()).toEqual(['Kết quả c', 'Kết quả b', 'Kết quả a', 'Kết quả z']);
+    scrollTo('z');
+    expect(sent()).toEqual(['writing:b']);
+    scrollTo('c');
+    expect(sent()).toEqual(['writing:b', 'writing:c']);
+  });
+
+  it('a result seen on another device is no longer watched here', async () => {
+    await open('Hôm nay', { [TODAY]: today([], withSeen(['a'], [])) });
+    answers[TODAY] = today([], withSeen([], ['a']));
+    await away(61);
+    scrollTo('a');
+    expect(names()).toEqual(['Kết quả a']);
+    expect(sent()).toEqual([]);
+  });
+
   it('nothing is seen in a hidden tab, with or without IntersectionObserver', async () => {
     await open('Hôm nay', { [TODAY]: today([], results('a')) });
     await show('hidden');
