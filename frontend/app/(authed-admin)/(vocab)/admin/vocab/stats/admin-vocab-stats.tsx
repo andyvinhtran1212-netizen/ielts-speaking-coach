@@ -30,12 +30,20 @@ type BulkPreview = {
   preview_receipt: string;
 };
 type FlashcardStats = {
-  activity: Record<string, number>;
-  srsHealth: Record<string, number> & { ratingDistributionPercent: Record<string, number> };
-  engagement: Record<string, number> & { topReviewedWords: Array<{ headword: string; review_count: number }> };
-  timeseries: Array<{ date: string; reviews: number }>;
+  activity: Record<string, number | null>;
+  srsHealth: Record<string, number | null> & { ratingDistributionPercent: Record<string, number> | null };
+  engagement: Record<string, number | null> & { topReviewedWords: Array<{ headword: string; review_count: number }> | null };
+  timeseries: Array<{ date: string; reviews: number }> | null;
   periodDays: number;
   computedAt: string;
+  partial: string[];
+};
+
+const PARTIAL_SOURCE_LABELS: Record<string, string> = {
+  review_log: 'lịch sử ôn tập',
+  reviews: 'trạng thái SRS',
+  stacks_count: 'số bộ tự tạo',
+  cards_count: 'số thẻ trong bộ tự tạo',
 };
 
 const PERIODS = [['7', '7 ngày'], ['30', '30 ngày'], ['90', '90 ngày']] as const;
@@ -412,9 +420,17 @@ export function AdminVocabStats() {
       </section>
 
       {flashcards && <>
-        <section className="avv-metric-section" aria-labelledby="flashcard-activity-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="flashcard-activity-title">Hoạt động</h2></div><p>Cập nhật {formatComputedAt(flashcards.computedAt)}</p></div><div className="avv-stats-grid"><Tile label="Manual stacks" value={formatMetric(flashcards.activity.total_manual_stacks)} /><Tile label="Số thẻ trong bộ tự tạo" value={formatMetric(flashcards.activity.total_cards_in_manual_stacks)} /><Tile label="Người học đang hoạt động" value={formatMetric(flashcards.activity.total_active_users)} /><Tile label="Lifetime reviews" value={formatMetric(flashcards.activity.total_reviews_all_time)} /></div></section>
-        <section className="avv-metric-section" aria-labelledby="srs-health-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="srs-health-title">Sức khoẻ ôn tập SRS · {flashcards.periodDays} ngày</h2></div></div><div className="avv-stats-grid"><Tile label="Lượt đánh giá trong kỳ" value={formatMetric(flashcards.srsHealth.rating_total_count)} /><Tile label="Độ dễ trung bình" value={formatMetric(flashcards.srsHealth.avg_ease_factor)} /><Tile label="Đã nhớ trên 30 ngày" value={formatMetric(flashcards.srsHealth.cards_mastered_30plus_days)} /><Tile label="Thẻ bị quên lại" value={formatMetric(flashcards.srsHealth.cards_with_lapses)} /></div><div className="avv-ratings" aria-label="Phân bổ rating">{Object.entries(flashcards.srsHealth.ratingDistributionPercent).map(([label, value]) => <div key={label}><span>{label}</span><strong>{formatMetric(value, '%')}</strong><i style={{ width: `${Math.min(100, value)}%` }} /></div>)}</div></section>
-        <section className="avv-metric-section" aria-labelledby="engagement-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="engagement-title">Mức độ gắn bó</h2></div></div><div className="avv-engagement"><div className="avv-stats-grid"><Tile label="Lượt ôn TB / người · 7 ngày" value={formatMetric(flashcards.engagement.avg_reviews_per_user_last_7_days)} /><Tile label="Người dùng hoạt động TB/ngày" value={formatMetric(flashcards.engagement.avg_dau_last_30_days)} /></div><div className="avv-topwords"><h3>Từ được ôn nhiều nhất</h3>{flashcards.engagement.topReviewedWords.length ? <ol>{flashcards.engagement.topReviewedWords.map((word) => <li key={word.headword}><span>{word.headword}</span><strong>{formatMetric(word.review_count)}</strong></li>)}</ol> : <p>Chưa có lượt ôn trong khoảng thời gian này.</p>}</div></div></section>
+        {flashcards.partial.length > 0 && (
+          <div className="avv-banner is-warning" role="alert">
+            <strong>
+              Một phần số liệu Flashcards chưa đọc đủ từ backend ({flashcards.partial.map((source) => PARTIAL_SOURCE_LABELS[source] ?? source).join(', ')}).
+            </strong>{' '}
+            Các ô bị ảnh hưởng hiển thị “—” thay vì số bị cắt.
+          </div>
+        )}
+        <section className="avv-metric-section" aria-labelledby="flashcard-activity-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="flashcard-activity-title">Hoạt động</h2></div><p>Cập nhật {formatComputedAt(flashcards.computedAt)}</p></div><div className="avv-stats-grid"><Tile label="Manual stacks" value={formatMetric(flashcards.activity.total_manual_stacks)} /><Tile label="Số thẻ trong bộ tự tạo" value={formatMetric(flashcards.activity.total_cards_in_manual_stacks)} /><Tile label="Người học đang hoạt động" value={formatMetric(flashcards.activity.total_active_users)} /><Tile label="Lifetime reviews" value={formatMetric(flashcards.activity.total_reviews_all_time)} /><Tile label="Độ dễ trung bình" value={formatMetric(flashcards.srsHealth.avg_ease_factor)} /><Tile label="Đã nhớ trên 30 ngày" value={formatMetric(flashcards.srsHealth.cards_mastered_30plus_days)} /><Tile label="Thẻ bị quên lại" value={formatMetric(flashcards.srsHealth.cards_with_lapses)} /></div></section>
+        <section className="avv-metric-section" aria-labelledby="srs-health-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="srs-health-title">Sức khoẻ ôn tập SRS · {flashcards.periodDays} ngày</h2></div></div><div className="avv-stats-grid"><Tile label="Lượt đánh giá trong kỳ" value={formatMetric(flashcards.srsHealth.rating_total_count)} /></div>{flashcards.srsHealth.ratingDistributionPercent ? <div className="avv-ratings" aria-label="Phân bổ rating">{Object.entries(flashcards.srsHealth.ratingDistributionPercent).map(([label, value]) => <div key={label}><span>{label}</span><strong>{formatMetric(value, '%')}</strong><i style={{ width: `${Math.min(100, value)}%` }} /></div>)}</div> : <p>Không tải được phân bổ rating (—).</p>}</section>
+        <section className="avv-metric-section" aria-labelledby="engagement-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="engagement-title">Mức độ gắn bó</h2></div></div><div className="avv-engagement"><div className="avv-stats-grid"><Tile label="Lượt ôn TB / người · 7 ngày" value={formatMetric(flashcards.engagement.avg_reviews_per_user_last_7_days)} /><Tile label="Người dùng hoạt động TB/ngày" value={formatMetric(flashcards.engagement.avg_dau_last_30_days)} /></div><div className="avv-topwords"><h3>Từ được ôn nhiều nhất</h3>{flashcards.engagement.topReviewedWords === null ? <p>Không tải được danh sách từ (—).</p> : flashcards.engagement.topReviewedWords.length ? <ol>{flashcards.engagement.topReviewedWords.map((word) => <li key={word.headword}><span>{word.headword}</span><strong>{formatMetric(word.review_count)}</strong></li>)}</ol> : <p>Chưa có lượt ôn trong khoảng thời gian này.</p>}</div></div></section>
       </>}
       <ConfirmDialog
         open={confirmFlag !== null}

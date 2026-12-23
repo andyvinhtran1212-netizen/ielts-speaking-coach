@@ -27,10 +27,6 @@ routers/admin/vocab.py::admin_create_lemma_override::services.lemmatizer.reload_
 routers/admin/vocab.py::admin_delete_d1_question::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/vocab.py::admin_delete_lemma_override::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/vocab.py::admin_delete_lemma_override::services.lemmatizer.reload_overrides	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_flashcard_stats::routers.admin.vocab._fc_compute_activity_stats	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_flashcard_stats::routers.admin.vocab._fc_compute_engagement_stats	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_flashcard_stats::routers.admin.vocab._fc_compute_reviews_timeseries	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_flashcard_stats::routers.admin.vocab._fc_compute_srs_health	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/sessions.py::admin_get_alerts::db.execute	4	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/sessions.py::admin_get_session::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/grammar.py::admin_grammar_analytics::routers.admin.grammar._grammar_article_metric_rows	2	G5	Existing sync helper reaches blocking I/O; offload caller in G5.

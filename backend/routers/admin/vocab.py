@@ -1038,186 +1038,272 @@ async def backfill_vocab_enrichment(
 #
 # Schema notes (verified against migrations 025/026/027):
 # - flashcard_review_log: per-review audit row, columns
-#   (user_id, vocabulary_id, rating, reviewed_at).  NOT created_at — the
+#   (id, user_id, vocabulary_id, rating, reviewed_at).  NOT created_at — the
 #   column name is reviewed_at; using the wrong name would 400 silently
 #   under PostgREST.
 # - flashcard_reviews: latest SRS state per (user_id, vocabulary_id) pair
-#   — ease_factor REAL [1.3..3.0], interval_days INT, lapse_count INT.
+#   — id, ease_factor REAL [1.3..3.0], interval_days INT, lapse_count INT.
 # - Auto-stacks (All / Recent / Needs review) are virtual; total stack
 #   count comes from flashcard_stacks (manual stacks only).
 
-
-def _fc_compute_activity_stats() -> dict:
-    """Total counts: manual stacks, cards in stacks, active reviewers, lifetime reviews."""
-    stacks_res = (
-        supabase_admin.table("flashcard_stacks")
-        .select("id", count="exact")
-        .limit(0)
-        .execute()
-    )
-    cards_res = (
-        supabase_admin.table("flashcard_cards")
-        .select("id", count="exact")
-        .limit(0)
-        .execute()
-    )
-
-    # Unique reviewers + lifetime review count come from the same select so
-    # we don't double-pull the table.
-    reviews_res = (
-        supabase_admin.table("flashcard_reviews")
-        .select("user_id, review_count")
-        .execute()
-    )
-    rows = reviews_res.data or []
-    unique_users = len({r["user_id"] for r in rows if r.get("user_id")})
-    total_reviews = sum(int(r.get("review_count") or 0) for r in rows)
-
-    return {
-        "total_manual_stacks":            int(stacks_res.count or 0),
-        "total_cards_in_manual_stacks":   int(cards_res.count or 0),
-        "total_active_users":             unique_users,
-        "total_reviews_all_time":         total_reviews,
-    }
+_FC_PAGE_SIZE = 1000
 
 
-def _fc_compute_srs_health(cutoff_iso: str) -> dict:
-    """Rating distribution (last `days`), avg ease factor, mastery counts."""
-    log_res = (
-        supabase_admin.table("flashcard_review_log")
-        .select("rating")
-        .gte("reviewed_at", cutoff_iso)
-        .execute()
-    )
-    ratings = [r["rating"] for r in (log_res.data or []) if r.get("rating")]
-    total = len(ratings)
-
-    if total == 0:
-        rating_dist = {"again": 0.0, "hard": 0.0, "good": 0.0, "easy": 0.0}
-    else:
-        from collections import Counter as _Counter
-        c = _Counter(ratings)
-        # Round each separately, then absorb rounding drift in the largest
-        # bucket so the four percentages always sum to exactly 100.0.
-        raw = {k: (c.get(k, 0) / total) * 100 for k in ("again", "hard", "good", "easy")}
-        rating_dist = {k: round(v, 1) for k, v in raw.items()}
-        drift = round(100.0 - sum(rating_dist.values()), 1)
-        if drift:
-            biggest = max(rating_dist, key=rating_dist.get)
-            rating_dist[biggest] = round(rating_dist[biggest] + drift, 1)
-
-    reviews_res = (
-        supabase_admin.table("flashcard_reviews")
-        .select("ease_factor, interval_days, lapse_count")
-        .execute()
-    )
-    reviews_data = reviews_res.data or []
-    if reviews_data:
-        avg_ease = round(
-            sum(float(r.get("ease_factor") or 0) for r in reviews_data) / len(reviews_data),
-            2,
+def _fc_safe_count(table: str, source: str, partial: list[str]) -> int | None:
+    """Return an exact row count, or None while recording `source` in `partial`."""
+    try:
+        res = (
+            supabase_admin.table(table)
+            .select("id", count="exact")
+            .limit(0)
+            .execute()
         )
-        cards_mastered = sum(1 for r in reviews_data if (r.get("interval_days") or 0) > 30)
-        cards_lapsed = sum(1 for r in reviews_data if (r.get("lapse_count") or 0) > 0)
-    else:
-        avg_ease = 0.0
-        cards_mastered = 0
-        cards_lapsed = 0
-
-    return {
-        "rating_distribution_percent":  rating_dist,
-        "rating_total_count":           total,
-        "avg_ease_factor":              avg_ease,
-        "cards_mastered_30plus_days":   cards_mastered,
-        "cards_with_lapses":            cards_lapsed,
-    }
+        return int(res.count or 0)
+    except Exception as exc:
+        logger.error("[admin/flashcards/stats] partial fetch failed: source=%s: %s", source, exc)
+        partial.append(source)
+        return None
 
 
-def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
-    """Avg reviews/user (last 7d), avg DAU (over period), top-10 reviewed words."""
+def _fc_fetch_review_log_window(
+    cutoff_iso: str,
+    snapshot_to: str,
+    partial: list[str],
+) -> list[dict] | None:
+    """Read `flashcard_review_log` over [cutoff_iso, snapshot_to] with keyset paging.
+
+    Mirrors ``routers.admin_overview._safe_reading_attempt_window``: freezes the
+    upper bound and advances by ``(reviewed_at, id)``.  Any page error or stalled
+    cursor discards the partial slice and marks ``"review_log"`` in ``partial``.
+    """
+    rows: list[dict] = []
+    cursor_reviewed_at: str | None = None
+    cursor_id: str | None = None
+    try:
+        while True:
+            query = (
+                supabase_admin.table("flashcard_review_log")
+                .select("id, user_id, vocabulary_id, rating, reviewed_at")
+                .gte("reviewed_at", cutoff_iso)
+                .lte("reviewed_at", snapshot_to)
+            )
+            if cursor_reviewed_at is not None and cursor_id is not None:
+                query = query.or_(
+                    f"reviewed_at.gt.{cursor_reviewed_at},"
+                    f"and(reviewed_at.eq.{cursor_reviewed_at},id.gt.{cursor_id})"
+                )
+            batch = (
+                query.order("reviewed_at")
+                .order("id")
+                .limit(_FC_PAGE_SIZE)
+                .execute()
+                .data
+                or []
+            )
+            if not batch:
+                return rows
+            rows.extend(batch)
+            if len(batch) < _FC_PAGE_SIZE:
+                return rows
+            next_reviewed_at = batch[-1].get("reviewed_at")
+            next_id = batch[-1].get("id")
+            if not next_reviewed_at or not next_id or (
+                next_reviewed_at == cursor_reviewed_at and str(next_id) == cursor_id
+            ):
+                raise ValueError("flashcard_review_log pagination cursor did not advance")
+            cursor_reviewed_at = next_reviewed_at
+            cursor_id = str(next_id)
+    except Exception as exc:
+        logger.error("[admin/flashcards/stats] partial fetch failed: source=review_log: %s", exc)
+        partial.append("review_log")
+        return None
+
+
+def _fc_fetch_reviews(partial: list[str]) -> list[dict] | None:
+    """Read `flashcard_reviews` once with keyset paging on ``id``.
+
+    Any page error or stalled cursor discards the partial slice and marks
+    ``"reviews"`` in ``partial`` so truncated aggregates are never returned.
+    """
+    rows: list[dict] = []
+    cursor_id: str | None = None
+    try:
+        while True:
+            query = (
+                supabase_admin.table("flashcard_reviews")
+                .select("id, user_id, review_count, ease_factor, interval_days, lapse_count")
+            )
+            if cursor_id is not None:
+                query = query.gt("id", cursor_id)
+            batch = (
+                query.order("id")
+                .limit(_FC_PAGE_SIZE)
+                .execute()
+                .data
+                or []
+            )
+            if not batch:
+                return rows
+            rows.extend(batch)
+            if len(batch) < _FC_PAGE_SIZE:
+                return rows
+            next_id = batch[-1].get("id")
+            if not next_id or str(next_id) == cursor_id:
+                raise ValueError("flashcard_reviews pagination cursor did not advance")
+            cursor_id = str(next_id)
+    except Exception as exc:
+        logger.error("[admin/flashcards/stats] partial fetch failed: source=reviews: %s", exc)
+        partial.append("reviews")
+        return None
+
+
+def _fc_compute_all(cutoff_iso: str, days: int) -> dict:
+    """Compute all flashcard admin stats with one keyset-paged read per table.
+
+    Freezes ``snapshot_to = now()`` once for both the review-log query and the
+    timeseries buckets.  Because PostgREST scans use keyset cursors without a
+    repeatable-read snapshot, a concurrent INSERT whose ``id`` sorts before the
+    current cursor may be missed — these admin metrics are approximate.
+
+    Failures are tracked per source in ``partial`` (``"stacks_count"``,
+    ``"cards_count"``, ``"reviews"``, ``"review_log"``).  Only fields derived
+    from a failing source become ``None``; fields from healthy sources in the
+    same JSON block keep their real values.
+    """
     from collections import Counter as _Counter, defaultdict as _defaultdict
 
-    log_res = (
-        supabase_admin.table("flashcard_review_log")
-        .select("user_id, vocabulary_id, reviewed_at")
-        .gte("reviewed_at", cutoff_iso)
-        .execute()
-    )
-    log_data = log_res.data or []
+    now = datetime.now(timezone.utc)
+    snapshot_to = now.isoformat()
+    partial: list[str] = []
 
-    week_ago_iso = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
-    week_logs = [l for l in log_data if (l.get("reviewed_at") or "") >= week_ago_iso]
-    week_users = {l["user_id"] for l in week_logs if l.get("user_id")}
-    avg_reviews_per_user = (
-        round(len(week_logs) / len(week_users), 1) if week_users else 0.0
-    )
+    total_manual_stacks = _fc_safe_count("flashcard_stacks", "stacks_count", partial)
+    total_cards_in_manual_stacks = _fc_safe_count("flashcard_cards", "cards_count", partial)
+    reviews_data = _fc_fetch_reviews(partial)
+    log_data = _fc_fetch_review_log_window(cutoff_iso, snapshot_to, partial)
 
-    # Daily Active Users averaged across the period.  defaultdict(set) so
-    # one user reviewing twice on the same day still counts as 1 DAU that day.
-    dau_map: dict[str, set[str]] = _defaultdict(set)
-    for log in log_data:
-        ts = log.get("reviewed_at") or ""
-        uid = log.get("user_id")
-        if ts and uid:
-            dau_map[ts[:10]].add(uid)
-    avg_dau = (
-        round(sum(len(u) for u in dau_map.values()) / len(dau_map), 1) if dau_map else 0.0
-    )
-
-    # Top 10 most-reviewed vocab in the period.
-    word_counts = _Counter(l["vocabulary_id"] for l in log_data if l.get("vocabulary_id"))
-    top_pairs = word_counts.most_common(10)
-    top_vocab_ids = [vid for vid, _ in top_pairs]
-
-    if top_vocab_ids:
-        try:
-            vocab_res = (
-                supabase_admin.table("user_vocabulary")
-                .select("id, headword")
-                .in_("id", top_vocab_ids)
-                .execute()
-            )
-            vocab_map = {v["id"]: v.get("headword") for v in (vocab_res.data or [])}
-        except Exception as exc:
-            logger.warning("[admin/flashcards/stats] top-words headword lookup failed: %s", exc)
-            vocab_map = {}
-        top_words = [
-            {"headword": vocab_map.get(vid) or "(unknown)", "review_count": cnt}
-            for vid, cnt in top_pairs
-        ]
+    if reviews_data is None:
+        unique_users = None
+        total_reviews = None
+        avg_ease = None
+        cards_mastered = None
+        cards_lapsed = None
     else:
-        top_words = []
+        unique_users = len({r["user_id"] for r in reviews_data if r.get("user_id")})
+        total_reviews = sum(int(r.get("review_count") or 0) for r in reviews_data)
+        if reviews_data:
+            avg_ease = round(
+                sum(float(r.get("ease_factor") or 0) for r in reviews_data) / len(reviews_data),
+                2,
+            )
+            cards_mastered = sum(1 for r in reviews_data if (r.get("interval_days") or 0) > 30)
+            cards_lapsed = sum(1 for r in reviews_data if (r.get("lapse_count") or 0) > 0)
+        else:
+            avg_ease = 0.0
+            cards_mastered = 0
+            cards_lapsed = 0
+
+    if log_data is None:
+        rating_dist = None
+        rating_total = None
+        avg_reviews_per_user = None
+        avg_dau = None
+        top_words = None
+        series = None
+    else:
+        ratings = [r["rating"] for r in log_data if r.get("rating")]
+        rating_total = len(ratings)
+        if rating_total == 0:
+            rating_dist = {"again": 0.0, "hard": 0.0, "good": 0.0, "easy": 0.0}
+        else:
+            c = _Counter(ratings)
+            # Round each separately, then absorb rounding drift in the largest
+            # bucket so the four percentages always sum to exactly 100.0.
+            raw = {k: (c.get(k, 0) / rating_total) * 100 for k in ("again", "hard", "good", "easy")}
+            rating_dist = {k: round(v, 1) for k, v in raw.items()}
+            drift = round(100.0 - sum(rating_dist.values()), 1)
+            if drift:
+                biggest = max(rating_dist, key=rating_dist.get)
+                rating_dist[biggest] = round(rating_dist[biggest] + drift, 1)
+
+        week_ago_iso = (now - timedelta(days=7)).isoformat()
+        week_logs = [l for l in log_data if (l.get("reviewed_at") or "") >= week_ago_iso]
+        week_users = {l["user_id"] for l in week_logs if l.get("user_id")}
+        avg_reviews_per_user = (
+            round(len(week_logs) / len(week_users), 1) if week_users else 0.0
+        )
+
+        # Daily Active Users averaged across the period.  defaultdict(set) so
+        # one user reviewing twice on the same day still counts as 1 DAU that day.
+        dau_map: dict[str, set[str]] = _defaultdict(set)
+        daily_counts: dict[str, int] = _defaultdict(int)
+        for log in log_data:
+            ts = log.get("reviewed_at") or ""
+            uid = log.get("user_id")
+            if ts:
+                day_key = ts[:10]
+                daily_counts[day_key] += 1
+                if uid:
+                    dau_map[day_key].add(uid)
+        avg_dau = (
+            round(sum(len(u) for u in dau_map.values()) / len(dau_map), 1) if dau_map else 0.0
+        )
+
+        # Top 10 most-reviewed vocab in the period.
+        word_counts = _Counter(l["vocabulary_id"] for l in log_data if l.get("vocabulary_id"))
+        top_pairs = word_counts.most_common(10)
+        top_vocab_ids = [vid for vid, _ in top_pairs]
+
+        if top_vocab_ids:
+            try:
+                vocab_res = (
+                    supabase_admin.table("user_vocabulary")
+                    .select("id, headword")
+                    .in_("id", top_vocab_ids)
+                    .execute()
+                )
+                vocab_map = {v["id"]: v.get("headword") for v in (vocab_res.data or [])}
+            except Exception as exc:
+                logger.warning("[admin/flashcards/stats] top-words headword lookup failed: %s", exc)
+                vocab_map = {}
+            top_words = [
+                {"headword": vocab_map.get(vid) or "(unknown)", "review_count": cnt}
+                for vid, cnt in top_pairs
+            ]
+        else:
+            top_words = []
+
+        today = now.date()
+        series = []
+        for i in range(days, -1, -1):
+            d = (today - timedelta(days=i)).isoformat()
+            series.append({"date": d, "reviews": int(daily_counts.get(d, 0))})
 
     return {
-        "avg_reviews_per_user_last_7_days":  avg_reviews_per_user,
-        "avg_dau_last_30_days":              avg_dau,
-        "top_reviewed_words":                top_words,
+        "stats": {
+            "activity": {
+                "total_manual_stacks":          total_manual_stacks,
+                "total_cards_in_manual_stacks": total_cards_in_manual_stacks,
+                "total_active_users":           unique_users,
+                "total_reviews_all_time":       total_reviews,
+            },
+            "srs_health": {
+                "rating_distribution_percent":  rating_dist,
+                "rating_total_count":           rating_total,
+                "avg_ease_factor":              avg_ease,
+                "cards_mastered_30plus_days":   cards_mastered,
+                "cards_with_lapses":            cards_lapsed,
+            },
+            "engagement": {
+                "avg_reviews_per_user_last_7_days": avg_reviews_per_user,
+                "avg_dau_last_30_days":             avg_dau,
+                "top_reviewed_words":               top_words,
+            },
+            "timeseries": series,
+        },
+        "period_days": days,
+        "computed_at": snapshot_to,
+        "partial":     partial,
     }
-
-
-def _fc_compute_reviews_timeseries(days: int) -> list[dict]:
-    """Daily review counts over the last `days` days, including 0-count days."""
-    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-
-    log_res = (
-        supabase_admin.table("flashcard_review_log")
-        .select("reviewed_at")
-        .gte("reviewed_at", cutoff_iso)
-        .execute()
-    )
-    from collections import defaultdict as _defaultdict
-    daily_counts: dict[str, int] = _defaultdict(int)
-    for log in (log_res.data or []):
-        ts = log.get("reviewed_at") or ""
-        if ts:
-            daily_counts[ts[:10]] += 1
-
-    today = datetime.now(timezone.utc).date()
-    series: list[dict] = []
-    for i in range(days, -1, -1):
-        d = (today - timedelta(days=i)).isoformat()
-        series.append({"date": d, "reviews": int(daily_counts.get(d, 0))})
-    return series
 
 
 @router.get("/flashcards/stats")
@@ -1229,17 +1315,7 @@ async def admin_flashcard_stats(
     await require_admin(authorization)
 
     cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-
-    return {
-        "stats": {
-            "activity":   _fc_compute_activity_stats(),
-            "srs_health": _fc_compute_srs_health(cutoff_iso),
-            "engagement": _fc_compute_engagement_stats(cutoff_iso),
-            "timeseries": _fc_compute_reviews_timeseries(days),
-        },
-        "period_days":  days,
-        "computed_at":  datetime.now(timezone.utc).isoformat(),
-    }
+    return await asyncio.to_thread(_fc_compute_all, cutoff_iso, days)
 
 
 # ── Sprint 12.6 — admin curation for user_d1_questions ─────────────────────────
