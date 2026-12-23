@@ -115,6 +115,12 @@ function Summary({
         </dl>
       ) : null}
       {course.credits_expire_note ? <p className={styles.note}>{course.credits_expire_note}</p> : null}
+      {renewing && course.viewer?.state === 'enrolled' ? (
+        <p className={styles.note}>
+          Đơn được xác nhận trước khi kỳ hiện tại hết hạn thì kỳ mới mở nối tiếp, bạn không mất ngày nào; xác nhận sau đó thì kỳ mới mở từ lúc xác nhận.
+          {course.ai_credits > 0 ? ' Lượt chấm AI của kỳ mới dùng được từ ngày kỳ mới mở.' : ''}
+        </p>
+      ) : null}
       {renewing ? <p className={styles.note}>{carryOverSentence(course)}</p> : null}
       {cleanOperatorName ? <p className={styles.note}>Đơn vị cung cấp: {cleanOperatorName}</p> : null}
       <p className={styles.note}><a href={coursesHref() ?? '/'}>Đổi sang khoá khác</a></p>

@@ -354,19 +354,55 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         expires_on = vn_date(payload.get("expires_at")) or ""
         credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
         credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
+        product_title = str(payload.get("product_title") or "")
+        order_code = str(payload.get("order_code") or "")
         fields["expires_on"] = expires_on
         fields["start_line"] = _start_line(payload.get("product_slug"))
-        if not credits:
-            fields["credits_line"] = "khoá này không kèm lượt chấm AI"
-        elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
-            fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
+        starts_dt = ent.parse_ts(payload.get("starts_at"))
+        ref_dt = ent.parse_ts(payload.get("confirmed_at")) or datetime.now(timezone.utc)
+        early_start = _format_renewal_start(starts_dt) if (starts_dt is not None and starts_dt > ref_dt) else None
+        if early_start is not None:
+            start_label, is_midnight = early_start
+            when_phrase = f"ngày {start_label}" if is_midnight else f"từ {start_label}"
+            fields["subject"] = f"Đã xác nhận đăng ký kỳ mới · {product_title} · đơn {order_code}"
+            fields["opening_line"] = (
+                f"Đơn đăng ký {order_code} đã được xác nhận. "
+                f"Kỳ mới bắt đầu {when_phrase}, nối tiếp kỳ đang học."
+            )
+            if not credits:
+                fields["credits_line"] = "khoá này không kèm lượt chấm AI"
+            elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+                fields["credits_line"] = f"{credits} lượt, dùng được từ {start_label} tới {credits_expires_at}"
+            else:
+                fields["credits_line"] = f"{credits} lượt, dùng được từ {start_label}"
         else:
-            fields["credits_line"] = f"đã cộng {credits} lượt"
+            fields["subject"] = f"{product_title} đã mở · đơn đăng ký {order_code}"
+            fields["opening_line"] = (
+                f"Chúng tôi đã nhận đủ học phí cho đơn đăng ký {order_code}. "
+                f"{product_title} đã mở trên tài khoản của bạn."
+            )
+            if not credits:
+                fields["credits_line"] = "khoá này không kèm lượt chấm AI"
+            elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+                fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
+            else:
+                fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":
         fields.update(_open_alert_fields(payload))
     elif template == "course_expiring":
         fields.update(_course_expiring_fields(payload))
     return fields
+
+
+def _format_renewal_start(dt: datetime) -> tuple[str, bool]:
+    """Format a renewal term's ``starts_at`` in Vietnam time after adding 1s
+    (matching mig 518's ``23:59:59.999999`` boundary and frontend
+    ``formatRenewalStart``). Returns ``(label, is_midnight)``."""
+    shifted = (dt + timedelta(seconds=1)).astimezone(VIETNAM_TIME)
+    date_part = shifted.strftime("%d/%m/%Y")
+    if shifted.hour == 0 and shifted.minute == 0:
+        return date_part, True
+    return f"{shifted.strftime('%H:%M')}, ngày {date_part}", False
 
 
 def _fill(text: str, fields: dict, *, escape: bool) -> str:

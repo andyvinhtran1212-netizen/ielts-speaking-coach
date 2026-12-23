@@ -150,6 +150,7 @@ class AdminEnrollmentOrderDetailResponse(BaseModel):
     cancel_reason: Optional[str] = None
     cancel_note: Optional[str] = None
     cancelled_at: Optional[str] = None
+    entitlement_starts_at: Optional[str] = None
     entitlement_expires_at: Optional[str] = None
     credits_granted: Optional[int] = None
     transfer: Optional[AdminOrderTransfer] = None

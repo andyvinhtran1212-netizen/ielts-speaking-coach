@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  carryFor, carryText, holdHours, normalizeOrder, pollsStatus, rawAccountNo, rawAmount, reportTransferPayload, screenFor, shortfall, TRANSFER_NOTE_MAX, vnd, whenText,
+  carryFor, carryText, holdHours, isEarlyRenewal, normalizeOrder, pollsStatus, rawAccountNo, rawAmount, reportTransferPayload, screenFor, shortfall, TRANSFER_NOTE_MAX, vnd, whenText,
 } from '../lib/enroll-order-model.mjs';
 
 const order = (over = {}) => ({
@@ -54,16 +54,41 @@ test('screen 6 numbers, hold hours and Vietnam time', () => {
   assert.equal(whenText(null), null);
 });
 
-test('FR-055: carried credits come from /api/me/courses for the same course, never computed', () => {
+test('FR-055 & RENEW-ORDER-START-DATE-1: carried credits match slug, expiry instant, and enrollment_order source', () => {
+  const TARGET_EXP = '2027-05-06T16:59:59Z';
   const courses = { items: [
-    { product_slug: 'speaking-6', credits: { carry_balance: 3, carry_expires_at: '2026-12-30T16:59:59Z' } },
-    { product_slug: 'writing-6', credits: { carry_balance: 7, carry_expires_at: '2026-12-30T16:59:59Z' } },
+    // Old expired row comes first (fetch_entitlement_rows orders by created_at).
+    { product_slug: 'writing-6', source: 'enrollment_order', expires_at: '2027-02-05T16:59:59Z', credits: { carry_balance: 0 } },
+    // Admin grant with identical expiry must NEVER be matched.
+    { product_slug: 'writing-6', source: 'admin_grant', expires_at: '2027-05-06T23:59:59+07:00', credits: { carry_balance: 99, carry_expires_at: '2027-05-20T00:00:00Z' } },
+    // Different course.
+    { product_slug: 'speaking-6', source: 'enrollment_order', expires_at: TARGET_EXP, credits: { carry_balance: 3, carry_expires_at: '2026-12-30T16:59:59Z' } },
+    // True renewed entitlement (equivalent instant in +07:00 offset).
+    { product_slug: 'writing-6', source: 'enrollment_order', expires_at: '2027-05-06T23:59:59+07:00', credits: { carry_balance: 7, carry_expires_at: '2026-12-30T16:59:59Z' } },
   ] };
-  assert.equal(carryText(carryFor(courses, 'writing-6')), 'Chuyển từ kỳ trước: 7 lượt, dùng đến 30/12/2026');
-  assert.equal(carryFor({ items: [{ product_slug: 'writing-6', credits: { carry_balance: 0 } }] }, 'writing-6'), null);
-  assert.equal(carryFor(courses, 'reading-6'), null);
-  assert.equal(carryFor(null, 'writing-6'), null);
+  assert.equal(carryText(carryFor(courses, 'writing-6', TARGET_EXP)), 'Chuyển từ kỳ trước: 7 lượt, dùng đến 30/12/2026');
+  assert.equal(carryFor({ items: [{ product_slug: 'writing-6', source: 'enrollment_order', expires_at: TARGET_EXP, credits: { carry_balance: 0 } }] }, 'writing-6', TARGET_EXP), null);
+  assert.equal(carryFor(courses, 'reading-6', TARGET_EXP), null);
+  assert.equal(carryFor(courses, 'writing-6', null), null);
+  assert.equal(carryFor(courses, 'writing-6', '2028-01-01T00:00:00Z'), null);
+  assert.equal(carryFor(null, 'writing-6', TARGET_EXP), null);
   assert.equal(carryText(null), null);
+});
+
+test('isEarlyRenewal compares server start vs confirmed_at and hides once started (616)', () => {
+  const firstPurchaseClockBehind = {
+    confirmedAt: '2027-01-10T10:05:00Z',
+    entitlementStartsAt: '2027-01-10T10:05:00Z',
+  };
+  assert.equal(isEarlyRenewal(firstPurchaseClockBehind, Date.parse('2027-01-10T10:00:00Z')), false);
+
+  const early = {
+    confirmedAt: '2027-01-10T10:00:00Z',
+    entitlementStartsAt: '2027-02-05T23:59:59.999999+07:00',
+  };
+  assert.equal(isEarlyRenewal(early, Date.parse('2027-01-10T10:05:00Z')), true);
+  assert.equal(isEarlyRenewal(early, Date.parse('2027-02-06T00:00:00Z')), false);
+  assert.equal(isEarlyRenewal({ confirmedAt: '2027-01-10T10:00:00Z', entitlementStartsAt: null }, Date.parse('2027-01-10T10:00:00Z')), false);
 });
 
 test('TRANSFER-WRONG-MEMO-NOTE-1: reportTransferPayload trims, caps at 1000 chars, and returns {} when blank', () => {

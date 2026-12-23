@@ -21,11 +21,13 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { TextArea } from '@/components/ui/text-area';
 import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAtWith } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { formatRenewalStart } from '@/lib/account-model.mjs';
 import {
   carryFor,
   carryText,
   dateText,
   holdHours,
+  isEarlyRenewal,
   normalizeOrder,
   pollsStatus,
   rawAccountNo,
@@ -189,20 +191,24 @@ function OrderContent({
     };
   }, [polling, read, show]);
 
-  // FR-055: carried credits come from G04's course list, never computed here.
+  // FR-055: carried credits come from G04's course list, matched to this order's entitlement.
   const unlockedSlug = screen === 'unlocked' ? order?.slug ?? null : null;
+  const unlockedExpiresAt = screen === 'unlocked' ? order?.entitlementExpiresAt ?? null : null;
   useEffect(() => {
-    if (!unlockedSlug) return;
+    if (!unlockedSlug || !unlockedExpiresAt) {
+      setCarry(null);
+      return;
+    }
     const signal = alive.current?.signal;
     (async () => {
       try {
         const courses = await getBrowserJson('/api/me/courses', undefined, signal);
-        if (!signal?.aborted) setCarry(carryFor(courses, unlockedSlug));
+        if (!signal?.aborted) setCarry(carryFor(courses, unlockedSlug, unlockedExpiresAt));
       } catch {
         if (!signal?.aborted) setCarry(null);
       }
     })();
-  }, [unlockedSlug]);
+  }, [unlockedSlug, unlockedExpiresAt]);
 
   const act = useCallback(async (action: 'report-transfer' | 'supplement' | 'cancel', body: object, done?: string): Promise<boolean> => {
     if (inFlight.current) return false;
@@ -634,19 +640,37 @@ function WaitingScreen({ order, email, enroll, busy, pollStopped, onCheck, onSup
 
 function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: string | null; carry: ReturnType<typeof carryFor> }) {
   const until = dateText(order.entitlementExpiresAt);
+  const early = isEarlyRenewal(order);
+  const startFmt = early ? formatRenewalStart(order.entitlementStartsAt) : null;
+  const isFutureTerm = Boolean(early && startFmt);
   const courseBase = resolve('/course');
   const start = order.slug && courseBase ? courseHubHref(order.slug) : (courseBase ?? resolve('/home') ?? '/home');
   const carried = carryText(carry);
   return (
     <>
-      <Header eyebrow={`Đơn ${order.code} · đã xác nhận`} title={`${order.title} đã mở`}>
-        <p className={styles.lead}>Đã nhận đủ học phí{order.tuition !== null ? ` ${vnd(order.tuition)}` : ''}. Khoá nằm trong tài khoản của bạn từ bây giờ.</p>
+      <Header
+        eyebrow={`Đơn ${order.code} · đã xác nhận`}
+        title={isFutureTerm ? `${order.title}: đã đăng ký kỳ mới` : `${order.title} đã mở`}
+      >
+        {isFutureTerm && startFmt ? (
+          <p className={styles.lead}>
+            Đã nhận đủ học phí{order.tuition !== null ? ` ${vnd(order.tuition)}` : ''}.{' '}
+            Kỳ mới bắt đầu {startFmt.isMidnight ? `ngày ${startFmt.full}` : `từ ${startFmt.full}`}, nối tiếp kỳ đang học.
+          </p>
+        ) : (
+          <p className={styles.lead}>Đã nhận đủ học phí{order.tuition !== null ? ` ${vnd(order.tuition)}` : ''}. Khoá nằm trong tài khoản của bạn từ bây giờ.</p>
+        )}
       </Header>
       {order.overpaid ? (
         <section className={styles.block} aria-labelledby="overpaid-title">
-          <h2 id="overpaid-title" className={styles.blockTitle}>Thừa tiền · đã mở khoá</h2>
+          <h2 id="overpaid-title" className={styles.blockTitle}>
+            {isFutureTerm ? 'Thừa tiền · đơn đã xác nhận' : 'Thừa tiền · đã mở khoá'}
+          </h2>
           <p>Đã nhận {vnd(order.received)}, đơn cần {vnd(order.tuition)}, thừa <strong>{vnd(order.overpaid)}</strong>.</p>
-          <p>Khoá đã mở bình thường. Phần thừa được hoàn về tài khoản đã chuyển; cần đổi tài khoản nhận thì báo cho chúng tôi.</p>
+          <p>
+            {isFutureTerm ? 'Đơn đã được xác nhận bình thường.' : 'Khoá đã mở bình thường.'}{' '}
+            Phần thừa được hoàn về tài khoản đã chuyển; cần đổi tài khoản nhận thì báo cho chúng tôi.
+          </p>
           {order.adminMessage ? <p className={styles.verbatim}>{order.adminMessage}</p> : null}
         </section>
       ) : null}
@@ -656,8 +680,17 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <div>
             <dt>Lượt chấm AI</dt>
             <dd>
-              {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này
-              {order.creditValidDays ? `, dùng trong ${order.creditValidDays} ngày` : ''}
+              {isFutureTerm && startFmt ? (
+                <>
+                  {order.creditsGranted} lượt · dùng được từ {startFmt.full}; dùng cho kỹ năng có trong khoá này
+                  {order.creditValidDays ? `, trong ${order.creditValidDays} ngày kể từ ngày đó` : ''}
+                </>
+              ) : (
+                <>
+                  {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này
+                  {order.creditValidDays ? `, dùng trong ${order.creditValidDays} ngày` : ''}
+                </>
+              )}
               {carried ? <span className={styles.carry}>{carried}</span> : null}
             </dd>
           </div>
@@ -669,7 +702,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
         {email ? <div><dt>Email xác nhận</dt><dd>gửi tới {email}</dd></div> : null}
       </dl>
       <div className={styles.actions}>
-        <Button variant="primary" href={start}>Bắt đầu học</Button>
+        <Button variant="primary" href={start}>{isFutureTerm ? 'Tiếp tục học' : 'Bắt đầu học'}</Button>
         <Button variant="secondary" href={ORDERS}>Xem đơn đăng ký của tôi</Button>
       </div>
     </>

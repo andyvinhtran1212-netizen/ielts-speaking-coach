@@ -16063,6 +16063,8 @@ export interface components {
             cancel_note?: string | null;
             /** Cancelled At */
             cancelled_at?: string | null;
+            /** Entitlement Starts At */
+            entitlement_starts_at?: string | null;
             /** Entitlement Expires At */
             entitlement_expires_at?: string | null;
             /** Credits Granted */

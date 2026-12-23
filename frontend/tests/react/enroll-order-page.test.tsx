@@ -366,7 +366,12 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
 
   it('access date, credits, the activated line, and the carry line from /api/me/courses for this course', async () => {
     current = confirmed();
-    courses = { items: [{ product_slug: 'writing-6', credits: { carry_balance: 7, carry_expires_at: '2026-12-30T16:59:59Z' } }] };
+    courses = { items: [{
+      product_slug: 'writing-6',
+      source: 'enrollment_order',
+      expires_at: '2027-02-21T16:59:59Z',
+      credits: { carry_balance: 7, carry_expires_at: '2026-12-30T16:59:59Z' },
+    }] };
     await mount();
     expect(screen.getByText('hết ngày 21/02/2027')).toBeTruthy();
     // Item 447: credits work only for the skills in the course (Terms 3.1).
