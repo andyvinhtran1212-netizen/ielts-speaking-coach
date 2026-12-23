@@ -54,6 +54,7 @@ from services.pronunciation_sampling import (
     PronSample, _part2_segment, extract_audio_segment, sample_window,
 )
 from services import speaking_progress
+from services.speech_presence import answer_word_count, detect_no_answer
 from services.transcript_reliability import classify_reliability
 from services.audio_validation import AudioTooShortError, validate_audio_duration
 from services.grading_telemetry import log_fallback_events
@@ -860,6 +861,36 @@ async def grade_response_endpoint(
                 "(non-verbose STT without ffprobe?); relying on empty-transcript check",
             )
 
+        # Both no-answer checks run before the upload, so a take without speech
+        # is never archived and a Storage outage cannot hide the real reason.
+        step = "answer_check"
+        if not transcript:
+            raise HTTPException(
+                422,
+                {
+                    "code": "no_answer",
+                    "message": "Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.",
+                },
+            )
+
+        # D-221: near-silence makes Whisper invent a phrase; ask for a new take
+        # instead of grading it. A mock sitting keeps its exam rule: it is graded.
+        if not session.get("sitting_id") and detect_no_answer(transcript):
+            logger.info(
+                "[grading] no_answer: part=%d words=%d answer_words=%d",
+                part, len(transcript.split()), answer_word_count(transcript),
+            )
+            raise HTTPException(
+                422,
+                {
+                    "code": "no_answer",
+                    "message": (
+                        "Chưa nghe rõ câu trả lời. Hãy kiểm tra micro, "
+                        "nói to và nói thành câu rồi ghi lại."
+                    ),
+                },
+            )
+
         # ── STEP 4: Upload to Supabase Storage (archival — non-blocking) ─────
         step = "storage_upload"
         audio_uploaded = False
@@ -919,15 +950,6 @@ async def grade_response_endpoint(
             raise HTTPException(
                 422,
                 f"Audio quá dài ({duration_sec:.0f}s). Giới hạn là {max_dur}s."
-            )
-
-        if not transcript:
-            raise HTTPException(
-                422,
-                {
-                    "code": "no_answer",
-                    "message": "Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.",
-                },
             )
 
         # P2 (audit 2026-07-02) — distinguish UNKNOWN duration (0, from a

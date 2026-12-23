@@ -225,7 +225,7 @@ def speaking(monkeypatch):
     monkeypatch.setattr(grading, "enforce_grading_rate_limit", lambda *_: None)
     monkeypatch.setattr(grading, "record_grading_attempt", lambda *_: None)
     monkeypatch.setattr(grading, "note_owned_speaking_audio", AsyncMock())
-    stt = AsyncMock(return_value={"transcript": "Synthetic recording", "duration_seconds": 15})
+    stt = AsyncMock(return_value={"transcript": "This is a synthetic recording", "duration_seconds": 15})
     monkeypatch.setattr(grading, "transcribe_from_bytes", stt)
     monkeypatch.setattr(grading.claude_grader, "grade_response", AsyncMock())
     whisper_usage = MagicMock(return_value="whisper-usage")

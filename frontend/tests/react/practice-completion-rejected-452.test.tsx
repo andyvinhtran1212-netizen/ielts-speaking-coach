@@ -25,7 +25,7 @@ describe('PracticePageShell rejected-answer completion UI (#452, D-514)', () => 
       statusTone: 'error',
       statusText: '',
       rejectedItems: [
-        { sessionId: 'p1', questionId: 'q3', label: 'Part 1, câu 3: không nghe được tiếng nói' },
+        { sessionId: 'p1', questionId: 'q3', label: 'Part 1, câu 3: chưa nghe rõ câu trả lời' },
         { sessionId: 'p2', questionId: 'q1', label: 'Part 2, câu 1: bản ghi quá ngắn' },
       ],
       reRecordVisible: true,
@@ -39,7 +39,7 @@ describe('PracticePageShell rejected-answer completion UI (#452, D-514)', () => 
     expect(screen.queryByText('Đã ghi nhận đủ 3 Part')).toBeNull();
     expect(screen.getByText('Còn 2 câu cần ghi lại')).toBeTruthy();
     expect(screen.getByText('Bài chưa được chốt. Hãy kiểm tra micro rồi ghi lại các câu dưới đây.')).toBeTruthy();
-    expect(screen.getByText('Part 1, câu 3: không nghe được tiếng nói')).toBeTruthy();
+    expect(screen.getByText('Part 1, câu 3: chưa nghe rõ câu trả lời')).toBeTruthy();
     expect(screen.getByText('Part 2, câu 1: bản ghi quá ngắn')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Ghi lại câu này' }));

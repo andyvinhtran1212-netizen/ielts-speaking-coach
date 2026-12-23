@@ -4615,7 +4615,7 @@
   }
 
   function _rejectedReasonText(code) {
-    if (code === 'no_answer') return 'không nghe được tiếng nói';
+    if (code === 'no_answer') return 'chưa nghe rõ câu trả lời';
     if (code === 'audio_too_short') return 'bản ghi quá ngắn';
     if (code === 'missing_response') return 'chưa có bản ghi';
     return 'cần ghi lại';
