@@ -1,0 +1,411 @@
+/*
+ * V2 content styles for /admin/activation-codes and its code page
+ * (mục 674 · D-820). Uses ONLY --av2-* tokens. Classes are doubled to outrank
+ * `.av2-root` element rules, `components/admin/v2` and the legacy sheets that
+ * /admin/users still loads.
+ */
+
+.actor.actor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.actor.actor strong {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.pane.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-7);
+  min-width: 0;
+}
+
+.toolbar.toolbar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(130px, 1fr)) minmax(200px, 1.6fr);
+  align-items: end;
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.toolbarActions.toolbarActions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.control.control {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  margin: 0;
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) / var(--av2-lh-body) var(--av2-font-sans);
+}
+
+textarea.control.control {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  resize: vertical;
+}
+
+.control.control::placeholder {
+  color: var(--av2-muted);
+}
+
+.control.control:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+}
+
+.control.control:focus-visible,
+.sort.sort:focus-visible,
+.textDanger.textDanger:focus-visible,
+.menuItem.menuItem:focus-visible,
+.checkGrid.checkGrid input:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.menuItem.menuItem:focus-visible {
+  outline-offset: -2px;
+}
+
+.codesTable.codesTable {
+  min-width: 1360px;
+}
+
+.codesTable.codesTable td {
+  vertical-align: middle;
+}
+
+.sort.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.sort.sortActive {
+  color: var(--av2-ink);
+}
+
+.codeLink.codeLink {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+}
+
+.codeLink.codeLink code,
+.dialogBody.dialogBody code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-13);
+}
+
+.number.number {
+  font-variant-numeric: tabular-nums;
+}
+
+.notes.notes {
+  display: block;
+  max-width: 180px;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.assignedList.assignedList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  min-width: 220px;
+}
+
+.assignedUser.assignedUser {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--av2-space-1) var(--av2-space-3);
+}
+
+.assignedUser.assignedUser > span {
+  overflow-wrap: anywhere;
+}
+
+.assignedUser.assignedUser small,
+.ledgerStatus.ledgerStatus small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.textDanger.textDanger {
+  min-height: 24px;
+  margin: 0;
+  padding: 0 var(--av2-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--av2-danger);
+  font: inherit;
+  font-size: var(--av2-fs-13);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.lookupFailed.lookupFailed {
+  margin: 0;
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.ledgerStatus.ledgerStatus {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--av2-space-1);
+  white-space: nowrap;
+}
+
+.pillRevoked.pillRevoked {
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.rowActions.rowActions {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+}
+
+.menuTrigger.menuTrigger {
+  min-width: var(--av2-control-sm);
+  padding: 0;
+}
+
+.menu.menu {
+  position: fixed;
+  z-index: var(--av2-z-overlay);
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: var(--av2-space-2) 0;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.menuItem.menuItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: var(--av2-control-md);
+  margin: 0;
+  padding: var(--av2-space-3) var(--av2-space-6);
+  border: 0;
+  background: transparent;
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-14) / 1.4 var(--av2-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem.menuItem:hover {
+  background: var(--av2-tint);
+}
+
+.menuItem.menuDanger {
+  color: var(--av2-danger);
+}
+
+.menuItem.menuItem[aria-disabled='true'] {
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.menuItem.menuItem small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.dialogBody.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+}
+
+.dialogBody.dialogBody > p {
+  margin: 0;
+}
+
+.permissions.permissions {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.permissions.permissions legend {
+  margin-bottom: var(--av2-space-3);
+  padding: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.checkGrid.checkGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-3);
+}
+
+.checkGrid.checkGrid label {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  font-size: var(--av2-fs-14);
+  cursor: pointer;
+}
+
+.checkGrid.checkGrid input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--av2-accent);
+}
+
+.quotaBox.quotaBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  font-size: var(--av2-fs-14);
+  overflow-wrap: anywhere;
+}
+
+.detailGrid.detailGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--av2-space-6);
+  margin: 0;
+}
+
+.detailGrid.detailGrid dt {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.detailGrid.detailGrid dd {
+  margin: var(--av2-space-1) 0 0;
+  color: var(--av2-ink);
+  overflow-wrap: anywhere;
+}
+
+.detailList.detailList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.detailList.detailList li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--av2-space-1) var(--av2-space-4);
+  min-width: 0;
+  padding: var(--av2-space-4) 0;
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  overflow-wrap: anywhere;
+}
+
+.detailList.detailList li:first-child {
+  border-top: 0;
+}
+
+.detailList.detailList small {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.danger.danger {
+  border-color: var(--av2-danger);
+}
+
+.danger.danger h2 {
+  color: var(--av2-danger);
+}
+
+.danger.danger p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dangerForm.dangerForm {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--av2-space-6);
+  max-width: 560px;
+}
+
+.dangerForm.dangerForm > button {
+  align-self: flex-start;
+}
+
+@media (max-width: 1000px) {
+  .toolbar.toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .actor.actor {
+    align-items: flex-start;
+  }
+
+  .toolbar.toolbar,
+  .checkGrid.checkGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .toolbarActions.toolbarActions {
+    justify-content: flex-start;
+  }
+}

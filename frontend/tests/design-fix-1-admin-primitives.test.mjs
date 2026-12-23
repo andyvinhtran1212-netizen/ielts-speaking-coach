@@ -28,7 +28,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
-let statusCss, adminCss, readingCss, writingCss, codesJs, readingJs;
+let statusCss, adminCss, readingCss, writingCss, readingJs;
 const listening = {};
 let readingHtml, tipsHtml;
 
@@ -37,8 +37,6 @@ before(() => {
   adminCss   = read('frontend/css/aver-design/admin-components.css');
   readingCss = read('frontend/css/admin-reading.css');
   writingCss = read('frontend/css/admin-writing.css');
-  // LEGACYJS-0075 W3a: the codes table is the Next panel now.
-  codesJs    = read('frontend/app/(authed-admin)/(users)/admin/users/admin-access-codes-panel.tsx');
   readingJs  = read('frontend/js/admin-reading.js');
   for (const p of ['index', 'tests', 'content-detail', 'tests-detail']) {
     listening[p] = read(`frontend/pages/admin/listening/${p}.html`);
@@ -103,27 +101,6 @@ describe('admin-components.css / danger token fix (B2, audit row 5)', () => {
       'the non-existent --av-color-error token must be gone from live rules');
     assert.match(adminCss, /\.adm-btn-danger[\s\S]*?color:\s*var\(--av-error\)/);
     assert.match(adminCss, /\.adm-banner\.is-error\s*\{[^}]*var\(--av-error\)/);
-  });
-});
-
-
-describe('access codes / chip + action semantics (B2, audit rows 1,3,4)', () => {
-  test('type chip uses canonical .adm-chip (no unstyled ac-chip)', () => {
-    assert.ok(!/['"`]ac-chip/.test(codesJs), 'ac-chip had no CSS rule — must use adm-chip');
-    assert.match(codesJs, /className=\{`adm-chip\$\{code\.code_type === 'direct' \? ' is-direct' : ''\}`\}/);
-  });
-
-  test('status uses .adm-status-pill state modifiers, not is-direct overload', () => {
-    // #2644 code ledger: one pill per ledger state through LEDGER_PILL.
-    assert.match(codesJs, /adm-status-pill \$\{LEDGER_PILL\[/);
-    assert.match(codesJs, /revoked: 'is-revoked'/);
-    assert.match(codesJs, /expired: 'is-inactive'/);
-    assert.match(codesJs, /unused: 'is-active'/);
-  });
-
-  test('row actions sit in one wrapper with consistent sizing', () => {
-    assert.match(codesJs, /className="au-row-actions"/);
-    assert.match(codesJs, /adm-btn-secondary adm-btn-sm/);
   });
 });
 

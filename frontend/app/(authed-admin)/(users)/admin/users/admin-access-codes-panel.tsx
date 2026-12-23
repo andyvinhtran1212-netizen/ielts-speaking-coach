@@ -2,6 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2StatusBanner,
+  Button,
+  ConfirmDialog,
+  Notice,
+  PageState,
+  StatCard,
+  StatCardGrid,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { getAdminAccessCodes } from '@/lib/admin-users-api';
 import {
   activeAssignmentCount,
@@ -15,20 +28,10 @@ import {
 
 import type { AccessCode, AdminCohort, Banner, SortState } from './admin-user-types';
 import { CODE_TYPES } from './admin-user-types';
-import {
-  codeTypeLabel,
-  ConfirmDialog,
-  Dialog,
-  EmptyState,
-  Field,
-  formatDate,
-  LoadingState,
-  messageOf,
-  PermissionsPicker,
-  RowMenu,
-  SortButton,
-  StatusBanner,
-} from './admin-user-ui';
+import { PermissionsPicker, RowMenu, SortButton } from '../activation-codes/activation-code-ui';
+import styles from '../activation-codes/activation-codes.module.css';
+
+import { codeTypeLabel, formatDate, messageOf } from './admin-user-ui';
 
 type ConfirmState = null | {
   title: string;
@@ -49,10 +52,10 @@ const LEDGER_FILTERS: { value: LedgerFilter; label: string }[] = [
 ];
 
 const LEDGER_PILL: Record<Exclude<LedgerFilter, ''>, string> = {
-  unused: 'is-active',
-  used: 'is-draft',
-  expired: 'is-inactive',
-  revoked: 'is-revoked',
+  unused: adminV2Styles.pillOk,
+  used: '',
+  expired: adminV2Styles.pillWarn,
+  revoked: styles.pillRevoked,
 };
 
 type EditDraft = {
@@ -205,41 +208,43 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
   const resetFilters = () => { setType(''); setStatus(''); setCohort(''); setSearch(''); };
 
   return (
-    <section id="codes-panel" className="au-pane" aria-label="Sổ tra cứu mã kích hoạt">
-      <div className="au-stat-grid" aria-label="Tổng quan mã kích hoạt">
-        <div className="au-stat"><span>Tổng mã</span><strong>{stats.total.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Chưa dùng</span><strong>{stats.unused.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Đã dùng</span><strong>{stats.used.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Đã thu hồi</span><strong>{stats.revoked.toLocaleString('vi-VN')}</strong></div>
+    <section id="codes-panel" className={styles.pane} aria-label="Sổ tra cứu mã kích hoạt">
+      <StatCardGrid>
+        {([['Tổng mã', stats.total], ['Chưa dùng', stats.unused], ['Đã dùng', stats.used], ['Đã thu hồi', stats.revoked]] as const).map(([label, value]) => (
+          // Without a loaded list a zero would read as a real count.
+          <StatCard key={label} label={label} value={!codes.length && (loading || loadError) ? '—' : value.toLocaleString('vi-VN')} />
+        ))}
+      </StatCardGrid>
+
+      <AdminV2StatusBanner banner={banner} />
+      {cohortsError && <Notice kind="warning">Không tải được danh sách lớp: {cohortsError}. Bộ lọc lớp và nút Tạo mã cho một lớp tạm thời chưa dùng được.</Notice>}
+
+      <div className={styles.toolbar}>
+        <AdminV2Field label="Loại mã">
+          <select className={styles.control} value={type} onChange={(event) => setType(event.target.value)}><option value="">Tất cả</option>{CODE_TYPES.map((item) => <option key={item} value={item}>{codeTypeLabel(item)}</option>)}</select>
+        </AdminV2Field>
+        <AdminV2Field label="Trạng thái">
+          <select className={styles.control} value={status} onChange={(event) => setStatus(event.target.value as LedgerFilter)}>{LEDGER_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+        </AdminV2Field>
+        <AdminV2Field label="Lớp">
+          <select className={styles.control} value={cohort} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(cohortsError)}><option value="">Tất cả</option>{cohorts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+        </AdminV2Field>
+        <AdminV2Field label="Tìm kiếm">
+          <input className={styles.control} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Mã hoặc email…" />
+        </AdminV2Field>
+        <div className={styles.toolbarActions}>
+          <Button variant="secondary" onClick={resetFilters} disabled={!type && !status && !cohort && !search}>Xóa lọc</Button>
+          <Button variant="secondary" onClick={() => void loadCodes()} disabled={loading || mutationBusy}>{loading ? 'Đang tải…' : 'Tải lại'}</Button>
+          <Button onClick={() => setClassPicker({ cohortId: '', error: '' })} disabled={Boolean(cohortsError)}>Tạo mã cho một lớp</Button>
+        </div>
       </div>
 
-      <StatusBanner banner={banner} />
-      {cohortsError && <div className="au-inline-warning" role="alert">Không tải được danh sách lớp: {cohortsError}. Bộ lọc lớp và nút Tạo mã cho một lớp tạm thời chưa dùng được.</div>}
-
-      <div className="au-toolbar au-toolbar--codes">
-        <Field label="Loại mã">
-          <select value={type} onChange={(event) => setType(event.target.value)}><option value="">Tất cả</option>{CODE_TYPES.map((item) => <option key={item} value={item}>{codeTypeLabel(item)}</option>)}</select>
-        </Field>
-        <Field label="Trạng thái">
-          <select value={status} onChange={(event) => setStatus(event.target.value as LedgerFilter)}>{LEDGER_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
-        </Field>
-        <Field label="Lớp">
-          <select value={cohort} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(cohortsError)}><option value="">Tất cả</option>{cohorts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-        </Field>
-        <Field label="Tìm kiếm">
-          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Mã hoặc email…" />
-        </Field>
-        <button className="adm-btn-secondary" type="button" onClick={resetFilters} disabled={!type && !status && !cohort && !search}>Xóa lọc</button>
-        <button className="adm-btn-secondary" type="button" onClick={() => void loadCodes()} disabled={loading || mutationBusy}>{loading ? 'Đang tải…' : 'Tải lại'}</button>
-        <button className="adm-btn-primary" type="button" onClick={() => setClassPicker({ cohortId: '', error: '' })} disabled={Boolean(cohortsError)}>Tạo mã cho một lớp</button>
-      </div>
-
-      {loadError && <div className="au-inline-error" role="alert">Không tải được mã kích hoạt: {loadError}</div>}
-      {loading && !codes.length ? <LoadingState /> : rows.length === 0 ? (
-        <EmptyState title="Không có mã phù hợp" detail="Thử đổi bộ lọc, hoặc tạo mã từ trang của một lớp." />
+      {loadError && <Notice kind="error">Không tải được mã kích hoạt: {loadError}</Notice>}
+      {loading && !codes.length ? <PageState kind="loading" title="Đang tải dữ liệu…" /> : loadError && !codes.length ? null : rows.length === 0 ? (
+        <PageState kind="empty" title="Không có mã phù hợp" body="Thử đổi bộ lọc, hoặc tạo mã từ trang của một lớp." />
       ) : (
-        <div className="au-table-scroll" data-testid="codes-table-scroll">
-          <table className="au-table au-codes-table">
+        <div className={adminV2Styles.tableWrap} data-testid="codes-table-scroll">
+          <table className={cx(adminV2Styles.table, styles.codesTable)}>
             <thead><tr>
               <th>Mã</th><th>Loại</th><th>Lớp</th><th>Người dùng</th>
               <th><SortButton field="status" sort={sort} onSort={sortBy}>Trạng thái</SortButton></th>
@@ -253,14 +258,14 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
               const activeAssignments = activeAssignmentCount(code);
               const entry = ledger.get(code.id);
               return <tr key={code.id}>
-              <td><a className="au-code-link" href={`/admin/activation-codes/${encodeURIComponent(code.id)}`} title="Mở trang mã"><code className="au-code-value">{code.code || '—'}</code></a></td>
-              <td><span className={`adm-chip${code.code_type === 'direct' ? ' is-direct' : ''}`}>{codeTypeLabel(code.code_type)}</span></td>
-              <td>{code.cohort_name ? <span className="adm-chip is-direct">{code.cohort_name}</span> : '—'}</td>
-              <td>{code.association_lookup_failed ? <span className="au-lookup-failed" role="alert">⚠ lookup failed</span> : code.assigned_users.length ? <div className="au-assigned-list">{code.assigned_users.map((user) => <div key={user.user_id} className="au-assigned-user">
+              <td><a className={styles.codeLink} href={`/admin/activation-codes/${encodeURIComponent(code.id)}`} title="Mở trang mã"><code>{code.code || '—'}</code></a></td>
+              <td><span className={adminV2Styles.pill}>{codeTypeLabel(code.code_type)}</span></td>
+              <td>{code.cohort_name ? <span className={adminV2Styles.pill}>{code.cohort_name}</span> : '—'}</td>
+              <td>{code.association_lookup_failed ? <span className={styles.lookupFailed} role="alert">⚠ lookup failed</span> : code.assigned_users.length ? <div className={styles.assignedList}>{code.assigned_users.map((user) => <div key={user.user_id} className={styles.assignedUser}>
                 <span>{user.email || user.name || '(không rõ)'}</span>
                 {user.quota && <small>{quotaLabel(user.quota)}</small>}
-                {user.is_fallback_used_by && <small className="au-history-label">lịch sử kích hoạt</small>}
-                {user.removable && <button type="button" className="au-text-danger" onClick={() => setConfirm({
+                {user.is_fallback_used_by && <small>lịch sử kích hoạt</small>}
+                {user.removable && <button type="button" className={styles.textDanger} onClick={() => setConfirm({
                   title: 'Gỡ người dùng khỏi mã',
                   body: `Gỡ ${user.email || user.name || 'người dùng này'} khỏi mã ${code.code}? Quyền truy cập bị thu hồi ngay; lịch sử kích hoạt vẫn được giữ.`,
                   confirmLabel: 'Gỡ khỏi mã',
@@ -270,20 +275,20 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
                     'Đã gỡ người dùng khỏi mã.',
                   ),
                 })}>Gỡ</button>}
-              </div>)}</div> : <span className="au-muted">Chưa gán</span>}</td>
-              <td><div className="au-ledger-status" data-ledger-state={entry?.state}>
-                <span className={`adm-status-pill ${LEDGER_PILL[entry?.state || 'unused']}`}>{entry?.label}</span>
+              </div>)}</div> : <span className={adminV2Styles.muted}>Chưa gán</span>}</td>
+              <td><div className={styles.ledgerStatus} data-ledger-state={entry?.state}>
+                <span className={cx(adminV2Styles.pill, LEDGER_PILL[entry?.state || 'unused'])}>{entry?.label}</span>
                 {entry?.state === 'used' && code.used_at && <small>ngày {formatDate(code.used_at)}</small>}
-                {entry?.expiringSoon && <span className="adm-status-pill is-new" data-testid="code-expiring">sắp hết hạn</span>}
+                {entry?.expiringSoon && <span className={cx(adminV2Styles.pill, adminV2Styles.pillWarn)} data-testid="code-expiring">sắp hết hạn</span>}
                 {!code.is_revoked && !code.is_active && <small>Đã khóa</small>}
               </div></td>
-              <td className="au-number">{code.session_limit == null ? '∞' : code.session_limit.toLocaleString('vi-VN')}</td>
-              <td className={code.grant_credits == null ? '' : 'au-number'}>{code.grant_credits == null ? <span className="au-muted">{grantCreditsLabel(code)}</span> : grantCreditsLabel(code)}</td>
+              <td className={styles.number}>{code.session_limit == null ? '∞' : code.session_limit.toLocaleString('vi-VN')}</td>
+              <td className={code.grant_credits == null ? undefined : styles.number}>{code.grant_credits == null ? <span className={adminV2Styles.muted}>{grantCreditsLabel(code)}</span> : grantCreditsLabel(code)}</td>
               <td>{formatDate(code.expires_at)}</td>
               <td>{formatDate(code.created_at)}</td>
-              <td><span className="au-notes">{code.notes || '—'}</span></td>
-              <td><div className="au-row-actions">
-                <a className="adm-btn-secondary adm-btn-sm" href={`/admin/usage?code_id=${encodeURIComponent(code.id)}`}>Hoạt động</a>
+              <td><span className={styles.notes}>{code.notes || '—'}</span></td>
+              <td><div className={styles.rowActions}>
+                <a className={adminV2Styles.actionLink} href={`/admin/usage?code_id=${encodeURIComponent(code.id)}`}>Hoạt động</a>
                 {!code.is_revoked && code.is_active && <RowMenu label={`Thao tác khác với mã ${code.code}`} items={[
                   {
                     label: 'Sửa quyền',
@@ -328,48 +333,61 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
         </div>
       )}
 
-      <ConfirmDialog state={confirm} busy={mutationBusy} onClose={() => setConfirm(null)} onConfirm={() => void runConfirm()} />
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        tone={confirm?.danger ? 'warning' : 'default'}
+        title={confirm?.title || ''}
+        body={confirm?.body}
+        confirmLabel={confirm?.confirmLabel || ''}
+        cancelLabel="Hủy"
+        busyLabel="Đang lưu…"
+        busy={mutationBusy}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => void runConfirm()}
+      />
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(classPicker)}
+        size="md"
         title="Tạo mã cho một lớp"
-        description="Mã kích hoạt được cấp từ trang của lớp. Chọn lớp để mở trang đó."
         onClose={() => setClassPicker(null)}
         actions={<>
-          <button className="adm-btn-secondary" type="button" onClick={() => setClassPicker(null)}>Hủy</button>
-          <button className="adm-btn-primary" type="button" onClick={openClass}>Mở trang lớp</button>
+          <Button variant="secondary" onClick={() => setClassPicker(null)}>Hủy</Button>
+          <Button onClick={openClass}>Mở trang lớp</Button>
         </>}
       >
-        {classPicker && <>
-          <Field label="Lớp">
-            <select value={classPicker.cohortId} onChange={(event) => setClassPicker({ cohortId: event.target.value, error: '' })}>
+        {classPicker && <div className={styles.dialogBody}>
+          <p>Mã kích hoạt được cấp từ trang của lớp. Chọn lớp để mở trang đó.</p>
+          <AdminV2Field label="Lớp">
+            <select className={styles.control} value={classPicker.cohortId} onChange={(event) => setClassPicker({ cohortId: event.target.value, error: '' })}>
               <option value="">Chọn lớp…</option>
               {cohorts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
-          </Field>
-          {!cohorts.length && <p className="au-muted">Chưa có lớp đang hoạt động.</p>}
-          {classPicker.error && <div className="au-inline-error" role="alert">{classPicker.error}</div>}
-        </>}
-      </Dialog>
+          </AdminV2Field>
+          {!cohorts.length && <p className={adminV2Styles.muted}>Chưa có lớp đang hoạt động.</p>}
+          {classPicker.error && <p className={styles.lookupFailed} role="alert">{classPicker.error}</p>}
+        </div>}
+      </AdminV2Dialog>
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(edit)}
+        size="md"
         title="Sửa quyền của mã"
-        description={edit ? <>Thay đổi áp dụng ngay cho <strong>tất cả người dùng</strong> của mã <code>{edit.code.code}</code>.</> : undefined}
         busy={mutationBusy}
         onClose={() => setEdit(null)}
         actions={<>
-          <button className="adm-btn-secondary" type="button" onClick={() => setEdit(null)} disabled={mutationBusy}>Hủy</button>
-          <button className="adm-btn-primary" type="button" onClick={() => void submitEdit()} disabled={mutationBusy}>{mutationBusy ? 'Đang lưu…' : 'Lưu quyền'}</button>
+          <Button variant="secondary" onClick={() => setEdit(null)} disabled={mutationBusy}>Hủy</Button>
+          <Button onClick={() => void submitEdit()} disabled={mutationBusy}>{mutationBusy ? 'Đang lưu…' : 'Lưu quyền'}</Button>
         </>}
       >
-        {edit && <>
+        {edit && <div className={styles.dialogBody}>
+          <p>Thay đổi áp dụng ngay cho <strong>tất cả người dùng</strong> của mã <code>{edit.code.code}</code>.</p>
           <PermissionsPicker value={edit.permissions} onChange={(permissions) => setEdit({ ...edit, permissions, error: '' })} />
-          <Field label="Giới hạn lượt" hint="Tổng lượt của mã; để trống nếu không giới hạn."><input type="number" min="1" value={edit.sessionLimit} onChange={(event) => setEdit({ ...edit, sessionLimit: event.target.value, error: '' })} /></Field>
-          {edit.code.assigned_users.some((user) => user.quota) && <div className="au-quota-box"><strong>Lượt đã dùng</strong>{edit.code.assigned_users.filter((user) => user.quota).map((user) => <span key={user.user_id}>{user.email || user.name}: {quotaLabel(user.quota)}</span>)}</div>}
-          {edit.error && <div className="au-inline-error" role="alert">{edit.error}</div>}
-        </>}
-      </Dialog>
+          <AdminV2Field label="Giới hạn lượt" hint="Tổng lượt của mã; để trống nếu không giới hạn."><input className={styles.control} type="number" min="1" value={edit.sessionLimit} onChange={(event) => setEdit({ ...edit, sessionLimit: event.target.value, error: '' })} /></AdminV2Field>
+          {edit.code.assigned_users.some((user) => user.quota) && <div className={styles.quotaBox}><strong>Lượt đã dùng</strong>{edit.code.assigned_users.filter((user) => user.quota).map((user) => <span key={user.user_id}>{user.email || user.name}: {quotaLabel(user.quota)}</span>)}</div>}
+          {edit.error && <p className={styles.lookupFailed} role="alert">{edit.error}</p>}
+        </div>}
+      </AdminV2Dialog>
     </section>
   );
 }

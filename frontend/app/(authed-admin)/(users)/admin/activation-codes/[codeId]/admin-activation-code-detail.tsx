@@ -2,6 +2,16 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 
+import {
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  Button,
+  PageState,
+  adminV2Styles,
+} from '@/components/admin/v2';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import {
   REVOKE_REASON_MAX,
@@ -16,7 +26,8 @@ import {
 } from '@/lib/admin-users-model.mjs';
 
 import type { AccessCode } from '../../users/admin-user-types';
-import { LoadingState, StatusBanner, codeTypeLabel, formatDate, messageOf } from '../../users/admin-user-ui';
+import { codeTypeLabel, formatDate, messageOf } from '../../users/admin-user-ui';
+import styles from '../activation-codes.module.css';
 
 type AuditEntry = {
   id: string;
@@ -132,97 +143,89 @@ export function AdminActivationCodeDetail({ codeId }: { codeId: string }) {
     ? 'Không xác minh được ai đang dùng mã; tải lại trang rồi thử lại.' : null;
 
   return (
-    <main className="au-shell">
-      <p className="au-related-link"><a href="/admin/activation-codes">← Sổ mã kích hoạt</a></p>
-      <header className="au-header">
-        <div>
-          <p className="au-eyebrow">Mã kích hoạt</p>
-          <h1>{detail ? <code className="au-code-value">{detail.code}</code> : 'Chi tiết mã'}</h1>
-          {state && <p data-ledger-state={state.state}>Trạng thái: <strong>{state.label}</strong>{state.state === 'used' && detail?.used_at ? ` · ngày ${formatDate(detail.used_at)}` : ''}</p>}
-        </div>
-        <div className="au-header__meta">
-          <span>Admin đang thao tác</span>
-          <strong>{profile.email || profile.id}</strong>
-        </div>
-      </header>
+    <AdminV2Page>
+      <AdminV2Header
+        backHref="/admin/activation-codes"
+        backLabel="← Sổ mã kích hoạt"
+        eyebrow="Mã kích hoạt"
+        title={detail ? detail.code : 'Chi tiết mã'}
+        subtitle={state && <span data-ledger-state={state.state}>Trạng thái: <strong>{state.label}</strong>{state.state === 'used' && detail?.used_at ? ` · ngày ${formatDate(detail.used_at)}` : ''}</span>}
+        actions={<p className={styles.actor}><span>Admin đang thao tác</span> <strong>{profile.email || profile.id}</strong></p>}
+      />
 
-      <StatusBanner banner={banner} />
+      <AdminV2StatusBanner banner={banner} />
 
-      {loading && !detail && <LoadingState label="Đang tải mã kích hoạt…" />}
+      {loading && !detail && <PageState kind="loading" title="Đang tải mã kích hoạt…" />}
       {!loading && !detail && (
-        <div className="au-banner is-error" role="alert">
-          {notFound ? 'Mã kích hoạt không tồn tại.' : `Không tải được mã: ${loadError || 'lỗi không xác định'}`}
-          {!notFound && <> <button type="button" className="adm-btn-secondary adm-btn-sm" onClick={() => void load()}>Thử lại</button></>}
+        <div role="alert">
+          <PageState
+            kind="error"
+            title={notFound ? 'Mã kích hoạt không tồn tại.' : `Không tải được mã: ${loadError || 'lỗi không xác định'}`}
+            action={notFound ? undefined : <Button variant="secondary" onClick={() => void load()}>Thử lại</Button>}
+          />
         </div>
       )}
 
       {detail && (
         <>
-          <section className="au-detail-card" aria-labelledby={`${ids}-info`}>
-            <h2 id={`${ids}-info`}>Thông tin mã</h2>
-            <dl className="au-detail-grid">
+          <AdminV2Section id={`${ids}-info`} title="Thông tin mã">
+            <dl className={styles.detailGrid}>
               <div><dt>Loại</dt><dd>{codeTypeLabel(detail.code_type)}</dd></div>
               <div><dt>Quyền</dt><dd>{detail.permissions.length ? detail.permissions.join(', ') : '—'}</dd></div>
               <div><dt>Giới hạn lượt</dt><dd>{detail.session_limit == null ? '∞' : detail.session_limit.toLocaleString('vi-VN')}</dd></div>
               <div><dt>Hạn nhập mã</dt><dd>{formatDate(detail.expires_at)}</dd></div>
               <div><dt>Ngày tạo</dt><dd>{formatDate(detail.created_at)}</dd></div>
-              <div><dt>Ghi chú</dt><dd className="au-notes">{detail.notes || '—'}</dd></div>
+              <div><dt>Ghi chú</dt><dd>{detail.notes || '—'}</dd></div>
             </dl>
-          </section>
+          </AdminV2Section>
 
-          <section className="au-detail-card" aria-labelledby={`${ids}-people`}>
-            <h2 id={`${ids}-people`}>Người dùng mã</h2>
-            {detail.user_lookup_failed && !detail.association_lookup_failed ? <p className="au-lookup-failed" role="alert">⚠ Không tải được tên/email người dùng; danh sách bên dưới chỉ có mã tài khoản.</p> : null}
-            {detail.association_lookup_failed ? <p className="au-lookup-failed" role="alert">⚠ lookup failed: không tải được danh sách người dùng mã.</p>
-              : detail.assigned_users.length ? <ul className="au-detail-list">{detail.assigned_users.map((user) => (
+          <AdminV2Section id={`${ids}-people`} title="Người dùng mã">
+            {detail.user_lookup_failed && !detail.association_lookup_failed ? <p className={styles.lookupFailed} role="alert">⚠ Không tải được tên/email người dùng; danh sách bên dưới chỉ có mã tài khoản.</p> : null}
+            {detail.association_lookup_failed ? <p className={styles.lookupFailed} role="alert">⚠ lookup failed: không tải được danh sách người dùng mã.</p>
+              : detail.assigned_users.length ? <ul className={styles.detailList}>{detail.assigned_users.map((user) => (
                 <li key={`${user.user_id}-${user.assigned_at || ''}`}>
                   <span>{user.email || user.name || (detail.user_lookup_failed ? user.user_id : '(không rõ)')}</span>
-                  {user.is_fallback_used_by ? <small className="au-history-label">lịch sử kích hoạt</small>
+                  {user.is_fallback_used_by ? <small>lịch sử kích hoạt</small>
                     : user.is_active ? <small>đang dùng · từ {formatDate(user.assigned_at || null)}</small>
-                      : <small className="au-muted">đã gỡ</small>}
+                      : <small className={adminV2Styles.muted}>đã gỡ</small>}
                 </li>
-              ))}</ul> : <p className="au-muted">Chưa ai dùng mã này.</p>}
-          </section>
+              ))}</ul> : <p className={adminV2Styles.muted}>Chưa ai dùng mã này.</p>}
+          </AdminV2Section>
 
-          <section className="au-detail-card" aria-labelledby={`${ids}-audit`}>
-            <h2 id={`${ids}-audit`}>Lịch sử thao tác</h2>
-            {auditError ? <p className="au-lookup-failed" role="alert">⚠ Không tải được lịch sử thao tác: {auditError}</p>
-              : audit.length ? <ol className="au-detail-list" data-testid="code-audit">{audit.map((entry) => (
+          <AdminV2Section id={`${ids}-audit`} title="Lịch sử thao tác">
+            {auditError ? <p className={styles.lookupFailed} role="alert">⚠ Không tải được lịch sử thao tác: {auditError}</p>
+              : audit.length ? <ol className={styles.detailList} data-testid="code-audit">{audit.map((entry) => (
                 <li key={entry.id}>
                   <span><strong>{auditActionLabel(entry.action)}</strong> · {formatDateTime(entry.created_at)}</span>
                   {entry.reason && <small>Lý do: {entry.reason}</small>}
                   {entry.affected_user_count != null && <small>{entry.affected_user_count} học viên mất quyền</small>}
                 </li>
-              ))}</ol> : <p className="au-muted">Chưa có thao tác nào được ghi.</p>}
-          </section>
+              ))}</ol> : <p className={adminV2Styles.muted}>Chưa có thao tác nào được ghi.</p>}
+          </AdminV2Section>
 
-          <section className="au-danger-zone" aria-labelledby={`${ids}-danger`}>
-            <h2 id={`${ids}-danger`}>Vùng nguy hiểm</h2>
+          <AdminV2Section id={`${ids}-danger`} title="Vùng nguy hiểm" className={styles.danger}>
             {detail.is_revoked ? <p>Mã đã thu hồi. Không thao tác thêm được.</p>
               : state?.state !== 'used' ? <p>Mã chưa ai dùng. Thu hồi mã chưa dùng ở menu "⋯" của dòng mã trong <a href="/admin/activation-codes">sổ mã kích hoạt</a>.</p>
                 : (
-                  <form onSubmit={(event) => void submit(event)} noValidate>
+                  <form className={styles.dangerForm} onSubmit={(event) => void submit(event)} noValidate>
                     <p><strong>Thu hồi mã đã dùng.</strong> Mã ngừng cấp quyền ngay, không khôi phục được. {losing.length
                       ? `${losing.length} học viên đang nhận quyền từ mã này sẽ mất quyền ngay: ${losing.map((user) => user.email || user.name || user.user_id).join(', ')}.`
                       : 'Hiện không còn học viên nào nhận quyền từ mã này.'} Lịch sử kích hoạt vẫn được giữ.</p>
-                    {dangerBlocked && <p className="au-lookup-failed" role="alert">{dangerBlocked}</p>}
-                    <label className="au-field">
-                      <span>Gõ lại mã {detail.code} để xác nhận</span>
-                      <input value={confirmCode} onChange={(event) => setConfirmCode(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy || Boolean(dangerBlocked)} />
-                    </label>
-                    <label className="au-field">
-                      <span>Lý do thu hồi (bắt buộc)</span>
-                      <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} maxLength={REVOKE_REASON_MAX} disabled={busy || Boolean(dangerBlocked)} />
-                      <small>Ít nhất {REVOKE_REASON_MIN} ký tự. Lý do được ghi vào lịch sử thao tác của mã.</small>
-                    </label>
-                    {formError && <p className="au-form-error" role="alert">{formError}</p>}
-                    <button type="submit" className="adm-btn-danger" disabled={busy || Boolean(dangerBlocked)}>{busy ? 'Đang thu hồi…' : 'Thu hồi mã đã dùng'}</button>
-                    {activeAssignmentCount(detail) > 0 && <p className="au-muted">Muốn giữ mã cho người khác? Gỡ từng người ở sổ mã thay vì thu hồi.</p>}
+                    {dangerBlocked && <p className={styles.lookupFailed} role="alert">{dangerBlocked}</p>}
+                    <AdminV2Field label={`Gõ lại mã ${detail.code} để xác nhận`}>
+                      <input className={styles.control} value={confirmCode} onChange={(event) => setConfirmCode(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy || Boolean(dangerBlocked)} />
+                    </AdminV2Field>
+                    <AdminV2Field label="Lý do thu hồi (bắt buộc)" hint={`Ít nhất ${REVOKE_REASON_MIN} ký tự. Lý do được ghi vào lịch sử thao tác của mã.`}>
+                      <textarea className={styles.control} value={reason} onChange={(event) => setReason(event.target.value)} rows={3} maxLength={REVOKE_REASON_MAX} disabled={busy || Boolean(dangerBlocked)} />
+                    </AdminV2Field>
+                    {formError && <p className={styles.lookupFailed} role="alert">{formError}</p>}
+                    <Button type="submit" variant="danger" disabled={busy || Boolean(dangerBlocked)}>{busy ? 'Đang thu hồi…' : 'Thu hồi mã đã dùng'}</Button>
+                    {activeAssignmentCount(detail) > 0 && <p className={adminV2Styles.muted}>Muốn giữ mã cho người khác? Gỡ từng người ở sổ mã thay vì thu hồi.</p>}
                   </form>
                 )}
-          </section>
+          </AdminV2Section>
         </>
       )}
-    </main>
+    </AdminV2Page>
   );
 }

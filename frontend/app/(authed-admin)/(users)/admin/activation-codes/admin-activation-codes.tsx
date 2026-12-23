@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { AdminV2Header, AdminV2Page, Notice } from '@/components/admin/v2';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import { getAdminThresholds } from '@/lib/admin-users-api';
@@ -10,6 +11,8 @@ import { DEFAULT_CODE_EXPIRING_DAYS, expiringDaysFromThresholds, normalizeCohort
 import { AdminAccessCodesPanel } from '../users/admin-access-codes-panel';
 import type { AdminCohort } from '../users/admin-user-types';
 import { messageOf } from '../users/admin-user-ui';
+
+import styles from './activation-codes.module.css';
 
 export function AdminActivationCodes() {
   const profile = useAdminProfile();
@@ -49,20 +52,15 @@ export function AdminActivationCodes() {
   }, [profile.id, load]);
 
   return (
-    <main className="au-shell">
-      <header className="au-header">
-        <div>
-          <p className="au-eyebrow">Quản trị tài khoản</p>
-          <h1>Mã kích hoạt <span>· sổ tra cứu</span></h1>
-          <p>Tra cứu mọi mã: chưa dùng, đã dùng (kèm người và ngày), hết hạn nhập, đã thu hồi. Mã mới được cấp từ trang của lớp.</p>
-        </div>
-        <div className="au-header__meta">
-          <span>Admin đang thao tác</span>
-          <strong>{profile.email || profile.id}</strong>
-        </div>
-      </header>
-      {thresholdsFailed && <div className="au-inline-warning" role="status">Chưa đọc được ngưỡng cảnh báo; nhãn &quot;sắp hết hạn&quot; đang dùng mặc định {DEFAULT_CODE_EXPIRING_DAYS} ngày.</div>}
+    <AdminV2Page>
+      <AdminV2Header
+        eyebrow="Quản trị tài khoản"
+        title="Mã kích hoạt · sổ tra cứu"
+        subtitle="Tra cứu mọi mã: chưa dùng, đã dùng (kèm người và ngày), hết hạn nhập, đã thu hồi. Mã mới được cấp từ trang của lớp."
+        actions={<p className={styles.actor}><span>Admin đang thao tác</span> <strong>{profile.email || profile.id}</strong></p>}
+      />
+      {thresholdsFailed && <Notice kind="warning" live="status">Chưa đọc được ngưỡng cảnh báo; nhãn &quot;sắp hết hạn&quot; đang dùng mặc định {DEFAULT_CODE_EXPIRING_DAYS} ngày.</Notice>}
       <AdminAccessCodesPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} expiringDays={expiringDays} />
-    </main>
+    </AdminV2Page>
   );
 }
