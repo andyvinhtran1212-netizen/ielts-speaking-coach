@@ -28,7 +28,9 @@ Sources (all read at request time, nothing cached):
 * ``regrade_new`` — ``essay_regrade_requests`` still ``pending``, against
   ``regrade_hours``; a teacher counts those on the same essays.
 * ``feedback_open`` (admin) — ``user_feedback`` still ``new``, against
-  ``feedback_unanswered_hours``.
+  ``feedback_unanswered_hours``; excludes only ``type = 'rating'`` rows that
+  ``error_log_grouping.feedback_reason`` classifies as not low-star (> 2 stars
+  or missing both ratings). Reports, flags, unknown/empty types still count.
 * ``incident_groups_open`` (admin; item 397, D-430) — incident-inbox groups of
   the ``errors`` and ``grading`` sources whose status is open (``new`` or
   ``in_review``), by the inbox's own rule (``incident_inbox.effective_status``,
@@ -74,6 +76,7 @@ from typing import Any, Callable, Optional
 from database import supabase_admin
 from services import admin_learner_directory as directory
 from services import (
+    error_log_grouping,
     incident_inbox,
     learner_attention,
     learner_care_notes,
@@ -337,11 +340,20 @@ def q_regrade_new(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), min(times) if times else None, ctx.limit("regrade_hours"), ctx.now)
 
 
+def _counts_as_open_feedback(row: dict[str, Any]) -> bool:
+    """Exclude only ``type == "rating"`` rows without a low-star reason."""
+    if row.get("type") == "rating" and error_log_grouping.feedback_reason(row) is None:
+        return False
+    return True
+
+
 def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
     rows = directory._paged(lambda: supabase_admin.table("user_feedback")
-                            .select("id, created_at").eq("status", "new").order("id"))
-    times = [t for t in (_parse(r.get("created_at")) for r in rows) if t is not None]
-    return _queue(len(rows), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
+                            .select("id, created_at, type, rating_de, rating_audio")
+                            .eq("status", "new").order("id"))
+    counted = [r for r in rows if _counts_as_open_feedback(r)]
+    times = [t for t in (_parse(r.get("created_at")) for r in counted) if t is not None]
+    return _queue(len(counted), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
 
 
 def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:

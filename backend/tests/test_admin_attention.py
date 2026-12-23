@@ -411,6 +411,41 @@ def test_counts_are_not_cut_at_the_page_size(db):
     assert _admin()["queues"]["feedback_open"]["count"] == 1203
 
 
+def test_feedback_open_excludes_only_good_or_empty_star_ratings(db):
+    # Only 5-star and starless ratings are excluded; overdue/oldest use the counted set.
+    db.rows["user_feedback"] = [
+        {"id": "f-5star", "status": "new", "type": "rating", "rating_de": 5, "rating_audio": 5,
+         "created_at": _ago(hours=120)},
+        {"id": "f-empty-stars", "status": "new", "type": "rating", "rating_de": None, "rating_audio": None,
+         "created_at": _ago(hours=110)},
+        {"id": "f-2star", "status": "new", "type": "rating", "rating_de": 2, "rating_audio": None,
+         "created_at": _ago(hours=10)},
+        {"id": "f-mixed", "status": "new", "type": "rating", "rating_de": 5, "rating_audio": 1,
+         "created_at": _ago(hours=8)},
+        {"id": "f-report", "status": "new", "type": "report", "created_at": _ago(hours=6)},
+        {"id": "f-flag", "status": "new", "type": "flag", "created_at": _ago(hours=5)},
+        {"id": "f-unknown", "status": "new", "type": "something_new", "created_at": _ago(hours=4)},
+        {"id": "f-empty-type", "status": "new", "type": "", "created_at": _ago(hours=3)},
+    ]
+    row = _admin()["queues"]["feedback_open"]
+    assert row["count"] == 6
+    assert row["overdue"] is False  # oldest counted item is 10h (< 72h), not the 120h 5-star row
+    assert abs((NOW - row["oldest_at"]).total_seconds() - 10 * 3600) < 5
+
+
+def test_feedback_open_all_good_ratings_returns_empty_zero_not_overdue(db):
+    db.rows["user_feedback"] = [
+        {"id": "f-1", "status": "new", "type": "rating", "rating_de": 4, "rating_audio": 5,
+         "created_at": _ago(hours=200)},
+        {"id": "f-2", "status": "new", "type": "rating", "rating_de": None, "rating_audio": None,
+         "created_at": _ago(hours=150)},
+    ]
+    row = _admin()["queues"]["feedback_open"]
+    assert row == {
+        "count": 0, "oldest_at": None, "overdue": False, "error": False, "unavailable": False,
+    }
+
+
 def test_review_wait_counts_teacher_deliveries_once(db):
     """Teacher deliveries set instructor_reviews.delivered_at, not
     writing_essays.admin_reviewed_at; an essay done on both paths counts once."""
