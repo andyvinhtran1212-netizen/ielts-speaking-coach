@@ -108,6 +108,7 @@ function makeSandbox({ part = 1, native = true, examRoomMode = false, upload = n
     recTimerSlice,
     retryHelperSlice,
     slice('  function _startManagedTimeout(', '  function _startManagedCountdown('),
+    slice('  function _showPrep(', '  // Called by prep button'),
     slice('  function _showRecError(', '  // ── STATE: Processing'),
     slice('  function _startProcessing(', '  async function _uploadAndGrade('),
     slice('  async function _uploadAndGrade(', '  // A server 200 whose payload has NO response_id'),
@@ -118,7 +119,9 @@ function makeSandbox({ part = 1, native = true, examRoomMode = false, upload = n
   const runner = new Function(
     'setTimeout', 'clearTimeout', '$', '_getNativePlayer', '_submitFn', 'p2Retries', 'uploads', 'console', `
       var _playerActive = true, _playerGeneration = 1, _processingRun = 0;
-      var _sessionId = 's1', _sessionData = { part: ${part} }, _processingTimer = null, _testMode = null;
+      var _sessionId = 's1', _sessionData = { part: ${part}, topic: 'Work' }, _processingTimer = null, _testMode = null;
+      var _questions = [{ id: 'q1', question_text: 'Q1' }, { id: 'q2', question_text: 'Q2' }];
+      var _currentIdx = 0, _currentQ = _questions[0], _qMode = 'reading';
       var _examRoomMode = ${examRoomMode}, _recordingDirty = true;
       var PROCESSING_TEXTS = ['Đang xử lý...'];
       var MIN_RECORD_SEC = { 1: 15, 2: 80, 3: 25 };
@@ -149,8 +152,16 @@ function makeSandbox({ part = 1, native = true, examRoomMode = false, upload = n
       function _showPartialNote() {}
       function _gradeMissingPersist() { return false; }
       function _showP2SubmissionRetry(msg) { p2Retries.push(msg); }
+      function _updateHeader() {}
+      function _showP2Cue() {}
+      function _applyListenOnlyUI() {}
+      function _applyQModeUI() {}
+      function _ttsAI() {}
+      function _esc(s) { return String(s); }
       ${code}
       return {
+        showPrep: _showPrep,
+        advanceToNextQuestion: function () { _currentIdx = 1; _showPrep(); },
         showRecError: _showRecError,
         clearRecError: _clearRecError,
         startProcessing: _startProcessing,
@@ -265,4 +276,21 @@ describe('SPK-SUBMIT-FAIL-BANNER-STAYS-1 (#573 · D-678)', () => {
     assert.match(box.p2Retries[0], /“Gửi lại bản ghi”/);
     assert.equal((box.p2Retries[0].match(/“Gửi lại bản ghi”/g) || []).length, 1);
   });
+
+  for (const native of [true, false]) {
+    for (const examRoomMode of [false, true]) {
+      const mode = `${native ? 'native' : 'legacy'} / room=${examRoomMode ? 'ON' : 'OFF'}`;
+      test(`[${mode}] sang câu kế thì không còn câu báo cũ`, async () => {
+        const box = makeSandbox({ part: 1, native, examRoomMode });
+
+        await box.api.uploadAndGrade({ take: 1 }, 'q1');
+        assert.equal(box.readError().visible, true);
+        assert.match(box.readError().text, /Nộp để chấm điểm/);
+
+        box.api.advanceToNextQuestion();
+        assert.equal(box.readError().visible, false, 'moving to the next question must hide the previous error');
+        assert.equal(box.readError().text, '', 'moving to the next question must clear the previous error text');
+      });
+    }
+  }
 });
