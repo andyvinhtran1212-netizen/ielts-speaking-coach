@@ -201,7 +201,7 @@ try {
   check('Browser Forward restores article source', new URL(page.url()).searchParams.get('from') === 'learning');
   await page.reload(); await learnerFrameReady(page); await returnLink().waitFor(); await articleSettled(page);
   check('Article reload retains source without altering canonical metadata', await page.locator('link[rel="canonical"]').getAttribute('href') === `${BASE}/grammar/parts-of-speech/ux-nouns` || (await page.locator('link[rel="canonical"]').getAttribute('href'))?.endsWith('/grammar/parts-of-speech/ux-nouns'));
-  await page.locator('#prev-next a').click(); await page.getByRole('heading', { name: 'Fixture Verbs', exact: true }).waitFor(); await articleSettled(page);
+  await page.locator('#prev-next a').click(); await page.getByRole('heading', { name: 'Fixture Verbs', exact: true }).waitFor(); await articleSettled(page); await learnerFrameReady(page);
   check('Next article and its previous link retain the same reading workflow', await returnLink().count() === 1 && await page.locator('#prev-next a').getAttribute('href') === articlePath);
   await returnLink().click();
   await page.waitForFunction(() => document.getElementById('grammar-mode-learning')?.getAttribute('aria-selected') === 'true');
