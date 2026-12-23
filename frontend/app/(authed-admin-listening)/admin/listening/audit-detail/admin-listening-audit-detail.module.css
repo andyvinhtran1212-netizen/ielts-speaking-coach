@@ -1,0 +1,458 @@
+/*
+ * V2 content styles for /admin/listening/audit-detail (mục 664 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ * Classes are doubled to outrank `.av2-root` and legacy `admin-surface.css`.
+ */
+
+.breadcrumb.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.breadcrumb.breadcrumb a {
+  color: var(--av2-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hero.hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av2-space-6);
+  flex-wrap: wrap;
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.heroTitle.heroTitle {
+  margin: var(--av2-space-2) 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+}
+
+.heroMeta.heroMeta {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.pillFail.pillFail {
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
+  border-color: var(--av2-danger);
+}
+
+.evidence.evidence {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) repeat(3, minmax(120px, 0.7fr));
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.evidenceTitle.evidenceTitle {
+  margin: var(--av2-space-1) 0 var(--av2-space-2);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+}
+
+.evidenceCopy.evidenceCopy {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.evidenceStat.evidenceStat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--av2-space-1);
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.evidenceStat.evidenceStat strong {
+  color: var(--av2-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.evidenceStat.evidenceStat span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.ops.ops {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-6);
+  flex-wrap: wrap;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 4px solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.sectionTitle.sectionTitle {
+  margin: var(--av2-space-1) 0 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+}
+
+.sectionHead.sectionHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--av2-space-5);
+  flex-wrap: wrap;
+}
+
+.panel.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.triageFields.triageFields {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.5fr) minmax(0, 1.5fr);
+  gap: var(--av2-space-4);
+}
+
+.control.control,
+.textarea.textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  padding: var(--av2-space-3) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+}
+
+.textarea.textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: var(--av2-lh-body);
+}
+
+.control.control:read-only,
+.textarea.textarea:read-only,
+.control.control:disabled,
+.textarea.textarea:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+  opacity: 1;
+}
+
+.control.control:focus-visible,
+.textarea.textarea:focus-visible,
+.tab.tab:focus-visible,
+.breadcrumb.breadcrumb a:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.issues.issues {
+  display: grid;
+  gap: var(--av2-space-3);
+}
+
+.issue.issue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.issueError.issueError {
+  border-color: var(--av2-danger);
+  background: var(--av2-error-bg);
+}
+
+.issueWarning.issueWarning {
+  border-color: var(--av2-mark);
+  background: var(--av2-warn-bg);
+}
+
+.issueSource.issueSource {
+  padding: 2px var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.muted.muted {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.tabs.tabs {
+  display: flex;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  padding-bottom: var(--av2-space-3);
+}
+
+.tab.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+}
+
+.tab.tab[aria-selected='true'] {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.tab.tab span {
+  font-size: var(--av2-fs-12);
+  font-weight: 400;
+}
+
+.sectionPanel.sectionPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+}
+
+.sectionPanel.sectionPanel[hidden] {
+  display: none;
+}
+
+.transcriptBox.transcriptBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.transcriptHead.transcriptHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.transcriptHead.transcriptHead label {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.transcriptHead.transcriptHead small,
+.questionFoot.questionFoot small {
+  color: var(--av2-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+  overflow-wrap: anywhere;
+}
+
+.questionList.questionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+}
+
+.questionCard.questionCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.questionHasError.questionHasError {
+  border-color: var(--av2-danger);
+}
+
+.questionHead.questionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.questionHead.questionHead > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--av2-space-3);
+}
+
+.questionHead.questionHead span {
+  color: var(--av2-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+}
+
+.formGrid.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-4);
+}
+
+.wide.wide {
+  grid-column: 1 / -1;
+}
+
+.listLabel.listLabel {
+  display: block;
+  margin-bottom: var(--av2-space-2);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.questionFoot.questionFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.playerDock.playerDock {
+  position: sticky;
+  bottom: var(--av2-space-3);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.playerDock.playerDock > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.playerDock.playerDock span {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.playerDock.playerDock audio-player {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+.state.state {
+  display: grid;
+  justify-items: center;
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-w) dashed var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-muted);
+  text-align: center;
+}
+
+.state.state strong {
+  color: var(--av2-ink);
+}
+
+.noticeActions.noticeActions {
+  display: flex;
+  gap: var(--av2-space-3);
+  flex-wrap: wrap;
+}
+
+.confirmDesc.confirmDesc {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+@media (max-width: 980px) {
+  .evidence.evidence {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .evidence.evidence,
+  .triageFields.triageFields,
+  .formGrid.formGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .panel.panel,
+  .questionCard.questionCard,
+  .transcriptBox.transcriptBox {
+    padding: var(--av2-space-5);
+  }
+
+  .playerDock.playerDock {
+    position: static;
+  }
+}

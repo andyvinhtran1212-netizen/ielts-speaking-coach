@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Field, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { normalizeListeningAuditUnsupported } from '@/lib/admin-listening-audit-model.mjs';
 import {
   buildListeningAuditQuestionPatch,
@@ -20,6 +22,8 @@ import {
   questionMatchesListeningAuditPatch,
   transcriptMatchesListeningAuditPatch,
 } from '@/lib/admin-listening-audit-detail-model.mjs';
+
+import styles from './admin-listening-audit-detail.module.css';
 
 type Issue = { index: number | null; qNum: number | null; severity: 'error' | 'warning'; source: 'structural' | 'llm'; dimension: string; code: string; message: string; resolved: boolean };
 type RepairField = 'alternatives' | 'traps' | 'options';
@@ -41,6 +45,8 @@ const questionPath = (question: Question) => `/admin/listening/exercises/${encod
 
 export function AdminListeningAuditDetail({ testId }: { testId: string }) {
   const profile = useAdminProfile();
+  const runDescId = useId();
+  const discardDescId = useId();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [audio, setAudio] = useState<AudioSet | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -243,41 +249,159 @@ export function AdminListeningAuditDetail({ testId }: { testId: string }) {
     return map;
   }, [snapshot]);
 
-  if (loading && !snapshot) return <main className="alqad-shell"><div className="alqad-state" role="status">Đang đọc audit và audio canonical…</div></main>;
-  if (unsupported) return <main className="alqad-shell"><nav className="alqad-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening/audit">Kiểm tra chất lượng</a><span aria-hidden="true">/</span><strong>{unsupported.testId}</strong></nav><div className="alc-banner is-warning" role="status"><h1>Health chưa được xác minh</h1><span>{unsupported.message}</span></div><section className="alqad-state"><strong>Full audit đã lưu · lịch sử</strong><span>{statusLabel[unsupported.saved.status]}</span><span>{unsupported.saved.auditedAt ? `Chạy ${unsupported.saved.auditedAt}` : unsupported.saved.status === 'pending' ? 'Chưa có full run đã lưu' : 'Đã chạy · không rõ thời điểm'}</span><a href={`/admin/listening/tests/${encodeURIComponent(testId)}`}>Mở test</a></section></main>;
-  if (!snapshot) return <main className="alqad-shell"><div className="alc-banner is-error" role="alert"><strong>Không thể mở audit workspace</strong><span>{error || 'Không có snapshot hợp lệ.'}</span><button className="adm-btn-secondary" type="button" onClick={() => void load()}>Thử lại</button></div></main>;
+  if (loading && !snapshot) return <AdminV2Page className="alqad-shell"><div className={styles.state} role="status">Đang đọc audit và audio canonical…</div></AdminV2Page>;
+  if (unsupported) {
+    return (
+      <AdminV2Page className="alqad-shell">
+        <nav className={styles.breadcrumb} aria-label="Breadcrumb"><a href="/admin/listening/audit">Kiểm tra chất lượng</a><span aria-hidden="true">/</span><strong>{unsupported.testId}</strong></nav>
+        <header className={styles.hero}>
+          <div>
+            <p className={adminV2Styles.eyebrow}>Listening · Kiểm tra chất lượng</p>
+            <h1 className={styles.heroTitle}>Health chưa được xác minh</h1>
+          </div>
+        </header>
+        <Notice kind="warning"><span>{unsupported.message}</span></Notice>
+        <section className={styles.state}>
+          <strong>Full audit đã lưu · lịch sử</strong>
+          <span>{statusLabel[unsupported.saved.status]}</span>
+          <span>{unsupported.saved.auditedAt ? `Chạy ${unsupported.saved.auditedAt}` : unsupported.saved.status === 'pending' ? 'Chưa có full run đã lưu' : 'Đã chạy · không rõ thời điểm'}</span>
+          <Button variant="secondary" size="sm" href={`/admin/listening/tests/${encodeURIComponent(testId)}`}>Mở test</Button>
+        </section>
+      </AdminV2Page>
+    );
+  }
+  if (!snapshot) {
+    return (
+      <AdminV2Page className="alqad-shell">
+        <Notice kind="error" action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}>
+          <strong>Không thể mở audit workspace</strong> <span>{error || 'Không có snapshot hợp lệ.'}</span>
+        </Notice>
+      </AdminV2Page>
+    );
+  }
 
-  return <main className="alqad-shell" aria-busy={Boolean(busy)}>
-    <nav className="alqad-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening/audit">Kiểm tra chất lượng</a><span aria-hidden="true">/</span><strong>{snapshot.testId}</strong></nav>
-    <header className="alqad-hero"><div><p className="alc-eyebrow">Listening · Không gian sửa chữa chuẩn</p><h1>{snapshot.title}</h1><p><code>{snapshot.testId}</code> · {snapshot.type} · {snapshot.questionCount} câu · {snapshot.sectionCount} section</p></div><div><span className={`adm-status-pill ${snapshot.live.health.errorCount ? 'is-failed' : snapshot.live.health.warningCount ? 'is-warning' : 'is-live'}`}>{snapshot.live.health.errorCount} lỗi · {snapshot.live.health.warningCount} cảnh báo live</span></div></header>
+  return (
+    <AdminV2Page className="alqad-shell">
+      <div aria-busy={Boolean(busy)} className={styles.sectionPanel}>
+        <nav className={styles.breadcrumb} aria-label="Breadcrumb"><a href="/admin/listening/audit">Kiểm tra chất lượng</a><span aria-hidden="true">/</span><strong>{snapshot.testId}</strong></nav>
+        <header className={styles.hero}>
+          <div>
+            <p className={adminV2Styles.eyebrow}>Listening · Không gian sửa chữa chuẩn</p>
+            <h1 className={styles.heroTitle}>{snapshot.title}</h1>
+            <p className={styles.heroMeta}><code className={adminV2Styles.code}>{snapshot.testId}</code> · {snapshot.type} · {snapshot.questionCount} câu · {snapshot.sectionCount} section</p>
+          </div>
+          <div>
+            <span className={cx('adm-status-pill', adminV2Styles.pill, snapshot.live.health.errorCount ? styles.pillFail : snapshot.live.health.warningCount ? adminV2Styles.pillWarn : adminV2Styles.pillOk)}>
+              {snapshot.live.health.errorCount} lỗi · {snapshot.live.health.warningCount} cảnh báo live
+            </span>
+          </div>
+        </header>
 
-    {error && <div className="alc-banner is-error" role="alert"><strong>Chưa thể xác nhận thao tác</strong><span>{error}</span><button type="button" onClick={() => void reloadEditor()}>Tải mới & bỏ nháp</button></div>}
-    {audioError && <div className="alc-banner is-warning" role="alert"><strong>Audio lookup failed</strong><span>{audioError} Không kết luận rằng test thiếu audio.</span><button type="button" disabled={Boolean(busy)} onClick={() => void load()}>Đọc lại audit + audio</button></div>}
-    {notice && <div className="alc-banner is-success" role="status"><strong>Dữ liệu chuẩn mới nhất</strong><span>{notice}</span></div>}
-    {receipt && <div className="alc-banner is-warning" role="alert"><strong>Full audit đang cần đối chiếu</strong><span>Đã tạo receipt lúc {new Date(receipt.startedAt).toLocaleString('vi-VN')}. Không tự gửi lại POST.</span><button type="button" disabled={Boolean(busy)} onClick={() => void reconcileReceipt()}>{busy === 'reconcile' ? 'Đang GET…' : 'Đối chiếu bằng GET'}</button><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDiscardReceipt(true)}>Bỏ receipt & cho phép chạy lại</button></div>}
+        {error && <Notice kind="error" action={<Button variant="secondary" size="sm" onClick={() => void reloadEditor()}>Tải mới &amp; bỏ nháp</Button>}><strong>Chưa thể xác nhận thao tác</strong> <span>{error}</span></Notice>}
+        {audioError && <Notice kind="warning" action={<Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void load()}>Đọc lại audit + audio</Button>}><strong>Audio lookup failed</strong> <span>{audioError} Không kết luận rằng test thiếu audio.</span></Notice>}
+        {notice && <Notice kind="success"><strong>Dữ liệu chuẩn mới nhất</strong> <span>{notice}</span></Notice>}
+        {receipt && (
+          <Notice
+            kind="warning"
+            action={
+              <div className={styles.noticeActions}>
+                <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void reconcileReceipt()}>{busy === 'reconcile' ? 'Đang GET…' : 'Đối chiếu bằng GET'}</Button>
+                <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => setConfirmDiscardReceipt(true)}>Bỏ receipt &amp; cho phép chạy lại</Button>
+              </div>
+            }
+          >
+            <strong>Full audit đang cần đối chiếu</strong> <span>Đã tạo receipt lúc {new Date(receipt.startedAt).toLocaleString('vi-VN')}. Không tự gửi lại POST.</span>
+          </Notice>
+        )}
 
-    <section className="alqad-evidence" aria-labelledby="alqad-evidence-title"><div><p className="alc-eyebrow">Ranh giới đối chiếu</p><h2 id="alqad-evidence-title">Kiểm tra trực tiếp và bản đã lưu không cùng thời điểm</h2><p>Kiểm tra trực tiếp đọc cấu trúc và âm thanh hiện tại. Bản đã lưu là kiểm tra toàn diện gồm AI lúc <strong>{snapshot.saved?.auditedAt ? new Date(snapshot.saved.auditedAt).toLocaleString('vi-VN') : 'chưa chạy'}</strong>.</p></div><div><strong>{snapshot.live.health.errorCount}</strong><span>Lỗi trực tiếp</span></div><div><strong>{snapshot.live.health.warningCount}</strong><span>Cảnh báo trực tiếp</span></div><div><strong>{snapshot.saved?.issues.filter((issue) => !issue.resolved).length || 0}</strong><span>Đã lưu chưa xử lý</span></div></section>
+        <section className={styles.evidence} aria-labelledby="alqad-evidence-title">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Ranh giới đối chiếu</p>
+            <h2 id="alqad-evidence-title" className={styles.evidenceTitle}>Kiểm tra trực tiếp và bản đã lưu không cùng thời điểm</h2>
+            <p className={styles.evidenceCopy}>Kiểm tra trực tiếp đọc cấu trúc và âm thanh hiện tại. Bản đã lưu là kiểm tra toàn diện gồm AI lúc <strong>{snapshot.saved?.auditedAt ? new Date(snapshot.saved.auditedAt).toLocaleString('vi-VN') : 'chưa chạy'}</strong>.</p>
+          </div>
+          <div className={styles.evidenceStat}><strong>{snapshot.live.health.errorCount}</strong><span>Lỗi trực tiếp</span></div>
+          <div className={styles.evidenceStat}><strong>{snapshot.live.health.warningCount}</strong><span>Cảnh báo trực tiếp</span></div>
+          <div className={styles.evidenceStat}><strong>{snapshot.saved?.issues.filter((issue) => !issue.resolved).length || 0}</strong><span>Đã lưu chưa xử lý</span></div>
+        </section>
 
-    <section className="alqad-ops"><div><p className="alc-eyebrow">Kiểm tra toàn diện · thao tác có phí</p><h2>Chạy kiểm tra cấu trúc và AI</h2><p>Biên nhận được ghi trước khi gửi. Nếu quá hạn hoặc lỗi 5xx, trang chỉ đọc lại để đối chiếu và không tính phí lần hai.</p></div><button className="adm-btn-primary" type="button" disabled={Boolean(busy) || Boolean(receipt)} onClick={() => setConfirmRun(true)}>{busy === 'run' ? 'Đang chạy…' : 'Chạy full audit'}</button></section>
+        <section className={styles.ops}>
+          <div>
+            <p className={adminV2Styles.eyebrow}>Kiểm tra toàn diện · thao tác có phí</p>
+            <h2 className={styles.sectionTitle}>Chạy kiểm tra cấu trúc và AI</h2>
+            <p className={styles.evidenceCopy}>Biên nhận được ghi trước khi gửi. Nếu quá hạn hoặc lỗi 5xx, trang chỉ đọc lại để đối chiếu và không tính phí lần hai.</p>
+          </div>
+          <Button variant="primary" size="md" disabled={Boolean(busy) || Boolean(receipt)} onClick={() => setConfirmRun(true)}>{busy === 'run' ? 'Đang chạy…' : 'Chạy full audit'}</Button>
+        </section>
 
-    <section className="alqad-triage" aria-labelledby="alqad-triage-title"><div className="alqad-section-head"><div><p className="alc-eyebrow">Người duyệt phân loại</p><h2 id="alqad-triage-title">Kết luận trên kết quả kiểm tra đã lưu</h2></div><button className="adm-btn-primary" type="button" disabled={Boolean(busy) || !snapshot.saved || triageStale} onClick={() => void saveTriage()}>{busy === 'triage' ? 'Đang đối chiếu…' : 'Lưu & đọc lại'}</button></div>{triageStale && <div className="alc-banner is-warning" role="alert"><strong>Saved audit đã đổi</strong><span>Giữ nguyên input hiện tại nhưng khóa Save. Chọn “Tải lại & bỏ nháp” để lấy issue indexes và ghi chú mới.</span></div>}<div className="alqad-triage-fields"><label><span>Trạng thái</span><select value={triageStatus} onChange={(event) => setTriageStatus(event.target.value as keyof typeof statusLabel)}>{Object.entries(statusLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label><span>Ghi chú người duyệt</span><input value={triageNotes} onChange={(event) => setTriageNotes(event.target.value)} placeholder="Bằng chứng đã kiểm tra…" /></label></div>{snapshot.saved ? <IssueList issues={snapshot.saved.issues} selectable selected={resolvedIndexes} onToggle={(index) => setResolvedIndexes((current) => { const next = new Set(current); next.has(index) ? next.delete(index) : next.add(index); return next; })} /> : <p className="alqad-muted">Chạy full audit trước để tạo snapshot có thể phân loại.</p>}</section>
+        <section className={styles.panel} aria-labelledby="alqad-triage-title">
+          <div className={styles.sectionHead}>
+            <div><p className={adminV2Styles.eyebrow}>Người duyệt phân loại</p><h2 id="alqad-triage-title" className={styles.sectionTitle}>Kết luận trên kết quả kiểm tra đã lưu</h2></div>
+            <Button variant="primary" size="md" disabled={Boolean(busy) || !snapshot.saved || triageStale} onClick={() => void saveTriage()}>{busy === 'triage' ? 'Đang đối chiếu…' : 'Lưu & đọc lại'}</Button>
+          </div>
+          {triageStale && <Notice kind="warning"><strong>Saved audit đã đổi</strong> <span>Giữ nguyên input hiện tại nhưng khóa Save. Chọn “Tải lại &amp; bỏ nháp” để lấy issue indexes và ghi chú mới.</span></Notice>}
+          <div className={styles.triageFields}>
+            <AdminV2Field label="Trạng thái"><select className={styles.control} value={triageStatus} onChange={(event) => setTriageStatus(event.target.value as keyof typeof statusLabel)}>{Object.entries(statusLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></AdminV2Field>
+            <AdminV2Field label="Ghi chú người duyệt"><input className={styles.control} value={triageNotes} onChange={(event) => setTriageNotes(event.target.value)} placeholder="Bằng chứng đã kiểm tra…" /></AdminV2Field>
+          </div>
+          {snapshot.saved ? <IssueList issues={snapshot.saved.issues} selectable selected={resolvedIndexes} onToggle={(index) => setResolvedIndexes((current) => { const next = new Set(current); next.has(index) ? next.delete(index) : next.add(index); return next; })} /> : <p className={styles.muted}>Chạy full audit trước để tạo snapshot có thể phân loại.</p>}
+        </section>
 
-    <section className="alqad-editor" aria-labelledby="alqad-editor-title"><div className="alqad-section-head"><div><p className="alc-eyebrow">Trình sửa trực tiếp</p><h2 id="alqad-editor-title">Sửa theo từng phần, xác nhận sau khi đọc lại</h2></div><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => void reloadEditor()}>Tải lại & bỏ nháp</button></div><div className="alqad-tabs" role="tablist" aria-label="Listening sections">{snapshot.sections.map((item, index) => <button key={item.sectionNum} id={`alqad-tab-${item.sectionNum}`} type="button" role="tab" aria-controls={`alqad-panel-${item.sectionNum}`} aria-selected={item.sectionNum === activeSection} tabIndex={item.sectionNum === activeSection ? 0 : -1} onKeyDown={(event) => onTabKey(event, index)} onClick={() => setActiveSection(item.sectionNum)}>Section {item.sectionNum}<span>{item.questions.length} câu</span></button>)}</div>{snapshot.sections.map((item) => <SectionEditor key={`${item.contentId}:${editorEpoch}`} section={item} active={item.sectionNum === activeSection} audio={audio} busy={busy} issues={issuesByQuestion} onSaveTranscript={saveTranscript} onSaveQuestion={saveQuestion} onPlay={playWindow} />)}</section>
+        <section className={styles.panel} aria-labelledby="alqad-editor-title">
+          <div className={styles.sectionHead}>
+            <div><p className={adminV2Styles.eyebrow}>Trình sửa trực tiếp</p><h2 id="alqad-editor-title" className={styles.sectionTitle}>Sửa theo từng phần, xác nhận sau khi đọc lại</h2></div>
+            <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void reloadEditor()}>Tải lại &amp; bỏ nháp</Button>
+          </div>
+          <div className={styles.tabs} role="tablist" aria-label="Listening sections">
+            {snapshot.sections.map((item, index) => (
+              <button key={item.sectionNum} id={`alqad-tab-${item.sectionNum}`} className={styles.tab} type="button" role="tab" aria-controls={`alqad-panel-${item.sectionNum}`} aria-selected={item.sectionNum === activeSection} tabIndex={item.sectionNum === activeSection ? 0 : -1} onKeyDown={(event) => onTabKey(event, index)} onClick={() => setActiveSection(item.sectionNum)}>
+                Section {item.sectionNum}<span>{item.questions.length} câu</span>
+              </button>
+            ))}
+          </div>
+          {snapshot.sections.map((item) => <SectionEditor key={`${item.contentId}:${editorEpoch}`} section={item} active={item.sectionNum === activeSection} audio={audio} busy={busy} issues={issuesByQuestion} onSaveTranscript={saveTranscript} onSaveQuestion={saveQuestion} onPlay={playWindow} />)}
+        </section>
 
-    <aside className="alqad-player" aria-label="Audio kiểm chứng"><div><strong>Audio kiểm chứng</strong><span>{activeSection && listeningAuditAudioForSection(audio, activeSection) ? `Track đúng Section ${activeSection}` : 'Chưa có signed URL cho section này'}</span></div><audio-player ref={(node) => { playerRef.current = node as AudioElement | null; }} compact="" /></aside>
+        <aside className={styles.playerDock} aria-label="Audio kiểm chứng">
+          <div><strong>Audio kiểm chứng</strong><span>{activeSection && listeningAuditAudioForSection(audio, activeSection) ? `Track đúng Section ${activeSection}` : 'Chưa có signed URL cho section này'}</span></div>
+          <audio-player ref={(node) => { playerRef.current = node as AudioElement | null; }} compact="" />
+        </aside>
+      </div>
 
-    <Dialog open={confirmRun} title={`Chạy full audit cho ${snapshot.testId}?`} description="Thao tác gọi LLM và ghi đè snapshot full audit trước. Receipt sẽ được tạo trước khi gửi; response mơ hồ không bao giờ bị tự động replay." busy={busy === 'run'} onClose={() => setConfirmRun(false)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirmRun(false)}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void runFullAudit()}>Tạo receipt & chạy</button></>} />
-    <Dialog open={confirmDiscardReceipt} title="Bỏ receipt audit đang chờ?" description="Chỉ làm việc này sau khi đã kiểm tra backend không lưu lượt audit. Bỏ receipt sẽ mở khóa nút chạy và lượt tiếp theo có thể gọi LLM, phát sinh chi phí lần nữa." busy={false} onClose={() => setConfirmDiscardReceipt(false)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirmDiscardReceipt(false)}>Giữ receipt</button><button className="adm-btn-primary" type="button" onClick={discardReceipt}>Xác nhận bỏ receipt</button></>} />
-  </main>;
+      <AdminV2Dialog
+        open={confirmRun}
+        size="sm"
+        title={`Chạy full audit cho ${snapshot.testId}?`}
+        describedBy={runDescId}
+        busy={busy === 'run'}
+        onClose={() => setConfirmRun(false)}
+        actions={<><Button variant="secondary" size="md" onClick={() => setConfirmRun(false)}>Hủy</Button><Button variant="primary" size="md" onClick={() => void runFullAudit()}>Tạo receipt &amp; chạy</Button></>}
+      >
+        <p id={runDescId} className={styles.confirmDesc}>Thao tác gọi LLM và ghi đè snapshot full audit trước. Receipt sẽ được tạo trước khi gửi; response mơ hồ không bao giờ bị tự động replay.</p>
+      </AdminV2Dialog>
+      <AdminV2Dialog
+        open={confirmDiscardReceipt}
+        size="sm"
+        title="Bỏ receipt audit đang chờ?"
+        describedBy={discardDescId}
+        busy={false}
+        onClose={() => setConfirmDiscardReceipt(false)}
+        actions={<><Button variant="secondary" size="md" onClick={() => setConfirmDiscardReceipt(false)}>Giữ receipt</Button><Button variant="primary" size="md" onClick={discardReceipt}>Xác nhận bỏ receipt</Button></>}
+      >
+        <p id={discardDescId} className={styles.confirmDesc}>Chỉ làm việc này sau khi đã kiểm tra backend không lưu lượt audit. Bỏ receipt sẽ mở khóa nút chạy và lượt tiếp theo có thể gọi LLM, phát sinh chi phí lần nữa.</p>
+      </AdminV2Dialog>
+    </AdminV2Page>
+  );
 }
 
 function IssueList({ issues, selectable = false, selected = new Set(), onToggle }: { issues: Issue[]; selectable?: boolean; selected?: Set<number>; onToggle?: (index: number) => void }) {
   const visible = issues.filter((issue) => !issue.resolved);
-  if (!visible.length) return <p className="alqad-muted">Không có finding chưa xử lý.</p>;
-  return <div className="alqad-issues">{visible.map((issue) => {
-    const content = <>{selectable && issue.index != null && <input type="checkbox" checked={selected.has(issue.index)} onChange={() => onToggle?.(issue.index!)} />}<span className="alqad-source">{issue.source === 'llm' ? 'LLM' : 'STRUCTURAL'}</span><strong>{issue.qNum == null ? 'Toàn test' : `Câu ${issue.qNum}`} · {issue.code}</strong><span>{issue.message}</span></>;
-    return selectable ? <label key={`${issue.index}-${issue.qNum}-${issue.code}`} className={`alqad-issue is-${issue.severity}`}>{content}</label>
-      : <div key={`${issue.index}-${issue.qNum}-${issue.code}`} className={`alqad-issue is-${issue.severity}`}>{content}</div>;
+  if (!visible.length) return <p className={styles.muted}>Không có finding chưa xử lý.</p>;
+  return <div className={styles.issues}>{visible.map((issue) => {
+    const content = <>{selectable && issue.index != null && <input type="checkbox" checked={selected.has(issue.index)} onChange={() => onToggle?.(issue.index!)} />}<span className={styles.issueSource}>{issue.source === 'llm' ? 'LLM' : 'STRUCTURAL'}</span><strong>{issue.qNum == null ? 'Toàn test' : `Câu ${issue.qNum}`} · {issue.code}</strong><span>{issue.message}</span></>;
+    const cls = cx('alqad-issue', styles.issue, issue.severity === 'error' ? styles.issueError : styles.issueWarning);
+    return selectable ? <label key={`${issue.index}-${issue.qNum}-${issue.code}`} className={cls}>{content}</label>
+      : <div key={`${issue.index}-${issue.qNum}-${issue.code}`} className={cls}>{content}</div>;
   })}</div>;
 }
 
@@ -303,7 +427,15 @@ function SectionEditor({ section, active, audio, busy, issues, onSaveTranscript,
     const version = await onSaveTranscript(section, transcript, baseVersion);
     if (version) { baseline.current = transcript; setBaseVersion(version); setStale(false); }
   };
-  return <div id={`alqad-panel-${section.sectionNum}`} className="alqad-section-panel" role="tabpanel" aria-labelledby={`alqad-tab-${section.sectionNum}`} tabIndex={active ? 0 : -1} hidden={!active}><div className="alqad-transcript"><div><label htmlFor={`transcript-${section.sectionNum}`}>Transcript canonical</label><small>Mã phiên bản {baseVersion}</small></div>{stale && <div className="alc-banner is-warning" role="alert"><strong>Transcript canonical đã đổi</strong><span>Bản nháp được giữ nhưng Save bị khóa để tránh ghi đè. Chọn “Tải lại & bỏ nháp”.</span></div>}<textarea id={`transcript-${section.sectionNum}`} rows={8} value={transcript} onChange={(event) => setTranscript(event.target.value)} /><button className="adm-btn-secondary" type="button" disabled={Boolean(busy) || stale || transcript === section.transcript || !transcript.trim()} onClick={() => void save()}>{busy === `transcript-${section.sectionNum}` ? 'Đang đọc lại…' : 'Lưu transcript'}</button></div><div className="alqad-question-list">{section.questions.map((question) => <QuestionEditor key={question.clientKey} section={section} audio={audio} question={question} busy={busy} issueSet={question.qNum == null ? undefined : issues.get(question.qNum)} onSave={onSaveQuestion} onPlay={onPlay} />)}</div></div>;
+  return <div id={`alqad-panel-${section.sectionNum}`} className={styles.sectionPanel} role="tabpanel" aria-labelledby={`alqad-tab-${section.sectionNum}`} tabIndex={active ? 0 : -1} hidden={!active}>
+    <div className={styles.transcriptBox}>
+      <div className={styles.transcriptHead}><label htmlFor={`transcript-${section.sectionNum}`}>Transcript canonical</label><small>Mã phiên bản {baseVersion}</small></div>
+      {stale && <Notice kind="warning"><strong>Transcript canonical đã đổi</strong> <span>Bản nháp được giữ nhưng Save bị khóa để tránh ghi đè. Chọn “Tải lại &amp; bỏ nháp”.</span></Notice>}
+      <textarea id={`transcript-${section.sectionNum}`} className={styles.textarea} rows={8} value={transcript} onChange={(event) => setTranscript(event.target.value)} />
+      <div><Button variant="secondary" size="sm" disabled={Boolean(busy) || stale || transcript === section.transcript || !transcript.trim()} onClick={() => void save()}>{busy === `transcript-${section.sectionNum}` ? 'Đang đọc lại…' : 'Lưu transcript'}</Button></div>
+    </div>
+    <div className={styles.questionList}>{section.questions.map((question) => <QuestionEditor key={question.clientKey} section={section} audio={audio} question={question} busy={busy} issueSet={question.qNum == null ? undefined : issues.get(question.qNum)} onSave={onSaveQuestion} onPlay={onPlay} />)}</div>
+  </div>;
 }
 
 function QuestionEditor({ section, audio, question, busy, issueSet, onSave, onPlay }: { section: Section; audio: AudioSet | null; question: Question; busy: string | null; issueSet?: { live: Issue[]; saved: Issue[] }; onSave: (question: Question, draft: Draft, baseVersion: string) => Promise<string | null>; onPlay: (sectionNum: number, question: Question) => void }) {
@@ -328,5 +460,26 @@ function QuestionEditor({ section, audio, question, busy, issueSet, onSave, onPl
   const playback = listeningAuditPlayback(audio, section, question.audioWindow);
   const label = question.qNum == null ? question.rawQNum : String(question.qNum);
   const readOnly = !question.editable;
-  return <article className={`alqad-question ${hasError ? 'has-error' : ''}`} data-question={question.rawQNum}><header><div><strong>Câu {label}</strong><span>{question.templateKind}</span></div><button className="adm-btn-secondary" type="button" disabled={!playback} onClick={() => onPlay(section.sectionNum, question)}>{playback ? `▶ Nghe window ${question.audioWindow?.start}–${question.audioWindow?.end}s` : question.audioWindow ? 'Timebase/audio chưa xác minh' : 'Chưa có window'}</button></header>{question.identityWarning && <div className="alc-banner is-error" role="alert"><strong>Identity câu hỏi không thể PATCH</strong><span>{question.identityWarning} Sửa q_num tại nguồn/import rồi tải lại; transcript và các card identity hợp lệ vẫn dùng được.</span></div>}{question.repairWarnings.length > 0 && <div className="alc-banner is-warning" role="alert"><strong>Dữ liệu canonical cần sửa</strong><span>{question.repairWarnings.join(' ')}</span></div>}{stale && <div className="alc-banner is-warning" role="alert"><strong>Câu {label} đã đổi ở nguồn canonical</strong><span>Bản nháp được giữ nhưng Save bị khóa. Tải lại để tránh ghi đè thay đổi ở tab khác.</span></div>}{issueSet?.live.length ? <div><small className="alqad-list-label">Lỗi kiểm tra trực tiếp</small><IssueList issues={issueSet.live} /></div> : null}{issueSet?.saved.some((issue) => !issue.resolved) ? <div><small className="alqad-list-label">Lỗi từ bản kiểm tra đã lưu</small><IssueList issues={issueSet.saved} /></div> : null}<div className="alqad-form-grid"><label className="is-wide"><span>Prompt</span><textarea readOnly={readOnly} rows={3} value={draft.prompt} onChange={(event) => set('prompt', event.target.value)} /></label><label><span>Đáp án</span><input readOnly={readOnly} value={draft.answer} onChange={(event) => set('answer', event.target.value)} /></label><label className="is-wide"><span>Đáp án thay thế · mỗi dòng một giá trị</span><textarea readOnly={readOnly} rows={3} value={draft.alternatives} onChange={(event) => set('alternatives', event.target.value)} /></label><label className="is-wide"><span>Options · mỗi dòng “A | nội dung”; dùng chuỗi JSON nếu có xuống dòng</span><textarea readOnly={readOnly} rows={Math.max(3, question.options.length)} value={draft.options} onChange={(event) => set('options', event.target.value)} /></label><label className="is-wide"><span>Trap mechanisms · mỗi dòng một giá trị</span><textarea readOnly={readOnly} rows={3} value={draft.traps} onChange={(event) => set('traps', event.target.value)} /></label><label className="is-wide"><span>Giải thích vì sao đúng</span><textarea readOnly={readOnly} rows={3} value={draft.solution} onChange={(event) => set('solution', event.target.value)} /></label><label><span>Điểm bắt đầu audio · giây (để cả hai trống nếu chưa đặt)</span><input readOnly={readOnly} type="number" min="0" step="0.01" value={draft.windowStart} onChange={(event) => set('windowStart', event.target.value)} /></label><label><span>Điểm kết thúc audio · giây (để cả hai trống nếu chưa đặt)</span><input readOnly={readOnly} type="number" min="0" step="0.01" value={draft.windowEnd} onChange={(event) => set('windowEnd', event.target.value)} /></label></div><footer><small>Mã phiên bản {baseVersion}</small><button className="adm-btn-primary" type="button" disabled={Boolean(busy) || stale || readOnly} onClick={() => void save()}>{busy === `question-${question.clientKey}` ? 'Đang đọc lại…' : `Lưu Câu ${label}`}</button></footer></article>;
+  return <article className={cx(styles.questionCard, hasError && styles.questionHasError)} data-question={question.rawQNum}>
+    <header className={styles.questionHead}>
+      <div><strong>Câu {label}</strong><span>{question.templateKind}</span></div>
+      <Button variant="secondary" size="sm" disabled={!playback} onClick={() => onPlay(section.sectionNum, question)}>{playback ? `▶ Nghe window ${question.audioWindow?.start}–${question.audioWindow?.end}s` : question.audioWindow ? 'Timebase/audio chưa xác minh' : 'Chưa có window'}</Button>
+    </header>
+    {question.identityWarning && <Notice kind="error"><strong>Identity câu hỏi không thể PATCH</strong> <span>{question.identityWarning} Sửa q_num tại nguồn/import rồi tải lại; transcript và các card identity hợp lệ vẫn dùng được.</span></Notice>}
+    {question.repairWarnings.length > 0 && <Notice kind="warning"><strong>Dữ liệu canonical cần sửa</strong> <span>{question.repairWarnings.join(' ')}</span></Notice>}
+    {stale && <Notice kind="warning"><strong>Câu {label} đã đổi ở nguồn canonical</strong> <span>Bản nháp được giữ nhưng Save bị khóa. Tải lại để tránh ghi đè thay đổi ở tab khác.</span></Notice>}
+    {issueSet?.live.length ? <div><small className={styles.listLabel}>Lỗi kiểm tra trực tiếp</small><IssueList issues={issueSet.live} /></div> : null}
+    {issueSet?.saved.some((issue) => !issue.resolved) ? <div><small className={styles.listLabel}>Lỗi từ bản kiểm tra đã lưu</small><IssueList issues={issueSet.saved} /></div> : null}
+    <div className={styles.formGrid}>
+      <AdminV2Field className={styles.wide} label="Prompt"><textarea className={styles.textarea} readOnly={readOnly} rows={3} value={draft.prompt} onChange={(event) => set('prompt', event.target.value)} /></AdminV2Field>
+      <AdminV2Field label="Đáp án"><input className={styles.control} readOnly={readOnly} value={draft.answer} onChange={(event) => set('answer', event.target.value)} /></AdminV2Field>
+      <AdminV2Field className={styles.wide} label="Đáp án thay thế · mỗi dòng một giá trị"><textarea className={styles.textarea} readOnly={readOnly} rows={3} value={draft.alternatives} onChange={(event) => set('alternatives', event.target.value)} /></AdminV2Field>
+      <AdminV2Field className={styles.wide} label="Options · mỗi dòng “A | nội dung”; dùng chuỗi JSON nếu có xuống dòng"><textarea className={styles.textarea} readOnly={readOnly} rows={Math.max(3, question.options.length)} value={draft.options} onChange={(event) => set('options', event.target.value)} /></AdminV2Field>
+      <AdminV2Field className={styles.wide} label="Trap mechanisms · mỗi dòng một giá trị"><textarea className={styles.textarea} readOnly={readOnly} rows={3} value={draft.traps} onChange={(event) => set('traps', event.target.value)} /></AdminV2Field>
+      <AdminV2Field className={styles.wide} label="Giải thích vì sao đúng"><textarea className={styles.textarea} readOnly={readOnly} rows={3} value={draft.solution} onChange={(event) => set('solution', event.target.value)} /></AdminV2Field>
+      <AdminV2Field label="Điểm bắt đầu audio · giây (để cả hai trống nếu chưa đặt)"><input className={styles.control} readOnly={readOnly} type="number" min="0" step="0.01" value={draft.windowStart} onChange={(event) => set('windowStart', event.target.value)} /></AdminV2Field>
+      <AdminV2Field label="Điểm kết thúc audio · giây (để cả hai trống nếu chưa đặt)"><input className={styles.control} readOnly={readOnly} type="number" min="0" step="0.01" value={draft.windowEnd} onChange={(event) => set('windowEnd', event.target.value)} /></AdminV2Field>
+    </div>
+    <footer className={styles.questionFoot}><small>Mã phiên bản {baseVersion}</small><Button variant="primary" size="md" disabled={Boolean(busy) || stale || readOnly} onClick={() => void save()}>{busy === `question-${question.clientKey}` ? 'Đang đọc lại…' : `Lưu Câu ${label}`}</Button></footer>
+  </article>;
 }
