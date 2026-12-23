@@ -416,4 +416,9 @@
     font-weight: var(--av2-fw-strong);
     text-transform: uppercase;
   }
+
+  .actionLink.actionLink,
+  .actionBtn.actionBtn {
+    min-height: var(--av2-control-md);
+  }
 }

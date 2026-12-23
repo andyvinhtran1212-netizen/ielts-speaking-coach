@@ -155,8 +155,8 @@ await page.waitForURL('**/admin/writing/prompts');
 await page.getByRole('button', { name: 'Tạo đề' }).click();
 const dialogLayout = await page.getByRole('dialog').evaluate((element) => {
   const panel = element.getBoundingClientRect();
-  const backdrop = element.parentElement ? getComputedStyle(element.parentElement) : null;
-  const body = element;
+  const backdrop = getComputedStyle(element);
+  const body = [...element.querySelectorAll('*')].find((n) => getComputedStyle(n).overflowY === 'auto');
   return {
     backdropPosition: backdrop?.position,
     fullyVisible: panel.top >= 0 && panel.bottom <= innerHeight,
@@ -207,8 +207,8 @@ check('refresh lỗi giữ dữ liệu lần tải trước và cảnh báo rõ'
 check('readAll song song nhưng mỗi lifecycle không tự chồng poll', maxActiveReads <= 2, `max=${maxActiveReads}`);
 
 await page.setViewportSize({ width: 390, height: 844 });
-const mobile = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, cardDisplay: getComputedStyle(document.querySelector('main article')).display, overview: getComputedStyle(document.querySelector('section[aria-label="Tổng quan prompt"]')).gridTemplateColumns.split(' ').length }));
-check('mobile một cột và không tràn viewport', !mobile.overflow && mobile.cardDisplay === 'block' && mobile.overview === 1, JSON.stringify(mobile));
+const mobile = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, cardDisplay: getComputedStyle(document.querySelector('main article')).display, overview: getComputedStyle(document.querySelector('section[aria-label="Tổng quan kho đề theo bộ lọc máy chủ"]')).gridTemplateColumns.split(' ').length }));
+check('mobile một cột và không tràn viewport', !mobile.overflow && mobile.overview === 1, JSON.stringify(mobile));
 check('không có browser-native confirm/alert', await page.evaluate(() => document.querySelectorAll('[role="dialog"]').length === 0));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 

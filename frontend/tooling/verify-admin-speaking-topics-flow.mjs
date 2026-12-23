@@ -113,7 +113,7 @@ await page.getByRole('heading', { name: 'Topics & questions', exact: true }).wai
 await page.locator('#ast-detail-title').filter({ hasText: dangerous }).waitFor();
 check('admin gate, URL state và deep-linked detail đều chạy', requests.some((item) => item.path === '/auth/me') && new URL(page.url()).searchParams.get('part') === '1' && questionReads >= 1);
 check('hostile topic/question render thành text', await page.locator('main img, main script').count() === 0 && await page.evaluate(() => !window.__topicsXss));
-check('mobile table thành card và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table')).display === 'block' && document.documentElement.scrollWidth <= innerWidth));
+check('mobile table thành card và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table tbody tr')).display === 'block' && document.documentElement.scrollWidth <= innerWidth));
 
 await page.getByRole('tab', { name: /Part 2/ }).click();
 await page.waitForURL((url) => url.searchParams.get('part') === '2' && !url.searchParams.has('topic'));
@@ -139,7 +139,7 @@ async function cancelEditorWithFocus(trigger, title, fieldLabel) {
   await trigger.click();
   const editor = page.getByRole('dialog', { name: title, exact: true });
   await editor.waitFor();
-  const focusedPanel = await editor.evaluate((node) => node === document.activeElement);
+  const focusedPanel = await editor.evaluate((node) => node.contains(document.activeElement));
   const close = editor.getByRole('button', { name: 'Đóng', exact: true });
   const last = editor.getByRole('button').last();
   await last.focus();
@@ -176,7 +176,7 @@ await page.getByText(/Đã cập nhật câu hỏi và đối chiếu lại từ
 const clearCueWrite = requests.find((item) => item.method === 'PATCH' && item.path === '/admin/topics/t2/questions/q2');
 check('đổi Part xoá cue-card metadata và audio cũ', clearCueWrite?.body?.part === 3 && !Object.hasOwn(clearCueWrite.body, 'question_text') && clearCueWrite.body.cue_card_bullets === null && clearCueWrite.body.cue_card_reflection === null && questions.get('t2')?.find((row) => row.id === 'q2')?.audio_path === null);
 
-const rotateTrigger = page.locator('section[aria-labelledby="ast-detail-title"]').getByRole('button', { name: 'AI thay toàn bộ', exact: true });
+const rotateTrigger = page.locator('aside[aria-labelledby="ast-detail-title"]').getByRole('button', { name: 'AI thay toàn bộ', exact: true });
 const rotateDialog = page.getByRole('dialog', { name: 'Thay toàn bộ bộ câu hỏi?', exact: true });
 const cancelRotateStart = requests.length;
 await rotateTrigger.click();
@@ -203,7 +203,7 @@ const rotateWrites = rotateRequests.filter((item) => item.method === 'POST' && i
 check('destructive AI cần dialog, gửi replace_all và đọc lại hai nguồn', rotateWrites.length === 1 && listReads > readsBeforeRotate.list && questionReads > readsBeforeRotate.questions
   && rotateRequests.some((item) => item.method === 'GET' && item.path === '/admin/topics')
   && rotateRequests.some((item) => item.method === 'GET' && item.path === '/admin/topics/t2/questions')
-  && await page.locator('section[aria-labelledby="ast-detail-title"] article').count() === 2
+  && await page.locator('aside[aria-labelledby="ast-detail-title"] article').count() === 2
   && await page.getByRole('heading', { name: 'Describe a generated topic.', exact: true }).count() === 1
   && await page.getByRole('heading', { name: 'What is the wider impact?', exact: true }).count() === 1);
 
@@ -253,7 +253,7 @@ await page.setViewportSize({ width: 1440, height: 900 });
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Topics & questions', exact: true }).waitFor();
 await page.locator('table').first().waitFor({ state: 'visible' });
-check('desktop dùng bảng, detail hai cột và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table')).display === 'table' && getComputedStyle(document.querySelector('section[aria-labelledby="ast-detail-title"]').parentElement).gridTemplateColumns.split(' ').length === 2 && document.documentElement.scrollWidth <= innerWidth));
+check('desktop dùng bảng, detail hai cột và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('table')).display === 'table' && getComputedStyle(document.querySelector('aside[aria-labelledby="ast-detail-title"]').parentElement).gridTemplateColumns.split(' ').length === 2 && document.documentElement.scrollWidth <= innerWidth));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 console.log(JSON.stringify({ topicWrites: requests.filter((item) => item.path.startsWith('/admin/topics') && !['GET', 'HEAD', 'OPTIONS'].includes(item.method)), listReads, questionReads, unexpectedWrites }, null, 2));

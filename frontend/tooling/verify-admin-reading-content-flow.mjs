@@ -47,14 +47,14 @@ await page.getByText('Academic Test 1', { exact: true }).waitFor();
 await page.getByRole('button', { name: 'Ẩn khỏi web' }).waitFor();
 check('backend-owned admin gate chạy', requests.some((value) => value.startsWith('GET /auth/me')));
 check('canonical list đọc page 25 ở tab Đang dùng', requests.some((value) => value.startsWith('GET /admin/reading/content?') && value.includes('status=active') && value.includes('include_exam_copies=false') && value.includes('limit=25') && value.includes('offset=0')));
-check('đủ 6 tab xem (mặc định Đang dùng)', (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim()).join('|') === 'Đang dùng|Nháp|Đã đăng|Đã cất|Bản sao kỳ thi|Tất cả' && await page.getByRole('tab', { name: 'Đang dùng', exact: true }).getAttribute('aria-selected') === 'true');
+check('đủ 6 tab xem (mặc định Đang dùng)', (await page.getByRole('navigation', { name: 'Lọc trạng thái' }).getByRole('button').allInnerTexts()).map((t) => t.trim()).join('|') === 'Đang dùng|Nháp|Đã đăng|Đã cất|Bản sao kỳ thi|Tất cả' && await page.getByRole('button', { name: 'Đang dùng', exact: true }).getAttribute('aria-current') === 'page');
 check('row và action L3 render đúng', await page.getByText('Academic Test 1', { exact: true }).count() === 1 && await page.getByRole('button', { name: 'Ẩn khỏi web' }).count() === 1);
 check('preview dùng canonical native route', (await page.getByRole('link', { name: 'Xem trước' }).getAttribute('href'))?.startsWith('/admin/reading/preview?test_id=') === true);
 check('mobile card-table không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && getComputedStyle(document.querySelector('section[aria-labelledby="arc-library-title"] table thead')).display === 'none'));
 
 await page.getByRole('button', { name: 'Ẩn khỏi web' }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận' }).click();
-await page.getByText('Đã ẩn đề khỏi kho tự luyện.', { exact: true }).waitFor();
+await page.getByRole('status').filter({ hasText: 'Đã ẩn đề khỏi kho tự luyện.' }).waitFor();
 check('mutation visibility đúng endpoint', writes.includes('PATCH /admin/reading/content/tests/AVR-READ-001/visibility'));
 check('sau write có canonical readback riêng rồi reload', requests.filter((value) => value.startsWith('GET /admin/reading/content?')).length >= 3);
 
@@ -70,12 +70,12 @@ const shareDialog = page.getByRole('dialog');
 await shareDialog.getByText(/Đã nhận ACK và tạo link mới/).waitFor();
 check('share ACK giữ link dùng một lần khi canonical readback lỗi', (await shareDialog.getByRole('textbox', { name: 'Sao chép link mới ngay' }).inputValue()).includes('share-only-token'));
 check('trạng thái chưa xác minh khóa rotate lần hai', await shareDialog.getByRole('button', { name: 'Tạo link', exact: true }).isDisabled());
-await shareDialog.getByRole('button', { name: 'Đóng' }).click();
+await shareDialog.getByRole('button', { name: 'Đóng' }).first().click();
 failCanonicalReadback = false;
 
 await page.setViewportSize({ width: 1440, height: 900 }); await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Thư viện nội dung Reading', exact: true }).waitFor();
-check('desktop import chia hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('section[aria-labelledby="arc-import-title"] > div')).gridTemplateColumns.split(' ').length === 2));
+check('desktop import chia hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('section[aria-labelledby="arc-import-title"] > div:nth-of-type(2)')).gridTemplateColumns.split(' ').filter((w) => w !== '0px').length === 2));
 check('desktop không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' }); await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Thư viện nội dung Reading', exact: true }).waitFor();

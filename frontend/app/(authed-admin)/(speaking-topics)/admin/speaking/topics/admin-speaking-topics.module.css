@@ -498,4 +498,9 @@
     font-weight: var(--av2-fw-strong);
     text-transform: uppercase;
   }
+
+  .rowActions.rowActions :is(button, a),
+  .questionFoot.questionFoot :is(button, a) {
+    min-height: var(--av2-control-md);
+  }
 }

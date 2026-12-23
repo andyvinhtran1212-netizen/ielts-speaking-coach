@@ -423,4 +423,8 @@
   .grid.grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .cardFoot.cardFoot :is(button, a) {
+    min-height: var(--av2-control-md);
+  }
 }

@@ -53,7 +53,7 @@ await page.goto(`${BASE}/admin/listening/tests`, { waitUntil: 'domcontentloaded'
 await page.getByRole('heading', { name: 'Kho test Listening' }).waitFor();
 await page.getByText('ILR-LIS-001', { exact: true }).waitFor();
 check('admin gate và query canonical chạy', listReads === 1 && listQueries[0].includes('status=active') && listQueries[0].includes('include_exam_copies=false') && listQueries[0].includes('test_type=all'));
-check('đủ 6 tab xem (mặc định Đang dùng)', (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim()).join('|') === 'Đang dùng|Nháp|Đã đăng|Đã cất|Bản sao kỳ thi|Tất cả' && await page.getByRole('tab', { name: 'Đang dùng', exact: true }).getAttribute('aria-selected') === 'true');
+check('đủ 6 tab xem (mặc định Đang dùng)', (await page.getByRole('navigation', { name: 'Lọc trạng thái' }).getByRole('button').allInnerTexts()).map((t) => t.trim()).join('|') === 'Đang dùng|Nháp|Đã đăng|Đã cất|Bản sao kỳ thi|Tất cả' && await page.getByRole('button', { name: 'Đang dùng', exact: true }).getAttribute('aria-current') === 'page');
 check('hostile title được React escape', await page.locator('script').filter({ hasText: 'Test' }).count() === 0 && await page.getByText('Test <script>', { exact: true }).count() === 1);
 check('malformed row bị báo, total backend được giữ', await page.getByText(/Đã loại 1 dòng/).count() === 1 && await page.getByText(/24 test/).count() >= 1);
 check('scope công khai hiển thị rõ và không còn HTML escape', await page.getByText('Công khai trên web', { exact: true }).count() >= 1 && await page.getByRole('link', { name: /HTML rollback/ }).count() === 0);
@@ -65,12 +65,12 @@ await page.getByRole('button', { name: 'Phát hành', exact: true }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận thay đổi' }).click();
 await page.waitForTimeout(120);
 check('stale PATCH ACK không đổi UI trước GET', await page.getByText('Bản nháp', { exact: true }).count() >= 1 && detailReads === 1);
-await page.getByText('Đã đối chiếu backend: Đã phát hành.', { exact: true }).waitFor();
+await page.getByRole('status').filter({ hasText: 'Đã đối chiếu backend: Đã phát hành.' }).waitFor();
 check('status chỉ đổi sau canonical readback + list refresh', writes[0].body.status === 'published' && listReads === 2 && await page.getByText('Đã phát hành', { exact: true }).count() >= 1);
 
 await page.getByRole('button', { name: 'Ẩn khỏi web', exact: true }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận thay đổi' }).click();
-await page.getByText('Đã đối chiếu backend: ẩn khỏi kho tự luyện.', { exact: true }).waitFor();
+await page.getByRole('status').filter({ hasText: 'Đã đối chiếu backend: ẩn khỏi kho tự luyện.' }).waitFor();
 check('visibility cũng có exact GET readback', writes[1].body.is_public === false && detailReads === 2 && listReads === 3 && await page.getByText('Đang ẩn', { exact: true }).count() >= 2);
 
 await page.setViewportSize({ width: 1440, height: 900 });

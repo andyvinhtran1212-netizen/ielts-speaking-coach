@@ -35,13 +35,13 @@ check('admin gate và URL filter gọi canonical list', requests.some((r) => r.p
 check('hostile title render như text', await page.locator('main article h3').evaluateAll((nodes, expected) => nodes.some((node) => node.textContent === expected) && !nodes.some((node) => node.querySelector('img')), dangerous) && await page.evaluate(() => window.__tipsXss !== 1));
 await page.getByRole('button', { name: 'Thêm nội dung' }).click(); const dialog = page.getByRole('dialog', { name: 'Tạo nội dung mới' });
 const fields = dialog.locator('input'); await fields.nth(0).fill('Response lost tip'); await fields.nth(1).fill('response-lost-tip'); await dialog.locator('textarea').fill('# Saved once'); await dialog.getByRole('button', { name: 'Lưu & đối chiếu' }).click();
-await page.getByText('Đã đối chiếu từ máy chủ', { exact: true }).waitFor();
+await page.getByRole('status').filter({ hasText: 'Đã đối chiếu từ máy chủ' }).waitFor();
 check('create response-lost không replay POST và lookup bounded theo slug', requests.filter((r) => r.path === '/admin/writing/tips' && r.method === 'POST').length === 1 && requests.some((r) => r.path === '/admin/writing/tips' && r.method === 'GET' && new URLSearchParams(r.query).get('slug') === 'response-lost-tip' && new URLSearchParams(r.query).get('limit') === '2'));
 check('receipt create được xoá sau canonical match', await page.evaluate((key) => sessionStorage.getItem(key), `awt-pending:${adminId}`) === null);
 
 await page.goto(`${BASE}/admin/writing/tips`, { waitUntil: 'domcontentloaded' }); await page.getByText('published-tip', { exact: true }).waitFor();
 const publishedCard = page.getByRole('article').filter({ hasText: 'published-tip' }); await publishedCard.getByRole('button', { name: 'Ẩn khỏi học viên' }).click();
-check('publish dùng dialog accessible', await page.getByRole('dialog', { name: 'Ẩn nội dung khỏi học viên?' }).count() === 1); await page.getByRole('button', { name: 'Xác nhận thay đổi' }).click(); await page.getByText('Trạng thái hiển thị cho học viên đã được xác nhận.', { exact: true }).waitFor();
+check('publish dùng dialog accessible', await page.getByRole('dialog', { name: 'Ẩn nội dung khỏi học viên?' }).count() === 1); await page.getByRole('button', { name: 'Xác nhận thay đổi' }).click(); await page.getByRole('status').filter({ hasText: 'Trạng thái hiển thị cho học viên đã được xác nhận.' }).waitFor();
 check('publish PATCH một lần rồi GET đúng id', requests.filter((r) => r.method === 'PATCH' && r.path.endsWith('/00000000-0000-0000-0000-000000000102')).length === 1 && requests.some((r) => r.method === 'GET' && r.path.endsWith('/00000000-0000-0000-0000-000000000102')));
 
 const deleteCard = page.getByRole('article').filter({ hasText: 'safe-tip' }); await deleteCard.getByRole('button', { name: 'Xóa' }).click(); await page.getByRole('button', { name: 'Xóa vĩnh viễn' }).click(); await page.getByText('Đã xác nhận xóa', { exact: true }).waitFor();
@@ -50,7 +50,7 @@ check('delete xác nhận 404 readback trước success', requests.filter((r) =>
 const markdown = `---\ncontent_type: tip\ntitle: Imported tip\ntask_type: task_2\n---\n# Imported`;
 await page.locator('main input[type=file]').first().setInputFiles({ name: 'import.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) }); await page.getByRole('heading', { name: 'Imported tip', exact: true }).waitFor();
 check('import dry-run preview không ghi dữ liệu', requests.filter((r) => r.path === '/admin/writing/content/import' && new URLSearchParams(r.query).get('dry_run') === 'true').length === 1 && !rows.some((row) => row.id === imported.id));
-await page.getByRole('button', { name: 'Lưu vào thư viện' }).click(); await page.getByText('Nội dung import đã được xác nhận theo slug.', { exact: true }).waitFor();
+await page.getByRole('button', { name: 'Lưu vào thư viện' }).click(); await page.getByRole('status').filter({ hasText: 'Nội dung import đã được xác nhận theo slug.' }).waitFor();
 check('import commit một lần và GET readback đúng id', requests.filter((r) => r.path === '/admin/writing/content/import' && new URLSearchParams(r.query).get('dry_run') === 'false').length === 1 && requests.some((r) => r.method === 'GET' && r.path.endsWith(`/${imported.id}`)));
 
 await page.setViewportSize({ width: 390, height: 844 });
