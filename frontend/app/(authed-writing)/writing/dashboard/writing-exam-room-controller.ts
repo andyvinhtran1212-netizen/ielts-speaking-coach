@@ -7,7 +7,7 @@
 // (FR-006) and `noRedirect` on every call (FR-011).
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
-import { saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
+import { DRAFT_SAVE_TIMEOUT_MS, saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
 import {
   applyChoice, countWords, decideRecovery, verifyLocalCopy,
   type RecoveryDecision,
@@ -154,13 +154,21 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       const path = pathFor(assignmentId, '/draft');
       const turn = ++saves;
       // Success is the 2xx, as in the legacy editor: `acknowledged` only settles the correlation id.
-      const reply: Any | null = await saveDraftRevision({
-        text: value, base: draftRevision,
-        patch: (body) => coreOperationRequest({
-          accountId: host.accountId, method: 'PATCH', path, input: body,
-          acknowledged: (r: any) => r?.assignment_id === assignmentId,
-        }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, NO_REDIRECT)),
-      });
+      const stalled = new AbortController();
+      const deadline = setTimeout(() => stalled.abort(), DRAFT_SAVE_TIMEOUT_MS);
+      let reply: Any | null;
+      try {
+        // A save given up on may have landed: the next one then learns the new revision from `draft_changed`.
+        reply = await saveDraftRevision({
+          text: value, base: draftRevision,
+          patch: (body) => coreOperationRequest({
+            accountId: host.accountId, method: 'PATCH', path, input: body,
+            acknowledged: (r: any) => r?.assignment_id === assignmentId,
+          }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, { ...NO_REDIRECT, signal: stalled.signal })),
+        });
+      } finally {
+        clearTimeout(deadline);
+      }
       if (turn === saves && typeof reply?.updated_at === 'string') draftRevision = reply.updated_at;
       baseSavedAt = clockLabel(now());
     },
@@ -530,7 +538,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     lastSavedLabel: () => clockLabel(snap.lastSavedAt),
     flushCopy: () => flushCopy().kept,
     flush: async (): Promise<{ secured: boolean; unsaved: number }> => {
-      if (!snap.readOnly && queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(); }
+      if (!snap.readOnly && queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(DRAFT_SAVE_TIMEOUT_MS); }
       const dirty = queue.isDirty();
       const kept = dirty ? flushCopy().kept : true;
       return { secured: !dirty || kept, unsaved: dirty ? 1 : 0 };
@@ -653,7 +661,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     /** FR-010. */
     async requestClose(): Promise<CloseResult> {
       if (snap.readOnly || closed || snap.phase === 'loading' || snap.outcome === 'confirmed') { finish(true, true); return { kind: 'closed' }; }
-      if (queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(); }
+      if (queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(DRAFT_SAVE_TIMEOUT_MS); }
       if (!queue.isDirty()) {
         const label = clockLabel(snap.lastSavedAt);
         if (label) host.pageNotice('success', 'Đã lưu lúc ' + label + '.');

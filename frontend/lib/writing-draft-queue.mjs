@@ -119,6 +119,9 @@ export function createDraftQueue() {
   };
 }
 
+/** A draft save that never answers must not hold back every later one: it is given up on after this long. */
+export const DRAFT_SAVE_TIMEOUT_MS = 30_000;
+
 const DRAFT_CHANGED_TRIES = 4;
 
 /**

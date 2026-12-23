@@ -155,10 +155,17 @@ export function createSaveQueue(options) {
       publish({ attempts: 0 });
       this.request();
     },
-    /** Resolves once nothing is running, queued or waiting to retry. */
-    whenIdle() {
+    /**
+     * Resolves once nothing is running, queued or waiting to retry, or after
+     * `limitMs`: the caller then looks at `isDirty()`.
+     * @param {number} limitMs
+     */
+    whenIdle(limitMs) {
       if (!inFlight && !waiting && retryTimer == null) return Promise.resolve();
-      return new Promise((resolve) => { idleWaiters.push(() => resolve(undefined)); });
+      return new Promise((resolve) => {
+        const limit = setTimer(() => resolve(undefined), limitMs);
+        idleWaiters.push(() => { clearTimer(limit); resolve(undefined); });
+      });
     },
     stop() {
       stopped = true;

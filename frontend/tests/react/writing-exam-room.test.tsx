@@ -859,6 +859,71 @@ describe('745: a draft save names the revision it is written over', () => {
     expect(controller.isDirty()).toBe(false);
   });
 
+  // WR-ROOM-SAVE-TIMEOUT-1 (item 758): as fetch does, the request ends only when it is answered or aborted.
+  describe('758: a save that never gets an answer', () => {
+    const start = { text: 'one', updated_at: FIRST };
+    const hang = (reply?: unknown, answerAfter?: number) => async (_path: string, _body: any, _headers: unknown, options: any) => {
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        if (answerAfter) setTimeout(() => resolve(reply), answerAfter);
+      });
+    };
+    async function typing(first: ReturnType<typeof hang>) {
+      vi.useFakeTimers();
+      const { db, save } = server(start);
+      api.patchWith.mockImplementation(async (_path: string, body: any) => save(body));
+      api.patchWith.mockImplementationOnce(first);
+      const controller = await room(start);
+      controller.setText('one two');
+      controller.saveNow();
+      await vi.advanceTimersByTimeAsync(10);
+      return { db, save, controller };
+    }
+
+    it('is given up on after 30 seconds, and the next one carries the newest text', async () => {
+      const { db, controller } = await typing(hang());
+      controller.setText('one two three');
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(api.patchWith).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(controller.getSnapshot().save).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(db.draft?.text).toBe('one two three');
+      expect(controller.isDirty()).toBe(false);
+    });
+
+    it('does not hold the room open: closing answers "not saved", with the text kept on this device', async () => {
+      const { controller } = await typing(hang());
+      api.patchWith.mockImplementation(hang());
+      const closing = controller.requestClose();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await closing).toMatchObject({ kind: 'unsaved', copyKept: true });
+      expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('one two');
+      const flushing = controller.flush();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await flushing).toEqual({ secured: true, unsaved: 1 });
+      expect(controller.closeKeepingCopy()).toBe(true);
+    });
+
+    it('may have reached the server: the next one goes over it, without a choice to make or a locked room', async () => {
+      const { db, save, controller } = await typing(hang());
+      save(api.patchWith.mock.calls[0][1]);
+      controller.setText('one two three');
+      await vi.advanceTimersByTimeAsync(32_010);
+      expect(db.draft?.text).toBe('one two three');
+      expect(controller.isDirty()).toBe(false);
+      expect(controller.getSnapshot()).toMatchObject({ recovery: null, notice: null, locked: false, save: 'saved' });
+    });
+
+    it('an answer at second 29 still counts as saved', async () => {
+      const { controller } = await typing(hang({ assignment_id: A, updated_at: FIRST }, 28_900));
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(controller.getSnapshot().save).toBe('saved');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(api.patchWith).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('a 409 because the assignment was handed in elsewhere still stops the saving and says so', async () => {
     vi.useFakeTimers();
     api.patchWith.mockImplementation(async () => { throw refusal(null, 'Bài đã nộp.'); });
