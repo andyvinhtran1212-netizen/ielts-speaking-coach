@@ -92,6 +92,7 @@ class _Query:
         return self
 
     def execute(self):
+        self.db.queries.append(self.table)
         if self.table in self.db.fail:
             raise RuntimeError("db down")
         rows = [r for r in self.db.tables.setdefault(self.table, []) if all(f(r) for f in self.filters)]
@@ -170,6 +171,7 @@ class FakeDB:
         ]}
         self.fail: set[str] = set()
         self.updates: list = []
+        self.queries: list[str] = []
 
     def table(self, name):
         return _Query(self, name)
@@ -590,3 +592,208 @@ def test_list_groups_filters_by_origin_and_level(client, db):
     assert bad.status_code == 422
     bad_level = client.get("/admin/incidents/groups?level=critical")
     assert bad_level.status_code == 422
+
+
+# ── Mục 686 (D-807): INCIDENT-SPEAKING-RECOVERED-1 ───────────────────────
+
+
+def _stt_session(sid, user=U1, *, status="completed", band=6.5, error_code="stt_failed",
+                 failed_step="whisper", at=None, mode="practice", part=2):
+    ts = at or ago(2)
+    return {
+        "id": sid, "user_id": user, "mode": mode, "part": part,
+        "error_code": error_code, "failed_step": failed_step,
+        "last_error_at": ts, "started_at": ts,
+        "status": status, "overall_band": band,
+    }
+
+
+def _seed_q_and_r(db, sid, count=1, *, graded=True, grading_status="completed", resp_band=6.5):
+    qs = db.tables.setdefault("questions", [])
+    rs = db.tables.setdefault("responses", [])
+    for idx in range(count):
+        qid = f"{sid}-q{idx}"
+        qs.append({"id": qid, "session_id": sid})
+        if graded:
+            rs.append({
+                "id": f"{sid}-r{idx}", "session_id": sid, "question_id": qid,
+                "grading_status": grading_status, "overall_band": resp_band,
+            })
+
+
+def test_speaking_recovered_session_auto_resolves_and_stays_in_all_filter(client, db):
+    ts = ago(3)
+    db.tables["sessions"] = [_stt_session("s1", at=ts)]
+    _seed_q_and_r(db, "s1", count=2)
+
+    open_res = client.get("/admin/incidents/groups?source=grading&status=open")
+    assert open_res.status_code == 200
+    assert open_res.json()["items"] == []
+
+    all_res = client.get("/admin/incidents/groups?source=grading&status=all")
+    assert all_res.status_code == 200
+    item = all_res.json()["items"][0]
+    assert item["status"] == "resolved"
+    assert item["count"] == 1
+    assert item["learners"] == 1
+    assert item["last_at"] == ts
+    assert item["overdue"] is False
+
+    detail = client.get(f"/admin/incidents/groups/grading/{item['fingerprint']}")
+    assert detail.status_code == 200
+    assert "Trong đó 1 lần học viên đã làm lại được và có điểm." in detail.json()["description"]
+
+
+@pytest.mark.parametrize(
+    "case,session_kw,graded,grading_status,resp_band",
+    [
+        ("missing_response", {}, False, None, None),
+        ("no_questions", {}, False, None, None),
+        ("resp_failed", {}, True, "failed", 6.5),
+        ("resp_grading_failed", {}, True, "grading_failed", 6.5),
+        ("resp_in_progress", {}, True, "in_progress", 6.5),
+        ("resp_completed_no_band", {}, True, "completed", None),
+        ("session_grading_failed", {"error_code": "grading_failed"}, True, "completed", 6.5),
+        ("session_in_progress", {"status": "in_progress"}, True, "completed", 6.5),
+        ("session_no_band", {"band": None}, True, "completed", 6.5),
+    ],
+)
+def test_speaking_incomplete_or_non_stt_sessions_stay_open(
+    client, db, case, session_kw, graded, grading_status, resp_band,
+):
+    db.tables["sessions"] = [_stt_session("s1", **session_kw)]
+    if case != "no_questions":
+        _seed_q_and_r(db, "s1", count=1, graded=graded, grading_status=grading_status, resp_band=resp_band)
+
+    item = _only(client, source="grading")
+    assert item["status"] == "new", case
+    assert item["count"] == 1
+
+
+def test_speaking_mixed_group_computes_overdue_from_open_record_only(client, db):
+    recovered_at = ago(40)
+    stuck_at = ago(2)
+    db.tables["sessions"] = [
+        _stt_session("s-rec", user=U1, at=recovered_at),
+        _stt_session("s-stuck", user=U2, at=stuck_at, status="in_progress"),
+    ]
+    _seed_q_and_r(db, "s-rec", count=1)
+
+    item = _only(client, source="grading")
+    assert item["status"] == "new"
+    assert item["count"] == 2
+    assert item["learners"] == 2
+    assert item["overdue"] is False  # threshold is 24h; stuck record is only 2h old
+    assert item["last_at"] == stuck_at
+
+    detail = client.get(f"/admin/incidents/groups/grading/{item['fingerprint']}")
+    assert "Trong đó 1 lần học viên đã làm lại được và có điểm." in detail.json()["description"]
+
+
+def test_speaking_closed_group_ignores_newer_recovered_but_reopens_for_newer_stuck(client, db):
+    old_at, rec_at, stuck_at = ago(10), ago(3), ago(1)
+    db.tables["sessions"] = [
+        _stt_session("s-old", user=U1, at=old_at, status="in_progress"),
+        _stt_session("s-rec", user=U2, at=rec_at),
+    ]
+    _seed_q_and_r(db, "s-rec", count=1)
+    fp = next(iter(grouping.group_grading(db.tables["sessions"], [])))
+    db.tables["incident_groups"] = [{
+        "source": "grading", "fingerprint": fp, "status": "resolved",
+        "claimed_by": None, "claimed_at": None, "resolved_by": ADMIN["id"],
+        "resolved_at": old_at, "last_seen_at": old_at,
+    }]
+
+    all_res = client.get("/admin/incidents/groups?source=grading&status=all")
+    item = all_res.json()["items"][0]
+    assert item["status"] == "resolved"
+    # Condition 5 (Bản 1.1): group.last_at keeps the newest record including recovered.
+    assert item["last_at"] == rec_at
+
+    db.tables["sessions"].append(_stt_session("s-stuck", user=U2, at=stuck_at, status="in_progress"))
+    open_item = _only(client, source="grading")
+    assert open_item["status"] == "new"
+    assert open_item["last_at"] == stuck_at
+
+
+def test_speaking_recovery_pages_over_1000_questions(client, db):
+    db.tables["sessions"] = [_stt_session("s1", at=ago(2))]
+    _seed_q_and_r(db, "s1", count=1050)
+
+    assert client.get("/admin/incidents/groups?source=grading&status=open").json()["items"] == []
+    item = client.get("/admin/incidents/groups?source=grading&status=all").json()["items"][0]
+    assert item["status"] == "resolved"
+
+
+def test_speaking_recovery_truncation_after_scan_limit_keeps_entire_chunk_open(db, caplog):
+    db.tables["sessions"] = [
+        _stt_session("s-small", user=U1, at=ago(2)),
+        _stt_session("s-huge", user=U2, at=ago(3)),
+    ]
+    _seed_q_and_r(db, "s-small", count=1)
+    # Exceed SCAN_LIMIT (5,000) in the same 200-session chunk.
+    _seed_q_and_r(db, "s-huge", count=incident_inbox.SCAN_LIMIT + 1)
+
+    with caplog.at_level("WARNING"):
+        recovered = incident_inbox._recovered_session_ids(db.tables["sessions"])
+    assert recovered == set()
+    assert any("truncated" in rec.message for rec in caplog.records)
+
+
+def test_speaking_recovery_supplementary_read_failure_keeps_all_open(client, db):
+    db.tables["sessions"] = [_stt_session("s1", at=ago(2))]
+    _seed_q_and_r(db, "s1", count=1)
+    db.fail.add("questions")
+
+    res = client.get("/admin/incidents/groups?source=grading&status=open")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["sources_failed"] == []
+    assert body["items"][0]["status"] == "new"
+
+
+@pytest.mark.parametrize("session_count,expected_per_table", [(1, 1), (200, 1), (201, 2)])
+def test_speaking_recovery_db_call_count_by_chunk(db, session_count, expected_per_table):
+    sessions = [_stt_session(f"s-{i:04d}", at=ago(2)) for i in range(session_count)]
+    db.tables["sessions"] = sessions
+    for s in sessions:
+        _seed_q_and_r(db, s["id"], count=1)
+    db.queries.clear()
+
+    recovered = incident_inbox._recovered_session_ids(sessions)
+    assert len(recovered) == session_count
+    assert db.queries.count("questions") == expected_per_table
+    assert db.queries.count("responses") == expected_per_table
+
+
+def test_speaking_in_review_with_only_recovered_records_has_null_opened_at_and_attention_ok(client, db):
+    from services import staff_attention
+
+    db.tables["sessions"] = [_stt_session("s1", at=ago(40))]
+    _seed_q_and_r(db, "s1", count=1)
+    fp = next(iter(grouping.group_grading(db.tables["sessions"], [])))
+    db.tables["incident_groups"] = [{
+        "source": "grading", "fingerprint": fp, "status": "in_review",
+        "claimed_by": ADMIN["id"], "claimed_at": ago(5),
+        "resolved_by": None, "resolved_at": None, "last_seen_at": None,
+    }]
+
+    snap = incident_inbox.snapshot(("grading",))
+    group = snap.groups[("grading", fp)]
+    stored = db.tables["incident_groups"][0]
+    status, reopened = incident_inbox.effective_status(group, stored)
+    assert (status, reopened) == ("in_review", False)
+    assert incident_inbox.opened_at(group, stored, reopened) is None
+    assert incident_inbox.is_overdue(
+        group, stored, status, reopened, {"incident_unclaimed_hours": 24}, NOW,
+    ) is False
+
+    ctx = staff_attention._Ctx(
+        now=NOW,
+        thresholds={"incident_unclaimed_hours": 24, "feedback_unanswered_hours": 72},
+        cohort_ids=None, viewer_id=None, hide_test=False,
+    )
+    out = staff_attention.q_incident_groups_open(ctx)
+    assert out == {
+        "count": 1, "oldest_at": None, "overdue": False, "error": False, "unavailable": False,
+    }

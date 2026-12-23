@@ -83,6 +83,9 @@ class Group:
     count: int = 0
     learner_ids: set = field(default_factory=set)
     times: list = field(default_factory=list)          # ISO strings of every record
+    unrecovered_times: list = field(default_factory=list)  # ISO strings excluding recovered grading records
+    recovered_times: list = field(default_factory=list)    # ISO strings of recovered grading records
+    recovered_count: int = 0
     record_ids: list = field(default_factory=list)     # newest first
     open_record_ids: list = field(default_factory=list)  # records not yet dismissed/resolved
     technical: dict = field(default_factory=dict)
@@ -100,16 +103,31 @@ class Group:
         """Every record was already triaged one by one (legacy pages)."""
         return self.count > 0 and not self.open_record_ids
 
-    def add(self, record_id: Any, at: Optional[str], learner: Any, is_open: bool) -> None:
+    def add(
+        self,
+        record_id: Any,
+        at: Optional[str],
+        learner: Any,
+        is_open: bool,
+        *,
+        recovered: bool = False,
+    ) -> None:
         self.count += 1
         if at:
-            self.times.append(str(at))
+            ts = str(at)
+            self.times.append(ts)
+            if recovered:
+                self.recovered_times.append(ts)
+            else:
+                self.unrecovered_times.append(ts)
         if learner:
             self.learner_ids.add(str(learner))
         if record_id is not None:
             self.record_ids.append(str(record_id))
             if is_open:
                 self.open_record_ids.append(str(record_id))
+        if recovered:
+            self.recovered_count += 1
 
 
 def _collect(groups: dict, key: str, make) -> Group:
@@ -149,7 +167,12 @@ def _kind_label(kind: str) -> str:
     return f"{label} · Part {part[4:]}" if part.startswith("part") else label
 
 
-def group_grading(session_errors: Iterable[dict], response_failures: Iterable[tuple[dict, dict]]) -> dict[str, Group]:
+def group_grading(
+    session_errors: Iterable[dict],
+    response_failures: Iterable[tuple[dict, dict]],
+    *,
+    recovered_session_ids: Optional[Iterable[str]] = None,
+) -> dict[str, Group]:
     """``session_errors``: failed sessions; ``response_failures``: (response, its session) pairs.
 
     Only Speaking produces these rows today, so the skill is ``speaking``.
@@ -157,10 +180,22 @@ def group_grading(session_errors: Iterable[dict], response_failures: Iterable[tu
     a response-level failure's step is ``stt`` when transcription failed,
     else ``grading``, and its time is the response's own (``recorded_at`` or
     ``persisted_at``, or ``last_regraded_at`` when later), not the session's.
+    Sessions listed in ``recovered_session_ids`` stay in ``count``/``times``/
+    ``learner_ids``/``record_ids`` (and ``last_at``) but are omitted from
+    ``open_record_ids`` and ``unrecovered_times``.
     """
     groups: dict[str, Group] = {}
+    recovered = {str(sid) for sid in (recovered_session_ids or ()) if sid}
 
-    def add(step: str, session: dict, record_id: Any, error_code: Optional[str], at: Optional[str]) -> None:
+    def add(
+        step: str,
+        session: dict,
+        record_id: Any,
+        error_code: Optional[str],
+        at: Optional[str],
+        *,
+        is_recovered: bool = False,
+    ) -> None:
         kind = grading_kind(session)
         fp = fingerprint("speaking", step, kind)
         group = _collect(groups, fp, lambda: Group(
@@ -170,13 +205,20 @@ def group_grading(session_errors: Iterable[dict], response_failures: Iterable[tu
             technical={"skill": "speaking", "step": step, "kind": kind, "error_codes": []}))
         if error_code and error_code not in group.technical["error_codes"]:
             group.technical["error_codes"].append(error_code)
-        group.add(record_id, at, session.get("user_id"), True)
+        group.add(record_id, at, session.get("user_id"), not is_recovered, recovered=is_recovered)
 
     for session in session_errors:
         code = session.get("error_code") or ("grading_failed" if session.get("status") == "grading_failed" else None)
         step = session.get("failed_step") or code or "unknown"
-        add(step, session, f"session:{session.get('id')}", code,
-            session.get("last_error_at") or session.get("started_at"))
+        sid = session.get("id")
+        add(
+            step,
+            session,
+            f"session:{sid}",
+            code,
+            session.get("last_error_at") or session.get("started_at"),
+            is_recovered=str(sid) in recovered if sid is not None else False,
+        )
     for response, session in response_failures:
         step = "stt" if response.get("stt_status") == "failed" else "grading"
         # The response's own time: ``recorded_at`` (``responses`` has no
