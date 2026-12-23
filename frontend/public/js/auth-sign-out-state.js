@@ -75,15 +75,20 @@ export function clearPersistedAuthSession(storage) {
 }
 
 const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
+/** Unsent answers of /course/grammar-lesson (lib/grammar-lesson-unsent.mjs). */
+export const UNSENT_GRAMMAR_PREFIX = 'av-grammar-lesson-unsent:';
 
-/** Remove every tab-scoped Writing local draft on explicit logout (H98). */
+/**
+ * Remove every tab-scoped Writing local draft on explicit logout (H98), and
+ * the unsent grammar-lesson answers with them.
+ */
 export function clearWritingLocalDrafts(storage) {
   try {
     const store = tabStorage(storage);
     const keys = [];
     for (let i = 0; i < store.length; i += 1) {
       const key = store.key(i);
-      if (key && key.startsWith(WRITING_LOCAL_DRAFT_PREFIX)) keys.push(key);
+      if (key && (key.startsWith(WRITING_LOCAL_DRAFT_PREFIX) || key.startsWith(UNSENT_GRAMMAR_PREFIX))) keys.push(key);
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }

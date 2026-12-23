@@ -55,10 +55,12 @@ test('purges every supabase-js session key and nothing else', () => {
   assert.deepEqual(store.keys(), ['av-theme', 'sb-unrelated', 'awa-pending-receipt:A']);
 });
 
-test('clearWritingLocalDrafts purges sessionStorage aver:writing-local-draft:v1:* keys and keeps others', () => {
+test('clearWritingLocalDrafts purges Writing drafts and unsent grammar answers and keeps others', () => {
   const tab = memoryStorage({
     'aver:writing-local-draft:v1:u1:a1': '{"text":"secret"}',
     'aver:writing-local-draft:v1:u2:a2': '{"text":"other"}',
+    'av-grammar-lesson-unsent:u1:i1': '{"drafts":{"w1":"secret"}}',
+    'av-grammar-lesson-unsent:u1:i2': '{"drafts":{"w1":"secret"}}',
     [SIGNED_OUT_SESSION_KEY]: 'sid-1',
     'aver-other': 'keep',
   });

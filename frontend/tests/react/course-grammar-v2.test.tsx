@@ -277,21 +277,44 @@ it('flag off keeps the old pages', async () => {
   expect(screen.getByText('old page')).toBeTruthy();
 });
 
-it.each(['another account', 'another assignment'])('lesson: the draft is still there after a visit to %s that fails to load', async (visit) => {
+it('lesson: the draft is still there after a visit to another assignment that fails to load', async () => {
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValueOnce(LESSON).mockRejectedValueOnce(new Error('down')).mockResolvedValue(LESSON);
-  const first = auth.user;
   const stored = () => sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1');
   const view = render(lesson());
   fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
-  if (visit === 'another account') auth.user = { id: 'learner-2' }; else nav.search = 'assignment_item=item-2';
+  nav.search = 'assignment_item=item-2';
   view.rerender(lesson());
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
   expect(stored()).toContain('Private');
-  auth.user = first; nav.search = 'assignment_item=item-1';
+  nav.search = 'assignment_item=item-1';
   view.rerender(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Private'));
   await act(async () => {});
   expect(stored()).toContain('Private');
+});
+
+it('lesson: the draft is gone after another account was signed in, and kept when Back re-checks the same one', async () => {
+  nav.search = 'assignment_item=item-1';
+  get.mockResolvedValue(LESSON);
+  const first = auth.user;
+  const field = () => screen.findByLabelText('Bài viết câu 2') as Promise<HTMLTextAreaElement>;
+  const view = render(lesson());
+  fireEvent.change(await field(), { target: { value: 'Private' } });
+  auth.status = 'initial-loading'; auth.user = null;
+  view.rerender(lesson());
+  await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
+  auth.status = 'signed-in'; auth.user = first;
+  view.rerender(lesson());
+  await waitFor(async () => expect((await field()).value).toBe('Private'));
+
+  auth.user = { id: 'learner-2' };
+  view.rerender(lesson());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+  auth.user = first;
+  view.rerender(lesson());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+  expect((await field()).value).toBe('');
+  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')).toBeNull();
 });
