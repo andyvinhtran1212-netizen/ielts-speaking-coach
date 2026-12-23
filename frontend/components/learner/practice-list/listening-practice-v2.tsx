@@ -15,6 +15,7 @@ import {
 } from '@/app/(authed-listening)/listening/practice/listening-practice-behavior';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import { getBrowserJson } from '@/lib/browser-api';
 import {
   attemptStatus, oneOf, pageOf, PRACTICE_STATUSES, readPage, readStatus, selectRows,
 } from '@/lib/practice-list-model.mjs';
@@ -83,7 +84,7 @@ export function ListeningPracticeV2({ accountId }: { accountId: string }) {
   const query = useListQuery();
   const cache = useRef(new Map<TabKey, GroupList>());
   const overview = useListLoad(`overview:${accountId}`, async (signal) => (
-    normalizeCounts(await window.api.getWith<unknown>('/api/listening/overview', undefined, { signal }))
+    normalizeCounts(await getBrowserJson('/api/listening/overview', undefined, signal))
   ));
 
   const groups = overview.state.status === 'ready'

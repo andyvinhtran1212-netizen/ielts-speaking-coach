@@ -153,9 +153,10 @@
   margin: 8px 12px;
   padding: 9px 12px;
   border-radius: 8px;
-  color: var(--av-warning);
-  background: var(--av-warning-soft);
-  border: 1px solid var(--av-warning);
+  /* The footer is navy in every theme, so the colours must not follow the app theme. */
+  color: var(--ielts-review);
+  background: color-mix(in srgb, var(--ielts-review) 12%, transparent);
+  border: 1px solid var(--ielts-review);
   font-size: 13px;
 }
 
