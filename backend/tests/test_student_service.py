@@ -109,8 +109,175 @@ def test_bulk_import_flags_non_numeric_target_band():
         result = student_service.bulk_import_students(csv_content=csv, admin_id=_ADMIN_ID)
 
     assert result["imported"] == 0
-    assert "target_band not numeric" in result["errors"][0]["error"]
+    assert "target_band không phải số hợp lệ" in result["errors"][0]["error"]
     mock_create.assert_not_called()
+
+
+@pytest.mark.parametrize("csv_content", [
+    "\ufeffstudent_code,full_name,target_band\r\nS001,Test One,6.5\r\n",
+    "student_code;full_name;target_band\r\nS001;Test One;6,5\r\n",
+    "\ufeffstudent_code;full_name;target_band\r\nS001;Test One;6,5\r\n",
+])
+def test_bulk_import_accepts_excel_bom_and_semicolon(csv_content):
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result == {"imported": 1, "errors": []}
+    assert mock_create.call_args.kwargs["data"]["student_code"] == "S001"
+    assert mock_create.call_args.kwargs["data"]["target_band"] == 6.5
+
+
+def test_bulk_import_missing_columns_vietnamese_for_semicolon():
+    with pytest.raises(HTTPException) as exc:
+        student_service.bulk_import_students(
+            csv_content="\ufeffstudent_code;age\r\nS001;20\r\n",
+            admin_id=_ADMIN_ID,
+        )
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Tệp thiếu cột: full_name. Cần có student_code và full_name."
+
+
+def test_bulk_import_skips_blank_lines_and_keeps_excel_row_numbers():
+    csv_content = (
+        "student_code;full_name;target_band\n"
+        "\n"
+        ";;;\n"
+        "S001;Test One;6,5\n"
+        "   \n"
+        "S002;Test Two;65\n"
+        ";;\n"
+        "S003;Test Three;7\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 2
+    assert len(result["errors"]) == 1
+    assert result["errors"][0]["row"] == 6
+    assert result["errors"][0]["code"] == "S002"
+    assert mock_create.call_count == 2
+
+
+def test_bulk_import_extra_columns_non_empty_errors_blank_ignored():
+    csv_content = (
+        "student_code,full_name\n"
+        "S001,Test One,   \n"
+        "S002,Test Two,unexpected\n"
+        "S003,Test Three\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 2
+    assert len(result["errors"]) == 1
+    assert result["errors"][0]["row"] == 3
+    assert result["errors"][0]["code"] == "S002"
+    assert "thừa cột" in result["errors"][0]["error"]
+    assert [c.kwargs["data"]["student_code"] for c in mock_create.call_args_list] == ["S001", "S003"]
+
+
+@pytest.mark.parametrize("raw_band,expected", [
+    ("0", 0.0),
+    ("6,5", 6.5),
+    ("9", 9.0),
+    ("9,0", 9.0),
+])
+def test_bulk_import_accepts_valid_decimal_comma_bands(raw_band, expected):
+    csv_content = (
+        f"student_code;full_name;target_band;current_band_estimate\n"
+        f"S001;Test One;{raw_band};{raw_band}\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result == {"imported": 1, "errors": []}
+    data = mock_create.call_args.kwargs["data"]
+    assert data["target_band"] == expected
+    assert data["current_band_estimate"] == expected
+
+
+@pytest.mark.parametrize("bad_band", ["65", "9,5", "-1", "nan", "inf", "-inf", "6_5", "6,5,1"])
+def test_bulk_import_rejects_invalid_or_out_of_range_band(bad_band):
+    csv_content = (
+        f"student_code;full_name;target_band\n"
+        f"S001;Test One;{bad_band}\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 0
+    assert len(result["errors"]) == 1
+    assert result["errors"][0]["row"] == 2
+    mock_create.assert_not_called()
+
+
+def test_bulk_import_dates_day_first_single_digit_and_iso():
+    csv_content = (
+        "student_code;full_name;target_date\n"
+        "S001;Test One;03/02/2027\n"
+        "S002;Test Two;3/2/2027\n"
+        "S003;Test Three;2027-04-15\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result == {"imported": 3, "errors": []}
+    dates = [c.kwargs["data"]["target_date"] for c in mock_create.call_args_list]
+    assert dates == ["2027-02-03", "2027-02-03", "2027-04-15"]
+
+
+def test_bulk_import_us_date_signal_blocks_all_slash_dates_before_first_insert():
+    csv_content = (
+        "student_code;full_name;target_date\n"
+        "S001;Test One;03/02/2027\n"
+        "S002;Test Two;03/25/2027\n"
+        "S003;Test Three;2027-05-01\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 1
+    assert [c.kwargs["data"]["student_code"] for c in mock_create.call_args_list] == ["S003"]
+    assert [e["row"] for e in result["errors"]] == [2, 3]
+    assert all("YYYY-MM-DD" in e["error"] for e in result["errors"])
+
+
+@pytest.mark.parametrize("bad_date", ["2027-02-30", "32/01/2027", "2027/02/03", "03-02-2027"])
+def test_bulk_import_rejects_invalid_dates(bad_date):
+    csv_content = (
+        f"student_code;full_name;target_date\n"
+        f"S001;Test One;{bad_date}\n"
+    )
+    with patch.object(student_service, "create_student") as mock_create:
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 0
+    assert len(result["errors"]) == 1
+    assert result["errors"][0]["row"] == 2
+    mock_create.assert_not_called()
+
+
+def test_bulk_import_masks_unexpected_exception_and_clips_user_values():
+    long_val = "x" * 200 + "\x07"
+    csv_content = (
+        "student_code,full_name,target_band\n"
+        f"S001,Test One,{long_val}\n"
+        "S002,Test Two,6.5\n"
+    )
+    with patch.object(
+        student_service,
+        "create_student",
+        side_effect=RuntimeError("internal-db-secret-xyz"),
+    ):
+        result = student_service.bulk_import_students(csv_content=csv_content, admin_id=_ADMIN_ID)
+
+    assert result["imported"] == 0
+    assert len(result["errors"]) == 2
+    assert "…" in result["errors"][0]["error"]
+    assert "\x07" not in result["errors"][0]["error"]
+    assert len(result["errors"][0]["error"]) < 180
+    assert "internal-db-secret-xyz" not in result["errors"][1]["error"]
+    assert "lỗi hệ thống" in result["errors"][1]["error"]
 
 
 def test_bulk_import_collects_duplicate_code_errors_without_aborting():

@@ -14,8 +14,11 @@ never deleted. Archived rows are hidden from the default list and from
 from __future__ import annotations
 
 import csv
+from datetime import date
 import io
 import logging
+import math
+import re
 from typing import Optional
 
 from fastapi import HTTPException
@@ -31,6 +34,8 @@ logger = logging.getLogger(__name__)
 # Required columns for CSV bulk import. Optional cells may be blank.
 _CSV_REQUIRED_COLS = {"student_code", "full_name"}
 _CSV_OPTIONAL_COLS = {"target_band", "target_date", "persona_notes", "current_band_estimate"}
+_CSV_ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_CSV_SLASH_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 
 
 def _is_duplicate_code_error(exc: Exception) -> bool:
@@ -454,8 +459,85 @@ def archived_student_ids(db, student_ids: list[str]) -> list[str]:
 
 # ── CSV bulk import ──────────────────────────────────────────────────
 
+def _detect_csv_delimiter(text: str) -> tuple[str, list[str]]:
+    """Pick ',' or ';' strictly from the header row (no csv.Sniffer)."""
+    candidates: list[tuple[str, list[str], set[str]]] = []
+    for delim in (",", ";"):
+        raw_header = next(csv.reader(io.StringIO(text), delimiter=delim), [])
+        norm_header = [cell.strip().lower() for cell in raw_header]
+        missing = _CSV_REQUIRED_COLS - set(norm_header)
+        if not missing:
+            return delim, norm_header
+        candidates.append((delim, norm_header, missing))
+
+    first_line = text.splitlines()[0] if text else ""
+    preferred = ";" if first_line.count(";") > first_line.count(",") else ","
+    chosen_delim, chosen_header, _ = min(
+        candidates,
+        key=lambda item: (len(item[2]), 0 if item[0] == preferred else 1),
+    )
+    return chosen_delim, chosen_header
+
+
+def _parse_csv_band(raw: str, *, field_label: str) -> float:
+    """Parse IELTS band supporting decimal comma ('6,5') in finite [0, 9]."""
+    cleaned = raw.strip()
+    if "_" in cleaned:
+        raise ValueError(
+            f"{field_label} không phải số hợp lệ: {clip_user_value(cleaned)!r}. Nhập số từ 0 đến 9."
+        )
+    normalized = cleaned.replace(",", ".", 1) if cleaned.count(",") == 1 and "." not in cleaned else cleaned
+    try:
+        value = float(normalized)
+    except ValueError:
+        raise ValueError(
+            f"{field_label} không phải số hợp lệ: {clip_user_value(cleaned)!r}. Nhập số từ 0 đến 9."
+        )
+    if not math.isfinite(value) or value < 0.0 or value > 9.0:
+        raise ValueError(
+            f"{field_label} phải từ 0 đến 9 (nhận {clip_user_value(cleaned)!r})."
+        )
+    return value
+
+
+def _parse_csv_target_date(raw: str, *, us_date_detected: bool) -> str:
+    """Parse YYYY-MM-DD, DD/MM/YYYY or D/M/YYYY to ISO YYYY-MM-DD.
+
+    When any slash date in the file has second component > 12 (MM/DD/YYYY
+    signal), every slash date in the file is rejected and asked for ISO format.
+    """
+    cleaned = raw.strip()
+    iso_match = _CSV_ISO_DATE_RE.match(cleaned)
+    if iso_match:
+        year, month, day = (int(part) for part in iso_match.groups())
+        try:
+            return date(year, month, day).isoformat()
+        except ValueError:
+            raise ValueError(
+                f"target_date không hợp lệ: {clip_user_value(cleaned)!r}. Hãy ghi theo YYYY-MM-DD."
+            )
+
+    slash_match = _CSV_SLASH_DATE_RE.match(cleaned)
+    if slash_match:
+        if us_date_detected:
+            raise ValueError(
+                f"target_date {clip_user_value(cleaned)!r} chưa rõ ngày/tháng vì trong tệp có ngày kiểu Mỹ (MM/DD/YYYY). Hãy ghi theo YYYY-MM-DD."
+            )
+        day, month, year = (int(part) for part in slash_match.groups())
+        try:
+            return date(year, month, day).isoformat()
+        except ValueError:
+            raise ValueError(
+                f"target_date không hợp lệ: {clip_user_value(cleaned)!r}. Hãy ghi theo YYYY-MM-DD hoặc DD/MM/YYYY."
+            )
+
+    raise ValueError(
+        f"target_date không đúng định dạng: {clip_user_value(cleaned)!r}. Chỉ nhận YYYY-MM-DD hoặc DD/MM/YYYY."
+    )
+
+
 def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
-    """Parse a UTF-8 CSV and insert each valid row. Returns a summary.
+    """Parse a UTF-8 CSV (Excel BOM / ',' or ';') and insert each valid row.
 
     CSV header must include: student_code, full_name (required).
     Optional columns: target_band, target_date, persona_notes, current_band_estimate.
@@ -463,34 +545,85 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
     Returns:
         {
           "imported": <int — rows inserted>,
-          "errors":   [ {"row": <line number>, "code": "...", "error": "..."} ]
+          "errors":   [ {"row": <Excel line number>, "code": "...", "error": "..."} ]
         }
     """
-    reader = csv.DictReader(io.StringIO(csv_content))
+    text = csv_content.lstrip("\ufeff")
+    if not text.strip():
+        raise HTTPException(
+            400,
+            "Tệp CSV trống hoặc thiếu dòng tiêu đề. Cần có student_code và full_name.",
+        )
 
-    if reader.fieldnames is None:
-        raise HTTPException(400, "CSV is empty or missing header row")
+    delimiter, header = _detect_csv_delimiter(text)
+    if not header:
+        raise HTTPException(
+            400,
+            "Tệp CSV trống hoặc thiếu dòng tiêu đề. Cần có student_code và full_name.",
+        )
 
-    fieldnames = {f.strip().lower() for f in reader.fieldnames}
-    missing = _CSV_REQUIRED_COLS - fieldnames
+    missing = _CSV_REQUIRED_COLS - set(header)
     if missing:
         raise HTTPException(
             status_code=400,
-            detail=f"CSV missing required columns: {sorted(missing)}",
+            detail=f"Tệp thiếu cột: {', '.join(sorted(missing))}. Cần có student_code và full_name.",
         )
+
+    col_index: dict[str, int] = {}
+    for idx, col in enumerate(header):
+        if col and col not in col_index:
+            col_index[col] = idx
+
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    next(reader, None)  # consume header line (line 1)
 
     imported = 0
     errors: list[dict] = []
+    parsed_rows: list[tuple[int, dict[str, str]]] = []
+    us_date_detected = False
 
-    for line_no, raw in enumerate(reader, start=2):  # start=2: header is line 1
-        # Normalize keys to lowercase + strip values
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+    while True:
+        line_no = reader.line_num + 1
+        try:
+            vals = next(reader)
+        except StopIteration:
+            break
 
+        # Skip completely blank lines (including ';;;' or ',,,') while preserving Excel line numbers.
+        if all(cell.strip() == "" for cell in vals):
+            continue
+
+        if len(vals) > len(header):
+            extra = vals[len(header):]
+            if any(cell.strip() != "" for cell in extra):
+                code_idx = col_index.get("student_code")
+                raw_code = vals[code_idx].strip() if code_idx is not None and code_idx < len(vals) else ""
+                errors.append({
+                    "row": line_no,
+                    "code": raw_code,
+                    "error": "Dòng thừa cột so với tiêu đề.",
+                })
+                continue
+            vals = vals[:len(header)]
+
+        row = {
+            col: (vals[idx].strip() if idx < len(vals) else "")
+            for col, idx in col_index.items()
+        }
+        raw_date = row.get("target_date", "")
+        if raw_date:
+            slash_match = _CSV_SLASH_DATE_RE.match(raw_date)
+            if slash_match and int(slash_match.group(2)) > 12:
+                us_date_detected = True
+        parsed_rows.append((line_no, row))
+
+    for line_no, row in parsed_rows:
         code = row.get("student_code", "")
         if not code or not row.get("full_name"):
             errors.append({
-                "row": line_no, "code": code,
-                "error": "student_code or full_name empty",
+                "row": line_no,
+                "code": code,
+                "error": "Thiếu student_code hoặc full_name.",
             })
             continue
 
@@ -500,24 +633,28 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
         }
         if row.get("target_band"):
             try:
-                data["target_band"] = float(row["target_band"])
-            except ValueError:
-                errors.append({
-                    "row": line_no, "code": code,
-                    "error": f"target_band not numeric: {row['target_band']!r}",
-                })
+                data["target_band"] = _parse_csv_band(
+                    row["target_band"], field_label="target_band"
+                )
+            except ValueError as ve:
+                errors.append({"row": line_no, "code": code, "error": str(ve)})
                 continue
         if row.get("current_band_estimate"):
             try:
-                data["current_band_estimate"] = float(row["current_band_estimate"])
-            except ValueError:
-                errors.append({
-                    "row": line_no, "code": code,
-                    "error": f"current_band_estimate not numeric: {row['current_band_estimate']!r}",
-                })
+                data["current_band_estimate"] = _parse_csv_band(
+                    row["current_band_estimate"], field_label="current_band_estimate"
+                )
+            except ValueError as ve:
+                errors.append({"row": line_no, "code": code, "error": str(ve)})
                 continue
         if row.get("target_date"):
-            data["target_date"] = row["target_date"]
+            try:
+                data["target_date"] = _parse_csv_target_date(
+                    row["target_date"], us_date_detected=us_date_detected
+                )
+            except ValueError as ve:
+                errors.append({"row": line_no, "code": code, "error": str(ve)})
+                continue
         if row.get("persona_notes"):
             data["persona_notes"] = row["persona_notes"]
 
@@ -526,9 +663,15 @@ def bulk_import_students(*, csv_content: str, admin_id: str) -> dict:
             imported += 1
         except HTTPException as he:
             errors.append({"row": line_no, "code": code, "error": he.detail})
-        except Exception as e:
-            errors.append({"row": line_no, "code": code, "error": str(e)})
+        except Exception:
+            logger.exception("bulk_import_students failed on row %s", line_no)
+            errors.append({
+                "row": line_no,
+                "code": code,
+                "error": "Không thể lưu học viên này do lỗi hệ thống.",
+            })
 
+    errors.sort(key=lambda item: item["row"])
     return {"imported": imported, "errors": errors}
 
 
