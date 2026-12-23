@@ -2358,6 +2358,11 @@ function openScratchpadComposer(ms: ModalState) {
   $('modal-archived')?.classList.add('hidden');
   $('modal-prompt-image')?.classList.add('hidden');
   $('modal-prompt-image-failed')?.classList.add('hidden');
+  const learnScratchEl = $('modal-task1-learn');
+  if (learnScratchEl) {
+    learnScratchEl.hidden = true;
+    learnScratchEl.classList.add('hidden');
+  }
 
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
@@ -2478,6 +2483,11 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   if (promtTitleEl) promtTitleEl.textContent = prompt.title || '';
   const promptTextEl = $('modal-prompt-text');
   if (promptTextEl) promptTextEl.textContent = prompt.prompt_text || '';
+  const learnAssignEl = $('modal-task1-learn');
+  if (learnAssignEl) {
+    learnAssignEl.hidden = true;
+    learnAssignEl.classList.add('hidden');
+  }
 
   applyModalPromptImage(prompt, ms, String(assignment.id || ms.assignmentId || ''));
 

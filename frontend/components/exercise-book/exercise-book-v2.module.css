@@ -1,6 +1,7 @@
 /* G08-T26 PR 2 — SachBaiTap ("Bản in" UIBASE-0056). Only var(--av2-*), 0 hex. */
 
-/* Override legacy exam-chrome viewport grid so LearnerFrame owns document scroll cleanly. */
+/* Override legacy exam-chrome viewport grid so LearnerFrame owns document scroll cleanly.
+ * No font-family here: --av2-font-sans needs the font class on .av2-root, so on <body> it is empty (Times). */
 :global(body.exam-chrome:has(.av2-root)) {
   display: block;
   height: auto;
@@ -8,7 +9,6 @@
   margin: 0;
   background: var(--av2-paper);
   color: var(--av2-ink);
-  font-family: var(--av2-font-sans);
 }
 
 .page {

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Page, PageState } from '@/components/admin/v2';
 import { AdminGrammarAnalytics } from './admin-grammar-analytics';
 
 export const metadata: Metadata = {
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 export default function AdminGrammarAnalyticsPage() {
   return <aver-admin-chrome active="grammar" subsection="analytics">
     <AdminAccessGate>
-      <Suspense fallback={<main className="gax-shell"><div className="gax-state" role="status">Đang chuẩn bị thống kê Grammar…</div></main>}>
+      <Suspense fallback={<AdminV2Page className="gax-shell"><PageState kind="loading" title="Đang chuẩn bị thống kê Grammar…" /></AdminV2Page>}>
         <AdminGrammarAnalytics />
       </Suspense>
     </AdminAccessGate>

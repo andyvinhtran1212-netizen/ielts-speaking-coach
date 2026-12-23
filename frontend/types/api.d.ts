@@ -16813,6 +16813,10 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Resume Expires At */
+            resume_expires_at?: string | null;
+            /** Resume Active */
+            resume_active?: boolean | null;
             /** Overall Band */
             overall_band?: number | null;
             /** Band Fc */
@@ -16884,6 +16888,10 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Resume Expires At */
+            resume_expires_at?: string | null;
+            /** Resume Active */
+            resume_active?: boolean | null;
             /** Overall Band */
             overall_band?: number | null;
             /** Band Fc */
@@ -26271,6 +26279,11 @@ export interface components {
         ReviewNotesOut: {
             /** Notes */
             notes: components["schemas"]["ReviewNoteOut"][];
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
         };
         /** RevokeAllOut */
         RevokeAllOut: {
