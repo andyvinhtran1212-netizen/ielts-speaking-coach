@@ -204,4 +204,19 @@ describe('Mục 775 (D-967) — numbered argument masking parity with backend _w
       }
     }
   });
+
+  test('drops extra score-leakage forms (6.5đ, 6đ, 6½, missing space after comma)', () => {
+    const mustDrop = [
+      'Luận điểm 1 được 6.5đ.',
+      'Luận điểm 1 tốt, bài được 6đ.',
+      'Luận điểm 1 được 6½.',
+      'Luận điểm 1 tốt,6.5.',
+    ];
+    for (const sentence of mustDrop) {
+      const actual = runSummary(sentence);
+      assert.notEqual(actual, sentence, `expected dropped: ${sentence}`);
+      assert.match(actual, /^Bài viết đạt band 8\.0\./, `expected rewritten summary for: ${sentence}`);
+    }
+    assert.equal(runSummary('Luận điểm 1 có 6đoạn.'), 'Luận điểm 1 có 6đoạn.');
+  });
 });

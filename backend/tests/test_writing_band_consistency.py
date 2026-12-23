@@ -248,18 +248,27 @@ def test_775_hidden_score_criterion_with_only_numbered_argument_stays_non_empty(
     ("sentence", "keep"),
     [
         ("Luận điểm 1 có 10 lỗi.", True),
+        ("Luận điểm 1 có 6đoạn.", True),
         ("Luận điểm 1 là 5.", False),
         ("Luận điểm 1 (6) tốt.", False),
         ("Nhược điểm 1, bài đạt 6.", False),
         ("Luận điểm 1 chỉ đạt 4/9.", False),
+        ("Luận điểm 1 được 6.5đ.", False),
+        ("Luận điểm 1 tốt, bài được 6đ.", False),
+        ("Luận điểm 1 được 6½.", False),
+        ("Luận điểm 1 tốt,6.5.", False),
         # Existing band regexes match single-digit IELTS bands (0-9) only, so "10" is kept (not misread as band 1).
         ("Luận điểm 10 yếu.", True),
     ],
 )
 def test_775_extra_score_leakage_guards(sentence, keep):
-    from services.writing_band_consistency import strip_band_claims_text
+    from services.writing_band_consistency import _without_stale_claim, strip_attained_band_sentences, strip_band_claims_text
 
     if keep:
         assert strip_band_claims_text(sentence) == sentence
+        assert strip_attained_band_sentences(sentence, empty_fallback="") == sentence
+        assert _without_stale_claim(sentence, -1.0) == sentence
     else:
         assert strip_band_claims_text(sentence) == ""
+        assert strip_attained_band_sentences(sentence, empty_fallback="") == ""
+        assert _without_stale_claim(sentence, -1.0) is None

@@ -56,7 +56,7 @@ _NUMBERED_POINT = re.compile(
     re.IGNORECASE,
 )
 _OTHER_SCORE_LIKE = re.compile(
-    r"(?<![\d.,])[0-9](?:[.,]\d+)?(?!\w|[.,]\d|\s*(?:%|"
+    r"(?<!\d)(?<!\d[.,])[0-9](?:[.,]\d+)?(?!(?!đ(?!\w)|½)\w|[.,]\d|\s*(?:%|"
     r"(?:phút|câu|từ|đoạn|lần|ý|ví\s+dụ|lỗi|luận\s+điểm)(?!\w)))|rưỡi",
     re.IGNORECASE,
 )
