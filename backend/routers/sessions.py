@@ -2016,9 +2016,10 @@ async def _bg_finalize_full_test(session_ids: list) -> None:
             if session_ready:
                 await asyncio.to_thread(_complete_session_internal, sid)
             else:
+                failed_at = datetime.now(timezone.utc).isoformat()
                 await asyncio.to_thread(
-                    lambda s=sid: supabase_admin.table("sessions")
-                    .update({"status": "analysis_failed"})
+                    lambda s=sid, ts=failed_at: supabase_admin.table("sessions")
+                    .update({"status": "analysis_failed", "last_error_at": ts})
                     .eq("id", s)
                     .execute()
                 )
@@ -2029,9 +2030,10 @@ async def _bg_finalize_full_test(session_ids: list) -> None:
         except Exception as e:
             logger.error("[finalize_ft] complete failed for session=%s: %s", sid, e)
             try:
+                failed_at = datetime.now(timezone.utc).isoformat()
                 await asyncio.to_thread(
-                    lambda s=sid: supabase_admin.table("sessions")
-                    .update({"status": "analysis_failed"})
+                    lambda s=sid, ts=failed_at: supabase_admin.table("sessions")
+                    .update({"status": "analysis_failed", "last_error_at": ts})
                     .eq("id", s)
                     .execute()
                 )

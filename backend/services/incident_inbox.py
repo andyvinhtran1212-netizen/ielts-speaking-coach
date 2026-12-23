@@ -172,19 +172,31 @@ def _read_grading() -> tuple[dict, bool]:
     degraded, more_b = _paged(lambda: supabase_admin.table("sessions").select(_SESSION_COLS)
                               .eq("status", "grading_failed")
                               .order("started_at", desc=True).order("id", desc=True))
-    sessions = {str(s["id"]): s for s in with_code + degraded}
+    unfinalized, more_d = _paged(lambda: supabase_admin.table("sessions").select(_SESSION_COLS)
+                                 .eq("status", "analysis_failed")
+                                 .order("started_at", desc=True).order("id", desc=True))
+    base_sessions = {str(s["id"]): s for s in with_code + degraded}
     responses, more_c = _paged(lambda: supabase_admin.table("responses")
                                .select("id, session_id, stt_status, recorded_at, persisted_at, last_regraded_at")
                                .eq("grading_status", "failed").order("id", desc=True))
-    # Like /admin/alerts: a response of a session already listed is not counted twice.
-    pending = [r for r in responses if str(r.get("session_id") or "") not in sessions]
+    # Like /admin/alerts: a response of a session with error_code or grading_failed is not counted twice.
+    pending = [r for r in responses if str(r.get("session_id") or "") not in base_sessions]
+    # Mục 744: for analysis_failed sessions without error_code that have a failed response,
+    # keep the response row(s) so the existing step/fingerprint/state stay intact.
+    failed_response_sids = {str(r.get("session_id")) for r in pending if r.get("session_id")}
+    unfinalized_kept = [
+        s for s in unfinalized
+        if str(s["id"]) not in base_sessions
+        and str(s["id"]) not in failed_response_sids
+    ]
+    sessions = {**base_sessions, **{str(s["id"]): s for s in unfinalized_kept}}
     owners = {str(s["id"]): s for s in _in_chunks("sessions", _SESSION_COLS, "id",
                                                     (r.get("session_id") for r in pending))}
     pairs = [(r, owners.get(str(r.get("session_id")), {})) for r in pending]
     recovered = _recovered_session_ids(sessions.values())
     return (
         grouping.group_grading(sessions.values(), pairs, recovered_session_ids=recovered),
-        more_a or more_b or more_c,
+        more_a or more_b or more_c or more_d,
     )
 
 
