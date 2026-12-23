@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 
 import styles from './choice-group.module.css';
 import { cx } from './cx';
@@ -8,7 +8,7 @@ import { cx } from './cx';
 export type ChoiceOption = { value: string; label: string; disabled?: boolean };
 
 type Common = {
-  legend: string;
+  legend: ReactNode;
   options: readonly ChoiceOption[];
   /** Form field name; generated when omitted. */
   name?: string;

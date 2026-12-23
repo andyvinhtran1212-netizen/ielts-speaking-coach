@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { primaryReportWikiTarget } from '@/lib/grammar-checkup-review-links.mjs';
 import { grammarLessonSourcesText } from '@/lib/learning-labels.mjs';
@@ -216,7 +217,7 @@ export function GrammarCheckup() {
         <p className="gd-save">Câu trả lời được lưu sau mỗi câu · có thể quay lại sau</p>
         <section className="gd-question" aria-labelledby="gd-question-text">
           <div className="gd-question-meta"><span>{item.phase === 'BASELINE' ? 'Sàng lọc' : 'Xác nhận'}</span><span>Chọn một đáp án</span></div>
-          <h2 id="gd-question-text">{item.prompt}</h2>
+          <h2 id="gd-question-text"><InlineBold text={item.prompt} /></h2>
           <div className="gd-options" role="radiogroup" aria-label="Các lựa chọn">
             {item.options.map((option, index) => <button key={`${index}-${option}`} type="button" role="radio" className={selected === index ? 'is-selected' : ''} aria-checked={selected === index} onClick={() => setSelected(index)}><b>{String.fromCharCode(65 + index)}</b><span>{option}</span></button>)}
           </div>
