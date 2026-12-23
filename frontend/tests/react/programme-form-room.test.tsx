@@ -209,6 +209,47 @@ describe('failed answers go again by themselves (545)', () => {
     expect(sent()).toHaveLength(2);
   });
 
+  it('one answer refused for good, one failed for now: only the second goes again; the button sends the refused one', async () => {
+    await open();
+    let busy = true;
+    api.patchWith.mockImplementation(async (_url: string, body: { q_num: number }) => {
+      if (body.q_num === 1) throw Object.assign(new Error('bad'), { status: 422 });
+      if (busy) throw Object.assign(new Error('busy'), { status: 503 });
+      return {};
+    });
+    pick(/Cả hai/);
+    pick(/Tiếng Anh/);
+    await settle();
+    expect(sent()).toEqual([1, 2]);
+    await settle(2000);
+    expect(sent()).toEqual([1, 2, 2]);
+    busy = false;
+    await settle(600000);
+    expect(sent()).toEqual([1, 2, 2, 2]);
+    expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await settle(600000);
+    expect(sent()).toEqual([1, 2, 2, 2, 1]);
+  });
+
+  it.each([true, false])('the network returning does not re-send a refused answer, a changed one still goes (room: %s)', async (room) => {
+    await open(room);
+    api.patchWith.mockRejectedValue(Object.assign(new Error('bad'), { status: 422 }));
+    pick(/Cả hai/);
+    await settle();
+    await goOnline();
+    await settle(600000);
+    expect(sent()).toEqual([1]);
+    api.patchWith.mockRejectedValue(new TypeError('Failed to fetch'));
+    pick(/Ben/);
+    await settle();
+    expect(sent()).toEqual([1, 1]);
+    api.patchWith.mockResolvedValue({});
+    await goOnline();
+    await settle();
+    expect(sent()).toEqual([1, 1, 1]);
+  });
+
   it('signed out: neither the timer nor the network returning sends', async () => {
     await open();
     api.patchWith.mockRejectedValue(Object.assign(new Error('401'), { status: 401 }));

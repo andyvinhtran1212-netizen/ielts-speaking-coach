@@ -116,16 +116,19 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   // per question, and the questions whose save failed at least once since the page opened.
   const confirmedRef = useRef<Map<number, string>>(new Map());
   const everFailedRef = useRef<Set<number>>(new Set());
+  // Answers the server refused for good (422, 409…): only the learner sends them again.
+  const refusedRef = useRef<Set<number>>(new Set());
   const saveStatusTracker = useRef(createProgrammeSaveStatusTracker());
   const submitLock = useRef(false);
   // PROGRAMME-FORM-ONLINE-RESAVE-1: failed answers go again by themselves. The page
   // without the room re-saves only when the network returns; it never says it is retrying.
   const sessionLostRef = useRef(false);
   const [resaveWaiting, setResaveWaiting] = useState(false);
-  const resendRef = useRef<() => void>(() => undefined);
+  const resendRef = useRef<(byLearner: boolean) => void>(() => undefined);
+  const askedByLearnerRef = useRef(false);
   const [resave] = useState(() => createProgrammeResaveSchedule({
     delays: roomOn ? PROGRAMME_RESAVE_DELAYS_MS : [],
-    run: () => resendRef.current(),
+    run: () => resendRef.current(askedByLearnerRef.current),
     isOnline: () => navigator.onLine !== false,
     onWaiting: setResaveWaiting,
   }));
@@ -164,7 +167,11 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   }
   function savedState(next: 'idle' | 'saving' | 'saved' | 'error') {
     if (next === 'saved') { setLastSavedAt(new Date()); resave.stop(); }
-    else if (next === 'error') resave.progress();
+    else if (next === 'error') {
+      // Nothing to wait for when every answer left was refused for good.
+      const left = saveStatusTracker.current.retryable();
+      if (!left.length || left.some((qNum) => !refusedRef.current.has(qNum))) resave.progress();
+    }
     setSaveState(next);
   }
   const bindAudio = useCallback((element: HTMLAudioElement | null) => {
@@ -284,14 +291,19 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       const everFailed = new Set<number>();
       confirmedRef.current = confirmed;
       everFailedRef.current = everFailed;
+      const refused = new Set<number>();
+      refusedRef.current = refused;
       const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
         if (!current(scope)) throw new DOMException('Programme scope ended', 'AbortError');
         // Here, not when queued: an earlier write of this question may confirm in between.
         confirmed.delete(qNum);
+        refused.delete(qNum);
         try {
           await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
         } catch (error) {
           everFailed.add(qNum);
+          // 401 refuses the session, not the answer.
+          if (!isTransientSaveError(error) && row(error).status !== 401) refused.add(qNum);
           throw error;
         }
         confirmed.set(qNum, value);
@@ -388,12 +400,12 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   // Re-save what failed, once per question: an answer already in flight or still in its
   // typing delay sends itself. Nothing goes while submitting, after submitting, without
   // the write right or once signed out.
-  function resendFailed() {
+  function resendFailed(byLearner: boolean) {
     if (state.status !== 'ready' || !current(scopeRef.current) || !canWriteRef.current || submitLock.current || sessionLostRef.current) return;
     const tracker = saveStatusTracker.current;
     const touched = unsavedEntries(state.form.questions);
     tracker.splitFlushFailure(touched.filter(({ qNum, value }) => !roomOn || baseRef.current[qNum] !== value).map(({ qNum }) => qNum));
-    const failed = new Set(tracker.retryable().filter((qNum) => !pending.current[qNum]));
+    const failed = new Set(tracker.retryable().filter((qNum) => !pending.current[qNum] && (byLearner || !refusedRef.current.has(qNum))));
     for (const { qNum, value } of touched) if (failed.has(qNum)) void save(qNum, value);
     if (!failed.size && saveState === 'error' && tracker.status() === 'saved') savedState('saved');
   }
@@ -736,7 +748,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       saveState={saveState}
       resaveWaiting={resaveWaiting}
       lastSavedAt={lastSavedAt}
-      onRetrySave={() => resave.runNow()}
+      onRetrySave={() => { askedByLearnerRef.current = true; resave.runNow(); askedByLearnerRef.current = false; }}
       sections={sections}
       questions={navQuestions}
       currentQ={currentQ}
