@@ -173,8 +173,33 @@ export function normalizeMyCourses(raw, nowMs = Date.now()) {
   const activeOnlineCodes = new Set(
     onlineRows.filter((c) => c.state === 'active' && c.code).map((c) => c.code),
   );
-  // Hide expired online terms when the same course already has a running or future term.
-  const visibleOnline = onlineRows.filter((c) => !(c.state === 'expired' && c.code && activeOnlineCodes.has(c.code)));
+  // Hide expired online terms when a later term exists for the same course
+  // (running, future, or a more recently expired term). When every term is
+  // expired, keep only the latest-ending term (preferring canRenew on a tie).
+  const expiryMs = (c) => {
+    if (typeof c.expiresAt !== 'string' || !c.expiresAt) return Number.NEGATIVE_INFINITY;
+    const ms = Date.parse(c.expiresAt);
+    return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+  };
+  const latestExpiredByCode = new Map();
+  for (const c of onlineRows) {
+    if (c.state !== 'expired' || !c.code || activeOnlineCodes.has(c.code)) continue;
+    const prev = latestExpiredByCode.get(c.code);
+    if (!prev) {
+      latestExpiredByCode.set(c.code, c);
+      continue;
+    }
+    const curMs = expiryMs(c);
+    const prevMs = expiryMs(prev);
+    if (curMs > prevMs || (curMs === prevMs && !prev.canRenew && c.canRenew)) {
+      latestExpiredByCode.set(c.code, c);
+    }
+  }
+  const visibleOnline = onlineRows.filter((c) => {
+    if (c.state !== 'expired' || !c.code) return true;
+    if (activeOnlineCodes.has(c.code)) return false;
+    return latestExpiredByCode.get(c.code) === c;
+  });
   const sort = byUrgency(nowMs);
   const credits = raw.credits && typeof raw.credits === 'object' ? raw.credits : {};
   const byKind = credits.by_kind && typeof credits.by_kind === 'object' ? credits.by_kind : {};

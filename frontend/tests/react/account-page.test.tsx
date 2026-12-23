@@ -296,6 +296,34 @@ describe('/account', () => {
     }
   });
 
+  it('when two terms of one online course are both expired, shows one row with "Đăng ký lại" and no closed copy (611)', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      for (const slugs of [['writing-65', 'writing-65'], ['writing-v1', 'writing-v2']]) {
+        state.courses = coursesPayload({ items: [
+          course({
+            course_code: 'W65', product_slug: slugs[0], title: 'Writing 6.5 kỳ 1',
+            state: 'expired', days_left: 0, expires_at: '2026-09-14T00:00:00Z', can_renew: false,
+          }),
+          course({
+            course_code: 'W65', product_slug: slugs[1], title: 'Writing 6.5 kỳ 2',
+            state: 'expired', days_left: 0, expires_at: '2026-12-18T00:00:00Z', can_renew: true,
+          }),
+        ] });
+        state.credits = [{ balance: 0, items: [], next_cursor: null }];
+        await mount();
+        const online = screen.getByRole('region', { name: 'Khoá online' });
+        expect(within(online).getAllByRole('listitem')).toHaveLength(1);
+        expect(within(online).getByText('Writing 6.5 kỳ 2')).toBeTruthy();
+        expect(within(online).getByRole('link', { name: 'Đăng ký lại' })).toBeTruthy();
+        expect(within(online).queryByText('Khoá này hiện chưa mở đăng ký lại.')).toBeNull();
+        cleanup();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('G04 not there and the class read fails or is degraded: a warning, never "Bạn chưa ở lớp nào"', async () => {
     state.clsFails = true;
     await mount();

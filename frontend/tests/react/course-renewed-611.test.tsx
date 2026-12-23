@@ -78,6 +78,44 @@ describe('COURSE-RENEWED-TWO-ROWS-1 (#611 · D-722)', () => {
     expect(courses!.online.every((r) => r.canRenew === false)).toBe(true);
   });
 
+  it('/account model keeps only the latest expired term when all terms are expired (same product and two products)', () => {
+    const sameProduct = normalizeMyCourses({
+      items: [
+        {
+          course_code: 'W-65', product_slug: 'writing-65', title: 'Writing 6.5 kỳ 1',
+          kind: 'online', state: 'expired', starts_at: '2026-06-14T00:00:00Z', expires_at: '2026-09-14T00:00:00Z',
+          can_renew: false, credits: { balance: 0 },
+        },
+        {
+          course_code: 'W-65', product_slug: 'writing-65', title: 'Writing 6.5 kỳ 2',
+          kind: 'online', state: 'expired', starts_at: '2026-09-18T00:00:00Z', expires_at: '2026-12-18T00:00:00Z',
+          can_renew: true, credits: { balance: 0 },
+        },
+      ],
+    }, NOW_MS);
+    expect(sameProduct!.online).toHaveLength(1);
+    expect(sameProduct!.online[0].title).toBe('Writing 6.5 kỳ 2');
+    expect(sameProduct!.online[0].canRenew).toBe(true);
+
+    const twoProducts = normalizeMyCourses({
+      items: [
+        {
+          course_code: 'W-65', product_slug: 'writing-v1', title: 'Writing v1 cũ',
+          kind: 'online', state: 'expired', starts_at: '2026-06-14T00:00:00Z', expires_at: '2026-09-14T00:00:00Z',
+          can_renew: false, credits: { balance: 0 },
+        },
+        {
+          course_code: 'W-65', product_slug: 'writing-v2', title: 'Writing v2 mới',
+          kind: 'online', state: 'expired', starts_at: '2026-09-18T00:00:00Z', expires_at: '2026-12-18T00:00:00Z',
+          can_renew: true, credits: { balance: 0 },
+        },
+      ],
+    }, NOW_MS);
+    expect(twoProducts!.online).toHaveLength(1);
+    expect(twoProducts!.online[0].title).toBe('Writing v2 mới');
+    expect(twoProducts!.online[0].canRenew).toBe(true);
+  });
+
   it('CreditsEmptyNotice shows next-term date with no buy button or Contact Aver when future credits exist', () => {
     const { container } = render(
       <CreditsEmptyNotice
