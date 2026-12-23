@@ -1431,3 +1431,13 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | `backend/tests/test_admin_exam_preview.py::test_the_student_review_body_was_extracted_not_copied` (Reading `inspect.getsource` branch) | Same test now stubs `_assemble_reading_review` and calls both `review_reading_test_attempt` and `admin_preview_reading_test`, asserting both return the shared stub payload |
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves` (`_fetch_attempt_owned` / `is_sealed` substring check) | Same test now runs a non-owner request and asserts `403` with `_assemble_reading_review` uncalled; sealed `403` and confidence `409` ordering are verified in `backend/tests/test_reading_room_offloop_p2.py::test_review_gate_order_sealed_403_before_confidence_409_before_assemble` |
 | `backend/tests/test_review_notes.py::test_both_review_routes_return_my_flagged_q_nums` (Reading `inspect.getsource` branch) | Same test now calls `review_reading_test_attempt` as an anonymous share-link caller and asserts `my_flagged_q_nums` receives `user_id=None, anon_id="anon-cap-rn"` |
+
+## Reading shared-link offload — 2026-12-23 (mục 711 PR 3 / D-840)
+
+`boot_shared_reading_test` and `start_shared_reading_test_attempt` moved their sync DB bodies into worker helpers (`_boot_shared_reading_test_sync`, `_resolve_shared_start_test_sync`, `_start_shared_reading_test_attempt_sync`). Per `TESTPOLICY-0057`, the three source-inspection checks on those routes were retired and replaced by executed behavioural checks:
+
+| Retired source check | Replacement |
+|---|---|
+| `backend/tests/test_exam_only_content.py::test_reading_detail_and_share_are_gated` (share-link substring branch) | Same test now calls `GET /api/reading/test/share/TOK-PRIV/boot` with `is_public=False` and asserts `404` with neither `reading_passages` nor `reading_questions` queried (`_build_reading_test_detail` check kept) |
+| `backend/tests/test_exam_only_content.py::test_starting_a_shared_reading_attempt_is_gated` (`_test_is_public` substring check) | `backend/tests/test_reading_room_offloop_p3.py::test_start_shared_order_and_gates_before_maintenance_and_lock` case 5 asserts non-public share start returns `404` before maintenance/mint/lock and writes no attempt row |
+| `backend/tests/test_reading_share_attempt_rate_limit.py::test_authenticated_start_route_is_not_throttled` (`inspect.getsource` check) | Same test now spies on `_resolve_share` and asserts the 61st throttled request returns `429` before `_resolve_share` is called |

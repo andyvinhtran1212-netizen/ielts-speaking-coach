@@ -455,12 +455,14 @@ def test_start_shared_order_and_gates_before_maintenance_and_lock(env):
     assert env.trace == ["throttle"]
     env.throttle_error = None
 
-    # 5. Non-public paper 404 fires before maintenance / mint / lock.
+    # 5. Non-public paper 404 fires before maintenance / mint / lock and writes no attempt row.
     env.trace.clear()
+    attempts_before = len(env.db.rows("reading_test_attempts"))
     env.share_rows[TOKEN_1]["is_public"] = False
     res = _run(env, run_with_anon)
     assert res.status_code == 404
     assert env.trace == ["throttle", "resolve", "exam_allowed"]
+    assert len(env.db.rows("reading_test_attempts")) == attempts_before
     env.share_rows[TOKEN_1]["is_public"] = True
 
 

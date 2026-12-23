@@ -223,17 +223,54 @@ def test_the_three_browse_lists_filter_the_flag():
     assert '.eq("exam_only", False)' in _src("routers/writing_student.py")
 
 
-def test_reading_detail_and_share_are_gated():
+def test_reading_detail_and_share_are_gated(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    import httpx
+    from fastapi import FastAPI
+    from routers import reading_student as rs
+
     src = _src("routers/reading_student.py")
     # the shared gate exists and the detail builder calls it
     assert "def _assert_exam_content_allowed(" in src
     body = src[src.index("def _build_reading_test_detail("):]
     assert "_assert_exam_content_allowed(test, user_id, class_item, sitting_id=sitting_id)" in body[:900]
     assert body.index("_assert_exam_content_allowed(") < body.index("_require_test_unlocked(")
-    # …and the anonymous share route refuses outright: no user, no sitting, so
-    # there is nothing that could entitle it
-    share = src[src.index("async def boot_shared_reading_test("):]
-    assert 'if not _test_is_public(test):' in share[:900]
+
+    # …and the anonymous share boot refuses a non-public paper outright without reading passages/questions
+    queried_tables = []
+
+    class _FakeDB:
+        def table(self, name):
+            queried_tables.append(name)
+            return SimpleNamespace(
+                select=lambda *_a, **_k: self,
+                eq=lambda *_a, **_k: self,
+                execute=lambda: SimpleNamespace(data=[]),
+            )
+
+    monkeypatch.setattr(rs, "supabase_admin", _FakeDB())
+    monkeypatch.setattr(rs, "_resolve_share", lambda *_a, **_k: {
+        "id": "11111111-1111-1111-1111-111111111111",
+        "test_id": "TST-PRIVATE",
+        "status": "published",
+        "is_public": False,
+        "exam_only": True,
+        "metadata": {"share": {"token": "TOK-PRIV"}},
+    })
+    monkeypatch.setattr(rs, "_assert_exam_content_allowed", lambda *_a, **_k: {"attempt_purpose": "practice"})
+
+    app = FastAPI()
+    app.include_router(rs.router)
+
+    async def call_boot():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            return await client.get("/api/reading/test/share/TOK-PRIV/boot")
+
+    res = asyncio.run(call_boot())
+    assert res.status_code == 404
+    assert "reading_passages" not in queried_tables
+    assert "reading_questions" not in queried_tables
 
 
 def test_reading_detail_receives_the_caller():
@@ -606,15 +643,6 @@ def test_starting_a_reading_attempt_is_gated():
     assert "allow_admission=True" in seg
     # …and BEFORE anything is written, not after
     assert seg.index("_assert_exam_content_allowed") < seg.index(".insert(")
-
-
-def test_starting_a_shared_reading_attempt_is_gated():
-    """Anonymous by definition — there is no sitting that could entitle it."""
-    src = _src("routers/reading_student.py")
-    seg = src[src.index("async def start_shared_reading_test_attempt("):]
-    seg = seg[:seg.index("\n@")]
-    assert 'if not _test_is_public(test):' in seg
-    assert seg.index('_test_is_public') < seg.index(".insert(")
 
 
 def test_every_dictation_route_goes_through_the_one_gated_loader():
