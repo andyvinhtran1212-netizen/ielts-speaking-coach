@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminExerciseBook, draftProblem } from '@/components/exercise-book/admin-exercise-book';
 import { AdminExerciseBookGrants } from '@/components/exercise-book/admin-exercise-book-grants';
@@ -25,6 +25,12 @@ function spyApi(options: MockOptions = {}) {
 function renderWith(api: ExerciseBookApi, ui: React.ReactElement) {
   return render(<ExerciseBookApiProvider api={api}>{ui}</ExerciseBookApiProvider>);
 }
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 beforeEach(() => {
   auth.user.id = MOCK_IDS.owner_actor;
