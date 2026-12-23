@@ -5,11 +5,12 @@ import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { AdminV2Header, AdminV2Page, Button, Notice, adminV2MessageOf, adminV2Styles } from '@/components/admin/v2';
-import { ExamWorkflowSteps } from '@/components/admin/exam-workflow-steps';
+import { MockWorkflow } from '@/components/admin/mock-workflow';
 import { cx } from '@/components/ui/cx';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
   filterMockExams,
+  filterMockTestsByQuery,
   mockReviewEligible,
   mockReviewEligibilityUnknown,
   mockSectionLabel,
@@ -145,8 +146,7 @@ export function AdminMockTests() {
 
   const shown = useMemo(() => {
     const staged = filterMockExams(exams, stage) as Exam[];
-    const needle = query.trim().toLocaleLowerCase('vi');
-    return needle ? staged.filter((exam) => `${exam.code} ${exam.title}`.toLocaleLowerCase('vi').includes(needle)) : staged;
+    return filterMockTestsByQuery(staged, query) as Exam[];
   }, [exams, query, stage]);
   const counts = useMemo(() => ({
     draft: exams.filter((exam) => mockExamStage(exam) === 'draft').length,
@@ -271,12 +271,12 @@ export function AdminMockTests() {
         <div><span>Đã đóng</span><strong>{listUnknown ? '—' : counts.closed}</strong></div>
       </section>
 
-      <ExamWorkflowSteps stage={tab} notes={{ '04': 'Quét thu & đối chiếu', '06': 'Công bố kết quả đã duyệt' }} />
+      <MockWorkflow current={tab} />
 
       {error && (
         <Notice
           kind="error"
-          title={exams.length ? 'Không làm mới được; đang giữ snapshot cũ.' : 'Không tải được danh sách đề.'}
+          title={exams.length ? 'Không làm mới được; đang giữ dữ liệu đã tải.' : 'Không tải được danh sách đề.'}
           action={<Button size="sm" variant="secondary" onClick={() => reloadRef.current()}>Thử lại</Button>}
         >{error}</Notice>
       )}

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { AdminV2Header, AdminV2Page, Button, Notice, PageState, adminV2MessageOf as messageOf, adminV2Styles } from '@/components/admin/v2';
-import { ExamWorkflowSteps } from '@/components/admin/exam-workflow-steps';
+import { MockWorkflow } from '@/components/admin/mock-workflow';
 import { cx } from '@/components/ui/cx';
 import {
   clockSeconds,
@@ -71,7 +71,7 @@ function SectionCell({ section }: { section?: StudentSection }) {
   if (section.state === 'waiting') return <span className="mlv-cell"><i className="mlv-dot is-waiting" /><span className="mlv-cell-note">chờ mở</span></span>;
   if (section.state === 'missed') return <span className="mlv-cell"><i className="mlv-dot is-missed" /><b className="mlv-flag is-blank">chưa thu</b></span>;
   if (section.state === 'submitted') return <span className="mlv-cell"><i className="mlv-dot is-submitted" /><span className="mlv-cell-note">nộp {fmtTime(section.submittedAt)}</span></span>;
-  if (!section.live) return <span className="mlv-cell"><i className="mlv-dot is-working" /><span className="mlv-cell-note">đang làm · chưa có tín hiệu live</span></span>;
+  if (!section.live) return <span className="mlv-cell"><i className="mlv-dot is-working" /><span className="mlv-cell-note">đang làm · chưa có tín hiệu trực tiếp</span></span>;
   return <span className="mlv-cell"><i className="mlv-dot is-working" /><span className="mlv-cell-number">{section.answered == null ? '—' : section.answered}{section.total ? `/${section.total}` : ''}</span>{section.answered === 0 ? <b className="mlv-flag is-blank">trắng</b> : section.stalled ? <b className="mlv-flag is-stalled">im</b> : null}{section.lastActivityAt && <span className="mlv-cell-note">{fmtTime(section.lastActivityAt)}</span>}</span>;
 }
 
@@ -118,7 +118,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       return normalized;
     } catch (caught) {
       if (request === requestRef.current && accountRef.current === account && selectedRef.current === wanted) {
-        setRefreshError(`${snapshotRef.current ? 'Không làm mới được; đang giữ snapshot cũ. ' : 'Không tải được phòng thi. '}${messageOf(caught)}`);
+        setRefreshError(`${snapshotRef.current ? 'Không làm mới được; đang giữ dữ liệu đã tải. ' : 'Không tải được phòng thi. '}${messageOf(caught)}`);
         setVoidTarget(null);
       }
       return null;
@@ -201,7 +201,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       try { await operation(); } catch (caught) { operationError = caught; }
       const canonical = await loadSnapshot(examId);
       if (!canonical) {
-        setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái backend. Không thao tác lại; tải lại để đối chiếu.' });
+        setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái hệ thống. Không thao tác lại; tải lại để đối chiếu.' });
         return false;
       }
       if (postcondition(canonical)) {
@@ -292,10 +292,10 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
           <AdminV2Header
             eyebrow="Mock Test · Phòng điều hành"
             title="Phòng thi live"
-            subtitle="Nhìn nhanh ai đang làm, ai cần hỗ trợ và chỉ chuyển phần sau khi máy chủ xác nhận đã thu đủ."
+            subtitle="Nhìn nhanh ai đang làm, ai cần hỗ trợ; chỉ chuyển phần khi hệ thống đã xác nhận thu đủ bài."
             actions={<><Button variant="secondary" href="/admin/mock-exams">Quản lý & giao đề</Button><Button variant="secondary" href="/admin/mock-tests?tab=review">Nhận & chấm bài</Button></>}
           />
-          <ExamWorkflowSteps stage="live" />
+          <MockWorkflow current="live" />
         </>}
 
       <section className="mlv-toolbar" aria-label="Điều khiển cập nhật">

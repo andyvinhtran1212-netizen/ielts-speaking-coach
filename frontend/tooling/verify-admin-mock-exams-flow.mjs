@@ -193,7 +193,7 @@ await listeningPicker.getByLabel('Listening · tìm toàn bộ kho').fill('');
 await listeningPicker.getByText('1–25 / 231').waitFor();
 await listeningPicker.locator('select').selectOption('lis-1');
 await page.getByRole('button', { name: 'Lưu đề nháp' }).click();
-await page.getByText('Đã tạo đề nháp từ dữ liệu backend.').waitFor();
+await page.getByText('Đã tạo đề nháp từ dữ liệu hệ thống.').waitFor();
 await page.getByRole('button', { name: 'Tạo đề mới' }).click();
 const createRequest = requests.find((item) => item.method === 'POST' && item.path === '/admin/mock-exams');
 check('create retake gửi cohort null và reconcile bằng GET', createRequest?.body?.exam_mode === 'retake' && createRequest?.body?.cohort_id === null && requests.filter((item) => item.method === 'GET' && item.path === '/admin/mock-exams').length >= 2);
