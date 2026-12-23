@@ -4888,9 +4888,9 @@
       var cached = _ftPartCache[target.sessionId];
       if (!cached || !Array.isArray(cached.questions) || !cached.questions.length) {
         showState('loading');
-        var sess = await window.api.get('/sessions/' + encodeURIComponent(target.sessionId));
+        var sess = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(target.sessionId), generation);
         if (!_playerActive || generation !== _playerGeneration) return;
-        var qs = await window.api.get('/sessions/' + encodeURIComponent(target.sessionId) + '/questions');
+        var qs = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(target.sessionId) + '/questions', generation);
         if (!_playerActive || generation !== _playerGeneration) return;
         var partMax = FULL_TEST_Q_COUNT[sess && sess.part] || (qs ? qs.length : 0);
         _cacheFtPart(target.sessionId, sess, (qs || []).slice(0, partMax));
@@ -4917,6 +4917,7 @@
       _showPrep();
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return;
+      _ftReRecordQueue.unshift(target);
       _restoreFtReturn();
       showState('completion');
       _setFullTestCompletionPhase('error', err);
@@ -4946,7 +4947,7 @@
     try {
       for (var u = 0; u < uniqueSessions.length; u++) {
         var checkSid = uniqueSessions[u];
-        var sess = await window.api.get('/sessions/' + encodeURIComponent(checkSid));
+        var sess = await _ftGetWithTimeout('/sessions/' + encodeURIComponent(checkSid), generation);
         if (!_playerActive || generation !== _playerGeneration) return;
         var st = sess && sess.status ? String(sess.status).trim() : '';
         if (st && st !== 'in_progress') {

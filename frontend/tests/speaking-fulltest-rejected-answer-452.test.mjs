@@ -288,6 +288,7 @@ function createHarness({ sessions, questionsBySession, finalizeImpl, submitImpl,
           chain: _ftAllSessionIds.slice(),
           reRecordActive: _ftReRecordActive,
           remainingQueue: _ftReRecordQueue.length,
+          currentQuestionId: _currentQ ? _currentQ.id : null,
         };
       },
       finalize: _fireAndForgetFullTestGrading,
@@ -1077,5 +1078,100 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     assert.equal(snap.retryVisible, true);
     assert.equal(snap.retryDisabled, false);
     assert.equal(snap.retryLabel, 'Thử kiểm tra lại');
+  });
+
+  test('R3-9: hanging GET in reRecordRejectedAnswer times out, releases guard, keeps rejected list, and retry opens target', async () => {
+    let aborted = false;
+    let hangNext = false;
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const p1Session = makeSession('p1', 1, 'in_progress', ['p1-q1']);
+    const p2Session = makeSession('p2', 2, 'in_progress', ['p2-q1']);
+    const h = createHarness({
+      sessions: {
+        p1: (opts) => {
+          if (hangNext) {
+            hangNext = false;
+            return new Promise(() => {
+              if (opts && opts.signal) {
+                opts.signal.addEventListener('abort', () => { aborted = true; });
+              }
+            });
+          }
+          return p1Session;
+        },
+        p2: p2Session,
+      },
+      questionsBySession: { p1: q1, p2: q2 },
+      getTimeoutMs: 25,
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p2' });
+    h.controller.replaceChain(['p1', 'p2']);
+    h.app.__test.setChain(['p1', 'p2'], 2, p2Session, q2, 0);
+
+    await h.app.__test.finalize();
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    hangNext = true;
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(aborted, true);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+    assert.equal(h.lastCompletion().statusTone, 'error');
+    assert.equal(h.lastCompletion().reRecordVisible, true);
+
+    // Retry works because _ftReRecordChecking was released in finally.
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(h.app.__test.getState().reRecordActive, true);
+    assert.equal(h.app.__test.getState().sessionId, 'p1');
+    assert.equal(h.app.__test.getState().currentQuestionId, 'p1-q2');
+  });
+
+  test('R3-10: hanging GET in _openNextReRecordTarget times out without dropping target from queue, and retry opens it', async () => {
+    let aborted = false;
+    let p1Reads = 0;
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const p1Session = makeSession('p1', 1, 'in_progress', ['p1-q1']);
+    const p2Session = makeSession('p2', 2, 'in_progress', ['p2-q1']);
+    const h = createHarness({
+      sessions: {
+        p1: (opts) => {
+          p1Reads += 1;
+          // Call 1: reRecordRejectedAnswer() receipt check succeeds.
+          // Call 2: _openNextReRecordTarget() GET /sessions/p1 hangs.
+          if (p1Reads === 2) {
+            return new Promise(() => {
+              if (opts && opts.signal) {
+                opts.signal.addEventListener('abort', () => { aborted = true; });
+              }
+            });
+          }
+          return p1Session;
+        },
+        p2: p2Session,
+      },
+      questionsBySession: { p1: q1, p2: q2 },
+      getTimeoutMs: 25,
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p2' });
+    h.controller.replaceChain(['p1', 'p2']);
+    h.app.__test.setChain(['p1', 'p2'], 2, p2Session, q2, 0);
+    // Reject p1-q2 via controller directly so _ftPartCache['p1'] is still empty.
+    h.controller.markServerConfirmed('p1', ['p1-q1']);
+    h.controller.replaceRejected([
+      { sessionId: 'p1', questionId: 'p1-q2', part: 1, code: 'missing_response' },
+    ]);
+
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(aborted, true);
+    assert.equal(h.lastCompletion().statusTone, 'error');
+    assert.equal(h.lastCompletion().reRecordVisible, true);
+    assert.equal(h.controller.getSnapshot().rejectedCount, 1);
+
+    // Retry reRecordRejectedAnswer() opens the exact target without losing it.
+    await h.app.reRecordRejectedAnswer();
+    assert.equal(h.app.__test.getState().reRecordActive, true);
+    assert.equal(h.app.__test.getState().sessionId, 'p1');
+    assert.equal(h.app.__test.getState().currentQuestionId, 'p1-q2');
   });
 });
