@@ -28,9 +28,9 @@ it('keeps the T2 address on three complete rows and saves both numbered fields i
   const college = await screen.findByRole('textbox', { name: 'Answer 3', exact: true });
   const street = screen.getByRole('textbox', { name: 'Answer 4', exact: true });
   expect(college.closest('.ielts-form-row')).not.toBe(street.closest('.ielts-form-row'));
-  expect(street.closest('.ielts-form-row')?.textContent).toContain('Street');
-  expect(street.closest('.ielts-form-row')?.textContent).not.toContain('First floor');
-  expect(screen.getByText('First floor, Room T347')).toBeTruthy();
+  expect(street.closest('.ielts-form-row')?.textContent).toContain('Betuvo');
+  expect(street.closest('.ielts-form-row')?.textContent).not.toContain('Kuzar pisud');
+  expect(screen.getByText('Kuzar pisud, Nuga T347')).toBeTruthy();
   fireEvent.change(college, { target: { value: 'college' } });
   fireEvent.change(street, { target: { value: 'New' } });
   expect((college as HTMLInputElement).value).toBe('college');
@@ -41,7 +41,7 @@ it('keeps the T2 address on three complete rows and saves both numbered fields i
 it('restores the control-group premise before T3 Q28 and retains all five answer slots and A–H options', async () => {
   preview(fixture.listening_t3, 3);
   const flow = await screen.findByRole('list', { name: 'Flow chart stages' });
-  const premise = within(flow).getByText(/Feed group A ordinary mouse food/);
+  const premise = within(flow).getByText(/Pubi pegav A zenerilu patob livi/);
   const q28 = screen.getByRole('combobox', { name: 'Answer 28', exact: true });
   expect(premise.compareDocumentPosition(q28) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(flow).getAllByRole('combobox')).toHaveLength(5);
@@ -59,11 +59,11 @@ it('keeps T4 recommendations whole and attaches the wildlife example to the reco
   expect(flatSlots).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
   const view = preview(fixture.listening_t4, 4);
   await screen.findByRole('textbox', { name: 'Answer 31', exact: true });
-  expect(screen.getByRole('textbox', { name: 'Answer 31', exact: true }).closest('li')?.textContent).not.toContain('aim to capture');
-  expect(screen.getByRole('textbox', { name: 'Answer 33', exact: true }).closest('li')?.textContent).toContain('increase resistance to');
-  expect(screen.getByRole('textbox', { name: 'Answer 36', exact: true }).closest('li')?.textContent).toContain('endangered by keeping');
+  expect(screen.getByRole('textbox', { name: 'Answer 31', exact: true }).closest('li')?.textContent).not.toContain('tom to zelotar');
+  expect(screen.getByRole('textbox', { name: 'Answer 33', exact: true }).closest('li')?.textContent).toContain('tinobila runosipaku to');
+  expect(screen.getByRole('textbox', { name: 'Answer 36', exact: true }).closest('li')?.textContent).toContain('pibesikepi by ropavim');
   const example = screen.getByRole('textbox', { name: 'Answer 38', exact: true });
-  expect(example.closest('li')?.parentElement?.closest('li')?.textContent).toContain('of recovery by attracting animals and birds');
+  expect(example.closest('li')?.parentElement?.closest('li')?.textContent).toContain('of lilomafo by sizadabemi vikagos and zanes');
   expect(view.container.querySelectorAll('.ielts-notes-list input')).toHaveLength(10);
   cleanup();
   const review = render(<ReviewQuestionContext value={{ template: fixture.listening_t4.payload.template }} />);

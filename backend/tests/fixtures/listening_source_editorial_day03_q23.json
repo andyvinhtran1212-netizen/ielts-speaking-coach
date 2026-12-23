@@ -1,19 +1,19 @@
 {
   "printed_key": {
-    "answer": "leaves class quickly",
+    "answer": "darers dudus zutikuv",
     "source_pdf_page": 399,
     "source_ocr_line_index_1_based": 24,
     "evidence_tier": "SURVIVING_PRINTED_KEY_PARSED_REVIEW_REQUIRED",
     "visual_correction": false,
     "source_lines": []
   },
-  "answer": "leaves class",
+  "answer": "darers dudus",
   "evidence": [
     {
       "source_kind": "printed_transcript",
       "pdf_page": 252,
       "line_index_1_based": 12,
-      "quote": "everyone leaves class quickly",
+      "quote": "linekupa darers dudus zutikuv",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": null,
@@ -30,11 +30,11 @@
       "end": null
     }
   ],
-  "why_vi": "Key leaves class quickly có BA từ, vượt giới hạn. Leaves class gồm hai từ, giữ hành động ra khỏi lớp. Leaves quickly cũng có hai từ và là một cách rút gọn đúng ngữ pháp; leaves class không phải đáp án biên tập duy nhất.",
+  "why_vi": "Nội dung minh hoạ 54.",
   "distractors": [],
-  "paraphrase_vi": "Key leaves class quickly có BA từ, vượt giới hạn. Leaves class gồm hai từ, giữ hành động ra khỏi lớp.",
-  "trap_vi": "Quickly là trạng từ; bỏ nó là đề xuất biên tập, không phải trích nguyên key.",
-  "format_vi": "Không quá 2 từ.",
-  "source_answer_warning_vi": "Nguồn có vấn đề cần rà soát; chỉ dùng tự đối chiếu, không chấm tự động.",
-  "next_action_vi": "Giữ câu không chấm; chọn cách sửa biên tập và kiểm duyệt lại toàn câu trước khi mở chấm tự động."
+  "paraphrase_vi": "Nội dung minh hoạ 55.",
+  "trap_vi": "Nội dung minh hoạ 56.",
+  "format_vi": "Nội dung minh hoạ 57.",
+  "source_answer_warning_vi": "Nội dung minh hoạ 58.",
+  "next_action_vi": "Nội dung minh hoạ 59."
 }

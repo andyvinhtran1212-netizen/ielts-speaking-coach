@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
-it('opens the real Q12 second slot with shared script, translation and rationale while retaining its answer and own replay', async () => {
+it('opens the Q12 second slot with shared script, translation and rationale while retaining its answer and own replay', async () => {
   const raw = structuredClone(fixture.group_review);
   const before = JSON.stringify(raw);
   getWith.mockResolvedValue(raw);
@@ -28,9 +28,9 @@ it('opens the real Q12 second slot with shared script, translation and rationale
   fireEvent.click(view.container.querySelector('#listening-review-q-12 .lr-card__top')!);
   const card = view.container.querySelector('#listening-review-q-12')!;
   expect(card.textContent).toContain('Lời giải chung cho câu 11, 12.');
-  expect(card.textContent).toContain('never consume mushrooms picked by friends or neighbours');
-  expect(card.textContent).toContain('Đừng bao giờ ăn nấm do bạn bè hay hàng xóm hái');
-  expect(card.textContent).toContain('Dan gives exactly two warnings');
+  expect(card.textContent).toContain('The lepip neniv to');
+  expect(card.textContent).toContain(fixture.group_review.review[0].solution.translation_vi);
+  expect(card.textContent).toContain(fixture.group_review.review[0].solution.why_correct);
   expect(card.querySelector('.lr-sol__empty')).toBeNull();
   expect(card.textContent).not.toMatch(/chưa có lời giải chi tiết/i);
   expect(card.querySelector('.lr-card__ans.is-correct code')?.textContent).toBe('{B, C}');
@@ -47,7 +47,7 @@ it('shows the accepted Cam19 C/E set beside a correct reversed E/C response with
   raw.score = 2;
   raw.max_score = 2;
   raw.review = raw.review.map((row, i) => ({ ...row, q_num: 17 + i,
-    prompt: 'Which TWO things does David say about the lifeboat volunteer training?',
+    prompt: 'Which TWO things does the speaker say about the kite club?',
     correct: true, expected: i ? 'E' : 'C', user_answer: i ? 'C' : 'E',
     question_context: { ...row.question_context, question_id: `ed852bcc-b3c3-57a5-bf60-278d7c4adce2:${17 + i}` },
   }));
@@ -61,7 +61,7 @@ it('shows the accepted Cam19 C/E set beside a correct reversed E/C response with
   expect(JSON.stringify(raw)).toBe(before);
 });
 
-it.each(fixture.editorial_scripts)('renders the exact captured Script at Q$q_num with editorial language retained', async ({ q_num, script }) => {
+it.each(fixture.editorial_scripts)('renders the Script at Q$q_num with editorial language retained', async ({ q_num, script }) => {
   const raw = structuredClone(fixture.group_review);
   raw.review = [{ ...raw.review[0], q_num, question_type: 'gap_fill', solution: { script } }];
   raw.sections = [{ section_num: 2, title: 'Section 2', theme: '', transcript: '**Narrator:** Hopefully that[will]change; [I] saw birds [alight]. [emotion:hopeful] [pause:1s]' }];
@@ -71,8 +71,8 @@ it.each(fixture.editorial_scripts)('renders the exact captured Script at Q$q_num
   fireEvent.click(view.container.querySelector(`#listening-review-q-${q_num} .lr-card__top`)!);
   const rendered = view.container.querySelector('.lr-sol__sec--script')!.textContent!;
   const word = q_num === 21 ? 'I' : q_num === 27 ? 'will' : 'alight';
-  const expectedPhrase = q_num === 21 ? 'especially as I had so many people'
-    : q_num === 27 ? 'Hopefully that will change.' : 'birds are alight on roads';
+  const expectedPhrase = q_num === 21 ? 'galalekelo as I had so dafe pavapo'
+    : q_num === 27 ? 'Lupedarut that will belebi.' : 'zanes are alight on geves';
   expect(rendered).toContain(expectedPhrase);
   expect(rendered).not.toContain(`[${word}]`);
   const transcript = view.container.querySelector('.lr-transcript__body')?.textContent || '';
@@ -96,7 +96,7 @@ it('keeps known speaker/stress cues readable while hiding emotion and pause cont
 
 it('shows an mcq_multi question once on an opened card when the instruction also carries it (PC-J211, B20-T4 Q21–22)', async () => {
   const raw = structuredClone(fixture.group_review);
-  const question = 'Which TWO benefits for children of learning to write did BOTH students find surprising?';
+  const question = 'Which TWO features of the kite club did BOTH students like?';
   raw.review = raw.review.map((row: any, i: number) => ({ ...row, q_num: 21 + i, prompt: question,
     question_context: { ...row.question_context, question_id: `728216be-2118-5cab-b063-9f19b7ebfc8e:${21 + i}`,
       instruction: `Choose TWO letters, A–E.\n${question}` },
@@ -112,7 +112,7 @@ it('shows an mcq_multi question once on an opened card when the instruction also
 
 it('keeps a no-solution mcq_multi card context visible while unopened and still shows its question once (PC-J488: RV-02 + PC-J211)', async () => {
   const raw = structuredClone(fixture.group_review);
-  const question = 'Which TWO benefits for children of learning to write did BOTH students find surprising?';
+  const question = 'Which TWO features of the kite club did BOTH students like?';
   raw.review = raw.review.map((row: any, i: number) => ({ ...row, q_num: 21 + i, prompt: question, solution: {},
     question_context: { ...row.question_context, question_id: `728216be-2118-5cab-b063-9f19b7ebfc8e:${21 + i}`,
       instruction: `Choose TWO letters, A–E.\n${question}` },

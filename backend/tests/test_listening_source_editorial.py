@@ -4,11 +4,31 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
+from services import listening_source_editorial as editorial
 from services.listening_source_collection import source_explanation
 from services.listening_programme_feedback import build_guided_feedback
 
 
 ITEM = "80-days:day-03:main:q-23"
+REVISED_WHY = "Invented revision: 'folds the kite' and 'folds quickly' both keep the action."
+
+
+@pytest.fixture(autouse=True)
+def invented_revision(monkeypatch):
+    """The real revision text is content; bind an invented one the same way."""
+    rows = {ITEM: {"source_explanation_sha256": editorial.explanation_digest(original()),
+                   "changes": {"paraphrase_vi": "", "why_vi": REVISED_WHY}}}
+    for row in unresolved():
+        rows[row["item_id"]] = {
+            "source_explanation_sha256": editorial.explanation_digest(row["explanation"]),
+            "changes": {"next_action_vi": f"Bước tiếp theo minh hoạ cho {row['item_id']}."}}
+    monkeypatch.setattr(editorial, "_revision", lambda: rows)
+
+
+def unresolved():
+    return json.loads((Path(__file__).parent / "fixtures/listening_source_editorial_unresolved.json").read_text())
 
 
 def original():
@@ -19,7 +39,7 @@ def test_reviewed_text_preserves_ambiguous_two_word_answer_and_source_key():
     before = original()
     after = source_explanation(before, item_id=ITEM)
     assert after["paraphrase_vi"] == ""
-    assert "leaves class" in after["why_vi"].lower() and "leaves quickly" in after["why_vi"].lower()
+    assert after["why_vi"] == REVISED_WHY
     for field in ("answer", "printed_key", "evidence", "source_answer_warning_vi"):
         assert after[field] == before[field]
     assert before["paraphrase_vi"]  # Delivery did not mutate the stored object.
@@ -43,16 +63,16 @@ def test_guided_feedback_refreshes_only_the_revealed_source_item():
         "questions": [{"q_num": 1, "source_item_id": ITEM, "response_type": "short_answer",
                        "evaluation_mode": "self_review"}],
         "self_review": {"1": {
-            "reference_answers": ["leaves class"], "rationale": "Keep the action.",
+            "reference_answers": ["folds the kite"], "rationale": "Keep the action.",
             "explanation": original(), "review_status": "AMBIGUOUS",
             "review_accepted": True, "reviewer": "independent-source-reviewer",
         }},
         "controlled_transcripts": {"hidden": [{"text": "UNREVEALED_TRANSCRIPT"}]},
     }}]
-    feedback = build_guided_feedback(1, "leaves quickly", rows, "allowed", source_required=True)
+    feedback = build_guided_feedback(1, "folds quickly", rows, "allowed", source_required=True)
     assert feedback["correct"] is None
     assert feedback["explanation"]["paraphrase_vi"] == ""
-    assert "leaves quickly" in feedback["explanation"]["why_vi"].lower()
+    assert feedback["explanation"]["why_vi"] == REVISED_WHY
     assert "UNREVEALED_TRANSCRIPT" not in str(feedback)
 
 
@@ -62,7 +82,7 @@ def test_every_unresolved_source_item_keeps_a_useful_next_action_in_study_api(mo
     from fastapi import FastAPI
     from routers import listening_source_collection as router
 
-    rows = json.loads((Path(__file__).parent / "fixtures/listening_source_editorial_unresolved.json").read_text())
+    rows = unresolved()
     assert len(rows) == 43
     lessons = {}
     for row in rows:

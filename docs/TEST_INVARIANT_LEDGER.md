@@ -1445,3 +1445,10 @@ The Speaking bank, the Writing batch and the Vocabulary pilot leave the public r
 | `backend/tests/test_reviewed_speaking_bank.py`, `test_import_speaking_bank_admin.py` over the real bank | Same importer and build checks over an invented bank, plus a build that stops when a topic has no edited prompts |
 | `backend/tests/test_import_writing_prompts.py`: scope, image list, seed quotes, retired place names and review flags of the real batch | None here: they check the content, not the importer. Every validator, planning and storage check stays, over an invented batch |
 | `backend/tests/test_vocab_units.py`, `test_vocab_context_links.py`, `test_vocab_speaking_recommendations.py`: counts, probes and signal states of the real pilot | Validator, grader and signal-matching checks over an invented pilot |
+
+Fixtures captured from live papers now hold invented words in the same structure: same keys, question numbers, slots, option letters, hashes and timings. The tests over them keep their assertions, with the new wording.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_listening_source_editorial.py` over the real revision file | Same checks, with an invented revision bound to the fixture by the same digest |
+| `backend/tests/test_mock_remaining_content_repairs.py` wording of the authored solution steps | Same file: the solution keeps its paragraph, excerpt, steps and trap analysis |

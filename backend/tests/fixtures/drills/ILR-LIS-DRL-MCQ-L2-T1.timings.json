@@ -1,7 +1,7 @@
 {
   "test_id": "ILR-LIS-DRL-MCQ-L2-T1",
   "generated_at": "2026-06-19T21:51:52",
-  "timebase": "seconds",
+  "timebase": "fobiros",
   "method": "render-exact",
   "full_test": {
     "file": "full_test.mp3",

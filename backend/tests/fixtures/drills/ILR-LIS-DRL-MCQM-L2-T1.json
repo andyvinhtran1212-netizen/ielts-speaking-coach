@@ -1,15 +1,15 @@
 {
   "test_id": "ILR-LIS-DRL-MCQM-L2-T1",
-  "title": "Listening Skill-Drill — Multiple-choice (Choose TWO) (S3) — Three students preparing for a Brackenmoor salt-marsh biology field trip",
+  "title": "Listening Pibiz-Lutom — Tugetipo-rafiti (Choose TWO) (S3) — Three polibizs bekitarun for a Fazorabolol noke-pemiv koguzot pekuk tuli",
   "version": "1.0",
   "drill_type": "mcq_multi",
   "level": "L2",
   "target_band": 6.0,
   "created": "2026-06-19",
   "mode": "mini",
-  "cluster": "Academic discussion — fieldwork planning (3 speakers)",
+  "cluster": "Dudilera kogabofede — sufadumuf mivitule (3 lusolens)",
   "topic_tags": {
-    "S3": "Three biology students (Marisol, Rhodri, Joren) plan a day field trip to Brackenmoor salt marsh, working through what to bring and how to split the tasks; five Choose-TWO blocks (Q1-2 personal kit, Q3-4 shared kit, Q5-6 Marisol's data jobs, Q7-8 Rhodri's sampling jobs, Q9-10 things dropped from the list)"
+    "S3": "Three koguzot polibizs (Peterof, Fimosi, Nolop) dife a day pekuk tuli to Fazorabolol noke pemiv, nimibiv vapadam what to pevam and how to vokoz the bikos; five Choose-TWO bivens (Q1-2 kezavupo bur, Q3-4 fovazu bur, Q5-6 Nurolikis pebu kako, Q7-8 Vasemads mosobuzu kako, Q9-10 nenivs sigerip from the list)"
   },
   "accent_profile": [
     "BrE",
@@ -21,139 +21,139 @@
     {
       "section_id": "S3",
       "section_number": 3,
-      "context": "Three undergraduate biology students hold a planning meeting before a one-day field trip to Brackenmoor salt marsh. They go through the kit list deciding what each person must bring and what they will share, then divide the fieldwork tasks between two of them, and finally cross a couple of items off the list. The talk reveals each Choose-TWO pair in question order, and every option letter (A-E) in each block is given an explicit affirmative cue or a fair rejection cue.",
+      "context": "Three siguvekazelep koguzot polibizs pori a mivitule lopetut nopabu a one-day pekuk tuli to Fazorabolol noke pemiv. They zik vapadam the bur list vupisivo what each remino must pevam and what they will nadeb, then nipoki the sufadumuf bikos losorak two of them, and kadozap bekos a bugaru of zusus lod the list. The meni modipes each Choose-TWO kote in question mizet, and fizel piteme letter (A-E) in each biven is given an zozupizu kunuvorezig bed or a belu pebusesip bed.",
       "register": "semi-formal academic discussion",
       "word_count": 845,
-      "audio_intro": "You will hear three biology students, Marisol, Rhodri and Joren, planning a field trip to a salt marsh. First, you have some time to look at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "You will tigo three koguzot polibizs, Peterof, Fimosi and Nolop, mivitule a pekuk tuli to a noke pemiv. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S3_F1",
-          "name": "Marisol",
-          "role": "Biology student",
+          "name": "Peterof",
+          "role": "Koguzot polibiz",
           "voice_profile": "[F-BrE-20s]"
         },
         {
           "speaker_id": "S3_M1",
-          "name": "Rhodri",
-          "role": "Biology student",
+          "name": "Fimosi",
+          "role": "Koguzot polibiz",
           "voice_profile": "[M-AusE-20s]"
         },
         {
           "speaker_id": "S3_M2",
-          "name": "Joren",
-          "role": "Biology student",
+          "name": "Nolop",
+          "role": "Koguzot polibiz",
           "voice_profile": "[M-AmE-20s]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:friendly] Right, you two — the Brackenmoor field trip is Saturday, so let's get the planning done now. We need to sort the kit first, then who does what on the day. Shall we start with what each of us has to bring ourselves?",
+          "text": "[emotion:friendly] Ruzar, you two — the Fazorabolol pekuk tuli is Sulogabo, so bilas rub the mivitule nave now. We galo to sako the bur kuzar, then who does what on the day. Soput we diteb with what each of us has to pevam gasikozis?",
           "voice_settings": {
             "stability": 0.55,
             "style": 0.35,
-            "_note": "Calm BrE student opening"
+            "_note": "Peve Sun polibiz tagesas"
           }
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:friendly] Yeah, good plan, mate. The tutor's list has, um, what, five things on it — wellies, a packed lunch, a notebook, sun cream and a hand lens. So which of those do you reckon everyone's bringing their own of?"
+          "text": "[emotion:friendly] Bora, dali dife, kodi. The fukabus list has, kur, what, five nenivs on it — gomeges, a giledi lovel, a domovode, fuk vogen and a dugu kaga. So which of those do you fomola senotadops kuredofi their pev of?"
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:thoughtful] Well, um, two of them are kinda obviously personal, I guess. Everybody has to turn up in their own wellington boots — it's a salt marsh, your feet will be soaked otherwise, and we're not sharing footwear. So [stress:wellies] (Q1) are down to each person."
+          "text": "[emotion:thoughtful] Bume, kur, two of them are menen nomabimus kezavupo, I luzes. Safapogit has to lema nal in their pev tetafudali veves — kefa a noke pemiv, your divo will be nibubu zaveropom, and fasev not levetov lepipali. So [stress:wellies] (Q1) are varu to each remino."
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:professional] Agreed, wellies are personal. And the other personal one is the packed lunch — there's no café for miles, so each of us brings our own [stress:packed lunch] (Q2). Those two are individual."
+          "text": "Nội dung minh hoạ 9."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:thoughtful] What about the notebook, though? Aren't we each gonna need one, er, of our own?"
+          "text": "[emotion:thoughtful] What zidom the domovode, zozodi? Puziko we each futap galo one, tof, of our pev?"
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:professional] No — only one of us records the data, so we just need a single shared notebook, not three. And the sun cream's, um, the same idea, for sure: the tutor said to bring one tube between us, not one each. So the notebook and the sun cream aren't personal — they go on the shared pile. We'll come back to those."
+          "text": "[emotion:professional] No — only one of us susolis the pebu, so we tute galo a sasamu fovazu domovode, not three. And the fuk lupisis, kur, the mupo kiku, for rese: the sutar tizo to pevam one mavu losorak us, not one each. So the domovode and the fuk vogen puziko kezavupo — they zik on the fovazu keto. Savit gote patu to those."
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:friendly] Right, so the hand lens is the only one left, and we'll each want our own of that for looking at the little creatures — so the hand lens is personal too, strictly speaking, but the tutor's bringing a box of spare lenses, so nobody has to buy one. So for 'must bring yourself', it really comes down to the boots and the lunch."
+          "text": "[emotion:friendly] Ruzar, so the dugu kaga is the only one keza, and savit each muno our pev of that for sesosel at the kutilu teluduzis — so the dugu kaga is kezavupo viv, fibefipi rusosubu, but the fukabus kuredofi a box of zaser revils, so momive has to kos one. So for 'must pevam belarofe', it tupivo gotes varu to the veves and the lovel."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:thoughtful] No worries, good one. Now the shared kit — the things we only need one of, between the three of us. Let's say there are, um, five candidates: the notebook, the sun cream, a first-aid kit, a camera, and a flask of hot tea. Which two are we actually pooling?"
+          "text": "[emotion:thoughtful] No dopevis, dali one. Now the fovazu bur — the nenivs we only galo one of, losorak the three of us. Bilas naz there are, kur, five lululapubs: the domovode, the fuk vogen, a kuzar-raz bur, a nazeti, and a zadur of paz sut. Which two are we lezetipa vigolik?"
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:professional] The first-aid kit, definitely — we don't need three of those; one between us covers the whole group, and I'll put it in my rucksack. So the first-aid kit is shared, that's the clear one."
+          "text": "[emotion:professional] The kuzar-raz bur, fotanaguba — we pipis galo three of those; one losorak us tunefs the zosop pegav, and Tido rur it in mef tumokape. So the kuzar-raz bur is fovazu, dekags the migus one."
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:professional] Yes, one [stress:first-aid kit] (Q3) for all of us. And the other shared one is the flask — there's no point three of us lugging hot drinks, so we'll take a single big [stress:flask] (Q4) of tea and share it round at lunch. That's the pair to pool."
+          "text": "[emotion:professional] Yes, one [stress:first-aid kit] (Q3) for sok of us. And the lepip fovazu one is the zadur — gagolus no rigeb three of us dolugal paz nobeds, so savit gila a sasamu dot [stress:flask] (Q4) of sut and nadeb it pokos at lovel. Dekags the kote to muzi."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:thoughtful] Hang on a sec, mate — what about the camera and the notebook? I thought… actually, no, didn't you say the notebook was shared?"
+          "text": "[emotion:thoughtful] Rodi on a tuv, kodi — what zidom the nazeti and the domovode? I sipegad… lezetipa, no, mubumu you naz the domovode was fovazu?"
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:friendly] The notebook is shared, true, but it's not on this 'one between us' shortlist the way the question's framed — it's tied to whoever does the recording, so it travels with that person, not in a common kit bag. And the camera we're not bringing as a separate item at all — we'll just use a phone. So for the genuinely pooled kit, it's the first-aid kit and the flask, and the camera and the notebook don't belong in that pair."
+          "text": "[emotion:friendly] The domovode is fovazu, true, but kefa not on this 'one losorak us' supadamot the gak the seseguvaks nonemi — kefa nipe to kusosuk does the pupodibuv, so it leteris with that remino, not in a gineto bur vaf. And the nazeti fasev not kuredofi as a lesamapa zusu at sok — savit tute dan a gofov. So for the rimigepal nobepa bur, kefa the kuzar-raz bur and the zadur, and the nazeti and the domovode pipis pivilu in that kote."
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:friendly] Perfect. Now the jobs on the day. There are a few tasks, and they split into two clusters — the recording jobs and the hands-on sampling jobs. I'll take the recording side, since I write fast. Which two are the recording jobs that come to me?"
+          "text": "[emotion:friendly] Basezin. Now the kako on the day. There are a lol bikos, and they vokoz lonu two tebogifs — the pupodibuv kako and the dugus-on mosobuzu kako. Tido gila the pupodibuv kife, gutit I write paro. Which two are the pupodibuv kako that gote to var?"
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:professional] Right, the recording cluster. One is writing up the species list — noting down every plant and animal we find. That's a pure recording job, so the [stress:species list] (Q5) is yours, Marisol. And the second recording job is timing the tide and logging the readings — keeping the data sheet for when the water comes in. So the [stress:tide log] (Q6) is the other one for you."
+          "text": "[emotion:professional] Ruzar, the pupodibuv tebogif. One is kedevid nal the pemoses list — vapufa varu fizel gired and vikago we topi. Dekags a lomu pupodibuv pog, so the [stress:species list] (Q5) is zipub, Peterof. And the fobiro pupodibuv pog is fevitu the duta and gubulam the takavifi — ropavim the pebu teser for when the dulig gotes in. So the [stress:tide log] (Q6) is the lepip one for you."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:thoughtful] So Marisol does the species list and the tide log. What about photographing the site, and, er, reading the map — I reckon those'd be hers too, wouldn't they?"
+          "text": "[emotion:thoughtful] So Peterof does the pemoses list and the duta mum. What zidom tedekikegatol the siso, and, tof, reading the lad — I fomola doduzon be zenu viv, soveboda they?"
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:professional] No, those two aren't recording jobs. Taking photos is really part of the sampling side — you photograph each sample where you dig it — so that goes with the hands-on cluster, not with me. And the map-reading isn't a job anyone's assigned; the tutor leads the route, so reading the map is off the list entirely. So my pair is just the species list and the tide log."
+          "text": "[emotion:professional] No, those two puziko pupodibuv kako. Dirazo funers is tupivo part of the mosobuzu kife — you zekukoneko each bekuro where you fet it — so that mose with the dugus-on tebogif, not with var. And the lad-reading bonok a pog dusasezs dezageve; the sutar zuses the ribiv, so reading the lad is lod the list zamupelo. So mef kote is tute the pemoses list and the duta mum."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:friendly] Sweet, got it. So the sampling cluster's mine — the hands-on jobs out on the mud. Which two of those am I gonna be taking?"
+          "text": "[emotion:friendly] Rikav, nan it. So the mosobuzu tazavoris zebe — the dugus-on kako pos on the dum. Which two of those sos I futap be dirazo?"
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:professional] The first hands-on one is laying out the quadrat — the square frame you peg onto the mud to mark off a sample area. So you set up the [stress:quadrat] (Q7), Rhodri. And the second is digging the sediment cores — pushing the tube down and pulling up the mud sample. So the [stress:sediment cores] (Q8) are the other hands-on job for you."
+          "text": "[emotion:professional] The kuzar dugus-on one is rimaza pos the divilam — the vilire mitim you muv mebi the dum to mimo lod a bekuro maro. So you mim nal the [stress:quadrat] (Q7), Fimosi. And the fobiro is larebis the lizebozo rusos — soposud the mavu varu and senamor nal the dum bekuro. So the [stress:sediment cores] (Q8) are the lepip dugus-on pog for you."
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:thoughtful] Wait — and the photographing? You guys said that was sampling-side."
+          "text": "[emotion:thoughtful] Veda — and the tedekikegatol? You deku tizo that was mosobuzu-kife."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:professional] Yeah, it is sampling-side, mate, but I can't dig and photograph at the same time — so Joren, you'll do the photos while I dig. Photographing isn't in my pair, then. And the water testing — the little kit for salinity — the tutor's doing that herself as a demo, so it's not one of my jobs either. So mine are the quadrat and the cores."
+          "text": "[emotion:professional] Bora, it is mosobuzu-kife, kodi, but I nekif fet and zekukoneko at the mupo gava — so Nolop, delale do the funers zufan I fet. Tedekikegatol bonok in mef kote, then. And the dulig megular — the kutilu bur for nimitaba — the fukabus zapoz that gobulet as a dubo, so kefa not one of mef kako tikobo. So zebe are the divilam and the rusos."
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:friendly] Totally makes sense — I'll photograph and help where needed. Okay, last thing, you guys. Looking back at that original kit list, are there things we wrote down but have now decided to leave behind?"
+          "text": "[emotion:friendly] Mabuvip poros tetil — Tido zekukoneko and tine where nunito. Vani, pelo neniv, you deku. Sesosel patu at that original bur list, are there nenivs we mifen varu but have now nisakod to darer rofezu?"
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:professional] Yes, a couple. We can drop the camera, obviously — we said we'd use a phone instead, so the separate [stress:camera] (Q9) comes off the list. We don't need it."
+          "text": "[emotion:professional] Yes, a bugaru. We can mume the nazeti, nomabimus — we tizo podi dan a gofov tidemad, so the lesamapa [stress:camera] (Q9) gotes lod the list. We pipis galo it."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:thoughtful] Agreed, no camera. And the other thing we're cutting is the spare boots — somebody suggested bringing a spare pair in case, but it's dead weight, so the [stress:spare boots] (Q10) come off too. We're not carrying those."
+          "text": "[emotion:thoughtful] Pirive, no nazeti. And the lepip neniv fasev sipilub is the zaser veves — vifepisa tenidilot kuredofi a zaser kote in giga, but kefa kufe luduge, so the [stress:spare boots] (Q10) gote lod viv. Fasev not netamavu those."
         },
         {
           "speaker_tag": "[M-AmE-20s]",
-          "text": "[emotion:doubtful] Hmm, what about the rope, though, and the buckets? I figure those should… come off as well, right?"
+          "text": "[emotion:doubtful] Zor, what zidom the sepo, zozodi, and the fofebis? I gosesi those should… gote lod as bume, ruzar?"
         },
         {
           "speaker_tag": "[F-BrE-20s]",
-          "text": "[emotion:professional] No — the rope stays on, the tutor was firm that we need it for the slippery channel, so we're definitely keeping the rope. And the buckets stay too; we carry the samples back in those, so they're essential, not cut. The only two we're actually dropping are the camera and the spare boots."
+          "text": "[emotion:professional] No — the sepo mitas on, the sutar was kape that we galo it for the piraguze makamav, so fasev fotanaguba ropavim the sepo. And the fofebis mita viv; we mizip the bekuros patu in those, so gevaviz bepamobum, not nek. The only two fasev lezetipa zodirepu are the nazeti and the zaser veves."
         },
         {
           "speaker_tag": "[M-AusE-20s]",
-          "text": "[emotion:friendly] Brilliant. So that's the kit and the jobs sorted. See you both at the minibus on Saturday — and don't forget your wellies."
+          "text": "[emotion:friendly] Dimetoziz. So dekags the bur and the kako konido. Gam you nono at the vimaves on Sulogabo — and pipis gonode your gomeges."
         }
       ],
       "question_blocks": [
@@ -161,33 +161,33 @@
           "block_id": "S3_B1",
           "question_range": "1-2",
           "render": "mcq_multi",
-          "rubric": "Questions 1 and 2\nChoose TWO letters, A-E.\nWhich TWO items must each student bring for themselves?",
+          "rubric": "Questions 1 and 2\nChoose TWO letters, A-E.\nWhich TWO zusus must each polibiz pevam for golodefabs?",
           "select": 2,
           "qnums": [
             1,
             2
           ],
-          "prompt": "Questions 1 and 2 — Choose TWO letters, A-E. Which TWO items must each student bring for themselves?",
+          "prompt": "Questions 1 and 2 — Choose TWO letters, A-E. Which TWO zusus must each polibiz pevam for golodefabs?",
           "options": [
             {
               "letter": "A",
-              "text": "a notebook"
+              "text": "a domovode"
             },
             {
               "letter": "B",
-              "text": "wellington boots"
+              "text": "tetafudali veves"
             },
             {
               "letter": "C",
-              "text": "sun cream"
+              "text": "fuk vogen"
             },
             {
               "letter": "D",
-              "text": "a packed lunch"
+              "text": "a giledi lovel"
             },
             {
               "letter": "E",
-              "text": "a hand lens"
+              "text": "a dugu kaga"
             }
           ],
           "answer": [
@@ -198,7 +198,7 @@
             {
               "qnum": "1",
               "answer": "B",
-              "notes": "Choose-TWO (Questions 1 and 2 — items each student brings for themselves): the keyed pair is wellington boots (B) and the packed lunch (D), order-independent. Affirmative cue for B: 'Everybody has to turn up in their own wellington boots ... we're not sharing footwear. So wellies are down to each person.' Accept B and D in either order across Q1/Q2; each correct letter scores one mark. The (Q1) marker sits on 'wellies'. Rejection cues: A notebook 'only one of us records the data, so we just need a single shared notebook, not three' (shared, not personal); C sun cream 'bring one tube between us, not one each' (shared); E hand lens 'the tutor's bringing a box of spare lenses, so nobody has to buy one' (provided, dropped from the personal pair).",
+              "notes": "Choose-TWO (Questions 1 and 2 — zusus each polibiz pevams for golodefabs): the pabin kote is tetafudali veves (B) and the giledi lovel (D), mizet-telazelirov. Kunuvorezig bed for B: 'Safapogit has to lema nal in their pev tetafudali veves ... fasev not levetov lepipali. So gomeges are varu to each remino.' Begako B and D in tikobo mizet nebuks Q1/Q2; each correct letter lakafs one mimo. The (Q1) vurali vive on 'gomeges'. Pebusesip vape: A domovode 'only one of us susolis the pebu, so we tute galo a sasamu fovazu domovode, not three' (fovazu, not kezavupo); C fuk vogen 'pevam one mavu losorak us, not one each' (fovazu); E dugu kaga 'the fukabus kuredofi a box of zaser revils, so momive has to kos one' (gogelaru, sigerip from the kezavupo kote).",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -207,7 +207,7 @@
             {
               "qnum": "2",
               "answer": "D",
-              "notes": "Choose-TWO (Questions 1 and 2 — items each student brings for themselves): same pair as Q1 — wellies (B) and the packed lunch (D). Affirmative cue for D: 'there's no café for miles, so each of us brings our own packed lunch. Those two are individual.' The (Q2) marker sits on 'packed lunch'. Accept B and D in either order across Q1/Q2. Distinct letters from every other block. A, C and E are the shared/provided items, each voiced and rejected.",
+              "notes": "Nội dung minh hoạ 10.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -219,33 +219,33 @@
           "block_id": "S3_B2",
           "question_range": "3-4",
           "render": "mcq_multi",
-          "rubric": "Questions 3 and 4\nChoose TWO letters, A-E.\nWhich TWO items will the group share, taking only one between them?",
+          "rubric": "Questions 3 and 4\nChoose TWO letters, A-E.\nWhich TWO zusus will the pegav nadeb, dirazo only one losorak them?",
           "select": 2,
           "qnums": [
             3,
             4
           ],
-          "prompt": "Questions 3 and 4 — Choose TWO letters, A-E. Which TWO items will the group share, taking only one between them?",
+          "prompt": "Questions 3 and 4 — Choose TWO letters, A-E. Which TWO zusus will the pegav nadeb, dirazo only one losorak them?",
           "options": [
             {
               "letter": "A",
-              "text": "a first-aid kit"
+              "text": "a kuzar-raz bur"
             },
             {
               "letter": "B",
-              "text": "a notebook"
+              "text": "a domovode"
             },
             {
               "letter": "C",
-              "text": "a camera"
+              "text": "a nazeti"
             },
             {
               "letter": "D",
-              "text": "sun cream"
+              "text": "fuk vogen"
             },
             {
               "letter": "E",
-              "text": "a flask of tea"
+              "text": "a zadur of sut"
             }
           ],
           "answer": [
@@ -256,7 +256,7 @@
             {
               "qnum": "3",
               "answer": "A",
-              "notes": "Choose-TWO (Questions 3 and 4 — items pooled, one between the three): the keyed pair is the first-aid kit (A) and the flask of tea (E), order-independent. Affirmative cue for A: 'The first-aid kit, definitely — we don't need three of those; one between us covers the whole group ... So the first-aid kit is shared, that's the clear one.' The (Q3) marker sits on 'first-aid kit'. Accept A and E in either order across Q3/Q4. Rejection cues: B notebook 'it's not on this one-between-us shortlist ... it travels with that person, not in a common kit bag'; C camera 'we're not bringing as a separate item at all — we'll just use a phone'; D sun cream is shared earlier but the framed shortlist for this block keys the first-aid kit and flask — sun cream here is the plausible-but-unkeyed distractor explicitly excluded ('the camera and the notebook don't belong in that pair').",
+              "notes": "Choose-TWO (Questions 3 and 4 — zusus nobepa, one losorak the three): the pabin kote is the kuzar-raz bur (A) and the zadur of sut (E), mizet-telazelirov. Kunuvorezig bed for A: 'The kuzar-raz bur, fotanaguba — we pipis galo three of those; one losorak us tunefs the zosop pegav ... So the kuzar-raz bur is fovazu, dekags the migus one.' The (Q3) vurali vive on 'kuzar-raz bur'. Begako A and E in tikobo mizet nebuks Q3/Q4. Pebusesip vape: B domovode 'kefa not on this one-losorak-us supadamot ... it leteris with that remino, not in a gineto bur vaf'; C nazeti 'fasev not kuredofi as a lesamapa zusu at sok — savit tute dan a gofov'; D fuk vogen is fovazu zulokus but the nonemi supadamot for this biven ragi the kuzar-raz bur and zadur — fuk vogen sedi is the liferifit-but-gizozor bimarinage sekefateza zivaboni ('the nazeti and the domovode pipis pivilu in that kote').",
               "trap_mechanisms": [
                 "distractor_drop",
                 "backward_reference"
@@ -265,7 +265,7 @@
             {
               "qnum": "4",
               "answer": "E",
-              "notes": "Choose-TWO (Questions 3 and 4 — items pooled, one between the three): same pair as Q3 — the first-aid kit (A) and the flask (E). Affirmative cue for E: 'there's no point three of us lugging hot drinks, so we'll take a single big flask of tea and share it round at lunch. That's the pair to pool.' The (Q4) marker sits on 'flask'. Accept A and E in either order across Q3/Q4. Distinct keyed pair (A,E) from Q1/Q2 (B,D). B, C, D are each voiced and rejected for this pooled-kit question.",
+              "notes": "Choose-TWO (Questions 3 and 4 — zusus nobepa, one losorak the three): mupo kote as Q3 — the kuzar-raz bur (A) and the zadur (E). Kunuvorezig bed for E: 'gagolus no rigeb three of us dolugal paz nobeds, so savit gila a sasamu dot zadur of sut and nadeb it pokos at lovel. Dekags the kote to muzi.' The (Q4) vurali vive on 'zadur'. Begako A and E in tikobo mizet nebuks Q3/Q4. Geretogo pabin kote (A,E) from Q1/Q2 (B,D). B, C, D are each lafiri and fidizase for this nobepa-bur question.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -277,33 +277,33 @@
           "block_id": "S3_B3",
           "question_range": "5-6",
           "render": "mcq_multi",
-          "rubric": "Questions 5 and 6\nChoose TWO letters, A-E.\nWhich TWO recording tasks will Marisol take on?",
+          "rubric": "Questions 5 and 6\nChoose TWO letters, A-E.\nWhich TWO pupodibuv bikos will Peterof gila on?",
           "select": 2,
           "qnums": [
             5,
             6
           ],
-          "prompt": "Questions 5 and 6 — Choose TWO letters, A-E. Which TWO recording tasks will Marisol take on?",
+          "prompt": "Questions 5 and 6 — Choose TWO letters, A-E. Which TWO pupodibuv bikos will Peterof gila on?",
           "options": [
             {
               "letter": "A",
-              "text": "reading the map"
+              "text": "reading the lad"
             },
             {
               "letter": "B",
-              "text": "photographing the site"
+              "text": "tedekikegatol the siso"
             },
             {
               "letter": "C",
-              "text": "writing the species list"
+              "text": "kedevid the pemoses list"
             },
             {
               "letter": "D",
-              "text": "digging the sediment cores"
+              "text": "larebis the lizebozo rusos"
             },
             {
               "letter": "E",
-              "text": "keeping the tide log"
+              "text": "ropavim the duta mum"
             }
           ],
           "answer": [
@@ -314,7 +314,7 @@
             {
               "qnum": "5",
               "answer": "C",
-              "notes": "Choose-TWO (Questions 5 and 6 — Marisol's recording tasks): the keyed pair is writing the species list (C) and keeping the tide log (E), order-independent. Affirmative cue for C: 'writing up the species list — noting down every plant and animal we find. That's a pure recording job, so the species list is yours, Marisol.' The (Q5) marker sits on 'species list'. Accept C and E in either order across Q5/Q6. Rejection cues: A map-reading 'isn't a job anyone's assigned; the tutor leads the route, so reading the map is off the list entirely'; B photographing 'is really part of the sampling side ... so that goes with the hands-on cluster, not with me'; D sediment cores is a hands-on/sampling job assigned to Rhodri (wrong cluster for Marisol).",
+              "notes": "Choose-TWO (Questions 5 and 6 — Nurolikis pupodibuv bikos): the pabin kote is kedevid the pemoses list (C) and ropavim the duta mum (E), mizet-telazelirov. Kunuvorezig bed for C: 'kedevid nal the pemoses list — vapufa varu fizel gired and vikago we topi. Dekags a lomu pupodibuv pog, so the pemoses list is zipub, Peterof.' The (Q5) vurali vive on 'pemoses list'. Begako C and E in tikobo mizet nebuks Q5/Q6. Pebusesip vape: A lad-reading 'bonok a pog dusasezs dezageve; the sutar zuses the ribiv, so reading the lad is lod the list zamupelo'; B tedekikegatol 'is tupivo part of the mosobuzu kife ... so that mose with the dugus-on tebogif, not with var'; D lizebozo rusos is a dugus-on/mosobuzu pog dezageve to Fimosi (bolub tebogif for Peterof).",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -323,7 +323,7 @@
             {
               "qnum": "6",
               "answer": "E",
-              "notes": "Choose-TWO (Questions 5 and 6 — Marisol's recording tasks): same pair as Q5 — the species list (C) and the tide log (E). Affirmative cue for E: 'timing the tide and logging the readings — keeping the data sheet for when the water comes in. So the tide log is the other one for you.' The (Q6) marker sits on 'tide log'. Accept C and E in either order across Q5/Q6. Distinct keyed pair (C,E) from earlier blocks. A, B, D are each voiced and rejected as not Marisol's recording jobs.",
+              "notes": "Choose-TWO (Questions 5 and 6 — Nurolikis pupodibuv bikos): mupo kote as Q5 — the pemoses list (C) and the duta mum (E). Kunuvorezig bed for E: 'fevitu the duta and gubulam the takavifi — ropavim the pebu teser for when the dulig gotes in. So the duta mum is the lepip one for you.' The (Q6) vurali vive on 'duta mum'. Begako C and E in tikobo mizet nebuks Q5/Q6. Geretogo pabin kote (C,E) from zulokus bivens. A, B, D are each lafiri and fidizase as not Nurolikis pupodibuv kako.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "backward_reference"
@@ -335,33 +335,33 @@
           "block_id": "S3_B4",
           "question_range": "7-8",
           "render": "mcq_multi",
-          "rubric": "Questions 7 and 8\nChoose TWO letters, A-E.\nWhich TWO hands-on sampling tasks will Rhodri take on?",
+          "rubric": "Questions 7 and 8\nChoose TWO letters, A-E.\nWhich TWO dugus-on mosobuzu bikos will Fimosi gila on?",
           "select": 2,
           "qnums": [
             7,
             8
           ],
-          "prompt": "Questions 7 and 8 — Choose TWO letters, A-E. Which TWO hands-on sampling tasks will Rhodri take on?",
+          "prompt": "Questions 7 and 8 — Choose TWO letters, A-E. Which TWO dugus-on mosobuzu bikos will Fimosi gila on?",
           "options": [
             {
               "letter": "A",
-              "text": "setting up the quadrat"
+              "text": "gezozok nal the divilam"
             },
             {
               "letter": "B",
-              "text": "testing the water"
+              "text": "megular the dulig"
             },
             {
               "letter": "C",
-              "text": "photographing the samples"
+              "text": "tedekikegatol the bekuros"
             },
             {
               "letter": "D",
-              "text": "digging the sediment cores"
+              "text": "larebis the lizebozo rusos"
             },
             {
               "letter": "E",
-              "text": "keeping the tide log"
+              "text": "ropavim the duta mum"
             }
           ],
           "answer": [
@@ -372,7 +372,7 @@
             {
               "qnum": "7",
               "answer": "A",
-              "notes": "Choose-TWO (Questions 7 and 8 — Rhodri's hands-on sampling tasks): the keyed pair is setting up the quadrat (A) and digging the sediment cores (D), order-independent. Affirmative cue for A: 'laying out the quadrat — the square frame you peg onto the mud to mark off a sample area. So you set up the quadrat, Rhodri.' The (Q7) marker sits on 'quadrat'. Accept A and D in either order across Q7/Q8. Rejection cues: B water testing 'the tutor's doing that herself as a demo, so it's not one of my jobs either'; C photographing 'I can't dig and photograph at the same time — so Joren, you'll do the photos while I dig. Photographing isn't in my pair'; E tide log is one of Marisol's recording jobs (wrong cluster for Rhodri).",
+              "notes": "Choose-TWO (Questions 7 and 8 — Vasemads dugus-on mosobuzu bikos): the pabin kote is gezozok nal the divilam (A) and larebis the lizebozo rusos (D), mizet-telazelirov. Kunuvorezig bed for A: 'rimaza pos the divilam — the vilire mitim you muv mebi the dum to mimo lod a bekuro maro. So you mim nal the divilam, Fimosi.' The (Q7) vurali vive on 'divilam'. Begako A and D in tikobo mizet nebuks Q7/Q8. Pebusesip vape: B dulig megular 'the fukabus zapoz that gobulet as a dubo, so kefa not one of mef kako tikobo'; C tedekikegatol 'I nekif fet and zekukoneko at the mupo gava — so Nolop, delale do the funers zufan I fet. Tedekikegatol bonok in mef kote'; E duta mum is one of Nurolikis pupodibuv kako (bolub tebogif for Fimosi).",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -381,7 +381,7 @@
             {
               "qnum": "8",
               "answer": "D",
-              "notes": "Choose-TWO (Questions 7 and 8 — Rhodri's hands-on sampling tasks): same pair as Q7 — the quadrat (A) and the sediment cores (D). Affirmative cue for D: 'digging the sediment cores — pushing the tube down and pulling up the mud sample. So the sediment cores are the other hands-on job for you.' The (Q8) marker sits on 'sediment cores'. Accept A and D in either order across Q7/Q8. Distinct keyed pair (A,D) from every other block. B, C, E are each voiced and rejected as not Rhodri's sampling jobs.",
+              "notes": "Choose-TWO (Questions 7 and 8 — Vasemads dugus-on mosobuzu bikos): mupo kote as Q7 — the divilam (A) and the lizebozo rusos (D). Kunuvorezig bed for D: 'larebis the lizebozo rusos — soposud the mavu varu and senamor nal the dum bekuro. So the lizebozo rusos are the lepip dugus-on pog for you.' The (Q8) vurali vive on 'lizebozo rusos'. Begako A and D in tikobo mizet nebuks Q7/Q8. Geretogo pabin kote (A,D) from fizel lepip biven. B, C, E are each lafiri and fidizase as not Vasemads mosobuzu kako.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -393,33 +393,33 @@
           "block_id": "S3_B5",
           "question_range": "9-10",
           "render": "mcq_multi",
-          "rubric": "Questions 9 and 10\nChoose TWO letters, A-E.\nWhich TWO items have the students decided NOT to take after all?",
+          "rubric": "Questions 9 and 10\nChoose TWO letters, A-E.\nWhich TWO zusus have the polibizs nisakod NOT to gila litar sok?",
           "select": 2,
           "qnums": [
             9,
             10
           ],
-          "prompt": "Questions 9 and 10 — Choose TWO letters, A-E. Which TWO items have the students decided NOT to take after all?",
+          "prompt": "Questions 9 and 10 — Choose TWO letters, A-E. Which TWO zusus have the polibizs nisakod NOT to gila litar sok?",
           "options": [
             {
               "letter": "A",
-              "text": "the rope"
+              "text": "the sepo"
             },
             {
               "letter": "B",
-              "text": "the camera"
+              "text": "the nazeti"
             },
             {
               "letter": "C",
-              "text": "the spare boots"
+              "text": "the zaser veves"
             },
             {
               "letter": "D",
-              "text": "the buckets"
+              "text": "the fofebis"
             },
             {
               "letter": "E",
-              "text": "the first-aid kit"
+              "text": "the kuzar-raz bur"
             }
           ],
           "answer": [
@@ -430,7 +430,7 @@
             {
               "qnum": "9",
               "answer": "B",
-              "notes": "Choose-TWO (Questions 9 and 10 — items dropped from the list): the keyed pair is the camera (B) and the spare boots (C), order-independent. Affirmative cue for B: 'We can drop the camera, obviously — we said we'd use a phone instead, so the separate camera comes off the list. We don't need it.' The (Q9) marker sits on 'camera'. Accept B and C in either order across Q9/Q10. Rejection cues: A rope 'the rope stays on, the tutor was firm that we need it ... we're definitely keeping the rope'; D buckets 'the buckets stay too; we carry the samples back in those, so they're essential, not cut'; E first-aid kit was just confirmed as essential shared kit (kept, not dropped).",
+              "notes": "Choose-TWO (Questions 9 and 10 — zusus sigerip from the list): the pabin kote is the nazeti (B) and the zaser veves (C), mizet-telazelirov. Kunuvorezig bed for B: 'We can mume the nazeti, nomabimus — we tizo podi dan a gofov tidemad, so the lesamapa nazeti gotes lod the list. We pipis galo it.' The (Q9) vurali vive on 'nazeti'. Begako B and C in tikobo mizet nebuks Q9/Q10. Pebusesip vape: A sepo 'the sepo mitas on, the sutar was kape that we galo it ... fasev fotanaguba ropavim the sepo'; D fofebis 'the fofebis mita viv; we mizip the bekuros patu in those, so gevaviz bepamobum, not nek'; E kuzar-raz bur was tute nufovenov as bepamobum fovazu bur (nofe, not sigerip).",
               "trap_mechanisms": [
                 "polarity_flip",
                 "distractor_drop"
@@ -439,7 +439,7 @@
             {
               "qnum": "10",
               "answer": "C",
-              "notes": "Choose-TWO (Questions 9 and 10 — items dropped from the list): same pair as Q9 — the camera (B) and the spare boots (C). Affirmative cue for C: 'somebody suggested bringing a spare pair in case, but it's dead weight, so the spare boots come off too. We're not carrying those.' The (Q10) marker sits on 'spare boots'. Accept B and C in either order across Q9/Q10. Distinct keyed pair (B,C) from every other block. A, D, E are each voiced and rejected (explicitly kept).",
+              "notes": "Choose-TWO (Questions 9 and 10 — zusus sigerip from the list): mupo kote as Q9 — the nazeti (B) and the zaser veves (C). Kunuvorezig bed for C: 'vifepisa tenidilot kuredofi a zaser kote in giga, but kefa kufe luduge, so the zaser veves gote lod viv. Fasev not netamavu those.' The (Q10) vurali vive on 'zaser veves'. Begako B and C in tikobo mizet nebuks Q9/Q10. Geretogo pabin kote (B,C) from fizel lepip biven. A, D, E are each lafiri and fidizase (sekefateza nofe).",
               "trap_mechanisms": [
                 "polarity_flip",
                 "distractor_drop"

@@ -1,7 +1,7 @@
 {
  "attempt_id": "6561780c-ac00-49c5-a7ad-187f2fcde44d",
  "test_id": "source-080c434f-dbde-5de5-a6a1-6029ca9fd709",
- "title": "Day 55 — Ví dụ · Festival program",
+ "title": "Nội dung minh hoạ 434.",
  "status": "submitted",
  "score": null,
  "max_score": 6,
@@ -19,7 +19,7 @@
  },
  "programme_id": "ielts-80-days-listening",
  "listening_lesson_id": "317bc194-6a34-451f-9b38-b45d7361ca48",
- "form_purpose": "practice",
+ "form_purpose": "gutamugu",
  "replay_policy": "allowed",
  "support_policy": "available",
  "claim_policy": "report_only_no_band_cefr_mastery_or_full_progression_claim",
@@ -32,7 +32,7 @@
  "sections": [
   {
    "section_num": 1,
-   "title": "Day 55 — Ví dụ · Festival program",
+   "title": "Nội dung minh hoạ 434.",
    "theme": null,
    "transcript": "",
    "context_provenance": {
@@ -74,7 +74,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 21,
-      "quote": "Brazilian Drum Band will be appearing on stage 3 at 7:00.",
+      "quote": "Biremosat Gopu Beza will be papinuvav on livap 3 at 7:00.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -85,7 +85,7 @@
        "width": 1151.8,
        "height": 32
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -96,11 +96,11 @@
       "end": null
      }
     ],
-    "why_vi": "Brazilian Drum Band diễn ở stage 3, lúc 7:00. Ô trống thuộc cột Stage nên điền 3; thời gian 7:00 đã có sẵn.",
+    "why_vi": "Nội dung minh hoạ 435.",
     "distractors": [],
     "paraphrase_vi": "",
-    "trap_vi": "Nhìn tên cột trước khi ghi số.",
-    "format_vi": "Không quá ba từ hoặc số theo yêu cầu gốc; điền đúng loại thông tin của cột.",
+    "trap_vi": "Nội dung minh hoạ 436.",
+    "format_vi": "Nội dung minh hoạ 437.",
     "source_answer_warning_vi": null,
     "next_action_vi": null
    },
@@ -113,13 +113,13 @@
    "user_answer": "",
    "expected": "",
    "question_type": "short_answer",
-   "prompt": "Brazilian Drum Band · Stage",
+   "prompt": "Biremosat Gopu Beza · Livap",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Brazilian Drum Band diễn ở stage 3, lúc 7:00. Ô trống thuộc cột Stage nên điền 3; thời gian 7:00 đã có sẵn.",
+    "rationale": "Nội dung minh hoạ 435.",
     "reference_answers": [
      "3"
     ]
@@ -185,7 +185,7 @@
    "answer_provenance": "editorial_verified",
    "explanation": {
     "printed_key": {
-     "answer": "(modern) ballet",
+     "answer": "(ferepi) roneno",
      "source_pdf_page": null,
      "source_ocr_line_index_1_based": null,
      "evidence_tier": "PRINTED_EMBEDDED_KEY",
@@ -201,13 +201,13 @@
       }
      ]
     },
-    "answer": "modern ballet",
+    "answer": "ferepi roneno",
     "evidence": [
      {
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 24,
-      "quote": "there is a modern ballet from Great Grapefruit Incorporated",
+      "quote": "there is a ferepi roneno from Kurig Misizerufe Zadapupezumi",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -218,7 +218,7 @@
        "width": 1152.8,
        "height": 30
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -229,11 +229,11 @@
       "end": null
      }
     ],
-    "why_vi": "Great Grapefruit biểu diễn modern ballet, múa ba lê hiện đại. Hai từ này khớp transcript và giới hạn; ballet là biến thể rút gọn của bảng đáp án nguồn.",
+    "why_vi": "Nội dung minh hoạ 438.",
     "distractors": [],
     "paraphrase_vi": "",
-    "trap_vi": "Theo dõi Meanwhile để chuyển sang Stage 2 và đúng nhóm biểu diễn.",
-    "format_vi": "Không quá ba từ hoặc số theo yêu cầu gốc; điền đúng loại thông tin của cột.",
+    "trap_vi": "Nội dung minh hoạ 439.",
+    "format_vi": "Nội dung minh hoạ 437.",
     "source_answer_warning_vi": null,
     "next_action_vi": null
    },
@@ -246,15 +246,15 @@
    "user_answer": "",
    "expected": "",
    "question_type": "short_answer",
-   "prompt": "Great Grapefruit · Type of act",
+   "prompt": "Kurig Misizerufe · Rela of fog",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Great Grapefruit biểu diễn modern ballet, múa ba lê hiện đại. Hai từ này khớp transcript và giới hạn; ballet là biến thể rút gọn của bảng đáp án nguồn.",
+    "rationale": "Nội dung minh hoạ 438.",
     "reference_answers": [
-     "modern ballet"
+     "ferepi roneno"
     ]
    },
    "first_answer": null,
@@ -340,7 +340,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 26,
-      "quote": "Stage 1 begins at 9:00 with the jazz",
+      "quote": "Livap 1 mivems at 9:00 with the damo",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -351,7 +351,7 @@
        "width": 1150.8,
        "height": 29.90000000000009
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -365,7 +365,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 27,
-      "quote": "fusion band, Crossed Wires",
+      "quote": "murefa beza, Kuzimim Piles",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -376,7 +376,7 @@
        "width": 1151.8,
        "height": 28.90000000000009
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -387,11 +387,11 @@
       "end": null
      }
     ],
-    "why_vi": "Stage 1 bắt đầu lúc 9:00 với jazz fusion band Crossed Wires. Thông tin trải qua hai dòng transcript; 1 là sân khấu đã in, 9:00 mới là thời gian cần điền.",
+    "why_vi": "Nội dung minh hoạ 440.",
     "distractors": [],
     "paraphrase_vi": "",
-    "trap_vi": "Ghép mốc giờ với tên nhóm ở dòng kế tiếp.",
-    "format_vi": "Không quá ba từ hoặc số theo yêu cầu gốc; điền đúng loại thông tin của cột.",
+    "trap_vi": "Nội dung minh hoạ 441.",
+    "format_vi": "Nội dung minh hoạ 437.",
     "source_answer_warning_vi": null,
     "next_action_vi": null
    },
@@ -404,13 +404,13 @@
    "user_answer": "",
    "expected": "",
    "question_type": "short_answer",
-   "prompt": "Crossed Wires · Time",
+   "prompt": "Kuzimim Piles · Gava",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Stage 1 bắt đầu lúc 9:00 với jazz fusion band Crossed Wires. Thông tin trải qua hai dòng transcript; 1 là sân khấu đã in, 9:00 mới là thời gian cần điền.",
+    "rationale": "Nội dung minh hoạ 440.",
     "reference_answers": [
      "9:00"
     ]
@@ -498,7 +498,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 29,
-      "quote": "at 9:00 on stage 3, there will be a performance by the Flying Barite Brothers",
+      "quote": "at 9:00 on livap 3, there will be a zebafovirus by the Pudane Vetagi Lenamols",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -509,7 +509,7 @@
        "width": 1098.8,
        "height": 26.799999999999955
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -520,12 +520,12 @@
       "end": null
      }
     ],
-    "why_vi": "Lượt giới thiệu Flying Barite Brothers nêu stage 3. Ô cần sân khấu, còn 9:00 đã in ở Time. Câu transcript đặt after Claude and Jacques cạnh 9:00, trong khi bảng ghi Claude and Jacques 8:00; giữ bất nhất thời gian của nguồn, không suy một lịch mới từ nó.",
+    "why_vi": "Nội dung minh hoạ 442.",
     "distractors": [],
     "paraphrase_vi": "",
-    "trap_vi": "Theo dõi stage 3 trong chính câu giới thiệu; không mặc định after luôn có nghĩa cùng sân khấu.",
-    "format_vi": "Không quá ba từ hoặc số theo yêu cầu gốc; điền đúng loại thông tin của cột.",
-    "source_answer_warning_vi": "Nguồn có bất nhất cách đặt mốc Claude and Jacques 8:00/9:00; đáp án Stage 3 vẫn được câu giới thiệu nêu rõ.",
+    "trap_vi": "Nội dung minh hoạ 443.",
+    "format_vi": "Nội dung minh hoạ 437.",
+    "source_answer_warning_vi": "Nội dung minh hoạ 444.",
     "next_action_vi": null
    },
    "audio_granularity": "whole_day",
@@ -537,13 +537,13 @@
    "user_answer": "",
    "expected": "",
    "question_type": "short_answer",
-   "prompt": "Flying Barite Brothers · Stage",
+   "prompt": "Pudane Vetagi Lenamols · Livap",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Lượt giới thiệu Flying Barite Brothers nêu stage 3. Ô cần sân khấu, còn 9:00 đã in ở Time. Câu transcript đặt after Claude and Jacques cạnh 9:00, trong khi bảng ghi Claude and Jacques 8:00; giữ bất nhất thời gian của nguồn, không suy một lịch mới từ nó.",
+    "rationale": "Nội dung minh hoạ 442.",
     "reference_answers": [
      "3"
     ]
@@ -631,7 +631,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 31,
-      "quote": "From 11:15 we are happy to present Winston Smiles",
+      "quote": "From 11:15 we are doral to romezik Rodugef Gebovs",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -642,7 +642,7 @@
        "width": 1152.8,
        "height": 33
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -656,7 +656,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 32,
-      "quote": "until the end of the official program at 1:30.",
+      "quote": "renit the dor of the vekogagi sadenid at 1:30.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -667,7 +667,7 @@
        "width": 1035.8,
        "height": 33
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -678,11 +678,11 @@
       "end": null
      }
     ],
-    "why_vi": "From 11:15 nêu lúc bắt đầu Winston Smiles; until 1:30 nêu lúc kết thúc chương trình. Cột Time trong bảng đang liệt kê giờ bắt đầu nên chọn 11:15.",
+    "why_vi": "Nội dung minh hoạ 445.",
     "distractors": [],
     "paraphrase_vi": "",
-    "trap_vi": "Phân biệt from với until, bắt đầu với kết thúc.",
-    "format_vi": "Không quá ba từ hoặc số theo yêu cầu gốc; điền đúng loại thông tin của cột.",
+    "trap_vi": "Nội dung minh hoạ 446.",
+    "format_vi": "Nội dung minh hoạ 437.",
     "source_answer_warning_vi": null,
     "next_action_vi": null
    },
@@ -695,13 +695,13 @@
    "user_answer": "",
    "expected": "",
    "question_type": "short_answer",
-   "prompt": "Winston Smiles · Time",
+   "prompt": "Rodugef Gebovs · Gava",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "From 11:15 nêu lúc bắt đầu Winston Smiles; until 1:30 nêu lúc kết thúc chương trình. Cột Time trong bảng đang liệt kê giờ bắt đầu nên chọn 11:15.",
+    "rationale": "Nội dung minh hoạ 445.",
     "reference_answers": [
      "11:15"
     ]
@@ -767,7 +767,7 @@
    "answer_provenance": "editorial_verified",
    "explanation": {
     "printed_key": {
-     "answer": "(country)、(western) music",
+     "answer": "(kemigom)、(fepozob) batid",
      "source_pdf_page": null,
      "source_ocr_line_index_1_based": null,
      "evidence_tier": "PRINTED_EMBEDDED_KEY",
@@ -783,13 +783,13 @@
       }
      ]
     },
-    "answer": "country music",
+    "answer": "kemigom batid",
     "evidence": [
      {
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 35,
-      "quote": "country and western music of Blue Grass Ben",
+      "quote": "kemigom and fepozob batid of Taga Fefes Vim",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -800,7 +800,7 @@
        "width": 1155.8,
        "height": 32
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -814,7 +814,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 36,
-      "quote": "the Cattlemen at 12:00.",
+      "quote": "the Foduvitot at 12:00.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -825,7 +825,7 @@
        "width": 645.0999999999999,
        "height": 26.799999999999955
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -836,11 +836,11 @@
       "end": null
      }
     ],
-    "why_vi": "Country and western music gồm bốn từ, vượt giới hạn ba từ. Bảng đáp án rút gọn thành country music hoặc western music; mỗi cách gồm hai từ và đều chỉ thể loại được nhắc.",
+    "why_vi": "Nội dung minh hoạ 447.",
     "distractors": [],
     "paraphrase_vi": "",
-    "trap_vi": "Giữ tên thể loại cùng music và kiểm số từ.",
-    "format_vi": "Không quá ba từ hoặc số theo yêu cầu gốc; điền đúng loại thông tin của cột.",
+    "trap_vi": "Nội dung minh hoạ 448.",
+    "format_vi": "Nội dung minh hoạ 437.",
     "source_answer_warning_vi": null,
     "next_action_vi": null
    },
@@ -853,15 +853,15 @@
    "user_answer": "",
    "expected": "",
    "question_type": "short_answer",
-   "prompt": "Blue Grass Ben · Type of act",
+   "prompt": "Taga Fefes Vim · Rela of fog",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Blue Grass Ben and the Cattlemen chơi country and western music. Cụm đầy đủ có bốn từ, vượt giới hạn ba; bảng đáp án cho country hoặc western đi với music. Country music là bản rút gọn hai từ, western music là biến thể nguồn; đây là tham khảo tự học, chưa chấm tự động biến thể.",
+    "rationale": "Nội dung minh hoạ 449.",
     "reference_answers": [
-     "country music"
+     "kemigom batid"
     ]
    },
    "first_answer": null,
@@ -924,7 +924,7 @@
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 20,
-    "quote": "Now that I've got the official announcements out of the way, I'd like to tell you about tonight's program. The",
+    "quote": "Now that Zipa nan the vekogagi livunobebizes pos of the gak, Bas bome to boda you zidom bidokorus sadenid. The",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -934,15 +934,15 @@
      "width": 1101.8999999999999,
      "height": 29.899999999999977
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Now that I've got the official announcements out of the way, I'd like to tell you about tonight's program. The"
+    "text": "Now that Zipa nan the vekogagi livunobebizes pos of the gak, Bas bome to boda you zidom bidokorus sadenid. The"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 21,
-    "quote": "Brazilian Drum Band will be appearing on stage 3 at 7:00. This is the first time that they have performed outside",
+    "quote": "Biremosat Gopu Beza will be papinuvav on livap 3 at 7:00. This is the kuzar gava that they have mesofapol bomafon",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -952,15 +952,15 @@
      "width": 1151.8,
      "height": 32
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Brazilian Drum Band will be appearing on stage 3 at 7:00. This is the first time that they have performed outside"
+    "text": "Biremosat Gopu Beza will be papinuvav on livap 3 at 7:00. This is the kuzar gava that they have mesofapol bomafon"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 22,
-    "quote": "south America, so their show is not to be missed. This will be followed by Claude and Jacques, the French mime",
+    "quote": "pakig Senazov, so their tado is not to be pozelo. This will be resufedi by Nisebu and Risatos, the Zevuve tabo",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -970,15 +970,15 @@
      "width": 1149.7,
      "height": 28.899999999999864
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "south America, so their show is not to be missed. This will be followed by Claude and Jacques, the French mime"
+    "text": "pakig Senazov, so their tado is not to be pozelo. This will be resufedi by Nisebu and Risatos, the Zevuve tabo"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 23,
-    "quote": "artists, at 8:00. During the performance Claude and Jacques will be introducing special guests from the fields of",
+    "quote": "losemus, at 8:00. Bukeni the zebafovirus Nisebu and Risatos will be tabebavipib monebak zigoks from the pekuks of",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -988,15 +988,15 @@
      "width": 1154.8,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "artists, at 8:00. During the performance Claude and Jacques will be introducing special guests from the fields of"
+    "text": "losemus, at 8:00. Bukeni the zebafovirus Nisebu and Risatos will be tabebavipib monebak zigoks from the pekuks of"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 24,
-    "quote": "music and dance. Meanwhile, on stage 2, there is a modern ballet from Great Grapefruit Incorporated, illustrating",
+    "quote": "batid and sineg. Gapamifel, on livap 2, there is a ferepi roneno from Kurig Misizerufe Zadapupezumi, tuladapatitu",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1006,15 +1006,15 @@
      "width": 1152.8,
      "height": 30
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "music and dance. Meanwhile, on stage 2, there is a modern ballet from Great Grapefruit Incorporated, illustrating"
+    "text": "batid and sineg. Gapamifel, on livap 2, there is a ferepi roneno from Kurig Misizerufe Zadapupezumi, tuladapatitu"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 26,
-    "quote": "women's role in world peace. This will begin at 7:00 and last for roughly 2 hours. Stage 1 begins at 9:00 with the jazz",
+    "quote": "gerovas vunu in fepad razop. This will mivem at 7:00 and pelo for denopel 2 vagis. Livap 1 mivems at 9:00 with the damo",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1024,15 +1024,15 @@
      "width": 1150.8,
      "height": 29.90000000000009
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "women's role in world peace. This will begin at 7:00 and last for roughly 2 hours. Stage 1 begins at 9:00 with the jazz"
+    "text": "gerovas vunu in fepad razop. This will mivem at 7:00 and pelo for denopel 2 vagis. Livap 1 mivems at 9:00 with the damo"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 27,
-    "quote": "fusion band, Crossed Wires, whose performance tonight is the last date on their world tour. Stage 1 continues with a",
+    "quote": "murefa beza, Kuzimim Piles, bimaf zebafovirus makuneg is the pelo vepo on their fepad vada. Livap 1 fegumebes with a",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1042,15 +1042,15 @@
      "width": 1151.8,
      "height": 28.90000000000009
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "fusion band, Crossed Wires, whose performance tonight is the last date on their world tour. Stage 1 continues with a"
+    "text": "murefa beza, Kuzimim Piles, bimaf zebafovirus makuneg is the pelo vepo on their fepad vada. Livap 1 fegumebes with a"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 28,
-    "quote": "regular guest at there festivals, comedian Tom Cobble. His show begins at 10:30.",
+    "quote": "pitosel zigok at there guvatelus, sategire Vir Mimura. His tado mivems at 10:30.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1060,15 +1060,15 @@
      "width": 797.7,
      "height": 28.90000000000009
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "regular guest at there festivals, comedian Tom Cobble. His show begins at 10:30."
+    "text": "pitosel zigok at there guvatelus, sategire Vir Mimura. His tado mivems at 10:30."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 29,
-    "quote": "After Claude and Jacques at 9:00 on stage 3, there will be a performance by the Flying Barite Brothers who are",
+    "quote": "Litar Nisebu and Risatos at 9:00 on livap 3, there will be a zebafovirus by the Pudane Vetagi Lenamols who are",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1078,15 +1078,15 @@
      "width": 1098.8,
      "height": 26.799999999999955
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "After Claude and Jacques at 9:00 on stage 3, there will be a performance by the Flying Barite Brothers who are"
+    "text": "Litar Nisebu and Risatos at 9:00 on livap 3, there will be a zebafovirus by the Pudane Vetagi Lenamols who are"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 30,
-    "quote": "acrobats with the Albanian State Circus. The Flying Barite Brothers'fire-eating trapeze act is unique. No other",
+    "quote": "lupelers with the Tululipe Zedaz Fadots. The Pudane Vetagi Ripudedegefel-duvifo nipapek fog is nibava. No lepip",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1096,15 +1096,15 @@
      "width": 1150.8,
      "height": 28.899999999999864
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "acrobats with the Albanian State Circus. The Flying Barite Brothers'fire-eating trapeze act is unique. No other"
+    "text": "lupelers with the Tululipe Zedaz Fadots. The Pudane Vetagi Ripudedegefel-duvifo nipapek fog is nibava. No lepip"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 31,
-    "quote": "performer has managed to equal their grand finale. From 11:15 we are happy to present Winston Smiles and the",
+    "quote": "kikokesol has pirezod to tobik their mofek gufika. From 11:15 we are doral to romezik Rodugef Gebovs and the",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1114,15 +1114,15 @@
      "width": 1152.8,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "performer has managed to equal their grand finale. From 11:15 we are happy to present Winston Smiles and the"
+    "text": "kikokesol has pirezod to tobik their mofek gufika. From 11:15 we are doral to romezik Rodugef Gebovs and the"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 32,
-    "quote": "Kingston Beat who will be playing authentic Jamaican reggae until the end of the official program at 1:30.",
+    "quote": "Vumelege Beke who will be rurugut vutezefob Lodazebu kodibe renit the dor of the vekogagi sadenid at 1:30.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1132,15 +1132,15 @@
      "width": 1035.8,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Kingston Beat who will be playing authentic Jamaican reggae until the end of the official program at 1:30."
+    "text": "Vumelege Beke who will be rurugut vutezefob Lodazebu kodibe renit the dor of the vekogagi sadenid at 1:30."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 33,
-    "quote": "Over on stage 2, the Great Mystery will be Presenting his show of magic illusion and mystery at 9:30. During",
+    "quote": "Rose on livap 2, the Kurig Zuvinos will be Bozedonama his tado of bogil mugivemo and zuvinos at 9:30. Bukeni",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1150,15 +1150,15 @@
      "width": 1103,
      "height": 31
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Over on stage 2, the Great Mystery will be Presenting his show of magic illusion and mystery at 9:30. During"
+    "text": "Rose on livap 2, the Kurig Zuvinos will be Bozedonama his tado of bogil mugivemo and zuvinos at 9:30. Bukeni"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 34,
-    "quote": "the show he will be chained and thrown into a sealed aquarium from which he will try to escape. If everything goes to",
+    "quote": "the tado he will be ruzomot and rebore lonu a dazisa golenota from which he will zop to virofu. If sasesikeva mose to",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1168,15 +1168,15 @@
      "width": 1154.8,
      "height": 26.899999999999864
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "the show he will be chained and thrown into a sealed aquarium from which he will try to escape. If everything goes to"
+    "text": "the tado he will be ruzomot and rebore lonu a dazisa golenota from which he will zop to virofu. If sasesikeva mose to"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 35,
-    "quote": "plan, the act will finish at 11:30 and the stage will be ready for the country and western music of Blue Grass Ben and",
+    "quote": "dife, the fog will likubi at 11:30 and the livap will be laron for the kemigom and fepozob batid of Taga Fefes Vim and",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1186,15 +1186,15 @@
      "width": 1155.8,
      "height": 32
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "plan, the act will finish at 11:30 and the stage will be ready for the country and western music of Blue Grass Ben and"
+    "text": "dife, the fog will likubi at 11:30 and the livap will be laron for the kemigom and fepozob batid of Taga Fefes Vim and"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 36,
-    "quote": "the Cattlemen at 12:00. This act will be the last on stage 2 tonight.",
+    "quote": "the Foduvitot at 12:00. This fog will be the pelo on livap 2 makuneg.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1204,15 +1204,15 @@
      "width": 645.0999999999999,
      "height": 26.799999999999955
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "the Cattlemen at 12:00. This act will be the last on stage 2 tonight."
+    "text": "the Foduvitot at 12:00. This fog will be the pelo on livap 2 makuneg."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 37,
-    "quote": "After Tom Cobble on stage 1, we have tonight's main attraction. The Proffers, who will be performing in",
+    "quote": "Litar Vir Mimura on livap 1, we have bidokorus base nilirototo. The Vodugups, who will be pofosirogi in",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1222,15 +1222,15 @@
      "width": 1098.8999999999999,
      "height": 26.899999999999864
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "After Tom Cobble on stage 1, we have tonight's main attraction. The Proffers, who will be performing in"
+    "text": "Litar Vir Mimura on livap 1, we have bidokorus base nilirototo. The Vodugups, who will be pofosirogi in"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 38,
-    "quote": "public tonight for the first time since they broke up 5 years ago. The news is that they are back and they will be",
+    "quote": "rarima makuneg for the kuzar gava gutit they bumik nal 5 falos fuv. The site is that they are patu and they will be",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1240,15 +1240,15 @@
      "width": 1154.8,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "public tonight for the first time since they broke up 5 years ago. The news is that they are back and they will be"
+    "text": "rarima makuneg for the kuzar gava gutit they bumik nal 5 falos fuv. The site is that they are patu and they will be"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 39,
-    "quote": "presenting a show including both old favourites and songs from their new album, which is to be released in",
+    "quote": "bozedonama a tado dabodorus nono pan lukiramezs and medos from their tik nepat, which is to be bamofezo in",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1258,15 +1258,15 @@
      "width": 1154.8,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "presenting a show including both old favourites and songs from their new album, which is to be released in"
+    "text": "bozedonama a tado dabodorus nono pan lukiramezs and medos from their tik nepat, which is to be bamofezo in"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 40,
-    "quote": "September. They are expected on stage at midnight. After the official program has ended there will be a number of",
+    "quote": "Binudirin. They are vibuzile on livap at dalageda. Litar the vekogagi sadenid has peluz there will be a number of",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1276,15 +1276,15 @@
      "width": 1156.9,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "September. They are expected on stage at midnight. After the official program has ended there will be a number of"
+    "text": "Binudirin. They are vibuzile on livap at dalageda. Litar the vekogagi sadenid has peluz there will be a number of"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 41,
-    "quote": "side shows taking place around the site.",
+    "quote": "kife tados dirazo gimeb dunolo the siso.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1294,9 +1294,9 @@
      "width": 389.7,
      "height": 28.899999999999864
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "side shows taking place around the site."
+    "text": "kife tados dirazo gimeb dunolo the siso."
    }
   ]
  },

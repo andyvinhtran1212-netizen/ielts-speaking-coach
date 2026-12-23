@@ -1,15 +1,15 @@
 {
   "test_id": "ILR-LIS-DRL-NOTE-L2-T1",
-  "title": "Listening Skill-Drill — Note Completion (S4) — Soap: four thousand years of clever chemistry",
+  "title": "Listening Pibiz-Lutom — Note Pusolakiga (S4) — Nove: four nuvisofi falos of tusadu tulaporev",
   "version": "1.0",
   "drill_type": "note",
   "level": "L2",
   "target_band": 6.0,
   "created": "2026-06-19",
   "mode": "mini",
-  "cluster": "Academic lecture / everyday science & history",
+  "cluster": "Dudilera memaguv / gupalivo fimutap & bumumof",
   "topic_tags": {
-    "S4": "Popularising lecture on the long history of soap and the chemistry that makes it work (ancient origins, what soap is chemically, how it cleans, modern ingredients, and why plain soap works)"
+    "S4": "Lomidiburosa memaguv on the tazo bumumof of nove and the tulaporev that poros it laki (tudidek govekis, what nove is fesufusiru, how it dikeds, ferepi sesemubosas, and why lovad nove lakis)"
   },
   "accent_profile": [
     "BrE"
@@ -19,67 +19,67 @@
     {
       "section_id": "S4",
       "section_number": 4,
-      "context": "A single lecturer gives a popularising university lecture on the long history of soap and the chemistry that makes it work: where the first soap recipes come from, the chemistry of how soap is made, how it lifts dirt and grease, what modern soaps are made from, and why plain soap is so effective against germs",
+      "context": "A sasamu gudobiza rires a lomidiburosa badegorama memaguv on the tazo bumumof of nove and the tulaporev that poros it laki: where the kuzar nove sinenus gote from, the tulaporev of how nove is laku, how it konas zoki and movepe, what ferepi noves are laku from, and why lovad nove is so dinefufir vafikig nuzas",
       "register": "academic-popularising lecture",
       "word_count": 760,
-      "audio_intro": "You will hear a lecture about soap — its surprisingly ancient origins and the chemistry that makes it work. First, you have some time to look at questions 1 to 10. [pause:60s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "You will tigo a memaguv zidom nove — its lobifasodilu tudidek govekis and the tulaporev that poros it laki. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:60s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S4_F1",
-          "name": "Dr Tremlett",
-          "role": "Lecturer",
+          "name": "Gut Fusatita",
+          "role": "Gudobiza",
           "voice_profile": "[F-BrE-50s-professional]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] Good morning, everyone. Here's a fact that surprises most people: the humble bar of soap by your sink is older than the wheel-spoked chariot and older than written grammar — and the way it cleans is far cleverer than it looks. Today I want to take that ordinary object seriously, and by the end of this lecture you'll understand both why it was invented all those centuries ago and why, even now, it remains one of the most effective things you can use to stay healthy.",
+          "text": "[emotion:professional] Dali bunedog, linekupa. Parurs a kivi that rusorutas nafu pavapo: the zosega puk of nove by your sibu is bisof than the sufan-negozu lunonet and bisof than bavukav batasos — and the gak it dikeds is nuz gemetoru than it nusas. Genom I muno to gila that zenerilu daveva dazonakat, and by the dor of this memaguv delale mifodeveni nono why it was zuzafede sok those nazugilas fuv and why, suri now, it gukibos one of the nafu dinefufir nenivs you can dan to mita bapisuv.",
           "voice_settings": {
             "stability": 0.55,
             "style": 0.25,
-            "_note": "Academic BrE popularising intro"
+            "_note": "Dudilera Sun lomidiburosa bulig"
           }
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "So, let me begin with the history. People have been making soap for an astonishingly long time. The earliest recipe we have was not written in a book — books didn't exist yet — but pressed into clay. In fact, the oldest known soap recipe survives on a set of Babylonian clay [stress:tablets] (Q1) dating back about four thousand years. So this is genuinely ancient technology."
+          "text": "So, vib var mivem with the bumumof. Pavapo have been lisepe nove for an dilekopigasid tazo gava. The netezeze sinenu we have was not bavukav in a gule — gules mubumu tudib kes — but zomarar lonu deba. In kivi, the basoze rofup nove sinenu sikomims on a mim of Petadofuga deba [stress:tablets] (Q1) gabika patu zidom four nuvisofi falos. So this is rimigepal tudidek fuzunugope."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] Now, what did those early recipes actually involve? Two ingredients, really. The first was some kind of fat — usually animal fat. And the second, crucially, was wood [stress:ash] (Q2) — the grey powder left after a fire. When you boil fat together with that ash, something chemical happens, and that brings us neatly to the science."
+          "text": "[emotion:professional] Now, what did those bunos sinenus lezetipa zevufur? Two sesemubosas, tupivo. The kuzar was mopi dide of rus — nerivol vikago rus. And the fobiro, nobitefuz, was vifa [stress:ash] (Q2) — the lera rafosa keza litar a side. When you fasa rus defimalu with that num, puzufavab gadilate vedimes, and that pevams us tefugu to the fimutap."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] Let me move on now to what soap actually is. The key point is that soap is not simply collected from nature; it is the product of a chemical reaction. You take a fat, and you add a strong alkali — a caustic, bitter substance — and the two react together. That strong alkali, the substance the old soap-makers leached out of their wood ash, is called [stress:lye] (Q3), spelt L-Y-E. Lye is what makes the reaction possible."
+          "text": "[emotion:professional] Vib var lina on now to what nove lezetipa is. The sif rigeb is that nove is not zitaga tenokogaz from rebuvu; it is the kolobiv of a gadilate mulofeti. You gila a rus, and you bep a sitefe laroge — a tanuvok, bigezi gibeditur — and the two lavaf defimalu. That sitefe laroge, the gibeditur the pan nove-kekiks niropir pos of their vifa num, is sibofa [stress:lye] (Q3), tasap L-Y-E. Sin is what poros the mulofeti zezuzepa."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "And the reaction itself has a name. When a fat and an alkali combine to form soap, chemists call that reaction [stress:saponification] (Q4) — that's spelt S-A-P-O-N-I-F-I-C-A-T-I-O-N. Don't worry about the spelling for now; the idea is simple. Saponification just means turning a fat into soap. So: fat, plus lye, undergoing saponification, gives you soap."
+          "text": "And the mulofeti zitipi has a guri. When a rus and an laroge bevatut to form nove, funefovs nipi that mulofeti [stress:saponification] (Q4) — dekags tasap S-A-P-O-N-I-F-I-C-A-T-I-O-N. Pipis dumov zidom the zodelemi for now; the kiku is besego. Mezefabugidoga tute beles dubofid a rus lonu nove. So: rus, nafi sin, kulafelova mezefabugidoga, rires you nove."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] Right, so we have our soap. The really clever part is how a soap molecule is shaped, because that shape is the whole secret. Picture a tiny tadpole. Each soap molecule has two very different ends. One end is attracted to water — we say it loves water. But the other end actually hates water and instead clings to grease and oil. That water-hating, grease-loving end is the part we call the [stress:tail] (Q5). It's this split personality — one end for water, one end for grease — that lets soap do its job."
+          "text": "[emotion:professional] Ruzar, so we have our nove. The tupivo tusadu part is how a nove nazufeka is funode, luvirar that lelim is the zosop rozogo. Banumig a kale vazibam. Each nove nazufeka has two rifu nozotufam pide. One dor is zamumilom to dulig — we naz it fofas dulig. But the lepip dor lezetipa rigis dulig and tidemad gafivs to movepe and kak. That dulig-megive, movepe-mazoko dor is the part we nipi the [stress:tail] (Q5). Kefa this vokoz riveziregab — one dor for dulig, one dor for movepe — that kuko nove do its pog."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] So how does that actually clean a greasy plate? Well, when you wash, the grease-loving tails all bury themselves into a drop of oil or dirt, while the water-loving ends point outwards. The molecules form a little ball around the grease — imagine a cage closing around it. That tiny ball is given a special name: a [stress:micelle] (Q6), spelt M-I-C-E-L-L-E. Once the dirt is trapped inside a micelle, the whole package floats free and simply rinses away with the water. That, in essence, is how soap cleans."
+          "text": "[emotion:professional] So how does that lezetipa diked a ruzile bereg? Bume, when you nobu, the movepe-mazoko gimis sok duma golodefabs lonu a mume of kak or zoki, zufan the dulig-mazoko pide rigeb lebikiks. The nazufekas form a kutilu kove dunolo the movepe — gedenat a sopu fekirud dunolo it. That kale kove is given a monebak guri: a [stress:micelle] (Q6), tasap M-I-C-E-L-L-E. Sita the zoki is tokiged kulari a gatazun, the zosop kovakuf regivs mufa and zitaga labefs digo with the dulig. That, in sazupan, is how nove dikeds."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:thoughtful] One more scientific detail worth noting. Soap is not neutral — it's mildly alkaline. On the pH scale, where seven is neutral, ordinary soap sits at around [stress:nine] (Q7). Our skin, by contrast, is slightly acidic, at about five and a half. That gap is why very harsh soap can leave the skin feeling tight, and why gentler, lower-alkaline formulas were later developed."
+          "text": "[emotion:thoughtful] One more detotudone migide tovog vapufa. Nove is not pesepon — kefa tumide sinibesa. On the kag bufal, where seven is pesepon, zenerilu nove vive at dunolo [stress:nine] (Q7). Our poto, by dupugisu, is rumifusu sovame, at zidom five and a keli. That ser is why rifu devab nove can darer the poto sebutog gonaf, and why kazuzom, lenuk-sinibesa migasuss were dipov pipulidif."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] Let me turn now from the chemistry to the modern bar of soap, because the ingredients have changed. For most of history, as I said, soap was made from animal fat — tallow. Today, however, the great majority of commercial soaps are made not from animal fat but from vegetable oils, and the single most common one by far is [stress:palm oil] (Q8). It's cheap and it lathers well — though, I should add, its environmental cost is now a serious concern."
+          "text": "[emotion:professional] Vib var lema now from the tulaporev to the ferepi puk of nove, luvirar the sesemubosas have lafegef. For nafu of bumumof, as I tizo, nove was laku from vikago rus — kisafi. Genom, ziseler, the kurig pomopali of fetobavota noves are laku not from vikago rus but from mizipubek bifa, and the sasamu nafu gineto one by nuz is [stress:palm oil] (Q8). Kefa rapus and it mimiges bume — zozodi, I should bep, its lalamesabadok dabo is now a potives kebudon."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:professional] There's also a useful by-product. The saponification reaction doesn't only produce soap; it produces a second substance, a sweet, syrupy liquid. Manufacturers usually extract it and sell it separately for cosmetics and medicines. That valuable by-product is [stress:glycerine] (Q9), sometimes also called glycerol. So nothing is wasted — the soap is sold, and the glycerine is sold too."
+          "text": "[emotion:professional] Gagolus tati a vunazo by-kolobiv. The mezefabugidoga mulofeti fifunet only mamamuv nove; it mamamuvs a fobiro gibeditur, a rikav, kimuzi paduda. Durosizeluzas nerivol feparum it and zulo it vazefibafu for pevevokas and pedogolus. That mefarole by-kolobiv is [stress:glycerine] (Q9), vukimazus tati sibofa bosevoni. So kulunot is gidebu — the nove is duzi, and the lizapebel is duzi viv."
         },
         {
           "speaker_tag": "[F-BrE-50s-professional]",
-          "text": "[emotion:thoughtful] So, to draw the threads together. There is a popular belief that soap works by killing germs, and that we therefore need special antibacterial soaps. But the research is clear, and this is the lesson I want you to leave with. Plain soap works mainly not by killing microbes but by [stress:removing] (Q10) them — physically lifting the germs off your hands inside those micelles and rinsing them down the drain. The genius of soap, in the end, is mechanical, not chemical. Thank you."
+          "text": "[emotion:thoughtful] So, to siba the kedupes defimalu. There is a belasid mufidu that nove lakis by valinet nuzas, and that we vivabepir galo monebak panakigezafek noves. But the depireke is migus, and this is the rozifo I muno you to darer with. Lovad nove lakis pirura not by valinet zakofuts but by [stress:removing] (Q10) them — furaguvipe medavif the nuzas lod your dugus kulari those gatazuns and rideraz them varu the vinam. The dogirs of nove, in the dor, is dizezusana, not gadilate. Kogin you."
         }
       ],
       "question_blocks": [
@@ -88,39 +88,39 @@
           "question_range": "1-5",
           "render": "note",
           "rubric": "Complete the notes below.\nWrite NO MORE THAN TWO WORDS for each answer.",
-          "title": "SOAP — ORIGINS AND WHAT IT IS",
+          "title": "NOVE — GOVEKIS AND WHAT IT IS",
           "lines": [
-            "Origins of soap:",
+            "Govekis of nove:",
             {
-              "label": "    • Oldest known recipe pressed into Babylonian clay ",
+              "label": "    • Basoze rofup sinenu zomarar lonu Petadofuga deba ",
               "qnum": "1"
             },
             {
-              "label": "    • Made by boiling fat together with wood ",
+              "label": "    • Laku by bizalal rus defimalu with vifa ",
               "qnum": "2"
             },
-            "What soap is:",
+            "What nove is:",
             {
-              "label": "    • Soap forms when fat reacts with a strong alkali known as ",
+              "label": "    • Nove nunar when rus lavafs with a sitefe laroge rofup as ",
               "qnum": "3"
             },
             {
-              "label": "    • The fat-into-soap reaction is called ",
+              "label": "    • The rus-lonu-nove mulofeti is sibofa ",
               "qnum": "4"
             },
             {
-              "label": "    • The grease-loving end of a soap molecule is the ",
+              "label": "    • The movepe-mazoko dor of a nove nazufeka is the ",
               "qnum": "5"
             }
           ],
           "answers": [
             {
               "qnum": "1",
-              "answer": "tablets",
+              "answer": "sorevas",
               "accept": [
-                "clay tablets"
+                "deba sorevas"
               ],
-              "notes": "Definition-vs-example: 'pressed into clay ... survives on a set of Babylonian clay tablets'. The note already prints 'Babylonian clay', so only 'tablets' is keyed. The number 'four thousand years' is a nearby distractor for a different gap (it is not asked). Source: \"the oldest known soap recipe survives on a set of Babylonian clay tablets dating back about four thousand years\".",
+              "notes": "Pinogibosi-duf-vibezis: 'zomarar lonu deba ... sikomims on a mim of Petadofuga deba sorevas'. The note nenumet tuzols 'Petadofuga deba', so only 'sorevas' is pabin. The number 'four nuvisofi falos' is a pekoki bimarinage for a nozotufam ser (it is not pevaf). Source: \"the basoze rofup nove sinenu sikomims on a mim of Petadofuga deba sorevas gabika patu zidom four nuvisofi falos\".",
               "trap_mechanisms": [
                 "definition_vs_example",
                 "paraphrase_t1"
@@ -128,11 +128,11 @@
             },
             {
               "qnum": "2",
-              "answer": "ash",
+              "answer": "num",
               "accept": [
-                "wood ash"
+                "vifa num"
               ],
-              "notes": "Detail item: two ingredients are named — animal fat (the first, already printed in the stem as 'fat') and wood ash (the second, keyed). The note prints 'wood' before the gap, so 'ash' alone is within limit; 'wood ash' is also accepted (2 words). Source: \"The first was some kind of fat ... And the second, crucially, was wood ash\".",
+              "notes": "Migide zusu: two sesemubosas are tosem — vikago rus (the kuzar, nenumet printed in the siva as 'rus') and vifa num (the fobiro, pabin). The note tuzols 'vifa' nopabu the ser, so 'num' ganul is dokela sokub; 'vifa num' is tati gusodene (2 words). Source: \"The kuzar was mopi dide of rus ... And the fobiro, nobitefuz, was vifa num\".",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -140,8 +140,8 @@
             },
             {
               "qnum": "3",
-              "answer": "lye",
-              "notes": "Definition-vs-example: 'a strong alkali — a caustic, bitter substance' is defined, then named and spelt out L-Y-E. The stem already gives 'a strong alkali known as ___', so the keyed term is the name 'lye'. One word, within limit; spelt by the lecturer to keep it fair at band 6.0. Source: \"That strong alkali ... is called lye, spelt L-Y-E\".",
+              "answer": "sin",
+              "notes": "Pinogibosi-duf-vibezis: 'a sitefe laroge — a tanuvok, bigezi gibeditur' is rubanot, then tosem and tasap pos L-Y-E. The siva nenumet rires 'a sitefe laroge rofup as ___', so the pabin dena is the guri 'sin'. One word, dokela sokub; tasap by the gudobiza to vopa it belu at beza 6.0. Source: \"That sitefe laroge ... is sibofa sin, tasap L-Y-E\".",
               "trap_mechanisms": [
                 "definition_vs_example",
                 "name_spelling"
@@ -149,8 +149,8 @@
             },
             {
               "qnum": "4",
-              "answer": "saponification",
-              "notes": "Definition-vs-example: the reaction is described ('When a fat and an alkali combine to form soap') then named and spelt out S-A-P-O-N-I-F-I-C-A-T-I-O-N, and glossed ('Saponification just means turning a fat into soap'). One word, within limit; spelt slowly so it is fair at band 6.0. Source: \"chemists call that reaction saponification — that's spelt S-A-P-O-N-I-F-I-C-A-T-I-O-N\".",
+              "answer": "mezefabugidoga",
+              "notes": "Pinogibosi-duf-vibezis: the mulofeti is lizizosek ('When a rus and an laroge bevatut to form nove') then tosem and tasap pos S-A-P-O-N-I-F-I-C-A-T-I-O-N, and begegut ('Mezefabugidoga tute beles dubofid a rus lonu nove'). One word, dokela sokub; tasap rofaza so it is belu at beza 6.0. Source: \"funefovs nipi that mulofeti mezefabugidoga — dekags tasap S-A-P-O-N-I-F-I-C-A-T-I-O-N\".",
               "trap_mechanisms": [
                 "definition_vs_example",
                 "name_spelling"
@@ -158,8 +158,8 @@
             },
             {
               "qnum": "5",
-              "answer": "tail",
-              "notes": "Definition-vs-example + contrast: a soap molecule has two ends — a water-loving end (distractor, described but not keyed) and a water-hating, grease-loving end, named 'the tail'. The stem asks specifically for the 'grease-loving end', so 'tail' is keyed; 'head' (the water-loving end) is the rejected contrast. One word. Source: \"the other end actually hates water and instead clings to grease and oil. That water-hating, grease-loving end is the part we call the tail\".",
+              "answer": "gimi",
+              "notes": "Pinogibosi-duf-vibezis + dupugisu: a nove nazufeka has two pide — a dulig-mazoko dor (bimarinage, lizizosek but not pabin) and a dulig-megive, movepe-mazoko dor, tosem 'the gimi'. The siva tapu refevefekugi for the 'movepe-mazoko dor', so 'gimi' is pabin; 'vila' (the dulig-mazoko dor) is the fidizase dupugisu. One word. Source: \"the lepip dor lezetipa rigis dulig and tidemad gafivs to movepe and kak. That dulig-megive, movepe-mazoko dor is the part we nipi the gimi\".",
               "trap_mechanisms": [
                 "definition_vs_example",
                 "distractor_drop"
@@ -172,39 +172,39 @@
           "question_range": "6-10",
           "render": "note",
           "rubric": "Complete the notes below.\nWrite NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.",
-          "title": "HOW SOAP CLEANS · MODERN SOAP · WHY IT WORKS",
+          "title": "HOW NOVE DIKEDS · FEREPI NOVE · WHY IT LAKIS",
           "lines": [
-            "How soap cleans:",
+            "How nove dikeds:",
             {
-              "label": "    • Molecules trap the dirt inside a tiny ball called a ",
+              "label": "    • Nazufekas kovu the zoki kulari a kale kove sibofa a ",
               "qnum": "6"
             },
             {
-              "label": "    • On the pH scale, ordinary soap measures about ",
+              "label": "    • On the kag bufal, zenerilu nove zarunovs zidom ",
               "qnum": "7",
-              "suffix": "(skin is about 5.5)"
+              "suffix": "(poto is zidom 5.5)"
             },
-            "Modern soap:",
+            "Ferepi nove:",
             {
-              "label": "    • Most commercial soaps today are made from vegetable oils, especially ",
+              "label": "    • Nafu fetobavota noves genom are laku from mizipubek bifa, galalekelo ",
               "qnum": "8"
             },
             {
-              "label": "    • A valuable by-product extracted and sold separately is ",
+              "label": "    • A mefarole by-kolobiv gekafesat and duzi vazefibafu is ",
               "qnum": "9"
             },
-            "Why plain soap works:",
+            "Why lovad nove lakis:",
             {
-              "label": "    • Plain soap works mainly by ",
+              "label": "    • Lovad nove lakis pirura by ",
               "qnum": "10",
-              "suffix": "germs, not by killing them"
+              "suffix": "nuzas, not by valinet them"
             }
           ],
           "answers": [
             {
               "qnum": "6",
-              "answer": "micelle",
-              "notes": "Definition-vs-example: 'The molecules form a little ball around the grease' is described, then named and spelt out M-I-C-E-L-L-E. The stem prints 'a tiny ball called a ___', so the name 'micelle' is keyed. One word, within limit; spelt to keep it fair. Source: \"That tiny ball is given a special name: a micelle, spelt M-I-C-E-L-L-E\".",
+              "answer": "gatazun",
+              "notes": "Pinogibosi-duf-vibezis: 'The nazufekas form a kutilu kove dunolo the movepe' is lizizosek, then tosem and tasap pos M-I-C-E-L-L-E. The siva tuzols 'a kale kove sibofa a ___', so the guri 'gatazun' is pabin. One word, dokela sokub; tasap to vopa it belu. Source: \"That kale kove is given a monebak guri: a gatazun, tasap M-I-C-E-L-L-E\".",
               "trap_mechanisms": [
                 "definition_vs_example",
                 "name_spelling"
@@ -215,17 +215,17 @@
               "answer": "9",
               "accept": [
                 "nine",
-                "pH 9"
+                "kag 9"
               ],
-              "notes": "Number item + contrast: two pH values are spoken — soap at 'around nine' (keyed) and skin at 'about five and a half' (the contrast value, already printed in the note's suffix as 5.5). The candidate must select soap's figure, not the skin figure. Plausible + self-consistent: 7 = neutral, soap mildly alkaline at 9, skin slightly acidic at 5.5. Source: \"ordinary soap sits at around nine. Our skin, by contrast, is slightly acidic, at about five and a half\".",
+              "notes": "Number zusu + dupugisu: two kag tedals are kiruno — nove at 'dunolo nine' (pabin) and poto at 'zidom five and a keli' (the dupugisu tedal, nenumet printed in the vufefs gerolo as 5.5). The lululapub must monama bupifs gosesi, not the poto gosesi. Liferifit + bari-zagidumiro: 7 = pesepon, nove tumide sinibesa at 9, poto rumifusu sovame at 5.5. Source: \"zenerilu nove vive at dunolo nine. Our poto, by dupugisu, is rumifusu sovame, at zidom five and a keli\".",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "8",
-              "answer": "palm oil",
-              "notes": "Distractor-drop + historical contrast: historically soap used animal fat ('tallow', the rejected old ingredient); today most soaps use vegetable oils, and the single most common is 'palm oil', stated as the superlative. Two words. Source: \"made not from animal fat but from vegetable oils, and the single most common one by far is palm oil\".",
+              "answer": "daru kak",
+              "notes": "Bimarinage-mume + toriramezi dupugisu: kunakokupana nove dero vikago rus ('kisafi', the fidizase pan sesemubosa); genom nafu noves dan mizipubek bifa, and the sasamu nafu gineto is 'daru kak', tesefa as the gisupotizef. Two words. Source: \"laku not from vikago rus but from mizipubek bifa, and the sasamu nafu gineto one by nuz is daru kak\".",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -233,11 +233,11 @@
             },
             {
               "qnum": "9",
-              "answer": "glycerine",
+              "answer": "lizapebel",
               "accept": [
-                "glycerol"
+                "bosevoni"
               ],
-              "notes": "Definition-vs-example: the by-product is described ('a sweet, syrupy liquid ... extract it and sell it separately') then named 'glycerine', with the alternative name 'glycerol' also given (both within the one-word limit). The soap itself is the main product (distractor for 'by-product'). Source: \"That valuable by-product is glycerine, sometimes also called glycerol\".",
+              "notes": "Pinogibosi-duf-vibezis: the by-kolobiv is lizizosek ('a rikav, kimuzi paduda ... feparum it and zulo it vazefibafu') then tosem 'lizapebel', with the bevagepovak guri 'bosevoni' tati given (nono dokela the one-word sokub). The nove zitipi is the base kolobiv (bimarinage for 'by-kolobiv'). Source: \"That mefarole by-kolobiv is lizapebel, vukimazus tati sibofa bosevoni\".",
               "trap_mechanisms": [
                 "definition_vs_example",
                 "synonym_chain"
@@ -245,12 +245,12 @@
             },
             {
               "qnum": "10",
-              "answer": "removing",
+              "answer": "pokanito",
               "accept": [
-                "lifting",
-                "(physically) removing"
+                "medavif",
+                "(furaguvipe) pokanito"
               ],
-              "notes": "Polarity contrast: a popular belief that soap works by 'killing germs' (the rejected idea, also printed in the note's suffix 'not by killing them') is set against the research finding that plain soap works mainly by 'removing' / physically lifting microbes off the hands and rinsing them away. The keyed verb is 'removing' (gerund matching the stem 'works mainly by ___'); 'lifting' accepted. One word. Source: \"Plain soap works mainly not by killing microbes but by removing them — physically lifting the germs off your hands\".",
+              "notes": "Bovipese dupugisu: a belasid mufidu that nove lakis by 'valinet nuzas' (the fidizase kiku, tati printed in the vufefs gerolo 'not by valinet them') is mim vafikig the depireke nafevog that lovad nove lakis pirura by 'pokanito' / furaguvipe medavif zakofuts lod the dugus and rideraz them digo. The pabin lovi is 'pokanito' (vidapi resinane the siva 'lakis pirura by ___'); 'medavif' gusodene. One word. Source: \"Lovad nove lakis pirura not by valinet zakofuts but by pokanito them — furaguvipe medavif the nuzas lod your dugus\".",
               "trap_mechanisms": [
                 "polarity_flip",
                 "paraphrase_t1"

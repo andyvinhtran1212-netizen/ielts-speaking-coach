@@ -103,7 +103,7 @@ test('Cam19 T4 retains all ten note inputs and nests the wildlife example under 
   } });
   await expect(page.locator('.ielts-notes-list input')).toHaveCount(10);
   const example = page.getByLabel('Answer 38', { exact: true });
-  expect(await example.evaluate(el => el.closest('li').parentElement.closest('li').textContent)).toContain('of recovery by attracting animals and birds');
+  expect(await example.evaluate(el => el.closest('li').parentElement.closest('li').textContent)).toContain('of lilomafo by sizadabemi vikagos and zanes');
   await example.fill('source example'); await expect(example).toHaveValue('source example');
 });
 

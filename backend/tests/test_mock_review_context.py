@@ -144,7 +144,7 @@ def test_native_listening_admin_preview_keeps_persisted_l025_map_and_bank(monkey
     rows = {
         "listening_tests": [{"id": fixture["test_uuid"], "test_id": "ILR-LIS-025-R12-STG-20261005",
             "title": "Private L025", "metadata": {}, "test_type": "full"}],
-        "listening_content": [{"id": "section-2", "section_num": 2, "title": "Smart city expo"}],
+        "listening_content": [{"id": "section-2", "section_num": 2, "title": "Section 2"}],
         "listening_exercises": [{"id": exercise_id, "payload": question["payload"]}],
     }
     db = MagicMock()
@@ -165,7 +165,7 @@ def test_native_listening_admin_preview_keeps_persisted_l025_map_and_bank(monkey
     q16 = next(item for item in result["review"] if item["q_num"] == 16)
     assert result["preview"] is True and result["score"] is None
     assert q16["question_context"] == fixture["expected_context"]
-    assert q16["prompt"] == "Main hall"
+    assert q16["prompt"] == next(q["prompt"] for q in question["payload"]["questions"] if q["q_num"] == 16)
     assert q16["expected"] == "A"
     assert q16["question_context"]["map_svg"] == question["payload"]["map_svg"]
     assert "mock_paper_attempt_snapshots" not in [call.args[0] for call in db.table.call_args_list]

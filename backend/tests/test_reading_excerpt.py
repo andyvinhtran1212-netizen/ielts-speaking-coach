@@ -5,45 +5,44 @@ from __future__ import annotations
 from routers.reading_student import _EXCERPT_CHARS, _excerpt
 
 
-_BICYCLE_BODY = (
-    "# Skimming — The History of the Bicycle\n\n"
+_KITE_BODY = (
+    "# Skimming — The Story of the Paper Kite\n\n"
     "**A**\n"
-    "The bicycle that you see on the street today took many years to invent. "
-    "In 1817, a German man named Karl von Drais built one of the very first machines "
-    "with two wheels but no pedals.\n\n"
+    "The kite that you see in the park today took many tries to build. "
+    "In 1901, a baker named Otto Sample built one of the very first models "
+    "with two tails but no string.\n\n"
     "**B**\n"
-    "About forty years later, inventors in France made the next big step.\n\n"
+    "About ten years later, two sisters in Sampleford made the next big step.\n\n"
     "---\n\n"
     "*Practice tip: Read the first sentence of each paragraph.*"
 )
 
-_ANTIBIOTICS_P2_OPENING = (
-    "### Running Out of Antibiotics\n\n"
-    "**A**  In 2019, drug-resistant infections were directly responsible for an "
-    "estimated 1.27 million deaths worldwide, more than either malaria or HIV/AIDS "
-    "in the same year. The figure, published in The Lancet in 2022, was the most "
-    "comprehensive global estimate yet produced."
+_ORCHARD_P2_OPENING = (
+    "### Running Out of Pears\n\n"
+    "**A**  In 2019, invented orchards produced only a "
+    "handful of pears, fewer than either plums or apples in the same year. "
+    "The figure was the most careful count yet made in Sampleford."
 )
 
 
 def test_excerpt_strips_heading_and_standalone_paragraph_label():
     """Case (a): `# Title` + standalone `**A**` start with passage prose."""
-    out = _excerpt(_BICYCLE_BODY)
-    assert out.startswith("The bicycle that you see")
+    out = _excerpt(_KITE_BODY)
+    assert out.startswith("The kite that you see")
     assert "Skimming —" not in out
     assert " A The" not in out
 
 
 def test_excerpt_preserves_unbolded_sentence_starting_with_a():
     """Case (b): normal sentence beginning with `A ` keeps `A`."""
-    out = _excerpt("A German man named Karl von Drais built an early bicycle in 1817.")
-    assert out.startswith("A German man named Karl von Drais")
+    out = _excerpt("A baker named Otto Sample built an early kite in 1901.")
+    assert out.startswith("A baker named Otto Sample")
 
 
 def test_excerpt_strips_inline_bold_paragraph_label():
     """Case (c): `**B** Text...` drops the bold label and keeps prose."""
-    out = _excerpt("**B** About forty years later, inventors in France made the next big step.")
-    assert out == "About forty years later, inventors in France made the next big step."
+    out = _excerpt("**B** About ten years later, two sisters in Sampleford made the next big step.")
+    assert out == "About ten years later, two sisters in Sampleford made the next big step."
 
 
 def test_excerpt_falls_back_when_only_heading_present():
@@ -74,11 +73,11 @@ def test_excerpt_respects_max_length_with_ellipsis():
     assert len(out) == _EXCERPT_CHARS + 1
 
 
-def test_excerpt_reading_test_06_passage_2_opening():
+def test_excerpt_heading_and_double_spaced_label():
     """Case (g): `### heading` + `**A**  In 2019...` starts with `In 2019`."""
-    out = _excerpt(_ANTIBIOTICS_P2_OPENING)
-    assert out.startswith("In 2019, drug-resistant infections")
-    assert "Running Out of Antibiotics" not in out
+    out = _excerpt(_ORCHARD_P2_OPENING)
+    assert out.startswith("In 2019, invented orchards")
+    assert "Running Out of Pears" not in out
 
 
 def test_excerpt_strips_punctuated_bold_and_underscore_labels():
