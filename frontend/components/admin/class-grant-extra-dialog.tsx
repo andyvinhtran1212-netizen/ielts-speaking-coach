@@ -35,6 +35,7 @@ type Props = {
   members: RosterMemberInput[];
   onClose: () => void;
   onGranted?: (summaryText: string) => void;
+  onOpenLegacyConvert?: () => void;
 };
 
 export function ClassGrantExtraDialog({
@@ -44,6 +45,7 @@ export function ClassGrantExtraDialog({
   members,
   onClose,
   onGranted,
+  onOpenLegacyConvert,
 }: Props) {
   const [mode, setMode] = useState<GrantExtraMode>('all');
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
@@ -219,6 +221,15 @@ export function ClassGrantExtraDialog({
                 </li>
               ))}
             </ul>
+            {onOpenLegacyConvert && outcome.skipped.some((item) => item.reason === 'no_class_entitlement') ? (
+              <button
+                className="adm-btn-secondary adm-btn-sm acv-grant-extra-link"
+                type="button"
+                onClick={onOpenLegacyConvert}
+              >
+                Cấp lượt cho lớp cũ…
+              </button>
+            ) : null}
           </section>
         ) : null}
       </Dialog>

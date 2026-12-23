@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Link from 'next/link';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ClassConvertLegacyDialog } from '@/components/admin/class-convert-legacy-dialog';
 import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
+import { getConvertClassPreview } from '@/lib/admin-class-convert-api';
+import { convertBannerLine, type ConvertClassPreview } from '@/lib/admin-class-convert-model.mjs';
 import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
@@ -120,6 +123,7 @@ function EmptyState({ title, text, action }: { title: string; text: string; acti
 
 export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: string; frameV2?: boolean }) {
   const profile = useAdminProfile();
+  const isAdmin = profile.role === 'admin';
   const [tab, setTab] = useState<DetailTab>('roster');
   const [roster, setRoster] = useState<RosterPayload | null>(null);
   const [repeatErrors, setRepeatErrors] = useState<RepeatErrorsPayload | null>(null);
@@ -133,6 +137,8 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const [busy, setBusy] = useState(false);
   const [cohortDraft, setCohortDraft] = useState<CohortDraft | null>(null);
   const [grantExtraOpen, setGrantExtraOpen] = useState(false);
+  const [convertLegacyOpen, setConvertLegacyOpen] = useState(false);
+  const [convertPreview, setConvertPreview] = useState<ConvertClassPreview | null>(null);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -163,6 +169,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const overviewSequence = useRef(0);
   const repeatErrorsSequence = useRef(0);
   const repeatErrorsAbort = useRef<AbortController | null>(null);
+  const convertPreviewSequence = useRef(0);
   const lessonsSequence = useRef(0);
   const progressSequence = useRef(0);
   const studentWorkSequence = useRef(0);
@@ -250,8 +257,30 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     }
   }, [cohortId]);
 
+  const loadConvertPreview = useCallback(async () => {
+    const requestId = ++convertPreviewSequence.current;
+    if (!isAdmin || !roster?.cohort.course_id || !roster?.cohort.is_active) {
+      setConvertPreview(null);
+      return;
+    }
+    try {
+      const data = await getConvertClassPreview(cohortId);
+      if (requestId !== convertPreviewSequence.current) return;
+      setConvertPreview(data);
+    } catch {
+      if (requestId === convertPreviewSequence.current) setConvertPreview(null);
+    }
+  }, [isAdmin, cohortId, roster?.cohort.course_id, roster?.cohort.is_active]);
+
   useEffect(() => {
-    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    void loadConvertPreview();
+    return () => {
+      convertPreviewSequence.current += 1;
+    };
+  }, [loadConvertPreview]);
+
+  useEffect(() => {
+    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setConvertLegacyOpen(false); setConvertPreview(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLastProgressFetchedAt(null);
     setLessonsLoading(false); setProgressLoading(false);
@@ -667,6 +696,9 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           <button className="adm-btn-secondary" type="button" onClick={() => void refreshCurrent()} disabled={busy || rosterLoading || lessonsLoading || progressLoading}>Tải lại</button>
           <button className="adm-btn-secondary" type="button" onClick={openCohortEditor} disabled={busy}>Sửa thông tin lớp</button>
           <button className="adm-btn-secondary" type="button" onClick={() => setGrantExtraOpen(true)} disabled={busy}>Cấp thêm lượt…</button>
+          {isAdmin && convertPreview && convertPreview.counts.to_convert > 0 && (
+            <button className="adm-btn-secondary" type="button" onClick={() => setConvertLegacyOpen(true)} disabled={busy}>Cấp lượt cho lớp cũ…</button>
+          )}
           <small className="acx-hero-grant-note">{CREDIT_METERING_NOTE}</small>
         </div>
       </header>
@@ -681,6 +713,13 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
       {staleRoster && <div className="acd-warning" role="alert">Không đọc được sổ mới nhất: {rosterError}. Số liệu đầu trang và sổ bên dưới có thể đã cũ.</div>}
       {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số máy chủ báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
+
+      {isAdmin && convertPreview && convertPreview.counts.to_convert > 0 && (
+        <div className="acv-banner" role="status">
+          <p>{convertBannerLine(convertPreview.counts.to_convert)}</p>
+          <button className="adm-btn-secondary" type="button" onClick={() => setConvertLegacyOpen(true)} disabled={busy}>Cấp lượt cho lớp cũ…</button>
+        </div>
+      )}
 
       {repeatErrors && repeatErrors.items.length > 0 && (
         <ClassRepeatErrorsBlock
@@ -927,6 +966,23 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
         members={members}
         onClose={() => setGrantExtraOpen(false)}
         onGranted={(summaryText) => setBanner({ kind: 'success', text: summaryText })}
+        onOpenLegacyConvert={isAdmin ? () => {
+          setGrantExtraOpen(false);
+          setConvertLegacyOpen(true);
+        } : undefined}
+      />
+
+      <ClassConvertLegacyDialog
+        open={convertLegacyOpen}
+        cohortId={cohortId}
+        cohortName={roster?.cohort.name || ''}
+        initialPreview={convertPreview}
+        onClose={() => setConvertLegacyOpen(false)}
+        onConverted={(summaryText) => {
+          setBanner({ kind: 'success', text: summaryText });
+          void loadOverview(true);
+          void loadConvertPreview();
+        }}
       />
 
       <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>} />

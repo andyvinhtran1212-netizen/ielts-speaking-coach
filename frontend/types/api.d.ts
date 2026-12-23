@@ -2864,6 +2864,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/question-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Assignment Question Summary
+         * @description Aggregate the top missed questions for a Listening/Reading class assignment.
+         */
+        get: operations["assignment_question_summary_admin_cohorts__cohort_id__assignments__assignment_id__question_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/students/{student_id}/work": {
         parameters: {
             query?: never;
@@ -25442,6 +25462,40 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** QuestionSummaryItem */
+        QuestionSummaryItem: {
+            /** Q Num */
+            q_num: number;
+            /** Question Type */
+            question_type?: string | null;
+            /** Wrong */
+            wrong: number;
+            /** Answered */
+            answered: number;
+            /** Wrong Rate */
+            wrong_rate: number;
+            /** Expected */
+            expected: string;
+            /** Common Wrong */
+            common_wrong: string[];
+        };
+        /** QuestionSummaryResponse */
+        QuestionSummaryResponse: {
+            /** Supported */
+            supported: boolean;
+            /**
+             * Submitted
+             * @default 0
+             */
+            submitted: number;
+            /**
+             * Partial
+             * @default false
+             */
+            partial: boolean;
+            /** Questions */
+            questions?: components["schemas"]["QuestionSummaryItem"][];
+        };
         /** QueueOut */
         QueueOut: {
             /** Count */
@@ -35139,6 +35193,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assignment_question_summary_admin_cohorts__cohort_id__assignments__assignment_id__question_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionSummaryResponse"];
                 };
             };
             /** @description Validation Error */

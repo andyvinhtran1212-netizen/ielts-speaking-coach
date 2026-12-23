@@ -1743,6 +1743,8 @@ async def assignment_tally(
     hạn thì không. Hai thứ đó phải phân biệt được bằng mắt.
     """
     await require_admin(authorization)
+    return await run_in_threadpool(_assignment_tally_sync, cohort_id, assignment_id)
+def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
     _require_cohort(cohort_id)
 
     rows = (
@@ -1760,8 +1762,7 @@ async def assignment_tally(
         # dedicated six-part evidence ledger says so.
         from services import advanced_vocab_service
 
-        report = await run_in_threadpool(
-            advanced_vocab_service.assignment_results,
+        report = advanced_vocab_service.assignment_results(
             assignment_id=str(assignment["id"]),
         )
         av_sids = [
@@ -1771,9 +1772,7 @@ async def assignment_tally(
         ]
         av_degraded: list[str] = []
         try:
-            av_left = await run_in_threadpool(
-                left_memberships_for_cohort, supabase_admin, cohort_id, av_sids,
-            )
+            av_left = left_memberships_for_cohort(supabase_admin, cohort_id, av_sids)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[class] advanced vocab left membership lookup failed asg=%s: %s",
                            assignment_id, exc)
@@ -1808,8 +1807,8 @@ async def assignment_tally(
     from services.listening_drill_homework import drill_config, report_by_item
 
     skill_drill = drill_config(assignment)
-    drill_reports = await run_in_threadpool(report_by_item, supabase_admin, items, skill_drill) if skill_drill else {}
-    listening_fields = await run_in_threadpool(_listening_item_score_fields, items)
+    drill_reports = report_by_item(supabase_admin, items, skill_drill) if skill_drill else {}
+    listening_fields = _listening_item_score_fields(items)
     grammar_attempts: dict[str, dict] = {}
     grammar_attempts_failed = False
     if (assignment.get("skill") == "grammar"
@@ -1850,9 +1849,7 @@ async def assignment_tally(
 
     degraded: list[str] = []
     try:
-        left_map = await run_in_threadpool(
-            left_memberships_for_cohort, supabase_admin, cohort_id, sids,
-        )
+        left_map = left_memberships_for_cohort(supabase_admin, cohort_id, sids)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[class] tally left membership lookup failed asg=%s: %s",
                        assignment_id, exc)
@@ -1996,6 +1993,17 @@ async def assignment_tally(
                         it["score"] = pct
                     it["artifact_kind"] = "course_writing"
                     it["artifact_id"] = w["id"]
+                else:
+                    # 651 (D-785): lượt mở bảng khác vừa ghi `submitted_at` giữa
+                    # lúc đọc và lúc ghi. Đọc lại đúng mục này như đoạn điền bù
+                    # điểm ở trên để cả hai thân trả về đều ghi đã nộp.
+                    back = (supabase_admin.table("class_assignment_items")
+                            .select("submitted_at, state, score, artifact_kind, artifact_id")
+                            .eq("id", it["id"])
+                            .limit(1).execute().data) or []
+                    if back:
+                        for col in ("submitted_at", "state", "score", "artifact_kind", "artifact_id"):
+                            it[col] = back[0].get(col)
             except Exception as exc:  # noqa: BLE001
                 stale = True
                 logger.warning("[class] vá sổ tự luận hỏng item=%s: %s", it["id"], exc)
@@ -2334,6 +2342,172 @@ def _listening_item_score_fields(items):
     return out
 
 
+class QuestionSummaryItem(BaseModel):
+    q_num: int
+    question_type: Optional[str] = None
+    wrong: int
+    answered: int
+    wrong_rate: float
+    expected: str
+    common_wrong: list[str]
+
+
+class QuestionSummaryResponse(BaseModel):
+    supported: bool
+    submitted: int = 0
+    partial: bool = False
+    questions: list[QuestionSummaryItem] = Field(default_factory=list)
+
+
+_SUMMARY_ARTIFACT_BY_SKILL = {
+    "listening": ("listening_test_attempts", "listening_attempt"),
+    "reading": ("reading_test_attempts", "reading_attempt"),
+}
+
+
+def _load_question_types_for_attempts(skill: str, test_ids: list[str]) -> dict[int, str]:
+    """Best-effort question-type lookup from each paper's answer key.
+
+    Failures never block the question summary — they return an empty map.
+    """
+    unique_ids = list(dict.fromkeys(str(tid) for tid in test_ids if tid))
+    if not unique_ids:
+        return {}
+    out: dict[int, str] = {}
+    try:
+        if skill == "listening":
+            from services.listening_question_type_stats import question_types_from_exercises
+
+            section_ids: list[str] = []
+            for start in range(0, len(unique_ids), _ID_CHUNK):
+                chunk = unique_ids[start:start + _ID_CHUNK]
+                rows = _paged(
+                    supabase_admin, "listening_content", "id",
+                    lambda q, c=chunk: q.in_("test_id", c),
+                )
+                section_ids.extend(str(r["id"]) for r in rows if r.get("id"))
+            ex_rows: list[dict] = []
+            for start in range(0, len(section_ids), _ID_CHUNK):
+                chunk = section_ids[start:start + _ID_CHUNK]
+                ex_rows.extend(_paged(
+                    supabase_admin, "listening_exercises", "id, payload",
+                    lambda q, c=chunk: q.in_("content_id", c),
+                ))
+            out.update(question_types_from_exercises(ex_rows))
+        elif skill == "reading":
+            passage_ids: list[str] = []
+            for start in range(0, len(unique_ids), _ID_CHUNK):
+                chunk = unique_ids[start:start + _ID_CHUNK]
+                rows = _paged(
+                    supabase_admin, "reading_passages", "id",
+                    lambda q, c=chunk: q.in_("test_id", c).eq("library", "l3_test"),
+                )
+                passage_ids.extend(str(r["id"]) for r in rows if r.get("id"))
+            for start in range(0, len(passage_ids), _ID_CHUNK):
+                chunk = passage_ids[start:start + _ID_CHUNK]
+                q_rows = _paged(
+                    supabase_admin, "reading_questions", "id, q_num, question_type",
+                    lambda q, c=chunk: q.in_("passage_id", c),
+                )
+                for row in q_rows:
+                    q_num = row.get("q_num")
+                    q_type = row.get("question_type")
+                    if type(q_num) is int and isinstance(q_type, str) and q_type.strip():
+                        out[q_num] = q_type.strip()
+    except Exception as exc:  # noqa: BLE001 — optional enrichment
+        logger.warning("[class] question-summary type lookup failed skill=%s: %s", skill, exc)
+        return {}
+    return out
+
+
+def _question_summary_sync(cohort_id: str, assignment_id: str) -> dict:
+    from services.class_question_summary import summarize_questions
+
+    rows = (
+        supabase_admin.table("class_assignments")
+        .select("id, cohort_id, skill")
+        .eq("id", assignment_id)
+        .eq("cohort_id", cohort_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+
+    skill = str(rows[0].get("skill") or "")
+    target = _SUMMARY_ARTIFACT_BY_SKILL.get(skill)
+    if target is None:
+        return {"supported": False, "submitted": 0, "partial": False, "questions": []}
+
+    attempt_table, expected_kind = target
+    items = _paged(
+        supabase_admin, "class_assignment_items",
+        "id, student_id, artifact_kind, artifact_id, submitted_at, state",
+        lambda q: q.eq("assignment_id", assignment_id),
+    )
+    sids = list({str(it["student_id"]) for it in items if it.get("student_id")})
+    left_map = left_memberships_for_cohort(supabase_admin, cohort_id, sids) if sids else {}
+
+    artifact_ids: list[str] = []
+    seen_artifacts: set[str] = set()
+    for it in items:
+        sid = str(it.get("student_id") or "")
+        if sid and sid in left_map:
+            continue
+        if not it.get("submitted_at") or it.get("score_cleared"):
+            continue
+        if it.get("artifact_kind") != expected_kind or not it.get("artifact_id"):
+            continue
+        aid = str(it["artifact_id"])
+        if aid not in seen_artifacts:
+            seen_artifacts.add(aid)
+            artifact_ids.append(aid)
+
+    attempts_by_id: dict[str, dict] = {}
+    for start in range(0, len(artifact_ids), _ID_CHUNK):
+        chunk = artifact_ids[start:start + _ID_CHUNK]
+        for att in _paged(
+            supabase_admin, attempt_table, "id, test_id, grading_details",
+            lambda q, c=chunk: q.in_("id", c),
+        ):
+            if att.get("id"):
+                attempts_by_id[str(att["id"])] = att
+
+    has_partial = False
+    details_list: list = []
+    test_ids: list[str] = []
+    for aid in artifact_ids:
+        att = attempts_by_id.get(aid)
+        if att is None:
+            has_partial = True
+            continue
+        details_list.append(att.get("grading_details"))
+        if att.get("test_id"):
+            test_ids.append(str(att["test_id"]))
+
+    question_types = _load_question_types_for_attempts(skill, test_ids) if test_ids else {}
+    summary = summarize_questions(
+        details_list, question_types=question_types, has_partial=has_partial,
+    )
+    return {"supported": True, **summary}
+
+
+@router.get(
+    "/{cohort_id}/assignments/{assignment_id}/question-summary",
+    response_model=QuestionSummaryResponse,
+)
+async def assignment_question_summary(
+    cohort_id: str,
+    assignment_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Aggregate the top missed questions for a Listening/Reading class assignment."""
+    await require_admin(authorization)
+    await run_in_threadpool(_require_cohort, cohort_id)
+    return await run_in_threadpool(_question_summary_sync, cohort_id, assignment_id)
+
+
 @router.get("/{cohort_id}/students/{student_id}/work")
 async def student_work(
     cohort_id: str,
@@ -2512,6 +2686,10 @@ async def speaking_daily_board(
     hạn 07:00 sáng thì thành ngày HÔM TRƯỚC, và cả cột lệch đi một ngày.
     """
     await require_admin(authorization)
+    return await run_in_threadpool(_speaking_daily_board_sync, cohort_id, days)
+
+
+def _speaking_daily_board_sync(cohort_id: str, days: int) -> dict:
     _require_cohort(cohort_id)
 
     days = max(1, min(int(days or 21), 120))
@@ -2659,6 +2837,10 @@ async def speaking_performance(
     hạng trong lớp trả lời một câu hỏi khác, và ở đây nó sẽ chôn mất em thứ hai.
     """
     await require_admin(authorization)
+    return await run_in_threadpool(_speaking_performance_sync, cohort_id)
+
+
+def _speaking_performance_sync(cohort_id: str) -> dict:
     _require_cohort(cohort_id)
 
     assignments = _paged(
