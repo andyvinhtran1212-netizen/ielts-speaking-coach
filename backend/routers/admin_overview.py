@@ -122,35 +122,45 @@ def _safe_count(q, block: str, failures: list[str]) -> int:
         return 0
 
 
-def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
-                                 failures: list[str]) -> list[dict]:
-    """Read the complete frozen Reading-attempt window with a stable keyset.
+def _apply_hidden_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
+    for offset in range(0, len(hidden_ids), 100):
+        query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(hidden_ids[offset:offset + 100])})")
+    return query
+
+
+def _safe_time_window(
+    build_query,
+    time_col: str,
+    cutoff: str,
+    snapshot_to: str,
+    block: str,
+    failures: list[str],
+) -> list[dict]:
+    """Read a complete frozen time window with a stable ``(time_col, id)`` keyset.
 
     A bare PostgREST select is capped at roughly 1,000 rows. Offset paging is
-    not safe on this hot table because concurrent inserts can shift later
-    pages, so freeze the upper bound and advance by ``(created_at, id)``.
-    Any page failure discards the partial slice rather than returning a
-    plausible-but-incomplete aggregate.
+    not safe on hot tables because concurrent inserts can shift later pages,
+    so freeze the upper bound and advance by ``(time_col, id)``. Any page
+    failure discards the partial slice rather than returning a plausible-but-
+    incomplete aggregate.
     """
     rows: list[dict] = []
-    cursor_created_at: str | None = None
+    cursor_time: str | None = None
     cursor_id: str | None = None
     try:
         while True:
             query = (
-                supabase_admin.table("reading_test_attempts")
-                .select("id, user_id, anon_src, test_id, status, score, grading_details, "
-                        "created_at, submitted_at")
-                .gte("created_at", cutoff)
-                .lte("created_at", snapshot_to)
+                build_query()
+                .gte(time_col, cutoff)
+                .lte(time_col, snapshot_to)
             )
-            if cursor_created_at is not None and cursor_id is not None:
+            if cursor_time is not None and cursor_id is not None:
                 query = query.or_(
-                    f"created_at.gt.{cursor_created_at},"
-                    f"and(created_at.eq.{cursor_created_at},id.gt.{cursor_id})"
+                    f"{time_col}.gt.{cursor_time},"
+                    f"and({time_col}.eq.{cursor_time},id.gt.{cursor_id})"
                 )
             batch = (
-                query.order("created_at")
+                query.order(time_col)
                 .order("id")
                 .limit(_READING_ATTEMPT_PAGE)
                 .execute()
@@ -162,17 +172,32 @@ def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
             rows.extend(batch)
             if len(batch) < _READING_ATTEMPT_PAGE:
                 return rows
-            next_created_at = batch[-1].get("created_at")
+            next_time = batch[-1].get(time_col)
             next_id = batch[-1].get("id")
-            if not next_created_at or not next_id or (
-                next_created_at == cursor_created_at and next_id == cursor_id
+            if not next_time or not next_id or (
+                next_time == cursor_time and str(next_id) == cursor_id
             ):
-                raise ValueError("Reading attempt pagination cursor did not advance")
-            cursor_created_at = next_created_at
+                raise ValueError(f"{block} pagination cursor did not advance")
+            cursor_time = next_time
             cursor_id = str(next_id)
     except Exception as exc:
-        _record_partial(failures, "reading_recent", exc)
+        _record_partial(failures, block, exc)
         return []
+
+
+def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
+                                 failures: list[str]) -> list[dict]:
+    """Read the complete frozen Reading-attempt window via the shared keyset helper."""
+    return _safe_time_window(
+        lambda: supabase_admin.table("reading_test_attempts")
+        .select("id, user_id, anon_src, test_id, status, score, grading_details, "
+                "created_at, submitted_at"),
+        "created_at",
+        cutoff,
+        snapshot_to,
+        "reading_recent",
+        failures,
+    )
 
 
 def _first_attempt_only(rows: list[dict]) -> list[dict]:
@@ -343,11 +368,11 @@ def _build_admin_overview() -> JSONResponse:
 
     # Sessions provides Speaking activity AND active-user signal. The table
     # has no created_at column — started_at is its age anchor (PC-J155).
-    sessions_recent = _safe_select(
-        supabase_admin.table("sessions")
-        .select("id, user_id, overall_band, started_at, completed_at, status")
-        .gte("started_at", iso_30d),
-        "sessions_recent", partial_failures,
+    sessions_recent = _safe_time_window(
+        lambda: supabase_admin.table("sessions").select(
+            "id, user_id, overall_band, started_at, completed_at, status"
+        ),
+        "started_at", iso_30d, snapshot_to, "sessions_recent", partial_failures,
     )
     sessions_total = _safe_count(
         supabase_admin.table("sessions").select("id", count="exact", head=True),
@@ -366,12 +391,14 @@ def _build_admin_overview() -> JSONResponse:
         essays_total = 0
         essays_pending = 0
     else:
-        essays_recent_q = (
-            supabase_admin.table("writing_essays")
-            .select("id, student_id, status, delivered_at, created_at")
-            .is_("deleted_at", "null")          # exclude soft-deleted
-            .gte("created_at", iso_30d)
-        )
+        def _build_essays_recent_q():
+            q = (
+                supabase_admin.table("writing_essays")
+                .select("id, student_id, status, delivered_at, created_at")
+                .is_("deleted_at", "null")          # exclude soft-deleted
+            )
+            return apply_committed_essay_filter(q) if has_sp_cols else q
+
         essays_total_q = (
             supabase_admin.table("writing_essays")
             .select("id", count="exact")
@@ -386,10 +413,12 @@ def _build_admin_overview() -> JSONResponse:
             .limit(1)
         )
         if has_sp_cols:
-            essays_recent_q = apply_committed_essay_filter(essays_recent_q)
             essays_total_q = apply_committed_essay_filter(essays_total_q)
             essays_pending_q = apply_committed_essay_filter(essays_pending_q)
-        essays_recent = _safe_select(essays_recent_q, "essays_recent", partial_failures)
+        essays_recent = _safe_time_window(
+            _build_essays_recent_q, "created_at", iso_30d, snapshot_to,
+            "essays_recent", partial_failures,
+        )
         essays_total = _safe_count(essays_total_q, "essays_total", partial_failures)
         essays_pending = _safe_count(essays_pending_q, "essays_pending", partial_failures)
 
@@ -397,43 +426,43 @@ def _build_admin_overview() -> JSONResponse:
     # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test
     # thật sự ghi (audit 2026-07-17; listening_attempts cũ đã chết từ 05/2026).
     # Identity lookup failures must omit Listening data, never read unfiltered rows.
+    # Read the hidden test IDs ONCE and reuse across all pages and listening_total.
     try:
-        listening_recent = _safe_select(
-            blackeye.exclude_tests(
-                supabase_admin,
+        hidden_listening_ids = blackeye.hidden_test_ids(supabase_admin)
+    except Exception as exc:
+        _record_partial(partial_failures, "listening_recent", exc)
+        _record_partial(partial_failures, "listening_total", exc)
+        listening_recent = []
+        listening_total = 0
+    else:
+        listening_recent = _safe_time_window(
+            lambda: _apply_hidden_tests(
                 supabase_admin.table("listening_test_attempts")
                 .select("id, user_id, test_id, status, score, grading_details, "
                         "created_at, submitted_at"),
-            )
-            .gte("created_at", iso_30d),
-            "listening_recent", partial_failures,
+                hidden_listening_ids,
+            ),
+            "created_at", iso_30d, snapshot_to, "listening_recent", partial_failures,
         )
-    except Exception as exc:
-        _record_partial(partial_failures, "listening_recent", exc)
-        listening_recent = []
-    try:
         listening_total = _safe_count(
-            blackeye.exclude_tests(
-                supabase_admin,
+            _apply_hidden_tests(
                 supabase_admin.table("listening_test_attempts")
                 .select("id", count="exact", head=True),
+                hidden_listening_ids,
             ),
             "listening_total", partial_failures,
         )
-    except Exception as exc:
-        _record_partial(partial_failures, "listening_total", exc)
-        listening_total = 0
     reading_recent = _safe_reading_attempt_window(iso_30d, snapshot_to, partial_failures)
     reading_total = _safe_count(
         supabase_admin.table("reading_test_attempts")
         .select("id", count="exact", head=True),
         "reading_total", partial_failures,
     )
-    dictation_recent = _safe_select(
-        supabase_admin.table("dictation_sessions")
-        .select("id, user_id, accuracy, section_title, test_id_external, completed_at, created_at")
-        .gte("created_at", iso_30d),
-        "dictation_recent", partial_failures,
+    dictation_recent = _safe_time_window(
+        lambda: supabase_admin.table("dictation_sessions").select(
+            "id, user_id, accuracy, section_title, test_id_external, completed_at, created_at"
+        ),
+        "created_at", iso_30d, snapshot_to, "dictation_recent", partial_failures,
     )
     dictation_total = _safe_count(
         supabase_admin.table("dictation_sessions").select("id", count="exact", head=True),
