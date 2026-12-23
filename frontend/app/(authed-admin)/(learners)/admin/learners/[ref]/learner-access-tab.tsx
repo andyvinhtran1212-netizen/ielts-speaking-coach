@@ -8,11 +8,13 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, adminV2MessageOf } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { ExtendAccessForm } from '@/components/admin/extend-access-form';
 import { LearnerAiCost } from '@/components/admin/learner-ai-cost';
 import { OnlineGrantForm } from '@/components/admin/online-grant-form';
 import { RevokeAccessForm } from '@/components/admin/revoke-access-form';
+import styles from './admin-learner-profile.module.css';
 import {
   actionableEntitlements,
   getUserAccess,
@@ -197,7 +199,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
       .catch((caught) => {
         if (!live) return;
         console.warn('[learner-access] access read failed', caught);
-        setAccessError(messageOf(caught));
+        setAccessError(adminV2MessageOf(caught));
       });
     return () => { live = false; };
   }, [userId, accessTick, reloadKey]);
@@ -228,7 +230,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
       if (!current()) return;
       // The dialog stays open with the reason; the profile is reloaded in
       // case a request whose answer was lost still committed.
-      setError(sent.kind === 'role' ? roleErrorText(caught) : `Chưa gỡ được khỏi lớp: ${messageOf(caught)}`);
+      setError(sent.kind === 'role' ? roleErrorText(caught) : `Chưa gỡ được khỏi lớp: ${adminV2MessageOf(caught)}`);
       void onChanged(null);
     } finally {
       setBusy(false);
@@ -433,15 +435,15 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         />
       ) : null}
 
-      <Dialog
+      <AdminV2Dialog
         open={pending !== null}
         title={pending?.kind === 'role' ? 'Đổi vai trò?' : 'Gỡ khỏi lớp?'}
         onClose={close}
         busy={busy}
         actions={(
           <>
-            <button type="button" className="adm-btn-secondary" disabled={busy} onClick={close}>Huỷ</button>
-            <button type="button" className="adm-btn-primary" disabled={busy} onClick={() => void confirm()}>
+            <button type="button" className={cx('adm-btn-secondary', styles.dialogBtn)} disabled={busy} onClick={close}>Huỷ</button>
+            <button type="button" className={cx('adm-btn-primary', styles.dialogBtn, styles.dialogPrimary)} disabled={busy} onClick={() => void confirm()}>
               {pending?.kind === 'role' ? 'Đổi vai trò' : 'Gỡ khỏi lớp'}
             </button>
           </>
@@ -452,7 +454,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           {pending?.kind === 'remove' ? removeConfirmText(pending.name, pending.cohortName) : null}
         </p>
         {error ? <p className="la-warning" role="alert">{error}</p> : null}
-      </Dialog>
+      </AdminV2Dialog>
     </div>
   );
 }

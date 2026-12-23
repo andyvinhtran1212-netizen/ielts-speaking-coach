@@ -1,0 +1,610 @@
+/*
+ * Styles for /admin/learners/[ref] and all its tabs (mục 673 · D-799).
+ * Uses ONLY --av2-* tokens declared in styles/av2/tokens.css (zero hex, zero --av-*, zero shadow).
+ */
+
+.shell.shell {
+  gap: var(--av2-space-7);
+}
+
+.crumb {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.crumb a {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Shared LearnerSummary block at top of profile */
+.shell.shell :global(.lsum) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.shell.shell :global(.lsum__head) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lsum__name) {
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.2;
+}
+
+.shell.shell :global(.lsum__where) {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lsum__status) {
+  margin: 0;
+  padding: var(--av2-space-3) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lsum__status.is-attention) {
+  border-color: var(--av2-mark);
+  border-left-width: var(--av2-rule-strong-w);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+}
+
+.shell.shell :global(.lsum__facts) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--av2-space-5);
+  margin: 0;
+}
+
+.shell.shell :global(.lsum__facts dt) {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.shell.shell :global(.lsum__facts dd) {
+  margin: var(--av2-space-1) 0 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lsum__failed) {
+  margin: 0;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-13);
+}
+
+.shell.shell :global(.lp-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+}
+
+.shell.shell :global(.lp-tabs) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.shell.shell :global(.lp-tabs) a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-6);
+  border-bottom: var(--av2-rule-strong-w) solid transparent;
+  margin-bottom: calc(-1 * var(--av2-rule-w));
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.shell.shell :global(.lp-tabs) a:hover {
+  color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.shell.shell :global(.lp-tabs) a[aria-current='page'] {
+  color: var(--av2-accent);
+  border-bottom-color: var(--av2-accent);
+}
+
+.shell.shell :global(.lp-overview) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--av2-space-6);
+  align-items: start;
+}
+
+.shell.shell :global(.lp-main),
+.shell.shell :global(.lp-side),
+.shell.shell :global(.lp-access),
+.shell.shell :global(.lp-care) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+}
+
+.shell.shell :global(.lp-block),
+.shell.shell :global(.lp-pending) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  overflow-x: auto;
+}
+
+.shell.shell :global(.lp-block) h2 {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.lp-block) h3 {
+  margin: var(--av2-space-3) 0 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-16);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.lp-block) p {
+  margin: 0;
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lp-block) ul {
+  margin: 0;
+  padding-left: var(--av2-space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lp-block) a {
+  color: var(--av2-link);
+}
+
+.shell.shell :global(.la-warning) {
+  margin: 0;
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-left-width: var(--av2-rule-strong-w);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.la-note) {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.shell.shell :global(.la-empty) {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.la-chip) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-off);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.lp-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lp-table) th,
+.shell.shell :global(.lp-table) td {
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.shell.shell :global(.lp-table) thead th {
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.shell.shell :global(.lp-table) tbody tr:last-child th,
+.shell.shell :global(.lp-table) tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.shell.shell :global(.lp-alerts) {
+  list-style: none;
+  padding: 0;
+}
+
+.shell.shell :global(.lp-alerts) li {
+  padding: var(--av2-space-3) var(--av2-space-5);
+  border-left: var(--av2-rule-strong-w) solid var(--av2-mark);
+  background: var(--av2-warn-bg);
+  border-radius: var(--av2-radius);
+}
+
+.shell.shell :global(.lp-confirm) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-strong-w) solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+}
+
+.shell.shell :global(.lp-grid) {
+  border-collapse: separate;
+  border-spacing: var(--av2-space-2);
+}
+
+.shell.shell :global(.lp-grid) th {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  text-align: center;
+}
+
+.shell.shell :global(.lp-grid) td {
+  width: 24px;
+  height: 20px;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.shell.shell :global(.lp-grid) td:global(.is-on) {
+  background: var(--av2-ok);
+  border-color: var(--av2-ok);
+}
+
+.shell.shell :global(.lp-grid) td:global(.is-off) {
+  background: var(--av2-off);
+}
+
+.shell.shell :global(.lp-counts) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4) var(--av2-space-7);
+  list-style: none;
+  padding: 0;
+}
+
+.shell.shell :global(.lp-scores) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--av2-space-4);
+  margin: 0;
+}
+
+.shell.shell :global(.lp-scores) dt {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+}
+
+.shell.shell :global(.lp-scores) dd {
+  margin: var(--av2-space-1) 0 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.shell.shell :global(.lp-role-form) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lp-role-form) label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.lp-danger) {
+  border-color: var(--av2-danger);
+}
+
+.shell.shell :global(.lp-danger) h2 {
+  color: var(--av2-danger);
+}
+
+.shell.shell :global(.lp-danger__row) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  padding-top: var(--av2-space-4);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.shell.shell :global(.lp-danger__actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+}
+
+.shell.shell :global(.lp-log__head) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lp-log__filters) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lp-log__filter) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.lp-log__more) {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.shell.shell :global(.lp-ai-cost__total) {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-16);
+}
+
+/* Care Notes tab */
+.shell.shell :global(.lp-care__form) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lp-care__field) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.lp-care__row) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lp-care__field-error) {
+  margin: 0;
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.lp-care__actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+}
+
+.shell.shell :global(.lp-care__list) {
+  list-style: none;
+  padding: 0;
+  gap: var(--av2-space-4);
+}
+
+.shell.shell :global(.lp-care__item) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.shell.shell :global(.lp-care__meta) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-2);
+  font-size: var(--av2-fs-13);
+  color: var(--av2-muted);
+}
+
+.shell.shell :global(.lp-care__due) {
+  padding: 0 var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.shell.shell :global(.lp-care__body) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.lp-care__next) {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+/* Uniform v2 controls inside the profile shell */
+.shell.shell :is(input, select, textarea) {
+  min-height: var(--av2-control-sm);
+  padding: var(--av2-space-2) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-regular);
+}
+
+.shell.shell textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+.shell.shell :global(.adm-btn-primary),
+.shell.shell :global(.adm-btn-secondary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.shell.shell :global(.adm-btn-primary) {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.shell.shell :global(.adm-btn-primary):hover:not(:disabled) {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+}
+
+.shell.shell :global(.adm-btn-secondary) {
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.shell.shell :global(.adm-btn-secondary):hover:not(:disabled) {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.shell.shell :is(:global(.adm-btn-primary), :global(.adm-btn-secondary)):disabled {
+  background: var(--av2-off);
+  border-color: var(--av2-rule);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.dialogBtn.dialogBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+}
+
+.dialogPrimary.dialogPrimary {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+@media (max-width: 1024px) {
+  .shell.shell :global(.lp-overview) {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .shell.shell :global(.lp-care__row) {
+    grid-template-columns: 1fr;
+  }
+
+  .shell.shell :is(input, select, :global(.adm-btn-primary), :global(.adm-btn-secondary)) {
+    min-height: var(--av2-control-md);
+  }
+
+  .shell.shell :global(.lp-block),
+  .shell.shell :global(.lsum) {
+    padding: var(--av2-space-5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell.shell * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

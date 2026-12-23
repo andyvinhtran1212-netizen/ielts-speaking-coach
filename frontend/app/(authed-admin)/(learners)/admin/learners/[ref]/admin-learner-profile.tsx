@@ -8,9 +8,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Page,
+  AdminV2StatusBanner,
+  adminV2MessageOf,
+  type AdminV2Banner,
+} from '@/components/admin/v2';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { LearnerSummary } from '@/components/admin/learner-summary';
+import { cx } from '@/components/ui/cx';
 import {
   getUserAccess as getUserCreditsAccess,
   getUserCredits,
@@ -53,8 +59,9 @@ import { LearnerAttemptsTab } from './learner-attempts-tab';
 import { LearnerCareNotesTab } from './learner-care-notes-tab';
 import { LearnerLogTab } from './learner-log-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
+import styles from './admin-learner-profile.module.css';
 
-type Banner = { kind: 'success' | 'error'; text: string } | null;
+type Banner = AdminV2Banner | null;
 
 type CreditsSideState =
   | { key: string; kind: 'loading' }
@@ -156,7 +163,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     } catch (caught) {
       if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
-      setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
+      setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : adminV2MessageOf(caught) });
     }
   }, [learnerRef]);
 
@@ -170,7 +177,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     } catch (caught) {
       if (id !== overviewSeq.current) return;
       console.warn('[admin-learner-profile] overview load failed', caught);
-      setOverviewFor({ ref: learnerRef, overview: null, error: messageOf(caught) });
+      setOverviewFor({ ref: learnerRef, overview: null, error: adminV2MessageOf(caught) });
     }
   }, [learnerRef]);
 
@@ -235,7 +242,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       } catch (caught) {
         if (disposed || controller.signal.aborted || isAbortError(caught)) return;
         console.warn('[admin-learner-profile] credits side load failed', caught);
-        setCreditsState({ key: pair, kind: 'error', message: messageOf(caught) });
+        setCreditsState({ key: pair, kind: 'error', message: adminV2MessageOf(caught) });
       }
     })();
 
@@ -257,20 +264,20 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
   if (detailError) {
     return (
-      <main className="la-shell lp-shell">
-        <p><a href="/admin/learners">← Học viên</a></p>
+      <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}>
+        <p className={cx('lp-crumb', styles.crumb)}><a href="/admin/learners">← Học viên</a></p>
         <div className="la-warning" role="alert">
           Chưa tải được hồ sơ: {detailError}{' '}
           <button type="button" className="adm-btn-secondary" onClick={() => void loadDetail()}>Tải lại</button>
         </div>
-      </main>
+      </AdminV2Page>
     );
   }
-  if (!detail) return <main className="la-shell lp-shell"><p className="la-empty" role="status">Đang tải…</p></main>;
+  if (!detail) return <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}><p className="la-empty" role="status">Đang tải…</p></AdminV2Page>;
 
   return (
-    <main className="la-shell lp-shell">
-      <p className="lp-crumb"><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
+    <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}>
+      <p className={cx('lp-crumb', styles.crumb)}><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
       <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} />
       <div className="lp-actions">
         <a
@@ -317,7 +324,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
         ))}
       </nav>
 
-      <StatusBanner banner={banner} />
+      <AdminV2StatusBanner banner={banner} className={banner ? `is-${banner.kind}` : undefined} />
 
       {tab === 'khoa-va-quyen' ? (
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
@@ -501,6 +508,6 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
           </aside>
         </div>
       )}
-    </main>
+    </AdminV2Page>
   );
 }
