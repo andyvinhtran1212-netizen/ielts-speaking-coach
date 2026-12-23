@@ -5,6 +5,18 @@ import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import {
+  AdminV2Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  Button,
+  Notice,
+  PageState,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
+import {
   LEMMA_POS_TAGS,
   isUuid,
   lemmaQuery,
@@ -12,9 +24,11 @@ import {
   normalizeLemmaListPayload,
 } from '@/lib/admin-vocab-curation-model.mjs';
 
+import styles from './admin-vocab-lemmas.module.css';
+
 type LemmaRow = { id: string; originalWord: string; lemma: string; posTag: string; notes: string; createdAt: string };
 type Draft = { originalWord: string; lemma: string; posTag: string; notes: string };
-type Notice = { kind: 'success' | 'error'; message: string };
+type BannerState = { kind: 'success' | 'error'; text: string };
 
 const PAGE_LIMIT = 100;
 const EMPTY_DRAFT: Draft = { originalWord: '', lemma: '', posTag: '', notes: '' };
@@ -29,6 +43,7 @@ function mergeRows(current: LemmaRow[], incoming: LemmaRow[]) {
   incoming.forEach((row) => merged.set(row.id, row));
   return [...merged.values()];
 }
+
 export function AdminVocabLemmas() {
   const profile = useAdminProfile();
   const params = useSearchParams();
@@ -40,7 +55,7 @@ export function AdminVocabLemmas() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<BannerState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -82,16 +97,6 @@ export function AdminVocabLemmas() {
     return () => { sequence.current += 1; };
   }, [profile.id, readList, search]);
 
-  useEffect(() => {
-    if (!createOpen && !deleteRow) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || busy) return;
-      setCreateOpen(false); setCreateError(null); setDeleteRow(null); setDeleteError(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, createOpen, deleteRow]);
-
   const applySearch = () => {
     if (mutationLock.current) return;
     const canonical = draftSearch.trim();
@@ -132,11 +137,11 @@ export function AdminVocabLemmas() {
       if (account !== accountRef.current) return;
       setCreateOpen(false); setDraft(EMPTY_DRAFT);
       if (!await refreshAfterWrite()) throw new Error('Create đã ACK nhưng canonical readback thất bại. Hãy tải lại trước khi thao tác tiếp.');
-      setNotice({ kind: 'success', message: 'Đã tạo override và tải lại danh sách chuẩn từ backend.' });
+      setNotice({ kind: 'success', text: 'Đã tạo override và tải lại danh sách chuẩn từ backend.' });
     } catch (caught) {
       if (account === accountRef.current) {
         const message = `Không xác nhận được trạng thái override: ${messageOf(caught)}`;
-        if (acknowledged) setNotice({ kind: 'error', message }); else setCreateError(message);
+        if (acknowledged) setNotice({ kind: 'error', text: message }); else setCreateError(message);
       }
     } finally {
       mutationLock.current = false;
@@ -156,11 +161,11 @@ export function AdminVocabLemmas() {
       if (account !== accountRef.current) return;
       setDeleteRow(null);
       if (!await refreshAfterWrite()) throw new Error('Delete đã trả về nhưng canonical readback thất bại. Hãy tải lại trước khi thao tác tiếp.');
-      setNotice({ kind: 'success', message: 'Đã xóa override và tải lại danh sách chuẩn từ backend.' });
+      setNotice({ kind: 'success', text: 'Đã xóa override và tải lại danh sách chuẩn từ backend.' });
     } catch (caught) {
       if (account === accountRef.current) {
         const message = `Không xác nhận được trạng thái xóa: ${messageOf(caught)}`;
-        if (acknowledged) setNotice({ kind: 'error', message }); else setDeleteError(message);
+        if (acknowledged) setNotice({ kind: 'error', text: message }); else setDeleteError(message);
       }
     } finally {
       mutationLock.current = false;
@@ -169,32 +174,168 @@ export function AdminVocabLemmas() {
   };
 
   return (
-    <main className="avv-shell avv-console-shell">
-      <header className="avv-stats-hero">
-        <div><a href="/admin/vocab">← Không gian từ vựng</a><p className="avv-eyebrow">Chuẩn hoá ngôn ngữ</p><h1>Lemma Overrides</h1><p>Quản lý mapping thủ công cho idiom, proper noun và các trường hợp lemmatizer nhận sai.</p></div>
-        <div className="avv-console-count"><span>Đang hiển thị</span><strong>{rows.length}/{total}</strong></div>
-      </header>
+    <AdminV2Page className="avv-shell avv-console-shell">
+      <AdminV2Header
+        backHref="/admin/vocab"
+        backLabel="← Không gian từ vựng"
+        eyebrow="Chuẩn hoá ngôn ngữ"
+        title="Lemma Overrides"
+        subtitle="Quản lý mapping thủ công cho idiom, proper noun và các trường hợp lemmatizer nhận sai."
+        actions={
+          <div className={styles.countBox}>
+            <span>Đang hiển thị</span>
+            <strong>{rows.length}/{total}</strong>
+          </div>
+        }
+      />
 
-      <form className="avv-searchbar" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
-        <label><span className="sr-only">Tìm original word</span><input aria-label="Tìm original word" disabled={busy} value={draftSearch} onChange={(event) => setDraftSearch(event.target.value)} placeholder="Tìm theo từ gốc (khớp tiền tố)…" /></label>
-        <button className="btn-secondary" type="submit" disabled={busy}>Tìm</button>
-        <button className="btn-primary" type="button" disabled={busy} onClick={() => { setDraft(EMPTY_DRAFT); setNotice(null); setCreateError(null); setCreateOpen(true); }}>+ Thêm override</button>
-      </form>
+      <AdminV2StatusBanner banner={notice} />
+      {error ? (
+        <Notice
+          kind="error"
+          action={<Button variant="secondary" size="sm" disabled={busy || loading} onClick={() => void readList(search)}>Thử lại</Button>}
+        >
+          {error}
+        </Notice>
+      ) : null}
 
-      {notice ? <p className={`avv-banner is-${notice.kind}`} role="status">{notice.message}</p> : null}
-      {error ? <p className="avv-banner is-error" role="alert">{error}</p> : null}
-      {loading ? <div className="avv-state">Đang tải danh sách lemma…</div> : rows.length === 0 ? <div className="avv-state">Chưa có ánh xạ phù hợp.</div> : (
-        <div className="avv-table-wrap">
-          <table className="avv-table avv-lemma-table">
-            <thead><tr><th>Từ gốc</th><th><span className="sr-only">Ánh xạ</span></th><th>Lemma</th><th>Từ loại</th><th>Ghi chú</th><th>Ngày tạo</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
-            <tbody>{rows.map((row) => <tr key={row.id}><td data-label="Từ gốc"><strong className="avv-mono-copy">{row.originalWord}</strong></td><td className="avv-map-arrow" aria-hidden="true">→</td><td data-label="Lemma"><strong className="avv-mono-copy">{row.lemma}</strong></td><td data-label="Từ loại">{row.posTag || '—'}</td><td data-label="Ghi chú">{row.notes || '—'}</td><td data-label="Ngày tạo">{formatDate(row.createdAt)}</td><td className="avv-row-actions"><button className="btn-danger" type="button" disabled={busy} onClick={() => { setDeleteError(null); setDeleteRow(row); }}>Xóa</button></td></tr>)}</tbody>
-          </table>
+      <AdminV2Section>
+        <form className={styles.searchBar} onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
+          <label className={styles.searchField}>
+            <span className={styles.srOnly}>Tìm original word</span>
+            <input
+              className={styles.searchInput}
+              aria-label="Tìm original word"
+              disabled={busy}
+              value={draftSearch}
+              onChange={(event) => setDraftSearch(event.target.value)}
+              placeholder="Tìm theo từ gốc (khớp tiền tố)…"
+            />
+          </label>
+          <Button variant="secondary" size="sm" type="submit" disabled={busy}>Tìm</Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => { setDraft(EMPTY_DRAFT); setNotice(null); setCreateError(null); setCreateOpen(true); }}
+          >
+            + Thêm override
+          </Button>
+        </form>
+
+        {loading ? (
+          <PageState kind="loading" title="Đang tải danh sách lemma…" />
+        ) : rows.length === 0 ? (
+          error ? null : <PageState kind="empty" title="Chưa có ánh xạ phù hợp." />
+        ) : (
+          <div className={adminV2Styles.tableWrap}>
+            <table className={cx('avv-lemma-table', adminV2Styles.table)}>
+              <thead>
+                <tr>
+                  <th>Từ gốc</th>
+                  <th><span className={styles.srOnly}>Ánh xạ</span></th>
+                  <th>Lemma</th>
+                  <th>Từ loại</th>
+                  <th>Ghi chú</th>
+                  <th>Ngày tạo</th>
+                  <th><span className={styles.srOnly}>Thao tác</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td data-label="Từ gốc"><strong className={styles.monoCopy}>{row.originalWord}</strong></td>
+                    <td className={styles.mapArrow} aria-hidden="true">→</td>
+                    <td data-label="Lemma"><strong className={styles.monoCopy}>{row.lemma}</strong></td>
+                    <td data-label="Từ loại">{row.posTag || '—'}</td>
+                    <td data-label="Ghi chú">{row.notes || '—'}</td>
+                    <td data-label="Ngày tạo">{formatDate(row.createdAt)}</td>
+                    <td>
+                      <div className={styles.rowActions}>
+                        <Button variant="danger" size="sm" disabled={busy} onClick={() => { setDeleteError(null); setDeleteRow(row); }}>Xóa</Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!loading && rows.length < total ? (
+          <Button
+            className={styles.loadMore}
+            variant="secondary"
+            size="sm"
+            disabled={loadingMore}
+            onClick={() => void readList(search, rows.length, true)}
+          >
+            {loadingMore ? 'Đang tải…' : 'Tải thêm'}
+          </Button>
+        ) : null}
+      </AdminV2Section>
+
+      <AdminV2Dialog
+        open={createOpen}
+        size="md"
+        eyebrow="Ánh xạ thủ công"
+        title="Thêm lemma override"
+        busy={busy}
+        onClose={() => { if (!busy) { setCreateOpen(false); setCreateError(null); } }}
+        actions={
+          <>
+            <Button variant="secondary" size="md" disabled={busy} onClick={() => { setCreateOpen(false); setCreateError(null); }}>Hủy</Button>
+            <Button variant="primary" size="md" disabled={busy} onClick={() => void createOverride()}>{busy ? 'Đang xác minh…' : 'Lưu override'}</Button>
+          </>
+        }
+      >
+        <div className={styles.dialogForm}>
+          <label className={styles.dialogField}>
+            Original word
+            <input autoFocus value={draft.originalWord} maxLength={200} onChange={(event) => setDraft((current) => ({ ...current, originalWord: event.target.value }))} placeholder="VD: phở" />
+          </label>
+          <label className={styles.dialogField}>
+            Lemma (canonical form)
+            <input value={draft.lemma} maxLength={200} onChange={(event) => setDraft((current) => ({ ...current, lemma: event.target.value }))} placeholder="VD: phở" />
+          </label>
+          <label className={styles.dialogField}>
+            POS (tuỳ chọn)
+            <select value={draft.posTag} onChange={(event) => setDraft((current) => ({ ...current, posTag: event.target.value }))}>
+              <option value="">Để lemmatizer phân loại</option>
+              {LEMMA_POS_TAGS.filter(Boolean).map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+            </select>
+          </label>
+          <label className={styles.dialogField}>
+            Notes (tuỳ chọn)
+            <textarea rows={3} value={draft.notes} onChange={(event) => setDraft((current) => ({ ...current, notes: event.target.value }))} placeholder="Lý do override…" />
+          </label>
+          {createError ? <Notice kind="error">{createError}</Notice> : null}
         </div>
-      )}
-      {!loading && rows.length < total ? <button className="btn-secondary avv-load-more" type="button" disabled={loadingMore} onClick={() => void readList(search, rows.length, true)}>{loadingMore ? 'Đang tải…' : 'Tải thêm'}</button> : null}
+      </AdminV2Dialog>
 
-      {createOpen ? <div className="av-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lemma-create-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) { setCreateOpen(false); setCreateError(null); } }}><section className="av-modal avv-dialog-card"><p className="avv-eyebrow">Ánh xạ thủ công</p><h2 id="lemma-create-title">Thêm lemma override</h2><label>Original word<input autoFocus value={draft.originalWord} maxLength={200} onChange={(event) => setDraft((current) => ({ ...current, originalWord: event.target.value }))} placeholder="VD: phở" /></label><label>Lemma (canonical form)<input value={draft.lemma} maxLength={200} onChange={(event) => setDraft((current) => ({ ...current, lemma: event.target.value }))} placeholder="VD: phở" /></label><label>POS (tuỳ chọn)<select value={draft.posTag} onChange={(event) => setDraft((current) => ({ ...current, posTag: event.target.value }))}><option value="">Để lemmatizer phân loại</option>{LEMMA_POS_TAGS.filter(Boolean).map((tag) => <option key={tag} value={tag}>{tag}</option>)}</select></label><label>Notes (tuỳ chọn)<textarea rows={3} value={draft.notes} onChange={(event) => setDraft((current) => ({ ...current, notes: event.target.value }))} placeholder="Lý do override…" /></label>{createError ? <p className="avv-banner is-error" role="alert">{createError}</p> : null}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => { setCreateOpen(false); setCreateError(null); }}>Hủy</button><button className="btn-primary" type="button" disabled={busy} onClick={() => void createOverride()}>{busy ? 'Đang xác minh…' : 'Lưu override'}</button></div></section></div> : null}
-      {deleteRow ? <div className="av-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lemma-delete-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) { setDeleteRow(null); setDeleteError(null); } }}><section className="av-modal avv-dialog-card"><p className="avv-eyebrow">Xác nhận thay đổi</p><h2 id="lemma-delete-title">Xóa override?</h2><p>Lemmatizer sẽ quay lại cơ chế mặc định cho từ này sau khi backend reload mapping.</p><strong className="avv-mono-copy">{deleteRow.originalWord} → {deleteRow.lemma}</strong>{deleteError ? <p className="avv-banner is-error" role="alert">{deleteError}</p> : null}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => { setDeleteRow(null); setDeleteError(null); }}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void removeOverride()}>{busy ? 'Đang xác minh…' : 'Xóa override'}</button></div></section></div> : null}
-    </main>
+      <AdminV2Dialog
+        open={deleteRow !== null}
+        size="sm"
+        tone="warning"
+        eyebrow="Xác nhận thay đổi"
+        title="Xóa override?"
+        busy={busy}
+        onClose={() => { if (!busy) { setDeleteRow(null); setDeleteError(null); } }}
+        actions={
+          <>
+            <Button variant="secondary" size="md" disabled={busy} onClick={() => { setDeleteRow(null); setDeleteError(null); }}>Hủy</Button>
+            <Button variant="danger" size="md" disabled={busy} onClick={() => void removeOverride()}>{busy ? 'Đang xác minh…' : 'Xóa override'}</Button>
+          </>
+        }
+      >
+        {deleteRow ? (
+          <>
+            <p className={styles.dialogText}>Lemmatizer sẽ quay lại cơ chế mặc định cho từ này sau khi backend reload mapping.</p>
+            <strong className={styles.monoCopy}>{deleteRow.originalWord} → {deleteRow.lemma}</strong>
+            {deleteError ? <Notice kind="error" className={styles.dialogError}>{deleteError}</Notice> : null}
+          </>
+        ) : null}
+      </AdminV2Dialog>
+    </AdminV2Page>
   );
 }
