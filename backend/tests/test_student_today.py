@@ -348,8 +348,8 @@ def test_resume_keeps_live_in_progress_only_newest_first_cap_four():
             for i in range(3)
         ],
         "dictation_attempts": [],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
     assert len(items) == 4
@@ -384,8 +384,8 @@ def test_homework_resume_links_keep_the_class_item():
              "class_assignment_item_id": "item-5",
              "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
     assert [i["href"] for i in items] == [
@@ -421,8 +421,8 @@ def test_resume_excludes_mock_sitting_attempts_without_filtering_dictation():
             {"id": "d-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
              "section_num": 1, "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     db = _DB(tables)
     items = st.build_resume(db, "u-1", NOW)
@@ -953,7 +953,7 @@ def test_reading_resume_uses_the_public_code_and_skips_a_paper_without_one():
             {"id": "r2", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
              "started_at": _iso(NOW - timedelta(minutes=9)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1", "status": "published"}],
         "listening_tests": [],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)

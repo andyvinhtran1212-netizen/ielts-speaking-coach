@@ -224,8 +224,29 @@ def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, s
     return _launch("listening_test", id=test_id, **scope)
 
 
+def _load_resume_tests(sb, kind: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Fetch title, status and resume metadata in a single table read per kind.
+
+    Errors propagate so callers mark ``resume`` degraded instead of pretending
+    there are no in-progress attempts (Mục 710 · D-839).
+    """
+    if not ids:
+        return {}
+    if kind == "reading":
+        table = "reading_tests"
+        cols = "id, title, test_id, status, time_limit_minutes"
+    elif kind == "listening":
+        table = "listening_tests"
+        cols = "id, title, programme_id, status"
+    else:
+        table = "listening_tests"
+        cols = "id, title, status"
+    rows = sb.table(table).select(cols).in_("id", ids).execute().data or []
+    return {str(r["id"]): r for r in rows if r.get("id")}
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
-    from services.reading_deadline import drop_expired_reading
+    from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
@@ -238,16 +259,14 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra Reading candidates before dropping past-deadline attempts so
-        # newer expired rows do not crowd out an older still-open attempt (#433).
-        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired or unpublished attempts
+        # so newer unusable rows do not crowd out an older open attempt (#433, 710).
+        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
-        if kind == "reading":
-            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
@@ -255,14 +274,28 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                 items.append(_resume_item(kind, title, r,
                                           _launch("speaking", session_id=str(r["id"]))))
             continue
-        tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
-                            else (_titles(sb, tests_table, test_ids), frozenset()))
+        tests_by_id = _load_resume_tests(sb, kind, test_ids)
+        rows = keep_published_attempts(rows, tests_by_id)
+        if kind == "reading":
+            rows = [
+                r for r in rows
+                if not submit_deadline_passed(
+                    r, tests_by_id.get(str(r.get("test_id") or "")) or {}, now=now,
+                )
+            ]
+        titles = {tid: t.get("title") or "" for tid, t in tests_by_id.items()}
+        form_ids = (
+            frozenset(tid for tid, t in tests_by_id.items() if t.get("programme_id") in _FORM_PROGRAMMES)
+            if kind == "listening" else frozenset()
+        )
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
-        codes = _reading_codes(sb, test_ids) if kind == "reading" else {}
+        codes = (
+            {tid: str(t["test_id"]) for tid, t in tests_by_id.items() if t.get("test_id")}
+            if kind == "reading" else {}
+        )
         for r in rows:
             test_id = str(r.get("test_id") or "")
             if not test_id:

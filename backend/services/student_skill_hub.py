@@ -153,7 +153,7 @@ _RESUME_KINDS = {"speaking": ("speaking",), "listening": ("listening", "dictatio
 
 
 def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, Any]]:
-    from services.reading_deadline import drop_expired_reading
+    from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     kinds = _RESUME_KINDS[skill]
     items: List[Tuple[datetime, Dict[str, Any]]] = []
@@ -169,25 +169,37 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
+        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
-        if kind == "reading":
-            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
                 items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
                                          today._launch("speaking", session_id=str(r["id"]))))
             continue
-        tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles, form_ids = (today._listening_titles_and_forms(sb, test_ids) if kind == "listening"
-                            else (today._titles(sb, tests_table, test_ids), frozenset()))
-        codes = today._reading_codes(sb, test_ids) if kind == "reading" else {}
+        tests_by_id = today._load_resume_tests(sb, kind, test_ids)
+        rows = keep_published_attempts(rows, tests_by_id)
+        if kind == "reading":
+            rows = [
+                r for r in rows
+                if not submit_deadline_passed(
+                    r, tests_by_id.get(str(r.get("test_id") or "")) or {}, now=now,
+                )
+            ]
+        titles = {tid: t.get("title") or "" for tid, t in tests_by_id.items()}
+        form_ids = (
+            frozenset(tid for tid, t in tests_by_id.items() if t.get("programme_id") in today._FORM_PROGRAMMES)
+            if kind == "listening" else frozenset()
+        )
+        codes = (
+            {tid: str(t["test_id"]) for tid, t in tests_by_id.items() if t.get("test_id")}
+            if kind == "reading" else {}
+        )
         for r in rows:
             test_id = str(r.get("test_id") or "")
             if not test_id:

@@ -102,8 +102,8 @@ def _both_paths(db: _FakeDB) -> tuple[list[dict], list[dict]]:
 def test_reading_15m_expired_8h_ago_dropped_and_5m_ago_kept_on_both_paths() -> None:
     db = _FakeDB({
         "reading_tests": [
-            {"id": "rt-exp", "test_id": "CODE-EXP", "title": "Expired 15m", "time_limit_minutes": 15},
-            {"id": "rt-ok", "test_id": "CODE-OK", "title": "Open 15m", "time_limit_minutes": 15},
+            {"id": "rt-exp", "test_id": "CODE-EXP", "title": "Expired 15m", "time_limit_minutes": 15, "status": "published"},
+            {"id": "rt-ok", "test_id": "CODE-OK", "title": "Open 15m", "time_limit_minutes": 15, "status": "published"},
         ],
         "reading_test_attempts": [
             _attempt("a-exp", "rt-exp", NOW - timedelta(hours=8)),
@@ -125,9 +125,9 @@ def test_exact_grace_boundary_and_missing_time_limit_on_both_paths() -> None:
 
     db = _FakeDB({
         "reading_tests": [
-            {"id": "rt-edge", "test_id": "CODE-EDGE", "title": "At grace edge", "time_limit_minutes": limit_min},
-            {"id": "rt-past", "test_id": "CODE-PAST", "title": "Past grace 1s", "time_limit_minutes": limit_min},
-            {"id": "rt-nolim", "test_id": "CODE-NOLIM", "title": "Missing limit", "time_limit_minutes": None},
+            {"id": "rt-edge", "test_id": "CODE-EDGE", "title": "At grace edge", "time_limit_minutes": limit_min, "status": "published"},
+            {"id": "rt-past", "test_id": "CODE-PAST", "title": "Past grace 1s", "time_limit_minutes": limit_min, "status": "published"},
+            {"id": "rt-nolim", "test_id": "CODE-NOLIM", "title": "Missing limit", "time_limit_minutes": None, "status": "published"},
         ],
         "reading_test_attempts": [
             _attempt("a-edge", "rt-edge", exact_edge),
@@ -151,8 +151,8 @@ def test_four_newer_expired_attempts_do_not_hide_older_open_attempt() -> None:
 
     db = _FakeDB({
         "reading_tests": [
-            {"id": "rt-15", "test_id": "CODE-15", "title": "Expired 15m", "time_limit_minutes": 15},
-            {"id": "rt-60", "test_id": "CODE-60", "title": "Older Open 60m", "time_limit_minutes": 60},
+            {"id": "rt-15", "test_id": "CODE-15", "title": "Expired 15m", "time_limit_minutes": 15, "status": "published"},
+            {"id": "rt-60", "test_id": "CODE-60", "title": "Older Open 60m", "time_limit_minutes": 60, "status": "published"},
         ],
         "reading_test_attempts": attempts,
     })
@@ -164,7 +164,7 @@ def test_four_newer_expired_attempts_do_not_hide_older_open_attempt() -> None:
 def test_overdue_class_assignment_reading_attempt_is_dropped_on_both_paths() -> None:
     db = _FakeDB({
         "reading_tests": [
-            {"id": "rt-cls", "test_id": "CODE-CLS", "title": "Class Reading", "time_limit_minutes": 20},
+            {"id": "rt-cls", "test_id": "CODE-CLS", "title": "Class Reading", "time_limit_minutes": 20, "status": "published"},
         ],
         "reading_test_attempts": [
             _attempt(
@@ -184,7 +184,7 @@ def test_overdue_class_assignment_reading_attempt_is_dropped_on_both_paths() -> 
 def test_listening_dictation_and_speaking_resume_unaffected() -> None:
     db = _FakeDB({
         "listening_tests": [
-            {"id": "lt-1", "title": "Listening Paper", "time_limit_minutes": 10},
+            {"id": "lt-1", "title": "Listening Paper", "time_limit_minutes": 10, "status": "published"},
         ],
         "listening_test_attempts": [
             _attempt("l-1", "lt-1", NOW - timedelta(hours=8)),

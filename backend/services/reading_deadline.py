@@ -74,3 +74,20 @@ def drop_expired_reading(sb, rows: List[Dict[str, Any]], now: datetime) -> List[
             now=now,
         )
     ]
+
+
+def keep_published_attempts(
+    rows: List[Dict[str, Any]],
+    tests_by_id: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Keep only attempts whose test row exists and has ``status == 'published'``.
+
+    Reading, Listening and dictation resume routes all require a published test
+    (even for class assignments), so draft, archived or missing tests must not
+    appear as "Làm tiếp" cards (Mục 710 · D-839).
+    """
+    return [
+        r
+        for r in rows
+        if (tests_by_id.get(str(r.get("test_id") or "")) or {}).get("status") == "published"
+    ]
