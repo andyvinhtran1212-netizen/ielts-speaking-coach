@@ -53,10 +53,48 @@ describe('672 PR 1 confirm dialogs keep write errors inline', () => {
     await screen.findByText('Nguyễn An');
     fireEvent.click(screen.getByRole('button', { name: 'Gỡ khỏi lớp' }));
     const dialog = await screen.findByRole('dialog');
+    expect(api.delete).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Gỡ khỏi lớp' }));
 
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Không gỡ được học viên do lỗi máy chủ.');
+    expect(api.delete).toHaveBeenCalledTimes(1);
     expect(document.querySelector('main')?.classList.contains('av2-root')).toBe(true);
+  });
+
+  test('remove member confirms in dialog, sends DELETE, then refetches roster', async () => {
+    const calls: string[] = [];
+    const api = {
+      get: vi.fn(async (url: string) => {
+        calls.push(`GET ${url}`);
+        if (url.endsWith('/members')) {
+          return {
+            cohort: { id: COHORT_ID, name: 'IELTS A', code_prefix: 'IA', description: null, course_id: null, is_active: true },
+            member_count: 1,
+            members: [{ student_id: 's1', name: 'Nguyễn An', student_code: 'HS01', user_id: 'u1', sessions: 2, sessions_completed: 1, last_active: null, ai_cost_usd: 0 }],
+          };
+        }
+        if (url.endsWith('/repeat-errors')) return { cohort_id: COHORT_ID, errors: [] };
+        if (url.includes('/admin/courses')) return { courses: [] };
+        return { cohort_id: COHORT_ID, counts: { to_convert: 0, already_metered: 0, no_account: 0 }, members: [], products: [] };
+      }),
+      delete: vi.fn(async (url: string) => {
+        calls.push(`DELETE ${url}`);
+      }),
+      getWith: vi.fn((url: string) => api.get(url)),
+    };
+    (window as unknown as { api: typeof api }).api = api;
+
+    render(<AdminClassDetail cohortId={COHORT_ID} />);
+    await screen.findByText('Nguyễn An');
+    const membersBefore = calls.filter((entry) => entry === `GET /admin/cohorts/${COHORT_ID}/members`).length;
+    fireEvent.click(screen.getByRole('button', { name: 'Gỡ khỏi lớp' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(api.delete).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gỡ khỏi lớp' }));
+    await screen.findByText(/Đã gỡ/);
+    expect(api.delete).toHaveBeenCalledWith(`/admin/cohorts/${COHORT_ID}/students/s1`);
+    expect(calls.filter((entry) => entry === `GET /admin/cohorts/${COHORT_ID}/members`).length).toBeGreaterThan(membersBefore);
   });
 
   test('delete assignment failure stays inside the open confirm dialog', async () => {
@@ -146,8 +184,10 @@ describe('672 PR 1 confirm dialogs keep write errors inline', () => {
     await screen.findByText('Trần Bình');
     fireEvent.click(screen.getByRole('button', { name: 'Trả bài' }));
     const dialog = await screen.findByRole('dialog');
+    expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Trả bài' }));
 
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Không trả được bài do lỗi mạng.');
+    expect(screen.queryByText(/Đã trả bài/)).toBeNull();
   });
 });

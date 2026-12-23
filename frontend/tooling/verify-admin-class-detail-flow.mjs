@@ -177,6 +177,23 @@ await page.getByRole('tab', { name: /Sổ điểm danh/ }).click();
 failCourses = false;
 await page.getByRole('button', { name: 'Sửa thông tin lớp' }).click();
 const classDialog = page.getByRole('dialog');
+const editFieldTight = await classDialog.evaluate((dialog) => {
+  const fields = [...dialog.querySelectorAll('.acd-form > .acd-field')];
+  if (!fields.length) return { ok: false, reason: 'no fields' };
+  const details = fields.map((field) => {
+    const cs = getComputedStyle(field);
+    const gap = parseFloat(cs.rowGap || cs.gap || '0') || 0;
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const children = [...field.children].filter((el) => el.getBoundingClientRect().height > 0);
+    const childrenH = children.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
+    const expected = childrenH + gap * Math.max(0, children.length - 1) + pad + border;
+    const actual = field.getBoundingClientRect().height;
+    return { actual, expected, ok: actual <= expected + 2 };
+  });
+  return { ok: details.every((d) => d.ok), details };
+});
+check('ô trong hộp Sửa thông tin lớp không bị kéo giãn cao quá nội dung', editFieldTight.ok, JSON.stringify(editFieldTight));
 await classDialog.getByLabel('Tiền tố mã').fill('');
 await classDialog.getByLabel('Mô tả').fill('');
 await classDialog.getByRole('button', { name: 'Lưu thay đổi' }).click();
@@ -263,6 +280,22 @@ await page.getByText('Không đọc được tiến độ mới nhất', { exact
 await page.waitForTimeout(250);
 check('progress lỗi liên tục chỉ fetch một lần rồi chờ admin thử lại', progressReadCount() === readsBeforeStickyFailure + 1);
 failProgress = false;
+
+await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+const darkSurfaceOk = await page.evaluate(() => {
+  const root = document.querySelector('main.av2-root');
+  const card = document.querySelector('.acd-workspace');
+  if (!root || !card) return { ok: false, reason: 'missing root/card' };
+  const expected = getComputedStyle(root).getPropertyValue('--av2-surface').trim().toLowerCase();
+  const actual = getComputedStyle(card).backgroundColor;
+  const probe = document.createElement('div');
+  probe.style.backgroundColor = 'var(--av2-surface)';
+  root.appendChild(probe);
+  const expectedRgb = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return { ok: Boolean(expected) && actual === expectedRgb, expected, expectedRgb, actual };
+});
+check('nền tối: khung thẻ dùng đúng màu --av2-surface', darkSurfaceOk.ok, JSON.stringify(darkSurfaceOk));
 
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));

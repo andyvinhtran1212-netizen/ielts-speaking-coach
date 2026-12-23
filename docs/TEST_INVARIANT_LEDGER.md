@@ -1410,3 +1410,13 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Admin classes v2 confirm dialog guards — 2026-12-23 (Mục 672 / D-799)
+
+Per `TESTPOLICY-0057`, three source-regex checks pinned to pre-v2 inline `setConfirm`/`setBanner` shapes were retired and replaced by executed React DOM tests in `frontend/tests/react/admin-classes-v2-dialogs-672.test.tsx`:
+
+| Retired source check | Replacement (`admin-classes-v2-dialogs-672.test.tsx`) |
+|---|---|
+| `frontend/tests/admin-confirm-danger.test.mjs:68` (`cohorts removeMember is gated by a dialog; canonical refetch preserved`) | "remove member confirms in dialog, sends DELETE, then refetches roster" (verifies `0` `DELETE` before confirm, `DELETE` on confirm, refetch of `/members`) |
+| `frontend/tests/admin-return-student-work.test.mjs:33` (`bấm nút chỉ MỞ hộp hỏi — chưa ghi gì`) | "return work failure stays inside the open confirm dialog" (verifies `api.post` is not called on opening the confirm dialog) |
+| `frontend/tests/admin-return-student-work.test.mjs:63` (`máy chủ từ chối thì kể NGUYÊN CÂU, và KHÔNG báo là đã trả`) | "return work failure stays inside the open confirm dialog" (verifies exact server error inline inside dialog and zero `"Đã trả bài"` text) |
