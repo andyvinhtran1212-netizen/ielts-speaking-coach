@@ -3147,9 +3147,10 @@ def get_essay_render_context(essay_id: str) -> dict:
           "essay_text":    str,
           "prompt_text":   str,
           "task_type":     str,
-          "student_name":  str,
-          "student_code":  str,
-          "essay_id":      str,
+          "student_name":    str,
+          "student_code":    str,
+          "essay_id":        str,
+          "instructor_note": str | None,
         }
     Raises 404 when essay or feedback row is missing.
     """
@@ -3159,7 +3160,7 @@ def get_essay_render_context(essay_id: str) -> dict:
         lambda extra: (
             supabase_admin.table("writing_essays")
             .select(
-                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status{extra}"
+                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status, instructor_note{extra}"
             )
             .eq("id", essay_id)
             .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
@@ -3210,14 +3211,18 @@ def get_essay_render_context(essay_id: str) -> dict:
     )
     student = sr.data[0] if sr.data else {"student_code": "", "full_name": ""}
 
+    raw_note = essay.get("instructor_note")
+    stripped_note = raw_note.strip() if isinstance(raw_note, str) else ""
+
     return {
-        "feedback":     feedback,
-        "essay_text":   essay["essay_text"],
-        "prompt_text":  essay["prompt_text"],
-        "task_type":    essay["task_type"],
-        "student_name": student.get("full_name") or "",
-        "student_code": student.get("student_code") or "",
-        "essay_id":     essay["id"],
+        "feedback":        feedback,
+        "essay_text":      essay["essay_text"],
+        "prompt_text":     essay["prompt_text"],
+        "task_type":       essay["task_type"],
+        "student_name":    student.get("full_name") or "",
+        "student_code":    student.get("student_code") or "",
+        "essay_id":        essay["id"],
+        "instructor_note": stripped_note or None,
     }
 
 

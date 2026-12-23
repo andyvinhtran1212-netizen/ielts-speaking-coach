@@ -969,6 +969,7 @@ async def export_my_essay_docx(
         # the student could download and still see every score).
         hide_scores=bool(owner_result.data[0].get("hide_subbands")),
         audience="student",
+        instructor_note=ctx.get("instructor_note"),
     )
     return StreamingResponse(
         io.BytesIO(docx_bytes),

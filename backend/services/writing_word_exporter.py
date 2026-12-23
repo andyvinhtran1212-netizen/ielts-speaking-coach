@@ -98,6 +98,7 @@ def render_essay_to_docx(
     student_code: str,
     hide_scores: bool = False,
     audience: Literal["student", "staff", "admin", "teacher"] = "staff",
+    instructor_note: str | None = None,
 ) -> tuple[bytes, str]:
     """Build .docx bytes + suggested filename for one essay's feedback.
 
@@ -120,6 +121,7 @@ def render_essay_to_docx(
         student_name=student_name,
         hide_scores=hide_scores,
         audience=audience,
+        instructor_note=instructor_note,
     )
     buf = io.BytesIO()
     doc.save(buf)
@@ -146,7 +148,10 @@ def _build_document(
     student_name: str,
     hide_scores: bool = False,
     audience: Literal["student", "staff", "admin", "teacher"] = "staff",
+    instructor_note: str | None = None,
 ) -> None:
+    from services.writing_render import split_teacher_note_paragraphs
+
     # 2.1 Title
     title = doc.add_heading(_TASK_LABELS.get(task_type, "Writing Analysis"), level=1)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -160,6 +165,19 @@ def _build_document(
         m_run.italic = True
         m_run.font.color.rgb = _RGB_MUTED
         m_run.font.size = Pt(10)
+
+    # Mục 699 · D-823: verbatim teacher note immediately after student name and
+    # before the band block (so "Ẩn điểm" essays keep the exact same anchor).
+    note_paragraphs = split_teacher_note_paragraphs(instructor_note)
+    if note_paragraphs:
+        doc.add_heading("Ghi chú của giáo viên", level=2)
+        for lines in note_paragraphs:
+            para = doc.add_paragraph()
+            for idx, line in enumerate(lines):
+                if idx > 0:
+                    para.add_run().add_break()
+                run = para.add_run(line)
+                run.font.color.rgb = _RGB_BODY
 
     # U2 — the big 72pt numeric band is a score → omit when hidden. The
     # narrative summary below is kept.
