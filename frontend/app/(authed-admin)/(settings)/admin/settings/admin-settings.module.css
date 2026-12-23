@@ -1,0 +1,298 @@
+/*
+ * Styles for /admin/settings (mục 671 · D-799).
+ * Uses ONLY --av2-* tokens declared in styles/av2/tokens.css (zero hex, zero --av-*, zero shadow).
+ */
+
+.shell.shell {
+  gap: var(--av2-space-8);
+}
+
+.header.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  padding-bottom: var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.breadcrumb {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.title.title {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-40);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+}
+
+.subtitle.subtitle {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-2);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-6);
+  border-bottom: var(--av2-rule-strong-w) solid transparent;
+  margin-bottom: calc(-1 * var(--av2-rule-w));
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tabs a:hover {
+  color: var(--av2-ink);
+  background: var(--av2-tint);
+}
+
+.tabs a[aria-current='page'] {
+  color: var(--av2-accent);
+  border-bottom-color: var(--av2-accent);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  min-width: 0;
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.block h2 {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+}
+
+.note {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.warning {
+  margin: 0;
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-left-width: var(--av2-rule-strong-w);
+  border-radius: var(--av2-radius);
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-14);
+}
+
+.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av2-fs-14);
+}
+
+.table th,
+.table td {
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table tbody tr:last-child th,
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tbody th[scope='rowgroup'] {
+  color: var(--av2-ink);
+  font-weight: var(--av2-fw-strong);
+  background: var(--av2-paper);
+  white-space: nowrap;
+}
+
+.anchor {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+}
+
+.field input {
+  width: 112px;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-variant-numeric: tabular-nums;
+}
+
+.field input[aria-invalid='true'] {
+  border-color: var(--av2-danger);
+}
+
+.hint {
+  display: block;
+  margin-top: var(--av2-space-1);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+}
+
+.fieldError {
+  display: block;
+  margin-top: var(--av2-space-1);
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+}
+
+.btnPrimary.btnPrimary,
+.btnSecondary.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btnPrimary.btnPrimary {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.btnPrimary.btnPrimary:hover:not(:disabled) {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+}
+
+.btnSecondary.btnSecondary {
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.btnSecondary.btnSecondary:hover:not(:disabled) {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.btnPrimary.btnPrimary:disabled,
+.btnSecondary.btnSecondary:disabled {
+  background: var(--av2-off);
+  border-color: var(--av2-rule);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.changeList {
+  margin: 0;
+  padding-left: var(--av2-space-7);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.reason {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.reason textarea {
+  width: 100%;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-regular);
+  resize: vertical;
+}
+
+@media (max-width: 768px) {
+  .title.title {
+    font-size: var(--av2-fs-24);
+  }
+
+  .block {
+    padding: var(--av2-space-6);
+  }
+
+  .field input,
+  .btnPrimary.btnPrimary,
+  .btnSecondary.btnSecondary {
+    min-height: var(--av2-control-md);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell.shell * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

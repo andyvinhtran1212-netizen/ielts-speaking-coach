@@ -11,8 +11,9 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
-import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, adminV2MessageOf, AdminV2Page, AdminV2StatusBanner, type AdminV2Banner } from '@/components/admin/v2';
 import { useThresholds } from '@/components/admin/thresholds-provider';
+import { cx } from '@/components/ui/cx';
 import {
   getSettingsLog,
   getThresholds,
@@ -38,7 +39,9 @@ import {
   valueText,
 } from '@/lib/admin-settings-model.mjs';
 
-type Banner = { kind: 'success' | 'error'; text: string } | null;
+import styles from './admin-settings.module.css';
+
+type Banner = AdminV2Banner | null;
 
 export function AdminSettings() {
   const search = useSearchParams();
@@ -51,14 +54,14 @@ export function AdminSettings() {
   const logChanged = useCallback(() => setLogToken((n) => n + 1), []);
 
   return (
-    <div className="st-shell">
-      <header className="st-header">
-        <nav className="st-breadcrumb" aria-label="Vị trí">Hệ thống › Cài đặt</nav>
-        <h1>Cài đặt</h1>
-        <p className="subtitle">Thay đổi áp ngay trên môi trường này và được ghi vào nhật ký cài đặt.</p>
+    <AdminV2Page as="div" className={cx('st-shell', styles.shell)}>
+      <header className={cx('st-header', styles.header)}>
+        <nav className={cx('st-breadcrumb', styles.breadcrumb)} aria-label="Vị trí">Hệ thống › Cài đặt</nav>
+        <h1 className={styles.title}>Cài đặt</h1>
+        <p className={cx('subtitle', styles.subtitle)}>Thay đổi áp ngay trên môi trường này và được ghi vào nhật ký cài đặt.</p>
       </header>
 
-      <nav className="st-tabs" aria-label="Các thẻ cài đặt">
+      <nav className={cx('st-tabs', styles.tabs)} aria-label="Các thẻ cài đặt">
         {OPEN_SETTINGS_TABS.map((t) => (
           <Link key={t.id} href={settingsTabHref(t.id)} aria-current={t.id === tab ? 'page' : undefined}>
             {t.label}
@@ -67,10 +70,10 @@ export function AdminSettings() {
       </nav>
 
       {current.pending ? (
-        <section className="st-block" aria-label={current.label}>
-          <p className="st-note" role="status">{current.pending}</p>
-          <div className="st-actions">
-            <Link className="adm-btn-secondary" href={settingsTabHref(DEFAULT_SETTINGS_TAB)}>
+        <section className={cx('st-block', styles.block)} aria-label={current.label}>
+          <p className={cx('st-note', styles.note)} role="status">{current.pending}</p>
+          <div className={cx('st-actions', styles.actions)}>
+            <Link className={cx('adm-btn-secondary', styles.btnSecondary)} href={settingsTabHref(DEFAULT_SETTINGS_TAB)}>
               Quay về Ngưỡng vận hành
             </Link>
           </div>
@@ -78,7 +81,7 @@ export function AdminSettings() {
       ) : <ThresholdsTab onSaved={logChanged} />}
 
       <SettingsLog token={logToken} />
-    </div>
+    </AdminV2Page>
   );
 }
 
@@ -109,7 +112,7 @@ function ThresholdsTab({ onSaved }: { onSaved: () => void }) {
       setShowErrors(false);
     } catch (caught) {
       if (mine !== seq.current) return;
-      setLoadError(messageOf(caught));
+      setLoadError(adminV2MessageOf(caught));
     }
   }, []);
 
@@ -164,26 +167,28 @@ function ThresholdsTab({ onSaved }: { onSaved: () => void }) {
 
   if (loadError) {
     return (
-      <section className="st-block" aria-labelledby="st-thresholds">
+      <section className={cx('st-block', styles.block)} aria-labelledby="st-thresholds">
         <h2 id="st-thresholds">Ngưỡng vận hành</h2>
-        <p className="st-warning" role="alert">Chưa đọc được bảng ngưỡng: {loadError}</p>
-        <button type="button" className="adm-btn-secondary" onClick={() => void load()}>Tải lại</button>
+        <p className={cx('st-warning', styles.warning)} role="alert">Chưa đọc được bảng ngưỡng: {loadError}</p>
+        <div className={styles.actions}>
+          <button type="button" className={cx('adm-btn-secondary', styles.btnSecondary)} onClick={() => void load()}>Tải lại</button>
+        </div>
       </section>
     );
   }
-  if (!items) return <p className="st-note" role="status">Đang tải cài đặt…</p>;
+  if (!items) return <p className={cx('st-note', styles.note)} role="status">Đang tải cài đặt…</p>;
 
   return (
-    <section className="st-block" aria-labelledby="st-thresholds">
+    <section className={cx('st-block', styles.block)} aria-labelledby="st-thresholds">
       <h2 id="st-thresholds">Ngưỡng vận hành</h2>
-      <p className="st-note">Mọi trang đọc ngưỡng từ bảng này; không trang nào đặt ngưỡng riêng. Mỗi dòng ghi mốc tính.</p>
-      <StatusBanner banner={banner} />
+      <p className={cx('st-note', styles.note)}>Mọi trang đọc ngưỡng từ bảng này; không trang nào đặt ngưỡng riêng. Mỗi dòng ghi mốc tính.</p>
+      <AdminV2StatusBanner banner={banner} />
       {showErrors && errorCount ? (
-        <p className="st-warning" role="alert">Chưa lưu: {errorCount} ô cần sửa. Các ô khác giữ nguyên chữ đã gõ.</p>
+        <p className={cx('st-warning', styles.warning)} role="alert">Chưa lưu: {errorCount} ô cần sửa. Các ô khác giữ nguyên chữ đã gõ.</p>
       ) : null}
 
-      <div className="st-table-wrap">
-        <table className="st-table">
+      <div className={cx('st-table-wrap', styles.tableWrap)}>
+        <table className={cx('st-table', styles.table)}>
           <thead>
             <tr><th scope="col">Nhóm</th><th scope="col">Ngưỡng</th><th scope="col">Giá trị</th></tr>
           </thead>
@@ -196,14 +201,14 @@ function ThresholdsTab({ onSaved }: { onSaved: () => void }) {
                   {i === 0 ? <th scope="rowgroup" rowSpan={g.rows.length}>{g.group}</th> : null}
                   <td>
                     <label htmlFor={row.fixed ? undefined : inputId}><strong>{row.label}</strong></label>
-                    <span className="st-anchor"> · {row.anchor}</span>
+                    <span className={cx('st-anchor', styles.anchor)}> · {row.anchor}</span>
                   </td>
                   <td>
                     {row.fixed ? (
-                      <span>{valueText(row)} <span className="st-hint">{rangeText(row)}</span></span>
+                      <span>{valueText(row)} <span className={cx('st-hint', styles.hint)}>{rangeText(row)}</span></span>
                     ) : (
                       <>
-                        <span className="st-field">
+                        <span className={cx('st-field', styles.field)}>
                           <input
                             id={inputId}
                             inputMode="numeric"
@@ -219,7 +224,7 @@ function ThresholdsTab({ onSaved }: { onSaved: () => void }) {
                           />
                           <span>{row.unit}</span>
                         </span>
-                        <span id={`${inputId}-hint`} className={fieldError ? 'st-field-error' : 'st-hint'}>
+                        <span id={`${inputId}-hint`} className={fieldError ? cx('st-field-error', styles.fieldError) : cx('st-hint', styles.hint)}>
                           {fieldError ?? rangeText(row)}
                         </span>
                       </>
@@ -232,35 +237,36 @@ function ThresholdsTab({ onSaved }: { onSaved: () => void }) {
         </table>
       </div>
 
-      <div className="st-actions">
-        <button type="button" className="adm-btn-primary" disabled={busy || (!changes.length && !errorCount)} onClick={ask}>Lưu…</button>
-        <button type="button" className="adm-btn-secondary" disabled={busy || (!changes.length && !errorCount)}
+      <div className={cx('st-actions', styles.actions)}>
+        <button type="button" className={cx('adm-btn-primary', styles.btnPrimary)} disabled={busy || (!changes.length && !errorCount)} onClick={ask}>Lưu…</button>
+        <button type="button" className={cx('adm-btn-secondary', styles.btnSecondary)} disabled={busy || (!changes.length && !errorCount)}
           onClick={() => { setDrafts(draftsOf(items)); setShowErrors(false); setServerError(null); }}>Huỷ thay đổi</button>
-        <span className="st-hint">{changes.length ? `${changes.length} thay đổi chưa lưu` : 'Chưa có thay đổi'}</span>
+        <span className={cx('st-hint', styles.hint)}>{changes.length ? `${changes.length} thay đổi chưa lưu` : 'Chưa có thay đổi'}</span>
       </div>
 
-      <Dialog
+      <AdminV2Dialog
         open={confirming}
+        size="md"
         title={`Lưu ${changes.length} thay đổi?`}
         onClose={close}
         busy={busy}
         actions={(
           <>
-            <button type="button" className="adm-btn-secondary" disabled={busy} onClick={close}>Huỷ</button>
-            <button type="button" className="adm-btn-primary" disabled={busy} onClick={() => void save()}>Lưu thay đổi</button>
+            <button type="button" className={cx('adm-btn-secondary', styles.btnSecondary)} disabled={busy} onClick={close}>Huỷ</button>
+            <button type="button" className={cx('adm-btn-primary', styles.btnPrimary)} disabled={busy} onClick={() => void save()}>Lưu thay đổi</button>
           </>
         )}
       >
-        <ul className="st-change-list">
+        <ul className={cx('st-change-list', styles.changeList)}>
           {changes.map((c) => <li key={c.key}>{changeLine(c)}</li>)}
         </ul>
         <p>Nhãn &quot;Quá hạn xử lý&quot; và số đếm ở Việc cần làm tính lại theo giá trị mới.</p>
-        {warning ? <p className="st-warning" role="alert">{warning}</p> : null}
-        <label className="st-reason">Lý do (ghi vào nhật ký)
+        {warning ? <p className={cx('st-warning', styles.warning)} role="alert">{warning}</p> : null}
+        <label className={cx('st-reason', styles.reason)}>Lý do (ghi vào nhật ký)
           <textarea value={reason} maxLength={500} rows={2} disabled={busy} onChange={(e) => setReason(e.target.value)} />
         </label>
-        {dialogError ? <p className="st-warning" role="alert">{dialogError}</p> : null}
-      </Dialog>
+        {dialogError ? <p className={cx('st-warning', styles.warning)} role="alert">{dialogError}</p> : null}
+      </AdminV2Dialog>
     </section>
   );
 }
@@ -282,7 +288,7 @@ function SettingsLog({ token }: { token: number }) {
       setNext(body?.next_cursor ?? null);
     } catch (caught) {
       if (mine !== seq.current) return;
-      setError(messageOf(caught));
+      setError(adminV2MessageOf(caught));
     }
   }, []);
 
@@ -298,25 +304,25 @@ function SettingsLog({ token }: { token: number }) {
       setItems((prev) => [...(prev ?? []), ...(Array.isArray(body?.items) ? body.items : [])]);
       setNext(body?.next_cursor ?? null);
     } catch (caught) {
-      if (mine === seq.current) setError(messageOf(caught));
+      if (mine === seq.current) setError(adminV2MessageOf(caught));
     } finally {
       setMore(false);
     }
   };
 
   return (
-    <section className="st-block" aria-labelledby="st-log">
+    <section className={cx('st-block', styles.block)} aria-labelledby="st-log">
       <h2 id="st-log">Nhật ký thay đổi cài đặt</h2>
       {error ? (
-        <p className="st-warning" role="alert">Chưa đọc được nhật ký cài đặt: {error}{' '}
-          <button type="button" className="adm-btn-secondary" onClick={() => void load()}>Tải lại</button>
+        <p className={cx('st-warning', styles.warning)} role="alert">Chưa đọc được nhật ký cài đặt: {error}{' '}
+          <button type="button" className={cx('adm-btn-secondary', styles.btnSecondary)} onClick={() => void load()}>Tải lại</button>
         </p>
       ) : null}
-      {items === null && !error ? <p className="st-note" role="status">Đang tải nhật ký…</p> : null}
-      {items && !items.length ? <p className="st-note">Chưa có thay đổi nào.</p> : null}
+      {items === null && !error ? <p className={cx('st-note', styles.note)} role="status">Đang tải nhật ký…</p> : null}
+      {items && !items.length ? <p className={cx('st-note', styles.note)}>Chưa có thay đổi nào.</p> : null}
       {items && items.length ? (
-        <div className="st-table-wrap">
-          <table className="st-table">
+        <div className={cx('st-table-wrap', styles.tableWrap)}>
+          <table className={cx('st-table', styles.table)}>
             <thead>
               <tr><th scope="col">Lúc</th><th scope="col">Ai</th><th scope="col">Thẻ</th><th scope="col">Thay đổi</th><th scope="col">Lý do</th></tr>
             </thead>
@@ -335,8 +341,8 @@ function SettingsLog({ token }: { token: number }) {
           </table>
         </div>
       ) : null}
-      {next ? <button type="button" className="adm-btn-secondary" disabled={more} onClick={() => void loadMore()}>Xem thêm</button> : null}
-      <p className="st-hint">Chỉ ghi thêm, không sửa hay xoá. Giá trị bí mật không hiện ở đây.</p>
+      {next ? <div className={styles.actions}><button type="button" className={cx('adm-btn-secondary', styles.btnSecondary)} disabled={more} onClick={() => void loadMore()}>Xem thêm</button></div> : null}
+      <p className={cx('st-hint', styles.hint)}>Chỉ ghi thêm, không sửa hay xoá. Giá trị bí mật không hiện ở đây.</p>
     </section>
   );
 }

@@ -33,6 +33,10 @@ const api = { getWith: vi.fn(), patch: vi.fn() };
 const calls = (suffix: string) => api.getWith.mock.calls.filter(([p]) => String(p).startsWith(suffix)).length;
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (needed by AdminV2Dialog).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   nav.search = '';
   api.getWith.mockReset().mockImplementation((path: string) =>
     Promise.resolve(String(path).startsWith('/admin/settings/log') ? log : { items: items() }));
