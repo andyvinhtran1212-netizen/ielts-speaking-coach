@@ -1430,3 +1430,11 @@ Per `TESTPOLICY-0057`, source-reading assertions that chased renamed Vietnamese 
 | `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`Chưa nhận được bài`, `danh sách cũ`) | `frontend/tooling/verify-admin-writing-instructor-queue-flow.mjs` (Playwright verify script) |
 | `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`Bài đã sang bước khác`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
 | `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`\(mã: queue_shape\)`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+
+## `/reading/review` reload token — 2026-12-22 (mục 491 / D-571)
+
+The review effect now also depends on `reloadToken`, so **Thử lại** in the new tree can load again after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
+|---|---|
+| `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |

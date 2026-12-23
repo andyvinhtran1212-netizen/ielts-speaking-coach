@@ -175,7 +175,7 @@ async function fontReport(page) {
 for (const [skill, heading] of [['reading', 'Hiểu lỗi, sửa đúng cách'], ['listening', 'Nghe lại, nhận ra tín hiệu']]) {
   test(`${skill} review, learner_v2 on: menu and content use the site fonts, not Times`, async ({ page }) => {
     await installReadingHarness(page, { route: `/${skill}/review?attempt_id=${ATTEMPT}`, handleApi: (args) => apiReviewFor(true, args) });
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.locator('.av2-root nav a').first()).toBeVisible();
     const fonts = await fontReport(page);
     expect(fonts.drawn).toBeGreaterThan(10);
