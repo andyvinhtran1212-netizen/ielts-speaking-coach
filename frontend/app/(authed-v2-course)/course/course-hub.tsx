@@ -46,6 +46,7 @@ const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 const HELP_HREF = liveHref({ href: '/help', today: null });
 const GRAMMAR_HREF = liveHref({ href: '/grammar', today: null });
 const VOCABULARY_HREF = liveHref({ href: '/vocabulary', today: null });
+const MY_VOCABULARY_HREF = liveHref({ href: '/vocabulary/hub', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS_HREF = liveHref({ href: '/progress', today: null });
 
@@ -55,6 +56,9 @@ const RESOURCE_SHORTCUTS: ReadonlyArray<{ id: string; title: string; href: strin
     : null,
   VOCABULARY_HREF
     ? { id: 'vocabulary', title: 'Từ vựng', href: VOCABULARY_HREF, lead: 'Tra cứu từ vựng IELTS theo chủ đề và ví dụ mẫu.' }
+    : null,
+  MY_VOCABULARY_HREF
+    ? { id: 'my-vocabulary', title: 'Từ vựng của bạn', href: MY_VOCABULARY_HREF, lead: 'Ôn từ đã lưu và luyện từ theo chủ đề.' }
     : null,
   PRACTICE_HREF
     ? { id: 'practice', title: 'Luyện tập', href: PRACTICE_HREF, lead: 'Luyện 4 kỹ năng Speaking, Writing, Listening, Reading.' }
