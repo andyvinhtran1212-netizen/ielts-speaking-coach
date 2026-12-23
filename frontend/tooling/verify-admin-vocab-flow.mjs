@@ -840,7 +840,7 @@ await page.getByLabel(`Chọn exercise ${exerciseDraftId}`).check();
 failNextExerciseRead = true;
 await page.getByRole('button', { name: '↻ Làm mới' }).click();
 await page.getByText(/Không tải được exercise queues/).waitFor();
-check('Exercises xoá rows và selection cũ khi canonical refresh lỗi', await page.getByText('We should <img onerror=alert(1)> this risk.', { exact: true }).count() === 0 && await page.getByRole('button', { name: 'Phát hành bài (0)' }).isDisabled() && await exerciseCountsMatch({ draft: 0, published: 0, rejected: 0 }));
+check('Exercises xoá rows và selection cũ khi canonical refresh lỗi', await page.getByText('We should <img onerror=alert(1)> this risk.', { exact: true }).count() === 0 && await page.getByRole('button', { name: 'Phát hành bài (0)' }).isDisabled() && await exerciseCountsMatch({ draft: '—', published: '—', rejected: '—' }));
 await page.getByRole('button', { name: '↻ Làm mới' }).click();
 await page.getByText('We should <img onerror=alert(1)> this risk.', { exact: true }).waitFor();
 
