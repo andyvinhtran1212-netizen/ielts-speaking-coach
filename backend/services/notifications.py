@@ -231,14 +231,6 @@ def get_summary(user_id: str) -> dict[str, Any]:
         return {"enabled": False, "unread": 0, "overdue": overdue, "latest": []}
 
     try:
-        count_res = (
-            supabase_admin.table("learner_notifications")
-            .select("id", count="exact", head=True)
-            .eq("user_id", uid)
-            .is_("read_at", "null")
-            .execute()
-        )
-        unread = int(getattr(count_res, "count", None) or 0)
         latest_res = (
             supabase_admin.table("learner_notifications")
             .select(_NOTIFICATION_COLUMNS)
@@ -249,6 +241,14 @@ def get_summary(user_id: str) -> dict[str, Any]:
             .execute()
         )
         latest_rows = list(latest_res.data or [])
+        count_res = (
+            supabase_admin.table("learner_notifications")
+            .select("id", count="exact", head=True)
+            .eq("user_id", uid)
+            .is_("read_at", "null")
+            .execute()
+        )
+        unread = int(getattr(count_res, "count", None) or 0)
     except Exception as exc:
         if _is_missing_table(exc):
             return {"enabled": False, "unread": 0, "overdue": overdue, "latest": []}
