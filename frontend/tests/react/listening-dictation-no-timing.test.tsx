@@ -186,6 +186,19 @@ describe('ListeningDictationSession without per-sentence timing', () => {
     expect(container.textContent).not.toContain('Audio phát cả đoạn');
   });
 
+  it('keeps the section start in view after the first sentence', async () => {
+    activeAttempt.answers = [{ ...makeGrade(0, 'Good morning.', 'Good morning.', true), user_transcript: 'Good morning.' }];
+    const get = (window as any).api.get;
+    (window as any).api.get = vi.fn(async (path: string) => {
+      const payload = await get(path);
+      if (payload.sections) payload.sections[0].cue_start = 452.6;
+      return payload;
+    });
+    const { container } = render(<ListeningDictationSession />);
+    await screen.findByLabelText('Câu trả lời câu 2');
+    expect(container.querySelector('.is-listen')!.textContent).toContain('Phần này bắt đầu khoảng 7:32.');
+  });
+
   it('explains a test that has no transcript instead of showing an error code', async () => {
     (window as any).api.get = vi.fn(async () => ({
       id: 'test-1', title: 'Synthetic', audio_url: '/synthetic.wav',
