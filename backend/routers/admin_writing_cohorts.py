@@ -114,7 +114,7 @@ def _fetch_bands_by_essay_ids(essay_ids: list[str]) -> dict[str, float | None]:
     return {r["essay_id"]: r.get("overall_band_score") for r in rows}
 
 
-def _fetch_essays_by_ids(essay_ids: list[str], *, include_bands: bool = True) -> dict[str, dict]:
+def _fetch_essays_no_bands_by_ids(essay_ids: list[str]) -> dict[str, dict]:
     if not essay_ids:
         return {}
     rows = fetch_in_chunks(
@@ -126,13 +126,19 @@ def _fetch_essays_by_ids(essay_ids: list[str], *, include_bands: bool = True) ->
         ),
         essay_ids,
     )
-    if include_bands:
-        # Merge the band from writing_feedback (its canonical home) under the
-        # same key callers already read.
-        bands = _fetch_bands_by_essay_ids([e["id"] for e in rows])
-        for e in rows:
-            e["overall_band_score"] = bands.get(e["id"])
     return {e["id"]: e for e in rows}
+
+
+def _fetch_essays_by_ids(essay_ids: list[str]) -> dict[str, dict]:
+    essays = _fetch_essays_no_bands_by_ids(essay_ids)
+    if not essays:
+        return {}
+    # Merge the band from writing_feedback (its canonical home) under the
+    # same key callers already read.
+    bands = _fetch_bands_by_essay_ids(list(essays))
+    for essay_id, row in essays.items():
+        row["overall_band_score"] = bands.get(essay_id)
+    return essays
 
 
 @router.get("")
@@ -175,9 +181,8 @@ def _list_cohorts_sync(admin: dict):
             student_ids,
         )
     # 659 (D-794): list view never reads scores — skip writing_feedback_current.
-    essays = _fetch_essays_by_ids(
+    essays = _fetch_essays_no_bands_by_ids(
         [a["essay_id"] for a in assignments if a.get("essay_id")],
-        include_bands=False,
     )
 
     summary = {cid: {"student_count": 0, "active_assignments": 0,
