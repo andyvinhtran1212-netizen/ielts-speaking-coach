@@ -20,6 +20,7 @@ vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 import { AdvancedVocabularyLesson } from '@/app/(authed-advanced-vocab)/course/vocabulary/advanced-vocabulary-lesson';
 import { AdvancedLessonV2 } from '@/components/learner/vocabulary/advanced-lesson-v2';
 import { readDraft, writeDraft } from '@/lib/advanced-vocab-local-draft.mjs';
+import { TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import { resetDraftSavers, saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
 
 const STEPS = ['vocabulary', 'practice_1', 'practice_2', 'reading', 'controlled_rewrite', 'listening'];
@@ -304,5 +305,16 @@ describe.each([
     expect(filled()).toBe(20);
     await press(label.send);
     expect(Object.keys(writes[0].body.answers)).toHaveLength(20);
+  });
+
+  it('the 20 fields turn off spelling help and warn about Vietnamese letters', async () => {
+    await open(20);
+    const field = boxes()[0];
+    expect(['autocomplete', 'autocorrect', 'autocapitalize', 'spellcheck'].map((name) => field.getAttribute(name))).toEqual(['off', 'off', 'off', 'false']);
+    expect(screen.queryByText(TELEX_WARNING_TEXT)).toBeNull();
+    fireEvent.change(field, { target: { value: 'Parents ảe strict.' } });
+    expect(screen.getByText(TELEX_WARNING_TEXT)).toBeTruthy();
+    fireEvent.change(field, { target: { value: 'Parents are strict.' } });
+    expect(screen.queryByText(TELEX_WARNING_TEXT)).toBeNull();
   });
 });

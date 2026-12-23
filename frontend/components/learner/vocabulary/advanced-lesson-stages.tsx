@@ -18,6 +18,7 @@ import { TextField } from '@/components/ui/text-field';
 import { VocabEntry } from '@/components/ui/vocab-entry';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import { buildSpeakingLadders, readingSupportLines } from '@/lib/advanced-vocabulary-model.mjs';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
 import { Blocks, BlockSections, Fold, isBlank, LessonQuestion, plainPrompt, Result } from './advanced-lesson-parts';
 import { useFocusOnChange } from './vocab-section';
@@ -318,10 +319,12 @@ export function RewriteStage({ activity, completed, draft, onReveal, onRefresh, 
           return (
             <li key={row.item_id} className={styles.question}>
               <TextField
+                {...EXAM_TEXT_INPUT_PROPS}
                 label={`${index + 1}. ${String(row.prompt || '').replace(/^\d+\.\s*/, '')}`}
                 value={drafts[row.item_id] || ''}
                 disabled={locked}
                 maxLength={600}
+                hint={!locked && hasVietnameseLetters(drafts[row.item_id] || '') ? TELEX_WARNING_TEXT : undefined}
                 onChange={(value) => setDrafts((current) => ({ ...current, [row.item_id]: value }))}
               />
               {feedback ? <RewriteFeedback feedback={feedback} draft={drafts[row.item_id]} /> : null}
