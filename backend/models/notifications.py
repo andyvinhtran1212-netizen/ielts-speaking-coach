@@ -33,7 +33,7 @@ class NotificationListOut(BaseModel):
 class NotificationSummaryOut(BaseModel):
     enabled: bool
     unread: int
-    overdue: int
+    overdue: Optional[int] = None
     latest: list[NotificationOut]
 
 

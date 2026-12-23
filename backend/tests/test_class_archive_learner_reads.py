@@ -580,6 +580,8 @@ EXPECTED_CALLERS = {
     "services/student_course.py::_class_for": "filtered",
     # K-P11 (D-047 + D-055): active-cohort check for opening/browsing Cambridge content.
     "services/cambridge_access_gate.py::learner_cambridge_cohort_status": "filtered",
+    # NOTIFY-0079 (Mục 750 PR 2): cached overdue counter matches active classes only.
+    "services/learner_overdue.py::_compute_overdue": "filtered",
 }
 
 

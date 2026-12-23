@@ -651,14 +651,17 @@ def mark_item_submitted(
         # return value that also means "nothing to do".
         logger.warning("[class] mark_item_submitted failed item=%s: %s", item_id, exc)
         raise LedgerWriteError(str(exc)) from exc
-    if r.data:
+    row_sid = (
+        r.data[0].get("student_id")
+        if r.data and isinstance(r.data, list) and isinstance(r.data[0], dict)
+        else None
+    )
+    invalidate_sid = row_sid or student_id
+    if invalidate_sid:
+        # Invalidate even when 0 rows updated (e.g. a SQL RPC or trigger already
+        # stamped submitted_at before mark_item_submitted ran).
         from services import learner_overdue
-        row_sid = (
-            r.data[0].get("student_id")
-            if isinstance(r.data, list) and isinstance(r.data[0], dict)
-            else None
-        )
-        learner_overdue.invalidate_for_student(str(row_sid or student_id) if (row_sid or student_id) else None)
+        learner_overdue.invalidate_for_student(str(invalidate_sid))
     return bool(r.data)
 
 

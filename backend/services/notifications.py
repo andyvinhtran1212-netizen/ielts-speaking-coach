@@ -13,6 +13,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
+from uuid import UUID
 
 from database import supabase_admin
 from services import learner_overdue, notification_copy, runtime_flags
@@ -77,11 +78,10 @@ def is_notifications_enabled() -> bool:
 
 
 def _is_missing_table(exc: Exception) -> bool:
-    text = str(exc)
-    lower = text.lower()
+    lower = str(exc).lower()
     if "pgrst205" in lower or "42p01" in lower:
         return True
-    if "does not exist" in lower or "could not find the table" in lower:
+    if "could not find the table" in lower:
         return any(name in lower for name in _NOTIFY_TABLES)
     return False
 
@@ -103,9 +103,11 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
             and decoded[0]
             and decoded[1]
         ):
-            # Reject values containing PostgREST filter separators.
+            # Reject values containing PostgREST filter separators or invalid types.
             if any(ch in decoded[0] or ch in decoded[1] for ch in (",", "(", ")")):
                 raise ValueError("unsafe cursor")
+            datetime.fromisoformat(decoded[0].replace("Z", "+00:00"))
+            UUID(decoded[1])
             return decoded[0], decoded[1]
     except Exception as exc:
         raise NotificationValidationError("invalid_cursor") from exc
@@ -223,7 +225,7 @@ def get_summary(user_id: str) -> dict[str, Any]:
         overdue = learner_overdue.count_overdue(uid)
     except Exception as exc:
         logger.warning("[notifications] overdue count failed: %s", type(exc).__name__)
-        raise NotificationsUnavailableError("notifications_unavailable") from exc
+        overdue = None
 
     if not is_notifications_enabled():
         return {"enabled": False, "unread": 0, "overdue": overdue, "latest": []}
@@ -231,7 +233,7 @@ def get_summary(user_id: str) -> dict[str, Any]:
     try:
         count_res = (
             supabase_admin.table("learner_notifications")
-            .select("id", count="exact")
+            .select("id", count="exact", head=True)
             .eq("user_id", uid)
             .is_("read_at", "null")
             .execute()

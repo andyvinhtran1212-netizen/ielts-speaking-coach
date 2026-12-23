@@ -1411,6 +1411,9 @@ def _submit_section(*, user_id: str, bank_id: str, item_id: str,
             if not raced or (raced[0].get("answers") or {}) != submitted:
                 raise HTTPException(409, f"Phần {section} đã được nộp ở nơi khác") from exc
             saved = raced[0]
+    if section == "listening":
+        from services import learner_overdue
+        learner_overdue.invalidate_for_user(user_id)
     result_rows = _answer_results(saved.get("answers") or submitted, saved.get("answer_key") or key)
     return {
         "section": section, "total": int(saved.get("total") or len(key)),
@@ -1566,6 +1569,8 @@ def complete_listening_guided_retry(*, user_id: str, bank_id: str, item_id: str,
         evidence = (canonical.get("content_snapshot") or {}).get("guided_retry") or {}
         if (evidence.get("answers") or {}) != corrected:
             raise HTTPException(409, "Bước sửa Listening đã hoàn tất ở nơi khác") from exc
+    from services import learner_overdue
+    learner_overdue.invalidate_for_user(user_id)
     canonical_retry = ((canonical or {}).get("content_snapshot") or {}).get(
         "guided_retry",
     ) or retry_evidence

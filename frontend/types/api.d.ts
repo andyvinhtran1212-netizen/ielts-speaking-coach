@@ -24482,7 +24482,7 @@ export interface components {
             /** Unread */
             unread: number;
             /** Overdue */
-            overdue: number;
+            overdue?: number | null;
             /** Latest */
             latest: components["schemas"]["NotificationOut"][];
         };

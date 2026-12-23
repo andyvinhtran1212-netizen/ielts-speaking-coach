@@ -4245,13 +4245,16 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     including the paths that find no retake work — this is the only timer the
     mock subsystem has, and a stranded SEQUENTIAL sitting has nothing else that
     would ever come back for it (Codex review, PR #853)."""
-    def _done(collected: int, touched: int) -> dict:
+    def _done(collected: int, touched: int, *, read_failed: bool = False) -> dict:
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
         # is locked out of a future exam by one.
         retire_abandoned_sittings()
-        return {"collected": collected, "sittings": touched}
+        summary = {"collected": collected, "sittings": touched}
+        if read_failed:
+            summary["read_failed"] = True
+        return summary
 
     # Narrow at the DATABASE, not in Python. The old sweep pulled EVERY
     # registered/lrw_in_progress sitting across every exam, then did one
@@ -4266,7 +4269,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
         }
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] exam lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
     if not retake_exams:
         return _done(0, 0)
 
@@ -4288,7 +4291,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             ))
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     # FR-014: which sittings run back to back, from one read of the audience
     # rows for the whole sweep. Unreadable: skip this sweep rather than reap a
@@ -4300,7 +4303,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             added_index = _audience_added_index({str(r["mock_exam_id"]) for r in rows})
     except AudienceUnavailableError:
         logger.exception("[retake-reaper] audience flag or lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     now = _now()
     # Retake has a clock per sitting, but all due papers for one exam/section

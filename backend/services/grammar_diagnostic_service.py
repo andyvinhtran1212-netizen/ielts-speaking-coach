@@ -626,6 +626,8 @@ def record_response(
         except Exception as exc:
             _translate_assignment_write_error(exc)
             raise
+        from services import learner_overdue
+        learner_overdue.invalidate_for_user(user_id)
         canonical = (
             supabase_admin.table("grammar_diagnostic_reports").select("learner_report")
             .eq("session_id", session_id).eq("user_id", user_id).limit(1).execute().data
@@ -803,6 +805,8 @@ def finalize_session(user_id: str, session_id: str) -> dict[str, Any]:
     except Exception as exc:
         _translate_assignment_write_error(exc)
         raise
+    from services import learner_overdue
+    learner_overdue.invalidate_for_user(user_id)
     # Always return the immutable database winner. This makes two concurrent
     # finalizers converge even when this request waited behind the transaction
     # that inserted the report first.
