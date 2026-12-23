@@ -832,6 +832,22 @@ def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
     return None
 
 
+_L3_DRAFT_LEFT_NOTICE = (
+    "Đề đang ở bản nháp, chưa mở cho học viên. Nhập lại tệp này để hoàn tất."
+)
+
+
+def _finalize_l3_test_status(test_uuid: str, target_status: str) -> list[dict]:
+    res = (
+        supabase_admin.table("reading_tests")
+        .update({"status": target_status})
+        .eq("id", test_uuid)
+        .eq("status", "draft")
+        .execute()
+    )
+    return list(res.data or [])
+
+
 async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
@@ -891,11 +907,14 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 f"Đề đang có {active_count} người làm, hãy nhập lại sau.",
             )
 
+    target_status = plan["test_row"].get("status")
+    held_as_draft = False
+    test_uuid: str | None = None
     try:
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
             supabase_admin.table("reading_tests")
-            .select("id,time_limit_minutes")
+            .select("id,time_limit_minutes,status")
             .eq("test_id", parsed.test_id)
             .limit(1)
             .execute()
@@ -912,6 +931,9 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     update_payload.pop("time_limit_minutes", None)
                 if isinstance(existing_limit, int) and not isinstance(existing_limit, bool) and existing_limit > 0:
                     result["parsed_data"]["time_limit_minutes"] = existing_limit
+            if existing_row.get("status") != "published":
+                update_payload["status"] = "draft"
+                held_as_draft = True
             supabase_admin.table("reading_tests").update(update_payload).eq(
                 "test_id", parsed.test_id
             ).execute()
@@ -919,7 +941,9 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             result["action"] = "updated"
         else:
             test_payload = dict(plan["test_row"])
+            test_payload["status"] = "draft"
             test_payload["created_by"] = admin["id"]
+            held_as_draft = True
             r = supabase_admin.table("reading_tests").insert(test_payload).execute()
             if not r.data:
                 raise HTTPException(500, "Không lưu được test.")
@@ -1030,12 +1054,40 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     raise
                 total_qs += len(q_rows)
         result["question_count"] = total_qs
-    except HTTPException:
+
+        # 4) Mục 698 (D-822): publish/finalize status LAST, guarded on still
+        #    being "draft" so a concurrent admin status change is never overwritten.
+        if held_as_draft and target_status is not None:
+            final_rows = await asyncio.to_thread(
+                _finalize_l3_test_status, test_uuid, target_status,
+            )
+            if not final_rows:
+                held_as_draft = False
+                raise HTTPException(
+                    409,
+                    "Không thể cập nhật trạng thái cuối của đề vì trạng thái đề đã đổi trong lúc nhập.",
+                )
+            held_as_draft = False
+    except HTTPException as exc:
+        if (
+            held_as_draft
+            and test_uuid is not None
+            and isinstance(exc.detail, str)
+            and _L3_DRAFT_LEFT_NOTICE not in exc.detail
+        ):
+            raise HTTPException(
+                exc.status_code,
+                f"{exc.detail} {_L3_DRAFT_LEFT_NOTICE}",
+                headers=exc.headers,
+            ) from exc
         raise
     except Exception as exc:
         logger.error("import_reading_content L3 commit failed test_id=%s: %s",
                      parsed.test_id, exc)
-        raise HTTPException(500, "Không lưu được test. Vui lòng thử lại.")
+        detail = "Không lưu được test. Vui lòng thử lại."
+        if held_as_draft and test_uuid is not None:
+            detail = f"{detail} {_L3_DRAFT_LEFT_NOTICE}"
+        raise HTTPException(500, detail)
 
     return result
 

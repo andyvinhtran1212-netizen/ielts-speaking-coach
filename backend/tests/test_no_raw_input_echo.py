@@ -97,6 +97,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/flashcards.py", "submit_review", "str(ve)"): (1, "update_srs ValueError: constant text naming the rating domain"),
     ("routers/instructor.py", "claim_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "deliver_review", "str(e)"): (1, UUID_LOOKUP),
+    ("routers/admin_reading.py", "_commit_l3_parsed", "exc.detail"): (1, "re-raises HTTPException raised inside _commit_l3_parsed with constant draft notice appended"),
     ("routers/instructor.py", "release_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/listening/student_fulltest.py", "_change_listening_package_status", "str(exc)"): (1, "PackageValidationError from set_package_status: constants"),
     ("routers/listening/dictation.py", "_class_drill_dictation_config", "str(exc)"): (2, "validate_class_item_for_test: ItemNotFoundError, TaskMismatchError and DeadlinePassedError messages are constants"),
