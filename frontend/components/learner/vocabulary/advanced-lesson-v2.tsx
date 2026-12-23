@@ -89,6 +89,7 @@ function StageBody({ lesson }: { lesson: Lesson }) {
           content={activities.reading}
           completed={completed.has('reading')}
           saved={savedSection('reading')}
+          draft={lesson.drafts.reading}
           onSubmit={lesson.submitReading}
           onContinue={() => setStage('controlled_rewrite')}
         />
@@ -98,6 +99,7 @@ function StageBody({ lesson }: { lesson: Lesson }) {
         <RewriteStage
           activity={activities.controlled_rewrite}
           completed={completed.has('controlled_rewrite')}
+          draft={lesson.drafts.controlled_rewrite}
           onReveal={lesson.revealRewrite}
           onRefresh={lesson.refreshCanonicalLesson}
           onContinue={() => setStage('listening')}
@@ -109,6 +111,8 @@ function StageBody({ lesson }: { lesson: Lesson }) {
           content={activities.listening}
           completed={completed.has('listening')}
           saved={savedSection('listening')}
+          draft={lesson.drafts.listening}
+          retryDraft={lesson.drafts.listening_retry}
           onSubmit={lesson.submitListening}
           onRetry={lesson.retryListening}
           onContinue={() => setStage('writing')}

@@ -5,9 +5,10 @@
 import { useState } from 'react';
 
 import {
-  useControlledRewriteStage, useListeningStage, usePracticeStage, useReadingStage, useVocabularyStage,
+  DRAFT_KEPT_TEXT, useControlledRewriteStage, useListeningStage, usePracticeStage, useReadingStage, useVocabularyStage,
   type Json,
 } from '@/app/(authed-advanced-vocab)/course/vocabulary/advanced-vocabulary-lesson';
+import type { PartDraft } from '@/app/(authed-advanced-vocab)/course/vocabulary/use-lesson-drafts';
 import { Button } from '@/components/ui/button';
 import { cx } from '@/components/ui/cx';
 import { Notice } from '@/components/ui/notice';
@@ -171,14 +172,15 @@ function ReadingMaterial({ content }: { content: Json }) {
   );
 }
 
-export function ReadingStage({ content, completed, saved, onSubmit, onContinue }: {
+export function ReadingStage({ content, completed, saved, draft, onSubmit, onContinue }: {
   content: Json;
   completed: boolean;
   saved?: Json;
+  draft: PartDraft;
   onSubmit: (answers: Json, seconds: number) => Promise<Json>;
   onContinue: () => void;
 }) {
-  const { answers, setAnswers, result, busy, groups, submit } = useReadingStage(content, saved, onSubmit);
+  const { answers, setAnswers, result, busy, groups, submit } = useReadingStage(content, saved, onSubmit, draft);
   const [pane, setPane] = useState<'passage' | 'questions'>('passage');
   const questions: Json[] = content.questions || [];
   const filled = filledCount(questions, answers);
@@ -276,16 +278,17 @@ function RewriteFeedback({ feedback, draft }: { feedback: Json; draft?: string }
   );
 }
 
-export function RewriteStage({ activity, completed, onReveal, onRefresh, onContinue }: {
+export function RewriteStage({ activity, completed, draft, onReveal, onRefresh, onContinue }: {
   activity: Json;
   completed: boolean;
+  draft: PartDraft;
   onReveal: (answers: Record<string, string>) => Promise<Json>;
   onRefresh: () => Promise<void>;
   onContinue: () => void;
 }) {
   const {
     prompts, drafts, setDrafts, solutions, submission, busy, attempted, reveal, feedbackById,
-  } = useControlledRewriteStage(activity, onReveal, onRefresh);
+  } = useControlledRewriteStage(activity, onReveal, onRefresh, draft);
   const overall = submission?.feedback?.overall;
   const locked = completed || Boolean(submission);
   return (
@@ -293,6 +296,7 @@ export function RewriteStage({ activity, completed, onReveal, onRefresh, onConti
       {locked ? null : (
         <p className={styles.text}>Viết đủ {prompts.length} câu rồi nộp một lần. AI nhận xét ngữ pháp và văn phong; nộp xong thì câu trả lời được khoá, không nộp lại được.</p>
       )}
+      {locked ? null : <p className={styles.note} style={{ visibility: draft.kept ? 'visible' : 'hidden' }}>{DRAFT_KEPT_TEXT}</p>}
       <div role="status">
         {submission?.status === 'processing' ? (
           <p className={styles.text}><strong>Đang chấm {prompts.length} câu.</strong> Nhận xét sẽ tự hiện ở đây; bạn giữ trang này mở nhé.</p>
@@ -342,17 +346,19 @@ export function RewriteStage({ activity, completed, onReveal, onRefresh, onConti
   );
 }
 
-export function ListeningStage({ content, completed, saved, onSubmit, onRetry, onContinue }: {
+export function ListeningStage({ content, completed, saved, draft, retryDraft, onSubmit, onRetry, onContinue }: {
   content: Json;
   completed: boolean;
   saved?: Json;
+  draft: PartDraft;
+  retryDraft: PartDraft;
   onSubmit: (answers: Json, seconds: number) => Promise<Json>;
   onRetry: (answers: Json) => Promise<Json>;
   onContinue: () => void;
 }) {
   const {
     answers, setAnswers, retryAnswers, setRetryAnswers, result, busy, audioRef, replayEvidence, submit, retry, retrying, wrongIds,
-  } = useListeningStage(content, saved, onSubmit, onRetry);
+  } = useListeningStage(content, saved, onSubmit, onRetry, draft, retryDraft);
   const questions: Json[] = content.questions || [];
   const filled = filledCount(questions, answers);
   const done = completed || Boolean(result?.assignment?.completed);

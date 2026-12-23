@@ -15,6 +15,7 @@ import type { ApiPostJson } from '@/lib/openapi-contract';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { useLessonDrafts, type PartDraft } from './use-lesson-drafts';
 
 export type Json = Record<string, any>;
 type PracticeStartWire = ApiPostJson<'/api/advanced-vocab/practice/start'>;
@@ -90,6 +91,9 @@ function ReadingSupportMaterial({ content }: { content: Json }) {
     ? <pre className="avx-reading-diagram" key={index} aria-label="Sơ đồ cho câu hỏi Reading">{row.lines.join('\n')}</pre>
     : <p key={index}>{row.lines[0]}</p>)}</div>;
 }
+
+/** A failed send: `post` has already shown the error above the part. */
+const shownAbove = (send: Promise<unknown>) => { send.catch(() => {}); };
 
 export function useVocabularyStage(data: Json, onDone: (ids: string[]) => Promise<void>) {
   const words = data.lesson.vocabulary as Json[];
@@ -227,11 +231,14 @@ function PracticeStart({ stage, onStart, readOnly }: { stage: 'practice_1' | 'pr
   </div>;
 }
 
-export function useReadingStage(content: Json, saved: Json | undefined, onSubmit: (answers: Json, seconds: number) => Promise<Json>) {
-  const [answers, setAnswers] = useState<Json>(() => Object.fromEntries((saved?.review?.answer_results || []).map((row: Json) => [String(row.id), row.submitted_answer])));
+export function useReadingStage(content: Json, saved: Json | undefined, onSubmit: (answers: Json, seconds: number) => Promise<Json>, draft: PartDraft) {
   const [result, setResult] = useState<Json | null>(() => saved?.review || null);
   const [busy, setBusy] = useState(false);
-  const started = useRef(Date.now());
+  // Once sent, the server's copy of the answers is the one shown.
+  const answers = result?.answer_results?.length
+    ? Object.fromEntries(result.answer_results.map((row: Json) => [String(row.id), row.submitted_answer])) as Json
+    : draft.answers;
+  const setAnswers = draft.setAnswers;
   const groups = useMemo(() => {
     const output: { type: string; questions: Json[] }[] = [];
     for (const question of content.questions || []) {
@@ -242,12 +249,12 @@ export function useReadingStage(content: Json, saved: Json | undefined, onSubmit
     }
     return output;
   }, [content.questions]);
-  const submit = async () => { setBusy(true); try { setResult(await onSubmit(answers, Math.round((Date.now() - started.current) / 1000))); } finally { setBusy(false); } };
+  const submit = async () => { setBusy(true); try { setResult(await onSubmit(answers, draft.seconds())); } finally { setBusy(false); } };
   return { answers, setAnswers, result, busy, groups, submit };
 }
 
-function ReadingStage({ content, completed, saved, onSubmit, onContinue }: { content: Json; completed: boolean; saved?: Json; onSubmit: (answers: Json, seconds: number) => Promise<Json>; onContinue: () => void }) {
-  const { answers, setAnswers, result, busy, groups, submit } = useReadingStage(content, saved, onSubmit);
+function ReadingStage({ content, completed, saved, onSubmit, onContinue, draft }: { content: Json; completed: boolean; saved?: Json; draft: PartDraft; onSubmit: (answers: Json, seconds: number) => Promise<Json>; onContinue: () => void }) {
+  const { answers, setAnswers, result, busy, groups, submit } = useReadingStage(content, saved, onSubmit, draft);
   const [mobilePane, setMobilePane] = useState<'passage' | 'questions'>('passage');
   const moveMobilePane = (event: React.KeyboardEvent<HTMLButtonElement>, current: 'passage' | 'questions') => {
     let next: 'passage' | 'questions' | null = null;
@@ -263,19 +270,18 @@ function ReadingStage({ content, completed, saved, onSubmit, onContinue }: { con
     <aside id="avx-reading-panel-questions" role="tabpanel" aria-labelledby="avx-reading-tab-questions" className={`avx-reading-pane avx-reading-questions ${mobilePane === 'questions' ? 'is-mobile-active' : ''}`}><div className="avx-pane-head"><span>Questions</span><strong>{Object.keys(answers).length}/{content.questions?.length || 0}</strong></div>
       {completed && !result ? <div className="avx-complete-callout"><strong>Reading đã được lưu</strong><p>{saved ? `${saved.correct}/${saved.total} câu đúng. ` : ''}Bài đã nộp được giữ nguyên; bạn không cần làm lại khi mở xem.</p></div> : <><ReadingSupportMaterial content={content} />
       {groups.map((group, groupIndex) => { const sharedStem = group.questions.length > 1 && group.questions.every((question) => question.stem === group.questions[0].stem) ? group.questions[0].stem : null; return <section className="avx-reading-group" key={`${groupIndex}-${group.type}`}><header><span>{group.type}</span><b>Câu {group.questions[0].question_number}–{group.questions[group.questions.length - 1].question_number}</b></header>{sharedStem && <p className="avx-reading-shared-stem">{sharedStem}</p>}{group.questions.map((question: Json) => { const qid = String(question.question_number); const checked = result?.answer_results?.find((row: Json) => row.id === qid); const solution = result?.answers?.find((row: Json) => row.id === qid); return <div className="avx-reading-question" key={qid}><p><b>Câu {qid}</b>{!sharedStem && <>. {question.stem}</>}</p><QuestionInput question={question} value={answers[qid]} disabled={!!result} fixedChoiceMode onChange={(value) => setAnswers((current) => ({ ...current, [qid]: value }))} />{checked && <div className={`avx-mini-result ${checked.is_correct ? 'is-correct' : 'is-wrong'}`}>{checked.is_correct ? 'Đúng' : `Đáp án: ${solution?.answer}`}{solution?.evidence && <p>{solution.evidence}</p>}</div>}</div>; })}</section>; })}</>}
-      {!completed && !result && <button className="av-button av-button-primary avx-wide" type="button" disabled={busy || Object.keys(answers).length < content.questions.length} onClick={() => void submit()}>{busy ? 'Đang chấm…' : 'Hoàn tất Reading'}</button>}
+      {!completed && !result && <button className="av-button av-button-primary avx-wide" type="button" disabled={busy || Object.keys(answers).length < content.questions.length} onClick={() => shownAbove(submit())}>{busy ? 'Đang chấm…' : 'Hoàn tất Reading'}</button>}
       {completed && !result && <button className="av-button av-button-primary avx-wide" type="button" onClick={onContinue}>Tiếp tục sang Viết lại có kiểm soát →</button>}
       {result && <button className="av-button av-button-primary avx-wide" type="button" onClick={onContinue}>Tiếp tục sang Viết lại có kiểm soát →</button>}
     </aside>
   </div></>;
 }
 
-export function useListeningStage(content: Json, saved: Json | undefined, onSubmit: (answers: Json, seconds: number) => Promise<Json>, onRetry: (answers: Json) => Promise<Json>) {
-  const [answers, setAnswers] = useState<Json>({});
-  const [retryAnswers, setRetryAnswers] = useState<Json>({});
+export function useListeningStage(content: Json, saved: Json | undefined, onSubmit: (answers: Json, seconds: number) => Promise<Json>, onRetry: (answers: Json) => Promise<Json>, draft: PartDraft, retryDraft: PartDraft) {
+  const { answers, setAnswers } = draft;
+  const { answers: retryAnswers, setAnswers: setRetryAnswers } = retryDraft;
   const [result, setResult] = useState<Json | null>(() => saved?.review || (content.initial_attempt ? ({ ...content.initial_attempt, requires_guided_retry: true, assignment: { completed: false } }) : null));
   const [busy, setBusy] = useState(false);
-  const started = useRef(Date.now());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const evidenceStopRef = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -301,39 +307,42 @@ export function useListeningStage(content: Json, saved: Json | undefined, onSubm
     audio.currentTime = start;
     void audio.play();
   };
-  const submit = async () => { setBusy(true); try { setResult(await onSubmit(answers, Math.round((Date.now() - started.current) / 1000))); } finally { setBusy(false); } };
+  const submit = async () => { setBusy(true); try { setResult(await onSubmit(answers, draft.seconds())); } finally { setBusy(false); } };
   const retry = async () => { setBusy(true); try { setResult(await onRetry(retryAnswers)); } finally { setBusy(false); } };
   const retrying = Boolean(result?.requires_guided_retry && !result?.answers);
   const wrongIds = (result?.answer_results || []).filter((row: Json) => !row.is_correct).map((row: Json) => String(row.id));
   return { answers, setAnswers, retryAnswers, setRetryAnswers, result, busy, audioRef, replayEvidence, submit, retry, retrying, wrongIds };
 }
 
-function ListeningStage({ content, completed, saved, onSubmit, onRetry, onContinue }: { content: Json; completed: boolean; saved?: Json; onSubmit: (answers: Json, seconds: number) => Promise<Json>; onRetry: (answers: Json) => Promise<Json>; onContinue: () => void }) {
-  const { answers, setAnswers, retryAnswers, setRetryAnswers, result, busy, audioRef, replayEvidence, submit, retry, retrying, wrongIds } = useListeningStage(content, saved, onSubmit, onRetry);
+function ListeningStage({ content, completed, saved, onSubmit, onRetry, onContinue, draft, retryDraft }: { content: Json; completed: boolean; saved?: Json; draft: PartDraft; retryDraft: PartDraft; onSubmit: (answers: Json, seconds: number) => Promise<Json>; onRetry: (answers: Json) => Promise<Json>; onContinue: () => void }) {
+  const { answers, setAnswers, retryAnswers, setRetryAnswers, result, busy, audioRef, replayEvidence, submit, retry, retrying, wrongIds } = useListeningStage(content, saved, onSubmit, onRetry, draft, retryDraft);
   return <div className="avx-listening-layout">
     <div className="avx-audio-dock"><div><span>Nghe học thuật</span><strong>{content.title}</strong></div><audio ref={audioRef} controls preload="metadata" src={content.audio_url} /></div>
     {(content.sections || []).filter((section: Json) => section.figure_url).map((section: Json) => <figure className="avx-listening-figure" key={section.section_id || section.figure_url}><img src={section.figure_url} alt={`Sơ đồ cho ${section.context || 'bài nghe'}`} /><figcaption>Xem sơ đồ trong khi nghe và dùng các nhãn trên hình cho câu map labelling.</figcaption></figure>)}
     {completed && !result ? <div className="avx-complete-callout"><strong>Listening đã được lưu</strong><p>{saved ? `${saved.correct}/${saved.total} câu đúng. ` : ''}Bạn vẫn có thể nghe lại audio, nhưng bài đã nộp không bị ghi đè.</p></div> : <div className="avx-listening-questions">{(content.questions || []).map((question: Json) => { const qid = String(question.question_number); const checked = result?.answer_results?.find((row: Json) => row.id === qid); const initialChecked = result?.initial_answer_results?.find((row: Json) => row.id === qid); const solution = result?.answers?.find((row: Json) => row.id === qid); const needsRetry = retrying && checked && !checked.is_correct; const shownAnswer = needsRetry ? retryAnswers[qid] : checked?.submitted_answer ?? answers[qid]; const initialChoice = initialChecked?.submitted_answer ?? checked?.submitted_answer; const distractorRationale = !retrying && initialChecked && !initialChecked.is_correct ? solution?.distractor_rationales?.[initialChoice] : null; const answerSpan = solution?.timing?.answer_span; return <section className="avx-question-card avx-question-card--compact" key={qid}><p className="avx-kicker">Câu {qid} · {question.question_type}</p><h3>{question.stem}</h3><QuestionInput question={question} value={shownAnswer} disabled={Boolean(result) && !needsRetry} fixedChoiceMode onChange={(value) => needsRetry ? setRetryAnswers((current) => ({ ...current, [qid]: value })) : setAnswers((current) => ({ ...current, [qid]: value }))} />{checked && <div className={`avx-mini-result ${checked.is_correct ? 'is-correct' : 'is-wrong'}`}>{checked.is_correct ? 'Đúng' : retrying ? 'Chưa đúng — nghe lại và sửa câu này trước khi xem đáp án.' : `Đáp án: ${solution?.answer}`}{!retrying && solution?.evidence && <p>{solution.evidence}</p>}{distractorRationale && <p className="avx-distractor-rationale"><strong>Vì sao lựa chọn ban đầu chưa đúng:</strong> {distractorRationale}</p>}{!retrying && answerSpan && <button className="av-button av-button-secondary avx-evidence-replay" type="button" onClick={() => replayEvidence(solution)}>Nghe đoạn evidence · {Number(answerSpan.start).toFixed(1)}–{Number(answerSpan.end).toFixed(1)}s</button>}</div>}</section>; })}</div>}
-    {!completed && !result && <button className="av-button av-button-primary avx-wide" type="button" disabled={busy || Object.keys(answers).length < content.questions.length} onClick={() => void submit()}>{busy ? 'Đang chấm…' : 'Hoàn tất Listening'}</button>}
-    {retrying && <div className="avx-boundary-note"><strong>Làm lại có hướng dẫn</strong><p>Nghe lại và sửa đủ {wrongIds.length} câu chưa đúng. Đáp án và evidence chỉ hiện sau bước này.</p><button className="av-button av-button-primary avx-wide" type="button" disabled={busy || wrongIds.some((qid: string) => retryAnswers[qid] == null || retryAnswers[qid] === '')} onClick={() => void retry()}>{busy ? 'Đang lưu bước sửa…' : 'Hoàn tất sửa và xem đáp án'}</button></div>}
+    {!completed && !result && <button className="av-button av-button-primary avx-wide" type="button" disabled={busy || Object.keys(answers).length < content.questions.length} onClick={() => shownAbove(submit())}>{busy ? 'Đang chấm…' : 'Hoàn tất Listening'}</button>}
+    {retrying && <div className="avx-boundary-note"><strong>Làm lại có hướng dẫn</strong><p>Nghe lại và sửa đủ {wrongIds.length} câu chưa đúng. Đáp án và evidence chỉ hiện sau bước này.</p><button className="av-button av-button-primary avx-wide" type="button" disabled={busy || wrongIds.some((qid: string) => retryAnswers[qid] == null || retryAnswers[qid] === '')} onClick={() => shownAbove(retry())}>{busy ? 'Đang lưu bước sửa…' : 'Hoàn tất sửa và xem đáp án'}</button></div>}
     {result?.assignment?.completed && <div className="avx-complete-callout"><strong>Đã hoàn tất bài học</strong><p>Kết quả được lưu theo từng tương tác; bài này không có điểm tổng mặc định.</p></div>}
     {(completed || result?.assignment?.completed) && <button className="av-button av-button-primary avx-wide" type="button" onClick={onContinue}>Xem Writing Insight →</button>}
   </div>;
 }
 
-export function useControlledRewriteStage(activity: Json, onReveal: (answers: Record<string, string>) => Promise<Json>, onRefresh: () => Promise<void>) {
+/** Its room is always reserved, so the fields do not move when it appears. */
+export const DRAFT_KEPT_TEXT = 'Câu đang gõ được giữ tạm trên máy này trong 7 ngày. Đăng xuất hoặc đổi máy thì không còn.';
+
+export function useControlledRewriteStage(activity: Json, onReveal: (answers: Record<string, string>) => Promise<Json>, onRefresh: () => Promise<void>, draft: PartDraft) {
   const prompts = (activity.content?.prompts || []) as Json[];
   const savedSubmission = activity.content?.submission || null;
-  const [drafts, setDrafts] = useState<Record<string, string>>(savedSubmission?.answers || {});
   const [solutions, setSolutions] = useState<Json[] | null>(activity.content?.solutions || null);
   const [submission, setSubmission] = useState<Json | null>(savedSubmission);
+  const drafts: Record<string, string> = submission?.answers || draft.answers;
+  const setDrafts = draft.setAnswers;
   const [busy, setBusy] = useState(false);
   const refreshInFlight = useRef(false);
   const attempted = prompts.filter((row) => drafts[row.item_id]?.trim()).map((row) => row.item_id);
   useEffect(() => {
     setSubmission(savedSubmission);
     setSolutions(activity.content?.solutions || null);
-    if (savedSubmission?.answers) setDrafts(savedSubmission.answers);
   }, [activity.content?.solutions, savedSubmission]);
   useEffect(() => {
     if (submission?.status !== 'processing') return;
@@ -360,15 +369,16 @@ export function useControlledRewriteStage(activity: Json, onReveal: (answers: Re
   return { prompts, drafts, setDrafts, solutions, submission, busy, attempted, reveal, feedbackById };
 }
 
-function ControlledRewriteStage({ activity, completed, onReveal, onRefresh, onContinue }: { activity: Json; completed: boolean; onReveal: (answers: Record<string, string>) => Promise<Json>; onRefresh: () => Promise<void>; onContinue: () => void }) {
-  const { prompts, drafts, setDrafts, solutions, submission, busy, attempted, reveal, feedbackById } = useControlledRewriteStage(activity, onReveal, onRefresh);
+function ControlledRewriteStage({ activity, completed, onReveal, onRefresh, onContinue, draft }: { activity: Json; completed: boolean; draft: PartDraft; onReveal: (answers: Record<string, string>) => Promise<Json>; onRefresh: () => Promise<void>; onContinue: () => void }) {
+  const { prompts, drafts, setDrafts, solutions, submission, busy, attempted, reveal, feedbackById } = useControlledRewriteStage(activity, onReveal, onRefresh, draft);
   return <div className="avx-reference-card avx-rewrite-card">
     <div className="avx-boundary-note"><strong>Một lượt gửi chấm cho mỗi unit</strong><p>Hệ thống gửi cả 20 câu trong một lượt để nhận nhận xét ngữ pháp và văn phong. Sau khi gửi, câu trả lời được khoá và không thể gửi lại.</p></div>
+    {!completed && !submission && <p style={{ margin: '0 0 var(--av-space-4)', visibility: draft.kept ? 'visible' : 'hidden' }}>{DRAFT_KEPT_TEXT}</p>}
     {submission?.status === 'processing' && <div className="avx-complete-callout" role="status" aria-live="polite"><strong>Đang chấm 20 câu…</strong><p>Trang sẽ tự cập nhật khi nhận xét ngữ pháp và văn phong sẵn sàng. Vui lòng giữ trang này mở.</p></div>}
     {submission?.feedback?.overall && <div className="avx-rewrite-overall"><strong>Nhận xét chung</strong>{(submission.feedback.overall.strengths || []).map((text: string) => <p key={`s-${text}`}>✓ {text}</p>)}{(submission.feedback.overall.focus || []).map((text: string) => <p key={`f-${text}`}>→ {text}</p>)}</div>}
     {submission?.status === 'failed' && <div className="avx-inline-error" role="status">Bài đã được lưu và lượt gửi đã được ghi nhận, nhưng bộ chấm chưa trả được phản hồi. Bạn vẫn có thể xem đáp án tham khảo và tiếp tục.</div>}
     <div className="avx-rewrite-list">{prompts.map((row, index) => { const feedback = feedbackById.get(row.item_id) as Json | undefined; return <label className="avx-rewrite-item" key={row.item_id}><span>{index + 1}/{prompts.length}</span><strong>{row.prompt.replace(/^\d+\.\s*/, '')}</strong><input className="av-input" value={drafts[row.item_id] || ''} disabled={completed || Boolean(submission)} maxLength={600} onChange={(event) => setDrafts((current) => ({ ...current, [row.item_id]: event.target.value }))} placeholder="Viết lại câu bằng từ/cấu trúc gợi ý" />{feedback && <div className={`avx-rewrite-feedback ${feedback.ok ? 'is-correct' : ''}`}><b>{feedback.ok ? 'Ngữ pháp ổn' : 'Gợi ý sửa'}</b>{feedback.corrected && feedback.corrected !== drafts[row.item_id] && <p><strong>Câu sửa:</strong> {feedback.corrected}</p>}{(feedback.grammar_notes || []).map((note: string) => <p key={note}>{note}</p>)}{feedback.style_note && <p><strong>Văn phong:</strong> {feedback.style_note}</p>}{feedback.target_usage_note && <p><strong>Từ/cấu trúc:</strong> {feedback.target_usage_note}</p>}</div>}</label>; })}</div>
-    {!submission && !solutions && <button className="av-button av-button-primary avx-wide" type="button" disabled={busy || attempted.length < prompts.length} onClick={() => void reveal()}>{busy ? 'Đang gửi và chấm 20 câu…' : `Gửi chấm một lần (${attempted.length}/${prompts.length})`}</button>}
+    {!submission && !solutions && <button className="av-button av-button-primary avx-wide" type="button" disabled={busy || attempted.length < prompts.length} onClick={() => shownAbove(reveal())}>{busy ? 'Đang gửi và chấm 20 câu…' : `Gửi chấm một lần (${attempted.length}/${prompts.length})`}</button>}
     {solutions && submission?.status !== 'processing' && <><details open><summary>Đáp án và phân tích tham khảo</summary><Blocks blocks={solutions} /></details><button className="av-button av-button-primary avx-wide" type="button" onClick={onContinue}>Tiếp tục sang Listening →</button></>}
   </div>;
 }
@@ -419,7 +429,11 @@ export function useAdvancedVocabularyLesson() {
   const [error, setError] = useState('');
   const errorHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const inlineErrorRef = useRef<HTMLDivElement | null>(null);
-  const { status } = useAuth();
+  const { status, user } = useAuth();
+  const { parts: drafts, adopt: adoptDrafts, settle: settleDraft } = useLessonDrafts(
+    user?.id || null,
+    status === 'signed-in' && phase === 'ready' && (stage === 'reading' || stage === 'listening') ? stage : null,
+  );
 
   // U-03: fail closed for signed-out visitors (ADR-011) — replace() like
   // /profile so Back cannot restore the private shell.
@@ -436,6 +450,7 @@ export function useAdvancedVocabularyLesson() {
       const ready = await whenGlobalReady(() => !!window.api?.get, 'window.api (Advanced Vocabulary)');
       if (!ready) throw new Error('Chưa thể khởi tạo bài học. Hãy tải lại trang.');
       const payload = await window.api.get<Json>(`/api/advanced-vocab/lessons/${encodeURIComponent(bank)}?item=${encodeURIComponent(item)}`);
+      adoptDrafts(payload);
       setData(payload);
       const done = new Set(payload.progress.completed_stages || []);
       const rewriteStatus = payload.progress.controlled_rewrite_submission?.status;
@@ -445,7 +460,7 @@ export function useAdvancedVocabularyLesson() {
       setError('');
       setPhase('ready');
     } catch (cause) { setError(errorText(cause)); setPhase('error'); }
-  }, []);
+  }, [adoptDrafts]);
   // Load once, and only once signed in, so a signed-out visitor never sees
   // a request error or a lesson before the /login redirect (U-03 / G-01).
   const loadedOnce = useRef(false);
@@ -464,8 +479,9 @@ export function useAdvancedVocabularyLesson() {
     const bank = params.get('bank'); const item = params.get('item');
     if (!bank || !item) throw new Error('Liên kết bài học thiếu bank hoặc item.');
     const payload = await window.api.get<Json>(`/api/advanced-vocab/lessons/${encodeURIComponent(bank)}?item=${encodeURIComponent(item)}`);
+    adoptDrafts(payload);
     setData(payload);
-  }, []);
+  }, [adoptDrafts]);
 
   const post = async <Response = Json>(path: string, body: Json): Promise<Response> => {
     try { setError(''); return await window.api.post<Response>(path, body); }
@@ -509,18 +525,22 @@ export function useAdvancedVocabularyLesson() {
   };
   const submitReading = async (answers: Json, duration_sec: number) => {
     const response = await post('/api/advanced-vocab/reading', { ...base, answers, duration_sec });
+    settleDraft('reading');
     setData((current) => current ? preserveReadingResult(current, response) : current); return response;
   };
   const revealRewrite = async (answers: Record<string, string>) => {
     const response = await post('/api/advanced-vocab/controlled-rewrite/complete', { ...base, answers });
+    settleDraft('controlled_rewrite');
     setData((current) => current ? preserveControlledRewriteResult(current, response) : current); return response;
   };
   const submitListening = async (answers: Json, duration_sec: number) => {
     const response = await post('/api/advanced-vocab/listening', { ...base, answers, duration_sec });
+    settleDraft('listening');
     setData((current) => current ? preserveInitialListeningResult(current, response) : current); return response;
   };
   const retryListening = async (answers: Json) => {
     const response = await post('/api/advanced-vocab/listening/guided-retry', { ...base, answers });
+    settleDraft('listening_retry');
     if (response.progress) mergeProgress(response.progress); return response;
   };
   const savedSection = (section: string): Json | undefined => (data?.progress?.sections || []).find((row: Json) => row.section === section);
@@ -528,7 +548,7 @@ export function useAdvancedVocabularyLesson() {
   return {
     status, phase, data, stage, setStage, error, errorHeadingRef, inlineErrorRef, load, completed, isUnlocked,
     startPractice, refreshCanonicalLesson, completeVocabulary, answerPractice, submitReading, revealRewrite,
-    submitListening, retryListening, savedSection,
+    submitListening, retryListening, savedSection, drafts,
   };
 }
 
@@ -536,7 +556,7 @@ export function AdvancedVocabularyLesson() {
   const {
     status, phase, data, stage, setStage, error, errorHeadingRef, inlineErrorRef, load, completed, isUnlocked,
     startPractice, refreshCanonicalLesson, completeVocabulary, answerPractice, submitReading, revealRewrite,
-    submitListening, retryListening, savedSection,
+    submitListening, retryListening, savedSection, drafts,
   } = useAdvancedVocabularyLesson();
 
   if (status !== 'signed-in' || phase === 'loading') return <main id="aver-main-content" className="shell avx-shell"><div className="avx-state is-loading" role="status" aria-live="polite"><span aria-hidden="true" /> <p>Đang mở bài học…</p></div></main>;
@@ -555,9 +575,9 @@ export function AdvancedVocabularyLesson() {
     {stage === 'practice_2' && (data.lesson.practice.practice_2?.length
       ? <PracticeStage stage="practice_2" data={data} onAnswer={answerPractice('practice_2')} onDone={() => setStage('reading')} />
       : <PracticeStart stage="practice_2" readOnly={data.assignment.accepting === false} onStart={() => startPractice('practice_2')} />)}
-    {stage === 'reading' && <ReadingStage content={data.lesson.activities.reading} completed={completed.has('reading')} saved={savedSection('reading')} onSubmit={submitReading} onContinue={() => setStage('controlled_rewrite')} />}
-    {stage === 'controlled_rewrite' && <ControlledRewriteStage activity={data.lesson.activities.controlled_rewrite} completed={completed.has('controlled_rewrite')} onReveal={revealRewrite} onRefresh={refreshCanonicalLesson} onContinue={() => setStage('listening')} />}
-    {stage === 'listening' && <ListeningStage content={data.lesson.activities.listening} completed={completed.has('listening')} saved={savedSection('listening')} onSubmit={submitListening} onRetry={retryListening} onContinue={() => setStage('writing')} />}
+    {stage === 'reading' && <ReadingStage content={data.lesson.activities.reading} completed={completed.has('reading')} saved={savedSection('reading')} draft={drafts.reading} onSubmit={submitReading} onContinue={() => setStage('controlled_rewrite')} />}
+    {stage === 'controlled_rewrite' && <ControlledRewriteStage activity={data.lesson.activities.controlled_rewrite} completed={completed.has('controlled_rewrite')} draft={drafts.controlled_rewrite} onReveal={revealRewrite} onRefresh={refreshCanonicalLesson} onContinue={() => setStage('listening')} />}
+    {stage === 'listening' && <ListeningStage content={data.lesson.activities.listening} completed={completed.has('listening')} saved={savedSection('listening')} draft={drafts.listening} retryDraft={drafts.listening_retry} onSubmit={submitListening} onRetry={retryListening} onContinue={() => setStage('writing')} />}
     {stage === 'writing' && <WritingStage activity={data.lesson.activities.writing} onContinue={() => setStage('speaking')} />}
     {stage === 'speaking' && <SpeakingStage activity={data.lesson.activities.speaking} />}
   </main>;

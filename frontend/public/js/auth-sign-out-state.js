@@ -75,16 +75,26 @@ export function clearPersistedAuthSession(storage) {
 }
 
 const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
+// Item 626: answers typed in an Advanced Vocabulary lesson, kept in localStorage.
+const ADVANCED_VOCAB_DRAFT_PREFIX = 'aver:advanced-vocab-draft:v1:';
 
-/** Remove every tab-scoped Writing local draft on explicit logout (H98). */
-export function clearWritingLocalDrafts(storage) {
+function removeByPrefix(resolveStore, prefix) {
   try {
-    const store = tabStorage(storage);
+    const store = resolveStore();
     const keys = [];
     for (let i = 0; i < store.length; i += 1) {
       const key = store.key(i);
-      if (key && key.startsWith(WRITING_LOCAL_DRAFT_PREFIX)) keys.push(key);
+      if (key && key.startsWith(prefix)) keys.push(key);
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }
+}
+
+/**
+ * Remove every unsent answer kept on this device on explicit logout: Writing
+ * text of this tab (H98) and Advanced Vocabulary answers of this browser.
+ */
+export function clearWritingLocalDrafts(storage, persistent) {
+  removeByPrefix(() => tabStorage(storage), WRITING_LOCAL_DRAFT_PREFIX);
+  removeByPrefix(() => persistentStorage(persistent), ADVANCED_VOCAB_DRAFT_PREFIX);
 }
