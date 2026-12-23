@@ -57,6 +57,10 @@ function stubMcqApi(postImpl: () => Promise<unknown> = async () => ({})) {
 
 describe('AdminListeningMcq Vietnamese localization (S076)', () => {
   beforeEach(() => {
+    // jsdom 26 has no HTMLDialogElement.showModal/close (AdminV2Dialog wraps native <dialog>).
+    const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+    proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+    proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
     vi.clearAllMocks();
     window.sessionStorage.clear();
   });

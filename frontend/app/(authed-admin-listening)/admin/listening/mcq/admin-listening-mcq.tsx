@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Field, AdminV2Page, adminV2Styles } from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   buildListeningMcqOperation,
@@ -19,6 +21,8 @@ import {
   normalizeListeningMcqContent,
   normalizePendingListeningMcqSave,
 } from '@/lib/admin-listening-mcq-model.mjs';
+
+import styles from './admin-listening-mcq.module.css';
 
 type Status = 'draft' | 'published' | 'archived';
 type Question = { key: string; stem: string; options: string[]; answerIdx: number | null };
@@ -51,6 +55,7 @@ const questionDraft = (block: Block | null): Question[] => (listeningMcqDraft(bl
 
 export function AdminListeningMcq({ contentId, requestedExerciseId }: { contentId: string; requestedExerciseId: string | null }) {
   const profile = useAdminProfile();
+  const confirmDescId = useId();
   const requestOrder = useRef(0);
   const account = useRef(profile.id);
   const leaving = useRef(false);
@@ -345,32 +350,212 @@ export function AdminListeningMcq({ contentId, requestedExerciseId }: { contentI
     setConfirm(null);
   };
 
-  if (loading) return <main className="almc-shell"><div className="almc-state" role="status">Đang đọc nội dung và toàn bộ khối câu hỏi trắc nghiệm…</div></main>;
-  if (!content || !collection || loadError) return <main className="almc-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được trình biên tập Multiple Choice</strong><span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></div><div className="almc-state-actions"><a className="adm-btn-secondary" href="/admin/listening">Về Listening</a><button className="adm-btn-primary" type="button" onClick={() => void load()}>Thử lại</button></div></main>;
+  if (loading) return <AdminV2Page className="almc-shell"><div className={styles.state} role="status">Đang đọc nội dung và toàn bộ khối câu hỏi trắc nghiệm…</div></AdminV2Page>;
+  if (!content || !collection || loadError) {
+    return (
+      <AdminV2Page className="almc-shell">
+        <Notice kind="error"><strong>Không mở được trình biên tập Multiple Choice</strong> <span>{loadError || 'Không có canonical snapshot hợp lệ.'}</span></Notice>
+        <div className={styles.stateActions}>
+          <Button variant="secondary" size="md" href="/admin/listening">Về Listening</Button>
+          <Button variant="primary" size="md" onClick={() => void load()}>Thử lại</Button>
+        </div>
+      </AdminV2Page>
+    );
+  }
 
-  return <main className="almc-shell">
-    <nav className="almc-breadcrumb" aria-label="Điều hướng phân cấp"><a href="/admin/listening">Kho nội dung Listening</a><span aria-hidden="true">/</span><a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a><span aria-hidden="true">/</span><span>Biên tập Multiple Choice</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.title}</strong><span>{banner.text}</span></div>}
-    {collection.importedCount > 0 && <div className="alc-banner is-warning" role="status"><strong>{collection.importedCount} MCQ block thuộc kho đề</strong><span>Các block importer ở order {collection.importedOrders.join(', ')} được quản lý trong Listening Tests và không bị editor standalone đọc hoặc ghi đè.</span></div>}
-    <header className="almc-hero"><div><p className="alc-eyebrow">Listening · Soạn câu hỏi trắc nghiệm</p><h1>Soạn câu hỏi MCQ theo bằng chứng</h1><p>Đối chiếu từng câu với audio và bản chép lời, viết bốn lựa chọn rõ ràng rồi đánh dấu đúng một đáp án đúng.</p><code>{content.id}</code></div><dl><div><dt>Nội dung</dt><dd>{STATUS_LABEL[content.status]}</dd></div><div><dt>Khối bài</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div><div><dt>Câu hỏi</dt><dd>{draft.length}/{MAX_MCQ_QUESTIONS}</dd></div><div><dt>Điều kiện đạt</dt><dd>Đúng 100%</dd></div></dl></header>
-    {pending && <section className="almc-receipt" aria-labelledby="almc-pending"><div><p className="alc-eyebrow">Biên nhận chờ đối chiếu</p><h2 id="almc-pending">Lượt lưu cần đối chiếu</h2><p>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p></div><div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</button><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận & tải lại</button></div></section>}
-    {conflict && <section className="almc-receipt is-conflict" aria-labelledby="almc-conflict"><div><p className="alc-eyebrow">Xung đột phiên bản</p><h2 id="almc-conflict">Block đã đổi ở nơi khác</h2><p>Biểu mẫu này không ghi đè canonical. Tải bản ghi mới trước khi sửa tiếp.</p></div><button className="adm-btn-primary" type="button" onClick={() => setConfirm('reload')}>Tải canonical mới</button></section>}
-    <section className="almc-workspace">
-      <div className="almc-main">
-        <section className="almc-card" aria-labelledby="almc-source"><div className="almc-card-head"><div><p className="alc-eyebrow">1 · Đối chiếu nguồn</p><h2 id="almc-source">Audio và bản chép lời chuẩn</h2></div><span>{Math.round(content.durationSeconds)} giây</span></div>{content.audioUrl ? <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} /> : <div className="alc-banner is-error" role="alert"><strong>Chưa có liên kết phát audio</strong><span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi xuất bản.</span></div>}<details className="almc-transcript"><summary>Mở bản chép lời chỉ đọc</summary><div>{content.transcript || 'Nội dung chưa có bản chép lời.'}</div></details></section>
-        <section className="almc-card" aria-labelledby="almc-questions"><div className="almc-card-head"><div><p className="alc-eyebrow">2 · Soạn câu hỏi</p><h2 id="almc-questions">Một câu, bốn lựa chọn, một answer key</h2></div><span>{MIN_MCQ_QUESTIONS}–{MAX_MCQ_QUESTIONS} câu</span></div><p className="almc-support">Mỗi câu chỉ hỏi một ý có thể kiểm chứng từ nguồn. Các phương án nhiễu cần hợp lý nhưng không mơ hồ hoặc có hơn một đáp án đúng.</p>{errors.form && <strong className="almc-field-error" role="alert">{errors.form}</strong>}{errors.questions && <strong className="almc-field-error" role="alert">{errors.questions}</strong>}<span className="almc-sr-only" role="status" aria-live="polite">{reorderNotice}</span>
-          <ol className="almc-questions">{draft.map((question, index) => <li key={question.key} className={errors[`question-${index}`] || errors[`answer-${index}`] || question.options.some((_, optionIndex) => errors[`option-${index}-${optionIndex}`]) ? 'has-error' : ''}>
-            <div className="almc-question-head"><span>Câu {index + 1}</span><div><button type="button" className="adm-btn-secondary" aria-label={`Đưa câu ${index + 1} lên`} aria-disabled={index === 0} disabled={locked} onClick={() => moveQuestion(index, -1)}>↑</button><button type="button" className="adm-btn-secondary" aria-label={`Đưa câu ${index + 1} xuống`} aria-disabled={index === draft.length - 1} disabled={locked} onClick={() => moveQuestion(index, 1)}>↓</button><button type="button" className="adm-btn-danger" aria-label={`Xóa câu ${index + 1}`} disabled={locked || draft.length <= MIN_MCQ_QUESTIONS} onClick={() => removeQuestion(index)}>Xóa</button></div></div>
-            <label className="almc-field" htmlFor={`almc-stem-${index}`}><span>Đề bài học viên sẽ thấy</span><textarea id={`almc-stem-${index}`} value={question.stem} maxLength={MAX_MCQ_STEM_LENGTH} disabled={locked} aria-invalid={Boolean(errors[`question-${index}`])} aria-describedby={`almc-stem-help-${index}${errors[`question-${index}`] ? ` almc-stem-error-${index}` : ''}`} onChange={(event) => updateQuestion(index, { stem: event.target.value })} /><small id={`almc-stem-help-${index}`}>Một ý duy nhất, diễn đạt độc lập. {question.stem.length}/{MAX_MCQ_STEM_LENGTH}</small>{errors[`question-${index}`] && <strong id={`almc-stem-error-${index}`} className="almc-field-error" role="alert">{errors[`question-${index}`]}</strong>}</label>
-            <fieldset className="almc-options" aria-describedby={errors[`answer-${index}`] ? `almc-answer-error-${index}` : undefined}><legend>Bốn lựa chọn · chọn đáp án đúng</legend>{question.options.map((option, optionIndex) => <div className={`almc-option${question.answerIdx === optionIndex ? ' is-answer' : ''}`} key={`${question.key}:option:${optionIndex}`}><label className="almc-answer-pick"><input type="radio" name={`correct-${question.key}`} checked={question.answerIdx === optionIndex} disabled={locked} aria-label={`Chọn ${LETTERS[optionIndex]} làm đáp án đúng câu ${index + 1}`} onChange={() => updateQuestion(index, { answerIdx: optionIndex })} /><span>{LETTERS[optionIndex]}</span><small>{question.answerIdx === optionIndex ? 'Đáp án đúng' : 'Phương án nhiễu'}</small></label><label className="almc-field" htmlFor={`almc-option-${index}-${optionIndex}`}><span>Nội dung lựa chọn {LETTERS[optionIndex]}</span><input id={`almc-option-${index}-${optionIndex}`} value={option} maxLength={MAX_MCQ_OPTION_LENGTH} disabled={locked} aria-invalid={Boolean(errors[`option-${index}-${optionIndex}`])} aria-describedby={`almc-option-help-${index}-${optionIndex}${errors[`option-${index}-${optionIndex}`] ? ` almc-option-error-${index}-${optionIndex}` : ''}`} onChange={(event) => updateOption(index, optionIndex, event.target.value)} /><small id={`almc-option-help-${index}-${optionIndex}`}>{option.length}/{MAX_MCQ_OPTION_LENGTH}</small>{errors[`option-${index}-${optionIndex}`] && <strong id={`almc-option-error-${index}-${optionIndex}`} className="almc-field-error" role="alert">{errors[`option-${index}-${optionIndex}`]}</strong>}</label></div>)}{errors[`answer-${index}`] && <strong id={`almc-answer-error-${index}`} className="almc-field-error" role="alert">{errors[`answer-${index}`]}</strong>}</fieldset>
-          </li>)}</ol>
-          <button className="adm-btn-secondary almc-add" type="button" disabled={locked || draft.length >= MAX_MCQ_QUESTIONS} onClick={addQuestion}>+ Thêm câu hỏi</button>
-          <div className="almc-score-truth"><strong>Cách chấm thực tế</strong><ol><li>Mỗi câu được so khớp chính xác theo đáp án đúng A, B, C hoặc D; không có chấm một phần trong từng câu.</li><li>Điểm toàn block = số câu đúng chia tổng số câu; câu bỏ trống tính sai.</li><li>Backend chỉ đánh dấu hoàn thành đúng khi học viên trả lời đúng 100% câu hỏi.</li></ol></div>
+  return (
+    <AdminV2Page className="almc-shell">
+      <nav className={styles.breadcrumb} aria-label="Điều hướng phân cấp">
+        <a href="/admin/listening">Kho nội dung Listening</a>
+        <span aria-hidden="true">/</span>
+        <a href={`/admin/listening/content/${encodeURIComponent(contentId)}`}>{content.title}</a>
+        <span aria-hidden="true">/</span>
+        <span>Biên tập Multiple Choice</span>
+      </nav>
+      {banner && <Notice kind={banner.kind}><strong>{banner.title}</strong> <span>{banner.text}</span></Notice>}
+      {collection.importedCount > 0 && <Notice kind="warning"><strong>{collection.importedCount} MCQ block thuộc kho đề</strong> <span>Các block importer ở order {collection.importedOrders.join(', ')} được quản lý trong Listening Tests và không bị editor standalone đọc hoặc ghi đè.</span></Notice>}
+      <header className={styles.hero}>
+        <div>
+          <p className={adminV2Styles.eyebrow}>Listening · Soạn câu hỏi trắc nghiệm</p>
+          <h1 className={styles.heroTitle}>Soạn câu hỏi MCQ theo bằng chứng</h1>
+          <p className={styles.heroCopy}>Đối chiếu từng câu với audio và bản chép lời, viết bốn lựa chọn rõ ràng rồi đánh dấu đúng một đáp án đúng.</p>
+          <code className={styles.heroCode}>{content.id}</code>
+        </div>
+        <dl className={styles.heroStats}>
+          <div><dt>Nội dung</dt><dd>{STATUS_LABEL[content.status]}</dd></div>
+          <div><dt>Khối bài</dt><dd>{baseline ? `#${baseline.orderNum}` : `Mới #${orderNum}`}</dd></div>
+          <div><dt>Câu hỏi</dt><dd>{draft.length}/{MAX_MCQ_QUESTIONS}</dd></div>
+          <div><dt>Điều kiện đạt</dt><dd>Đúng 100%</dd></div>
+        </dl>
+      </header>
+      {pending && (
+        <section className={styles.receipt} aria-labelledby="almc-pending">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Biên nhận chờ đối chiếu</p>
+            <h2 id="almc-pending" className={styles.receiptTitle}>Lượt lưu cần đối chiếu</h2>
+            <p className={styles.receiptCopy}>{new Date(pending.startedAt).toLocaleString('vi-VN')} · chỉ GET, không tự POST lại.</p>
+          </div>
+          <div className={styles.receiptActions}>
+            <Button variant="primary" size="md" disabled={busy} onClick={() => void reconcile()}>Đối chiếu canonical</Button>
+            <Button variant="secondary" size="md" disabled={busy} onClick={() => setConfirm('discard-pending')}>Bỏ biên nhận &amp; tải lại</Button>
+          </div>
         </section>
-      </div>
-      <aside className="almc-side"><section><p className="alc-eyebrow">Định danh khối bài</p><h2>{collection.items.length ? `${collection.items.length} MCQ block` : 'Chưa có block'}</h2>{collection.items.length > 0 && <label className="almc-field" htmlFor="almc-block"><span>Khối đang sửa</span><select id="almc-block" value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>{!baseline && <option value="">Block mới #{orderNum}</option>}{collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.questions.length} câu</option>)}</select></label>}<button className="adm-btn-secondary" type="button" disabled={locked || nextListeningMcqOrder(collection) == null} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm MCQ block</button><dl><div><dt>Mã bài tập</dt><dd><code>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div><div><dt>Thứ tự</dt><dd><code>#{orderNum}</code></dd></div><div><dt>Phiên bản</dt><dd><code>{baseline?.updatedAt || 'expected_absent'}</code></dd></div><div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div></dl></section><section><p className="alc-eyebrow">Xuất bản</p><fieldset className="almc-status-options"><legend>Trạng thái đích</legend>{(['draft', 'published', 'archived'] as Status[]).map((status) => <label className="almc-radio" key={status}><input type="radio" name="mcq-status" checked={targetStatus === status} disabled={locked || (status === 'published' && Boolean(competingPublishedOrder))} onChange={() => { setTargetStatus(status); setErrors((current) => ({ ...current, form: '' })); }} /><span><strong>{STATUS_LABEL[status]}</strong><small>{status === 'draft' ? 'Chưa phục vụ người học.' : status === 'published' ? 'Nội dung cha phải đã xuất bản và không có khối MCQ xuất bản nào khác.' : 'Giữ khối nhưng không phục vụ người học.'}</small></span></label>)}</fieldset>{competingPublishedOrder && <p className="almc-publication-note">Block #{competingPublishedOrder} đang phục vụ người học. Mỗi content chỉ có một MCQ block published; hãy chuyển block đó về nháp hoặc lưu trữ trước.</p>}{targetStatus === 'published' && content.status !== 'published' && <p className="almc-publication-note">Khối có thể được lưu ở trạng thái đã xuất bản, nhưng người học chưa thấy cho tới khi nội dung cha cũng được xuất bản.</p>}</section></aside>
-    </section>
-    <footer className="almc-actions"><div><strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong><span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span></div><div><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</button><button className="adm-btn-secondary" type="button" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</button><button className="adm-btn-primary" type="button" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>{busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}</button></div></footer>
-    <Dialog open={confirm !== null} title={confirm === 'leave' ? 'Rời trình sửa và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'} description={confirm === 'discard-pending' ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.' : 'Thay đổi chưa lưu sẽ không thể khôi phục.'} busy={false} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)}>Tiếp tục sửa</button><button className="adm-btn-danger" type="button" onClick={applyConfirm}>{confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</button></>} />
-  </main>;
+      )}
+      {conflict && (
+        <section className={cx(styles.receipt, styles.receiptConflict)} aria-labelledby="almc-conflict">
+          <div>
+            <p className={adminV2Styles.eyebrow}>Xung đột phiên bản</p>
+            <h2 id="almc-conflict" className={styles.receiptTitle}>Block đã đổi ở nơi khác</h2>
+            <p className={styles.receiptCopy}>Biểu mẫu này không ghi đè canonical. Tải bản ghi mới trước khi sửa tiếp.</p>
+          </div>
+          <Button variant="primary" size="md" onClick={() => setConfirm('reload')}>Tải canonical mới</Button>
+        </section>
+      )}
+      <section className={cx('almc-workspace', styles.workspace)}>
+        <div className={styles.main}>
+          <section className={styles.card} aria-labelledby="almc-source">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>1 · Đối chiếu nguồn</p><h2 id="almc-source" className={styles.cardTitle}>Audio và bản chép lời chuẩn</h2></div>
+              <span className={styles.cardMeta}>{Math.round(content.durationSeconds)} giây</span>
+            </div>
+            <div className={styles.audioWrap}>
+              {content.audioUrl ? (
+                <audio-player src={content.audioUrl} duration-hint={content.durationSeconds} refetch-url={`/admin/listening/content/${encodeURIComponent(contentId)}`} />
+              ) : (
+                <Notice kind="error"><strong>Chưa có liên kết phát audio</strong> <span>Vẫn có thể soạn nháp, nhưng cần nghe kiểm tra trước khi xuất bản.</span></Notice>
+              )}
+            </div>
+            <details className={styles.transcript}>
+              <summary>Mở bản chép lời chỉ đọc</summary>
+              <div>{content.transcript || 'Nội dung chưa có bản chép lời.'}</div>
+            </details>
+          </section>
+          <section className={styles.card} aria-labelledby="almc-questions">
+            <div className={styles.cardHead}>
+              <div><p className={adminV2Styles.eyebrow}>2 · Soạn câu hỏi</p><h2 id="almc-questions" className={styles.cardTitle}>Một câu, bốn lựa chọn, một answer key</h2></div>
+              <span className={styles.cardMeta}>{MIN_MCQ_QUESTIONS}–{MAX_MCQ_QUESTIONS} câu</span>
+            </div>
+            <p className={styles.support}>Mỗi câu chỉ hỏi một ý có thể kiểm chứng từ nguồn. Các phương án nhiễu cần hợp lý nhưng không mơ hồ hoặc có hơn một đáp án đúng.</p>
+            {errors.form && <strong className={styles.fieldError} role="alert">{errors.form}</strong>}
+            {errors.questions && <strong className={styles.fieldError} role="alert">{errors.questions}</strong>}
+            <span className={styles.srOnly} role="status" aria-live="polite">{reorderNotice}</span>
+            <ol className={styles.questions}>
+              {draft.map((question, index) => (
+                <li key={question.key} className={cx(styles.questionItem, (errors[`question-${index}`] || errors[`answer-${index}`] || question.options.some((_, optionIndex) => errors[`option-${index}-${optionIndex}`])) && styles.questionError)}>
+                  <div className={styles.questionHead}>
+                    <span>Câu {index + 1}</span>
+                    <div className={styles.questionControls}>
+                      <Button variant="secondary" size="md" aria-label={`Đưa câu ${index + 1} lên`} aria-disabled={index === 0} disabled={locked} onClick={() => moveQuestion(index, -1)}>↑</Button>
+                      <Button variant="secondary" size="md" aria-label={`Đưa câu ${index + 1} xuống`} aria-disabled={index === draft.length - 1} disabled={locked} onClick={() => moveQuestion(index, 1)}>↓</Button>
+                      <Button variant="danger" size="md" aria-label={`Xóa câu ${index + 1}`} disabled={locked || draft.length <= MIN_MCQ_QUESTIONS} onClick={() => removeQuestion(index)}>Xóa</Button>
+                    </div>
+                  </div>
+                  <AdminV2Field label="Đề bài học viên sẽ thấy" htmlFor={`almc-stem-${index}`} hint={`Một ý duy nhất, diễn đạt độc lập. ${question.stem.length}/${MAX_MCQ_STEM_LENGTH}`}>
+                    <textarea id={`almc-stem-${index}`} className={styles.textarea} value={question.stem} maxLength={MAX_MCQ_STEM_LENGTH} disabled={locked} aria-invalid={Boolean(errors[`question-${index}`])} aria-describedby={`almc-stem-help-${index}${errors[`question-${index}`] ? ` almc-stem-error-${index}` : ''}`} onChange={(event) => updateQuestion(index, { stem: event.target.value })} />
+                    <span id={`almc-stem-help-${index}`} className={styles.srOnly}>Một ý duy nhất, diễn đạt độc lập. {question.stem.length}/{MAX_MCQ_STEM_LENGTH}</span>
+                    {errors[`question-${index}`] && <strong id={`almc-stem-error-${index}`} className={styles.fieldError} role="alert">{errors[`question-${index}`]}</strong>}
+                  </AdminV2Field>
+                  <fieldset className={styles.optionsFieldset} aria-describedby={errors[`answer-${index}`] ? `almc-answer-error-${index}` : undefined}>
+                    <legend>Bốn lựa chọn · chọn đáp án đúng</legend>
+                    {question.options.map((option, optionIndex) => (
+                      <div className={cx(styles.optionCard, question.answerIdx === optionIndex && styles.optionAnswer)} key={`${question.key}:option:${optionIndex}`}>
+                        <label className={styles.answerPick}>
+                          <input type="radio" name={`correct-${question.key}`} checked={question.answerIdx === optionIndex} disabled={locked} aria-label={`Chọn ${LETTERS[optionIndex]} làm đáp án đúng câu ${index + 1}`} onChange={() => updateQuestion(index, { answerIdx: optionIndex })} />
+                          <span>{LETTERS[optionIndex]}</span>
+                          <small>{question.answerIdx === optionIndex ? 'Đáp án đúng' : 'Phương án nhiễu'}</small>
+                        </label>
+                        <AdminV2Field label={`Nội dung lựa chọn ${LETTERS[optionIndex]}`} htmlFor={`almc-option-${index}-${optionIndex}`} hint={`${option.length}/${MAX_MCQ_OPTION_LENGTH}`}>
+                          <input id={`almc-option-${index}-${optionIndex}`} className={styles.control} value={option} maxLength={MAX_MCQ_OPTION_LENGTH} disabled={locked} aria-invalid={Boolean(errors[`option-${index}-${optionIndex}`])} aria-describedby={`almc-option-help-${index}-${optionIndex}${errors[`option-${index}-${optionIndex}`] ? ` almc-option-error-${index}-${optionIndex}` : ''}`} onChange={(event) => updateOption(index, optionIndex, event.target.value)} />
+                          <span id={`almc-option-help-${index}-${optionIndex}`} className={styles.srOnly}>{option.length}/{MAX_MCQ_OPTION_LENGTH}</span>
+                          {errors[`option-${index}-${optionIndex}`] && <strong id={`almc-option-error-${index}-${optionIndex}`} className={styles.fieldError} role="alert">{errors[`option-${index}-${optionIndex}`]}</strong>}
+                        </AdminV2Field>
+                      </div>
+                    ))}
+                    {errors[`answer-${index}`] && <strong id={`almc-answer-error-${index}`} className={styles.fieldError} role="alert">{errors[`answer-${index}`]}</strong>}
+                  </fieldset>
+                </li>
+              ))}
+            </ol>
+            <Button className={styles.addButton} variant="secondary" size="md" disabled={locked || draft.length >= MAX_MCQ_QUESTIONS} onClick={addQuestion}>+ Thêm câu hỏi</Button>
+            <div className={styles.scoreTruth}>
+              <strong>Cách chấm thực tế</strong>
+              <ol>
+                <li>Mỗi câu được so khớp chính xác theo đáp án đúng A, B, C hoặc D; không có chấm một phần trong từng câu.</li>
+                <li>Điểm toàn block = số câu đúng chia tổng số câu; câu bỏ trống tính sai.</li>
+                <li>Backend chỉ đánh dấu hoàn thành đúng khi học viên trả lời đúng 100% câu hỏi.</li>
+              </ol>
+            </div>
+          </section>
+        </div>
+        <aside className={styles.side}>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Định danh khối bài</p>
+            <h2 className={styles.cardTitle}>{collection.items.length ? `${collection.items.length} MCQ block` : 'Chưa có block'}</h2>
+            {collection.items.length > 0 && (
+              <AdminV2Field label="Khối đang sửa" htmlFor="almc-block">
+                <select id="almc-block" className={styles.control} value={selectedId || ''} disabled={locked} onChange={(event) => chooseBlock(event.target.value)}>
+                  {!baseline && <option value="">Block mới #{orderNum}</option>}
+                  {collection.items.map((item) => <option key={item.id} value={item.id}>#{item.orderNum} · {STATUS_LABEL[item.status]} · {item.questions.length} câu</option>)}
+                </select>
+              </AdminV2Field>
+            )}
+            <Button className={styles.fullBtn} variant="secondary" size="md" disabled={locked || nextListeningMcqOrder(collection) == null} onClick={() => dirty ? setConfirm('new-block') : startNewBlock()}>Thêm MCQ block</Button>
+            <dl className={styles.metaList}>
+              <div><dt>Mã bài tập</dt><dd><code className={adminV2Styles.code}>{baseline?.id || 'Tạo mới khi lưu'}</code></dd></div>
+              <div><dt>Thứ tự</dt><dd><code className={adminV2Styles.code}>#{orderNum}</code></dd></div>
+              <div><dt>Phiên bản</dt><dd><code className={adminV2Styles.code}>{baseline?.updatedAt || 'expected_absent'}</code></dd></div>
+              <div><dt>Nguồn</dt><dd>{content.sourceType || '—'}</dd></div>
+            </dl>
+          </section>
+          <section className={styles.sideSection}>
+            <p className={adminV2Styles.eyebrow}>Xuất bản</p>
+            <fieldset className={styles.statusFieldset}>
+              <legend>Trạng thái đích</legend>
+              {(['draft', 'published', 'archived'] as Status[]).map((status) => (
+                <label className={styles.radioOption} key={status}>
+                  <input type="radio" name="mcq-status" checked={targetStatus === status} disabled={locked || (status === 'published' && Boolean(competingPublishedOrder))} onChange={() => { setTargetStatus(status); setErrors((current) => ({ ...current, form: '' })); }} />
+                  <span><strong>{STATUS_LABEL[status]}</strong><small>{status === 'draft' ? 'Chưa phục vụ người học.' : status === 'published' ? 'Nội dung cha phải đã xuất bản và không có khối MCQ xuất bản nào khác.' : 'Giữ khối nhưng không phục vụ người học.'}</small></span>
+                </label>
+              ))}
+            </fieldset>
+            {competingPublishedOrder && <p className={styles.pubNote}>Block #{competingPublishedOrder} đang phục vụ người học. Mỗi content chỉ có một MCQ block published; hãy chuyển block đó về nháp hoặc lưu trữ trước.</p>}
+            {targetStatus === 'published' && content.status !== 'published' && <p className={styles.pubNote}>Khối có thể được lưu ở trạng thái đã xuất bản, nhưng người học chưa thấy cho tới khi nội dung cha cũng được xuất bản.</p>}
+          </section>
+        </aside>
+      </section>
+      <footer className={cx('almc-actions', styles.actions)}>
+        <div className={styles.actionsStatus}>
+          <strong>{dirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ canonical'}</strong>
+          <span>{pending ? 'Đang chờ đối chiếu biên nhận' : conflict ? 'Phải tải phiên bản mới' : `Block #${orderNum} · ${STATUS_LABEL[targetStatus]}`}</span>
+        </div>
+        <div className={styles.actionsButtons}>
+          <Button variant="secondary" size="md" disabled={busy} onClick={() => dirty ? setConfirm('leave') : window.location.assign(`/admin/listening/content/${encodeURIComponent(contentId)}`)}>Về chi tiết</Button>
+          <Button variant="secondary" size="md" disabled={!dirty || locked} onClick={() => baseline ? install(baseline, collection) : startNewBlock()}>Hoàn tác</Button>
+          <Button className="adm-btn-primary" variant="primary" size="md" disabled={!dirty || locked} onClick={() => void save(targetStatus)}>
+            {busy ? 'Đang đối chiếu…' : targetStatus === 'published' ? 'Lưu & xuất bản' : targetStatus === 'archived' ? 'Lưu bản lưu trữ' : 'Lưu bản nháp'}
+          </Button>
+        </div>
+      </footer>
+      <AdminV2Dialog
+        open={confirm !== null}
+        size="sm"
+        title={confirm === 'leave' ? 'Rời trình sửa và bỏ thay đổi?' : confirm === 'discard-pending' ? 'Bỏ biên nhận chưa đối chiếu?' : confirm === 'switch' ? 'Chuyển block và bỏ thay đổi?' : confirm === 'new-block' ? 'Tạo block mới và bỏ thay đổi?' : 'Tải canonical mới?'}
+        describedBy={confirmDescId}
+        busy={false}
+        onClose={() => setConfirm(null)}
+        actions={
+          <>
+            <Button variant="secondary" size="md" onClick={() => setConfirm(null)}>Tiếp tục sửa</Button>
+            <Button variant="danger" size="md" onClick={applyConfirm}>{confirm === 'discard-pending' ? 'Bỏ biên nhận' : confirm === 'reload' ? 'Tải lại' : confirm === 'new-block' ? 'Tạo block mới' : 'Bỏ thay đổi'}</Button>
+          </>
+        }
+      >
+        <p id={confirmDescId} className={styles.confirmDesc}>
+          {confirm === 'discard-pending'
+            ? 'Chỉ bỏ sau khi đã kiểm tra record; thao tác này không hoàn tác POST có thể đã tới backend.'
+            : 'Thay đổi chưa lưu sẽ không thể khôi phục.'}
+        </p>
+      </AdminV2Dialog>
+    </AdminV2Page>
+  );
 }

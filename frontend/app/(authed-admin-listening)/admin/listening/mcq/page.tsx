@@ -3,11 +3,13 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Page } from '@/components/admin/v2';
 import HydratedSignal from '@/components/hydrated-signal';
 import LegacyModule from '@/components/legacy-module';
 import { redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
 import { AdminListeningMcq } from './admin-listening-mcq';
+import styles from './admin-listening-mcq.module.css';
 
 export const metadata: Metadata = {
   title: 'Biên tập Multiple Choice · Admin Listening',
@@ -30,7 +32,7 @@ async function McqRoute({ searchParams }: { searchParams: Promise<{ content_id?:
 }
 
 export default function AdminListeningMcqPage({ searchParams }: { searchParams: Promise<{ content_id?: string | string[]; exercise_id?: string | string[] }> }) {
-  return <Suspense fallback={<main className="almc-shell"><div className="almc-state" role="status">Đang mở trình biên tập Multiple Choice…</div></main>}>
+  return <Suspense fallback={<AdminV2Page className="almc-shell"><div className={styles.state} role="status">Đang mở trình biên tập Multiple Choice…</div></AdminV2Page>}>
     <McqRoute searchParams={searchParams} />
   </Suspense>;
 }
