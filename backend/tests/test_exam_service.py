@@ -1,16 +1,13 @@
-"""Phase 3 — exam module: pure validate/build/grade + the seed TOEIC content is
-valid and its KP links all resolve to live assets.
+"""Phase 3 — exam module: pure validate/build/grade + a full exam file whose KP
+links resolve to live assets.
 """
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 from services import exam_service as ex
 from services import kp_registry, reading_solution
 from services.content_import_service import _split_frontmatter
-
-CONTENT_DIR = Path(__file__).resolve().parents[1] / "content" / "exams"
 
 _GOOD_Q = {
     "q_num": 1, "question_type": "mcq_single",
@@ -71,22 +68,46 @@ def test_grade_counts_correct_and_wrong():
     assert verdicts == {1: True, 2: False}
 
 
-# ── seed content is valid + every KP link is live ────────────────────────────
+# ── a full exam file is valid + its KP links are live ─────────────────────────
 
-def test_seed_exam_content_valid_and_kp_links_resolve():
-    files = sorted(CONTENT_DIR.glob("*.md"))
-    assert files, "no exam content files found"
-    for path in files:
-        fm, _ = _split_frontmatter(path.read_text(encoding="utf-8"))
-        assert ex.validate_exam(fm) == [], f"{path.name} failed validation"
-        for q in fm["questions"]:
-            # grammar_slug points at a real grammar article
-            if q.get("grammar_slug"):
-                assert kp_registry.resolve_grammar(q["grammar_slug"]) is None, (path.name, q["grammar_slug"])
-            # every kp_ref in the solution resolves (grammar/skill offline)
-            for ref in reading_solution.iter_kp_refs(q.get("solution")):
-                if ref["type"] in ("grammar", "skill"):
-                    assert kp_registry.resolve_ref(ref["type"], ref["slug"], ref["anchor"]) is None, (path.name, ref)
+_EXAM_FILE = """---
+exam_source: grammar_reading
+code: SAMPLE-EXAM-001
+title: Invented exam
+questions:
+  - q_num: 1
+    question_type: mcq_single
+    prompt: "The kites ____ by the children were hung in the hall."
+    options:
+      - {label: A, text: painted}
+      - {label: B, text: painting}
+    answer: A
+    kp_focus: grammar
+    grammar_slug: reduced-relative-clauses
+    solution:
+      solution_steps:
+        - action: parse_syntax
+          instruction_vi: Rút gọn bị động.
+          kp_refs:
+            - {type: grammar, slug: reduced-relative-clauses, anchor: reduced-relative-clauses.passive-v3}
+      distractor_analysis:
+        - option: B
+          why_wrong_vi: Rút gọn chủ động.
+          kp_refs:
+            - {type: grammar, slug: reduced-relative-clauses, anchor: reduced-relative-clauses.pitfall}
+            - {type: skill, slug: detail}
+---
+"""
+
+
+def test_exam_file_is_valid_and_its_kp_links_resolve():
+    fm, _ = _split_frontmatter(_EXAM_FILE)
+    assert ex.validate_exam(fm) == []
+    question = fm["questions"][0]
+    assert kp_registry.resolve_grammar(question["grammar_slug"]) is None
+    refs = list(reading_solution.iter_kp_refs(question["solution"]))
+    assert [ref["type"] for ref in refs] == ["grammar", "grammar", "skill"]
+    assert [kp_registry.resolve_ref(ref["type"], ref["slug"], ref["anchor"]) for ref in refs] == [None] * 3
 
 
 # ── admin import route ───────────────────────────────────────────────────────

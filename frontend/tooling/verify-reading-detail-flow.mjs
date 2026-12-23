@@ -1,9 +1,10 @@
 // Fixture-backed browser contract for the shared native L1/L2 Reading detail workspace.
 import { chromium } from 'playwright';
-import { existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 
 import { storageKey } from './supabase-session.mjs';
 import { isLearnerTabPersistenceSupported } from '../lib/learner-tab-draft-support.mjs';
+import { ARTICLES, COMMONS, MATCHING, MULTI_SELECT, TABLE } from '../tests/fixtures/reading-practice-sample.mjs';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
 const SB = process.env.SUPABASE_URL || 'https://huwsmtubwulikhlmcirx.supabase.co';
@@ -44,18 +45,16 @@ const baselinePayloadFor = (slug, library) => ({
   ],
 });
 
-const contentPacket = JSON.parse(readFileSync(new URL('../../backend/content/reading-practice/20261014-repairs.json', import.meta.url), 'utf8'));
-const core = contentPacket.passages.find((row) => row.slug === 'the-tragedy-of-the-commons');
-const coreQuestions = JSON.parse(readFileSync(new URL('../tests/fixtures/reading-practice-core-questions.json', import.meta.url), 'utf8'));
+const core = COMMONS;
 const payloadFor = (slug, library) => {
-  const article = contentPacket.passages.find((row) => row.slug === slug);
-  return !coreQuestions[slug] ? baselinePayloadFor(slug, library) : ({
-    id: article.passage_id, slug, title: slug === core.slug ? 'The Tragedy of the Commons' : slug,
+  const article = ARTICLES.find((row) => row.slug === slug);
+  return !article ? baselinePayloadFor(slug, library) : ({
+    id: article.passage_id, slug, title: slug === core.slug ? 'The Shared Meadow' : slug,
     source_sha256: article.source_sha256,
     body_markdown: article.source_body_markdown, image_url: article.changes.image_url,
     glossary: article.changes.glossary, translation_vi: article.changes.metadata.translation_vi,
     practice_support: { ...article.changes.metadata.practice_support, question_evidence: undefined },
-    questions: coreQuestions[slug],
+    questions: structuredClone(article.questions),
   });
 };
 const browser = await launchChromium();
@@ -80,8 +79,8 @@ await page.route('**/*', async (route) => {
   if (checkMatch && request.method() === 'POST') {
     const body = request.postDataJSON();
     const qNum = body?.answers?.[0]?.q_num;
-    const article = contentPacket.passages.find((row) => row.slug === checkMatch[2]);
-    if (article && coreQuestions[article.slug]) {
+    const article = ARTICLES.find((row) => row.slug === checkMatch[2]);
+    if (article) {
       const raw = article.changes.metadata.practice_support.question_evidence[String(qNum)];
       return route.fulfill({ status: 200, contentType: 'application/json', headers: apiHeaders, body: JSON.stringify({ results: [{
         q_num: qNum, correct: true, expected: article.slug === core.slug ? 'B' : 'A, C',
@@ -280,16 +279,16 @@ for (const width of [1280, 390, 320]) {
 }
 await page.getByRole('tab', { name: 'Bài dịch', exact: true }).click();
 check('bài dịch đầy đủ vẫn giữ văn bản gốc', await page.locator('#rv-panel-original').isVisible() && await page.locator('#rv-panel-translation').isVisible());
-await page.goto(`${BASE}/reading/skill/inference-psychology-of-colour`, { waitUntil: 'domcontentloaded' });
+await page.goto(`${BASE}/reading/skill/${MULTI_SELECT.slug}`, { waitUntil: 'domcontentloaded' });
 await page.locator('.rq-card').nth(2).locator('input[value="A"]').check();
 await page.locator('.rq-card').nth(2).locator('input[value="C"]').check();
-check('Colour hiện đủ năm lựa chọn và cho chọn hai đáp án', await page.locator('.rq-card').nth(2).locator('input[type="checkbox"]').count() === 5);
-await page.goto(`${BASE}/reading/skill/completion-how-a-battery-works`, { waitUntil: 'domcontentloaded' });
+check('Câu chọn nhiều hiện đủ năm lựa chọn và cho chọn hai đáp án', await page.locator('.rq-card').nth(2).locator('input[type="checkbox"]').count() === 5);
+await page.goto(`${BASE}/reading/skill/${TABLE.slug}`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('table').waitFor({ state: 'visible' });
-check('Battery giữ bảng và đúng chỗ trống câu 4', await page.getByRole('textbox', { name: 'Câu 4', exact: true }).isVisible() && (await page.getByRole('table').innerText()).includes('(4)'));
-await page.goto(`${BASE}/reading/skill/matching-movements-in-art`, { waitUntil: 'domcontentloaded' });
+check('Câu điền bảng giữ bảng và đúng chỗ trống câu 4', await page.getByRole('textbox', { name: 'Câu 4', exact: true }).isVisible() && (await page.getByRole('table').innerText()).includes('(4)'));
+await page.goto(`${BASE}/reading/skill/${MATCHING.slug}`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('combobox', { name: 'Câu 1', exact: true }).waitFor({ state: 'visible' });
-check('Modern Art hiện statement đã sửa cùng các lựa chọn', (await page.locator('.rq-card').first().innerText()).includes('Used loose brushstrokes') && await page.getByRole('combobox', { name: 'Câu 1', exact: true }).locator('option').count() === 5);
+check('Câu nối hiện statement cùng các lựa chọn', (await page.locator('.rq-card').first().innerText()).includes('Brings a home-made cake') && await page.getByRole('combobox', { name: 'Câu 1', exact: true }).locator('option').count() === 5);
 scenario = 'error';
 await page.goto(`${BASE}/reading/skill/server-error`, { waitUntil: 'domcontentloaded' });
 await page.locator('.rv-error').waitFor({ state: 'visible' });

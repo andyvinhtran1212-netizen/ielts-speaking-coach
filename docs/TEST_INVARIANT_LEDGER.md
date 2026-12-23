@@ -1393,3 +1393,17 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+Content with answer keys leaves the public repository (item 718). Tests that read the real papers now use invented ones of the same shape; checks of the real text itself retire here, because the private content repo owns that text:
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_reading_t1_editorial_fixes.py` (approved stems and keys of Reading Test 1) | None in this repo: it pinned the real answers. The grading of accepted and rejected answers stays covered by `backend/tests/test_reading_validator_f1_f2.py` and `test_reading_phase_b_grader.py` |
+| `backend/tests/test_reading_test2_unpublished.py` "AVR-READ-002 seed ships unpublished" | `backend/tests/test_reading_unpublished_test.py`: an unpublished file imports as draft, the list omits it, direct routes answer 404 |
+| `backend/tests/test_reading_{l1,l2,l3,phase_b_grader,validator_f1_f2}.py` over `backend/content/reading/*.md` | Same files, over `backend/tests/reading_samples.py` |
+| `backend/tests/test_reading_expansion_authoring.py`, and `test_reading_practice_support.py` "authored content packet is revision bound" | None in this repo: both checked the finished 2026-10 packages and their authoring scripts, which moved with the content |
+| `backend/tests/test_vocab_context_links.py` "current glossary has no honest match" | None: it listed the glossary terms of the moved files; the catalog checks in the same test stay |
+| `frontend/tests/sprint-20-14e-summary-instruction.test.mjs` "seed migration to flowing summary shape" (source regex) | `backend/tests/test_reading_l3.py` "full test file parses and validates clean", whose samples use one flowing summary with and without a word bank |
+| `frontend/tests/react/reading-practice-support.test.tsx` and `frontend/tooling/verify-reading-detail-flow.mjs` over the real core articles | Same files, over `frontend/tests/fixtures/reading-practice-sample.mjs` |
+| `frontend/tests/fixtures/reading-admin-canonical-solutions.json` with two real questions | Same file and tests, with two invented questions |
+| `backend/tests/test_exam_service.py` "seed exam content valid and KP links resolve" over `backend/content/exams/*.md` | Same file, "exam file is valid and its KP links resolve", over one invented exam |

@@ -13,9 +13,9 @@ DB + auth patched (no real DB), matching test_reading_l1 / test_reading_l2.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from services.content_import_service import (
@@ -29,6 +29,7 @@ from services.reading_test_grader import (
     grade_attempt,
     rollup_skill_breakdown,
 )
+from tests.reading_samples import l3_all_types_test, l3_basic_test
 
 
 def _client() -> TestClient:
@@ -40,8 +41,6 @@ _ADMIN_AUTH = {"Authorization": "Bearer fake.admin.jwt"}
 _AUTH = {"Authorization": "Bearer fake.user.jwt"}
 _ADMIN_USER = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}
 _USER = {"id": "00000000-0000-0000-0000-00000000bbbb", "email": "u@x"}
-
-_CONTENT_DIR = Path(__file__).parent.parent / "content" / "reading"
 
 
 # Minimal valid L3 MD (3 small passages × 1 question, total_questions=3).
@@ -453,21 +452,16 @@ def test_l3_submit_rejects_when_elapsed_exceeds_limit_plus_grace():
     assert "expired" in (r.json().get("detail") or "").lower()
 
 
-# ── Seed L3 content is well-formed + importable ───────────────────────
+# ── A full test file is well-formed + importable ───────────────────────
 
 
-def test_seed_l3_test_parses_and_validates_clean():
-    files = sorted(_CONTENT_DIR.glob("l3-*.md"))
-    assert files, "expected at least 1 L3 seed file"
-    for f in files:
-        parsed = parse_reading_test(f.read_text(encoding="utf-8"))
-        errors = validate_reading_test(parsed)
-        assert errors == [], f"{f.name} has validation errors: {errors}"
-        assert parsed.library == "l3_test"
-        assert parsed.passage_count == 3
-        # The seed should ship a complete test (40 Qs across 3 passages).
-        total_qs = sum(len(p.get("questions") or []) for p in parsed.passages)
-        assert total_qs == parsed.total_questions == 40
+@pytest.mark.parametrize("sample", [l3_basic_test, l3_all_types_test])
+def test_full_test_file_parses_and_validates_clean(sample):
+    parsed = parse_reading_test(sample())
+    assert validate_reading_test(parsed) == []
+    assert parsed.library == "l3_test"
+    assert parsed.passage_count == 3
+    assert sum(len(p["questions"]) for p in parsed.passages) == parsed.total_questions == 40
 
 
 # ── L3 import endpoint dispatches reading_full_test to L3 handler ─────

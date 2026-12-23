@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -135,7 +134,7 @@ def test_context_route_rejects_invalid_or_uncohorted_requests():
     assert invalid.status_code == 422
 
 
-def test_seed_catalog_is_unique_intentional_and_does_not_force_current_glossary():
+def test_seed_catalog_is_unique_intentional():
     payload = load_pilot()
     assert validate_pilot(payload) == []
     assert len(payload["context_lookups"]) == 26
@@ -144,16 +143,6 @@ def test_seed_catalog_is_unique_intentional_and_does_not_force_current_glossary(
         for row in payload["context_lookups"]
     ]
     assert len(identities) == len(set(identities))
-    # The currently authored pilot glossary has no honest match. Coverage must
-    # remain fail-closed instead of forcing a weak CTA merely to show the feature.
-    reading_dir = Path(__file__).parent.parent / "content" / "reading"
-    current_terms = {
-        match.group(1).strip()
-        for path in reading_dir.glob("*.md")
-        for match in re.finditer(r"^\s*-\s+term:\s*(.+?)\s*$", path.read_text("utf-8"), re.M)
-    }
-    assert current_terms == {"beverage", "ritual", "apex predator", "ecosystem", "cascade"}
-    assert current_terms.isdisjoint({identity[1] for identity in identities})
 
 
 def test_seed_refresh_preserves_creator_and_deactivates_only_stale_same_source():

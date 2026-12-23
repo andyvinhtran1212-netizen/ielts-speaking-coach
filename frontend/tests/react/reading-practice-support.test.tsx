@@ -1,14 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { COMMONS } from '@/tests/fixtures/reading-practice-sample.mjs';
 import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'practice-owner' } }) }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('from=skill&skill=detail&batches=2&q=colour') }));
-const packet = JSON.parse(readFileSync('../backend/content/reading-practice/20261014-repairs.json', 'utf8'));
-const commons = packet.passages.find((row: any) => row.slug === 'the-tragedy-of-the-commons');
+const commons: any = COMMONS;
 const contextIllustration = { src: '/reading-illustrations/commons-review.svg', alt: 'A shared pasture', caption: 'Several herders share the pasture.' };
 let fixture: any, post: any;
 beforeEach(() => {

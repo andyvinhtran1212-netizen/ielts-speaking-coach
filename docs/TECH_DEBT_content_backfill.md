@@ -59,7 +59,7 @@ Prereqs — do the quality fixes above FIRST, or you'll reproduce the same error
    ```
    Resumable (skips questions that already have `why_wrong`); `--workers` ≈ 6
    (12 blew past the per-minute quota). Injects clean ones in-place → commit + PR.
-3. Reading: `python -m scripts.gen_reading_solutions content/reading/<test>.md --out …`
+3. Reading: `python -m scripts.gen_reading_solutions <private repo>/backend/content/reading/<test>.md --out …`
    → review EVERY item (not just ⚠) → paste into the .md.
 4. Verify coverage (`check_quiz_why_wrong` / `check_reading_solution_depth`, removed G01-T12) →
    enable `--strict` in content-CI once full. **Do a real human review before merge.**
@@ -85,7 +85,7 @@ generate replacement distractors (draft) for admin review. NOT a file injection.
 
 Run all of these from `cd backend` (the `scripts` package lives under `backend/`;
 `docs/...` paths are then `../docs/...`):
-- Reading: `python -m scripts.gen_reading_solutions content/reading/<test>.md --out drafts/x.yaml [--dry-run]`
+- Reading: `python -m scripts.gen_reading_solutions <private repo>/backend/content/reading/<test>.md --out drafts/x.yaml [--dry-run]`
   → review ⚠ → paste `solution:` into the .md. (reading content is under `backend/content/`)
 - Quiz: `python -m scripts.backfill_quiz_why_wrong --out drafts/q.yaml --workers 6` (batch,
   above) or per-bank `python -m scripts.gen_quiz_why_wrong ../docs/grammar-quiz-banks/<bank>.md --out …`;
