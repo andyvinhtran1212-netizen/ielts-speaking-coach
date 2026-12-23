@@ -11,6 +11,9 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
 
+export const READING_KIND_FULL = 'Full test';
+export const READING_KIND_MINI = 'Mini test';
+
 const MODULE_LABEL: Record<string, string> = {
   academic: 'Academic',
   general_training: 'General Training',
@@ -432,37 +435,48 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       ) : null}
       </section>
 
-      {recentAttempts.length ? (
-        <section className="rv-library" id="recent-attempts" aria-labelledby="rv-recent-title">
-          <header className="rv-library__toolbar">
-            <div>
-              <p className="rv-kicker">LỊCH SỬ BÀI LÀM</p>
-              <h2 id="rv-recent-title">Bài đã làm</h2>
-              <p className="rv-result-count">{recentAttempts.length} lượt đã nộp</p>
+      {recentAttempts.length ? (() => {
+        const hasMiniAttempt = recentAttempts.some((attempt) => attempt.kind === READING_KIND_MINI);
+        const hasOtherAttempt = recentAttempts.some(
+          (attempt) => attempt.kind !== READING_KIND_FULL && attempt.kind !== READING_KIND_MINI,
+        );
+        const recentKindNote = [
+          hasMiniAttempt ? 'Gồm cả Mini test' : null,
+          hasOtherAttempt ? 'Gồm cả bài luyện khác' : null,
+        ].filter(Boolean).join(' · ');
+        return (
+          <section className="rv-library" id="recent-attempts" aria-labelledby="rv-recent-title">
+            <header className="rv-library__toolbar">
+              <div>
+                <p className="rv-kicker">LỊCH SỬ BÀI LÀM</p>
+                <h2 id="rv-recent-title">Bài đã làm gần đây</h2>
+                <p className="rv-result-count">{recentAttempts.length} lượt gần nhất</p>
+                {recentKindNote ? <p className="rv-result-count">{recentKindNote}</p> : null}
+              </div>
+            </header>
+            <div className="rv-grid rv-grid--tests" id="rv-recent-grid">
+              {recentAttempts.map((attempt) => (
+                <a
+                  aria-label={`Xem lại bài ${attempt.title}`}
+                  className="rv-card"
+                  href={attempt.href}
+                  key={attempt.key}
+                >
+                  <div className="rv-card__top">
+                    <span className="rv-card__code">{attempt.submittedAt || 'ĐÃ NỘP'}</span>
+                    <span className="rv-pill is-brand">{attempt.kind}</span>
+                  </div>
+                  <h3>{attempt.title}</h3>
+                  <div className="rv-card__footer">
+                    <span className="rv-card__code">{attempt.scoreText}</span>
+                    <span className="rv-card__cta">Xem bài đã làm <span aria-hidden="true">→</span></span>
+                  </div>
+                </a>
+              ))}
             </div>
-          </header>
-          <div className="rv-grid rv-grid--tests" id="rv-recent-grid">
-            {recentAttempts.map((attempt) => (
-              <a
-                aria-label={`Xem lại bài ${attempt.title}`}
-                className="rv-card"
-                href={attempt.href}
-                key={attempt.key}
-              >
-                <div className="rv-card__top">
-                  <span className="rv-card__code">{attempt.submittedAt || 'ĐÃ NỘP'}</span>
-                  <span className="rv-pill is-brand">{attempt.kind}</span>
-                </div>
-                <h3>{attempt.title}</h3>
-                <div className="rv-card__footer">
-                  <span className="rv-card__code">{attempt.scoreText}</span>
-                  <span className="rv-card__cta">Xem bài đã làm <span aria-hidden="true">→</span></span>
-                </div>
-              </a>
-            ))}
-          </div>
-        </section>
-      ) : null}
+          </section>
+        );
+      })() : null}
     </ReadingTestShell>
   );
 }

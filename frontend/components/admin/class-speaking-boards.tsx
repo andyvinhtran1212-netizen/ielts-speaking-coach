@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import { messageOf } from '@/components/admin-directory-ui';
+import { getBrowserJsonAt } from '@/lib/browser-api';
 import {
   SPEAKING_DAILY_DAYS_OPTIONS,
   defaultSpeakingDailyDays,
@@ -25,13 +26,6 @@ type Props = {
 
 function isAbortError(caught: unknown): boolean {
   return (caught as { name?: unknown } | null)?.name === 'AbortError';
-}
-
-function fetchWithSignal(path: string, signal: AbortSignal): Promise<unknown> {
-  if (typeof window !== 'undefined' && window.api && typeof window.api.getWith === 'function') {
-    return window.api.getWith<unknown>(path, undefined, { signal });
-  }
-  return window.api.get<unknown>(path);
 }
 
 function formatBand(value: number | null): string {
@@ -105,6 +99,9 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
   const mountedRef = useRef(true);
   const dailyInFlightRef = useRef(false);
   const pendingPerfAfterDailyRef = useRef(false);
+  const perfNeedsRereadRef = useRef(false);
+
+  perfNeedsRereadRef.current = perfOpen && perfOpenedWithoutDaily;
 
   const cancelDaily = useCallback(() => {
     dailySeqRef.current += 1;
@@ -137,7 +134,8 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
     setPerfError(null);
     setPerfOpenedWithoutDaily(withoutDaily);
     try {
-      const value = await fetchWithSignal(
+      const value = await getBrowserJsonAt(
+        '/admin/cohorts/{cohort_id}/speaking-performance',
         `/admin/cohorts/${encodeURIComponent(cohortId)}/speaking-performance`,
         controller.signal,
       );
@@ -166,9 +164,11 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
     dailyInFlightRef.current = true;
     setDailyLoading(true);
     setDailyError(null);
+    setDailyReconciled(false);
     let succeeded = false;
     try {
-      const value = await fetchWithSignal(
+      const value = await getBrowserJsonAt(
+        '/admin/cohorts/{cohort_id}/speaking-daily',
         `/admin/cohorts/${encodeURIComponent(cohortId)}/speaking-daily?days=${encodeURIComponent(String(wantedDays))}`,
         controller.signal,
       );
@@ -182,6 +182,7 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
       setDaily(normalized);
       const reconciled = normalized.stale === false;
       setDailyReconciled(reconciled);
+      if (reconciled && perfNeedsRereadRef.current) pendingPerfAfterDailyRef.current = true;
       succeeded = reconciled;
     } catch (caught) {
       if (!mountedRef.current || seq !== dailySeqRef.current || controller.signal.aborted || isAbortError(caught)) return;
@@ -276,6 +277,7 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
     return perf.items.filter((row) => activeMemberIds.has(row.student_id));
   }, [perf, showLeft, activeMemberIds]);
 
+  const dailyStale = Boolean(daily && (daily.stale || dailyError));
   const hasHiddenLeftDaily = Boolean(
     daily && activeMemberIds !== null && daily.students.some((row) => !activeMemberIds.has(row.student_id)),
   );
@@ -338,6 +340,7 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
               <div className="acd-state is-error" role="alert">
                 <strong>Không đọc được bảng bài Speaking hằng ngày</strong>
                 <span>{dailyError}</span>
+                {daily && <span>Đang giữ số của lần tải trước — chưa đối chiếu lại được.</span>}
                 <button type="button" className="adm-btn-secondary adm-btn-sm" onClick={() => void loadDaily(days)}>Thử lại</button>
               </div>
             )}
@@ -407,7 +410,7 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
                               </span>
                             </th>
                             {row.cells.map((cell, cellIdx) => (
-                              <CellMark key={`${row.student_id}-${daily.tasks[cellIdx]?.id ?? cellIdx}`} cell={cell} stale={daily.stale} />
+                              <CellMark key={`${row.student_id}-${daily.tasks[cellIdx]?.id ?? cellIdx}`} cell={cell} stale={dailyStale} />
                             ))}
                             <td className="acx-spk-num">{row.done}</td>
                             <td className="acx-spk-num">{row.missing}</td>
