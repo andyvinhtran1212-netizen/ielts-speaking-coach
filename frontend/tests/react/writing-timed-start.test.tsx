@@ -147,6 +147,23 @@ describe.each([['old editor', false], ['exam room', true]])('%s', (_name, on) =>
     expect(writes).toEqual([]);
   });
 
+  it('a class the old list calls archived but is open again still asks', async () => {
+    open(LINK, { listed: { class_archived: true }, detail: { class_archived: false } });
+    await question();
+    expect(writes).toEqual([]);
+  });
+
+  it('the card says the assignment is opening until the question is there', async () => {
+    let answer = () => {};
+    open(LINK, { detailGate: new Promise<void>((resolve) => { answer = resolve; }) });
+    const button = await screen.findByRole('button', { name: 'Đang mở bài…' });
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    answer();
+    await question();
+    expect(button.textContent).toBe('Làm bài →');
+    expect(button.hasAttribute('aria-busy')).toBe(false);
+  });
+
   it('a failed read says so and starts nothing', async () => {
     open(LINK, { detailError: new Error('mạng lỗi') });
     await waitFor(() => expect(document.getElementById('writing-submit-notice')!.textContent).toContain('Không tải được bài: mạng lỗi'));

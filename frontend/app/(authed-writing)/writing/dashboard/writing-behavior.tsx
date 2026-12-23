@@ -126,7 +126,7 @@ type ModalState = {
   /** EXAMWRITE-0068: the exam-room editor while one is open (flag on); null otherwise. */
   room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
   /** The question before a timed assignment starts: being prepared (no dialog yet) or on screen. */
-  timedStart: { dialog: { close: () => void } | null } | null;
+  timedStart: { dialog: { close: () => void } | null; showReady: () => void } | null;
   /** `updated_at` of the server draft the textarea text is based on (R119). */
   draftBase: string | null;
   /** An unchosen tab copy must survive while the editor displays different text. */
@@ -2840,7 +2840,30 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
 function closeTimedStart(ms: ModalState) {
   const asking = ms.timedStart;
   ms.timedStart = null;
+  asking?.showReady();
   asking?.dialog?.close();
+}
+
+function assignmentStartButton(assignmentId: string): HTMLElement | null {
+  const card = Array.from(document.querySelectorAll<HTMLElement>('.assignment-card'))
+    .find((el) => el.getAttribute('data-assignment-id') === assignmentId);
+  return card?.querySelector<HTMLElement>('.btn-start-assignment') ?? null;
+}
+
+/** "Đang mở bài…" on the card while the assignment is read, so a slow network does not look like a dead button. */
+function showAssignmentOpening(assignmentId: string): () => void {
+  const button = assignmentStartButton(assignmentId);
+  if (!button) return () => {};
+  const label = button.textContent;
+  button.textContent = 'Đang mở bài…';
+  button.setAttribute('aria-busy', 'true');
+  let busy = true;
+  return () => {
+    if (!busy) return;
+    busy = false;
+    button.textContent = label;
+    button.removeAttribute('aria-busy');
+  };
 }
 
 /** "Để sau": a reload must not ask again. Everything else in the address and the history entry stays. */
@@ -2850,9 +2873,7 @@ function forgetRequestedAssignment(assignmentId: string) {
     url.searchParams.delete('assignment_id');
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }
-  const card = Array.from(document.querySelectorAll<HTMLElement>('.assignment-card'))
-    .find((el) => el.getAttribute('data-assignment-id') === assignmentId);
-  card?.querySelector<HTMLElement>('.btn-start-assignment')?.focus();
+  assignmentStartButton(assignmentId)?.focus();
 }
 
 /** The one way into an assignment: a timed one that has not started asks first (FR-001), then the editor opens. */
@@ -2866,13 +2887,13 @@ async function openSubmitModal(
   closeTimedStart(ms);
   const accountId = ms.accountId;
   // Straight in, with the same requests as before: no time limit, a submit still to reconcile,
-  // a class the list marks archived (read-only), or a room already open (it answers itself).
-  if (!accountId || ms.room || ms.page.untimedAssignmentIds.has(assignmentId) || listedAsArchived(assignmentId)
+  // or a room already open (it answers itself).
+  if (!accountId || ms.room || ms.page.untimedAssignmentIds.has(assignmentId)
     || (window as any).WritingSubmitReceipt?.read(accountId, assignmentId)) {
     return openAssignmentEditor(assignmentId, win, api, ms, allowCreateAdmission);
   }
 
-  const asking: NonNullable<ModalState['timedStart']> = { dialog: null };
+  const asking: NonNullable<ModalState['timedStart']> = { dialog: null, showReady: showAssignmentOpening(assignmentId) };
   ms.timedStart = asking;
   const { openGeneration } = ms;
   const isCurrent = () => ms.timedStart === asking && ms.accountId === accountId && ms.openGeneration === openGeneration;
@@ -2891,6 +2912,8 @@ async function openSubmitModal(
     ms.timedStart = null;
     showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
     return;
+  } finally {
+    asking.showReady();
   }
   if (!question || !show) {
     ms.timedStart = null;
