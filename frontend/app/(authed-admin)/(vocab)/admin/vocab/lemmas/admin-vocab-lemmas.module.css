@@ -1,0 +1,148 @@
+/* Styles for /admin/vocab/lemmas (mục 667 · D-799 PR 1). --av2-* tokens only. */
+
+.countBox {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-3) var(--av2-space-5);
+  background: var(--av2-paper);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+}
+
+.countBox strong {
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+}
+
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.searchField {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.searchInput.searchInput {
+  width: 100%;
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+}
+
+.searchInput.searchInput:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.searchInput.searchInput:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.monoCopy {
+  font-family: var(--av2-font-mono, monospace);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.mapArrow {
+  color: var(--av2-muted);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.rowActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--av2-space-3);
+  white-space: nowrap;
+}
+
+.loadMore {
+  align-self: center;
+}
+
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+}
+
+.dialogField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.dialogField input,
+.dialogField select,
+.dialogField textarea {
+  width: 100%;
+  min-height: var(--av2-control-sm);
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-regular);
+}
+
+.dialogField textarea {
+  min-height: 84px;
+  resize: vertical;
+  line-height: var(--av2-lh-body);
+}
+
+.dialogField input:focus-visible,
+.dialogField select:focus-visible,
+.dialogField textarea:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.dialogText {
+  margin: 0 0 var(--av2-space-4);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.dialogError {
+  margin-top: var(--av2-space-4);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.tableWrap.tableWrap {
+  position: relative;
+}

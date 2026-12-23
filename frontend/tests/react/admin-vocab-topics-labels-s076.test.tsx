@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({
@@ -112,5 +112,77 @@ describe('K-D52-S076 AdminVocabTopics Vietnamese labels', () => {
     expect(screen.getByText('Chọn một chủ đề để xem nội dung liên kết.')).toBeTruthy();
     expect(screen.queryByText('Chưa có topic trong khu vực này.')).toBeNull();
     expect(screen.queryByText('Chọn một topic để xem nội dung liên kết.')).toBeNull();
+  });
+
+  it('shows em-dash count and retries when topic list fails to load', async () => {
+    const topic = topicRow(false);
+    let failList = true;
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn((url: string) => {
+          if (url.endsWith('/bundle')) {
+            return Promise.resolve({
+              topic,
+              vocab_cards: [],
+              quiz_banks: [],
+              counts: { vocab_cards: 0, quiz_banks: 0 },
+            });
+          }
+          if (failList) return Promise.reject(new Error('502 list down'));
+          return Promise.resolve([topic]);
+        }),
+        post: vi.fn(),
+        patch: vi.fn(),
+        delete: vi.fn(),
+      },
+    });
+
+    render(<AdminVocabTopics />);
+
+    expect(await screen.findByText('Không tải được danh sách chủ đề.')).toBeTruthy();
+    expect(screen.getByText('— chủ đề')).toBeTruthy();
+    expect(screen.queryByText('0 chủ đề')).toBeNull();
+
+    failList = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByRole('heading', { name: 'Bộ đề kiểm tra nhanh' })).toBeTruthy();
+    expect(screen.getByText('1 chủ đề')).toBeTruthy();
+  });
+
+  it('shows error PageState and retries when topic detail bundle fails to load', async () => {
+    const topic = topicRow(false);
+    let failBundle = true;
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn((url: string) => {
+          if (url.endsWith('/bundle')) {
+            if (failBundle) return Promise.reject(new Error('500 bundle down'));
+            return Promise.resolve({
+              topic,
+              vocab_cards: [],
+              quiz_banks: [],
+              counts: { vocab_cards: 0, quiz_banks: 0 },
+            });
+          }
+          return Promise.resolve([topic]);
+        }),
+        post: vi.fn(),
+        patch: vi.fn(),
+        delete: vi.fn(),
+      },
+    });
+
+    render(<AdminVocabTopics />);
+
+    expect(await screen.findByText('Không tải được chi tiết chủ đề.')).toBeTruthy();
+    expect(screen.getByText('1 chủ đề')).toBeTruthy();
+
+    failBundle = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByRole('heading', { name: 'Bộ đề kiểm tra nhanh' })).toBeTruthy();
   });
 });

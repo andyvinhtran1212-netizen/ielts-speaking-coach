@@ -23,7 +23,6 @@ describe('Admin Vocabulary D1 + Lemma native ownership', () => {
     assert.match(CHROME, /slug: 'd1-curation'[^\n]*href: '\/admin\/vocab\/d1-curation'/);
     assert.match(CHROME, /slug: 'lemmas'[^\n]*href: '\/admin\/vocab\/lemmas'/);
     assert.ok(existsSync(join(ROOT, 'app', '(authed-admin)/(vocab)', 'admin', 'vocab', 'd1-curation', 'layout.tsx')));
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'vocab', 'lemmas.html')));
   });
 
   test('D1 validates canonical payload/ACK and reloads after all writes', () => {
@@ -41,7 +40,6 @@ describe('Admin Vocabulary D1 + Lemma native ownership', () => {
     assert.match(LEMMA, /mutationLock/);
     assert.match(LEMMA, /accountRef/);
     assert.ok((LEMMA.match(/await refreshAfterWrite\(\)/g) || []).length >= 2);
-    assert.match(LEMMA, /role="dialog"/);
     assert.doesNotMatch(LEMMA, /window\.confirm|dangerouslySetInnerHTML/);
   });
 

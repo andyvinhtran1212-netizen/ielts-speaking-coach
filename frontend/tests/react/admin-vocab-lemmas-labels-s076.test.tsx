@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
@@ -12,6 +12,13 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-s076' }) }));
 
 import { AdminVocabLemmas } from '@/app/(authed-admin)/(vocab)/admin/vocab/lemmas/admin-vocab-lemmas';
+
+beforeAll(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (see tests/react/ui/overlays.test.tsx).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 afterEach(() => {
   cleanup();

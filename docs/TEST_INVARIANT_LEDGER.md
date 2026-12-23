@@ -89,6 +89,15 @@ read-only inventory; it grants no deletion approval.
 | `frontend/tests/admin-vocab-quiz-analytics-next-behavior.test.mjs` | Retired manual `event.key === 'Escape'` and `onClick={closeDetail}` source regexes after moving student detail modal to `AdminV2Dialog` (`onClose={closeDetail}`) and retired `quiz-analytics.html` rollback existence check (removed in Gate F `a75f576df`, `TESTPOLICY-0057`); replaced with v2 route `layout.tsx` check. | `frontend/tests/react/admin-vocab-quiz-analytics-labels-s076.test.tsx`, `frontend/tests/react/ui/overlays.test.tsx`, and `frontend/tooling/verify-admin-vocab-flow.mjs`. |
 | `frontend/tests/admin-vocab-topics-quiz-next-behavior.test.mjs` | Retired `className="av-modal-backdrop avv-dialog"` source regex after moving delete bank modal to `AdminV2Dialog` and retired `quiz.html` rollback existence check (removed in Gate F `a75f576df`, `TESTPOLICY-0057`); replaced with v2 route `layout.tsx` check. (`topics.html` left for `667 PR 1`.) | `frontend/tooling/verify-admin-vocab-flow.mjs` (`getByRole('dialog', { name: 'Xóa Quick‑Check bank?' })`) and `frontend/tests/react/admin-grammar-revision.test.tsx`. |
 
+## Mục 667 PR 1 (D-799) — Vocab content v2 self-audit — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-vocab-next-behavior.test.mjs` | Retired legacy `public/pages/admin/vocab/index.html` read (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-hub-labels-s076.test.tsx` and `frontend/tooling/verify-admin-vocab-flow.mjs`. |
+| `frontend/tests/admin-vocab-content-next-behavior.test.mjs` | Retired legacy `public/pages/admin/vocab/content.html` check and `<details className="avv-content-import"...` source regex (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-content-labels-s076.test.tsx` (behavioral import disclosure toggle + load error `PageState` with `"Thử lại"` and `"—"` count). |
+| `frontend/tests/admin-vocab-curation-next-behavior.test.mjs` | Retired legacy `d1-curation.html`/`lemmas.html` `existsSync` checks and `role="dialog"` source regex (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-lemmas-labels-s076.test.tsx` (native `AdminV2Dialog` opens with `role="dialog"`). |
+| `frontend/tests/admin-vocab-editorial-next-behavior.test.mjs` | Retired `item.status === 'LIVE' ? 'live' : 'new'` source regex (`TESTPOLICY-0057`). | `frontend/tests/react/admin-vocab-hub-labels-s076.test.tsx`. |
+
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |
