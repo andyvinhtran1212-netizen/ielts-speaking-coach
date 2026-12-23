@@ -2,9 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+
 const cssCache = new Map<string, string>();
 
 async function loadCss(relativePath: string): Promise<string> {

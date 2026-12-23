@@ -548,6 +548,46 @@ def test_catalog_counts_distinct_papers_done(wire):
     assert [(g["group"], g["count"], g["done"]) for g in out["catalog"]] == [("full", 2, 1), ("mini", 0, 0)]
 
 
+LISTENING_AREAS = [
+    {"group": "lessons", "label": "Luyện nghe theo bài học", "count": None, "done": None,
+     "href": "/listening/general"},
+    {"group": "ielts", "label": "IELTS theo dạng và chương trình 80 ngày", "count": None, "done": None,
+     "href": "/listening/ielts"},
+    {"group": "browse", "label": "Kho bài nghe và chép chính tả", "count": None, "done": None,
+     "href": "/listening/browse"},
+]
+
+
+def test_listening_catalog_leads_to_lessons_ielts_and_browse_before_any_attempt(wire):
+    out = _run(_DB(_base_tables()), "listening")
+    assert [g["group"] for g in out["catalog"]] == ["full", "mini", "lessons", "ielts", "browse"]
+    # Whole dicts: an internal key in the response fails here.
+    assert out["catalog"][2:] == LISTENING_AREAS
+    assert out["suggestions"] == []
+
+
+@pytest.mark.parametrize("done,expected", [
+    (["L1"] * 3, "/listening/mini-test"),
+    (["L2"] * 3, "/listening/tests"),
+    (["L1", "L2", "L1", "L2"], "/listening/tests"),
+])
+def test_listening_areas_are_never_suggested_and_never_counted(wire, done, expected):
+    t = _base_tables()
+    t["listening_test_attempts"] = [
+        {"id": f"a{i}", "user_id": UID, "status": "submitted", "test_id": tid, "submitted_at": _ts(days=i)}
+        for i, tid in enumerate(done)]
+    out = _run(_DB(t), "listening")
+    assert [s["href"] for s in out["suggestions"]] == [expected]
+    assert out["catalog"][2:] == LISTENING_AREAS
+
+
+def test_only_listening_has_the_extra_areas(wire):
+    groups = {skill: [g["group"] for g in _run(_DB(_base_tables()), skill)["catalog"]]
+              for skill in ("reading", "writing", "speaking")}
+    assert groups == {"reading": ["full", "mini"], "writing": ["task1", "task2"],
+                      "speaking": ["part1", "part2", "part3", "full_test"]}
+
+
 def test_done_never_exceeds_count(wire):
     t = _base_tables()
     t["reading_test_attempts"] = [
@@ -739,7 +779,7 @@ def test_writing_history_class_essay_is_teacher_review(wire):
     t = _base_tables()
     t["writing_essays"] = [
         {"id": "e1", "student_id": "s1", "task_type": "task2", "status": "delivered",
-         "review_mode": None, "created_at": _ts(days=1)},
+         "review_mode": None, "hide_subbands": False, "created_at": _ts(days=1)},
         {"id": "e2", "student_id": "s1", "task_type": "task2", "status": "grading",
          "review_mode": "ai_instant", "created_at": _ts()},
     ]
