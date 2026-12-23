@@ -33,6 +33,10 @@ vi.mock('next/server', () => ({
   connection: async () => {},
 }));
 
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({
+  SiteOperatorFooterSlot: () => null,
+}));
+
 import LoginPage from '@/app/(public-auth)/login/page';
 import { GrammarLearningDashboard } from '@/app/(public-content)/grammar/grammar-home-mode';
 import { GrammarIndex } from '@/app/(public-content)/grammar/grammar-index';
@@ -58,7 +62,7 @@ afterEach(() => {
 });
 
 describe('K-D52-S077 unified Vietnamese terminology', () => {
-  it('/login shows Vietnamese skill tags and "Mã kích hoạt" / "mã kích hoạt" without "Access Code"', async () => {
+  it('/login shows Vietnamese copy and "Mã kích hoạt" / "mã kích hoạt" without "Access Code"', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.endsWith('/api/public-stats')) return new Response(JSON.stringify({ total_sessions: 12 }), { status: 200 });
       if (url.endsWith('/auth/activate')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -77,11 +81,10 @@ describe('K-D52-S077 unified Vietnamese terminology', () => {
 
     const { container } = render(<LoginPage />);
 
-    expect(screen.getByText('Phản hồi bài viết')).toBeTruthy();
-    expect(screen.getByText('Đọc hiểu học thuật')).toBeTruthy();
-    expect(screen.getByText('Luyện nghe theo đoạn')).toBeTruthy();
-    expect(screen.getByText('Wiki & bài tập')).toBeTruthy();
-    expect(screen.getByText('Thẻ từ theo chủ đề')).toBeTruthy();
+    // 277 PR 2a (D-458/D-593/D-598) removed the .lx-pitch skill list; /login now renders
+    // the narrow single-column G03 card + PublicFooter. Keep checking Vietnamese copy and
+    // banning every English term including the removed English skill tags.
+    expect(screen.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeTruthy();
 
     const dialog = await screen.findByRole('dialog', { name: 'Kích hoạt tài khoản' });
     const input = within(dialog).getByLabelText('Mã kích hoạt');
@@ -97,7 +100,10 @@ describe('K-D52-S077 unified Vietnamese terminology', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('mã kích hoạt');
     expect(text).not.toContain('Đăng ký miễn phí');
-    expect(screen.getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    const auxNav = within(screen.getByRole('main')).getByRole('navigation', { name: 'Hỗ trợ và khoá học' });
+    const footerNav = within(screen.getByRole('contentinfo')).getByRole('navigation', { name: 'Chân trang' });
+    expect(within(auxNav).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    expect(within(footerNav).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
     expect(screen.queryByRole('link', { name: 'Xem các khoá học' })).toBeNull();
     for (const banned of ['Access Code', 'Access code', 'access code', 'Essay feedback', 'Comprehension', 'Audio drills', 'Wiki & exercises', 'Topic flashcards']) {
       expect(text).not.toContain(banned);
@@ -109,8 +115,11 @@ describe('K-D52-S077 unified Vietnamese terminology', () => {
     process.env.AVER_PUBLIC_COMMERCE = '1';
     try {
       render(<LoginPage />);
-      expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
-      expect(screen.getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+      const auxNav = within(screen.getByRole('main')).getByRole('navigation', { name: 'Hỗ trợ và khoá học' });
+      const footerNav = within(screen.getByRole('contentinfo')).getByRole('navigation', { name: 'Chân trang' });
+      expect(within(auxNav).getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
+      expect(within(auxNav).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+      expect(within(footerNav).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
     } finally {
       if (previousFlag === undefined) delete process.env.AVER_PUBLIC_COMMERCE;
       else process.env.AVER_PUBLIC_COMMERCE = previousFlag;
