@@ -665,6 +665,31 @@ def _read_text_upload(upload: UploadFile, label: str, *, exts: tuple) -> bytes:
     return data
 
 
+def _fulltest_dup_sections(result) -> list[tuple[int | None, str]]:
+    """Match listening_fulltest_import.py:733-740 transcript construction (no placeholder)."""
+    display = result.display_transcript or {}
+    questions = list(getattr(result, "questions", None) or [])
+    by_q = {q["q_num"]: q for q in questions if isinstance(q, dict) and q.get("q_num") is not None}
+    section_nums = sorted(
+        set(display.keys())
+        | {q.get("section_num") for q in questions if isinstance(q, dict) and q.get("section_num") is not None}
+    )
+    sections: list[tuple[int | None, str]] = []
+    for sec_num in section_nums:
+        disp = display.get(sec_num)
+        if disp:
+            text = "\n\n".join(disp)
+        else:
+            script_bits = [
+                (by_q[q].get("solution") or {}).get("script")
+                for q in sorted(by_q)
+                if by_q[q].get("section_num") == sec_num
+            ]
+            text = "\n\n".join(s for s in script_bits if s)
+        sections.append((sec_num, text))
+    return sections
+
+
 def _append_listening_dup_warnings(
     preview: dict,
     *,
@@ -728,10 +753,7 @@ async def admin_import_fulltest_dry_run(
                 f"— archive bản cũ trước khi import lại, hoặc đổi test_id.")
             preview["duplicate_test_id"] = True
 
-    sections = [
-        (sec_num, "\n".join(paras))
-        for sec_num, paras in sorted((result.display_transcript or {}).items())
-    ]
+    sections = _fulltest_dup_sections(result)
     await asyncio.to_thread(
         _append_listening_dup_warnings,
         preview,

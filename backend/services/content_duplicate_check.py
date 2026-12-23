@@ -22,6 +22,7 @@ CONTENT_THRESHOLD_WRITING = 0.50
 MAX_PER_KIND = 5
 PAGE_SIZE = 1000
 READ_ERROR_WARNING = "Chưa kiểm được trùng do lỗi đọc kho."
+LISTENING_PLACEHOLDER_TRANSCRIPT = "(Transcript chi tiết theo từng câu — xem bài chữa.)"
 
 _WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 _SPACE_RE = re.compile(r"\s+")
@@ -41,6 +42,12 @@ _WRITING_BOILERPLATE_RES = (
         re.IGNORECASE,
     ),
 )
+
+
+def strip_listening_placeholder(text: str | None) -> str:
+    """Drop the v1.1 placeholder string so missing scripts never match 100%."""
+    raw = (text or "").strip()
+    return "" if raw == LISTENING_PLACEHOLDER_TRANSCRIPT else raw
 
 
 def normalize_text(text: str | None) -> str:
@@ -331,6 +338,13 @@ def check_reading_test_duplicates(
     warnings: list[str] = []
     matches: list[dict[str, Any]] = []
 
+    stripped_title = (title or "").strip()
+    title_matches_code = bool(
+        stripped_title and test_id and stripped_title.lower() == test_id.strip().lower()
+    )
+    if title_matches_code:
+        warnings.append(f"Tên đề đang trùng với mã '{test_id}'.")
+
     code_hits = find_code_matches(test_id, tests, code_key="test_id")
     for hit in code_hits:
         matches.append(_public_match(hit))
@@ -343,10 +357,11 @@ def check_reading_test_duplicates(
                 f"Mã chỉ khác chữ hoa thường với '{hit['ma_trung']}', nhập sẽ tạo đề mới."
             )
 
-    title_hits = find_title_matches(title, tests, code_key="test_id", exclude_code=test_id)
-    for hit in title_hits:
-        matches.append(_public_match(hit))
-        warnings.append(f"Tên trùng với '{hit['ma_trung']}'.")
+    if not title_matches_code:
+        title_hits = find_title_matches(title, tests, code_key="test_id", exclude_code=test_id)
+        for hit in title_hits:
+            matches.append(_public_match(hit))
+            warnings.append(f"Tên trùng với '{hit['ma_trung']}'.")
 
     new_sections = [
         (p.get("passage_order"), p.get("body_markdown") or "")
@@ -384,14 +399,6 @@ def check_listening_duplicates(
     ``raw_title`` must come from the original uploaded file (not a preview
     fallback to ``test_id``) so empty titles are caught accurately.
     """
-    try:
-        tests = fetch_all_rows(sb, "listening_tests", "id, test_id, title, status")
-        contents = fetch_all_rows(sb, "listening_content", "id, test_id, section_num, transcript")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[dup-check] listening read failed: %s", type(exc).__name__)
-        return [], [READ_ERROR_WARNING]
-
-    test_by_uuid = {str(t["id"]): t for t in tests if t.get("id")}
     warnings: list[str] = []
     matches: list[dict[str, Any]] = []
 
@@ -400,6 +407,16 @@ def check_listening_duplicates(
         warnings.append("Tên đề đang trống.")
     elif test_id and stripped_title.lower() == test_id.strip().lower():
         warnings.append(f"Tên đề đang trùng với mã '{test_id}'.")
+
+    try:
+        tests = fetch_all_rows(sb, "listening_tests", "id, test_id, title, status")
+        contents = fetch_all_rows(sb, "listening_content", "id, test_id, section_num, transcript")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] listening read failed: %s", type(exc).__name__)
+        warnings.append(READ_ERROR_WARNING)
+        return [], warnings
+
+    test_by_uuid = {str(t["id"]): t for t in tests if t.get("id")}
 
     for hit in find_code_matches(test_id, tests, code_key="test_id"):
         if not hit["exact"]:
@@ -413,6 +430,10 @@ def check_listening_duplicates(
             matches.append(_public_match(hit))
             warnings.append(f"Tên trùng với '{hit['ma_trung']}'.")
 
+    cleaned_new_sections = [
+        (part, strip_listening_placeholder(text))
+        for part, text in sections
+    ]
     ex_sections = []
     for c in contents:
         owner = test_by_uuid.get(str(c.get("test_id") or ""))
@@ -421,12 +442,15 @@ def check_listening_duplicates(
         code = str(owner.get("test_id") or "").strip()
         if not code:
             continue
+        text = strip_listening_placeholder(c.get("transcript"))
+        if not text:
+            continue
         ex_sections.append({
             "ma": code,
             "phan_so": c.get("section_num"),
-            "text": c.get("transcript") or "",
+            "text": text,
         })
-    for hit in compare_sections(sections, ex_sections, exclude_code=test_id):
+    for hit in compare_sections(cleaned_new_sections, ex_sections, exclude_code=test_id):
         matches.append(_public_match(hit))
         warnings.append(_format_content_warning("section", hit))
 
@@ -439,11 +463,12 @@ def find_writing_prompt_duplicates(
     *,
     excluded_ids: set[str],
     threshold: float = CONTENT_THRESHOLD_WRITING,
-    short_threshold: float = CONTENT_THRESHOLD_SHORT,
-    short_limit: int = SHORT_SHINGLE_LIMIT,
     max_per_kind: int = MAX_PER_KIND,
 ) -> list[dict[str, Any]]:
     """Compare one Writing prompt against active same-type rows (boilerplate stripped).
+
+    Always uses ``threshold`` (default 50%) — no 80% short-prompt bump for
+    Writing prompts (Mục 722 review).
 
     ``excluded_ids`` must omit the row matched by ``plan_import`` (incl.
     ``legacy_titles``) and any 035 seed rows slated for retirement.
@@ -463,8 +488,7 @@ def find_writing_prompt_duplicates(
         if not ex_sh:
             continue
         ratio = overlap_ratio(new_sh, ex_sh)
-        limit = short_threshold if min(len(new_sh), len(ex_sh)) < short_limit else threshold
-        if ratio >= limit:
+        if ratio >= threshold:
             hits.append({
                 "loai": "noi_dung",
                 "ma_trung": rid,

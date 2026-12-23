@@ -420,27 +420,35 @@ def _l3_slug_preflight(test_id: str, slugs: list) -> tuple:
     return owner_uuid, clashes or []
 
 def _reading_passage_dup_warnings(parsed) -> list[str]:
-    from services.content_duplicate_check import check_reading_passage_duplicates
+    from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_passage_duplicates
 
-    _matches, warnings = check_reading_passage_duplicates(
-        supabase_admin,
-        slug=parsed.slug or "",
-        title=parsed.title or "",
-        body_markdown=parsed.body_markdown or "",
-    )
-    return warnings
+    try:
+        _matches, warnings = check_reading_passage_duplicates(
+            supabase_admin,
+            slug=getattr(parsed, "slug", None) or "",
+            title=getattr(parsed, "title", None) or "",
+            body_markdown=getattr(parsed, "body_markdown", None) or "",
+        )
+        return warnings
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] reading passage check failed: %s", type(exc).__name__)
+        return [READ_ERROR_WARNING]
 
 
 def _reading_test_dup_warnings(parsed) -> list[str]:
-    from services.content_duplicate_check import check_reading_test_duplicates
+    from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_test_duplicates
 
-    _matches, warnings = check_reading_test_duplicates(
-        supabase_admin,
-        test_id=parsed.test_id or "",
-        title=parsed.title or "",
-        passages=list(getattr(parsed, "passages", None) or []),
-    )
-    return warnings
+    try:
+        _matches, warnings = check_reading_test_duplicates(
+            supabase_admin,
+            test_id=getattr(parsed, "test_id", None) or "",
+            title=getattr(parsed, "title", None) or "",
+            passages=list(getattr(parsed, "passages", None) or []),
+        )
+        return warnings
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] reading test check failed: %s", type(exc).__name__)
+        return [READ_ERROR_WARNING]
 
 
 @router.post("/import")

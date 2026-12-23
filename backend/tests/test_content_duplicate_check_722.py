@@ -289,8 +289,70 @@ def test_listening_dup_check_read_failure_returns_warning():
     _, warnings = dup.check_listening_duplicates(
         db, test_id="L-1", raw_title="L-1", sections=[(1, _words("z", 60))],
     )
-    assert "Tên đề đang trùng với mã 'L-1'." not in warnings or dup.READ_ERROR_WARNING in warnings
-    assert warnings == [dup.READ_ERROR_WARNING]
+    assert warnings == ["Tên đề đang trùng với mã 'L-1'.", dup.READ_ERROR_WARNING]
+
+
+def test_writing_short_prompt_uses_50_percent_threshold():
+    # 12 words -> 8 shingles (< 40). Overlap of 5/8 = 62.5% must trigger >= 50%.
+    shared = "urban transport investment reduces commuter congestion across major cities"
+    p_new = f"{shared} every single weekday"
+    p_old = f"{shared} during peak hours"
+    new_sh = dup.make_shingles(p_new)
+    old_sh = dup.make_shingles(p_old)
+    assert min(len(new_sh), len(old_sh)) < dup.SHORT_SHINGLE_LIMIT
+    ratio = dup.overlap_ratio(new_sh, old_sh)
+    assert 0.50 <= ratio < 0.80
+
+    hits = dup.find_writing_prompt_duplicates(
+        {"task_type": "task_2", "prompt_text": p_new},
+        [{"id": "wp-1", "task_type": "task_2", "is_active": True, "prompt_text": p_old}],
+        excluded_ids=set(),
+    )
+    assert len(hits) == 1
+    assert hits[0]["ma_trung"] == "wp-1"
+
+
+def test_listening_v11_script_fallback_and_placeholder_ignored():
+    from types import SimpleNamespace
+    from routers.listening import admin_import
+
+    script_text = _words("listening", 55)
+    parsed_v11 = SimpleNamespace(
+        display_transcript={},
+        questions=[
+            {"q_num": 1, "section_num": 1, "solution": {"script": script_text}},
+            {"q_num": 2, "section_num": 2, "solution": {}},
+        ],
+    )
+    sections = admin_import._fulltest_dup_sections(parsed_v11)
+    assert sections == [(1, script_text), (2, "")]
+
+    db = _FakeDB({
+        "listening_tests": [{"id": "lt-1", "test_id": "LIS-OLD", "title": "Old", "status": "published"}],
+        "listening_content": [
+            {"id": "lc-1", "test_id": "lt-1", "section_num": 1, "transcript": script_text},
+            {"id": "lc-2", "test_id": "lt-1", "section_num": 2, "transcript": dup.LISTENING_PLACEHOLDER_TRANSCRIPT},
+        ],
+    })
+    matches, warnings = dup.check_listening_duplicates(
+        db,
+        test_id="LIS-NEW",
+        raw_title="New Title",
+        sections=[(1, script_text), (2, dup.LISTENING_PLACEHOLDER_TRANSCRIPT)],
+    )
+    assert len(matches) == 1
+    assert matches[0]["ma_trung"] == "LIS-OLD"
+    assert matches[0]["phan_so"] == 1
+    assert any("section 1" in w and "100%" in w for w in warnings)
+    assert not any("section 2" in w for w in warnings)
+
+
+def test_reading_test_warns_when_title_equals_code():
+    db = _FakeDB({"reading_tests": [], "reading_passages": []})
+    _matches, warnings = dup.check_reading_test_duplicates(
+        db, test_id="ILR-R-99", title="ILR-R-99", passages=[],
+    )
+    assert "Tên đề đang trùng với mã 'ILR-R-99'." in warnings
 
 
 # ── Speaking POST /admin/topics/bulk ─────────────────────────────────────────
