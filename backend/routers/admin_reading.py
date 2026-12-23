@@ -45,6 +45,7 @@ from services.reading_grammar_focus import (
     ReadingGrammarFocusError, edit_focus, read_focus,
 )
 from services.class_assignment_service import active_exam_assignment_references
+from services.exam_copy_visibility import apply_exam_copy_filter
 from services.errors import clip_user_value, new_ref
 from services.content_import_service import (
     FrontmatterError,
@@ -68,7 +69,7 @@ router = APIRouter(
 
 
 _LIBRARIES = {"l1_vocab", "l2_skill", "l3_test"}
-_STATUSES = {"draft", "published", "archived"}
+_STATUSES = {"draft", "published", "archived", "active"}
 _LIST_PAGE_SIZE = 1000
 
 
@@ -209,7 +210,21 @@ def _exact_count(result, source: str) -> int:
     return count
 
 
-def _l3_test_rows(status: str | None, last_index: int) -> tuple[list[dict], int]:
+def _apply_reading_status_filter(query, status: str | None):
+    if status == "active":
+        return query.neq("status", "archived")
+    if status:
+        return query.eq("status", status)
+    return query
+
+
+def _l3_test_rows(
+    status: str | None,
+    last_index: int,
+    *,
+    include_exam_copies: bool = True,
+    exam_copies_only: bool = False,
+) -> tuple[list[dict], int]:
     """All L3 tests, normalised — for splicing into the 'Tất cả' view so L3
     shows as test rows, not raw passages (l3-action-consistency)."""
     rows: list[dict] = []
@@ -227,8 +242,12 @@ def _l3_test_rows(status: str | None, last_index: int) -> tuple[list[dict], int]
             .order("id", desc=True)
             .range(start, min(last_index, start + _LIST_PAGE_SIZE - 1))
         )
-        if status:
-            q = q.eq("status", status)
+        q = _apply_reading_status_filter(q, status)
+        q = apply_exam_copy_filter(
+            q,
+            include_exam_copies=include_exam_copies,
+            exam_copies_only=exam_copies_only,
+        )
         result = q.execute()
         page_total = _exact_count(result, "reading_tests")
         if total is not None and page_total != total:
@@ -246,6 +265,8 @@ async def list_reading_content(
     library: str | None = Query(default=None),
     status: str | None = Query(default=None),
     identity: str | None = Query(default=None, min_length=1, max_length=240),
+    include_exam_copies: bool = Query(default=True),
+    exam_copies_only: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     authorization: str | None = Header(None),
@@ -264,6 +285,12 @@ async def list_reading_content(
     """
     await require_admin(authorization)
 
+    if not isinstance(include_exam_copies, bool):
+        include_exam_copies = True
+    if not isinstance(exam_copies_only, bool):
+        exam_copies_only = False
+    if exam_copies_only and not include_exam_copies:
+        raise HTTPException(422, "exam_copies_only cannot be combined with include_exam_copies=false")
     if library is not None and library not in _LIBRARIES:
         raise HTTPException(422, f"library must be one of {sorted(_LIBRARIES)}")
     if status is not None and status not in _STATUSES:
@@ -288,8 +315,12 @@ async def list_reading_content(
         )
         if identity:
             q = q.eq("test_id", identity)
-        if status:
-            q = q.eq("status", status)
+        q = _apply_reading_status_filter(q, status)
+        q = apply_exam_copy_filter(
+            q,
+            include_exam_copies=include_exam_copies,
+            exam_copies_only=exam_copies_only,
+        )
         res = q.execute()
         return {
             "items":  [_normalise_l3_test_row(r) for r in (res.data or [])],
@@ -300,6 +331,8 @@ async def list_reading_content(
 
     # ── L1 / L2 explicit tab → just those passages ─────────────────────
     if library in ("l1_vocab", "l2_skill"):
+        if exam_copies_only:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
         q = (
             supabase_admin.table("reading_passages")
             .select(
@@ -314,8 +347,7 @@ async def list_reading_content(
         )
         if identity:
             q = q.eq("slug", identity)
-        if status:
-            q = q.eq("status", status)
+        q = _apply_reading_status_filter(q, status)
         res = q.execute()
         return {
             "items":  res.data or [],
@@ -335,33 +367,38 @@ async def list_reading_content(
     # test, then reported `len(merged)` — a plausible but incomplete total.
     fetch_count = offset + limit
     passage_items: list[dict] = []
-    passage_total: int | None = None
-    for start in range(0, fetch_count, _LIST_PAGE_SIZE):
-        pq = (
-            supabase_admin.table("reading_passages")
-            .select(
-                "id,slug,library,title,status,difficulty_level,skill_focus,"
-                "topic_tags,updated_at,created_at",
-                count="exact",
+    passage_total: int | None = 0 if exam_copies_only else None
+    if not exam_copies_only:
+        for start in range(0, fetch_count, _LIST_PAGE_SIZE):
+            pq = (
+                supabase_admin.table("reading_passages")
+                .select(
+                    "id,slug,library,title,status,difficulty_level,skill_focus,"
+                    "topic_tags,updated_at,created_at",
+                    count="exact",
+                )
+                .neq("library", "l3_test")
+                .order("updated_at", desc=True, nullsfirst=False)
+                .order("id", desc=True)
+                .range(start, min(fetch_count - 1, start + _LIST_PAGE_SIZE - 1))
             )
-            .neq("library", "l3_test")
-            .order("updated_at", desc=True, nullsfirst=False)
-            .order("id", desc=True)
-            .range(start, min(fetch_count - 1, start + _LIST_PAGE_SIZE - 1))
-        )
-        if status:
-            pq = pq.eq("status", status)
-        passage_result = pq.execute()
-        page_total = _exact_count(passage_result, "reading_passages")
-        if passage_total is not None and page_total != passage_total:
-            raise HTTPException(503, "Thư viện Reading thay đổi trong lúc phân trang; hãy tải lại.")
-        passage_total = page_total
-        batch = passage_result.data or []
-        passage_items.extend(batch)
-        if len(batch) < min(_LIST_PAGE_SIZE, fetch_count - start):
-            break
+            pq = _apply_reading_status_filter(pq, status)
+            passage_result = pq.execute()
+            page_total = _exact_count(passage_result, "reading_passages")
+            if passage_total is not None and page_total != passage_total:
+                raise HTTPException(503, "Thư viện Reading thay đổi trong lúc phân trang; hãy tải lại.")
+            passage_total = page_total
+            batch = passage_result.data or []
+            passage_items.extend(batch)
+            if len(batch) < min(_LIST_PAGE_SIZE, fetch_count - start):
+                break
 
-    test_items, test_total = _l3_test_rows(status, fetch_count - 1)
+    test_items, test_total = _l3_test_rows(
+        status,
+        fetch_count - 1,
+        include_exam_copies=include_exam_copies,
+        exam_copies_only=exam_copies_only,
+    )
     merged = list(passage_items) + test_items
     # Python's stable sort preserves each source's SQL `(updated_at, id)` order
     # within timestamp ties, while source concatenation gives a deterministic

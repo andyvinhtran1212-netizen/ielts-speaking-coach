@@ -17,6 +17,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 from services import listening_blackeye as blackeye
+from services.exam_copy_visibility import apply_exam_copy_filter
 from starlette.concurrency import run_in_threadpool
 from config import settings
 from services.errors import clip_user_value, describe_parse_error
@@ -74,6 +75,8 @@ async def admin_list_listening_tests(
     status: str = Query(default="all"),
     search: str = Query(default=""),
     test_type: str = Query(default="all"),
+    include_exam_copies: bool = Query(default=True),
+    exam_copies_only: bool = Query(default=False),
     limit: int  = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     authorization: str | None = Header(default=None),
@@ -100,10 +103,16 @@ async def admin_list_listening_tests(
     """
     await require_admin(authorization)
 
-    if status != "all" and status not in _TEST_STATUS_VALUES:
+    if not isinstance(include_exam_copies, bool):
+        include_exam_copies = True
+    if not isinstance(exam_copies_only, bool):
+        exam_copies_only = False
+    if exam_copies_only and not include_exam_copies:
+        raise HTTPException(422, "exam_copies_only cannot be combined with include_exam_copies=false")
+    if status not in _TEST_STATUS_VALUES | {"all", "active"}:
         raise HTTPException(
             422,
-            f"status must be one of {sorted(_TEST_STATUS_VALUES | {'all'})}",
+            f"status must be one of {sorted(_TEST_STATUS_VALUES | {'all', 'active'})}",
         )
     _ADMIN_TYPE_FILTERS = {"exam", "all", "full", "mini", "drill", "practice"}
     # Called directly (unit tests, internal reuse) an omitted Query() param
@@ -127,10 +136,17 @@ async def admin_list_listening_tests(
         q = q.in_("test_type", ["full", "mini", "drill"])
     elif test_type != "all":
         q = q.eq("test_type", test_type)
-    if status != "all":
+    if status == "active":
+        q = q.neq("status", "archived")
+    elif status != "all":
         q = q.eq("status", status)
     if search.strip():
         q = q.ilike("test_id", f"%{search.strip()}%")
+    q = apply_exam_copy_filter(
+        q,
+        include_exam_copies=include_exam_copies,
+        exam_copies_only=exam_copies_only,
+    )
 
     q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="id")
     res = q.execute()

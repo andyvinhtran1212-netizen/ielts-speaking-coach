@@ -5493,32 +5493,79 @@ def user_may_open_exam_content(user_id, kind: str, test_id) -> bool:
         return False
 
 
-def admin_available_reading_tests() -> list[dict]:
+def _fetch_selected_picker_row(table: str, columns: str, selected_id: str) -> dict | None:
+    if not selected_id:
+        return None
+    res = supabase_admin.table(table).select(columns).eq("id", selected_id).limit(1).execute()
+    rows = res.data or []
+    return rows[0] if rows else None
+
+
+def admin_available_reading_tests(
+    *,
+    include_exam_copies: bool = True,
+    selected_id: str | None = None,
+) -> list[dict]:
     """Published, non-mini reading tests for the create-exam picker.
+
+    Pages through all rows in batches of 500 so banks over PostgREST's
+    1,000-row cap are never silently truncated (mục 726 · D-862).
 
     Unlike the student browse endpoint (reading_student.list_reading_tests),
     this intentionally does NOT exclude reading_test_ids already reserved by
     another mock exam — a reading test may be reused across multiple mock
     exams (2026-07-12)."""
-    res = (
-        supabase_admin.table("reading_tests")
-        .select(
-            "id,test_id,title,module,time_limit_minutes,passage_count,"
-            "total_questions,band_target,metadata,is_public,exam_only,"
-            "public_practice_enabled",
-        )
-        .eq("status", "published")
-        # Mig 158 — test_type là cột thật (NOT NULL, full|mini); mini mới
-        # không còn stamp metadata nên phải lọc trên cột.
-        .eq("test_type", "full")
-        .order("created_at", desc=True)
-        .execute()
+    from services.exam_copy_visibility import apply_exam_copy_filter
+
+    columns = (
+        "id,test_id,title,module,time_limit_minutes,passage_count,"
+        "total_questions,band_target,metadata,is_public,exam_only,"
+        "public_practice_enabled"
     )
-    return res.data or []
+    page_size = 500
+    rows: list[dict] = []
+    offset = 0
+    while True:
+        q = (
+            supabase_admin.table("reading_tests")
+            .select(columns, count="exact")
+            .eq("status", "published")
+            # Mig 158 — test_type là cột thật (NOT NULL, full|mini); mini mới
+            # không còn stamp metadata nên phải lọc trên cột.
+            .eq("test_type", "full")
+            .order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + page_size - 1)
+        )
+        q = apply_exam_copy_filter(q, include_exam_copies=include_exam_copies)
+        res = q.execute()
+        batch = res.data or []
+        rows.extend(batch)
+        offset += len(batch)
+        total = getattr(res, "count", None)
+        if not batch or len(batch) < page_size:
+            break
+        if isinstance(total, int) and not isinstance(total, bool) and offset >= total:
+            break
+
+    if selected_id and not any(str(r.get("id")) == str(selected_id) for r in rows):
+        selected = _fetch_selected_picker_row("reading_tests", columns, selected_id)
+        if selected is not None:
+            rows.append(selected)
+    return rows
 
 
-def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> dict:
+def admin_exam_picker_page(
+    kind: str,
+    search: str,
+    limit: int,
+    offset: int,
+    *,
+    include_exam_copies: bool = True,
+    selected_id: str | None = None,
+) -> dict:
     """Page the canonical published/active source, before the UI selects it."""
+    from services.exam_copy_visibility import apply_exam_copy_filter
     from services.pg_search import ilike_or_filter
 
     if kind == "reading":
@@ -5534,8 +5581,10 @@ def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> d
     query = supabase_admin.table(table).select(columns, count="exact")
     if kind == "reading":
         query = query.eq("status", "published").eq("test_type", "full")
+        query = apply_exam_copy_filter(query, include_exam_copies=include_exam_copies)
     elif kind == "listening":
         query = query.eq("status", "published").eq("test_type", "full").is_("content_package_id", "null")
+        query = apply_exam_copy_filter(query, include_exam_copies=include_exam_copies)
     else:
         query = query.eq("is_active", True)
         if kind == "writing-task1":
@@ -5544,6 +5593,19 @@ def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> d
             query = query.eq("task_type", "task2")
     if search:
         query = query.or_(ilike_or_filter(search_columns, search))
+
+    def _finish(items: list[dict], total: int) -> dict:
+        out = {"items": items, "total": total, "limit": limit, "offset": offset}
+        if selected_id:
+            selected_item = next(
+                (r for r in items if str(r.get("id")) == str(selected_id)),
+                None,
+            )
+            if selected_item is None:
+                selected_item = _fetch_selected_picker_row(table, columns, selected_id)
+            out["selected_item"] = selected_item
+        return out
+
     if kind == "listening":
         eligible = []
         source_offset = 0
@@ -5559,12 +5621,11 @@ def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> d
             source_offset += len(response.data or [])
             if source_offset >= response.count or not response.data:
                 break
-        return {"items": eligible[offset:offset + limit], "total": len(eligible),
-                "limit": limit, "offset": offset}
+        return _finish(eligible[offset:offset + limit], len(eligible))
     response = (
         query.order("created_at", desc=True).order("id", desc=True)
         .range(offset, offset + limit - 1).execute()
     )
     if response.count is None:
         raise ValueError("Picker count is unavailable")
-    return {"items": response.data or [], "total": response.count, "limit": limit, "offset": offset}
+    return _finish(response.data or [], response.count)
