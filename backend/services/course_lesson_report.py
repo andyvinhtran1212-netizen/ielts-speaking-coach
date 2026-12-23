@@ -197,13 +197,20 @@ def _item_row_state(
     else:
         mastery = item.get("mastery") if isinstance(item.get("mastery"), dict) else {}
         attempts = [a for a in (mastery.get("attempts") or []) if isinstance(a, dict)]
-        has_verdict = bool(item.get("passed_at") or item.get("submitted_at") or attempts)
+        finalized = [
+            a for a in attempts
+            if _recorded_next_action(a, pass_pct) == "timed_out"
+            or a.get("timed_out")
+            or a.get("completed")
+            or a.get("pct") is not None
+        ]
+        has_verdict = bool(item.get("passed_at") or item.get("submitted_at") or finalized)
         if has_verdict:
             timed_out = any(
                 _recorded_next_action(a, pass_pct) == "timed_out" or a.get("timed_out")
-                for a in attempts
+                for a in finalized
             )
-            return ("timed_out" if timed_out else "graded"), (attempts[-1] if attempts else None)
+            return ("timed_out" if timed_out else "graded"), (finalized[-1] if finalized else None)
     if sessions or item.get("opened_at"):
         return "in_progress", None
     return "untouched", None
@@ -332,10 +339,17 @@ def build_lesson_report(
         str(s) for s in ((bank.get("meta") or {}).get("sections") or [])
         if isinstance(s, str) and s.strip()
     ]
+    stale = False
     try:
-        required_sections = list(course_required_sections(assignment))
-    except Exception:  # noqa: BLE001
+        required_sections = list(course_required_sections(assignment, db=client))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[lesson-report] required_sections read failed asg=%s: %s",
+            assignment_id,
+            exc,
+        )
         required_sections = []
+        stale = True
     for sec in bank_sections:
         if sec not in required_sections:
             required_sections.append(sec)
@@ -367,7 +381,7 @@ def build_lesson_report(
 
     sids = sorted({str(i["student_id"]) for i in items if i.get("student_id")})
     students: dict[str, dict] = {}
-    stale = False
+    failed_students: set[str] = set()
     for chunk in _chunked(sids):
         try:
             for s in _report_pages(
@@ -380,6 +394,7 @@ def build_lesson_report(
                 students[str(s["id"])] = s
         except Exception as exc:  # noqa: BLE001
             logger.warning("[lesson-report] students read failed asg=%s: %s", assignment_id, exc)
+            failed_students.update(chunk)
             stale = True
 
     left_map: dict = {}
@@ -450,13 +465,16 @@ def build_lesson_report(
         sid = str(item.get("student_id") or "")
         student = students.get(sid)
         item_sessions = sessions_by_item.get(iid, [])
-        state, latest_entry = _item_row_state(
-            item,
-            student=student,
-            completion_mode=completion_mode,
-            pass_pct=pass_pct,
-            sessions=item_sessions,
-        )
+        if sid in failed_students:
+            state, latest_entry = "unreadable", None
+        else:
+            state, latest_entry = _item_row_state(
+                item,
+                student=student,
+                completion_mode=completion_mode,
+                pass_pct=pass_pct,
+                sessions=item_sessions,
+            )
         if iid in failed_items and state in {"graded", "timed_out", "untouched"}:
             state = "unreadable"
 
@@ -672,7 +690,7 @@ def build_lesson_report(
         if (not is_mastery) and quiz_only and score_val is not None and key:
             reconciled = True
             computed_pct = total_correct_all / len(key) * 100
-            if abs(computed_pct - score_val) > 0.05:
+            if abs(computed_pct - score_val) > 0.05 + 1e-6:
                 score_mismatch = True
                 stale = True
 

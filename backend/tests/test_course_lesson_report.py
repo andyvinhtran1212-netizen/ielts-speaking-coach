@@ -473,3 +473,167 @@ def test_admin_route_auth_404_422_and_200(monkeypatch):
     # 403 non-admin
     monkeypatch.setattr(aca, "require_admin", AsyncMock(side_effect=HTTPException(403, "Admin only")))
     assert client.get("/admin/cohorts/coh-1/assignments/asg-1/lesson-report").status_code == 403
+
+
+# ── Review fixes (Xưởng 2026-12-23) ──────────────────────────────────────────
+
+def test_students_read_failure_marks_rows_unreadable_not_no_account(monkeypatch):
+    monkeypatch.setattr(clr, "left_memberships_for_cohort", lambda *_a: {})
+    questions = [_q("B01-0", answer=0, skill="B01")]
+    db = _FakeDB(
+        {
+            "quiz_banks": [{"id": "bank-1", "code": "C1-F", "title": "Final", "skill_area": "course", "meta": {}}],
+            "quiz_questions": questions,
+            "class_assignment_items": [{
+                "id": "it-1", "assignment_id": "asg-1", "student_id": "st-1", "score": 100.0,
+                "submitted_at": "2026-12-01T00:00:00Z",
+                "mastery": {"attempts": [{"phase": "run", "completed": True, "pct": 100.0, "sessions": ["ses-1"]}]},
+            }],
+            "students": [{"id": "st-1", "full_name": "An", "student_code": "S1", "user_id": "u-1"}],
+            "quiz_sessions": [{"id": "ses-1", "class_assignment_item_id": "it-1", "kind": "run"}],
+            "quiz_attempts": [
+                {"id": "a1", "session_id": "ses-1", "qid": "B01-0", "answer_given": 0, "created_at": "2026-11-30T01:00:00Z"},
+            ],
+        },
+        rpc_data="rev-1",
+        fail_tables={"students"},
+    )
+    report = clr.build_lesson_report(
+        cohort_id="coh-1", assignment_id="asg-1", assignment=_assignment(), db=db,
+    )
+    assert report.stale is True
+    assert report.class_result.counted == 0
+    row = report.learners[0]
+    assert row.state == "unreadable"
+    assert row.unreadable is True
+    assert row.lessons == []
+
+
+@pytest.mark.parametrize("correct,official_score,expect_mismatch", [
+    (3, 18.8, False),   # 3/16 = 18.75 vs rounded 18.8 (diff 0.05000000000000071)
+    (5, 31.3, False),   # 5/16 = 31.25 vs rounded 31.3
+    (3, 25.0, True),    # genuine mismatch must still flag
+])
+def test_reconcile_rounding_tolerance_on_16_questions(monkeypatch, correct, official_score, expect_mismatch):
+    monkeypatch.setattr(clr, "left_memberships_for_cohort", lambda *_a: {})
+    questions = [_q(f"B01-{i}", answer=0, skill="B01") for i in range(16)]
+    attempts = [
+        {
+            "id": f"a{i}", "session_id": "ses-1", "qid": f"B01-{i}",
+            "answer_given": (0 if i < correct else 1),
+            "created_at": f"2026-11-30T01:{i:02d}:00Z",
+        }
+        for i in range(16)
+    ]
+    db = _FakeDB(
+        {
+            "quiz_banks": [{"id": "bank-1", "code": "C1-16", "title": "16Q", "skill_area": "course", "meta": {}}],
+            "quiz_questions": questions,
+            "class_assignment_items": [{
+                "id": "it-1", "assignment_id": "asg-1", "student_id": "st-1", "score": official_score,
+                "submitted_at": "2026-12-01T00:00:00Z",
+                "mastery": {"attempts": [{"phase": "run", "completed": True, "pct": official_score, "sessions": ["ses-1"]}]},
+            }],
+            "students": [{"id": "st-1", "full_name": "An", "student_code": "S1", "user_id": "u-1"}],
+            "quiz_sessions": [{"id": "ses-1", "class_assignment_item_id": "it-1", "kind": "run"}],
+            "quiz_attempts": attempts,
+        },
+        rpc_data="rev-1",
+    )
+    report = clr.build_lesson_report(
+        cohort_id="coh-1", assignment_id="asg-1", assignment=_assignment(), db=db,
+    )
+    row = report.learners[0]
+    assert row.reconciled is True
+    assert row.score_mismatch is expect_mismatch
+    assert report.stale is expect_mismatch
+
+
+def test_mastery_incomplete_attempt_stays_in_progress(monkeypatch):
+    monkeypatch.setattr(clr, "left_memberships_for_cohort", lambda *_a: {})
+    questions = [_q("B01-0", answer=0, skill="B01")]
+    db = _FakeDB(
+        {
+            "quiz_banks": [{"id": "bank-1", "code": "C1-M", "title": "Mastery", "skill_area": "course", "meta": {"sections": ["quiz", "writing"]}}],
+            "quiz_questions": questions,
+            "class_assignment_items": [{
+                "id": "it-1", "assignment_id": "asg-1", "student_id": "st-1", "score": None,
+                "opened_at": "2026-11-30T00:00:00Z",
+                "passed_at": None, "submitted_at": None,
+                "mastery": {"attempts": [{"phase": "run", "completed": False, "pct": None}]},
+            }],
+            "students": [{"id": "st-1", "full_name": "An", "student_code": "S1", "user_id": "u-1"}],
+            "quiz_sessions": [{"id": "run-1", "class_assignment_item_id": "it-1", "kind": "run"}],
+            "quiz_attempts": [
+                {"id": "a1", "session_id": "run-1", "qid": "B01-0", "answer_given": 0, "created_at": "2026-11-30T01:00:00Z"},
+            ],
+        },
+        rpc_data="rev-1",
+    )
+    report = clr.build_lesson_report(
+        cohort_id="coh-1", assignment_id="asg-1",
+        assignment=_assignment(completion_mode="mastery"), db=db,
+    )
+    assert report.class_result.counted == 0
+    row = report.learners[0]
+    assert row.state == "in_progress"
+    assert row.lessons == []
+
+
+def test_required_sections_error_sets_stale_and_logs(monkeypatch, caplog):
+    monkeypatch.setattr(clr, "left_memberships_for_cohort", lambda *_a: {})
+
+    def _boom(_assignment, **_kw):
+        raise RuntimeError("bad section config")
+
+    monkeypatch.setattr(clr, "course_required_sections", _boom)
+    questions = [_q("B01-0", answer=0, skill="B01")]
+    db = _FakeDB(
+        {
+            "quiz_banks": [{"id": "bank-1", "code": "C1-F", "title": "Final", "skill_area": "course", "meta": {}}],
+            "quiz_questions": questions,
+            "class_assignment_items": [],
+        },
+        rpc_data="rev-1",
+    )
+    with caplog.at_level("WARNING"):
+        report = clr.build_lesson_report(
+            cohort_id="coh-1", assignment_id="asg-1", assignment=_assignment(), db=db,
+        )
+    assert report.stale is True
+    assert any("required_sections read failed" in rec.message for rec in caplog.records)
+
+
+def test_timed_cutoff_excludes_answers_after_expiry(monkeypatch):
+    monkeypatch.setattr(clr, "left_memberships_for_cohort", lambda *_a: {})
+    questions = [_q("B01-0", answer=0, skill="B01"), _q("B01-1", answer=0, skill="B01")]
+    asg = _assignment()
+    asg["content_config"]["time_limit_minutes"] = 30
+    db = _FakeDB(
+        {
+            "quiz_banks": [{"id": "bank-1", "code": "C1-T", "title": "Timed", "skill_area": "course", "meta": {}}],
+            "quiz_questions": questions,
+            "class_assignment_items": [{
+                "id": "it-1", "assignment_id": "asg-1", "student_id": "st-1", "score": 50.0,
+                "opened_at": "2026-11-30T01:00:00Z",
+                "submitted_at": "2026-11-30T01:35:00Z",
+                "timed_limit_minutes": 30,
+                "timed_expires_at": "2026-11-30T01:30:00Z",
+                "mastery": {"attempts": [{"phase": "run", "completed": True, "next_action": "timed_out", "pct": 50.0, "sessions": ["ses-1"]}]},
+            }],
+            "students": [{"id": "st-1", "full_name": "An", "student_code": "S1", "user_id": "u-1"}],
+            "quiz_sessions": [{"id": "ses-1", "class_assignment_item_id": "it-1", "kind": "run"}],
+            "quiz_attempts": [
+                {"id": "a1", "session_id": "ses-1", "qid": "B01-0", "answer_given": 0, "created_at": "2026-11-30T01:10:00Z"},
+                {"id": "a2", "session_id": "ses-1", "qid": "B01-1", "answer_given": 0, "created_at": "2026-11-30T01:31:00Z"},
+            ],
+        },
+        rpc_data="rev-1",
+    )
+    report = clr.build_lesson_report(
+        cohort_id="coh-1", assignment_id="asg-1", assignment=asg, db=db,
+    )
+    row = report.learners[0]
+    assert row.state == "timed_out"
+    assert row.score_mismatch is False
+    assert (row.lessons[0].correct, row.lessons[0].answered, row.lessons[0].total, row.lessons[0].pct) == (1, 1, 2, 50.0)
