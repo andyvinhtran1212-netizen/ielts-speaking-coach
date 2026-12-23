@@ -4,7 +4,16 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNod
 import { useRouter } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog as Dialog,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  Button,
+  PageState,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { formatListeningContentDate, formatListeningDuration } from '@/lib/admin-listening-content-model.mjs';
 import {
   LISTENING_AUDIO_MODE_LABEL, LISTENING_TEST_STATUS_LABEL, LISTENING_TEST_TYPE_LABEL,
@@ -15,6 +24,8 @@ import {
   storeListeningTestDeleteReceipt,
   validateListeningAudioFile, validateListeningMapFile,
 } from '@/lib/admin-listening-test-detail-model.mjs';
+
+import styles from './admin-listening-test-detail.module.css';
 
 type Status = 'draft' | 'published' | 'archived';
 type AudioMode = 'full_premixed' | 'parts_auto_assembled' | 'parts_only';
@@ -33,6 +44,7 @@ type DeleteAck = { content: number; exercises: number; attempts: number; storage
 const AUDIO_MODES: AudioMode[] = ['full_premixed', 'parts_auto_assembled', 'parts_only'];
 const messageOf = (caught: unknown) => caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định');
 const statusClass = (status: Status) => status === 'published' ? 'is-live' : status === 'archived' ? 'is-failed' : 'is-new';
+const pillToneClass = (status: Status) => status === 'published' ? adminV2Styles.pillOk : status === 'archived' ? adminV2Styles.pillWarn : '';
 
 export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { testId: string; hideAudioUpload?: boolean }) {
   const profile = useAdminProfile();
@@ -254,8 +266,8 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
     } finally { if (request === sequence.current) setBusy(null); }
   };
 
-  if (!current && !banner) return <main className="altd-shell"><div className="altd-state" role="status">Đang đọc test canonical…</div></main>;
-  if (!current) return <main className="altd-shell"><div className="alc-banner is-error" role="alert"><strong>Không mở được test.</strong><span>{banner?.text}</span></div><button className="adm-btn-secondary" type="button" onClick={() => void loadAll()}>Thử lại</button></main>;
+  if (!current && !banner) return <AdminV2Page className={cx('altd-shell', styles.shell)}><PageState kind="loading" title="Đang đọc test canonical…" /></AdminV2Page>;
+  if (!current) return <AdminV2Page className={cx('altd-shell', styles.shell)}><PageState kind="error" title="Không mở được test." body={banner?.text} action={<Button variant="secondary" type="button" onClick={() => void loadAll()}>Thử lại</Button>} /></AdminV2Page>;
 
   const publishGate = canPublishListeningTest(current);
   const selectedMode = modeDraft || current.audioMode || '';
@@ -263,38 +275,321 @@ export function AdminListeningTestDetail({ testId, hideAudioUpload = false }: { 
   const requiredPartsReady = [1, 2, 3, 4].every((number) => current.sections.some((section) => section.number === number && section.audioReady));
   const malformed = current.malformedSectionCount + current.malformedPlanCount + current.malformedCueCount;
 
-  return <main className="altd-shell">
-    <nav className="altd-breadcrumb" aria-label="Breadcrumb"><a href="/admin/listening/tests">Listening tests</a><span aria-hidden="true">/</span><span>{current.testId}</span></nav>
-    {banner && <div className={`alc-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><strong>{banner.kind === 'success' ? 'Đã đối chiếu' : 'Cần kiểm tra'}</strong><span>{banner.text}</span></div>}
-    {!!malformed && <div className="alc-banner is-warning" role="status"><strong>Payload chưa sạch</strong><span>Đã loại {malformed} section, cue hoặc map record sai contract; không diễn giải chúng thành dữ liệu trống.</span></div>}
+  return (
+    <AdminV2Page className={cx('altd-shell', styles.shell)}>
+      <nav className={cx('altd-breadcrumb', styles.breadcrumb)} aria-label="Breadcrumb">
+        <a href="/admin/listening/tests">Listening tests</a>
+        <span aria-hidden="true">/</span>
+        <span>{current.testId}</span>
+      </nav>
+      {banner ? (
+        <div
+          className={cx(styles.banner, banner.kind === 'error' ? styles.bannerError : banner.kind === 'warning' ? styles.bannerWarning : styles.bannerSuccess)}
+          role={banner.kind === 'error' ? 'alert' : 'status'}
+        >
+          <strong>{banner.kind === 'success' ? 'Đã đối chiếu' : 'Cần kiểm tra'}</strong>
+          <span>{banner.text}</span>
+        </div>
+      ) : null}
+      {malformed ? (
+        <div className={cx(styles.banner, styles.bannerWarning)} role="status">
+          <strong>Payload chưa sạch</strong>
+          <span>Đã loại {malformed} section, cue hoặc map record sai contract; không diễn giải chúng thành dữ liệu trống.</span>
+        </div>
+      ) : null}
 
-    <header className="altd-hero"><div><p className="alc-eyebrow">Listening · Quản lý đề thi</p><h1>{current.testId}</h1><p>{current.title}</p></div><div className="altd-hero__side"><span className={`adm-status-pill ${statusClass(current.status)}`}>{LISTENING_TEST_STATUS_LABEL[current.status]}</span><span className={`altd-scope ${current.examOnly ? 'is-exam' : 'is-library'}`}>{current.examOnly ? 'Chỉ dùng cho kỳ thi' : 'Thư viện luyện tập'}</span><small>Cập nhật {formatListeningContentDate(current.updatedAt || current.createdAt)}</small></div></header>
+      <AdminV2Header
+        eyebrow="Listening · Quản lý đề thi"
+        title={current.testId}
+        subtitle={current.title}
+        actions={
+          <div className={styles.heroSide}>
+            <span className={cx('adm-status-pill', statusClass(current.status), adminV2Styles.pill, pillToneClass(current.status))}>
+              {LISTENING_TEST_STATUS_LABEL[current.status]}
+            </span>
+            <span className={cx(adminV2Styles.pill, current.examOnly && adminV2Styles.pillWarn)}>
+              {current.examOnly ? 'Chỉ dùng cho kỳ thi' : 'Thư viện luyện tập'}
+            </span>
+            <small>Cập nhật {formatListeningContentDate(current.updatedAt || current.createdAt)}</small>
+          </div>
+        }
+      />
 
-    <section className="altd-meta" aria-labelledby="altd-meta-title"><div className="altd-section-head"><div><p className="alc-eyebrow">Thông tin chuẩn</p><h2 id="altd-meta-title">Cấu trúc đề thi</h2></div><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => void loadAll()}>Đọc lại tất cả</button></div><dl><div><dt>Loại</dt><dd>{LISTENING_TEST_TYPE_LABEL[current.type]}</dd></div><div><dt>Phiên bản</dt><dd>{current.version}</dd></div><div><dt>Band</dt><dd>{current.bandTarget ?? '—'}</dd></div><div><dt>Accent</dt><dd>{current.accentProfile.join(' · ') || '—'}</dd></div><div><dt>Transcript</dt><dd>{current.totalTranscriptWords == null ? '—' : `${current.totalTranscriptWords} từ`}</dd></div><div><dt>Số phần</dt><dd>{current.sections.length}</dd></div></dl></section>
+      <AdminV2Section
+        id="altd-meta-title"
+        eyebrow="Thông tin chuẩn"
+        title="Cấu trúc đề thi"
+        aside={
+          <Button variant="secondary" type="button" disabled={Boolean(busy)} onClick={() => void loadAll()}>
+            Đọc lại tất cả
+          </Button>
+        }
+      >
+        <dl className={styles.metaGrid}>
+          <div><dt>Loại</dt><dd>{LISTENING_TEST_TYPE_LABEL[current.type]}</dd></div>
+          <div><dt>Phiên bản</dt><dd>{current.version}</dd></div>
+          <div><dt>Band</dt><dd>{current.bandTarget ?? '—'}</dd></div>
+          <div><dt>Accent</dt><dd>{current.accentProfile.join(' · ') || '—'}</dd></div>
+          <div><dt>Transcript</dt><dd>{current.totalTranscriptWords == null ? '—' : `${current.totalTranscriptWords} từ`}</dd></div>
+          <div><dt>Số phần</dt><dd>{current.sections.length}</dd></div>
+        </dl>
+      </AdminV2Section>
 
-    <section className="altd-card altd-audio" aria-labelledby="altd-audio-title"><div className="altd-section-head"><div><p className="alc-eyebrow">Luồng xử lý âm thanh</p><h2 id="altd-audio-title">Nguồn phát và ghép audio</h2></div><span className={`altd-read-state is-${audio.phase}`}>{audio.phase === 'loading' ? 'Đang ký URL…' : audio.phase === 'error' ? 'Lỗi xem trước' : 'Sẵn sàng nghe thử'}</span></div>{audio.phase === 'error' && <p className="altd-inline-error" role="alert">Không lấy được signed URL: {audio.message}. Storage path bên dưới vẫn là canonical truth; lỗi này không có nghĩa audio chưa tồn tại.</p>}
-      {audioValue?.unavailableCount ? <p className="altd-inline-error" role="alert">Có {audioValue.unavailableCount} storage record nhưng backend không ký được preview URL. Không diễn giải chúng thành “chưa có audio”.</p> : null}
-      <label className="altd-mode"><span>Chế độ audio</span><select value={selectedMode} disabled={Boolean(busy)} onChange={(event) => void changeMode(event.target.value as AudioMode)}><option value="" disabled>Chọn chế độ</option>{AUDIO_MODES.map((mode) => <option key={mode} value={mode}>{LISTENING_AUDIO_MODE_LABEL[mode]}</option>)}</select></label>
-      {selectedMode === 'full_premixed' && <div className="altd-audio-panel"><AudioAssetCard title="Full pre-mixed" asset={audioValue?.full || null} canonicalPath={current.fullAudioStoragePath} description={`${formatListeningDuration(current.fullAudioDurationSeconds)} · ${formatListeningBytes(current.fullAudioSizeBytes)}`}>{!hideAudioUpload && <FileDrop label={current.fullAudioStoragePath ? 'Thay full audio' : 'Tải full audio'} accept=".mp3,audio/mpeg" disabled={Boolean(busy)} onFile={(file) => void uploadAudio(file)} />}</AudioAssetCard></div>}
-      {(selectedMode === 'parts_auto_assembled' || selectedMode === 'parts_only') && <><div className="altd-parts">{current.sections.map((section) => { const signed = audioValue?.sections.find((item) => item.number === section.number); return <AudioAssetCard key={section.id} title={`Section ${section.number}`} asset={signed || null} canonicalPath={section.audioStoragePath} description={`${section.title} · ${section.exerciseCount} bài tập`}>{!hideAudioUpload && <FileDrop label={section.audioReady ? 'Thay audio part' : 'Tải audio part'} accept=".mp3,audio/mpeg" disabled={Boolean(busy)} onFile={(file) => void uploadAudio(file, section.number)} />}</AudioAssetCard>; })}</div>{selectedMode === 'parts_auto_assembled' && <div className="altd-assemble"><div><strong>Bản âm thanh đã ghép</strong><p>{requiredPartsReady ? 'Đủ 4 phần để tạo giọng đọc chuyển tiếp và ghép audio.' : 'Máy chủ yêu cầu đủ phần 1–4 có audio.'}</p>{audioValue?.assembled.signedUrl && <audio controls preload="metadata" src={audioValue.assembled.signedUrl}>Trình duyệt không hỗ trợ audio.</audio>}</div><button className="adm-btn-primary" type="button" disabled={Boolean(busy) || !requiredPartsReady} onClick={() => void assemble()}>{busy === 'assemble' ? 'Đang ghép audio…' : 'Render & assemble'}</button></div>}</>}
-      <div className={`altd-publish-gate ${publishGate.ok ? 'is-ready' : 'is-blocked'}`}><div><strong>{publishGate.ok ? 'Có thể phát hành' : 'Chưa đạt điều kiện phát hành'}</strong><p>{publishGate.reason}</p></div><button className="adm-btn-primary" type="button" disabled={Boolean(busy) || !publishGate.ok || current.status === 'published'} onClick={() => setAction({ kind: 'status', status: 'published' })}>{current.status === 'published' ? 'Đang phát hành' : 'Phát hành test'}</button></div>
-    </section>
+      <AdminV2Section
+        id="altd-audio-title"
+        eyebrow="Luồng xử lý âm thanh"
+        title="Nguồn phát và ghép audio"
+        aside={
+          <span className={cx(adminV2Styles.pill, audio.phase === 'ready' ? adminV2Styles.pillOk : audio.phase === 'error' ? adminV2Styles.pillWarn : '')}>
+            {audio.phase === 'loading' ? 'Đang ký URL…' : audio.phase === 'error' ? 'Lỗi xem trước' : 'Sẵn sàng nghe thử'}
+          </span>
+        }
+      >
+        {audio.phase === 'error' ? (
+          <p className={styles.inlineError} role="alert">
+            Không lấy được signed URL: {audio.message}. Storage path bên dưới vẫn là canonical truth; lỗi này không có nghĩa audio chưa tồn tại.
+          </p>
+        ) : null}
+        {audioValue?.unavailableCount ? (
+          <p className={styles.inlineError} role="alert">
+            Có {audioValue.unavailableCount} storage record nhưng backend không ký được preview URL. Không diễn giải chúng thành “chưa có audio”.
+          </p>
+        ) : null}
+        <label className={styles.modeField}>
+          <span>Chế độ audio</span>
+          <select value={selectedMode} disabled={Boolean(busy)} onChange={(event) => void changeMode(event.target.value as AudioMode)}>
+            <option value="" disabled>Chọn chế độ</option>
+            {AUDIO_MODES.map((mode) => <option key={mode} value={mode}>{LISTENING_AUDIO_MODE_LABEL[mode]}</option>)}
+          </select>
+        </label>
+        {selectedMode === 'full_premixed' ? (
+          <AudioAssetCard
+            title="Full pre-mixed"
+            asset={audioValue?.full || null}
+            canonicalPath={current.fullAudioStoragePath}
+            description={`${formatListeningDuration(current.fullAudioDurationSeconds)} · ${formatListeningBytes(current.fullAudioSizeBytes)}`}
+          >
+            {!hideAudioUpload ? (
+              <FileDrop label={current.fullAudioStoragePath ? 'Thay full audio' : 'Tải full audio'} accept=".mp3,audio/mpeg" disabled={Boolean(busy)} onFile={(file) => void uploadAudio(file)} />
+            ) : null}
+          </AudioAssetCard>
+        ) : null}
+        {(selectedMode === 'parts_auto_assembled' || selectedMode === 'parts_only') ? (
+          <>
+            <div className={styles.partsGrid}>
+              {current.sections.map((section) => {
+                const signed = audioValue?.sections.find((item) => item.number === section.number);
+                return (
+                  <AudioAssetCard
+                    key={section.id}
+                    title={`Section ${section.number}`}
+                    asset={signed || null}
+                    canonicalPath={section.audioStoragePath}
+                    description={`${section.title} · ${section.exerciseCount} bài tập`}
+                  >
+                    {!hideAudioUpload ? (
+                      <FileDrop label={section.audioReady ? 'Thay audio part' : 'Tải audio part'} accept=".mp3,audio/mpeg" disabled={Boolean(busy)} onFile={(file) => void uploadAudio(file, section.number)} />
+                    ) : null}
+                  </AudioAssetCard>
+                );
+              })}
+            </div>
+            {selectedMode === 'parts_auto_assembled' ? (
+              <div className={styles.assembleRow}>
+                <div>
+                  <strong>Bản âm thanh đã ghép</strong>
+                  <p>{requiredPartsReady ? 'Đủ 4 phần để tạo giọng đọc chuyển tiếp và ghép audio.' : 'Máy chủ yêu cầu đủ phần 1–4 có audio.'}</p>
+                  {audioValue?.assembled.signedUrl ? (
+                    <audio controls preload="metadata" src={audioValue.assembled.signedUrl}>Trình duyệt không hỗ trợ audio.</audio>
+                  ) : null}
+                </div>
+                <Button variant="primary" type="button" disabled={Boolean(busy) || !requiredPartsReady} onClick={() => void assemble()}>
+                  {busy === 'assemble' ? 'Đang ghép audio…' : 'Render & assemble'}
+                </Button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        <div className={cx(styles.publishGate, publishGate.ok ? styles.gateReady : styles.gateBlocked)}>
+          <div>
+            <strong>{publishGate.ok ? 'Có thể phát hành' : 'Chưa đạt điều kiện phát hành'}</strong>
+            <p>{publishGate.reason}</p>
+          </div>
+          <Button variant="primary" type="button" disabled={Boolean(busy) || !publishGate.ok || current.status === 'published'} onClick={() => setAction({ kind: 'status', status: 'published' })}>
+            {current.status === 'published' ? 'Đang phát hành' : 'Phát hành test'}
+          </Button>
+        </div>
+      </AdminV2Section>
 
-    <section id="sections" className="altd-card" aria-labelledby="altd-sections-title"><div className="altd-section-head"><div><p className="alc-eyebrow">Quản lý nội dung</p><h2 id="altd-sections-title">Các phần và bài tập</h2></div><span>{current.sections.filter((section) => section.audioReady).length}/{current.sections.length} phần có audio</span></div>{current.sections.length ? <div className="altd-section-grid">{current.sections.map((section) => <article key={section.id}><div><span>S{section.number}</span><span className={`adm-status-pill ${statusClass(section.status)}`}>{LISTENING_TEST_STATUS_LABEL[section.status]}</span></div><h3>{section.title}</h3><p>{section.audioReady ? '✓ Có audio' : 'Chưa có audio'} · {section.exerciseCount} bài tập</p><a className="adm-btn-secondary" href={`/admin/listening/content/${encodeURIComponent(section.id)}`}>Mở chi tiết nội dung ↗</a></article>)}</div> : <div className="altd-empty"><strong>Chưa có phần bài chuẩn</strong><span>Nhập lại bộ đề trước khi tải audio hoặc phát hành.</span></div>}</section>
+      <section id="sections" className={cx('altd-card', adminV2Styles.section)} aria-labelledby="altd-sections-title">
+        <div className={adminV2Styles.sectionHead}>
+          <div>
+            <p className={adminV2Styles.eyebrow}>Quản lý nội dung</p>
+            <h2 id="altd-sections-title" className={adminV2Styles.sectionTitle}>Các phần và bài tập</h2>
+          </div>
+          <span className={adminV2Styles.pill}>
+            {current.sections.filter((section) => section.audioReady).length}/{current.sections.length} phần có audio
+          </span>
+        </div>
+        {current.sections.length ? (
+          <div className={styles.sectionGrid}>
+            {current.sections.map((section) => (
+              <article key={section.id} className={styles.sectionCard}>
+                <div className={styles.sectionCardHead}>
+                  <span className={adminV2Styles.pill}>S{section.number}</span>
+                  <span className={cx('adm-status-pill', statusClass(section.status), adminV2Styles.pill, pillToneClass(section.status))}>
+                    {LISTENING_TEST_STATUS_LABEL[section.status]}
+                  </span>
+                </div>
+                <h3>{section.title}</h3>
+                <p>{section.audioReady ? '✓ Có audio' : 'Chưa có audio'} · {section.exerciseCount} bài tập</p>
+                <a className={adminV2Styles.actionLink} href={`/admin/listening/content/${encodeURIComponent(section.id)}`}>Mở chi tiết nội dung ↗</a>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <PageState kind="empty" title="Chưa có phần bài chuẩn" body="Nhập lại bộ đề trước khi tải audio hoặc phát hành." />
+        )}
+      </section>
 
-    {!!current.cues.length && <section className="altd-card" aria-labelledby="altd-cues-title"><div className="altd-section-head"><div><p className="alc-eyebrow">Dòng thời gian ghép âm</p><h2 id="altd-cues-title">Các mốc thời gian</h2></div><span>{current.cues.length} mốc</span></div><div className="altd-table-wrap" role="region" aria-label="Cue points" tabIndex={0}><table><thead><tr><th>Loại</th><th>Phần</th><th>Thời điểm</th></tr></thead><tbody>{current.cues.map((cue, index) => <tr key={`${cue.type}-${cue.timestampSeconds}-${index}`}><td>{cue.type}</td><td>{cue.sectionNumber ?? '—'}</td><td>{cue.timestampSeconds.toFixed(2)}s</td></tr>)}</tbody></table></div></section>}
+      {current.cues.length ? (
+        <AdminV2Section id="altd-cues-title" eyebrow="Dòng thời gian ghép âm" title="Các mốc thời gian" aside={<span className={adminV2Styles.pill}>{current.cues.length} mốc</span>}>
+          <div className={cx(adminV2Styles.tableWrap, styles.tableWrap)} role="region" aria-label="Cue points" tabIndex={0}>
+            <table className={adminV2Styles.table}>
+              <thead><tr><th>Loại</th><th>Phần</th><th>Thời điểm</th></tr></thead>
+              <tbody>
+                {current.cues.map((cue, index) => (
+                  <tr key={`${cue.type}-${cue.timestampSeconds}-${index}`}>
+                    <td>{cue.type}</td>
+                    <td>{cue.sectionNumber ?? '—'}</td>
+                    <td>{cue.timestampSeconds.toFixed(2)}s</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </AdminV2Section>
+      ) : null}
 
-    {!!current.planExercises.length && <section className="altd-card" aria-labelledby="altd-maps-title"><div className="altd-section-head"><div><p className="alc-eyebrow">Hình minh họa sơ đồ</p><h2 id="altd-maps-title">Hình map</h2></div><span>Manual upload · $0 API</span></div><div className="altd-map-grid">{current.planExercises.map((exercise) => { const preview = mapPreviews[exercise.id]; const selection = mapSelections[exercise.id]; return <article key={exercise.id} className="altd-map-card"><div className="altd-map-card__head"><div><strong>Phần {exercise.sectionNumber}</strong><small>{exercise.letterOptions.join(' · ') || 'Nhãn sơ đồ'}</small></div><span className={`altd-source is-${exercise.mapImageSource || 'missing'}`}>{exercise.hasMapImage ? exercise.mapImageSource === 'manual_upload' ? 'Manual upload' : `API${exercise.mapImageModel ? ` · ${exercise.mapImageModel}` : ''}` : 'Chưa có hình'}</span></div>{exercise.hasMapImage && preview?.phase === 'loading' && <div className="altd-map-state" role="status">Đang tạo liên kết xem trước…</div>}{exercise.hasMapImage && preview?.phase === 'error' && <div className="altd-inline-error" role="alert">Có storage record nhưng không mở được preview: {preview.message}</div>}{preview?.phase === 'ready' && <img className="altd-map-image" src={preview.url} alt={`Sơ đồ phần ${exercise.sectionNumber}`} />}{selection && <div className="altd-map-selection"><img src={selection.url} alt={`Ảnh chờ tải lên cho phần ${exercise.sectionNumber}`} /><span>{selection.file.name} · {formatListeningBytes(selection.file.size)}</span></div>}<FileDrop label={exercise.hasMapImage ? 'Chọn ảnh thay thế' : 'Chọn ảnh map'} accept="image/png,image/jpeg,image/webp" disabled={Boolean(busy)} onFile={(file) => chooseMapFile(exercise.id, file)} />{selection && <div className="altd-map-actions"><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => clearMapFile(exercise.id)}>Hủy file</button><button className="adm-btn-primary" type="button" disabled={Boolean(busy)} onClick={() => void uploadMap(exercise)}>{busy === `map-${exercise.id}` ? 'Đang tải lên…' : 'Xác nhận upload · $0'}</button></div>}{exercise.hasMapImage && <button className="adm-btn-danger" type="button" disabled={Boolean(busy)} onClick={() => setAction({ kind: 'delete-map', exercise })}>Xóa hình hiện tại</button>}</article>; })}</div></section>}
+      {current.planExercises.length ? (
+        <AdminV2Section id="altd-maps-title" eyebrow="Hình minh họa sơ đồ" title="Hình map" aside={<span className={adminV2Styles.pill}>Manual upload · $0 API</span>}>
+          <div className={styles.mapGrid}>
+            {current.planExercises.map((exercise) => {
+              const preview = mapPreviews[exercise.id];
+              const selection = mapSelections[exercise.id];
+              return (
+                <article key={exercise.id} className={styles.mapCard}>
+                  <div className={styles.mapCardHead}>
+                    <div>
+                      <strong>Phần {exercise.sectionNumber}</strong>
+                      <small>{exercise.letterOptions.join(' · ') || 'Nhãn sơ đồ'}</small>
+                    </div>
+                    <span className={cx(adminV2Styles.pill, exercise.hasMapImage && adminV2Styles.pillOk)}>
+                      {exercise.hasMapImage ? exercise.mapImageSource === 'manual_upload' ? 'Manual upload' : `API${exercise.mapImageModel ? ` · ${exercise.mapImageModel}` : ''}` : 'Chưa có hình'}
+                    </span>
+                  </div>
+                  {exercise.hasMapImage && preview?.phase === 'loading' ? <PageState kind="loading" title="Đang tạo liên kết xem trước…" /> : null}
+                  {exercise.hasMapImage && preview?.phase === 'error' ? (
+                    <div className={styles.inlineError} role="alert">Có storage record nhưng không mở được preview: {preview.message}</div>
+                  ) : null}
+                  {preview?.phase === 'ready' ? <img className={styles.mapImage} src={preview.url} alt={`Sơ đồ phần ${exercise.sectionNumber}`} /> : null}
+                  {selection ? (
+                    <div className={styles.mapSelection}>
+                      <img src={selection.url} alt={`Ảnh chờ tải lên cho phần ${exercise.sectionNumber}`} />
+                      <span>{selection.file.name} · {formatListeningBytes(selection.file.size)}</span>
+                    </div>
+                  ) : null}
+                  <FileDrop label={exercise.hasMapImage ? 'Chọn ảnh thay thế' : 'Chọn ảnh map'} accept="image/png,image/jpeg,image/webp" disabled={Boolean(busy)} onFile={(file) => chooseMapFile(exercise.id, file)} />
+                  {selection ? (
+                    <div className={styles.rowActions}>
+                      <Button variant="secondary" type="button" disabled={Boolean(busy)} onClick={() => clearMapFile(exercise.id)}>Hủy file</Button>
+                      <Button variant="primary" type="button" disabled={Boolean(busy)} onClick={() => void uploadMap(exercise)}>
+                        {busy === `map-${exercise.id}` ? 'Đang tải lên…' : 'Xác nhận upload · $0'}
+                      </Button>
+                    </div>
+                  ) : null}
+                  {exercise.hasMapImage ? (
+                    <Button variant="danger" type="button" disabled={Boolean(busy)} onClick={() => setAction({ kind: 'delete-map', exercise })}>
+                      Xóa hình hiện tại
+                    </Button>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        </AdminV2Section>
+      ) : null}
 
-    <section className="altd-card altd-publication" aria-labelledby="altd-publication-title"><div><p className="alc-eyebrow">Vòng đời phát hành</p><h2 id="altd-publication-title">Trạng thái đề tổng</h2><p>Thay đổi ở đây chỉ áp dụng cho đề tổng. “Lưu trữ toàn bundle” trong vùng nguy hiểm mới lưu trữ cả các phần.</p></div><div>{(['draft', 'published', 'archived'] as Status[]).map((status) => <button key={status} className={status === 'archived' ? 'adm-btn-danger' : status === 'published' ? 'adm-btn-primary' : 'adm-btn-secondary'} type="button" disabled={Boolean(busy) || current.status === status || (status === 'published' && !publishGate.ok)} onClick={() => setAction({ kind: 'status', status })}>{LISTENING_TEST_STATUS_LABEL[status]}</button>)}</div></section>
+      <AdminV2Section id="altd-publication-title" eyebrow="Vòng đời phát hành" title="Trạng thái đề tổng">
+        <p className={adminV2Styles.muted}>
+          Thay đổi ở đây chỉ áp dụng cho đề tổng. “Lưu trữ toàn bundle” trong vùng nguy hiểm mới lưu trữ cả các phần.
+        </p>
+        <div className={styles.rowActions}>
+          {(['draft', 'published', 'archived'] as Status[]).map((status) => (
+            <Button
+              key={status}
+              variant={status === 'archived' ? 'danger' : status === 'published' ? 'primary' : 'secondary'}
+              type="button"
+              disabled={Boolean(busy) || current.status === status || (status === 'published' && !publishGate.ok)}
+              onClick={() => setAction({ kind: 'status', status })}
+            >
+              {LISTENING_TEST_STATUS_LABEL[status]}
+            </Button>
+          ))}
+        </div>
+      </AdminV2Section>
 
-    <section className="altd-card altd-danger" aria-labelledby="altd-danger-title"><div><p className="alc-eyebrow">Vùng nguy hiểm</p><h2 id="altd-danger-title">Xóa và lưu trữ</h2><p>Hai hành động này khác nhau: lưu trữ vẫn giữ lịch sử; xóa vĩnh viễn sẽ xóa cả bài làm và không thể hoàn tác.</p></div><div className="altd-danger__actions"><article><strong>Lưu trữ toàn bundle</strong><p>Lưu trữ đề tổng và mọi phần; giữ nguyên audio, bài tập và lịch sử làm bài.</p><button className="adm-btn-danger" type="button" disabled={Boolean(busy)} onClick={() => setAction({ kind: 'archive' })}>Lưu trữ toàn bundle</button></article><article><strong>Xóa vĩnh viễn</strong><p>Xóa test, sections, exercises, attempts và dọn storage best-effort.</p><button className="adm-btn-danger" type="button" disabled={Boolean(busy)} onClick={() => { setHardDeleteText(''); setAction({ kind: 'hard-delete' }); }}>Xóa vĩnh viễn</button></article></div></section>
+      <section className={cx('altd-card altd-danger', adminV2Styles.section, styles.dangerZone)} aria-labelledby="altd-danger-title">
+        <div>
+          <p className={adminV2Styles.eyebrow}>Vùng nguy hiểm</p>
+          <h2 id="altd-danger-title" className={adminV2Styles.sectionTitle}>Xóa và lưu trữ</h2>
+          <p className={adminV2Styles.muted}>
+            Hai hành động này khác nhau: lưu trữ vẫn giữ lịch sử; xóa vĩnh viễn sẽ xóa cả bài làm và không thể hoàn tác.
+          </p>
+        </div>
+        <div className={styles.dangerGrid}>
+          <article className={styles.dangerCard}>
+            <strong>Lưu trữ toàn bundle</strong>
+            <p>Lưu trữ đề tổng và mọi phần; giữ nguyên audio, bài tập và lịch sử làm bài.</p>
+            <Button variant="danger" type="button" disabled={Boolean(busy)} onClick={() => setAction({ kind: 'archive' })}>Lưu trữ toàn bundle</Button>
+          </article>
+          <article className={styles.dangerCard}>
+            <strong>Xóa vĩnh viễn</strong>
+            <p>Xóa test, sections, exercises, attempts và dọn storage best-effort.</p>
+            <Button variant="danger" type="button" disabled={Boolean(busy)} onClick={() => { setHardDeleteText(''); setAction({ kind: 'hard-delete' }); }}>Xóa vĩnh viễn</Button>
+          </article>
+        </div>
+      </section>
 
-
-    <Dialog open={Boolean(action)} title={actionTitle(action, current.testId)} description={actionDescription(action)} busy={Boolean(busy)} onClose={() => { setAction(null); setHardDeleteText(''); }} actions={<><button className="adm-btn-secondary" type="button" disabled={Boolean(busy)} onClick={() => { setAction(null); setHardDeleteText(''); }}>Hủy</button><button className={action?.kind === 'status' && action.status !== 'archived' ? 'adm-btn-primary' : 'adm-btn-danger'} type="button" disabled={Boolean(busy) || (action?.kind === 'hard-delete' && hardDeleteText !== current.testId)} onClick={() => void confirmAction()}>{busy ? 'Đang đối chiếu…' : action?.kind === 'hard-delete' ? 'Xóa vĩnh viễn' : 'Xác nhận thay đổi'}</button></>}>
-      {action?.kind === 'hard-delete' && <label className="altd-confirm-field"><span>Nhập chính xác <code>{current.testId}</code></span><input autoComplete="off" value={hardDeleteText} onChange={(event) => setHardDeleteText(event.target.value)} /></label>}
-    </Dialog>
-  </main>;
+      <Dialog
+        open={Boolean(action)}
+        title={actionTitle(action, current.testId)}
+        busy={Boolean(busy)}
+        onClose={() => { setAction(null); setHardDeleteText(''); }}
+        actions={
+          <div className={styles.rowActions}>
+            <Button variant="secondary" type="button" disabled={Boolean(busy)} onClick={() => { setAction(null); setHardDeleteText(''); }}>Hủy</Button>
+            <Button
+              variant={action?.kind === 'status' && action.status !== 'archived' ? 'primary' : 'danger'}
+              type="button"
+              disabled={Boolean(busy) || (action?.kind === 'hard-delete' && hardDeleteText !== current.testId)}
+              onClick={() => void confirmAction()}
+            >
+              {busy ? 'Đang đối chiếu…' : action?.kind === 'hard-delete' ? 'Xóa vĩnh viễn' : 'Xác nhận thay đổi'}
+            </Button>
+          </div>
+        }
+      >
+        <p className={styles.dialogCopy}>{actionDescription(action)}</p>
+        {action?.kind === 'hard-delete' ? (
+          <label className={styles.confirmField}>
+            <span>Nhập chính xác <code className={adminV2Styles.code}>{current.testId}</code></span>
+            <input autoComplete="off" value={hardDeleteText} onChange={(event) => setHardDeleteText(event.target.value)} />
+          </label>
+        ) : null}
+      </Dialog>
+    </AdminV2Page>
+  );
 }
 
 function FileDrop({ label, accept, disabled, onFile }: { label: string; accept: string; disabled: boolean; onFile: (file: File) => void }) {
@@ -302,11 +597,27 @@ function FileDrop({ label, accept, disabled, onFile }: { label: string; accept: 
     event.preventDefault();
     if (!disabled) { const file = event.dataTransfer.files?.[0]; if (file) onFile(file); }
   };
-  return <label className={`altd-drop${disabled ? ' is-disabled' : ''}`} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}><span>{label}</span><small>Kéo thả hoặc chọn file</small><input type="file" accept={accept} disabled={disabled} onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); event.target.value = ''; }} /></label>;
+  return (
+    <label className={cx(styles.drop, disabled && styles.dropDisabled)} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+      <span>{label}</span>
+      <small>Kéo thả hoặc chọn file</small>
+      <input type="file" accept={accept} disabled={disabled} onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); event.target.value = ''; }} />
+    </label>
+  );
 }
 
 function AudioAssetCard({ title, asset, canonicalPath, description, children }: { title: string; asset: AudioAsset | null; canonicalPath: string | null; description: string; children: ReactNode }) {
-  return <article className="altd-audio-asset"><div><strong>{title}</strong><p>{canonicalPath || 'Chưa có storage path'}</p><small>{description}</small></div>{asset?.signedUrl && <audio controls preload="metadata" src={asset.signedUrl}>Trình duyệt không hỗ trợ audio.</audio>}{children}</article>;
+  return (
+    <article className={styles.audioAsset}>
+      <div>
+        <strong>{title}</strong>
+        <p>{canonicalPath || 'Chưa có storage path'}</p>
+        <small>{description}</small>
+      </div>
+      {asset?.signedUrl ? <audio controls preload="metadata" src={asset.signedUrl}>Trình duyệt không hỗ trợ audio.</audio> : null}
+      {children}
+    </article>
+  );
 }
 
 function actionTitle(action: Action | null, testId: string) {

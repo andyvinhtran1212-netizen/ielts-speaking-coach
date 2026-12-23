@@ -132,7 +132,7 @@ test('dynamic route is admin-gated and tests inventory owns its native detail li
 });
 
 test('delayed sections anchor scrolls after canonical data renders', () => {
-  assert.match(CLIENT, /<section id="sections" className="altd-card"/);
+  assert.match(CLIENT, /<section id="sections" className=\{cx\('altd-card'/);
   assert.match(CLIENT, /window\.location\.hash !== '#sections'/);
   assert.match(CLIENT, /target\.scrollIntoView\(\{ block: 'start' \}\)/);
   assert.match(CLIENT, /window\.addEventListener\('hashchange', scrollToSectionHash\)/);
@@ -162,9 +162,9 @@ test('hard delete uses typed confirmation and exact cascade ACK', () => {
   // LEGACYJS-0075 W1, ported from admin-progressive-loading-toggle: the danger
   // zone renders only after a canonical read; loading and failed reads return
   // before it, so archive/hard-delete never appear over un-loaded data.
-  const loading = CLIENT.indexOf("if (!current && !banner) return <main");
-  const failed = CLIENT.indexOf("if (!current) return <main");
-  const danger = CLIENT.indexOf('className="altd-card altd-danger"');
+  const loading = CLIENT.indexOf("if (!current && !banner) return <AdminV2Page");
+  const failed = CLIENT.indexOf("if (!current) return <AdminV2Page");
+  const danger = CLIENT.indexOf("className={cx('altd-card altd-danger'");
   assert.ok(loading > 0 && failed > loading && danger > failed, 'danger zone must follow the loading and failed-read early returns');
   assert.match(CLIENT, /hardDeleteText !== current\.testId/);
   assert.match(CLIENT, /normalizeListeningHardDeleteAck/);
