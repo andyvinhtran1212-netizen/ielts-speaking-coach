@@ -106,7 +106,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/listening/__init__.py", "_resolve_attempt_target", "body.mode; exercise_row['exercise_type']"): (1, VALIDATED + " (only caller checks body.mode against the 4 modes first; exercise_type is DB data)"),
     ("routers/listening/admin_audit.py", "admin_edit_exercise_question", "s; e"): (1, TYPED_INT + " (`s`/`e` are float() of the window)"),
     ("routers/listening/__init__.py", "admin_upsert_listening_exercise", "str(exc)"): (1, "ResponsePolicyError messages are constants"),
-    ("routers/listening/attempts.py", "check_listening_practice_answer", "body.q_num"): (1, TYPED_INT),
+    ("routers/listening/attempts.py", "_check_listening_practice_answer_sync", "body.q_num"): (1, TYPED_INT),
     ("routers/listening/student_fulltest.py", "get_published_listening_test", "str(exc)"): (2, "validate_class_item_for_test: ItemNotFoundError, TaskMismatchError and DeadlinePassedError messages are constants"),
     ("routers/listening/dictation.py", "grade_listening_test_dictation", "body.sentence_idx"): (1, TYPED_INT),
     ("routers/listening/attempts.py", "start_listening_test_attempt", "str(exc)"): (2, "class-item gate errors are constants or name server-side task fields"),
