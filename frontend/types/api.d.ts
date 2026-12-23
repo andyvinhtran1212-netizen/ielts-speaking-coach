@@ -16173,6 +16173,7 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            selected_item?: components["schemas"]["AdminExamPickerRow"] | null;
         };
         /** AdminExamPickerRow */
         AdminExamPickerRow: {
@@ -48300,6 +48301,8 @@ export interface operations {
                 status?: string;
                 search?: string;
                 test_type?: string;
+                include_exam_copies?: boolean;
+                exam_copies_only?: boolean;
                 limit?: number;
                 offset?: number;
             };
@@ -49621,6 +49624,8 @@ export interface operations {
                 library?: string | null;
                 status?: string | null;
                 identity?: string | null;
+                include_exam_copies?: boolean;
+                exam_copies_only?: boolean;
                 limit?: number;
                 offset?: number;
             };
@@ -55071,7 +55076,10 @@ export interface operations {
     };
     available_reading_tests_admin_mock_exams_reading_tests_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_exam_copies?: boolean;
+                selected_id?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -55107,6 +55115,8 @@ export interface operations {
                 q?: string;
                 limit?: number;
                 offset?: number;
+                include_exam_copies?: boolean;
+                selected_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
