@@ -586,6 +586,10 @@ def _norm_str(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _is_missing_text(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and value.strip() == "")
+
+
 def classify_reading_import_diff(
     existing_passages: list[dict],
     existing_questions: list[dict],
@@ -674,6 +678,7 @@ def classify_reading_import_diff(
 
     updates: list[dict[str, Any]] = []
     changed_fields: set[str] = set()
+    kept_missing_solution_keys: set[tuple[str, int]] = set()
     for key, ex_q in ex_q_by_key.items():
         in_q = in_q_by_key[key]
         if _norm_str(ex_q.get("question_type")) != _norm_str(in_q.get("question_type")):
@@ -696,15 +701,31 @@ def classify_reading_import_diff(
         if ex_q.get("answer") != in_q.get("answer"):
             row_update["answer"] = in_q.get("answer")
             changed_fields.add("answer")
-        if _norm_str(ex_q.get("explanation")) != _norm_str(in_q.get("explanation")):
-            row_update["explanation"] = _norm_str(in_q.get("explanation"))
+        ex_exp = _norm_str(ex_q.get("explanation"))
+        raw_in_exp = in_q.get("explanation")
+        if _is_missing_text(raw_in_exp):
+            if ex_exp.strip() != "":
+                kept_missing_solution_keys.add(key)
+        elif ex_exp != _norm_str(raw_in_exp):
+            row_update["explanation"] = _norm_str(raw_in_exp)
             changed_fields.add("explanation")
         # Bug 8 / D-895: V1 mig 521 now accepts `solution` directly on reading_test in-place edit.
-        if ex_payload.get("solution") != in_payload.get("solution"):
-            row_update["solution"] = in_payload.get("solution")
+        ex_sol = ex_payload.get("solution")
+        raw_in_sol = in_payload.get("solution") if "solution" in in_payload else None
+        if _is_missing_text(raw_in_sol):
+            if not _is_missing_text(ex_sol):
+                kept_missing_solution_keys.add(key)
+        elif ex_sol != raw_in_sol:
+            row_update["solution"] = raw_in_sol
             changed_fields.add("solution")
         if len(row_update) > 1:
             updates.append(row_update)
+
+    warnings: list[str] = []
+    if kept_missing_solution_keys:
+        warnings.append(
+            f"Tệp không có lời giải cho {len(kept_missing_solution_keys)} câu, giữ lời giải hiện có"
+        )
 
     if unsupported_fields:
         return {
@@ -712,22 +733,25 @@ def classify_reading_import_diff(
             "unsupported_fields": sorted(unsupported_fields),
             "changed_fields": sorted(changed_fields | unsupported_fields),
             "updates": [],
+            "warnings": warnings,
         }
 
     if not updates:
-        return {"mode": "identical", "updates": []}
+        return {"mode": "identical", "updates": [], "warnings": warnings}
     if changed_fields == {"answer"}:
         return {
             "mode": "answer_key_only",
             "updates": updates,
             "changed_fields": ["answer"],
             "change_type": "answer_key_fix",
+            "warnings": warnings,
         }
     return {
         "mode": "in_place_edit",
         "updates": updates,
         "changed_fields": sorted(changed_fields),
         "change_type": "in_place_edit",
+        "warnings": warnings,
     }
 
 

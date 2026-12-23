@@ -1142,11 +1142,60 @@ def test_r3_bug8_reading_solution_only_uses_in_place_edit_with_solution_key():
     assert diff["updates"] == [{"id": "q1", "solution": {"steps": ["new"]}}]
 
 
+def test_r4_missing_or_empty_solution_and_explanation_are_kept():
+    from services.content_versions import classify_reading_import_diff
+
+    ex_test = {
+        "title": "Sol Keep", "module": "academic", "time_limit_minutes": 60,
+        "passage_count": 1, "total_questions": 1, "band_target": 6.5, "status": "published",
+    }
+    ex_p = [{"id": "p1", "slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "Body", "word_count": 10, "estimated_minutes": 5, "topic_tags": [], "metadata": {}}]
+    ex_q = [{
+        "id": "q1", "passage_id": "p1", "q_num": 1, "question_type": "completion",
+        "prompt": "Q1", "payload": {"solution": {"steps": ["keep"]}},
+        "answer": {"answer": "A"}, "skill_tag": "detail", "sub_skill": "",
+        "explanation": "Keep explanation", "order_num": 1,
+    }]
+
+    # (a) Missing/empty both solution and explanation, everything else identical -> no write + warning
+    plan_same = {
+        "test_row": dict(ex_test),
+        "passage_rows": [{k: v for k, v in ex_p[0].items() if k != "id"}],
+        "passage_questions": [("p1", [{
+            **{k: v for k, v in ex_q[0].items() if k not in ("id", "passage_id")},
+            "payload": {},
+            "explanation": "",
+        }])],
+    }
+    diff_same = classify_reading_import_diff(ex_p, ex_q, plan_same, existing_test=ex_test)
+    assert diff_same["mode"] == "identical"
+    assert diff_same["updates"] == []
+    assert diff_same["warnings"] == ["Tệp không có lời giải cho 1 câu, giữ lời giải hiện có"]
+
+    # (b) Answer changed + missing/empty solution and explanation -> answer-only update + warning
+    plan_ans = {
+        "test_row": dict(ex_test),
+        "passage_rows": [{k: v for k, v in ex_p[0].items() if k != "id"}],
+        "passage_questions": [("p1", [{
+            **{k: v for k, v in ex_q[0].items() if k not in ("id", "passage_id")},
+            "answer": {"answer": "B"},
+            "payload": {"solution": None},
+            "explanation": None,
+        }])],
+    }
+    diff_ans = classify_reading_import_diff(ex_p, ex_q, plan_ans, existing_test=ex_test)
+    assert diff_ans["mode"] == "answer_key_only"
+    assert diff_ans["changed_fields"] == ["answer"]
+    assert diff_ans["updates"] == [{"id": "q1", "answer": {"answer": "B"}}]
+    assert diff_ans["warnings"] == ["Tệp không có lời giải cho 1 câu, giữ lời giải hiện có"]
+
+
 from tests.test_migration_521_content_versions import pg_schema  # noqa: E402,F401
 
 
 def test_postgres_v2_replace_with_3_submissions_twice_blocked_retry_and_unchanged(pg_schema):
     """Real Postgres RPC check against migration 521 (D-863, D-873, D-895)."""
+    import json
     from tests.test_migration_521_content_versions import SQL, _query, _rewrite_schema
 
     s = pg_schema
@@ -1158,28 +1207,39 @@ def test_postgres_v2_replace_with_3_submissions_twice_blocked_retry_and_unchange
     p1 = _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1') RETURNING id", v1)[0]["id"]
     q1 = _query(f"INSERT INTO {s}.reading_questions (passage_id, q_num, answer, payload) VALUES ($1, 1, '{{\"answer\":\"A\"}}'::jsonb, '{{\"keep\":1}}'::jsonb) RETURNING id", p1)[0]["id"]
     for _ in range(3):
-        _query(f"INSERT INTO {s}.reading_test_attempts (test_id, status) VALUES ($1, 'submitted')", v1)
+        aid = _query(
+            f"INSERT INTO {s}.reading_test_attempts (test_id, user_id, attempt_purpose, status) "
+            f"VALUES ($1, $2, 'practice', 'in_progress') RETURNING id",
+            v1,
+            uuid4(),
+        )[0]["id"]
+        _query(f"UPDATE {s}.reading_test_attempts SET status = 'submitted' WHERE id = $1", aid)
 
     # 1) Replace with 3 submitted attempts -> v2
-    v2 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('RDG-V2PG-DRAFT-1', 'V2', 'draft') RETURNING id")[0]["id"]
+    v2 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status, is_public, exam_only) VALUES ('RDG-V2PG-DRAFT-1', 'V2', 'draft', true, false) RETURNING id")[0]["id"]
     _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1-d1')", v2)
-    r1 = _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r1', 'replace') AS res", v1, v2, actor)[0]["res"]
+    r1 = json.loads(_query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r1', 'replace') AS res", v1, v2, actor)[0]["res"])
     assert r1["new_version_no"] == 2
 
     # 2) Replace a second time -> v3
-    v3 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('RDG-V2PG-DRAFT-2', 'V3', 'draft') RETURNING id")[0]["id"]
+    v3 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status, is_public, exam_only) VALUES ('RDG-V2PG-DRAFT-2', 'V3', 'draft', true, false) RETURNING id")[0]["id"]
     _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1-d2')", v3)
-    r2 = _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r2', 'replace') AS res", v2, v3, actor)[0]["res"]
+    r2 = json.loads(_query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r2', 'replace') AS res", v2, v3, actor)[0]["res"])
     assert r2["new_version_no"] == 3
 
     # 3) Blocked replace raises content_version_blocked, then succeeds after clearing blocker
-    _query(f"INSERT INTO {s}.reading_test_attempts (test_id, status) VALUES ($1, 'in_progress')", v3)
-    v4 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status) VALUES ('RDG-V2PG-DRAFT-3', 'V4', 'draft') RETURNING id")[0]["id"]
+    _query(
+        f"INSERT INTO {s}.reading_test_attempts (test_id, user_id, attempt_purpose, status) "
+        f"VALUES ($1, $2, 'practice', 'in_progress')",
+        v3,
+        uuid4(),
+    )
+    v4 = _query(f"INSERT INTO {s}.reading_tests (test_id, title, status, is_public, exam_only) VALUES ('RDG-V2PG-DRAFT-3', 'V4', 'draft', true, false) RETURNING id")[0]["id"]
     _query(f"INSERT INTO {s}.reading_passages (test_id, passage_order, slug) VALUES ($1, 1, 'rdg-v2pg-p1-d3')", v4)
     with pytest.raises(Exception, match="content_version_blocked"):
         _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r3', 'replace')", v3, v4, actor)
     _query(f"UPDATE {s}.reading_test_attempts SET status = 'submitted' WHERE test_id = $1", v3)
-    r3 = _query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r3', 'replace') AS res", v3, v4, actor)[0]["res"]
+    r3 = json.loads(_query(f"SELECT {s}.fn_replace_content_version('reading_test', $1, $2, $3, 'r3', 'replace') AS res", v3, v4, actor)[0]["res"])
     assert r3["new_version_no"] == 4
 
     # 4) In-place solution edit on v1 logs before and preserves payload.keep
@@ -1187,5 +1247,5 @@ def test_postgres_v2_replace_with_3_submissions_twice_blocked_retry_and_unchange
         f"SELECT {s}.fn_apply_content_in_place_edit('reading_test', $1, $2::jsonb, ARRAY['solution'], 'in_place_edit', 'sol', $3)",
         v1, f'[{{"id":"{q1}","solution":{{"steps":["new"]}}}}]', actor,
     )
-    updated_payload = _query(f"SELECT payload FROM {s}.reading_questions WHERE id = $1", q1)[0]["payload"]
+    updated_payload = json.loads(_query(f"SELECT payload FROM {s}.reading_questions WHERE id = $1", q1)[0]["payload"])
     assert updated_payload["keep"] == 1 and updated_payload["solution"] == {"steps": ["new"]}

@@ -1317,6 +1317,7 @@ async def _commit_l3_parsed(
                             existing_test=ex_row,
                             incoming_test_type=test_type,
                         )
+                        result["warnings"].extend(diff.get("warnings") or [])
                         if diff["mode"] == "identical":
                             result["warnings"].append(
                                 "Nội dung giống hệt bản hiện tại — không cần ghi thêm bản mới."
@@ -1449,6 +1450,7 @@ async def _commit_l3_parsed(
                 existing_test=ex_row,
                 incoming_test_type=test_type,
             )
+            result["warnings"].extend(diff.get("warnings") or [])
             if diff["mode"] == "identical":
                 result["committed_id"] = existing_id
                 result["action"] = "unchanged"
