@@ -349,9 +349,10 @@ def check_reading_test_duplicates(
     for hit in code_hits:
         matches.append(_public_match(hit))
         if hit["exact"]:
-            warnings.append(
-                f"Mã '{hit['ma_trung']}' đã có (status={hit['status']}), nhập sẽ ghi đè đề này."
-            )
+            if hit["status"] != "archived":
+                warnings.append(
+                    f"Mã '{hit['ma_trung']}' đã có (status={hit['status']}), nhập sẽ ghi đè đề này."
+                )
         else:
             warnings.append(
                 f"Mã chỉ khác chữ hoa thường với '{hit['ma_trung']}', nhập sẽ tạo đề mới."
