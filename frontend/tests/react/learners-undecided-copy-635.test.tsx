@@ -1,7 +1,7 @@
 // Mục 635 (D-758): distinguish unconfirmed course-lesson hand-ins from real
 // read failures across all four admin screens (directory, quick-view drawer,
 // profile overview, and Việc cần làm).
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ search: '', push: vi.fn(), replace: vi.fn() }));
@@ -174,9 +174,11 @@ describe('Mục 635: unconfirmed course work copy', () => {
 
     render(<AdminLearnerProfile learnerRef={U1} />);
     await screen.findByRole('region', { name: 'Tóm tắt học viên Nguyễn Lan' });
-    expect(screen.queryByText(/Chưa đọc được/)).toBeNull();
     expect(screen.getByText('Chưa xác định được (có bài chưa rõ đã nộp)')).toBeTruthy();
-    expect(screen.getAllByText('Có bài trong khoá chưa rõ đã nộp hay chưa, nên chưa tính số bài quá hạn.').length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => {
+      expect(screen.getAllByText('Có bài trong khoá chưa rõ đã nộp hay chưa, nên chưa tính số bài quá hạn.').length).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.queryByText(/Chưa đọc được/)).toBeNull();
   });
 
   it('AdminTodo treats assignments_unconfirmed as a plain note without hiding empty-state copy', async () => {
