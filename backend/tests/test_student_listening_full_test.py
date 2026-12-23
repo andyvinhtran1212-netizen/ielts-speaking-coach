@@ -238,6 +238,7 @@ class _Q:
         self._mode = "select"
         self._payload = None
         self._eq: list[tuple[str, object]] = []
+        self._neq: list[tuple[str, object]] = []
         self._in: list[tuple[str, list]] = []
         self._is: list[tuple[str, object]] = []
         self._gt: list[tuple[str, object]] = []
@@ -248,6 +249,7 @@ class _Q:
     def update(self, p): self._mode = "update"; self._payload = p; return self
     def delete(self): self._mode = "delete"; return self
     def eq(self, c, v): self._eq.append((c, v)); return self
+    def neq(self, c, v): self._neq.append((c, v)); return self
     def in_(self, c, vs): self._in.append((c, list(vs))); return self
     # PostgREST `.is_(col, "null")` — how the standalone resume lookup excludes
     # mock attempts. Modelled rather than stubbed so the test exercises the real
@@ -280,6 +282,9 @@ class _Q:
     def _match(self, r):
         for c, v in self._eq:
             if not self._eq_holds(r.get(c), v):
+                return False
+        for c, v in self._neq:
+            if self._eq_holds(r.get(c), v):
                 return False
         for c, vs in self._in:
             if r.get(c) not in vs:

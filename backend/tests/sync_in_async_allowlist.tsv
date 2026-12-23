@@ -276,7 +276,7 @@ routers/admin_reading.py::admin_upload_diagram_image::routers.admin_reading._sig
 routers/admin_reading.py::admin_upload_diagram_image::services.reading_image.upload_diagram_image	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_reading.py::import_reading_content::db.execute	5	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_reading.py::import_reading_content::routers.admin_reading._check_image_url_reachable	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::list_reading_content::db.execute	3	G6	Existing inline sync DB execution; offload in G6.
+routers/admin_reading.py::list_reading_content::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_reading.py::list_reading_content::routers.admin_reading._l3_test_rows	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_staff_security.py::admin_revoke_staff_sessions::services.staff_security.read_privilege_row	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_staff_security.py::admin_set_staff_active::routers.admin_staff_security._reban_if_still_suspended	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.

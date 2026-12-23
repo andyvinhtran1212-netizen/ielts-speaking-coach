@@ -27,6 +27,18 @@ class _WindowQuery:
         self.filters.append(lambda row: row.get(field) == value)
         return self
 
+    def neq(self, field, value):
+        self.filters.append(lambda row: row.get(field) != value)
+        return self
+
+    def limit(self, n):
+        self.start, self.end = 0, max(int(n) - 1, 0)
+        return self
+
+    def gt(self, field, value):
+        self.filters.append(lambda row: str(row.get(field) or '') > str(value))
+        return self
+
     def contains(self, field, values):
         self.filters.append(lambda row: all(v in row.get(field, []) for v in values))
         return self

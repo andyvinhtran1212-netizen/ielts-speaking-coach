@@ -87,6 +87,11 @@ class _FakeQuery:
         self.not_mode = False
         return self
 
+    def like(self, col, pattern):
+        self.filters.append(("like", col, pattern, self.not_mode))
+        self.not_mode = False
+        return self
+
     def or_(self, expr):
         self.filters.append(("or", expr, None, self.not_mode))
         self.not_mode = False
@@ -100,6 +105,7 @@ class _FakeQuery:
         return self
 
     def range(self, start, end):
+        self.range_bounds = (int(start), int(end))
         return self
 
     def _matches(self, row: dict) -> bool:
@@ -117,6 +123,9 @@ class _FakeQuery:
                 ok = (rval is None) if val in ("null", None) else (rval == val)
             elif kind == "gt":
                 ok = str(rval or "") > str(val)
+            elif kind == "like":
+                prefix = str(val).rstrip("%")
+                ok = str(rval or "").startswith(prefix)
             else:
                 ok = True
             if neg:
@@ -132,6 +141,10 @@ class _FakeQuery:
             total = len(matched)
             if self.limit_n == 0:
                 return SimpleNamespace(data=[], count=total)
+            bounds = getattr(self, "range_bounds", None)
+            if bounds is not None:
+                s, e = bounds
+                matched = matched[s:e + 1]
             if self.limit_n is not None:
                 matched = matched[: self.limit_n]
             return SimpleNamespace(data=matched, count=total)
@@ -303,13 +316,14 @@ def test_reading_commit_answer_key_fix_and_replace_inherit_and_blocked_keeps_dra
                 "id": old_id,
                 "test_id": "RDG-727",
                 "title": "Old",
-                "status": "draft",  # depublished!
+                "module": "academic",
+                "status": "published",
                 "course_level": "C1",
                 "is_public": True,
                 "exam_only": False,
                 "public_practice_enabled": True,
                 "web_explanation_mode": "with_result",
-                "metadata": {"lock": {"password_hash": "h"}, "share": {"token": "t"}},
+                "metadata": {"access": {"locked": True, "password": "secret"}, "share": {"token": "t"}},
             }],
             "reading_passages": [{
                 "id": p1_id,
@@ -383,8 +397,17 @@ def test_reading_commit_answer_key_fix_and_replace_inherit_and_blocked_keeps_dra
             dry_rep = asyncio.run(admin_reading._commit_l3_parsed(parsed, True, {"id": "admin-1"}))
             assert "Sẽ thay bản 1, bản cũ vào lịch sử, giữ 3 bài nộp." in dry_rep["warnings"]
             assert "Bản mới chưa có lời giải web." in dry_rep["warnings"]
+            assert any("mật khẩu" in w for w in dry_rep["warnings"])
 
-            res_rep = asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+            # D2: locked paper MUST 409 without confirm_unlock=True!
+            with pytest.raises(HTTPException) as lock_exc:
+                asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+            assert lock_exc.value.status_code == 409
+            assert "mật khẩu" in str(lock_exc.value.detail)
+
+            res_rep = asyncio.run(
+                admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}, confirm_unlock=True)
+            )
             assert res_rep["action"] == "replaced"
             draft_id = res_rep["committed_id"]
             assert draft_id != old_id
@@ -394,7 +417,7 @@ def test_reading_commit_answer_key_fix_and_replace_inherit_and_blocked_keeps_dra
             assert draft_row["is_public"] is True and draft_row["exam_only"] is False
             assert draft_row["public_practice_enabled"] is True
             assert draft_row["web_explanation_mode"] == "disabled"
-            assert "lock" not in draft_row["metadata"] and "share" not in draft_row["metadata"]
+            assert "access" not in draft_row["metadata"] and "lock" not in draft_row["metadata"] and "share" not in draft_row["metadata"]
             cohort_links = [r for r in db.tables["exam_content_cohorts"] if r["content_id"] == draft_id]
             assert [r["cohort_id"] for r in cohort_links] == [cohort_id]
             # Order check: cohort copy happened BEFORE fn_replace_content_version RPC
@@ -405,7 +428,7 @@ def test_reading_commit_answer_key_fix_and_replace_inherit_and_blocked_keeps_dra
             # 3) Blocked replace raises 409 AND keeps the draft saved!
             db.rpc_handlers["fn_replace_content_version"] = lambda _p, _d: (_ for _ in ()).throw(RuntimeError("content_version_blocked"))
             with pytest.raises(HTTPException) as exc:
-                asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+                asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}, confirm_unlock=True))
             assert exc.value.status_code == 409
             assert exc.value.detail["action"] == "draft_saved"
             saved_draft_id = exc.value.detail["draft_id"]
@@ -461,3 +484,443 @@ def test_fetch_non_current_ids_excludes_only_explicit_non_current():
         ]
     })
     assert cv.fetch_non_current_entity_ids(db, "reading_test") == {old_id, copy_id}
+
+
+# ── Review round 1 regressions (B1-B6, C1-C4, D1-D4, E) ──────────────────────
+
+
+def test_b1_b3_b4_reading_diff_catches_all_fields_unchanged_and_in_place():
+    from services.content_versions import classify_reading_import_diff
+
+    ex_test = {
+        "title": "Demo",
+        "module": "academic",
+        "time_limit_minutes": 60,
+        "passage_count": 1,
+        "total_questions": 1,
+        "band_target": 6.5,
+    }
+    ex_passages = [{
+        "id": "p1",
+        "slug": "p-1",
+        "passage_order": 1,
+        "title": "P1",
+        "body_markdown": "Body",
+        "word_count": 100,
+        "estimated_minutes": 20,
+        "topic_tags": ["tech"],
+        "metadata": {"translation_vi": "Dich cu"},
+    }]
+    ex_questions = [{
+        "id": "q1",
+        "passage_id": "p1",
+        "q_num": 1,
+        "question_type": "completion",
+        "prompt": "Q1",
+        "payload": {"solution": {"steps": ["old"]}},
+        "answer": {"answer": "A", "alternatives": []},
+        "skill_tag": "detail",
+        "sub_skill": "scan",
+        "explanation": "Exp old",
+        "order_num": 1,
+    }]
+    base_plan = {
+        "test_row": dict(ex_test),
+        "passage_rows": [{k: v for k, v in ex_passages[0].items() if k != "id"}],
+        "passage_questions": [("p-1", [{k: v for k, v in ex_questions[0].items() if k not in ("id", "passage_id")}])],
+    }
+
+    # B3: identical -> identical (caller returns action='unchanged', no writes)
+    assert classify_reading_import_diff(
+        ex_passages, ex_questions, base_plan, existing_test=ex_test
+    )["mode"] == "identical"
+
+    # B1: answer + explanation + title + duration -> structural (NOT answer_key_only!)
+    combo = {
+        "test_row": {**ex_test, "title": "New Title", "time_limit_minutes": 45},
+        "passage_rows": base_plan["passage_rows"],
+        "passage_questions": [("p-1", [{
+            **base_plan["passage_questions"][0][1][0],
+            "answer": {"answer": "B", "alternatives": []},
+            "explanation": "Exp new",
+        }])],
+    }
+    assert classify_reading_import_diff(
+        ex_passages, ex_questions, combo, existing_test=ex_test
+    )["mode"] == "structural"
+
+    # B1/B4: answer + explanation only (same test & passage) -> in_place_edit (supported by RPC 521)
+    exp_and_ans = {
+        "test_row": dict(ex_test),
+        "passage_rows": base_plan["passage_rows"],
+        "passage_questions": [("p-1", [{
+            **base_plan["passage_questions"][0][1][0],
+            "answer": {"answer": "B", "alternatives": []},
+            "explanation": "Exp new",
+        }])],
+    }
+    diff_exp = classify_reading_import_diff(
+        ex_passages, ex_questions, exp_and_ans, existing_test=ex_test
+    )
+    assert diff_exp["mode"] == "in_place_edit"
+    assert diff_exp["changed_fields"] == ["answer", "explanation"]
+    assert diff_exp["updates"] == [{
+        "id": "q1",
+        "answer": {"answer": "B", "alternatives": []},
+        "explanation": "Exp new",
+    }]
+
+    # B4: passage metadata only (unsupported by RPC 521) -> unsupported_in_place
+    meta_only = {
+        "test_row": dict(ex_test),
+        "passage_rows": [{**base_plan["passage_rows"][0], "metadata": {"translation_vi": "Dich moi"}}],
+        "passage_questions": base_plan["passage_questions"],
+    }
+    diff_meta = classify_reading_import_diff(
+        ex_passages, ex_questions, meta_only, existing_test=ex_test
+    )
+    assert diff_meta["mode"] == "unsupported_in_place"
+    assert "passage.metadata" in diff_meta["unsupported_fields"]
+
+
+def test_b2_listening_diff_requires_matching_audio_and_section_metadata():
+    from services.content_versions import classify_listening_import_diff
+
+    ex_test = {
+        "title": "Lis 1",
+        "version": "1.0",
+        "band_target": 6.5,
+        "accent_profile": ["uk_rp"],
+        "themes": {"s1": "work"},
+        "cue_points": [{"section": 1, "timestamp_seconds": 10.0}],
+        "test_type": "full",
+        "full_audio_duration_seconds": 600,
+        "full_audio_size_bytes": 100000,
+        "metadata": {"section_offsets": {"S1": 10.0}, "band_conversion": [], "full_audio_sha256": "abc"},
+    }
+    ex_sections = [{
+        "id": "sec1",
+        "section_num": 1,
+        "title": "S1",
+        "transcript": "Hello",
+        "accent_tag": "uk",
+        "cefr_level": "B2",
+        "ielts_section": 1,
+        "topic_tags": ["t1"],
+        "metadata": {"section_offset": 10.0, "dictation_segments": []},
+    }]
+    ex_exercises = [{
+        "id": "ex1",
+        "content_id": "sec1",
+        "exercise_type": "completion",
+        "order_num": 1,
+        "cefr_level": "B2",
+        "payload": {"answer": "cat", "map_image_storage_path": "maps/m1.png"},
+    }]
+    in_sections = [{
+        "section_num": 1,
+        "content_row": {k: v for k, v in ex_sections[0].items() if k != "id"},
+        "exercise_rows": [{
+            "exercise_type": "completion",
+            "order_num": 1,
+            "cefr_level": "B2",
+            "payload": {"answer": "dog"},
+        }],
+    }]
+    in_meta = {
+        "title": "Lis 1",
+        "version": "1.0",
+        "band_target": 6.5,
+        "accent_profile": ["uk_rp"],
+        "themes": {"s1": "work"},
+        "cue_points": [{"section": 1, "timestamp_seconds": 10.0}],
+        "test_type": "full",
+        "full_audio_duration_seconds": 600,
+        "full_audio_size_bytes": 100000,
+        "full_audio_sha256": "abc",
+        "metadata": {"section_offsets": {"S1": 10.0}, "band_conversion": []},
+    }
+
+    # Matching audio + only answer changed -> answer_key_only AND preserves map_image_*
+    d_ans = classify_listening_import_diff(
+        ex_sections, ex_exercises, in_sections, existing_test=ex_test, incoming_test_meta=in_meta
+    )
+    assert d_ans["mode"] == "answer_key_only"
+    assert d_ans["updates"][0]["payload"]["map_image_storage_path"] == "maps/m1.png"
+
+    # Different audio sha256 -> structural (never drops new audio silently!)
+    d_audio = classify_listening_import_diff(
+        ex_sections, ex_exercises, in_sections,
+        existing_test=ex_test, incoming_test_meta={**in_meta, "full_audio_sha256": "xyz"},
+    )
+    assert d_audio["mode"] == "structural"
+
+    # Missing audio metadata -> fail-closed structural!
+    d_missing = classify_listening_import_diff(
+        ex_sections, ex_exercises, in_sections, existing_test=ex_test, incoming_test_meta=None
+    )
+    assert d_missing["mode"] == "structural"
+
+
+def test_b5_b6_reading_replace_preserves_duration_test_type_and_images_with_warning():
+    from routers import admin_reading
+
+    old_id = str(uuid4())
+    p1_id = str(uuid4())
+    db = _FakeDB(
+        tables={
+            "reading_tests": [{
+                "id": old_id,
+                "test_id": "RDG-IMG",
+                "title": "Old",
+                "module": "academic",
+                "test_type": "mini",
+                "time_limit_minutes": 42,
+                "status": "published",
+                "metadata": {},
+            }],
+            "reading_passages": [{
+                "id": p1_id,
+                "test_id": old_id,
+                "slug": "p1",
+                "passage_order": 1,
+                "title": "P1",
+                "body_markdown": "Old body",
+                "library": "l3_test",
+            }],
+            "reading_questions": [
+                {
+                    "id": str(uuid4()),
+                    "passage_id": p1_id,
+                    "q_num": 1,
+                    "question_type": "diagram",
+                    "prompt": "Q1",
+                    "payload": {"template": {"image_storage_path": "img/q1.png", "image_format": "png"}},
+                    "answer": {"answer": "A"},
+                },
+                {
+                    "id": str(uuid4()),
+                    "passage_id": p1_id,
+                    "q_num": 99,
+                    "question_type": "diagram",
+                    "prompt": "Q99",
+                    "payload": {"template": {"image_storage_path": "img/q99.png"}},
+                    "answer": {"answer": "Z"},
+                },
+            ],
+            "exam_content_cohorts": [],
+            "content_versions": [],
+        },
+        rpc_handlers={
+            "fn_mock_paper_dependencies": lambda _p, _d: [],
+            "fn_replace_content_version": lambda params, _d: {"old_code": "RDG-IMG-V1", "new_version_no": 2},
+        },
+    )
+    parsed = SimpleNamespace(
+        test_id="RDG-IMG",
+        time_limit_minutes_explicit=False,
+        as_preview=lambda: {"test_id": "RDG-IMG"},
+    )
+    plan = {
+        "test_row": {"test_id": "RDG-IMG", "title": "New", "module": "academic", "time_limit_minutes": 20},
+        "passage_rows": [{"slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "New body", "library": "l3_test"}],
+        "passage_questions": [("p1", [{"q_num": 1, "question_type": "diagram", "prompt": "Q1", "payload": {"template": {}}, "answer": {"answer": "A"}}])],
+    }
+    with patch.object(admin_reading, "supabase_admin", db), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan), \
+         patch.object(admin_reading, "_reading_test_dup_warnings", return_value=[]):
+        out = asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    assert out["action"] == "replaced"
+    draft = next(r for r in db.tables["reading_tests"] if r["id"] == out["committed_id"])
+    assert draft["time_limit_minutes"] == 42
+    assert draft["test_type"] == "mini"
+    new_p = next(p for p in db.tables["reading_passages"] if p["test_id"] == out["committed_id"])
+    new_q = next(q for q in db.tables["reading_questions"] if q["passage_id"] == new_p["id"])
+    assert new_q["payload"]["template"]["image_storage_path"] == "img/q1.png"
+    assert any("Q99" in w for w in out["warnings"])
+
+
+def test_c1_c2_c3_reading_non_published_single_pending_draft_and_readback_cleanup():
+    from routers import admin_reading
+
+    # C1: draft paper with submitted attempts -> 409 upfront, NO draft created
+    old_draft_id = str(uuid4())
+    db_c1 = _FakeDB(
+        tables={
+            "reading_tests": [{
+                "id": old_draft_id, "test_id": "RDG-C1", "title": "Old", "module": "academic",
+                "status": "draft", "metadata": {},
+            }],
+            "reading_passages": [{"id": "p1", "test_id": old_draft_id, "slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "Old", "library": "l3_test"}],
+            "reading_questions": [],
+            "reading_test_attempts": [{"id": str(uuid4()), "test_id": old_draft_id, "status": "submitted"}],
+        },
+        rpc_handlers={"fn_mock_paper_dependencies": lambda _p, _d: []},
+    )
+    parsed_c1 = SimpleNamespace(test_id="RDG-C1", time_limit_minutes_explicit=False, as_preview=lambda: {})
+    plan_c1 = {
+        "test_row": {"test_id": "RDG-C1", "title": "New", "module": "academic"},
+        "passage_rows": [{"slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "New", "library": "l3_test"}],
+        "passage_questions": [],
+    }
+    with patch.object(admin_reading, "supabase_admin", db_c1), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan_c1):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(admin_reading._commit_l3_parsed(parsed_c1, False, {"id": "admin-1"}))
+    assert exc.value.status_code == 409
+    assert len(db_c1.tables["reading_tests"]) == 1  # NO draft created!
+
+    # C2: retrying blocked replace keeps AT MOST 1 pending draft and logs before retiring old draft (D3)
+    old_pub_id = str(uuid4())
+    db_c2 = _FakeDB(
+        tables={
+            "reading_tests": [{
+                "id": old_pub_id, "test_id": "RDG-C2", "title": "Old", "module": "academic",
+                "status": "published", "metadata": {},
+            }],
+            "reading_passages": [{"id": "p1", "test_id": old_pub_id, "slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "Old", "library": "l3_test"}],
+            "reading_questions": [],
+            "exam_content_cohorts": [],
+            "content_versions": [],
+            "content_change_log": [],
+        },
+        rpc_handlers={
+            "fn_mock_paper_dependencies": lambda _p, _d: [],
+            "fn_replace_content_version": lambda _p, _d: (_ for _ in ()).throw(RuntimeError("content_version_blocked")),
+        },
+    )
+    parsed_c2 = SimpleNamespace(test_id="RDG-C2", time_limit_minutes_explicit=False, as_preview=lambda: {})
+    plan_c2 = {
+        "test_row": {"test_id": "RDG-C2", "title": "New", "module": "academic"},
+        "passage_rows": [{"slug": "p1", "passage_order": 1, "title": "P1", "body_markdown": "New", "library": "l3_test"}],
+        "passage_questions": [],
+    }
+    with patch.object(admin_reading, "supabase_admin", db_c2), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan_c2):
+        with pytest.raises(HTTPException) as e1:
+            asyncio.run(admin_reading._commit_l3_parsed(parsed_c2, False, {"id": "admin-1"}))
+        with pytest.raises(HTTPException) as e2:
+            asyncio.run(admin_reading._commit_l3_parsed(parsed_c2, False, {"id": "admin-1"}))
+    assert e1.value.status_code == 409 and e2.value.status_code == 409
+    drafts = [r for r in db_c2.tables["reading_tests"] if r["status"] == "draft"]
+    assert len(drafts) == 1
+    assert drafts[0]["id"] == e2.value.detail["draft_id"]
+    assert len(db_c2.tables["content_change_log"]) == 1  # D3 logged before deleting old draft
+
+    # C3: ambiguous 500 error cleans up ONLY if read-back confirms draft is still uncommitted
+    db_c2.rpc_handlers["fn_replace_content_version"] = lambda _p, _d: (_ for _ in ()).throw(RuntimeError("network drop"))
+    with patch.object(admin_reading, "supabase_admin", db_c2), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan_c2):
+        with pytest.raises(HTTPException) as e3:
+            asyncio.run(admin_reading._commit_l3_parsed(parsed_c2, False, {"id": "admin-1"}))
+    assert e3.value.status_code == 500
+    assert len([r for r in db_c2.tables["reading_tests"] if r["status"] == "draft"]) == 1
+
+
+def test_c4_listening_packaged_test_rejected_upfront():
+    from io import BytesIO
+    from unittest.mock import AsyncMock
+    from fastapi import UploadFile
+    from routers.listening import admin_import
+
+    ex_row = {
+        "id": str(uuid4()),
+        "test_id": "LIS-PKG",
+        "title": "Packaged",
+        "status": "published",
+        "content_package_id": str(uuid4()),
+    }
+    parsed = SimpleNamespace(ok=True, errors=[], warnings=[], metadata={"test_id": "LIS-PKG"})
+    with patch.object(admin_import, "require_admin", AsyncMock(return_value={"id": "admin-1"})), \
+         patch.object(admin_import.listening_fulltest_import, "parse_fulltest", return_value=parsed), \
+         patch.object(admin_import, "_load_active_listening_test_for_versioning", return_value=(ex_row, [], [])), \
+         patch.object(admin_import, "_upload_audio_to_bucket") as mock_upload, \
+         patch("services.listening_audio.validate_full_audio", return_value={"duration_seconds": 600, "size_bytes": 100000, "errors": [], "warnings": []}):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(admin_import.admin_import_fulltest_commit(
+                question_paper=UploadFile(filename="qp.md", file=BytesIO(b"# qp")),
+                solution=UploadFile(filename="sol.md", file=BytesIO(b"# sol")),
+                timings=UploadFile(filename="t.json", file=BytesIO(b"{}")),
+                audio=UploadFile(filename="a.mp3", file=BytesIO(b"fake-mp3")),
+                mini=False,
+                authorization="Bearer x",
+            ))
+    assert exc.value.status_code == 409
+    mock_upload.assert_not_called()
+
+
+def test_d1_d4_and_e_large_non_current_paging():
+    from services.content_versions import (
+        check_paper_dependencies,
+        fetch_page_excluding_non_current,
+        resolve_version_entity_id,
+    )
+
+    # D1: dependency RPC error raises 503 (never returns [])
+    db_fail = _FakeDB(rpc_handlers={"fn_mock_paper_dependencies": lambda _p, _d: (_ for _ in ()).throw(RuntimeError("db down"))})
+    with pytest.raises(HTTPException) as exc:
+        check_paper_dependencies(db_fail, "reading", str(uuid4()))
+    assert exc.value.status_code == 503
+
+    # D4: invalid UUID -> 422 (never queries UUID column)
+    db_ok = _FakeDB(tables={"content_versions": []})
+    with pytest.raises(HTTPException) as exc_uuid:
+        resolve_version_entity_id(db_ok, "reading_test", str(uuid4()), "not-a-uuid")
+    assert exc_uuid.value.status_code == 422
+
+    # E: 500 non-current IDs paged in Python without URL overflow
+    rows = [{"id": f"id-{i:04d}"} for i in range(520)]
+    non_current = {f"id-{i:04d}" for i in range(500)}
+    db_big = _FakeDB(tables={"reading_tests": rows})
+    items, total = fetch_page_excluding_non_current(
+        lambda s, e: db_big.table("reading_tests").select("id", count="exact").range(s, e),
+        non_current,
+        offset=5,
+        limit=10,
+    )
+    assert total == 20
+    assert [r["id"] for r in items] == [f"id-{i:04d}" for i in range(505, 515)]
+
+
+def test_reading_unchanged_reimport_writes_nothing():
+    from routers import admin_reading
+
+    old_id = str(uuid4())
+    p1_id = str(uuid4())
+    ex_test = {
+        "id": old_id, "test_id": "RDG-EQ", "title": "Same", "module": "academic",
+        "time_limit_minutes": 60, "passage_count": 1, "total_questions": 1,
+        "band_target": 6.5, "status": "published", "metadata": {},
+    }
+    ex_passage = {
+        "id": p1_id, "test_id": old_id, "slug": "p1", "passage_order": 1,
+        "title": "P1", "body_markdown": "Body", "word_count": 10,
+        "estimated_minutes": 5, "topic_tags": [], "metadata": {}, "library": "l3_test",
+    }
+    ex_q = {
+        "id": str(uuid4()), "passage_id": p1_id, "q_num": 1,
+        "question_type": "completion", "prompt": "Q1", "payload": {},
+        "answer": {"answer": "A"}, "skill_tag": "detail", "sub_skill": "",
+        "explanation": "", "order_num": 1,
+    }
+    db = _FakeDB(tables={
+        "reading_tests": [ex_test],
+        "reading_passages": [ex_passage],
+        "reading_questions": [ex_q],
+    })
+    parsed = SimpleNamespace(test_id="RDG-EQ", time_limit_minutes_explicit=True, as_preview=lambda: {})
+    plan = {
+        "test_row": {k: v for k, v in ex_test.items() if k not in ("id", "status", "metadata")},
+        "passage_rows": [{k: v for k, v in ex_passage.items() if k not in ("id", "test_id")}],
+        "passage_questions": [("p1", [{k: v for k, v in ex_q.items() if k not in ("id", "passage_id")}])],
+    }
+    with patch.object(admin_reading, "supabase_admin", db), \
+         patch.object(admin_reading, "validate_reading_test", return_value=[]), \
+         patch.object(admin_reading, "build_reading_test_payloads", return_value=plan):
+        out = asyncio.run(admin_reading._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    assert out["action"] == "unchanged"
+    assert not any(ev[0] in ("insert", "update", "delete", "rpc") for ev in db.events)

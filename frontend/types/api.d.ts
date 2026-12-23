@@ -10640,6 +10640,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/listening/tests/{test_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Listening Test Versions
+         * @description Return version lineage for a Listening test (never returns change-log ``before``).
+         */
+        get: operations["list_listening_test_versions_admin_listening_tests__test_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/listening/tests/{test_id}/versions/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Listening Test Version Detail
+         * @description Read-only inspection of one version belonging to the same Listening family.
+         */
+        get: operations["get_listening_test_version_detail_admin_listening_tests__test_id__versions__version_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/listening/tests/{test_id}/versions/{version_id}/reuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reuse Listening Test Version
+         * @description Restore an old Listening version as current via migration 521 RPC (mode='reuse').
+         */
+        post: operations["reuse_listening_test_version_admin_listening_tests__test_id__versions__version_id__reuse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/listening/tests/{test_id}/preview": {
         parameters: {
             query?: never;
@@ -11449,6 +11509,66 @@ export interface paths {
         get: operations["admin_preview_reading_test_admin_reading_content_tests__test_uuid__preview_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reading/content/tests/{test_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reading Test Versions
+         * @description Return version lineage for a Reading test (never returns change-log ``before``).
+         */
+        get: operations["list_reading_test_versions_admin_reading_content_tests__test_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reading/content/tests/{test_id}/versions/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reading Test Version Detail
+         * @description Read-only inspection of one version belonging to the same Reading family.
+         */
+        get: operations["get_reading_test_version_detail_admin_reading_content_tests__test_id__versions__version_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/reading/content/tests/{test_id}/versions/{version_id}/reuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reuse Reading Test Version
+         * @description Restore an old Reading version as current via migration 521 RPC (mode='reuse').
+         */
+        post: operations["reuse_reading_test_version_admin_reading_content_tests__test_id__versions__version_id__reuse_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -48785,6 +48905,107 @@ export interface operations {
             };
         };
     };
+    list_listening_test_versions_admin_listening_tests__test_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_listening_test_version_detail_admin_listening_tests__test_id__versions__version_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reuse_listening_test_version_admin_listening_tests__test_id__versions__version_id__reuse_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_preview_listening_test_admin_listening_tests__test_id__preview_get: {
         parameters: {
             query?: never;
@@ -49727,6 +49948,7 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_unlock?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -49766,6 +49988,7 @@ export interface operations {
                 dry_run?: boolean;
                 published?: boolean;
                 mini?: boolean;
+                confirm_unlock?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -50062,6 +50285,107 @@ export interface operations {
             };
             path: {
                 test_uuid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_reading_test_versions_admin_reading_content_tests__test_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reading_test_version_detail_admin_reading_content_tests__test_id__versions__version_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reuse_reading_test_version_admin_reading_content_tests__test_id__versions__version_id__reuse_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+                version_id: string;
             };
             cookie?: never;
         };

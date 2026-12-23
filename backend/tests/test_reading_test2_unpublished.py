@@ -70,6 +70,12 @@ class _Query:
         self._filters.append((col, val))
         return self
 
+    def neq(self, col, val):
+        return self
+
+    def gt(self, *_a):
+        return self
+
     def order(self, *_a, **_k):
         return self
 
@@ -104,7 +110,11 @@ def _draft_db() -> _DB:
     published_peer = {**test_row, "id": "avr-001-uuid", "test_id": "AVR-READ-001",
                       "title": "Academic Reading — Test 1", "status": "published"}
     rows = [test_row, published_peer]
-    return _DB({"reading_tests": rows, "reading_public_practice_catalog": rows})
+    return _DB({
+        "reading_tests": rows,
+        "reading_public_practice_catalog": rows,
+        "content_versions": [],
+    })
 
 
 def test_learner_list_omits_unpublished_test_2():

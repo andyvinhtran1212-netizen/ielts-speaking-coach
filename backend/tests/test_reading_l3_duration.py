@@ -282,6 +282,10 @@ class _InMemoryQuery:
         self.filters.append(("gt", col, val))
         return self
 
+    def like(self, col: str, pattern: str):
+        self.filters.append(("like", col, pattern))
+        return self
+
     def is_(self, col: str, val):
         self.filters.append(("eq", col, None if val == "null" else val))
         return self
@@ -324,6 +328,10 @@ class _InMemoryQuery:
                 return False
             if op == "gt" and (cur is None or str(cur) <= str(val)):
                 return False
+            if op == "like":
+                prefix = str(val).rstrip("%")
+                if not str(cur or "").startswith(prefix):
+                    return False
         return True
 
     def execute(self):
@@ -377,6 +385,7 @@ class _InMemoryReadingDB:
         return _InMemoryQuery(self, name)
 
     def rpc(self, name: str, params: dict | None = None):
+        params = params or {}
         if name == "fn_guard_owned_mock_attempt":
             return SimpleNamespace(execute=lambda: SimpleNamespace(data={"allowed": True}))
         if name == "fn_resolve_mock_paper_access":
@@ -384,6 +393,71 @@ class _InMemoryReadingDB:
                 "allowed": True,
                 "attempt_purpose": "practice",
             }))
+        if name == "fn_replace_content_version":
+            def _run_replace():
+                old_id = params.get("p_old_entity_id")
+                new_id = params.get("p_new_entity_id")
+                tests = self.rows.setdefault("reading_tests", [])
+                old_row = next((r for r in tests if r.get("id") == old_id), None)
+                new_row = next((r for r in tests if r.get("id") == new_id), None)
+                if not old_row or not new_row:
+                    raise RuntimeError("content_version_entity_not_found")
+                if old_row.get("status") != "published":
+                    raise RuntimeError("content_version_conflict: old_not_published")
+                active = [
+                    a for a in self.rows.get("reading_test_attempts", [])
+                    if a.get("test_id") == old_id and a.get("status") == "in_progress"
+                ]
+                if active:
+                    raise RuntimeError("content_version_blocked")
+                cv = self.rows.setdefault("content_versions", [])
+                old_cv = next((c for c in cv if c.get("entity_id") == old_id), None)
+                old_ver = int(old_cv["version_no"]) if old_cv else 1
+                family_id = old_cv["family_id"] if old_cv else old_id
+                base_code = old_row["test_id"]
+                old_code = f"{base_code}-v{old_ver}"
+                old_row["test_id"] = old_code
+                new_row["test_id"] = base_code
+                new_row["status"] = "published"
+                passages = self.rows.setdefault("reading_passages", [])
+                old_order_to_slug = {
+                    p.get("passage_order"): p.get("slug")
+                    for p in passages if p.get("test_id") == old_id
+                }
+                for p in passages:
+                    if p.get("test_id") == old_id and p.get("slug"):
+                        p["slug"] = f"{p['slug']}-V{old_ver}"
+                    elif p.get("test_id") == new_id:
+                        orig = old_order_to_slug.get(p.get("passage_order"))
+                        if orig:
+                            p["slug"] = orig
+                if old_cv:
+                    old_cv["role"] = "old"
+                    old_cv["replaced_by"] = new_id
+                else:
+                    cv.append({
+                        "id": self.next_id("content_versions"),
+                        "kind": params.get("p_kind"),
+                        "entity_id": old_id,
+                        "family_id": family_id,
+                        "version_no": old_ver,
+                        "role": "old",
+                        "replaced_by": new_id,
+                    })
+                cv.append({
+                    "id": self.next_id("content_versions"),
+                    "kind": params.get("p_kind"),
+                    "entity_id": new_id,
+                    "family_id": family_id,
+                    "version_no": old_ver + 1,
+                    "role": "current",
+                })
+                return SimpleNamespace(data={
+                    "old_code": old_code,
+                    "new_version_no": old_ver + 1,
+                    "family_id": family_id,
+                })
+            return SimpleNamespace(execute=_run_replace)
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=[]))
 
 
@@ -506,10 +580,11 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         )
         assert reimport_resp.status_code == 200, reimport_resp.text
         reimport_body = reimport_resp.json()
-        assert reimport_body["action"] == "updated"
+        assert reimport_body["action"] == "replaced"
         assert reimport_body["parsed_data"]["time_limit_minutes"] == 60
-        exist_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-13")
-        assert exist_row["time_limit_minutes"] == 60
+        new_exist_row = next(r for r in db.rows["reading_tests"] if r["id"] == reimport_body["committed_id"])
+        assert new_exist_row["time_limit_minutes"] == 60
+        assert next(r for r in db.rows["reading_tests"] if r["id"] == "rt-exist-uuid")["time_limit_minutes"] == 60
 
         # 4) Post-reimport attempt at 35m elapsed still submits under preserved 60m limit.
         db.rows["reading_test_attempts"].append({
@@ -557,9 +632,11 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
             headers=_ADMIN_AUTH,
         )
         assert explicit_resp.status_code == 200, explicit_resp.text
-        assert explicit_resp.json()["action"] == "updated"
-        assert explicit_resp.json()["parsed_data"]["time_limit_minutes"] == 25
-        assert exist_row["time_limit_minutes"] == 25
+        explicit_body = explicit_resp.json()
+        assert explicit_body["action"] == "replaced"
+        assert explicit_body["parsed_data"]["time_limit_minutes"] == 25
+        explicit_row = next(r for r in db.rows["reading_tests"] if r["id"] == explicit_body["committed_id"])
+        assert explicit_row["time_limit_minutes"] == 25
 
 
 def test_import_bundle_reimport_preserves_existing_time_limit_minutes():
@@ -602,6 +679,9 @@ def test_import_bundle_reimport_preserves_existing_time_limit_minutes():
         )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["action"] == "updated"
+    assert body["action"] == "replaced"
     assert body["parsed_data"]["time_limit_minutes"] == 45
-    assert db.rows["reading_tests"][0]["time_limit_minutes"] == 45
+    new_row = next(r for r in db.rows["reading_tests"] if r["id"] == body["committed_id"])
+    assert new_row["time_limit_minutes"] == 45
+    assert new_row["test_type"] == "mini"
+    assert next(r for r in db.rows["reading_tests"] if r["id"] == "rt-prose-uuid")["time_limit_minutes"] == 45

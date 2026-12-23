@@ -40,6 +40,9 @@ class _RecQ:
 
     def select(self, *a, **k): return self
     def eq(self, col, val): self.rec.append(("eq", col, val)); return self
+    def neq(self, col, val): self.rec.append(("neq", col, val)); return self
+    def gt(self, col, val): return self
+    def limit(self, *a, **k): return self
     def or_(self, f): self.rec.append(("or", f)); return self
     def order(self, *a, **k): return self
     def range(self, *a, **k): return self

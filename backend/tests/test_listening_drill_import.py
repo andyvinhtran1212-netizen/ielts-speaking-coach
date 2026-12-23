@@ -691,11 +691,17 @@ class _ListStub:
         if col == "test_type":
             self.eq_filter = val
         return self
+    def neq(self, col, val=None):
+        return self
+    def gt(self, *a, **k):
+        return self
+    def limit(self, *a, **k):
+        return self
     def or_(self, expr):
         self.or_filter = expr
         return self
     def execute(self):
-        if self._t == "listening_test_attempts":
+        if self._t in ("listening_test_attempts", "content_versions"):
             return type("R", (), {"data": []})()
         row = {
             "id": "t-1", "test_id": "ILR-LIS-DRL-MCQ-L2-T1", "title": "MCQ drill",

@@ -126,42 +126,57 @@ async def admin_list_listening_tests(
         raise HTTPException(
             422, f"test_type must be one of {sorted(_ADMIN_TYPE_FILTERS)}")
 
-    q = (
-        supabase_admin.table("listening_tests")
-        .select("*", count="exact")
-        .order("created_at", desc=True)
-        .order("id", desc=True)
-        .range(offset, offset + limit - 1)
-    )
-    if test_type == "exam":
-        q = q.in_("test_type", ["full", "mini", "drill"])
-    elif test_type != "all":
-        q = q.eq("test_type", test_type)
-    if status == "active":
-        q = q.neq("status", "archived")
-    elif status != "all":
-        q = q.eq("status", status)
-    if search.strip():
-        q = q.ilike("test_id", f"%{search.strip()}%")
-    q = apply_exam_copy_filter(
-        q,
-        include_exam_copies=include_exam_copies,
-        exam_copies_only=exam_copies_only,
-    )
+    non_current_ids: set[str] = set()
     if not include_exam_copies and not exam_copies_only and status != "archived":
-        from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
+        from services.content_versions import fetch_non_current_entity_ids
 
         non_current_ids = await run_in_threadpool(
             fetch_non_current_entity_ids, supabase_admin, "listening_test"
         )
-        q = exclude_non_current_query(q, non_current_ids)
+    from services.content_versions import fetch_page_excluding_non_current
 
-    q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="id")
-    res = q.execute()
-    total = getattr(res, "count", None)
-    if not isinstance(total, int) or isinstance(total, bool) or total < 0:
-        raise HTTPException(503, "Không xác định được tổng số đề Listening. Vui lòng tải lại.")
-    items = res.data or []
+    def _build_listening_page(start: int, end: int):
+        q = (
+            supabase_admin.table("listening_tests")
+            .select("*", count="exact")
+            .order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(start, end)
+        )
+        if test_type == "exam":
+            q = q.in_("test_type", ["full", "mini", "drill"])
+        elif test_type != "all":
+            q = q.eq("test_type", test_type)
+        if status == "active":
+            q = q.neq("status", "archived")
+        elif status != "all":
+            q = q.eq("status", status)
+        if search.strip():
+            q = q.ilike("test_id", f"%{search.strip()}%")
+        q = apply_exam_copy_filter(
+            q,
+            include_exam_copies=include_exam_copies,
+            exam_copies_only=exam_copies_only,
+        )
+        return blackeye.exclude_tests(supabase_admin, q, key="id")
+
+    if len(non_current_ids) <= 100:
+        res = (await run_in_threadpool(lambda: _build_listening_page(offset, offset + limit - 1)))
+        if non_current_ids:
+            res = res.not_.in_("id", sorted(non_current_ids))
+        exec_res = res.execute()
+        total = getattr(exec_res, "count", None)
+        if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+            raise HTTPException(503, "Không xác định được tổng số đề Listening. Vui lòng tải lại.")
+        items = exec_res.data or []
+    else:
+        items, total = await run_in_threadpool(
+            fetch_page_excluding_non_current,
+            _build_listening_page,
+            non_current_ids,
+            offset=offset,
+            limit=limit,
+        )
 
     # Annotate each test with audio-readiness counts. One round-trip per
     # response (admin lists are page-sized, so this is fine for now).
@@ -750,7 +765,7 @@ def _load_active_listening_test_for_versioning(test_id_external: str) -> tuple[d
     sections = list(
         (
             supabase_admin.table("listening_content")
-            .select("id,test_id,section_num,transcript")
+            .select("id,test_id,section_num,title,transcript,accent_tag,cefr_level,ielts_section,topic_tags,metadata")
             .eq("test_id", tid)
             .execute()
             .data
@@ -762,7 +777,7 @@ def _load_active_listening_test_for_versioning(test_id_external: str) -> tuple[d
         exercises = list(
             (
                 supabase_admin.table("listening_exercises")
-                .select("id,content_id,exercise_type,order_num,payload")
+                .select("id,content_id,exercise_type,order_num,cefr_level,payload")
                 .in_("content_id", cids)
                 .execute()
                 .data
@@ -772,14 +787,19 @@ def _load_active_listening_test_for_versioning(test_id_external: str) -> tuple[d
 
 
 def _resolve_listening_test_row(test_id_or_uuid: str) -> dict:
-    res = (
-        supabase_admin.table("listening_tests")
-        .select("id,test_id,title,status,test_type,created_at,updated_at")
-        .eq("id", test_id_or_uuid)
-        .limit(1)
-        .execute()
-    )
-    rows = getattr(res, "data", None) or []
+    from services.content_versions import parse_uuid_or_none
+
+    rows: list[dict] = []
+    parsed_uuid = parse_uuid_or_none(test_id_or_uuid)
+    if parsed_uuid is not None:
+        res = (
+            supabase_admin.table("listening_tests")
+            .select("id,test_id,title,status,test_type,created_at,updated_at")
+            .eq("id", parsed_uuid)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None) or []
     if not rows:
         res = (
             supabase_admin.table("listening_tests")
@@ -814,6 +834,7 @@ def _listening_dry_run_version_warnings(result, qp_text: str, test_id_external: 
         classify_listening_import_diff,
         count_all_attempts,
         count_submitted_attempts,
+        format_non_published_replace_error,
         format_replace_dry_run_warning,
         get_version_info,
         should_replace_instead_of_overwrite,
@@ -822,15 +843,30 @@ def _listening_dry_run_version_warnings(result, qp_text: str, test_id_external: 
     ex_row, ex_sections, ex_exercises = _load_active_listening_test_for_versioning(test_id_external)
     if ex_row is None:
         return False, []
+    if ex_row.get("content_package_id"):
+        return True, ["Đề Listening thuộc gói nội dung cố định nên không thể đổi mã tự động."]
     incoming_sections = listening_fulltest_import.build_section_persistence(result, qp_text)
     diff = classify_listening_import_diff(ex_sections, ex_exercises, incoming_sections)
+    if diff["mode"] == "identical":
+        return True, ["Nội dung chữ giống bản hiện tại — audio sẽ được đối chiếu khi ghi."]
     if diff["mode"] == "answer_key_only":
-        return True, ["Chỉ thay đổi đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2a)."]
+        return True, ["Chỉ thay đổi đáp án phần chữ — nếu audio y hệt sẽ sửa tại chỗ và lưu lịch sử (Luật 2a)."]
+    if diff["mode"] == "in_place_edit":
+        return True, ["Chỉ thay đổi lời giải/đáp án phần chữ — nếu audio y hệt sẽ sửa tại chỗ và lưu lịch sử (Luật 2)."]
+    if diff["mode"] == "unsupported_in_place":
+        fields_str = ", ".join(diff.get("unsupported_fields") or [])
+        return True, [f"Chỉ thay đổi trường nhỏ ({fields_str}) nhưng RPC sửa tại chỗ chưa hỗ trợ — bước ghi sẽ trả 409."]
     eid = str(ex_row["id"])
     submitted = count_submitted_attempts(supabase_admin, "listening_test", eid)
     total_att = count_all_attempts(supabase_admin, "listening_test", eid)
-    deps = check_paper_dependencies(supabase_admin, "listening", eid)
+    try:
+        deps = check_paper_dependencies(supabase_admin, "listening", eid)
+    except HTTPException as exc:
+        return True, [str(exc.detail)]
     if should_replace_instead_of_overwrite(ex_row, has_attempts=total_att > 0, has_deps=bool(deps)):
+        ex_status = str(ex_row.get("status") or "").strip().lower()
+        if ex_status != "published":
+            return True, [format_non_published_replace_error(ex_status)]
         v_info = get_version_info(supabase_admin, "listening_test", eid)
         return True, [
             format_replace_dry_run_warning(v_info["version_no"], submitted),
@@ -955,28 +991,79 @@ async def admin_import_fulltest_commit(
         raise HTTPException(422, "; ".join(av["errors"]))
 
     # Active test_id check (mục 727 PR V2):
-    # - answer_key_only (Luật 2a) -> atomic in-place log + edit RPC (allowed with open assignments).
+    # - content_package_id -> 409 immediately BEFORE uploading audio or creating draft (C4).
+    # - identical -> action='unchanged', NO upload, NO DB write (B3).
+    # - answer_key_only / in_place_edit (Luật 2/2a) -> atomic in-place log + edit RPC
+    #   ONLY when audio + all other fields match (B2/B4).
     # - published / attempted / referenced -> create replacement draft inheriting policy/cohorts
     #   and swap atomically via fn_replace_content_version (blocked -> 409 keeping draft).
+    audio_sha256 = hashlib.sha256(audio_bytes).hexdigest()
+    offsets = res.metadata.get("section_offsets") or {}
+    cue_points = listening_fulltest_import.build_cue_points(offsets)
+    incoming_meta = {
+        "source_format":   "listening-fulltest-v1.1",
+        "section_offsets": offsets,
+        "band_conversion": res.metadata.get("band_conversion") or [],
+        "full_audio_sha256": audio_sha256,
+    }
+    incoming_test_meta = {
+        "title":                       res.metadata.get("title") or test_id_external,
+        "version":                     res.metadata.get("format_version") or "1.0",
+        "band_target":                 res.metadata.get("band_target"),
+        "accent_profile":              list(res.metadata.get("accent_profile") or []),
+        "themes":                      dict(res.metadata.get("topic_distribution") or {}),
+        "full_audio_duration_seconds": av["duration_seconds"],
+        "full_audio_size_bytes":       av["size_bytes"],
+        "full_audio_sha256":           audio_sha256,
+        "cue_points":                  cue_points,
+        "test_type":                   "mini" if mini else "full",
+        "metadata":                    incoming_meta,
+    }
+
     replacing_existing: dict | None = None
     existing_deps: list[dict] = []
+    existing_map_images: dict[tuple[Any, str, int], dict] = {}
+    stale_drafts: list[dict] = []
     ex_row, ex_sections, ex_exercises = await run_in_threadpool(
         _load_active_listening_test_for_versioning, test_id_external
     )
     if ex_row is not None:
+        # C4: reject packaged Listening tests upfront before uploading audio or writing draft.
+        if ex_row.get("content_package_id"):
+            raise HTTPException(
+                409,
+                "Đề Listening thuộc gói nội dung cố định nên không thể đổi mã tự động.",
+            )
         from services.content_versions import (
             call_apply_in_place_edit,
             check_paper_dependencies,
             classify_listening_import_diff,
             count_all_attempts,
+            extract_listening_map_images,
+            find_unused_pending_drafts,
+            format_non_published_replace_error,
             should_replace_instead_of_overwrite,
         )
 
         incoming_sections_probe = listening_fulltest_import.build_section_persistence(
             res, qp_bytes.decode("utf-8")
         )
-        diff = classify_listening_import_diff(ex_sections, ex_exercises, incoming_sections_probe)
-        if diff["mode"] == "answer_key_only":
+        diff = classify_listening_import_diff(
+            ex_sections, ex_exercises, incoming_sections_probe,
+            existing_test=ex_row,
+            incoming_test_meta=incoming_test_meta,
+        )
+        if diff["mode"] == "identical":
+            return {
+                "id": str(ex_row["id"]),
+                "test_id": test_id_external,
+                "action": "unchanged",
+                "warnings": res.warnings,
+            }
+        if diff["mode"] in ("answer_key_only", "in_place_edit"):
+            change_type = diff.get("change_type") or (
+                "answer_key_fix" if diff["mode"] == "answer_key_only" else "in_place_edit"
+            )
             rpc_res = await run_in_threadpool(
                 call_apply_in_place_edit,
                 supabase_admin,
@@ -984,18 +1071,25 @@ async def admin_import_fulltest_commit(
                 entity_id=str(ex_row["id"]),
                 updates=diff["updates"],
                 changed_fields=diff.get("changed_fields") or ["answer"],
-                change_type="answer_key_fix",
-                reason="import_answer_key_fix",
+                change_type=change_type,
+                reason="import_answer_key_fix" if change_type == "answer_key_fix" else "import_in_place_edit",
                 actor_id=admin.get("id") if isinstance(admin, dict) else None,
             )
             return {
                 "id": str(ex_row["id"]),
                 "test_id": test_id_external,
-                "action": "answer_key_fixed",
+                "action": "answer_key_fixed" if change_type == "answer_key_fix" else "updated_in_place",
                 "log_id": rpc_res.get("log_id"),
                 "updated_count": rpc_res.get("updated_count"),
                 "warnings": res.warnings,
             }
+        if diff["mode"] == "unsupported_in_place":
+            raise HTTPException(
+                409,
+                f"Các trường nhỏ ({clip_user_value(', '.join(diff.get('unsupported_fields') or []))}) "
+                "chưa được hỗ trợ sửa tại chỗ bởi RPC 521 nên chưa ghi thay đổi nào. "
+                "Hãy cập nhật trực tiếp hoặc tạo phiên bản mới.",
+            )
         eid = str(ex_row["id"])
         total_att = await run_in_threadpool(
             count_all_attempts, supabase_admin, "listening_test", eid
@@ -1009,32 +1103,43 @@ async def admin_import_fulltest_commit(
             raise HTTPException(
                 422, f"Test ID '{clip_user_value(test_id_external)}' đang ACTIVE (status={ex_row.get('status')}) "
                      f"— archive bản cũ rồi import lại, hoặc đổi test_id.")
+        ex_status = str(ex_row.get("status") or "").strip().lower()
+        if ex_status != "published":
+            # C1: RPC 521 rejects old_not_published — fail upfront before uploading audio or writing draft.
+            raise HTTPException(409, format_non_published_replace_error(ex_status))
+        existing_map_images = extract_listening_map_images(ex_sections, ex_exercises)
+        stale_drafts = await run_in_threadpool(
+            find_unused_pending_drafts,
+            supabase_admin,
+            kind="listening_test",
+            base_code=test_id_external,
+            old_entity_id=eid,
+        )
         replacing_existing = ex_row
 
     test_uuid = str(uuid.uuid4())
-    offsets = res.metadata.get("section_offsets") or {}
     draft_test_code = f"{test_id_external}-DRAFT-{test_uuid[:8]}" if replacing_existing else test_id_external
 
     # 1) listening_tests row (full_premixed; audio path set after upload).
     storage_path = f"tests/{test_uuid}/full.mp3"
+    test_metadata = dict(incoming_meta)
+    if replacing_existing is not None:
+        test_metadata["replaces_entity_id"] = str(replacing_existing["id"])
+        test_metadata["replace_pending"] = True
     test_payload = {
         "id":                          test_uuid,
         "test_id":                     draft_test_code,
-        "title":                       res.metadata.get("title") or test_id_external,
-        "version":                     res.metadata.get("format_version") or "1.0",
-        "band_target":                 res.metadata.get("band_target"),
-        "accent_profile":              list(res.metadata.get("accent_profile") or []),
-        "themes":                      dict(res.metadata.get("topic_distribution") or {}),
+        "title":                       incoming_test_meta["title"],
+        "version":                     incoming_test_meta["version"],
+        "band_target":                 incoming_test_meta["band_target"],
+        "accent_profile":              incoming_test_meta["accent_profile"],
+        "themes":                      incoming_test_meta["themes"],
         "full_audio_storage_path":     storage_path,
         "full_audio_duration_seconds": av["duration_seconds"],
         "full_audio_size_bytes":       av["size_bytes"],
-        "cue_points":                  listening_fulltest_import.build_cue_points(offsets),
+        "cue_points":                  cue_points,
         "audio_assembly_mode":         "full_premixed",
-        "metadata": {
-            "source_format":   "listening-fulltest-v1.1",
-            "section_offsets": offsets,
-            "band_conversion": res.metadata.get("band_conversion") or [],
-        },
+        "metadata":                    test_metadata,
         # Mig 157 — test_type là cột thật có CHECK ('mini' 1 section vs
         # 'full' 4 sections); list endpoint student lọc trên cột này.
         "test_type":                   "mini" if mini else "full",
@@ -1072,6 +1177,7 @@ async def admin_import_fulltest_commit(
         except Exception:
             logger.exception("[fulltest] rollback cleanup itself failed for test %s", test_uuid)
 
+    matched_map_image_keys: set[tuple[Any, str, int]] = set()
     try:
         supabase_admin.table("listening_tests").insert(test_payload).execute()           # 1) test row
         _upload_audio_to_bucket(storage_path, audio_bytes)                               # 2) mp3
@@ -1080,18 +1186,28 @@ async def admin_import_fulltest_commit(
             res, qp_bytes.decode("utf-8"))
         for sec in sections:
             content_row = dict(sec["content_row"])
+            snum = content_row.get("section_num")
             content_row["id"] = str(uuid.uuid4())
             content_row["test_id"] = test_uuid
             supabase_admin.table("listening_content").insert(content_row).execute()
             created_content_ids.append(content_row["id"])
             sections_created += 1
             for ex in sec["exercise_rows"]:
+                ex_type = ex.get("exercise_type", "dictation")
+                order_num = ex.get("order_num", 1)
+                ex_payload = dict(ex.get("payload", {}) or {})
+                if existing_map_images:
+                    map_key = (snum, str(ex_type or ""), int(order_num or 0))
+                    preserved_map = existing_map_images.get(map_key)
+                    if preserved_map:
+                        ex_payload.update(preserved_map)
+                        matched_map_image_keys.add(map_key)
                 supabase_admin.table("listening_exercises").insert({
                     "id":            str(uuid.uuid4()),
                     "content_id":    content_row["id"],
-                    "exercise_type": ex.get("exercise_type", "dictation"),
-                    "payload":       ex.get("payload", {}),
-                    "order_num":     ex.get("order_num", 1),
+                    "exercise_type": ex_type,
+                    "payload":       ex_payload,
+                    "order_num":     order_num,
                     "cefr_level":    content_row.get("cefr_level"),
                     "status":        "draft",
                 }).execute()
@@ -1112,7 +1228,45 @@ async def admin_import_fulltest_commit(
             500, "Lỗi khi lưu full-test (đã rollback sạch, không để lại rác). Vui lòng thử lại.") from None
 
     if replacing_existing is not None:
-        from services.content_versions import call_replace_content_version, copy_exam_content_cohorts
+        from services.content_versions import (
+            call_replace_content_version,
+            copy_exam_content_cohorts,
+            delete_listening_draft_cascade,
+            log_content_change_before,
+            verify_draft_not_committed,
+        )
+
+        map_image_warnings: list[str] = []
+        unmatched_maps = sorted(
+            set(existing_map_images) - matched_map_image_keys,
+            key=lambda k: (str(k[0]), k[1], k[2]),
+        )
+        if unmatched_maps:
+            labels = ", ".join(f"S{s} {t} #{o}" for s, t, o in unmatched_maps)
+            map_image_warnings.append(
+                f"Không khớp được ảnh bản đồ (map_image) từ bản cũ sang bản mới cho: {labels} — hãy kiểm tra và tải lại ảnh nếu cần."
+            )
+
+        def _retire_stale_listening_drafts() -> None:
+            for sd in stale_drafts:
+                sd_id = str(sd["id"])
+                if sd_id == test_uuid:
+                    continue
+                log_content_change_before(
+                    supabase_admin,
+                    kind="listening_test",
+                    entity_id=sd_id,
+                    before={"test": sd},
+                    changed_fields=["pending_draft_replaced"],
+                    reason="pending_draft_replaced",
+                    actor_id=admin.get("id") if isinstance(admin, dict) else None,
+                )
+                delete_listening_draft_cascade(
+                    supabase_admin,
+                    sd_id,
+                    sd.get("full_audio_storage_path"),
+                    settings.LISTENING_AUDIO_BUCKET,
+                )
 
         await run_in_threadpool(
             copy_exam_content_cohorts,
@@ -1134,7 +1288,8 @@ async def admin_import_fulltest_commit(
             )
         except HTTPException as exc:
             if exc.status_code == 409:
-                # Rule 3: keep draft saved so admin sees exact blocker.
+                await run_in_threadpool(_retire_stale_listening_drafts)
+                # Rule 3: keep the latest draft saved so admin sees exact blocker.
                 raise HTTPException(
                     409,
                     {
@@ -1142,9 +1297,23 @@ async def admin_import_fulltest_commit(
                         "draft_id": test_uuid,
                         "action": "draft_saved",
                         "dependencies": existing_deps,
+                        "warnings": map_image_warnings,
                     },
                 ) from exc
+            # C3: verify RPC didn't commit despite an error/timeout before deleting draft + audio!
+            safe_to_delete = await run_in_threadpool(
+                verify_draft_not_committed, supabase_admin, "listening_test", test_uuid
+            )
+            if safe_to_delete is True:
+                await run_in_threadpool(
+                    delete_listening_draft_cascade,
+                    supabase_admin,
+                    test_uuid,
+                    storage_path if audio_uploaded else None,
+                    settings.LISTENING_AUDIO_BUCKET,
+                )
             raise
+        await run_in_threadpool(_retire_stale_listening_drafts)
         return {
             "id":                test_uuid,
             "replaced_id":       str(replacing_existing["id"]),
@@ -1158,7 +1327,7 @@ async def admin_import_fulltest_commit(
             "audio": {"storage_path": storage_path,
                       "duration_seconds": av["duration_seconds"],
                       "size_bytes": av["size_bytes"]},
-            "warnings":          list(res.warnings or []) + ["Bản mới chưa có lời giải web."],
+            "warnings":          list(res.warnings or []) + map_image_warnings + ["Bản mới chưa có lời giải web."],
         }
 
     return {
@@ -1188,7 +1357,7 @@ async def _publish_drill(
     """
     from services import listening_audio
 
-    admin = await require_admin(authorization)
+    await require_admin(authorization)
     identifier = str(drill_id)
     tests = (supabase_admin.table("listening_tests").select("*")
              .eq("id", identifier).limit(1).execute().data or [])
@@ -1310,7 +1479,7 @@ async def admin_sync_drill(
     """
     from services import listening_audio
 
-    admin = await require_admin(authorization)
+    await require_admin(authorization)
     sj = _read_json_upload(source_json, "Source JSON")
     source_json.file.seek(0)
     source_hash = hashlib.sha256(source_json.file.read()).hexdigest()
@@ -1531,7 +1700,7 @@ async def admin_import_drill_commit(
     explicit rollback (no PostgREST transaction), same guard as full-test."""
     from services import listening_audio
 
-    admin = await require_admin(authorization)
+    await require_admin(authorization)
 
     sj = _read_json_upload(source_json, "Source JSON")
     timings_dict = _read_json_upload(timings, "timings.json") if timings is not None else None

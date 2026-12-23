@@ -75,6 +75,10 @@ class _FakeQuery:
         self.filters.append((col, val))
         return self
 
+    def like(self, col: str, pattern: str):
+        self.filters.append(("__like__", (col, pattern)))
+        return self
+
     def order(self, *_a, **_k):
         return self
 
@@ -125,7 +129,10 @@ class _FakeDB:
             raise RuntimeError("ledger read boom")
         rows = [
             dict(r) for r in self.tables.get(q.table, [])
-            if all(r.get(col) == val for col, val in q.filters)
+            if all(
+                (str(r.get(val[0]) or "").startswith(str(val[1]).rstrip("%")) if col == "__like__" else r.get(col) == val)
+                for col, val in q.filters
+            )
         ]
         if q.range_slice is not None:
             s, e = q.range_slice

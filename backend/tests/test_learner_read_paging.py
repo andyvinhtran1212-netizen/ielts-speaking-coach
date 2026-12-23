@@ -47,12 +47,22 @@ class _PagedQuery:
         self._range: tuple[int, int] | None = None
         self._limit: int | None = None
         self._eq: list[tuple[str, object]] = []
+        self._neq: list[tuple[str, object]] = []
         self._gte: list[tuple[str, str]] = []
+        self._gt: list[tuple[str, str]] = []
         self._in: list[tuple[str, set]] = []
         self._is_null: list[str] = []
 
     def eq(self, col: str, val: object):
         self._eq.append((col, val))
+        return self
+
+    def neq(self, col: str, val: object):
+        self._neq.append((col, val))
+        return self
+
+    def gt(self, col: str, val: str):
+        self._gt.append((col, str(val)))
         return self
 
     def gte(self, col: str, val: str):
@@ -90,8 +100,12 @@ class _PagedQuery:
         rows = list(self._table._rows)
         for col, val in self._eq:
             rows = [r for r in rows if r.get(col) == val]
+        for col, val in self._neq:
+            rows = [r for r in rows if r.get(col) != val]
         for col, val in self._gte:
             rows = [r for r in rows if str(r.get(col) or "") >= val]
+        for col, val in self._gt:
+            rows = [r for r in rows if str(r.get(col) or "") > val]
         for col, vals in self._in:
             rows = [r for r in rows if r.get(col) in vals]
         for col in self._is_null:
@@ -261,6 +275,7 @@ def test_list_published_listening_tests_counts_over_1000_user_attempts(monkeypat
     fake_db = _FakeDB({
         "listening_public_practice_catalog": tests_tbl,
         "listening_test_attempts": att_tbl,
+        "content_versions": _PagedTable([]),
     })
 
     async def fake_auth(_authorization):

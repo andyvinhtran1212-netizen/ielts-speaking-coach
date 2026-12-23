@@ -229,16 +229,15 @@ def _l3_test_rows(
 ) -> tuple[list[dict], int]:
     """All L3 tests, normalised — for splicing into the 'Tất cả' view so L3
     shows as test rows, not raw passages (l3-action-consistency)."""
-    from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
+    from services.content_versions import fetch_non_current_entity_ids, fetch_page_excluding_non_current
 
     non_current_ids = (
         fetch_non_current_entity_ids(supabase_admin, "reading_test")
         if not include_exam_copies and not exam_copies_only and status != "archived"
         else set()
     )
-    rows: list[dict] = []
-    total: int | None = None
-    for start in range(0, last_index + 1, _LIST_PAGE_SIZE):
+
+    def _build_page(start: int, end: int):
         q = (
             supabase_admin.table("reading_tests")
             .select(
@@ -249,7 +248,7 @@ def _l3_test_rows(
             )
             .order("updated_at", desc=True, nullsfirst=False)
             .order("id", desc=True)
-            .range(start, min(last_index, start + _LIST_PAGE_SIZE - 1))
+            .range(start, end)
         )
         q = _apply_reading_status_filter(q, status)
         q = apply_exam_copy_filter(
@@ -257,17 +256,13 @@ def _l3_test_rows(
             include_exam_copies=include_exam_copies,
             exam_copies_only=exam_copies_only,
         )
-        q = exclude_non_current_query(q, non_current_ids)
-        result = q.execute()
-        page_total = _exact_count(result, "reading_tests")
-        if total is not None and page_total != total:
-            raise HTTPException(503, "Thư viện Reading thay đổi trong lúc phân trang; hãy tải lại.")
-        total = page_total
-        batch = result.data or []
-        rows.extend(_normalise_l3_test_row(r) for r in batch)
-        if len(batch) < min(_LIST_PAGE_SIZE, last_index - start + 1):
-            break
-    return rows, (total if total is not None else 0)
+        return q
+
+    batch, total = fetch_page_excluding_non_current(
+        _build_page, non_current_ids, offset=0, limit=last_index + 1,
+    )
+    rows = [_normalise_l3_test_row(r) for r in batch]
+    return rows, total
 
 
 @router.get("")
@@ -310,38 +305,48 @@ async def list_reading_content(
 
     # ── "L3 Full Test" tab → one row per test (reading_tests) ──────────
     if library == "l3_test":
-        q = (
-            supabase_admin.table("reading_tests")
-            .select(
-                "id,test_id,title,module,time_limit_minutes,passage_count,"
-                # Visibility drives the public/hidden control in the admin list.
-            "total_questions,band_target,status,updated_at,created_at,metadata,"
-            "exam_only,is_public",
-                count="exact",
+        def _build_l3_page(start: int, end: int):
+            q = (
+                supabase_admin.table("reading_tests")
+                .select(
+                    "id,test_id,title,module,time_limit_minutes,passage_count,"
+                    # Visibility drives the public/hidden control in the admin list.
+                    "total_questions,band_target,status,updated_at,created_at,metadata,"
+                    "exam_only,is_public",
+                    count="exact",
+                )
+                .order("updated_at", desc=True, nullsfirst=False)
+                .order("id", desc=True)
+                .range(start, end)
             )
-            .order("updated_at", desc=True, nullsfirst=False)
-            .order("id", desc=True)
-            .range(offset, offset + limit - 1)
-        )
-        if identity:
-            q = q.eq("test_id", identity)
-        q = _apply_reading_status_filter(q, status)
-        q = apply_exam_copy_filter(
-            q,
-            include_exam_copies=include_exam_copies,
-            exam_copies_only=exam_copies_only,
-        )
-        if not include_exam_copies and not exam_copies_only and status != "archived":
-            from services.content_versions import exclude_non_current_query, fetch_non_current_entity_ids
+            if identity:
+                q = q.eq("test_id", identity)
+            q = _apply_reading_status_filter(q, status)
+            q = apply_exam_copy_filter(
+                q,
+                include_exam_copies=include_exam_copies,
+                exam_copies_only=exam_copies_only,
+            )
+            return q
 
+        from services.content_versions import fetch_non_current_entity_ids, fetch_page_excluding_non_current
+
+        non_current_ids: set[str] = set()
+        if not include_exam_copies and not exam_copies_only and status != "archived":
             non_current_ids = await asyncio.to_thread(
                 fetch_non_current_entity_ids, supabase_admin, "reading_test"
             )
-            q = exclude_non_current_query(q, non_current_ids)
-        res = q.execute()
+
+        items, total = await asyncio.to_thread(
+            fetch_page_excluding_non_current,
+            _build_l3_page,
+            non_current_ids,
+            offset=offset,
+            limit=limit,
+        )
         return {
-            "items":  [_normalise_l3_test_row(r) for r in (res.data or [])],
-            "total":  _exact_count(res, "reading_tests"),
+            "items":  [_normalise_l3_test_row(r) for r in items],
+            "total":  total,
             "limit":  limit,
             "offset": offset,
         }
@@ -509,6 +514,7 @@ def _reading_test_dup_warnings(parsed) -> list[str]:
 async def import_reading_content(
     file: UploadFile = File(...),
     dry_run: bool = Query(default=True),
+    confirm_unlock: bool = Query(default=False),
     authorization: str | None = Header(None),
 ):
     """Parse an uploaded `.md` file, validate, and (when dry_run=false + no
@@ -543,7 +549,7 @@ async def import_reading_content(
         }
 
     if fm.get("content_type") == "reading_full_test":
-        return await _import_l3_full_test(text, dry_run, admin)
+        return await _import_l3_full_test(text, dry_run, admin, confirm_unlock=confirm_unlock)
 
     # L1 / L2 path (unchanged Sprint 20.1/20.3 logic below).
     try:
@@ -654,6 +660,7 @@ async def import_reading_test_bundle(
     dry_run: bool = Query(default=True),
     published: bool = Query(default=False),
     mini: bool = Query(default=False),
+    confirm_unlock: bool = Query(default=False),
     authorization: str | None = Header(None),
 ):
     """reading-rich-test-solution (Part A) — import a TEST + SOLUTION markdown
@@ -707,6 +714,7 @@ async def import_reading_test_bundle(
     # identical.
     result = await _commit_l3_parsed(
         parsed, dry_run, admin, test_type=("mini" if mini else "full"),
+        confirm_unlock=confirm_unlock,
     )
     # bundle-import-ui — surface what the prose parse extracted so the admin
     # dry-run preview can confirm fidelity (translation + IMG-PROMPT + rich
@@ -881,7 +889,13 @@ def _restore_question_images(q_rows: list[dict], preserved: dict) -> None:
         row["payload"] = payload
 
 
-async def _import_l3_full_test(text: str, dry_run: bool, admin: dict) -> dict:
+async def _import_l3_full_test(
+    text: str,
+    dry_run: bool,
+    admin: dict,
+    *,
+    confirm_unlock: bool = False,
+) -> dict:
     """Commit an L3 full-test: one reading_tests row + 1..3 reading_passages
     rows + their reading_questions. Idempotent by test_id (test row) and by
     slug (each passage). Re-import REPLACES the question set for each
@@ -898,7 +912,9 @@ async def _import_l3_full_test(text: str, dry_run: bool, admin: dict) -> dict:
     reading_content_format_v2.md §10 (quirk #8) and §11/P1-4; an admin
     re-import keys by test_id + slug + the new reconciliation step, so a
     second commit converges the state."""
-    return await _commit_l3_parsed(parse_reading_test(text), dry_run, admin)
+    return await _commit_l3_parsed(
+        parse_reading_test(text), dry_run, admin, confirm_unlock=confirm_unlock
+    )
 
 
 def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
@@ -1017,7 +1033,7 @@ def _load_reading_test_for_versioning(test_id: str) -> tuple[dict | None, list[d
     passages = list(
         (
             supabase_admin.table("reading_passages")
-            .select("id,test_id,passage_order,title,slug,body_markdown,library")
+            .select("id,test_id,passage_order,title,slug,body_markdown,word_count,estimated_minutes,topic_tags,metadata,library")
             .eq("test_id", test_uuid)
             .eq("library", "l3_test")
             .execute()
@@ -1030,7 +1046,7 @@ def _load_reading_test_for_versioning(test_id: str) -> tuple[dict | None, list[d
         questions = list(
             (
                 supabase_admin.table("reading_questions")
-                .select("id,passage_id,q_num,question_type,prompt,payload,answer,explanation")
+                .select("id,passage_id,q_num,question_type,prompt,payload,answer,skill_tag,sub_skill,explanation,order_num")
                 .in_("passage_id", passage_ids)
                 .execute()
                 .data
@@ -1039,22 +1055,66 @@ def _load_reading_test_for_versioning(test_id: str) -> tuple[dict | None, list[d
     return test_row, passages, questions
 
 
+def _extract_reading_images_by_slug(
+    existing_passages: list[dict],
+    existing_questions: list[dict],
+) -> dict[tuple[str, Any], dict]:
+    """Snapshot uploaded diagram/flow images keyed by ``(passage_slug, q_num)`` (B6)."""
+    pid_to_slug = {str(p["id"]): str(p.get("slug") or "") for p in existing_passages if p.get("id")}
+    snap: dict[tuple[str, Any], dict] = {}
+    for q in existing_questions:
+        slug = pid_to_slug.get(str(q.get("passage_id")), "")
+        if not slug:
+            continue
+        template = ((q.get("payload") or {}).get("template")) or {}
+        img = {k: template[k] for k in _IMAGE_TEMPLATE_KEYS if k in template}
+        if img:
+            snap[(slug, q.get("q_num"))] = img
+    return snap
+
+
+def _apply_effective_reading_time_limit(
+    test_row_payload: dict,
+    existing_row: dict,
+    parsed: Any,
+) -> int | None:
+    """Keep existing ``time_limit_minutes`` when omitted on re-import (D-119 / B5)."""
+    if getattr(parsed, "time_limit_minutes_explicit", False):
+        return None
+    existing_limit = existing_row.get("time_limit_minutes")
+    if isinstance(existing_limit, int) and not isinstance(existing_limit, bool) and existing_limit > 0:
+        test_row_payload["time_limit_minutes"] = existing_limit
+        return existing_limit
+    return None
+
+
 def _persist_reading_replacement_draft(
     plan: dict,
     admin: dict,
     existing_row: dict,
     *,
+    existing_passages: list[dict] | None = None,
+    existing_questions: list[dict] | None = None,
     test_type: str | None = None,
-) -> tuple[str, int]:
+    time_limit_minutes_explicit: bool = False,
+) -> tuple[str, int, list[str]]:
     """Create a replacement draft inheriting course_level, cohorts, and access flags.
 
     Written BEFORE calling ``fn_replace_content_version`` (Rule 5 & Rule 6):
+    - Preserves ``time_limit_minutes`` when omitted and ``test_type`` when None (B5).
+    - Preserves uploaded question images matched by ``(slug, q_num)`` and reports
+      unmatched images in ``image_warnings`` (B6).
     - Inherits ``course_level``, ``is_public``, ``exam_only``, ``public_practice_enabled``
       and ``exam_content_cohorts``.
     - Forces ``web_explanation_mode = 'disabled'`` (never auto-copies explanations).
-    - NEVER copies password hashes or share tokens.
+    - NEVER copies ``metadata.access`` password lock or share tokens (D2).
+    - Rolls back the entire draft on any mid-write failure (C3).
     """
-    from services.content_versions import build_inherit_policy_fields, copy_exam_content_cohorts
+    from services.content_versions import (
+        build_inherit_policy_fields,
+        copy_exam_content_cohorts,
+        delete_reading_draft_cascade,
+    )
 
     short = str(uuid.uuid4())[:8]
     base_code = str(plan["test_row"].get("test_id") or existing_row.get("test_id") or "READING")
@@ -1064,12 +1124,23 @@ def _persist_reading_replacement_draft(
     draft_payload["test_id"] = draft_code
     draft_payload["status"] = "draft"
     draft_payload["created_by"] = admin["id"]
+    if not time_limit_minutes_explicit:
+        existing_limit = existing_row.get("time_limit_minutes")
+        if isinstance(existing_limit, int) and not isinstance(existing_limit, bool) and existing_limit > 0:
+            draft_payload["time_limit_minutes"] = existing_limit
     if test_type is not None:
         draft_payload["test_type"] = test_type
-    # Preserve existing metadata WITHOUT lock password or share token.
-    base_meta = dict(draft_payload.get("metadata") or {})
+    elif existing_row.get("test_type") is not None:
+        draft_payload["test_type"] = existing_row.get("test_type")
+    # Preserve existing metadata WITHOUT password lock (`access`) or share token (D2).
+    base_meta = dict(existing_row.get("metadata") or {})
+    if isinstance(draft_payload.get("metadata"), dict):
+        base_meta.update(draft_payload["metadata"])
+    base_meta.pop("access", None)
     base_meta.pop("lock", None)
     base_meta.pop("share", None)
+    base_meta["replaces_entity_id"] = str(existing_row["id"])
+    base_meta["replace_pending"] = True
     draft_payload["metadata"] = base_meta
     draft_payload.update(build_inherit_policy_fields(existing_row))
 
@@ -1078,33 +1149,61 @@ def _persist_reading_replacement_draft(
         raise HTTPException(500, "Không lưu được bản nháp thay thế.")
     draft_id = str(inserted.data[0]["id"])
 
-    copy_exam_content_cohorts(supabase_admin, "reading", str(existing_row["id"]), draft_id)
+    img_snap = _extract_reading_images_by_slug(existing_passages or [], existing_questions or [])
+    matched_img_keys: set[tuple[str, Any]] = set()
+    image_warnings: list[str] = []
 
-    slug_map: dict[str, str] = {}
-    for prow in plan["passage_rows"]:
-        orig_slug = str(prow.get("slug") or "")
-        draft_slug = f"{orig_slug}-draft-{short}" if orig_slug else f"p-{short}"
-        p_payload = dict(prow)
-        p_payload["test_id"] = draft_id
-        p_payload["slug"] = draft_slug
-        p_payload["created_by"] = admin["id"]
-        pr = supabase_admin.table("reading_passages").insert(p_payload).execute()
-        if not getattr(pr, "data", None):
-            raise HTTPException(500, "Không lưu được passage cho bản nháp thay thế.")
-        slug_map[orig_slug] = str(pr.data[0]["id"])
+    try:
+        copy_exam_content_cohorts(supabase_admin, "reading", str(existing_row["id"]), draft_id)
 
-    total_qs = 0
-    for orig_slug, q_rows_partial in plan["passage_questions"]:
-        pid = slug_map.get(str(orig_slug))
-        if not pid or not q_rows_partial:
-            continue
-        q_rows = [dict(r, passage_id=pid) for r in q_rows_partial]
-        supabase_admin.table("reading_questions").insert(q_rows).execute()
-        total_qs += len(q_rows)
-    return draft_id, total_qs
+        slug_map: dict[str, str] = {}
+        for prow in plan["passage_rows"]:
+            orig_slug = str(prow.get("slug") or "")
+            draft_slug = f"{orig_slug}-draft-{short}" if orig_slug else f"p-{short}"
+            p_payload = dict(prow)
+            p_payload["test_id"] = draft_id
+            p_payload["slug"] = draft_slug
+            p_payload["created_by"] = admin["id"]
+            pr = supabase_admin.table("reading_passages").insert(p_payload).execute()
+            if not getattr(pr, "data", None):
+                raise HTTPException(500, "Không lưu được passage cho bản nháp thay thế.")
+            slug_map[orig_slug] = str(pr.data[0]["id"])
+
+        total_qs = 0
+        for orig_slug, q_rows_partial in plan["passage_questions"]:
+            slug_key = str(orig_slug)
+            pid = slug_map.get(slug_key)
+            if not pid or not q_rows_partial:
+                continue
+            q_rows = [dict(r, passage_id=pid) for r in q_rows_partial]
+            for row in q_rows:
+                img_key = (slug_key, row.get("q_num"))
+                img = img_snap.get(img_key)
+                if img:
+                    payload = dict(row.get("payload") or {})
+                    template = dict(payload.get("template") or {})
+                    template.update(img)
+                    payload["template"] = template
+                    row["payload"] = payload
+                    matched_img_keys.add(img_key)
+            supabase_admin.table("reading_questions").insert(q_rows).execute()
+            total_qs += len(q_rows)
+    except Exception:
+        delete_reading_draft_cascade(supabase_admin, draft_id)
+        raise
+
+    unmatched_keys = sorted(set(img_snap) - matched_img_keys, key=lambda k: (k[0], str(k[1])))
+    if unmatched_keys:
+        labels = ", ".join(f"{s} Q{q}" for s, q in unmatched_keys)
+        image_warnings.append(
+            f"Không khớp được ảnh câu hỏi từ bản cũ sang bản mới cho: {labels} — hãy kiểm tra và tải lại ảnh nếu cần."
+        )
+    return draft_id, total_qs, image_warnings
 
 
 def _resolve_reading_test_uuid(test_id_or_uuid: str) -> dict:
+    from services.content_versions import parse_uuid_or_none
+
     res = (
         supabase_admin.table("reading_tests")
         .select("id,test_id,title,status")
@@ -1114,20 +1213,29 @@ def _resolve_reading_test_uuid(test_id_or_uuid: str) -> dict:
     )
     rows = getattr(res, "data", None) or []
     if not rows:
-        res = (
-            supabase_admin.table("reading_tests")
-            .select("id,test_id,title,status")
-            .eq("id", test_id_or_uuid)
-            .limit(1)
-            .execute()
-        )
-        rows = getattr(res, "data", None) or []
+        parsed_uuid = parse_uuid_or_none(test_id_or_uuid)
+        if parsed_uuid is not None:
+            res = (
+                supabase_admin.table("reading_tests")
+                .select("id,test_id,title,status")
+                .eq("id", parsed_uuid)
+                .limit(1)
+                .execute()
+            )
+            rows = getattr(res, "data", None) or []
     if not rows:
         raise HTTPException(404, "Không tìm thấy đề đọc.")
     return dict(rows[0])
 
 
-async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
+async def _commit_l3_parsed(
+    parsed,
+    dry_run: bool,
+    admin: dict,
+    test_type: str | None = None,
+    *,
+    confirm_unlock: bool = False,
+) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
     import, so both go through the SAME idempotent test_id/slug upsert +
@@ -1165,8 +1273,11 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                         classify_reading_import_diff,
                         count_all_attempts,
                         count_submitted_attempts,
+                        format_locked_paper_warning,
+                        format_non_published_replace_error,
                         format_replace_dry_run_warning,
                         get_version_info,
+                        is_reading_paper_locked,
                         should_replace_instead_of_overwrite,
                     )
 
@@ -1175,10 +1286,28 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     )
                     if ex_row is not None:
                         dry_plan = build_reading_test_payloads(parsed)
-                        diff = classify_reading_import_diff(ex_passages, ex_questions, dry_plan)
-                        if diff["mode"] == "answer_key_only":
+                        _apply_effective_reading_time_limit(dry_plan["test_row"], ex_row, parsed)
+                        diff = classify_reading_import_diff(
+                            ex_passages, ex_questions, dry_plan,
+                            existing_test=ex_row,
+                            incoming_test_type=test_type,
+                        )
+                        if diff["mode"] == "identical":
+                            result["warnings"].append(
+                                "Nội dung giống hệt bản hiện tại — không cần ghi thêm bản mới."
+                            )
+                        elif diff["mode"] == "answer_key_only":
                             result["warnings"].append(
                                 "Chỉ thay đổi đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2a)."
+                            )
+                        elif diff["mode"] == "in_place_edit":
+                            result["warnings"].append(
+                                "Chỉ thay đổi lời giải/đáp án — sẽ sửa tại chỗ và lưu lịch sử trước khi sửa (Luật 2)."
+                            )
+                        elif diff["mode"] == "unsupported_in_place":
+                            fields_str = ", ".join(diff.get("unsupported_fields") or [])
+                            result["warnings"].append(
+                                f"Chỉ thay đổi trường nhỏ ({fields_str}) nhưng RPC sửa tại chỗ chưa hỗ trợ — bước ghi sẽ trả 409."
                             )
                         else:
                             submitted = await asyncio.to_thread(
@@ -1187,19 +1316,29 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                             total_att = await asyncio.to_thread(
                                 count_all_attempts, supabase_admin, "reading_test", existing_id
                             )
-                            deps = await asyncio.to_thread(
-                                check_paper_dependencies, supabase_admin, "reading", existing_id
-                            )
-                            if should_replace_instead_of_overwrite(
+                            try:
+                                deps = await asyncio.to_thread(
+                                    check_paper_dependencies, supabase_admin, "reading", existing_id
+                                )
+                            except HTTPException as exc:
+                                deps = None
+                                result["warnings"].append(str(exc.detail))
+                            if deps is not None and should_replace_instead_of_overwrite(
                                 ex_row, has_attempts=total_att > 0, has_deps=bool(deps)
                             ):
-                                v_info = await asyncio.to_thread(
-                                    get_version_info, supabase_admin, "reading_test", existing_id
-                                )
-                                result["warnings"].append(
-                                    format_replace_dry_run_warning(v_info["version_no"], submitted)
-                                )
-                                result["warnings"].append("Bản mới chưa có lời giải web.")
+                                ex_status = str(ex_row.get("status") or "").strip().lower()
+                                if ex_status != "published":
+                                    result["warnings"].append(format_non_published_replace_error(ex_status))
+                                else:
+                                    v_info = await asyncio.to_thread(
+                                        get_version_info, supabase_admin, "reading_test", existing_id
+                                    )
+                                    result["warnings"].append(
+                                        format_replace_dry_run_warning(v_info["version_no"], submitted)
+                                    )
+                                    result["warnings"].append("Bản mới chưa có lời giải web.")
+                                if is_reading_paper_locked(ex_row):
+                                    result["warnings"].append(format_locked_paper_warning())
             if parsed.test_id and not getattr(parsed, "time_limit_minutes_explicit", False):
                 existing_limit = await asyncio.to_thread(
                     _lookup_existing_l3_time_limit, parsed.test_id
@@ -1241,6 +1380,7 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             msg = await asyncio.to_thread(_archived_test_message, existing_id)
             raise HTTPException(409, msg)
 
+    existing_version_snapshot: tuple[dict, list[dict], list[dict]] | None = None
     if parsed.test_id and existing_status is not None and existing_id is not None:
         from services.content_versions import (
             call_apply_in_place_edit,
@@ -1248,17 +1388,38 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             check_paper_dependencies,
             classify_reading_import_diff,
             count_all_attempts,
+            delete_reading_draft_cascade,
+            find_unused_pending_drafts,
+            format_locked_paper_warning,
+            format_non_published_replace_error,
+            is_reading_paper_locked,
+            log_content_change_before,
             should_replace_instead_of_overwrite,
+            verify_draft_not_committed,
         )
 
         ex_row, ex_passages, ex_questions = await asyncio.to_thread(
             _load_reading_test_for_versioning, parsed.test_id
         )
         if ex_row is not None:
-            diff = classify_reading_import_diff(ex_passages, ex_questions, plan)
-            if diff["mode"] == "answer_key_only":
-                # Luật 2a (D-883): answer-only fix runs in-place via atomic log+update RPC,
-                # even when open class assignments exist.
+            existing_version_snapshot = (ex_row, ex_passages, ex_questions)
+            effective_limit = _apply_effective_reading_time_limit(plan["test_row"], ex_row, parsed)
+            if effective_limit is not None:
+                result["parsed_data"]["time_limit_minutes"] = effective_limit
+            diff = classify_reading_import_diff(
+                ex_passages, ex_questions, plan,
+                existing_test=ex_row,
+                incoming_test_type=test_type,
+            )
+            if diff["mode"] == "identical":
+                result["committed_id"] = existing_id
+                result["action"] = "unchanged"
+                return result
+            if diff["mode"] in ("answer_key_only", "in_place_edit"):
+                # Luật 2 / 2a (D-883): supported in-place edit runs via atomic log+update RPC.
+                change_type = diff.get("change_type") or (
+                    "answer_key_fix" if diff["mode"] == "answer_key_only" else "in_place_edit"
+                )
                 rpc_res = await asyncio.to_thread(
                     call_apply_in_place_edit,
                     supabase_admin,
@@ -1266,15 +1427,22 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     entity_id=existing_id,
                     updates=diff["updates"],
                     changed_fields=diff.get("changed_fields") or ["answer"],
-                    change_type="answer_key_fix",
-                    reason="import_answer_key_fix",
+                    change_type=change_type,
+                    reason="import_answer_key_fix" if change_type == "answer_key_fix" else "import_in_place_edit",
                     actor_id=admin.get("id"),
                 )
                 result["committed_id"] = existing_id
-                result["action"] = "answer_key_fixed"
+                result["action"] = "answer_key_fixed" if change_type == "answer_key_fix" else "updated_in_place"
                 result["log_id"] = rpc_res.get("log_id")
                 result["updated_count"] = rpc_res.get("updated_count")
                 return result
+            if diff["mode"] == "unsupported_in_place":
+                raise HTTPException(
+                    409,
+                    f"Các trường nhỏ ({clip_user_value(', '.join(diff.get('unsupported_fields') or []))}) "
+                    "chưa được hỗ trợ sửa tại chỗ bởi RPC 521 nên chưa ghi thay đổi nào. "
+                    "Hãy cập nhật trực tiếp hoặc tạo phiên bản mới.",
+                )
 
             total_att = await asyncio.to_thread(
                 count_all_attempts, supabase_admin, "reading_test", existing_id
@@ -1285,16 +1453,48 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             if should_replace_instead_of_overwrite(
                 ex_row, has_attempts=total_att > 0, has_deps=bool(deps)
             ):
-                # Rule 1 + Rule 5/6: never overwrite published or attempted papers.
-                # Create draft carrying inherited course_level, cohorts, and access
-                # flags (NO password/share, web_explanation_mode='disabled') BEFORE RPC.
-                draft_id, total_qs = await asyncio.to_thread(
+                ex_status = str(ex_row.get("status") or "").strip().lower()
+                if ex_status != "published":
+                    # C1: RPC 521 rejects old_not_published — fail upfront before writing a draft.
+                    raise HTTPException(409, format_non_published_replace_error(ex_status))
+                if is_reading_paper_locked(ex_row) and not confirm_unlock:
+                    # D2: require explicit confirmation before replacing a password-locked paper.
+                    raise HTTPException(409, format_locked_paper_warning())
+
+                stale_drafts = await asyncio.to_thread(
+                    find_unused_pending_drafts,
+                    supabase_admin,
+                    kind="reading_test",
+                    base_code=str(plan["test_row"].get("test_id") or existing_id),
+                    old_entity_id=existing_id,
+                )
+                draft_id, total_qs, image_warnings = await asyncio.to_thread(
                     _persist_reading_replacement_draft,
                     plan,
                     admin,
                     ex_row,
+                    existing_passages=ex_passages,
+                    existing_questions=ex_questions,
                     test_type=test_type,
+                    time_limit_minutes_explicit=bool(getattr(parsed, "time_limit_minutes_explicit", False)),
                 )
+
+                def _retire_stale_drafts() -> None:
+                    for sd in stale_drafts:
+                        sd_id = str(sd["id"])
+                        if sd_id == draft_id:
+                            continue
+                        log_content_change_before(
+                            supabase_admin,
+                            kind="reading_test",
+                            entity_id=sd_id,
+                            before={"test": sd},
+                            changed_fields=["pending_draft_replaced"],
+                            reason="pending_draft_replaced",
+                            actor_id=admin.get("id"),
+                        )
+                        delete_reading_draft_cascade(supabase_admin, sd_id)
+
                 try:
                     rpc_res = await asyncio.to_thread(
                         call_replace_content_version,
@@ -1308,7 +1508,8 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     )
                 except HTTPException as exc:
                     if exc.status_code == 409:
-                        # Rule 3: keep draft saved so admin sees exact blocker.
+                        await asyncio.to_thread(_retire_stale_drafts)
+                        # Rule 3: keep the latest draft saved so admin sees exact blocker.
                         raise HTTPException(
                             409,
                             {
@@ -1316,15 +1517,24 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                                 "draft_id": draft_id,
                                 "action": "draft_saved",
                                 "dependencies": deps,
+                                "warnings": image_warnings,
                             },
                         ) from exc
+                    # C3: verify RPC didn't commit despite an error/timeout before deleting draft!
+                    safe_to_delete = await asyncio.to_thread(
+                        verify_draft_not_committed, supabase_admin, "reading_test", draft_id
+                    )
+                    if safe_to_delete is True:
+                        await asyncio.to_thread(delete_reading_draft_cascade, supabase_admin, draft_id)
                     raise
+                await asyncio.to_thread(_retire_stale_drafts)
                 result["committed_id"] = draft_id
                 result["replaced_id"] = existing_id
                 result["action"] = "replaced"
                 result["version_no"] = rpc_res.get("new_version_no")
                 result["old_code"] = rpc_res.get("old_code")
                 result["question_count"] = total_qs
+                result["warnings"].extend(image_warnings)
                 result["warnings"].append("Bản mới chưa có lời giải web.")
                 return result
 
@@ -1355,6 +1565,25 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         )
         if test_existing.data:
             existing_row = test_existing.data[0]
+            # D3: log `before` snapshot before overwriting an unused draft.
+            if existing_version_snapshot is not None:
+                from services.content_versions import log_content_change_before
+
+                snap_test, snap_passages, snap_questions = existing_version_snapshot
+                await asyncio.to_thread(
+                    log_content_change_before,
+                    supabase_admin,
+                    kind="reading_test",
+                    entity_id=str(existing_row["id"]),
+                    before={
+                        "test": snap_test,
+                        "passages": snap_passages,
+                        "questions": snap_questions,
+                    },
+                    changed_fields=["draft_overwrite"],
+                    reason="draft_overwrite",
+                    actor_id=admin.get("id"),
+                )
             update_payload = dict(plan["test_row"])
             # Preserve existing DB time_limit_minutes when re-importing with
             # omitted duration so active attempts and historical reviews keep

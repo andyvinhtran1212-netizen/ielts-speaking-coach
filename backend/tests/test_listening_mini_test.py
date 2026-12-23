@@ -104,6 +104,9 @@ class _RecQ:
     def __init__(self, rec): self.rec = rec
     def select(self, *a, **k): return self
     def eq(self, c, v): self.rec.append(("eq", c, v)); return self
+    def neq(self, c, v): self.rec.append(("neq", c, v)); return self
+    def gt(self, *a, **k): return self
+    def limit(self, *a, **k): return self
     def or_(self, f): self.rec.append(("or", f)); return self
     def order(self, *a, **k): return self
     def range(self, *a, **k): return self
