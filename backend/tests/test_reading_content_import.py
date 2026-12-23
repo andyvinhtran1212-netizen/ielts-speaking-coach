@@ -34,20 +34,20 @@ _ADMIN_USER = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}
 
 _L1_MD = """---
 content_type: reading_passage_l1
-title: The Return of the Wolves
-slug: return-of-the-wolves
+title: The Village Kite Day
+slug: village-kite-day
 difficulty_level: intermediate
 topic_tags: [environment, animals]
 estimated_minutes: 6
 published: true
 glossary:
-  - term: apex predator
-    definition: an animal at the top of a food chain
-    example: Wolves are apex predators.
-  - term: ecosystem
-    definition: a community of interacting living things
+  - term: breeze
+    definition: a light wind
+    example: A breeze moved the kites.
+  - term: spool
+    definition: a small wheel that holds string
 ---
-When wolves were reintroduced to Yellowstone in 1995, the **ecosystem** changed.
+When kites came back to Marlow in 1995, the **breeze** was kind.
 """
 
 
@@ -57,18 +57,18 @@ When wolves were reintroduced to Yellowstone in 1995, the **ecosystem** changed.
 def test_parse_l1_splits_frontmatter_and_body():
     p = parse_reading_passage(_L1_MD)
     assert p.content_type == "reading_passage_l1"
-    assert p.title == "The Return of the Wolves"
-    assert p.slug == "return-of-the-wolves"
+    assert p.title == "The Village Kite Day"
+    assert p.slug == "village-kite-day"
     assert p.difficulty_level == "intermediate"
     assert p.published is True
-    assert "Yellowstone" in p.body_markdown
+    assert "Marlow" in p.body_markdown
 
 
 def test_parse_l1_coerces_tags_and_glossary():
     p = parse_reading_passage(_L1_MD)
     assert p.topic_tags == ["environment", "animals"]
     assert isinstance(p.glossary, list) and len(p.glossary) == 2
-    assert p.glossary[0]["term"] == "apex predator"
+    assert p.glossary[0]["term"] == "breeze"
     assert p.estimated_minutes == 6
 
 
@@ -100,15 +100,15 @@ def test_validate_rejects_bad_difficulty_level():
 
 
 def test_validate_rejects_bad_slug_format():
-    md = _L1_MD.replace("slug: return-of-the-wolves", "slug: Bad Slug!")
+    md = _L1_MD.replace("slug: village-kite-day", "slug: Bad Slug!")
     fields = {e["field"] for e in validate_reading_passage(parse_reading_passage(md))}
     assert "slug" in fields
 
 
 def test_validate_rejects_glossary_item_missing_definition():
     md = _L1_MD.replace(
-        "  - term: ecosystem\n    definition: a community of interacting living things",
-        "  - term: ecosystem",
+        "  - term: spool\n    definition: a small wheel that holds string",
+        "  - term: spool",
     )
     fields = {e["field"] for e in validate_reading_passage(parse_reading_passage(md))}
     assert "glossary" in fields
@@ -142,11 +142,11 @@ def test_build_payload_maps_to_reading_passages_row():
     payload = build_reading_passage_payload(p, p.slug)
     assert payload["library"] == "l1_vocab"
     assert payload["status"] == "published"           # published: true → status
-    assert payload["slug"] == "return-of-the-wolves"
+    assert payload["slug"] == "village-kite-day"
     assert payload["difficulty_level"] == "intermediate"
     assert payload["topic_tags"] == ["environment", "animals"]
     assert isinstance(payload["glossary"], list) and len(payload["glossary"]) == 2
-    assert payload["body_markdown"].startswith("When wolves")  # raw, unsanitized
+    assert payload["body_markdown"].startswith("When kites")  # raw, unsanitized
     assert "created_by" not in payload                # router stamps on insert only
 
 
@@ -158,24 +158,24 @@ def test_build_payload_draft_when_unpublished():
 
 # ── translation_vi: MD → parser → metadata payload (reading-translation-vi) ──
 _TRANSLATION_MD = _L1_MD.replace(
-    "---\nWhen wolves",
+    "---\nWhen kites",
     "translation_vi: |\n"
-    "  Khi những con sói được tái thả vào Yellowstone năm 1995, hệ sinh thái đã thay đổi.\n"
-    "---\nWhen wolves",
+    "  Khi diều trở lại Marlow năm 1995, gió rất nhẹ.\n"
+    "---\nWhen kites",
 )
 
 
 def test_parse_captures_translation_vi():
     p = parse_reading_passage(_TRANSLATION_MD)
     assert p.translation_vi is not None
-    assert "Yellowstone" in p.translation_vi
+    assert "Marlow" in p.translation_vi
 
 
 def test_build_payload_carries_translation_vi_in_metadata():
     # No schema change — the full VI translation rides in the metadata JSONB.
     p = parse_reading_passage(_TRANSLATION_MD)
     payload = build_reading_passage_payload(p, p.slug)
-    assert payload["metadata"]["translation_vi"].startswith("Khi những con sói")
+    assert payload["metadata"]["translation_vi"].startswith("Khi diều trở lại")
 
 
 def test_build_payload_omits_metadata_when_no_translation():
@@ -187,17 +187,17 @@ def test_build_payload_omits_metadata_when_no_translation():
 
 # ── grammar_focus: MD → parser → metadata payload (reading-l1l2-grammar-toggle) ──
 _GRAMMAR_MD = _L1_MD.replace(
-    "---\nWhen wolves",
+    "---\nWhen kites",
     "grammar_focus:\n"
     "  - point: Past simple passive\n"
-    "    example: Wolves **were reintroduced** to Yellowstone.\n"
-    "    analysis: The passive keeps the focus on the wolves, not the actor.\n"
+    "    example: Kites **were flown** in Marlow.\n"
+    "    analysis: The passive keeps the focus on the kites, not the actor.\n"
     "    review: be + past participle\n"
     "    tip: Scan for 'were + V3' when a question asks who/what was affected.\n"
     "  - point: Defining relative clause\n"
     "    example: The species **that returned** changed the rivers.\n"
     "    analysis: The clause identifies which species changed the rivers.\n"
-    "---\nWhen wolves",
+    "---\nWhen kites",
 )
 
 
@@ -205,7 +205,7 @@ def test_parse_captures_grammar_focus():
     p = parse_reading_passage(_GRAMMAR_MD)
     assert isinstance(p.grammar_focus, list) and len(p.grammar_focus) == 2
     assert p.grammar_focus[0]["point"] == "Past simple passive"
-    assert "**were reintroduced**" in p.grammar_focus[0]["example"]
+    assert "**were flown**" in p.grammar_focus[0]["example"]
     assert p.grammar_focus[0]["review"] == "be + past participle"
     # the 2nd point only authored point/example/analysis → optional keys absent
     assert "review" not in p.grammar_focus[1] and "tip" not in p.grammar_focus[1]
@@ -249,14 +249,14 @@ def test_preview_exposes_grammar_focus():
 
 def test_preview_exposes_translation_vi():
     p = parse_reading_passage(_TRANSLATION_MD)
-    assert "Yellowstone" in p.as_preview()["translation_vi"]
+    assert "Marlow" in p.as_preview()["translation_vi"]
     # graceful: absent → None in preview
     assert parse_reading_passage(_L1_MD).as_preview()["translation_vi"] is None
 
 
 def test_slugify_shared_with_writing():
     # Same slugify the writing import uses (Vietnamese-aware, no dep).
-    assert slugify("The Return of the Wolves") == "the-return-of-the-wolves"
+    assert slugify("The Village Kite Day") == "the-village-kite-day"
 
 
 # ── Endpoint: auth + dry-run + commit (DB stubbed) ────────────────────

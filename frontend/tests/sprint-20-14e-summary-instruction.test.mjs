@@ -201,12 +201,12 @@ describe('Sprint 20.14e #2 (runtime) — gap-marker split semantics', () => {
 
   test('5-marker summary template splits into alternating text + qNum nodes', () => {
     const tpl =
-      'During slow-wave sleep, the hippocampus appears to {{36}}\n' +
-      'fragments learned earlier. Long-term storage of memories\n' +
-      'happens in the {{37}}.';
+      'A kite needs a light bamboo {{36}}\n' +
+      'and a long tail. The flyer holds it by a strong\n' +
+      'piece of {{37}}.';
     const out = splitGaps(tpl);
     assert.equal(out.length, 5); // text, gap, text, gap, text
-    assert.equal(out[0].text, 'During slow-wave sleep, the hippocampus appears to ');
+    assert.equal(out[0].text, 'A kite needs a light bamboo ');
     assert.equal(out[1].qNum, 36);
     assert.equal(out[3].qNum, 37);
   });

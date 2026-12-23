@@ -1428,3 +1428,12 @@ The grammar quiz banks leave the public repository (item 717). The service accep
 | `backend/tests/test_grammar_{quiz_revisions,quiz_revision_boundary,quiz_revision_routes,audit_publication,quiz_policy_boundary}.py` over the real banks | Same tests over invented banks |
 | `frontend/tests/grammar-audit-engine.test.mjs` (90 real banks) | `frontend/tests/grammar-exact-form-engine.test.mjs`: the same engine and credit checks for every question of 12 complete banks |
 | `frontend/tests/grammar-exact-form-engine.test.mjs` "wire is the byte-exact real parser export" | Same file, "each bank keeps the hash of its own source and one meta" |
+
+The sample papers for the import screens leave the public repository (item 719). The files under `frontend/public/templates/` keep their names and format, but the questions are invented.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_listening_{fulltest_import,mini_test,fulltest_encoding}.py`, `test_dictation_units_no_words.py`, `test_reading_prose_import.py` over `docs/content-samples/` | Same files and assertions over the invented templates in `frontend/public/templates/`, which admins download |
+| `backend/tests/test_web_readiness_all_types.py` over three real Listening papers | Same file: one invented section each for the flow-chart, matching and mixed multi-select types, with 0 unknown blocks |
+| `backend/tests/test_reading_content_format_v2_examples.py` over three real worked examples | Same file and assertions over the invented files in `backend/tests/reading_samples.py` |
+| `frontend/tests/sprint-20-13a-standards-fidelity.test.mjs` "Gold reference is in the cluster docs" (source regex over an HTML file with a real paper) | None: the file is in the private content repository |

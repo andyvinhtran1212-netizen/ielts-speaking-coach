@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 _REPO = Path(__file__).parent.parent.parent
-_SOL = _REPO / "docs/content-samples/listening-full-test/ILR-LIS-001/ILR_LIS_001_Solution.md"
+_SOL = _REPO / "frontend/public/templates/listening/ILR_LIS_001_Solution.md"
 
 
 def _a_real_vietnamese_line() -> str:

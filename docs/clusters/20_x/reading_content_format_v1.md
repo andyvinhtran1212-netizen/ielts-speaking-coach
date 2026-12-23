@@ -195,21 +195,21 @@ image-upload path; existing Cloudinary service), then paste the returned
 ```markdown
 ---
 content_type: reading_passage_l1
-title: The Return of the Wolves
-slug: return-of-the-wolves
+title: The Village Kite Day
+slug: sample-village-kite-day
 difficulty_level: intermediate
-topic_tags: [environment, animals]
+topic_tags: [culture]
 estimated_minutes: 6
 published: true
 glossary:
-  - term: apex predator
-    definition: an animal at the top of a food chain with no natural predators
-    example: Wolves are apex predators in many northern ecosystems.
-  - term: ecosystem
-    definition: a community of living things interacting with their environment
+  - term: breeze
+    definition: a light wind
+    example: A breeze moved the kites.
+  - term: spool
+    definition: a small wheel that holds string
 ---
-When wolves were reintroduced to Yellowstone in 1995, scientists expected
-changes — but not how far they would ripple through the **ecosystem**…
+Every spring the village flies paper kites in the breeze. Children hold the
+string on a wooden **spool**…
 ```
 
 ### L2 (spec-only)

@@ -1,7 +1,7 @@
 """reading_prose_import.py — reading-rich-test-solution (Part A).
 
 Parse the human-readable IELTS test + solution markdown pair (the
-`docs/content-samples/reading-test-06/` format) into the SAME
+`frontend/public/templates/reading/` format) into the SAME
 `ParsedReadingTest` structure the strict-YAML L3 importer produces, so the
 prose bundle flows through the proven validate → build → store pipeline.
 
