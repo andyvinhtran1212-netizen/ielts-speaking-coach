@@ -90,6 +90,18 @@ export function youtubeEmbedUrl(ref, origin, startAt = 0) {
   return `${YOUTUBE_ORIGIN}/embed/${ref}?${params.toString()}`;
 }
 
+/** This close to the end, the video has been watched: it opens from the start again. */
+const WATCHED_TAIL_SECONDS = 10;
+
+/**
+ * Where the video opens, from the saved position. At the last second YouTube shows its end
+ * screen as soon as play is pressed. A video of unknown length opens where it was left.
+ */
+export function resumePoint(position, seconds) {
+  const at = int(position);
+  return seconds && at >= seconds - WATCHED_TAIL_SECONDS ? 0 : at;
+}
+
 /** The handshake the page sends after the iframe loads so it starts reporting. */
 export const LISTENING_MESSAGE = JSON.stringify({ event: 'listening' });
 
