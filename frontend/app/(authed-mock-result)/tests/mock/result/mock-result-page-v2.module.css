@@ -1,0 +1,8 @@
+/* The printed sheet stays the old TRF: on screen only the v2 page shows, on
+   paper only the TRF (its print rules live in `/css/mock-result.css`). */
+.print { display: none; }
+
+@media print {
+  .screen { display: none; }
+  .print { display: block; }
+}
