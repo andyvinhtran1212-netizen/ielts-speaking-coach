@@ -184,6 +184,83 @@ describe('Mục 660 (D-795) — AdminUsersPanel code lookup failure & null sessi
     expect(within(codedStat).getByText('0')).toBeTruthy();
   });
 
+  it('shows "Tạo + gán mã" only when code lookup succeeded with no active code, and opens the dialog on click', async () => {
+    usersResponse = [
+      {
+        id: 'u-has-code',
+        email: 'has-code@example.test',
+        display_name: 'Has Code',
+        role: 'student',
+        is_active: true,
+        created_at: '2026-12-20T00:00:00Z',
+        sessions_today: 1,
+        cohort_names: [],
+        cohort_lookup_failed: false,
+        code_summary: {
+          codes: [{ id: 'c-1', code: 'ACTIVE-1', code_type: 'direct' }],
+          code_count: 1,
+          code_type: 'direct',
+          permissions: ['all'],
+          has_active_code: true,
+          lookup_failed: false,
+        },
+      },
+      {
+        id: 'u-no-code',
+        email: 'no-code@example.test',
+        display_name: 'No Code',
+        role: 'student',
+        is_active: true,
+        created_at: '2026-12-19T00:00:00Z',
+        sessions_today: 0,
+        cohort_names: [],
+        cohort_lookup_failed: false,
+        code_summary: {
+          codes: [],
+          code_count: 0,
+          code_type: null,
+          permissions: [],
+          has_active_code: false,
+          lookup_failed: false,
+        },
+      },
+      {
+        id: 'u-lookup-fail',
+        email: 'lookup-fail@example.test',
+        display_name: 'Lookup Fail',
+        role: 'student',
+        is_active: true,
+        created_at: '2026-12-18T00:00:00Z',
+        sessions_today: null,
+        cohort_names: [],
+        cohort_lookup_failed: false,
+        code_summary: {
+          codes: [],
+          code_count: 0,
+          code_type: null,
+          permissions: [],
+          has_active_code: false,
+          lookup_failed: true,
+        },
+      },
+    ];
+
+    render(<AdminUsersPanel profileId="admin-self" cohorts={[]} cohortsError={null} />);
+    await screen.findByText('has-code@example.test');
+
+    const hasCodeRow = screen.getByText('has-code@example.test').closest('tr') as HTMLElement;
+    const noCodeRow = screen.getByText('no-code@example.test').closest('tr') as HTMLElement;
+    const lookupFailRow = screen.getByText('lookup-fail@example.test').closest('tr') as HTMLElement;
+
+    expect(within(hasCodeRow).queryByRole('button', { name: 'Tạo + gán mã' })).toBeNull();
+    expect(within(lookupFailRow).queryByRole('button', { name: 'Tạo + gán mã' })).toBeNull();
+
+    const generateButton = within(noCodeRow).getByRole('button', { name: 'Tạo + gán mã' });
+    fireEvent.click(generateButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Tạo và gán mã' });
+    expect(within(dialog).getByText(/no-code@example\.test/)).toBeTruthy();
+  });
+
   it('normalizes lookup_failed and null sessions_today and sorts unknown code_status distinctly', () => {
     const normalized = normalizeUsersPayload([
       {
