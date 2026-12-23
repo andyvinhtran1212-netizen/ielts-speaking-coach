@@ -149,6 +149,20 @@ describe('AdminCourseEdit: unsaved changes', () => {
     await waitFor(() => expect(reads()).toBe(before + 1));
   });
 
+  it('pressing Tải lại twice on a slow server reads once and reports no failure', async () => {
+    await openEdit();
+    const read = api.getWith.getMockImplementation()!;
+    let answer!: () => void;
+    api.getWith.mockImplementationOnce((path: string) => new Promise((resolve) => { answer = () => resolve(read(path)); }));
+    const before = reads();
+    fireEvent.click(reloadButton());
+    fireEvent.click(reloadButton());
+    expect(reads()).toBe(before + 1);
+    answer();
+    await waitFor(() => expect((reloadButton() as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/Chưa tải lại được khoá/)).toBeNull();
+  });
+
   it('an invalid value counts as a change; the fields are locked while the page reads', async () => {
     await openEdit();
     fireEvent.change(input('Thời hạn (ngày)'), { target: { value: 'abc' } });

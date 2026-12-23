@@ -318,12 +318,12 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
           </p>
         </div>
         <div className="cr-header__actions">
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={askReload}>Tải lại</button>
+          <button className="adm-btn-secondary" type="button" disabled={busy || reading} onClick={askReload}>Tải lại</button>
         </div>
       </header>
 
       <StatusBanner banner={banner} action={stale || unconfirmed ? (
-        <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={askReload}>Tải lại</button>
+        <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy || reading} onClick={askReload}>Tải lại</button>
       ) : undefined} />
       {archived ? (
         <p className="cr-warning" role="status">Khoá đã lưu trữ: chỉ xem, không sửa được.</p>
