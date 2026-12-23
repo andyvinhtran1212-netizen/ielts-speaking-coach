@@ -1,0 +1,286 @@
+/*
+ * Shared layout primitives for admin/teacher v2 content pages (mục 662 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ * Rules targeting headings or links repeat their class to beat `.av2-root h1/h2/h3`
+ * and `.av2-root a` in `styles/av2/base.css`.
+ */
+
+.root.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-9);
+  width: 100%;
+  max-width: 1200px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: var(--av2-space-8) var(--av2-space-7) var(--av2-space-11);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-16);
+  line-height: var(--av2-lh-body);
+}
+
+.header.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--av2-space-7);
+  flex-wrap: wrap;
+  padding-bottom: var(--av2-space-7);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.headerCopy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.eyebrow.eyebrow {
+  margin: 0;
+  color: var(--av2-muted);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.title.title {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-40);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+}
+
+.subtitle.subtitle {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.actions.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  flex-wrap: wrap;
+}
+
+.backLink.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  align-self: flex-start;
+  color: var(--av2-link);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+}
+
+.backLink.backLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.section.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+  padding: var(--av2-space-8);
+  background: var(--av2-surface);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+}
+
+.sectionHead.sectionHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--av2-space-6);
+  flex-wrap: wrap;
+}
+
+.sectionTitle.sectionTitle {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.25;
+}
+
+.muted.muted {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.field.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+}
+
+.labelText {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.hint {
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  line-height: 1.4;
+}
+
+.actionButton.actionButton,
+.actionLink.actionLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--av2-space-3);
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.actionButton.actionButton:hover:not(:disabled),
+.actionLink.actionLink:hover {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+}
+
+.actionButton.actionButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.actionPrimary.actionPrimary {
+  background: var(--av2-accent);
+  border-color: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+
+.actionPrimary.actionPrimary:hover:not(:disabled) {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+}
+
+.pill.pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.pillOk.pillOk {
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+  border-color: var(--av2-ok);
+}
+
+.pillWarn.pillWarn {
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  border-color: var(--av2-mark);
+}
+
+.tableWrap.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.table.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av2-fs-14);
+}
+
+.table.table th,
+.table.table td {
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table.table thead th {
+  background: var(--av2-paper);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.code.code {
+  display: inline-block;
+  padding: 1px var(--av2-space-2);
+  background: var(--av2-off);
+  color: var(--av2-ink);
+  border-radius: var(--av2-radius);
+  font-family: var(--av2-font-mono);
+  font-size: var(--av2-fs-12);
+  overflow-wrap: anywhere;
+}
+
+.dialogFrame.dialogFrame {
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+@media (max-width: 768px) {
+  .root.root {
+    gap: var(--av2-space-7);
+    padding: var(--av2-space-6) var(--av2-space-6) var(--av2-space-10);
+  }
+
+  .title.title {
+    font-size: var(--av2-fs-24);
+  }
+
+  .section.section {
+    padding: var(--av2-space-6);
+  }
+
+  .header.header {
+    align-items: flex-start;
+  }
+}
