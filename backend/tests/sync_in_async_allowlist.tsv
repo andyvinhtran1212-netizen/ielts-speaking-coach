@@ -429,30 +429,6 @@ routers/feedback.py::submit_feedback::db.execute	2	G2	Existing inline sync DB ex
 routers/feedback.py::submit_feedback::routers.feedback._fetch_owned_attempt	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/feedback.py::submit_feedback::routers.feedback._resolve_practice_ref	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/feedback.py::submit_feedback::routers.feedback._resolve_test_id	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/flashcards.py::add_card_to_stack::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::add_card_to_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::create_stack::db.execute	3	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::create_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::delete_stack::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::delete_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_due_cards::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::get_due_cards::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_due_cards::routers.flashcards._with_audio	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_due_count::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_stack::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::get_stack::routers.flashcards._count_struggling_vocab	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_stack::routers.flashcards._count_user_vocab	2	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::list_cards_in_stack::db.execute	5	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::list_cards_in_stack::routers.flashcards._fetch_reviews_by_vocab	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::list_cards_in_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::list_cards_in_stack::routers.flashcards._with_audio	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::list_vocab_topics::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::list_vocab_topics::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::preview_stack::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::preview_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::remove_card_from_stack::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/flashcards.py::remove_card_from_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/grading.py::_run_vocab_extraction::services.lemmatizer.lemmatize	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::_run_vocab_extraction::services.vocab_enrichment.enrich_vocabulary_batch	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
