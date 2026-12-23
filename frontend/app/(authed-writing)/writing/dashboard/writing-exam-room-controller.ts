@@ -7,6 +7,7 @@
 // (FR-006) and `noRedirect` on every call (FR-011).
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
 import {
   applyChoice, countWords, decideRecovery, verifyLocalCopy,
   type RecoveryDecision,
@@ -130,6 +131,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   let submitting = false;
   let lastSync = 0;
   let baseSavedAt: string | null = null;
+  // The server draft this text is written over: its `updated_at` exactly as sent, null when there is none.
+  let draftRevision: string | null = null;
+  let saves = 0;
   const live = () => !closed && !host.isDead();
 
   const helper = () => (window as any).WritingSubmitReceipt;
@@ -137,16 +141,21 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   // ---- save queue (FR-007) ----------------------------------------------
   const queue = createSaveQueue({
     getText: () => text,
-    isFatal: (err) => [401, 403, 409, 410].includes(errorStatus(err) ?? 0),
+    // `draft_changed`: only this save lost its turn. The assignment is still open, so it can be tried again.
+    isFatal: (err) => (err as any)?.code !== 'draft_changed' && [401, 403, 409, 410].includes(errorStatus(err) ?? 0),
     send: async (value: string) => {
       if (!writeRight) throw Object.assign(new Error('read-only'), { status: 403 });
       const path = pathFor(assignmentId, '/draft');
-      const body = { draft_text: value };
+      const turn = ++saves;
       // Success is the 2xx, as in the legacy editor: `acknowledged` only settles the correlation id.
-      await coreOperationRequest({
-        accountId: host.accountId, method: 'PATCH', path, input: body,
-        acknowledged: (r: any) => r?.assignment_id === assignmentId,
-      }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, NO_REDIRECT));
+      const reply: Any | null = await saveDraftRevision({
+        text: value, base: draftRevision,
+        patch: (body) => coreOperationRequest({
+          accountId: host.accountId, method: 'PATCH', path, input: body,
+          acknowledged: (r: any) => r?.assignment_id === assignmentId,
+        }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, NO_REDIRECT)),
+      });
+      if (turn === saves && typeof reply?.updated_at === 'string') draftRevision = reply.updated_at;
       baseSavedAt = clockLabel(now());
     },
     onChange: (s) => {
@@ -212,6 +221,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     const assignment = data.assignment || {};
     const prompt = assignment.writing_prompts || {};
     const draft = data.draft || {};
+    draftRevision = draft.updated_at ?? null;
     const timer = timerOverride || data.timer || {};
     const imageUrl = prompt.prompt_image_url || '';
     const timed = Boolean(!readOnly && timer.is_timed && timer.time_limit_minutes);
@@ -501,6 +511,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
           return;
         }
         const server: string = data.draft === null ? '' : data.draft.draft_text;
+        draftRevision = data.draft?.updated_at ?? null;
         if (!queue.isDirty()) {
           if (server !== text) {
             text = server; queueBase(server);

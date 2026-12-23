@@ -3,7 +3,7 @@
 // the short-essay box before the submit box, one submit, recovery question,
 // and the close box that never promises a copy it could not read back.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
 import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room';
@@ -119,7 +119,7 @@ it('FR-009: the server text moved on → asks, and keeps both until a choice', a
   expect(api.patchWith).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Dùng bản trên máy này' }));
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
-  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'local words here' });
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'local words here', base_updated_at: '2026-11-30T08:00:00Z' });
   expect(area().value).toBe('local words here');
 });
 
@@ -273,7 +273,7 @@ it('FR-013: first write with a device copy and `draft: null` on the server is no
   await controller.reloadFromServer();
   controller.setWriteRight(true);
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
-  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'never saved text' });
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'never saved text', base_updated_at: null });
   expect(controller.getSnapshot().recovery).toBeNull();
 });
 
@@ -305,11 +305,11 @@ const roomCopy = () => readWritingCopy(window.localStorage, { ownerKey: ACCOUNT,
 
 it('a draft the old editor kept in this tab opens in the room and is uploaded', async () => {
   tabDraft('typed in the old editor', '2026-11-30T08:00:00Z');
-  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } });
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base', updated_at: '2026-11-30T08:00:00Z' } });
   setup({ server: 'base' });
   await waitFor(() => expect(area().value).toBe('typed in the old editor'));
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
-  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'typed in the old editor' });
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'typed in the old editor', base_updated_at: '2026-11-30T08:00:00Z' });
   await waitFor(() => expect(roomCopy()).toBeNull());
   expect(tabCopy()).toBeNull();
 });
@@ -378,7 +378,7 @@ it('FR-007: typing during a running save sends only one PATCH at a time', async 
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
   await act(async () => { releases[0](); });
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
-  expect(api.patchWith.mock.calls[1][1]).toEqual({ draft_text: 'one two' });
+  expect(api.patchWith.mock.calls[1][1]).toEqual({ draft_text: 'one two', base_updated_at: '2026-11-30T08:00:00Z' });
   await act(async () => { releases[1](); });
 });
 
@@ -740,4 +740,133 @@ it('551: Back out of the page right after typing keeps that text on this machine
   pageGone = true;
   controller.dispose();
   expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('Bản đã lưu. Chữ vừa gõ.');
+});
+
+// WRITING-ROOM-DRAFT-REVISION-1 (item 745): the fake server keeps one draft and
+// applies a save only over the revision it names, as PATCH /draft does
+// (backend/tests/test_writing_draft_revision.py).
+describe('745: a draft save names the revision it is written over', () => {
+  const FIRST = '2026-12-23T10:00:00.123456+00:00';
+  const refusal = (code: string | null, detail: unknown) => Object.assign(new Error('refused'), { status: 409, code, detail });
+
+  function server(start: { text: string; updated_at: string } | null) {
+    let count = 0;
+    const db = { draft: start, moves: 0 };
+    const move = () => { count += 1; return `2026-12-23T11:00:00.${String(count).padStart(6, '0')}+00:00`; };
+    const save = (body: any) => {
+      // Another writer got in between the read and this save.
+      if (db.moves > 0) { db.moves -= 1; db.draft = { text: db.draft?.text ?? '', updated_at: move() }; }
+      if ((db.draft?.updated_at ?? null) !== body.base_updated_at) {
+        const updated_at = db.draft?.updated_at ?? null;
+        throw refusal('draft_changed', { code: 'draft_changed', updated_at });
+      }
+      db.draft = { text: body.draft_text, updated_at: move() };
+      return { assignment_id: A, updated_at: db.draft.updated_at };
+    };
+    return { db, save };
+  }
+  async function room(draft: { text: string; updated_at: string } | null) {
+    const controller = bare({
+      assignment: { id: A, name: 'Bài thử', writing_prompts: { task_type: 'task2' } },
+      draft: draft && { draft_text: draft.text, updated_at: draft.updated_at }, timer: { is_timed: false },
+    });
+    await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+    controller.setWriteRight(true);
+    return controller;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('an older save the server finishes late cannot replace the newer text', async () => {
+    vi.useFakeTimers();
+    const start = { text: 'one', updated_at: FIRST };
+    const { db, save } = server(start);
+    const controller = await room(start);
+    api.patchWith.mockImplementationOnce(async () => { throw new Error('connection lost'); });
+    api.patchWith.mockImplementation(async (_path: string, body: any) => save(body));
+    controller.setText('one two');
+    controller.saveNow();
+    await vi.advanceTimersByTimeAsync(10);
+    const older = api.patchWith.mock.calls[0][1];
+    expect(older).toEqual({ draft_text: 'one two', base_updated_at: FIRST });
+    controller.setText('one two three');
+    controller.saveNow();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(db.draft?.text).toBe('one two three');
+    expect(() => save(older)).toThrow('refused');
+    expect(db.draft?.text).toBe('one two three');
+    expect(controller.isDirty()).toBe(false);
+  });
+
+  it('with no draft yet the first save says so, and the next one follows the revision it got', async () => {
+    const { db, save } = server(null);
+    api.patchWith.mockImplementation(async (_path: string, body: any) => save(body));
+    const controller = await room(null);
+    for (const value of ['one', 'one two']) {
+      controller.setText(value);
+      controller.saveNow();
+      await vi.waitFor(() => expect(controller.isDirty()).toBe(false));
+    }
+    expect(api.patchWith).toHaveBeenCalledTimes(2);
+    expect(api.patchWith.mock.calls[0][1].base_updated_at).toBeNull();
+    expect(db.draft?.text).toBe('one two');
+  });
+
+  it('after a reload from the server the save is written over the draft just read', async () => {
+    const start = { text: 'one', updated_at: FIRST };
+    const { db, save } = server(start);
+    api.patchWith.mockImplementation(async (_path: string, body: any) => save(body));
+    const controller = await room(start);
+    db.draft = { text: 'from the other tab', updated_at: '2026-12-23T10:30:00.000001+00:00' };
+    api.getWith.mockResolvedValue({ draft: { draft_text: db.draft.text, updated_at: db.draft.updated_at } });
+    await controller.reloadFromServer();
+    controller.setText('from the other tab, continued');
+    controller.saveNow();
+    await vi.waitFor(() => expect(controller.isDirty()).toBe(false));
+    expect(api.patchWith).toHaveBeenCalledTimes(1);
+    expect(db.draft?.text).toBe('from the other tab, continued');
+  });
+
+  it('a revision moved by a paste log is followed without a word', async () => {
+    const start = { text: 'one', updated_at: FIRST };
+    const { db, save } = server(start);
+    api.patchWith.mockImplementation(async (_path: string, body: any) => save(body));
+    const controller = await room(start);
+    db.moves = 1;
+    controller.setText('one two');
+    controller.saveNow();
+    await vi.waitFor(() => expect(controller.isDirty()).toBe(false));
+    expect(db.draft?.text).toBe('one two');
+    expect(controller.getSnapshot().notice).toBeNull();
+  });
+
+  it('when the revision never holds still, the save is only not done yet: it is tried again and the text stays on this device', async () => {
+    vi.useFakeTimers();
+    const start = { text: 'one', updated_at: FIRST };
+    const { db, save } = server(start);
+    api.patchWith.mockImplementation(async (_path: string, body: any) => save(body));
+    const controller = await room(start);
+    db.moves = 4;
+    controller.setText('one two');
+    controller.saveNow();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.patchWith).toHaveBeenCalledTimes(4);
+    expect(controller.getSnapshot().save).toBe('retrying');
+    expect(controller.getSnapshot().notice).toBeNull();
+    expect(controller.flushCopy()).toBe(true);
+    expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('one two');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(db.draft?.text).toBe('one two');
+    expect(controller.isDirty()).toBe(false);
+  });
+
+  it('a 409 because the assignment was handed in elsewhere still stops the saving and says so', async () => {
+    vi.useFakeTimers();
+    api.patchWith.mockImplementation(async () => { throw refusal(null, 'Bài đã nộp.'); });
+    const controller = await room({ text: 'one', updated_at: FIRST });
+    controller.setText('one two');
+    controller.saveNow();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.patchWith).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().notice?.text).toContain('Bài đã đổi trạng thái hoặc đã được nộp ở nơi khác.');
+  });
 });
