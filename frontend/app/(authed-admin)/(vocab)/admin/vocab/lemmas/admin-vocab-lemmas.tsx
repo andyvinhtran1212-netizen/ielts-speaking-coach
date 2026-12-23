@@ -184,7 +184,7 @@ export function AdminVocabLemmas() {
         actions={
           <div className={styles.countBox}>
             <span>Đang hiển thị</span>
-            <strong>{rows.length}/{total}</strong>
+            <strong>{error ? '—' : `${rows.length}/${total}`}</strong>
           </div>
         }
       />

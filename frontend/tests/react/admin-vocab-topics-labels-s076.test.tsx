@@ -185,4 +185,28 @@ describe('K-D52-S076 AdminVocabTopics Vietnamese labels', () => {
 
     expect(await screen.findByRole('heading', { name: 'Bộ đề kiểm tra nhanh' })).toBeTruthy();
   });
+
+  it('clears stale topic detail error when switching skill area to a failing list', async () => {
+    const topic = topicRow(false);
+    const get = vi.fn((url: string) => {
+      if (url.endsWith('/bundle')) return Promise.reject(new Error('500 vocab bundle down'));
+      if (url.includes('skill_area=grammar')) return Promise.reject(new Error('502 grammar list down'));
+      return Promise.resolve([topic]);
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { get, post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+    });
+
+    render(<AdminVocabTopics />);
+
+    expect(await screen.findByText('Không tải được chi tiết chủ đề.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Khu vực nội dung'), { target: { value: 'grammar' } });
+
+    expect(await screen.findByText('Không tải được danh sách chủ đề.')).toBeTruthy();
+    expect(screen.queryByText('Không tải được chi tiết chủ đề.')).toBeNull();
+    expect(screen.getByText('Chọn một chủ đề để xem nội dung liên kết.')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Thử lại' })).toHaveLength(1);
+    expect(get.mock.calls.some(([url]) => String(url).includes('//bundle'))).toBe(false);
+  });
 });

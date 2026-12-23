@@ -117,7 +117,6 @@ export function AdminVocabContent() {
         const msg = `Không tải được kho từ: ${messageOf(caught)}`;
         setWords([]); setTotal(0); setOffset(targetOffset); setSelected(new Set());
         setLoadError(msg);
-        setNotice({ kind: 'error', text: msg });
       }
       return null;
     } finally { if (requestId === sequence.current && account === accountRef.current) setLoading(false); }
@@ -142,7 +141,6 @@ export function AdminVocabContent() {
       if (requestId === sequence.current && account === accountRef.current) {
         const msg = `Không mở được Content workspace: ${messageOf(caught)}`;
         setLoadError(msg);
-        setNotice({ kind: 'error', text: msg });
       }
     }).finally(() => { if (requestId === sequence.current && account === accountRef.current) setLoading(false); });
     return () => { sequence.current += 1; };

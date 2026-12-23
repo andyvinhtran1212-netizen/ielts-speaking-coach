@@ -104,7 +104,6 @@ export function AdminVocabTopics() {
       if (requestId === sequence.current && account === accountRef.current) {
         const msg = `Không tải được topics: ${messageOf(caught)}`;
         setListError(msg);
-        setNotice({ kind: 'error', text: msg });
       }
     } finally {
       if (requestId === sequence.current && account === accountRef.current) setLoading(false);
@@ -112,7 +111,7 @@ export function AdminVocabTopics() {
   }, [fetchTopics, params, profile.id, selectedId]);
 
   useEffect(() => {
-    setTopics([]); setSelectedId(''); setBundle(null); setDraft(null); setAnalytics(null); setAnalyticsBankId('');
+    setTopics([]); setSelectedId(''); setBundle(null); setDraft(null); setDetailError(null); setAnalytics(null); setAnalyticsBankId('');
     void loadTopics(skill);
     return () => { sequence.current += 1; };
   }, [skill, profile.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -127,7 +126,6 @@ export function AdminVocabTopics() {
       if (requestId === sequence.current && account === accountRef.current) {
         const msg = `Không tải được topic: ${messageOf(caught)}`;
         setDetailError(msg);
-        setNotice({ kind: 'error', text: msg });
       }
     }).finally(() => {
       if (requestId === sequence.current && account === accountRef.current) setDetailLoading(false);
