@@ -19,6 +19,7 @@ import {
 } from 'react';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { SpeakingPrepFocus } from '@/components/speaking/prep-focus-reminder';
 import { getBrowserJsonAt } from '@/lib/browser-api';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
@@ -901,6 +902,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     && !prepRecordingRequested
     && view.prep.inlineRecordingVisible !== true
     && view.recording.substate !== 'recording';
+  const showPrepFocus = activeState === 'prep'
+    && view.prep.isFirstQuestion === true
+    && view.prep.focusEligible === true
+    && !examRoomMode
+    && view.frame.fullTestMode !== true
+    && !isMockSitting;
+  const focusSessionId = typeof view.frame.sessionId === 'string' && view.frame.sessionId
+    ? view.frame.sessionId
+    : null;
   const showP2bVocabHints = activeState === 'p2b'
     && !prepExpired
     && !p2SpeakStarting
@@ -1114,6 +1124,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{topicLabel(view.prep.topic)}</span>
             <span id="prep-q-counter" className="practice-prep-counter ml-auto text-xs font-semibold">{view.prep.counter}</span>
           </div>
+          {showPrepFocus ? <SpeakingPrepFocus sessionId={focusSessionId} eligible={showPrepFocus} /> : null}
           <div id="prep-mode-toggle" className="practice-mode-toggle flex gap-1 mb-4 p-1 rounded-xl" style={{ display: view.prep.modeToggleVisible ? '' : 'none' }}>
             <button id="prep-mode-visual" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'visual')}><Icon name="eye" />Visual</button>
             <button id="prep-mode-listening" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'listening')}><Icon name="volume-2" />Listening</button>

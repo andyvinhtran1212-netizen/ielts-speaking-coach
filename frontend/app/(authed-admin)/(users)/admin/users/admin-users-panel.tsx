@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getAdminUsers } from '@/lib/admin-users-api';
+import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 
@@ -31,6 +32,49 @@ import {
   SortButton,
   StatusBanner,
 } from './admin-user-ui';
+
+type GenerateAndAssignResponse = {
+  code?: string;
+  cohort_joined?: boolean;
+  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'join_failed' | null;
+  backfilled?: number;
+  backfill_failed?: boolean;
+  backfill_partial?: boolean;
+};
+
+function generateAssignBanner(
+  response: GenerateAndAssignResponse | null | undefined,
+  reloaded: boolean,
+): Banner {
+  const code = response?.code || '';
+  const reloadSuffix = reloaded ? '' : ' (chưa tải lại được dữ liệu chuẩn.)';
+  if (response?.cohort_joined === true) {
+    const outcome = formatLateJoinerAssignBanner(
+      `Đã tạo và gán mã ${code}, đã thêm vào lớp.`,
+      response,
+    ) as { kind: 'success' | 'warning'; text: string };
+    // admin-user-ui StatusBanner supports 'success' | 'error' (role='alert' for non-success).
+    return reloaded
+      ? { kind: outcome.kind === 'success' ? 'success' : 'error', text: outcome.text }
+      : { kind: 'error', text: `${outcome.text}${reloadSuffix}` };
+  }
+  if (response?.cohort_joined === false) {
+    const reasonText = response.cohort_join_reason === 'no_student_profile'
+      ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
+      : response.cohort_join_reason === 'student_archived'
+        ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
+        : response.cohort_join_reason === 'cohort_archived'
+          ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
+          : `Đã tạo và gán mã ${code}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
+    return {
+      kind: 'error',
+      text: `${reasonText}${reloadSuffix}`,
+    };
+  }
+  return reloaded
+    ? { kind: 'success', text: `Đã tạo và gán mã ${code} cho người dùng.` }
+    : { kind: 'error', text: `Đã tạo và gán mã ${code} nhưng chưa tải lại được dữ liệu chuẩn.` };
+}
 
 type ConfirmState = null | {
   title: string;
@@ -317,7 +361,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
     }
     setMutationBusy(true);
     try {
-      const response = await window.api.post<{ code?: string }>('/admin/access-codes/generate-and-assign', {
+      const response = await window.api.post<GenerateAndAssignResponse>('/admin/access-codes/generate-and-assign', {
         user_id: generate.user.id,
         permissions: generate.permissions,
         code_type: generate.codeType,
@@ -327,9 +371,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       });
       const reloaded = await loadUsers(true);
       setGenerate(null);
-      setBanner(reloaded
-        ? { kind: 'success', text: `Đã tạo và gán mã ${response?.code || ''} cho người dùng.` }
-        : { kind: 'error', text: 'Đã tạo và gán mã nhưng chưa tải lại được dữ liệu chuẩn.' });
+      setBanner(generateAssignBanner(response, reloaded));
     } catch (caught) {
       setGenerate({ ...generate, error: messageOf(caught) });
     } finally {

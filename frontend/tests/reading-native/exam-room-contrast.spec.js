@@ -5,7 +5,7 @@
 // The ratio is computed from the colours the browser resolved (text colour over the first opaque background above it),
 // not read from the CSS, so it fails for any rule that brings the problem back. Axe is not a dependency of this suite.
 const { test, expect } = require('@playwright/test');
-const { ATTEMPT, completionBundle, cors, installReadingHarness, resumeTest, submitAnswers } = require('./reading-native-harness');
+const { ATTEMPT, ROOM_ON, completionBundle, cors, installReadingHarness, resumeTest, submitAnswers } = require('./reading-native-harness');
 
 const ROOM = '/reading/exam/session?test_id=RD-NATIVE-1&exam_room=on';
 const AA = 4.5;
@@ -111,7 +111,11 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.locator('[data-exam-room]').first()).toBeVisible();
       const qTab = page.getByRole('tab', { name: 'Questions' });
-      if (await qTab.isVisible()) await qTab.click();
+      if (width === 390) await qTab.click(); else await expect(qTab).toBeHidden();
+      // The room shows up one step before this tab holds the write right; until then the fields are locked and the browser
+      // paints a disabled select grey (3.9:1). Measure the state the learner works in.
+      await expect(page.locator('.exam-q__select').first()).toBeEnabled();
+      await expect(page.locator('.exam-q__gap--inline').first()).toBeEditable();
       for (const [name, selector] of Object.entries({
         'completion box': '.exam-gap-box',
         'summary box': '.exam-gap-box--summary',
@@ -261,4 +265,62 @@ for (const [scheme, palette, mode] of [
       expect(m.ratio, `${name}: ${JSON.stringify(m.fg.map(Math.round))} on ${JSON.stringify(m.bg.map(Math.round))}`).toBeGreaterThanOrEqual(AA);
     }
   });
+}
+
+// Item 478 (READING-SAVE-BANNER-CONTRAST-1): the save and submit notices sit on the navy footer in every theme,
+// so their colour must reach AA in light mode too, and so must their buttons (also while disabled).
+for (const scheme of ['light', 'dark']) {
+  for (const palette of ['default', 'cream', 'dark', 'yellow-on-blue']) {
+    test(`${scheme} mode, "${palette}" palette: save and submit notices reach AA`, async ({ page }) => {
+      test.skip(ROOM_ON, 'the notice belongs to the old player; the room draws its own');
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.addInitScript(([app, exam]) => {
+        localStorage.setItem('av-theme', app);
+        localStorage.setItem('ielts-exam-theme', exam);
+      }, [scheme, palette]);
+      let releaseSave;
+      const saveHeld = new Promise((resolve) => { releaseSave = resolve; });
+      await installReadingHarness(page, {
+        inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
+        handleApi: async ({ route, request, url }) => {
+          if (request.method() === 'POST' && url.pathname.endsWith('/submit')) {
+            await route.fulfill({ status: 503, json: { detail: { error_code: 'reading_reimport_in_progress', message: 'Đề đang được cập nhật.' } }, headers: cors });
+            return true;
+          }
+          if (request.method() === 'PATCH') {
+            await saveHeld;
+            await route.fulfill({ status: 400, json: { detail: 'not saved' }, headers: cors });
+            return true;
+          }
+          return false;
+        },
+      });
+      await resumeTest(page);
+      const check = async (name, selector) => {
+        const m = await measure(selector)(page);
+        expect(m, `${name} is on the page`).not.toBeNull();
+        expect(m.ratio, `${name}: text ${JSON.stringify(m.fg.map(Math.round))} on ${JSON.stringify(m.bg.map(Math.round))}`).toBeGreaterThanOrEqual(AA);
+      };
+      const checkButton = async (name, selector) => {
+        await check(name, selector);
+        await page.locator(selector).evaluate((el) => { el.disabled = true; });
+        await check(`${name}, disabled`, selector);
+        await page.locator(selector).evaluate((el) => { el.disabled = false; });
+      };
+
+      await submitAnswers(page);
+      await expect(page.getByRole('button', { name: 'Nộp lại' })).toBeVisible();
+      await check('submit notice', '.reading-next-save-banner[role="alert"] span');
+      await checkButton('Nộp lại', '.reading-next-save-banner[role="alert"] button');
+
+      const saving = page.locator('.reading-next-save-banner[role="status"]');
+      await page.locator('#q-1 input').fill('idea');
+      await expect(saving).toContainText('Saving 1 answers.');
+      await check('saving notice', '.reading-next-save-banner[role="status"]');
+      releaseSave();
+      await expect(saving).toContainText('1 answers have not been saved to the server.', { timeout: 20_000 });
+      await check('unsaved notice', '.reading-next-save-banner[role="status"]');
+      await checkButton('Retry', '.reading-next-save-banner[role="status"] button');
+    });
+  }
 }

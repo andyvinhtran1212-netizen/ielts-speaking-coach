@@ -98,7 +98,7 @@ export default function AdminGrammarPage() {
           />
 
           <AdminV2Section id="grammar-publishing-title">
-            <div className={styles.publishingBody}>
+            <div className={cx('grh-publishing', styles.publishingBody)}>
               <div className={styles.publishingIntro}>
                 <span className={cx('adm-status-pill', 'is-readonly', adminV2Styles.pill)}>FILE-BASED</span>
                 <div>
@@ -125,7 +125,7 @@ export default function AdminGrammarPage() {
             title="Bạn muốn kiểm tra gì?"
             aside={<p className={adminV2Styles.muted}>Chọn đúng khu vực làm việc để giữ luồng thao tác gọn và có chủ đích.</p>}
           >
-            <div className={styles.grid}>
+            <div className={cx('grh-grid', styles.grid)}>
               {destinations.map((item) => (
                 <a
                   className={cx('grh-card', styles.card, item.featured && styles.cardFeatured)}

@@ -266,6 +266,10 @@
   color: var(--av2-ink);
 }
 
+.dialogFrame.dialogFrame :is(h1, h2, h3) {
+  color: var(--av2-ink);
+}
+
 /*
  * Guard against legacy admin-surface.css:202 (.av-admin-surface :where(...):disabled,
  * specificity 0-2-0), which forces opacity: 0.62 over v2 disabled tokens.
