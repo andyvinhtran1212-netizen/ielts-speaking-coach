@@ -169,7 +169,13 @@ try {
     return blocks.length === 1 && blocks[0].checkVisibility();
   }));
 
-  await page.goto(`${BASE}/grammar?mode=learning`);
+  // After a full load the page paints the guest frame first, then swaps to the
+  // learner frame and rebuilds everything inside it once the session is read
+  // (item 661, not fixed yet). Focus or a click before that swap lands on a node
+  // about to be removed, so wait for the learner frame after every goto/reload.
+  const learnerFrameReady = (target) => target.getByRole('button', { name: /^Tài khoản:/ }).waitFor();
+
+  await page.goto(`${BASE}/grammar?mode=learning`); await learnerFrameReady(page);
   await page.getByRole('link', { name: 'Học tiếp →', exact: true }).waitFor();
   check('Deep-link learning mode and dashboard article origin are aligned', await learning().getAttribute('aria-selected') === 'true' && await page.getByRole('link', { name: 'Học tiếp →', exact: true }).getAttribute('href') === articlePath);
   try {
@@ -193,24 +199,24 @@ try {
   check('Browser Back restores learning mode', page.url() === `${BASE}/grammar?mode=learning`);
   await page.goForward(); await returnLink().waitFor(); await articleSettled(page);
   check('Browser Forward restores article source', new URL(page.url()).searchParams.get('from') === 'learning');
-  await page.reload(); await returnLink().waitFor(); await articleSettled(page);
+  await page.reload(); await learnerFrameReady(page); await returnLink().waitFor(); await articleSettled(page);
   check('Article reload retains source without altering canonical metadata', await page.locator('link[rel="canonical"]').getAttribute('href') === `${BASE}/grammar/parts-of-speech/ux-nouns` || (await page.locator('link[rel="canonical"]').getAttribute('href'))?.endsWith('/grammar/parts-of-speech/ux-nouns'));
-  await page.locator('#prev-next a').click(); await page.getByRole('heading', { name: 'Fixture Verbs', exact: true }).waitFor(); await articleSettled(page);
+  await page.locator('#prev-next a').click(); await page.getByRole('heading', { name: 'Fixture Verbs', exact: true }).waitFor(); await articleSettled(page); await learnerFrameReady(page);
   check('Next article and its previous link retain the same reading workflow', await returnLink().count() === 1 && await page.locator('#prev-next a').getAttribute('href') === articlePath);
   await returnLink().click();
   await page.waitForFunction(() => document.getElementById('grammar-mode-learning')?.getAttribute('aria-selected') === 'true');
   check('Explicit return opens learning and reload keeps that selection', page.url() === `${BASE}/grammar?mode=learning`);
-  await page.reload();
+  await page.reload(); await learnerFrameReady(page);
   await page.waitForFunction(() => document.getElementById('grammar-mode-learning')?.getAttribute('aria-selected') === 'true');
 
   const second = await context.newPage();
-  await second.goto(`${BASE}/grammar?mode=learning&mode=reference`);
+  await second.goto(`${BASE}/grammar?mode=learning&mode=reference`); await learnerFrameReady(second);
   await second.waitForFunction(() => document.getElementById('grammar-mode-reference')?.getAttribute('aria-selected') === 'true');
   check('Duplicate mode falls back to reference in another independent tab', await learning().getAttribute('aria-selected') === 'true');
-  await second.goto(`${BASE}/grammar/parts-of-speech/ux-nouns?from=learning&from=learning`);
+  await second.goto(`${BASE}/grammar/parts-of-speech/ux-nouns?from=learning&from=learning`); await learnerFrameReady(second);
   await second.getByRole('heading', { name: 'Fixture Nouns', exact: true }).waitFor(); await articleSettled(second);
   check('Duplicate origin cannot expose a return context or propagate to related links', await second.getByRole('link', { name: 'Quay lại Học & luyện', exact: true }).count() === 0 && await second.locator('#related-pages a').getAttribute('href') === '/grammar/parts-of-speech/ux-adjectives');
-  await second.goto(`${BASE}/grammar/parts-of-speech/ux-nouns?from=https%3A%2F%2Fexample.invalid`);
+  await second.goto(`${BASE}/grammar/parts-of-speech/ux-nouns?from=https%3A%2F%2Fexample.invalid`); await learnerFrameReady(second);
   await second.getByRole('heading', { name: 'Fixture Nouns', exact: true }).waitFor(); await articleSettled(second);
   check('Invalid origin falls back to canonical lookup navigation', await second.getByRole('link', { name: 'Quay lại Học & luyện', exact: true }).count() === 0);
   await second.locator('#breadcrumb nav a[href="/grammar"]').click();

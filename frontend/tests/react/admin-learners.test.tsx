@@ -363,8 +363,11 @@ describe('AdminLearners', () => {
     render(<AdminLearners />);
     await screen.findByText('HV 1');
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả trên trang' }));
-    const bar = screen.getByRole('toolbar', { name: 'Thao tác với người đã chọn' });
+    // Testing Library queries over the whole page visit all 501 rows (seconds on a busy machine): look in the head and the toolbar only.
+    const head = document.querySelector('thead') as HTMLElement;
+    fireEvent.click(within(head).getByRole('checkbox', { name: 'Chọn tất cả trên trang' }));
+    const bar = document.querySelector('[role="toolbar"][aria-label="Thao tác với người đã chọn"]') as HTMLElement;
+    expect(bar).toBeTruthy();
     await waitFor(() => expect(within(bar).getByRole('option', { name: 'Tue–Thu 19:30' })).toBeTruthy());
     fireEvent.change(within(bar).getByRole('combobox', { name: 'Lớp cần gán' }), { target: { value: C } });
 
