@@ -25,7 +25,7 @@ export function isArchivedClassError(error) {
 }
 
 /**
- * @typedef {{ essayText: string, createdAt?: string }} RefusedReceipt
+ * @typedef {{ essayText: string, createdAt?: string, textReplaced?: boolean }} RefusedReceipt
  * @typedef {{ read: (accountId: string, assignmentId: string) => any, remove: (accountId: string, assignmentId: string) => void }} ReceiptStore
  *
  * 'kept'   → the words are in the "Bản viết dở" copy of this tab
@@ -64,6 +64,32 @@ export function releaseRefusedReceipt({
   else outcome = keepLocalDraft(storage, { accountId, assignmentId, text: words, base }) ? 'kept' : 'failed';
   if (outcome !== 'failed' && !keepReceipt) receipts?.remove(accountId, assignmentId);
   return outcome;
+}
+
+/**
+ * The server refused a submission outright (402, 403…). When it replaced an
+ * unanswered one, that earlier one may still arrive and make the server drop
+ * the draft: its receipt comes back, marked so its text is never shown again.
+ * @param {{ write: (receipt: any) => any, remove: (accountId: string, assignmentId: string) => void }} receipts
+ * @param {any} receipt the refused one
+ * @param {any} earlier what the store held before it, or null
+ */
+export function dropRejectedReceipt(receipts, receipt, earlier) {
+  if (earlier && earlier.requestId !== receipt.requestId) receipts.write({ ...earlier, textReplaced: true });
+  else receipts.remove(receipt.account, receipt.assignmentId);
+}
+
+/**
+ * Whether the learner has written on after an unanswered submission, so the
+ * editor must open with their words and not with the submitted ones.
+ * @param {RefusedReceipt} receipt
+ * @param {Array<{ text?: unknown, savedAt?: unknown } | null | undefined>} copies kept on this device
+ */
+export function wroteAfterReceipt(receipt, copies) {
+  if (receipt.textReplaced) return true;
+  const sentAt = Date.parse(receipt.createdAt ?? '');
+  return copies.some((copy) => typeof copy?.text === 'string' && Number(copy.savedAt) >= sentAt
+    && !sameEssayText(copy.text, receipt.essayText));
 }
 
 /** @param {string} sentence @param {'kept' | 'empty' | 'failed' | null} outcome */

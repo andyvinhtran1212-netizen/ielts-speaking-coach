@@ -20,7 +20,7 @@ import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writin
 import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
 import { resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
 import { readWritingCopy } from '@/lib/writing-exam-room-model.mjs';
-import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
+import { clearForeignLocalDrafts, keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
 // Installs the real receipt store on `window`, as the page's layout does.
 import '../../public/js/writing-submit-receipt.js';
 
@@ -47,16 +47,19 @@ let row: Record<string, unknown>;
 let timer: Record<string, unknown>;
 let accepted: string | null;
 let openRefusal: unknown;
+let draft: { draft_text: string; updated_at: string } | null;
 
 /** Each submit takes the next reply; a missing one is an acceptance. An Error is thrown. */
 function accept(requestId: string) {
   accepted = requestId;
+  draft = null; // the server deletes the draft when it accepts an essay
   row = { ...row, status: 'submitted' };
 }
 const ack = () => ({ essay_id: 'e-1', assignment_id: A, status: 'submitted' });
 
 beforeEach(() => {
   sent = []; replies = []; accepted = null; openRefusal = null;
+  draft = { draft_text: '', updated_at: '2026-12-23T08:00:00Z' };
   row = { id: A, name: 'Bài lớp', status: 'in_progress', renderer_affinity: 'next', writing_prompts: PROMPT };
   timer = { is_timed: false };
   localStorage.clear(); sessionStorage.clear();
@@ -71,7 +74,7 @@ beforeEach(() => {
   const read = async (path: string) => {
     if (path === '/api/student/permissions') return { writing: true };
     if (path === '/api/writing/my-assignments') return { student: { full_name: 'A' }, assignments: [row] };
-    if (path === PATH) return { assignment: row, draft: { draft_text: '', updated_at: '2026-12-23T08:00:00Z' }, timer };
+    if (path === PATH) return { assignment: row, draft, timer };
     if (path.startsWith(`${PATH}/submission`)) {
       if (!accepted) throw refused(404);
       if (!path.endsWith(accepted)) throw refused(409);
@@ -99,7 +102,11 @@ beforeEach(() => {
   };
   vi.stubGlobal('api', {
     get: read, getWith: read, post: write, postWith: write,
-    patch: vi.fn(async () => ({})), patchWith: vi.fn(async () => ({ assignment_id: A })),
+    patch: vi.fn(async () => ({})), patchWith: vi.fn(async (_path: string, body: any) => {
+      if (accepted) throw refused(409);
+      draft = { draft_text: body.draft_text, updated_at: new Date().toISOString() };
+      return { assignment_id: A, updated_at: draft.updated_at };
+    }),
   });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -132,7 +139,7 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
   }
   async function submit(text: string) {
     const before = sent.length;
-    if (box().value !== text) fireEvent.change(box(), { target: { value: text } });
+    if (box().value !== text) fireEvent.input(box(), { target: { value: text } });
     fireEvent.click(document.getElementById('modal-btn-submit')!);
     if (isRoom) {
       await waitFor(() => expect(document.querySelector('[data-exam-room-submit-confirm]')).toBeTruthy());
@@ -255,6 +262,72 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
     expect(box().value).toBe(NEW);
   });
 
+  /** The page goes away as on a reload, then loads again on the list. */
+  function reload(view: { unmount: () => void }, at = '') {
+    window.dispatchEvent(new Event('pagehide'));
+    view.unmount();
+    return load(at);
+  }
+  const outOfCredits = () => refused(402, { error_code: 'insufficient_credits', credit_source: 'online' });
+  const draftSaved = (text: string) => waitFor(() => expect(draft?.draft_text).toBe(text), { timeout: 5000 });
+
+  it('left after an edit without submitting again, and the first one had arrived: the edited words are listed', async () => {
+    replies = [lost()];
+    const view = await openEditor();
+    await submit(OLD);
+    accept(sent[0].request_id);
+    fireEvent.input(box(), { target: { value: NEW } });
+    await new Promise((done) => setTimeout(done, 1100));
+    reload(view);
+    await waitFor(() => expect(retained()).toBe(NEW));
+    expect(pageNotice()).toMatch(/đối chiếu/);
+  });
+
+  it('left after the edited draft was saved, and the first one arrives later: the edited words are listed', async () => {
+    replies = [lost()];
+    const view = await openEditor();
+    await submit(OLD);
+    fireEvent.input(box(), { target: { value: NEW } });
+    await draftSaved(NEW);
+    accept(sent[0].request_id);
+    reload(view);
+    await waitFor(() => expect(retained()).toBe(NEW));
+  }, 10000);
+
+  it.each([['402', outOfCredits()], ['403', refused(403)]])(
+    '%s on the edited one, its draft is saved, then the first arrives: the edited words are listed', async (status, reply) => {
+      const view = await resubmitEdited(reply);
+      if (status !== '402') fireEvent.click(document.getElementById('modal-btn-save')!);
+      await draftSaved(NEW); // after a 402 the draft goes up by itself
+      accept(sent[0].request_id);
+      reload(view);
+      await waitFor(() => expect(retained()).toBe(NEW));
+      expect(pageNotice()).toMatch(/đối chiếu/);
+      expect(receipts.list(ME)).toEqual([]);
+    }, 10000);
+
+  it('402 on the edited one and the first never arrives: opening again gives the edited words, and they can be submitted', async () => {
+    const view = await resubmitEdited(outOfCredits());
+    await draftSaved(NEW);
+    reload(view, `?assignment_id=${A}`);
+    await waitFor(() => expect(box()?.value).toBe(NEW));
+    await waitFor(() => expect(box().readOnly).toBe(false));
+    const last = `${NEW} thêm một câu`;
+    await submit(last);
+    expect(sent[2].essay_text).toBe(last);
+    await waitFor(() => expect(receipts.list(ME)).toEqual([]));
+    expect(retained()).toBeNull();
+    expect(tabCopy()).toBeNull();
+  }, 10000);
+
+  it('a second 402 offers the way to more credits again, and still remembers the first submission', async () => {
+    await resubmitEdited(outOfCredits());
+    replies = [outOfCredits()];
+    await submit(`${NEW} thêm`);
+    await waitFor(() => expect(said()).not.toContain('Lần nộp trước có thể'));
+    expect(receipts.read(ME, A)).toMatchObject({ requestId: sent[0].request_id, textReplaced: true });
+  });
+
   it('a 402 with no earlier submission keeps its own sentence', async () => {
     replies = [refused(402, { error_code: 'insufficient_credits', credit_source: 'online' })];
     await openEditor();
@@ -320,6 +393,40 @@ describe('exam room controller', () => {
     await vi.waitFor(() => expect(controller.isDirty()).toBe(false));
     expect(readWritingCopy(localStorage, scope)).toBeNull();
     controller.dispose();
+  });
+
+  it('opened again after an edit that was never submitted, the room goes on with the edited text', async () => {
+    receipts.begin(ME, A, OLD);
+    const controller = await room();
+    controller.setText(NEW);
+    controller.flushCopy();
+    controller.dispose();
+    const again = await room();
+    expect(again.getText()).toBe(NEW);
+    expect(receipts.read(ME, A)?.essayText).toBe(OLD);
+    again.dispose();
+  });
+
+  it('the tab copy follows the box, and goes when the box is back to the submitted text', async () => {
+    receipts.begin(ME, A, OLD);
+    const controller = await room();
+    controller.setText(NEW);
+    controller.flushCopy();
+    expect(tabCopy()).toBe(NEW);
+    controller.setText(OLD);
+    await controller.submit();
+    expect(tabCopy()).toBeNull();
+    controller.dispose();
+  });
+
+  it('a page left after sign-out does not keep the words again for the account that has gone', async () => {
+    receipts.begin(ME, A, OLD);
+    const controller = await room();
+    controller.setText(NEW);
+    controller.flushCopy();
+    clearForeignLocalDrafts(sessionStorage, null);
+    controller.dispose();
+    expect(tabCopy()).toBeNull();
   });
 
   it('a refusal for another reason leaves the text in the room copy, so an assignment still open gives it back', async () => {

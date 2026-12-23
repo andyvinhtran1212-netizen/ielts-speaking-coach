@@ -101,7 +101,7 @@ import {
 } from '@/lib/writing-local-draft.mjs';
 import { saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
 import {
-  EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, isClosedByArchive, refusedNotice, releaseRefusedReceipt,
+  dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, isClosedByArchive, refusedNotice, releaseRefusedReceipt,
   retainedDraftsHint, showsRetainedDraft,
 } from '@/lib/writing-submit-conflict.mjs';
 import {
@@ -758,6 +758,8 @@ function offerLocalDraft(ms: ModalState, text: string) {
         scheduleModalAutoSave(ms);
       } else {
         clearLocalDraft(draftStorage(), accountId, assignmentId);
+        // An earlier submission may still land and make the server drop its draft.
+        if ((window as any).WritingSubmitReceipt?.read(accountId, assignmentId)) keepModalLocalDraft(ms);
       }
       textarea.focus();
     });
@@ -2255,7 +2257,7 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   const earlier = helper.read(accountId, assignmentId);
   const receipt = helper.begin(accountId, assignmentId, text);
   // The text changed after an unanswered submission: that one may still hold the last credit.
-  const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId;
+  const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId && !earlier.textReplaced;
   const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
   const choiceButtons = ms.draftRecovery === 'offered'
@@ -2331,7 +2333,9 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       if (outcome !== 'failed') closeModal(ms);
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (isDefinitiveSubmitRejection(err)) {
-      helper.remove(accountId, assignmentId);
+      dropRejectedReceipt(helper, receipt, earlier);
+      // With an earlier submission still open, this copy outlives the draft save below.
+      keepModalLocalDraft(ms);
       const rejection = learnerErrorMessage(err, 'yêu cầu bị từ chối');
       if (statusCode(err) === 402 && replacesEarlier) showSubmissionNotice('error', EARLIER_SUBMIT_HOLDS_CREDIT);
       else if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
@@ -2625,14 +2629,16 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   // A pending submission receipt takes precedence over an older server draft.
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   // A read-only open (archived class, FR-004) shows the stored draft only.
-  const pending = readOnly ? null : (window as any).WritingSubmitReceipt?.read(ms.accountId, ms.assignmentId);
+  const receipt = readOnly ? null : (window as any).WritingSubmitReceipt?.read(ms.accountId, ms.assignmentId);
+  // After a refused resubmission the learner's newer words are the draft, not the receipt.
+  const pending = receipt?.textReplaced ? null : receipt;
   // R119: text typed here that the server never acknowledged (for example
   // the device was signed out because another device took the session).
   // A pending submit receipt wins; a read-only open shows the server draft.
   ms.draftBase = typeof draft.updated_at === 'string' && draft.updated_at ? draft.updated_at : null;
   const local = readOnly ? null : readLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
   const localDecision = pending ? 'none' : localDraftDecision(local, draft.draft_text, draft.updated_at);
-  if (!pending && localDecision === 'none' && local) clearLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
+  if (!receipt && localDecision === 'none' && local) clearLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
   ms.draftRecovery = localDecision === 'offer' ? 'offered'
     : pending && local && pending.essayText !== local.text ? 'receipt_pending' : null;
   if (textarea) {
