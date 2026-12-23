@@ -42,11 +42,11 @@ export function createDraftQueue() {
     if (!lane.held) lanes.delete(lane.key);
   }
 
-  async function run(lane, job) {
+  async function run(lane, job, previous = null) {
     lane.running = true;
     let outcome;
     try {
-      outcome = { status: 'saved', reply: await job.send(job.text) };
+      outcome = { status: 'saved', reply: await job.send(job.text, previous) };
     } catch (error) {
       outcome = { status: 'failed', error };
       if (job.stops?.(error)) dropWaiting(lane);
@@ -58,14 +58,18 @@ export function createDraftQueue() {
     if (next && outcome.status === 'saved' && next.text === job.text) {
       next.resolve({ ...outcome, more: false }); // the server already has this text
     } else if (next) {
-      void run(lane, next);
+      void run(lane, next, outcome.reply ?? previous);
       return;
     }
     settle(lane);
   }
 
   return {
-    /** `send(text)` starts at once when nothing runs. `stops(error)`: this failure ends the queue too. */
+    /**
+     * `send(text, previous)` starts at once when nothing runs. `previous`: the last
+     * reply of this run of saves, null for the first.
+     * `stops(error)`: this failure ends the queue too.
+     */
     save({ accountId, assignmentId, text, send, stops }) {
       const lane = laneOf(accountId, assignmentId);
       return new Promise((resolve) => {
@@ -113,6 +117,29 @@ export function createDraftQueue() {
       });
     },
   };
+}
+
+const DRAFT_CHANGED_TRIES = 4;
+
+/**
+ * Save `text` over the draft revision `base` (its `updated_at` exactly as the
+ * server wrote it, null when there was no draft). The server refuses any other
+ * revision, so a request given up on here cannot land over a later save.
+ *
+ * `draft_changed` alone is tried again, over the revision the server names: a
+ * paste log also moves the revision, and a save from another tab gives way to
+ * this one, as it did before. `patch(body)` sends one request.
+ */
+export async function saveDraftRevision({ text, base, patch }) {
+  let revision = base ?? null;
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await patch({ draft_text: text, base_updated_at: revision });
+    } catch (error) {
+      if (error?.code !== 'draft_changed' || tries >= DRAFT_CHANGED_TRIES) throw error;
+      revision = error.detail?.updated_at ?? null;
+    }
+  }
 }
 
 /** One for the tab: it outlives the editor and the page that opened it. */

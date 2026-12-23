@@ -9,13 +9,19 @@ export type DraftQueue = {
     accountId: string | null;
     assignmentId: string;
     text: string;
-    send: (text: string) => Promise<unknown>;
+    send: (text: string, previous: any) => Promise<unknown>;
     stops?: (error: any) => boolean;
   }): Promise<DraftSaveOutcome>;
   hold(accountId: string, assignmentId: string): () => boolean;
   keepOnly(accountId: string | null): void;
   idle(accountId: string, assignmentId: string, timeoutMs: number): Promise<void>;
 };
+
+export function saveDraftRevision(input: {
+  text: string;
+  base: string | null;
+  patch: (body: { draft_text: string; base_updated_at: string | null }) => Promise<any>;
+}): Promise<any>;
 
 export function createDraftQueue(): DraftQueue;
 export const writingDraftQueue: DraftQueue;

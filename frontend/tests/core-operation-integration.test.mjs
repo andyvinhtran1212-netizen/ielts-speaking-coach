@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { anonymousReadingScope, createCoreOperationTransport, coreOperationHeaders, clearCoreOperationIntents } from '../lib/core-operation-intent.mjs';
-import { createDraftQueue } from '../lib/writing-draft-queue.mjs';
+import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../lib/learner-tab-drafts.mjs';
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
@@ -153,7 +153,7 @@ test('actual Writing draft uses the exact textarea snapshot and preserves retry 
     // R119: the tab-local copy is covered in tests/react/writing-local-draft.test.tsx.
     settleModalLocalDraft() {},
     // Item 703: ordering is covered in tests/react/writing-draft-serial.test.tsx.
-    writingDraftQueue: createDraftQueue(), DRAFT_SAVE_TIMEOUT_MS: 30_000, clearTimeout() {},
+    writingDraftQueue: createDraftQueue(), saveDraftRevision, DRAFT_SAVE_TIMEOUT_MS: 30_000, clearTimeout() {},
     window: { api: { patchWith: async (path, body, headers) => {
       calls.push({ path, body, headers });
       if (calls.length === 1) throw new Error('offline');
@@ -162,14 +162,14 @@ test('actual Writing draft uses the exact textarea snapshot and preserves retry 
   };
   // These transport contracts run after the workspace has loaded, not while
   // the shared modal is still waiting for another assignment's admission.
-  const ms = { assignmentId: h.attempt.attempt_id, accountId: h.user.id, workspaceReady: true, openGeneration: 1, dead: false };
+  const ms = { assignmentId: h.attempt.attempt_id, accountId: h.user.id, workspaceReady: true, openGeneration: 1, dead: false, draftBase: '2026-12-23T10:00:00.123456+00:00' };
   await actualHandler('writing', 'saveDraft', scope)(ms);
   assert.deepEqual(saveError, { shown: true, text: 'Không lưu được bản nháp: offline' });
   assert.equal(textarea.value, 'My exact essay text', 'a failed save must not touch the learner text');
   await actualHandler('writing', 'saveDraft', { ...scope, coreOperationRequest: harnessTransport(h) })(ms);
   assert.deepEqual(saveError, { shown: false, text: '' }, 'a successful retry clears the save error');
   assert.deepEqual(calls[0], calls[1]);
-  assert.deepEqual(calls[0].body, { draft_text: textarea.value });
+  assert.deepEqual(calls[0].body, { draft_text: textarea.value, base_updated_at: ms.draftBase });
   assert.ok(!JSON.stringify([...h.rows]).includes(textarea.value));
 });
 

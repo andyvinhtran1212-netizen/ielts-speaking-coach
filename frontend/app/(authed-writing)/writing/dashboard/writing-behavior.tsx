@@ -95,7 +95,7 @@ import {
   readLocalDraft,
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
-import { writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
+import { saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
 import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
@@ -1940,29 +1940,35 @@ async function saveDraft(ms: ModalState) {
   // The text is taken now: when it has to wait for a running save, the editor
   // may be closed, or show another assignment, by the time it is sent.
   const text = textarea ? textarea.value || '' : '';
+  const base = ms.draftBase;
   const path = '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/draft';
   const acknowledged = (reply: { assignment_id?: string } | null | undefined) => reply?.assignment_id === assignmentId;
   const timeIsUp = (err: any) => String(err?.message || '').indexOf('Hết giờ') !== -1;
   const outcome = await writingDraftQueue.save({
     accountId, assignmentId, text, stops: timeIsUp,
-    send: async (draftText: string) => {
-      const body = { draft_text: draftText };
+    send: async (draftText: string, previous: any) => {
       // A request that never answers must not hold back every later save.
       const stalled = new AbortController();
       const deadline = setTimeout(() => stalled.abort(), DRAFT_SAVE_TIMEOUT_MS);
       try {
-        const reply: any = await coreOperationRequest({
-          accountId, method: 'PATCH', path, input: body, acknowledged,
-        }, (headers: Record<string, string>) => (window as any).api.patchWith(path, body, headers, {
-          signal: stalled.signal,
-          // Never one learner's text on another's session.
-          assertSessionOwner: (ownerId: string | null) => {
-            if (ownerId !== accountId) throw new Error('Phiên đăng nhập đã thay đổi.');
+        return await saveDraftRevision({
+          text: draftText,
+          base: previous?.updated_at ?? base,
+          patch: async (body) => {
+            const reply: any = await coreOperationRequest({
+              accountId, method: 'PATCH', path, input: body, acknowledged,
+            }, (headers: Record<string, string>) => (window as any).api.patchWith(path, body, headers, {
+              signal: stalled.signal,
+              // Never one learner's text on another's session.
+              assertSessionOwner: (ownerId: string | null) => {
+                if (ownerId !== accountId) throw new Error('Phiên đăng nhập đã thay đổi.');
+              },
+            }));
+            // The browser transport returns null when a displaced session is sent to login.
+            if (!acknowledged(reply)) throw new Error('Máy chủ chưa xác nhận bản nháp.');
+            return reply;
           },
-        }));
-        // The browser transport returns null when a displaced session is sent to login.
-        if (!acknowledged(reply)) throw new Error('Máy chủ chưa xác nhận bản nháp.');
-        return reply;
+        });
       } catch (error) {
         throw stalled.signal.aborted ? new Error('máy chủ chưa trả lời') : error;
       } finally {

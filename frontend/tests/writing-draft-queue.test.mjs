@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDraftQueue } from '../lib/writing-draft-queue.mjs';
+import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 
 // Item 703 (WRITING-DRAFT-SERIAL-1).
 function harness() {
@@ -102,4 +102,46 @@ test('idle waits for the running save and the waiting one, but not for ever', as
   await done;
   void h.save('stalled');
   await h.queue.idle('u1', 'a1', 5);
+});
+
+test('each save is handed the reply of the one before it', async () => {
+  const queue = createDraftQueue();
+  const seen = [];
+  const send = async (text, previous) => { seen.push([text, previous]); return 'reply to ' + text; };
+  const job = { accountId: 'u1', assignmentId: 'a1', send };
+  const first = queue.save({ ...job, text: 'one' });
+  await queue.save({ ...job, text: 'two' });
+  await first;
+  await queue.save({ ...job, text: 'three' });
+  assert.deepEqual(seen, [['one', null], ['two', 'reply to one'], ['three', null]]);
+});
+
+const changed = (updated_at) => Object.assign(new Error('changed'), { status: 409, code: 'draft_changed', detail: { code: 'draft_changed', updated_at } });
+
+test('a save names the revision exactly as the server wrote it, and follows draft_changed', async () => {
+  const sent = [];
+  const reply = await saveDraftRevision({
+    text: 'newest', base: '2026-12-23T10:00:00.000001+00:00',
+    patch: async (body) => {
+      sent.push(body);
+      if (sent.length === 1) throw changed('2026-12-23T10:00:00.123456+00:00');
+      if (sent.length === 2) throw changed(null);
+      return 'saved';
+    },
+  });
+  assert.equal(reply, 'saved');
+  assert.deepEqual(sent.map((body) => body.base_updated_at), [
+    '2026-12-23T10:00:00.000001+00:00', '2026-12-23T10:00:00.123456+00:00', null,
+  ]);
+  assert.ok(sent.every((body) => body.draft_text === 'newest'));
+});
+
+test('draft_changed is tried a limited number of times; any other refusal is final', async () => {
+  let calls = 0;
+  await assert.rejects(saveDraftRevision({ text: 'x', base: null, patch: async () => { calls += 1; throw changed('r' + calls); } }));
+  assert.equal(calls, 4);
+  calls = 0;
+  const closed = Object.assign(new Error('closed'), { status: 409, code: null });
+  await assert.rejects(saveDraftRevision({ text: 'x', base: null, patch: async () => { calls += 1; throw closed; } }), closed);
+  assert.equal(calls, 1);
 });

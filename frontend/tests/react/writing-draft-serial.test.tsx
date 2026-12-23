@@ -22,7 +22,7 @@ const SAVED_AT = '2026-12-23T10:01:00+00:00';
 let assignment = 0;
 let current: string;
 
-type Sent = { path: string; text: string; options: any; ack: () => void; fail: (error: Error) => void };
+type Sent = { path: string; text: string; base: string | null; options: any; ack: (at?: string) => void; fail: (error: Error) => void };
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -56,8 +56,8 @@ function setup() {
       const id = decodeURIComponent(path.split('/').at(-2)!);
       options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
       sent.push({
-        path, text: body.draft_text, options, fail: reject,
-        ack: () => resolve({ assignment_id: id, draft_text: body.draft_text, updated_at: SAVED_AT }),
+        path, text: body.draft_text, base: body.base_updated_at, options, fail: reject,
+        ack: (at = SAVED_AT) => resolve({ assignment_id: id, draft_text: body.draft_text, updated_at: at }),
       });
     })),
     postWith: vi.fn(() => new Promise((resolve, reject) => {
@@ -249,4 +249,98 @@ it('a request that never answers gives way to the next save after 30 seconds', a
   expect(texts()).toEqual(['one', 'one two']);
   await vi.advanceTimersByTimeAsync(31_000);
   expect(document.getElementById('modal-save-error')!.textContent).toContain('máy chủ chưa trả lời');
+});
+
+// The server below keeps one draft and applies a save only over the revision it
+// names, as PATCH /draft does (backend/tests/test_writing_draft_revision.py).
+function server(sent: Sent[]) {
+  let revision = 0;
+  const stamp = () => `2026-12-23T10:00:00.${String(revision).padStart(6, '0')}+00:00`;
+  const state = { text: '', updated_at: BASE as string | null };
+  return {
+    state,
+    /** The request reaches the database now, whether or not the browser still waits. */
+    commit(index: number) {
+      const save = sent[index];
+      if (save.base !== state.updated_at) {
+        save.fail(Object.assign(new Error('Bản nháp vừa được lưu ở nơi khác.'), {
+          status: 409, code: 'draft_changed', detail: { code: 'draft_changed', updated_at: state.updated_at },
+        }));
+        return false;
+      }
+      revision += 1;
+      Object.assign(state, { text: save.text, updated_at: stamp() });
+      save.ack(state.updated_at!);
+      return true;
+    },
+    pasteLogged() { revision += 1; state.updated_at = stamp(); },
+  };
+}
+
+it('an older save that the server finishes after the timeout cannot replace the newer text', async () => {
+  vi.useFakeTimers();
+  const { ms, sent } = setup();
+  const db = server(sent);
+  open(ms);
+  void type(ms, 'older');
+  void type(ms, 'newest');
+  await vi.advanceTimersByTimeAsync(30_500);
+  expect(sent.map((row) => row.text)).toEqual(['older', 'newest']);
+  // Outcome of the older save unknown: the device copy stays until the newer one is confirmed.
+  expect(readLocalDraft(window.sessionStorage, ACCOUNT, current)?.text).toBe('newest');
+
+  expect(db.commit(1)).toBe(true);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(visible('modal-save-status')).toBe(true);
+  expect(readLocalDraft(window.sessionStorage, ACCOUNT, current)).toBeNull();
+
+  expect(db.commit(0)).toBe(false);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(db.state.text).toBe('newest');
+  expect(sent).toHaveLength(2);
+});
+
+it('when the older save lands first after all, the newer one follows its revision', async () => {
+  vi.useFakeTimers();
+  const { ms, sent } = setup();
+  const db = server(sent);
+  open(ms);
+  void type(ms, 'older');
+  void type(ms, 'newest');
+  await vi.advanceTimersByTimeAsync(30_500);
+  expect(db.commit(0)).toBe(true);
+  expect(db.commit(1)).toBe(false);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(db.commit(2)).toBe(true);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(db.state.text).toBe('newest');
+  expect(visible('modal-save-error')).toBe(false);
+  expect(visible('modal-save-status')).toBe(true);
+});
+
+it('a paste logged between two saves moves the revision; the next save goes through without a word', async () => {
+  const { ms, sent } = setup();
+  const db = server(sent);
+  open(ms);
+  void type(ms, 'one');
+  db.commit(0);
+  await settle();
+  db.pasteLogged();
+  void type(ms, 'one two');
+  expect(db.commit(1)).toBe(false);
+  await settle();
+  expect(visible('modal-save-error')).toBe(false);
+  expect(db.commit(2)).toBe(true);
+  await settle();
+  expect(db.state.text).toBe('one two');
+});
+
+it('a save with no answer and nothing after it: an error, and the device copy stays', async () => {
+  vi.useFakeTimers();
+  const { ms } = setup();
+  open(ms);
+  void type(ms, 'only text');
+  await vi.advanceTimersByTimeAsync(30_500);
+  expect(visible('modal-save-error')).toBe(true);
+  expect(readLocalDraft(window.sessionStorage, ACCOUNT, current)?.text).toBe('only text');
 });
