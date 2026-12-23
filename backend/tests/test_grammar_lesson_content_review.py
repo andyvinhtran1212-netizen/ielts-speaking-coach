@@ -5,6 +5,9 @@ import json
 import pytest
 
 from services import grammar_lesson_content as content
+from services import private_content
+from services.grammar_lesson_full_content import directory_reader
+from tests.private_content_samples import sample_store
 
 
 @pytest.fixture
@@ -34,7 +37,7 @@ def reviewed_package(tmp_path, monkeypatch):
     package = {"version": "v2", "lessons": lessons}
     review = {"version": "v2", "decision": "approved",
               "reviewer_role": "senior_content_gate", "lessons": approvals}
-    monkeypatch.setattr(content, "PRACTICE_ROOT", tmp_path)
+    monkeypatch.setattr(content, "_read", directory_reader(tmp_path))
     content.load_version.cache_clear()
     (tmp_path / "v2.json").write_text(json.dumps(package))
     (tmp_path / "v2-review.json").write_text(json.dumps(review))
@@ -65,6 +68,31 @@ def test_gate_rejects_unreviewed_edits_and_partial_release(reviewed_package, cha
     (path / "v2.json").write_text(json.dumps(package))
     (path / "v2-review.json").write_text(json.dumps(review))
     with pytest.raises(ValueError): content.load_version("v2")
+
+
+def test_a_package_that_is_not_downloaded_yet_is_a_503_that_does_not_stick(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from services import grammar_lesson_service as service
+
+    lesson = {"article": {"category": "tenses", "slug": "present-simple"}, "source_bank_code": "G-SAMPLE",
+              "title": "Invented lesson", "questions": [{
+                  "id": f"q{n}", "prompt": "Invented?", "options": ["yes", "no"], "correct_index": 0,
+                  "explanation": "Invented."} for n in range(8)]}
+    store = sample_store(tmp_path, {"master30-assigned-practice/v1.json": {
+        "version": "v1", "lessons": {"M30-B02": lesson}}}, on_disk=False)
+    monkeypatch.setattr(private_content, "store", store)
+    content.load_version.cache_clear()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            service._current_content("M30-B02", "v1")
+        assert exc.value.status_code == 503
+        assert exc.value.detail["error_code"] == "content_unavailable"
+        store.sync_once()
+        assert service._current_content("M30-B02", "v1")["title"] == "Invented lesson"
+        # A version the manifest does not list is still "no such lesson".
+        assert content.lesson_content("M30-B02", "v9") is None
+    finally:
+        content.load_version.cache_clear()
 
 
 def test_v1_remains_immutable_and_reopenable_when_current_revision_changes(monkeypatch):

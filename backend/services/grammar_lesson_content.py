@@ -27,6 +27,12 @@ REVIEW_FIELDS = (
 )
 
 
+def _read(name: str) -> bytes:
+    """Bytes of one package file; 503 while the server does not have it yet."""
+    from services import private_content
+    return private_content.store.read_bytes(f"{PRACTICE_ROOT.name}/{name}")
+
+
 def _canonical_bytes(value: dict[str, Any]) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -48,7 +54,7 @@ def _validate_v2_review(data: dict[str, Any]) -> None:
     expected = {f"M30-B{number:02d}" for number in range(1, 31)}
     if set(data["lessons"]) != expected:
         raise ValueError("MASTER30 v2 needs all thirty reviewed lessons")
-    review = json.loads((PRACTICE_ROOT / "v2-review.json").read_text(encoding="utf-8"))
+    review = json.loads(_read("v2-review.json"))
     if (review.get("version") != "v2" or review.get("decision") != "approved"
             or review.get("reviewer_role") != "senior_content_gate"
             or set(review.get("lessons", {})) != expected):
@@ -74,9 +80,8 @@ def load_version(version: str = CURRENT_VERSION) -> dict[str, Any]:
         raise ValueError("Invalid Grammar lesson practice version")
     if version == "v3":
         from services.grammar_lesson_full_content import load_full_package
-        return load_full_package(PRACTICE_ROOT, load_version("v2"))
-    path = PRACTICE_ROOT / f"{version}.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+        return load_full_package(_read, load_version("v2"))
+    data = json.loads(_read(f"{version}.json"))
     if data.get("version") != version or not isinstance(data.get("lessons"), dict):
         raise ValueError("Grammar lesson practice package is invalid")
     if version == "v2":

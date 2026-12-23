@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 FULL_VERSION = "v3"
@@ -21,14 +21,24 @@ def _sha(value: Any) -> str:
                                      separators=(",", ":")).encode()).hexdigest()
 
 
-def _file(root: Path, name: str) -> Path:
-    # Manifest paths are local, bounded release files, never arbitrary paths.
+def directory_reader(root: Path) -> Callable[[str], bytes]:
+    """Read a candidate package from a folder (packaging tools and tests)."""
+    def read(name: str) -> bytes:
+        # Manifest paths are local, bounded release files, never arbitrary paths.
+        path = root / name
+        if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+            raise ValueError("Invalid full-bank content file")
+        return path.read_bytes()
+    return read
+
+
+def _named(read: Callable[[str], bytes], name: Any) -> bytes:
     if not isinstance(name, str) or not name:
         raise ValueError("Invalid full-bank content file")
-    path = root / name
-    if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
-        raise ValueError("Invalid full-bank content file")
-    return path
+    try:
+        return read(name)
+    except FileNotFoundError as exc:
+        raise ValueError("Invalid full-bank content file") from exc
 
 
 def _text(row: dict, key: str) -> str:
@@ -120,9 +130,9 @@ def _review_full_read(approval: dict, item_count: int, written_count: int) -> bo
     return declared
 
 
-def load_full_package(root: Path, teaching: dict) -> dict:
-    manifest = json.loads((root / "v3.json").read_text(encoding="utf-8"))
-    review = json.loads((root / "v3-review.json").read_text(encoding="utf-8"))
+def load_full_package(read: Callable[[str], bytes], teaching: dict) -> dict:
+    manifest = json.loads(read("v3.json"))
+    review = json.loads(read("v3-review.json"))
     if (manifest.get("version") != FULL_VERSION
             or set(manifest.get("lessons", {})) != EXPECTED_LESSONS
             or review.get("version") != FULL_VERSION
@@ -131,7 +141,7 @@ def load_full_package(root: Path, teaching: dict) -> dict:
             or set(review.get("lessons", {})) != EXPECTED_LESSONS):
         raise ValueError("All thirty original banks need independent exact senior approval")
     mapping = manifest.get("exposure_map") or {}
-    mapping_bytes = _file(root, mapping.get("file", "")).read_bytes()
+    mapping_bytes = _named(read, mapping.get("file"))
     if hashlib.sha256(mapping_bytes).hexdigest() != mapping.get("sha256"):
         raise ValueError("Full original-bank exposure mapping changed")
     exposure = json.loads(mapping_bytes)
@@ -143,7 +153,7 @@ def load_full_package(root: Path, teaching: dict) -> dict:
     for lesson_id in sorted(EXPECTED_LESSONS):
         identity = manifest["lessons"][lesson_id]
         approval = review["lessons"][lesson_id]
-        raw = _file(root, identity.get("source_file", "")).read_bytes()
+        raw = _named(read, identity.get("source_file"))
         file_sha = hashlib.sha256(raw).hexdigest()
         rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
         if (approval.get("decision") != "approved"
