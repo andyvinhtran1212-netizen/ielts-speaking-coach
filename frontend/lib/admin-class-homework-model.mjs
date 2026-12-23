@@ -150,6 +150,63 @@ export function homeworkDraft(at = new Date()) {
   };
 }
 
+const HOMEWORK_TITLE_MAX = 300;
+
+/**
+ * ADMIN-HOMEWORK-GIVE-NEXT-1 (#584 · D-692): mọi chỗ bỏ đề đang chọn đều đi qua
+ * đây, để tên tự điền theo đề cũ không đi kèm đề mới. Tên đã sửa tay thì giữ.
+ */
+export function clearHomeworkContent(draft) {
+  const autoTitle = text(draft.autoTitle);
+  return {
+    ...draft, contentId: '', questionIds: [], autoTitle: '', error: '',
+    title: autoTitle && draft.title === autoTitle ? '' : draft.title,
+  };
+}
+
+/** Chọn đề (hoặc bỏ chọn khi `item` rỗng) và tự điền tên bài theo tên đề. */
+export function pickHomeworkContent(draft, item) {
+  const next = {
+    ...clearHomeworkContent(draft),
+    passPct: '', retakeSize: '', completionMode: 'mastery', timeLimitMinutes: '',
+    // Luyện kỹ năng: chỉ tích sẵn khi đúng bài này đủ transcript. Kho đề Listening
+    // dùng `dictationMode`, là cách giao chứ không phải thuộc tính của đề nên giữ.
+    dictationRequired: draft.dictationPreferred === true && item?.dictation_ready === true,
+  };
+  if (!item) return next;
+  next.contentId = item.id;
+  if (!text(next.title).trim()) {
+    next.title = text(item.title).trim().slice(0, HOMEWORK_TITLE_MAX);
+    next.autoTitle = next.title;
+  }
+  return next;
+}
+
+/**
+ * Hộp giao bài kế tiếp cho cùng lớp: giữ cách giao vừa dùng, bỏ mọi thứ thuộc về
+ * riêng đề trước. Hạn đã qua (giờ Việt Nam) về mặc định; học viên đã rời lớp bị
+ * bỏ khỏi nhóm nhận nhưng phạm vi không bao giờ tự đổi sang cả lớp.
+ */
+export function nextHomeworkDraft(previous, members = [], at = new Date()) {
+  const base = homeworkDraft(at);
+  const inClass = new Set((Array.isArray(members) ? members : []).map((member) => member.student_id));
+  const dueAt = previous.dueDate
+    ? Date.parse(`${previous.dueDate}T${previous.dueTime || '19:00'}:00+07:00`) : Number.NaN;
+  const keepDue = !previous.dueDate || dueAt > at.getTime();
+  return {
+    ...base,
+    kind: previous.kind, skill: previous.skill, mode: previous.mode, part: previous.part,
+    listeningLibrary: previous.listeningLibrary, drillGroup: previous.drillGroup,
+    questionMode: previous.questionMode, deliveryMode: previous.deliveryMode,
+    dictationMode: previous.dictationMode, dictationPreferred: previous.dictationPreferred,
+    dueDays: previous.dueDays,
+    dueDate: keepDue ? previous.dueDate : base.dueDate,
+    dueTime: keepDue || previous.kind === 'lesson' ? previous.dueTime : base.dueTime,
+    recipientScope: previous.recipientScope,
+    studentIds: previous.studentIds.filter((id) => inClass.has(id)),
+  };
+}
+
 export const EXPLANATION_NONE_MESSAGE = 'Đề này chưa có bộ lời giải tương tác nào gắn với đúng mã đề (0/40). Chọn “Không dùng lời giải tương tác”, hoặc gắn bộ lời giải cho đề này trước khi giao.';
 
 export function validateHomeworkDraft(draft, catalog = [], questions = [], questionsPerGive = 1) {
