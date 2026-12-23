@@ -43,6 +43,8 @@ const classCell = (rowText: string) => {
 it('the Học viên tab labels a hidden class "Lớp đã ẩn" and a missing one "Lớp không xác định"', async () => {
   render(<InstructorDashboard />);
   expect(await screen.findByText('Học viên lớp ẩn')).toBeTruthy();
+  expect(document.querySelector('.av2-root')).not.toBeNull();
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   expect(classCell('Học viên lớp ẩn')).toBe('Lớp đã ẩn');
   expect(classCell('Học viên lớp thật')).toBe('Lớp 10A');
   expect(classCell('Học viên lớp mất')).toBe('Lớp không xác định');
@@ -52,6 +54,8 @@ it('the Học viên tab labels a hidden class "Lớp đã ẩn" and a missing on
 it('the Lớp & Mã tab labels codes the same way', async () => {
   render(<InstructorDashboard />);
   expect(await screen.findByText('Học viên lớp ẩn')).toBeTruthy();
+  expect(document.querySelector('.av2-root')).not.toBeNull();
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: /Lớp & Mã/ }));
   expect(classCell('CODEQA')).toBe('Lớp đã ẩn');
   expect(classCell('CODEGONE')).toBe('Lớp không xác định');

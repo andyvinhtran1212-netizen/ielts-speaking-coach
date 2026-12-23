@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, Button } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import type { RepeatErrorsPayload } from '@/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-detail-types';
@@ -41,6 +44,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
 
 import { InstructorInactiveState, useInstructorInactiveGuard } from './instructor-inactive';
+import styles from './instructor-dashboard.module.css';
 
 type Tab = 'roster' | 'classes' | 'assign' | 'grade';
 type Banner = { tone: 'success' | 'danger' | 'warning'; message: string } | null;
@@ -106,11 +110,15 @@ function formatDate(value: string | null) {
 }
 
 function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
-  return <span className={`ins-pill is-${tone}`}>{children}</span>;
+  const toneClass = tone === 'success' ? styles.pillSuccess
+    : tone === 'danger' ? styles.pillDanger
+    : tone === 'warning' ? styles.pillWarning
+    : tone === 'muted' ? styles.pillMuted : '';
+  return <span className={cx(`ins-pill is-${tone}`, styles.pill, toneClass)}>{children}</span>;
 }
 
 function EmptyRow({ columns, children }: { columns: number; children: ReactNode }) {
-  return <tr><td colSpan={columns} className="ins-empty">{children}</td></tr>;
+  return <tr><td colSpan={columns} className={cx('ins-empty', styles.empty)}>{children}</td></tr>;
 }
 
 export function InstructorDashboard() {
@@ -564,19 +572,19 @@ export function InstructorDashboard() {
     window.location.replace('/');
   };
 
-  if (inactive) return <main><InstructorInactiveState className="ins-state is-error" drafts={drafts} /></main>;
-  if (phase === 'loading') return <main className="ins-state" role="status">Đang kiểm tra quyền và tải workspace…</main>;
-  if (phase === 'denied') return <main className="ins-state" role="alert"><strong>Bạn không có quyền truy cập trang giảng viên.</strong><a href="/home">Quay lại trang học</a></main>;
-  if (phase === 'error') return <main className="ins-state is-error" role="alert"><strong>Không mở được workspace giảng viên.</strong><span>{loadError}</span><button type="button" onClick={() => window.location.reload()}>Tải lại</button></main>;
+  if (inactive) return <main className="av2-root"><InstructorInactiveState className={cx('ins-state is-error', styles.state, styles.stateError)} drafts={drafts} /></main>;
+  if (phase === 'loading') return <main className={cx('av2-root ins-state', styles.state)} role="status">Đang kiểm tra quyền và tải workspace…</main>;
+  if (phase === 'denied') return <main className={cx('av2-root ins-state', styles.state)} role="alert"><strong>Bạn không có quyền truy cập trang giảng viên.</strong><a href="/home">Quay lại trang học</a></main>;
+  if (phase === 'error') return <main className={cx('av2-root ins-state is-error', styles.state, styles.stateError)} role="alert"><strong>Không mở được workspace giảng viên.</strong><span>{loadError}</span><button type="button" onClick={() => window.location.reload()}>Tải lại</button></main>;
 
   return (
-    <>
-      <header className="ins-top">
-        <a href="/home" className="ins-brand">Aver<span>.</span>Learning</a>
-        <span className="ins-role">Giảng viên</span>
+    <div className={cx('av2-root', styles.shell)}>
+      <header className={cx('ins-top', styles.top)}>
+        <a href="/home" className={cx('ins-brand', styles.brand)}>Aver<span>.</span>Learning</a>
+        <span className={cx('ins-role', styles.role)}>Giảng viên</span>
         {/* Beside the brand, not in the actions row: at 360px that row holds four items (PC-J580). */}
-        <QuickSearchButton className="ins-top__search" />
-        <div className="ins-top__actions">
+        <QuickSearchButton className={cx('ins-top__search', styles.topSearch)} />
+        <div className={cx('ins-top__actions', styles.topActions)}>
           <a href="/home">← Về trang học</a>
           <button type="button" onClick={() => void refresh()} disabled={!!pending}>{pending === 'refresh' ? 'Đang tải…' : 'Làm mới'}</button>
           <button type="button" onClick={() => void signOut()}>Đăng xuất</button>
@@ -584,33 +592,33 @@ export function InstructorDashboard() {
         </div>
       </header>
 
-      <nav className="ins-tabs" aria-label="Không gian giảng viên">
+      <nav className={cx('ins-tabs', styles.tabs)} aria-label="Không gian giảng viên">
         {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
-          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => selectTab(key)}>{label}</button>
+          <button type="button" key={key} className={tab === key ? cx('is-active', styles.tabActive) : ''} onClick={() => selectTab(key)}>{label}</button>
         ))}
       </nav>
 
-      <main className="ins-main" ref={mainRef}>
-        {asInstructor && <aside className="ins-banner is-warning"><span>Đang xem như giảng viên <code>{asInstructor}</code>. Mỗi request được backend ghi audit.</span><a href="/admin/instructors">Thoát impersonation</a></aside>}
-        {banner && <div className={`ins-banner is-${banner.tone}`} role={banner.tone === 'danger' ? 'alert' : 'status'}>{banner.message}</div>}
-        {loadError && <div className="ins-banner is-danger" role="alert"><span>Không thể làm mới; đang giữ snapshot trước đó. {loadError}</span><button type="button" onClick={() => void refresh()}>Thử lại</button></div>}
+      <main className={cx('ins-main', styles.main)} ref={mainRef}>
+        {asInstructor && <aside className={cx('ins-banner is-warning', styles.banner, styles.bannerWarning)}><span>Đang xem như giảng viên <code>{asInstructor}</code>. Mỗi request được backend ghi audit.</span><a href="/admin/instructors">Thoát impersonation</a></aside>}
+        {banner && <div className={cx(`ins-banner is-${banner.tone}`, styles.banner, banner.tone === 'success' ? styles.bannerSuccess : banner.tone === 'danger' ? styles.bannerDanger : styles.bannerWarning)} role={banner.tone === 'danger' ? 'alert' : 'status'}>{banner.message}</div>}
+        {loadError && <div className={cx('ins-banner is-danger', styles.banner, styles.bannerDanger)} role="alert"><span>Không thể làm mới; đang giữ snapshot trước đó. {loadError}</span><button type="button" onClick={() => void refresh()}>Thử lại</button></div>}
 
         {tab === 'roster' && <section aria-labelledby="roster-title">
-          <div className="ins-heading"><div><p>Danh sách phụ trách</p><h1 id="roster-title">Học viên của tôi</h1></div><strong>{data.students.length}</strong></div>
-          <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Lớp</th><th>Tài khoản</th></tr></thead><tbody>
-            {data.students.length ? data.students.map((student) => <tr key={student.id} className="is-clickable" onClick={() => void openStudent(student.id)}><td><button type="button" className="ins-row-link">{student.fullName}</button></td><td><code>{student.studentCode}</code></td><td>{cohortLabel(student.cohortId, student.cohortHidden, cohortNames)}</td><td><StatusPill tone={student.userId ? 'success' : 'neutral'}>{student.userId ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</StatusPill></td></tr>)
+          <div className={cx('ins-heading', styles.heading)}><div><p>Danh sách phụ trách</p><h1 id="roster-title">Học viên của tôi</h1></div><strong>{data.students.length}</strong></div>
+          <div className={cx('ins-card ins-table-wrap', styles.card, styles.tableWrap, styles.cardTableWrap)}><table className={cx('ins-table', styles.table)}><thead><tr><th>Học viên</th><th>Mã HV</th><th>Lớp</th><th>Tài khoản</th></tr></thead><tbody>
+            {data.students.length ? data.students.map((student) => <tr key={student.id} className={cx('is-clickable', styles.clickable)} onClick={() => void openStudent(student.id)}><td><button type="button" className={cx('ins-row-link', styles.rowLink)}>{student.fullName}</button></td><td><code>{student.studentCode}</code></td><td>{cohortLabel(student.cohortId, student.cohortHidden, cohortNames)}</td><td><StatusPill tone={student.userId ? 'success' : 'neutral'}>{student.userId ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</StatusPill></td></tr>)
               : <EmptyRow columns={4}>Chưa có học viên. Tạo mã ghi danh ở tab “Lớp & Mã”.</EmptyRow>}
           </tbody></table></div>
         </section>}
 
         {tab === 'classes' && <section aria-labelledby="classes-title">
-          <div className="ins-heading"><div><p>Quản lý danh sách</p><h1 id="classes-title">Lớp & Mã ghi danh</h1></div></div>
-          <div className="ins-grid">
-            <article className="ins-card"><h2>Lớp của tôi</h2><form className="ins-form-row" onSubmit={createCohort}><label><span>Tên lớp mới</span><input name="name" required placeholder="VD: Lớp IELTS tối T2-4" /></label><button type="submit" disabled={!!pending}>{pending === 'cohort' ? 'Đang tạo…' : 'Tạo lớp'}</button></form>
-              <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Lớp</th><th>Ngày tạo</th></tr></thead><tbody>{data.cohorts.length ? data.cohorts.map((cohort) => <tr key={cohort.id}><td>{cohort.name}</td><td>{formatDate(cohort.createdAt)}</td></tr>) : <EmptyRow columns={2}>Chưa có lớp.</EmptyRow>}</tbody></table></div>
+          <div className={cx('ins-heading', styles.heading)}><div><p>Quản lý danh sách</p><h1 id="classes-title">Lớp & Mã ghi danh</h1></div></div>
+          <div className={cx('ins-grid', styles.grid)}>
+            <article className={cx('ins-card', styles.card)}><h2>Lớp của tôi</h2><form className={cx('ins-form-row', styles.formRow)} onSubmit={createCohort}><label><span>Tên lớp mới</span><input name="name" required placeholder="VD: Lớp IELTS tối T2-4" /></label><button type="submit" disabled={!!pending}>{pending === 'cohort' ? 'Đang tạo…' : 'Tạo lớp'}</button></form>
+              <div className={cx('ins-table-wrap', styles.tableWrap)}><table className={cx('ins-table', styles.table)}><thead><tr><th>Lớp</th><th>Ngày tạo</th></tr></thead><tbody>{data.cohorts.length ? data.cohorts.map((cohort) => <tr key={cohort.id}><td>{cohort.name}</td><td>{formatDate(cohort.createdAt)}</td></tr>) : <EmptyRow columns={2}>Chưa có lớp.</EmptyRow>}</tbody></table></div>
             </article>
-            <article className="ins-card"><h2>Mã ghi danh học viên</h2><p className="ins-note">Mã cấp quyền học viên; backend luôn chặn cấp role giảng viên.</p><form className="ins-form-row" onSubmit={mintCodes}><label><span>Gắn vào lớp</span><select name="cohort_id"><option value="">Không gắn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label><label><span>Số mã</span><input name="count" type="number" min="1" max="50" defaultValue="1" /></label><button type="submit" disabled={!!pending}>{pending === 'codes' ? 'Đang tạo…' : 'Tạo mã'}</button></form>
-              <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Mã</th><th>Trạng thái</th><th>Lớp</th></tr></thead><tbody>{data.codes.length ? data.codes.map((code) => <tr key={code.id}><td><code className="ins-code">{code.code}</code></td><td><StatusPill tone={code.isUsed ? 'success' : 'neutral'}>{code.isUsed ? 'Đã dùng' : 'Chưa dùng'}</StatusPill></td><td>{cohortLabel(code.cohortId, code.cohortHidden, cohortNames)}</td></tr>) : <EmptyRow columns={3}>Chưa có mã.</EmptyRow>}</tbody></table></div>
+            <article className={cx('ins-card', styles.card)}><h2>Mã ghi danh học viên</h2><p className={cx('ins-note', styles.note)}>Mã cấp quyền học viên; backend luôn chặn cấp role giảng viên.</p><form className={cx('ins-form-row', styles.formRow)} onSubmit={mintCodes}><label><span>Gắn vào lớp</span><select name="cohort_id"><option value="">Không gắn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label><label><span>Số mã</span><input name="count" type="number" min="1" max="50" defaultValue="1" /></label><button type="submit" disabled={!!pending}>{pending === 'codes' ? 'Đang tạo…' : 'Tạo mã'}</button></form>
+              <div className={cx('ins-table-wrap', styles.tableWrap)}><table className={cx('ins-table', styles.table)}><thead><tr><th>Mã</th><th>Trạng thái</th><th>Lớp</th></tr></thead><tbody>{data.codes.length ? data.codes.map((code) => <tr key={code.id}><td><code className={cx('ins-code', styles.code)}>{code.code}</code></td><td><StatusPill tone={code.isUsed ? 'success' : 'neutral'}>{code.isUsed ? 'Đã dùng' : 'Chưa dùng'}</StatusPill></td><td>{cohortLabel(code.cohortId, code.cohortHidden, cohortNames)}</td></tr>) : <EmptyRow columns={3}>Chưa có mã.</EmptyRow>}</tbody></table></div>
             </article>
           </div>
           {classRepeatErrors.map((entry) => (
@@ -618,7 +626,7 @@ export function InstructorDashboard() {
               key={entry.cohort_id}
               payload={entry}
               classLabel={entry.cohort_name}
-              className="ins-card acx-repeat-errors"
+              className={cx('ins-card acx-repeat-errors', styles.card)}
               idPrefix={`ins-repeat-${entry.cohort_id}`}
               profileAction={{
                 kind: 'button',
@@ -630,23 +638,25 @@ export function InstructorDashboard() {
         </section>}
 
         {tab === 'assign' && <section aria-labelledby="assign-title">
-          <div className="ins-heading"><div><p>Quy trình bài viết</p><h1 id="assign-title">Giao bài</h1></div></div>
-          <div className="ins-grid">
-            <article className="ins-card"><h2>Giao một đề bài</h2>{!data.prompts.length && <p className="ins-empty">Tạo đề bài nhanh trước khi giao.</p>}<form className="ins-form" onSubmit={createAssignment} noValidate><label><span>Đề bài</span><select name="prompt_id" required><option value="">Chọn đề bài</option>{data.prompts.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}</select></label><label><span>Tên bài (học viên sẽ thấy)</span><input name="name" maxLength={200} placeholder="VD: Buổi 5 — Task 2" /></label><fieldset><legend>Giao cho</legend><label className="ins-radio"><input type="radio" name="target" value="cohort" checked={assignmentTarget === 'cohort'} onChange={() => setAssignmentTarget('cohort')} /> Cả lớp</label><label className="ins-radio"><input type="radio" name="target" value="student" checked={assignmentTarget === 'student'} onChange={() => setAssignmentTarget('student')} /> Học viên lẻ</label></fieldset>{assignmentTarget === 'cohort' ? <label><span>Lớp</span><select name="cohort_id"><option value="">Chọn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label> : <label><span>Học viên lẻ</span><select name="student_id"><option value="">Chọn học viên</option>{data.students.map((student) => <option key={student.id} value={student.id}>{student.fullName} ({student.studentCode})</option>)}</select></label>}<label><span>Hạn nộp (giờ Việt Nam)</span><input name="deadline" type="datetime-local" /></label><label><span>Độ sâu phản hồi</span><select name="analysis_level" defaultValue="3">{[1,2,3,4,5].map((level) => <option key={level} value={level}>L{level}</option>)}</select></label><label><span>AI chấm nháp trước khi bạn chấm</span><select name="grading_tier" defaultValue="standard"><option value="standard">Tiêu chuẩn — 1 lượt AI</option><option value="deep">Chuyên sâu — 3 lượt AI</option></select></label><p className="ins-note">Bài giao từ trang này luôn vào mục Chấm bài để bạn chấm và trả. Học viên thấy trạng thái “Giáo viên đang review bài” và chỉ thấy band khi bạn trả bài.</p><button type="submit" disabled={!!pending}>{pending === 'assignment' ? 'Đang giao…' : 'Giao bài'}</button></form></article>
-            <article className="ins-card"><h2>Tạo đề bài nhanh</h2><form className="ins-form" onSubmit={createPrompt}><label><span>Tiêu đề</span><input name="title" required placeholder="VD: Task 2 — Technology" /></label><label><span>Dạng</span><select name="task_type" defaultValue="task2"><option value="task2">Task 2</option><option value="task1_academic">Task 1 (Academic)</option><option value="task1_general">Task 1 (General)</option></select></label><label><span>Đề bài</span><textarea name="prompt_text" rows={7} required /></label><button type="submit" disabled={!!pending}>{pending === 'prompt' ? 'Đang tạo…' : 'Tạo đề bài'}</button></form></article>
+          <div className={cx('ins-heading', styles.heading)}><div><p>Quy trình bài viết</p><h1 id="assign-title">Giao bài</h1></div></div>
+          <div className={cx('ins-grid', styles.grid)}>
+            <article className={cx('ins-card', styles.card)}><h2>Giao một đề bài</h2>{!data.prompts.length && <p className={cx('ins-empty', styles.empty)}>Tạo đề bài nhanh trước khi giao.</p>}<form className={cx('ins-form', styles.form)} onSubmit={createAssignment} noValidate><label><span>Đề bài</span><select name="prompt_id" required><option value="">Chọn đề bài</option>{data.prompts.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}</select></label><label><span>Tên bài (học viên sẽ thấy)</span><input name="name" maxLength={200} placeholder="VD: Buổi 5 — Task 2" /></label><fieldset><legend>Giao cho</legend><label className={cx('ins-radio', styles.radio)}><input type="radio" name="target" value="cohort" checked={assignmentTarget === 'cohort'} onChange={() => setAssignmentTarget('cohort')} /> Cả lớp</label><label className={cx('ins-radio', styles.radio)}><input type="radio" name="target" value="student" checked={assignmentTarget === 'student'} onChange={() => setAssignmentTarget('student')} /> Học viên lẻ</label></fieldset>{assignmentTarget === 'cohort' ? <label><span>Lớp</span><select name="cohort_id"><option value="">Chọn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label> : <label><span>Học viên lẻ</span><select name="student_id"><option value="">Chọn học viên</option>{data.students.map((student) => <option key={student.id} value={student.id}>{student.fullName} ({student.studentCode})</option>)}</select></label>}<label><span>Hạn nộp (giờ Việt Nam)</span><input name="deadline" type="datetime-local" /></label><label><span>Độ sâu phản hồi</span><select name="analysis_level" defaultValue="3">{[1,2,3,4,5].map((level) => <option key={level} value={level}>L{level}</option>)}</select></label><label><span>AI chấm nháp trước khi bạn chấm</span><select name="grading_tier" defaultValue="standard"><option value="standard">Tiêu chuẩn — 1 lượt AI</option><option value="deep">Chuyên sâu — 3 lượt AI</option></select></label><p className={cx('ins-note', styles.note)}>Bài giao từ trang này luôn vào mục Chấm bài để bạn chấm và trả. Học viên thấy trạng thái “Giáo viên đang review bài” và chỉ thấy band khi bạn trả bài.</p><button type="submit" disabled={!!pending}>{pending === 'assignment' ? 'Đang giao…' : 'Giao bài'}</button></form></article>
+            <article className={cx('ins-card', styles.card)}><h2>Tạo đề bài nhanh</h2><form className={cx('ins-form', styles.form)} onSubmit={createPrompt}><label><span>Tiêu đề</span><input name="title" required placeholder="VD: Task 2 — Technology" /></label><label><span>Dạng</span><select name="task_type" defaultValue="task2"><option value="task2">Task 2</option><option value="task1_academic">Task 1 (Academic)</option><option value="task1_general">Task 1 (General)</option></select></label><label><span>Đề bài</span><textarea name="prompt_text" rows={7} required /></label><button type="submit" disabled={!!pending}>{pending === 'prompt' ? 'Đang tạo…' : 'Tạo đề bài'}</button></form></article>
           </div>
-          <article className="ins-card"><h2>Ma trận nộp bài</h2><div className="ins-table-wrap"><table className="ins-table"><thead>{matrix.columns.length ? <tr><th>Học viên</th>{matrix.columns.map((column: any) => <th key={column.id}>{column.title}</th>)}</tr> : null}</thead><tbody>{matrix.columns.length ? matrix.rows.map((row: any) => <tr key={row.student.id}><td>{row.student.fullName}</td>{row.cells.map((cell: any, index: number) => { const status = assignmentTone(cell); const deadline = matrixDeadlineLabel(cell); return <td key={matrix.columns[index].id}><StatusPill tone={status.tone}>{status.label}</StatusPill>{deadline && <small className="ins-cell-deadline">{deadline}</small>}</td>; })}</tr>) : <EmptyRow columns={1}>Chưa giao bài nào.</EmptyRow>}</tbody></table></div><p className="ins-note">Trạng thái lấy từ dữ liệu bài giao; “Trễ” chỉ áp dụng khi chưa nộp và đã quá hạn.</p></article>
+          <article className={cx('ins-card', styles.card)}><h2>Ma trận nộp bài</h2><div className={cx('ins-table-wrap', styles.tableWrap)}><table className={cx('ins-table', styles.table)}><thead>{matrix.columns.length ? <tr><th>Học viên</th>{matrix.columns.map((column: any) => <th key={column.id}>{column.title}</th>)}</tr> : null}</thead><tbody>{matrix.columns.length ? matrix.rows.map((row: any) => <tr key={row.student.id}><td>{row.student.fullName}</td>{row.cells.map((cell: any, index: number) => { const status = assignmentTone(cell); const deadline = matrixDeadlineLabel(cell); return <td key={matrix.columns[index].id}><StatusPill tone={status.tone}>{status.label}</StatusPill>{deadline && <small className={cx('ins-cell-deadline', styles.cellDeadline)}>{deadline}</small>}</td>; })}</tr>) : <EmptyRow columns={1}>Chưa giao bài nào.</EmptyRow>}</tbody></table></div><p className={cx('ins-note', styles.note)}>Trạng thái lấy từ dữ liệu bài giao; “Trễ” chỉ áp dụng khi chưa nộp và đã quá hạn.</p></article>
         </section>}
 
         {tab === 'grade' && <section aria-labelledby="grade-title">
-          <div className="ins-heading"><div><p>Hàng chờ phụ trách</p><h1 id="grade-title">Hàng chờ chấm</h1></div><strong>{data.queue.length}</strong></div>
-          <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Dạng</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{data.queue.length ? data.queue.map((item) => <tr key={item.reviewId}><td>{item.studentEmail || item.essayId}<small className="ins-cell-meta">{queueRowIdentity(item)}</small></td><td>{displayLabel(TASK_LABELS, item.taskType)}</td><td><StatusPill tone={item.status === 'claimed' ? 'warning' : 'neutral'}>{displayLabel(QUEUE_STATUS_LABELS, item.status)}</StatusPill></td><td><button type="button" onClick={() => void claimAndGrade(item)} disabled={!!pending}>{pending === `review:${item.reviewId}` ? 'Đang xác nhận…' : item.status === 'claimed' ? 'Chấm tiếp' : 'Nhận chấm'}</button></td></tr>) : <EmptyRow columns={4}>Không có bài chờ chấm.</EmptyRow>}</tbody></table></div>
+          <div className={cx('ins-heading', styles.heading)}><div><p>Hàng chờ phụ trách</p><h1 id="grade-title">Hàng chờ chấm</h1></div><strong>{data.queue.length}</strong></div>
+          <div className={cx('ins-card ins-table-wrap', styles.card, styles.tableWrap, styles.cardTableWrap)}><table className={cx('ins-table', styles.table)}><thead><tr><th>Học viên</th><th>Dạng</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{data.queue.length ? data.queue.map((item) => <tr key={item.reviewId}><td>{item.studentEmail || item.essayId}<small className={cx('ins-cell-meta', styles.cellMeta)}>{queueRowIdentity(item)}</small></td><td>{displayLabel(TASK_LABELS, item.taskType)}</td><td><StatusPill tone={item.status === 'claimed' ? 'warning' : 'neutral'}>{displayLabel(QUEUE_STATUS_LABELS, item.status)}</StatusPill></td><td><button type="button" onClick={() => void claimAndGrade(item)} disabled={!!pending}>{pending === `review:${item.reviewId}` ? 'Đang xác nhận…' : item.status === 'claimed' ? 'Chấm tiếp' : 'Nhận chấm'}</button></td></tr>) : <EmptyRow columns={4}>Không có bài chờ chấm.</EmptyRow>}</tbody></table></div>
         </section>}
       </main>
 
-      <Dialog open={confirmMessage !== null} title={ASSIGNMENT_COPY.confirmTitle} description={confirmMessage} onClose={() => answerConfirm(false)} actions={<><button className="av-button av-button-secondary" type="button" onClick={() => answerConfirm(false)}>{ASSIGNMENT_COPY.confirmCancel}</button><button className="av-button av-button-primary" type="button" onClick={() => answerConfirm(true)}>{ASSIGNMENT_COPY.confirmAccept}</button></>} />
+      <AdminV2Dialog open={confirmMessage !== null} title={ASSIGNMENT_COPY.confirmTitle} onClose={() => answerConfirm(false)} actions={<><Button variant="secondary" onClick={() => answerConfirm(false)}>{ASSIGNMENT_COPY.confirmCancel}</Button><Button onClick={() => answerConfirm(true)}>{ASSIGNMENT_COPY.confirmAccept}</Button></>}>
+        <p className={cx('acd-dialog__description', styles.dialogDescription)}>{confirmMessage}</p>
+      </AdminV2Dialog>
 
-      {drawerStudentId && <><button type="button" className="ins-drawer-backdrop" aria-label="Đóng hồ sơ học viên" onClick={closeDrawer} /><aside className="ins-drawer" aria-label="Hồ sơ học viên" aria-live="polite"><button type="button" className="ins-drawer__close" onClick={closeDrawer} aria-label="Đóng">×</button>{drawerError && <div className="ins-banner is-danger" role="alert">{drawerError}</div>}{!drawerError && !drawerSummary && <p className="ins-empty">Đang tải hồ sơ…</p>}{drawerSummary && <><p className="ins-kicker">Hồ sơ học viên</p><h2>{drawerSummary.student.fullName}</h2><p className="ins-note">{drawerSummary.student.studentCode}{drawerSummary.student.targetBand ? ` · Mục tiêu ${drawerSummary.student.targetBand}` : ''}</p><dl className="ins-stats"><div><dt>Tổng bài</dt><dd>{drawerSummary.stats.totalEssays}</dd></div><div><dt>Đã chấm</dt><dd>{drawerSummary.stats.gradedCount}</dd></div><div><dt>Gắn cờ</dt><dd>{drawerSummary.stats.flaggedCount}</dd></div><div><dt>Band TB 5 bài</dt><dd>{drawerSummary.stats.averageBandLast5 ?? '—'}</dd></div></dl><h3>Bài gần đây</h3><div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Dạng</th><th>Trạng thái</th></tr></thead><tbody>{drawerSummary.recentEssays.length ? drawerSummary.recentEssays.map((essay: any) => <tr key={essay.id}><td>{displayLabel(TASK_LABELS, essay.taskType)}</td><td>{displayLabel(ESSAY_STATUS_LABELS, essay.status)}</td></tr>) : <EmptyRow columns={2}>Chưa có bài.</EmptyRow>}</tbody></table></div></>}</aside></>}
-    </>
+      {drawerStudentId && <><button type="button" className={cx('ins-drawer-backdrop', styles.drawerBackdrop)} aria-label="Đóng hồ sơ học viên" onClick={closeDrawer} /><aside className={cx('ins-drawer', styles.drawer)} aria-label="Hồ sơ học viên" aria-live="polite"><button type="button" className={cx('ins-drawer__close', styles.drawerClose)} onClick={closeDrawer} aria-label="Đóng">×</button>{drawerError && <div className={cx('ins-banner is-danger', styles.banner, styles.bannerDanger)} role="alert">{drawerError}</div>}{!drawerError && !drawerSummary && <p className={cx('ins-empty', styles.empty)}>Đang tải hồ sơ…</p>}{drawerSummary && <><p className={cx('ins-kicker', styles.kicker)}>Hồ sơ học viên</p><h2>{drawerSummary.student.fullName}</h2><p className={cx('ins-note', styles.note)}>{drawerSummary.student.studentCode}{drawerSummary.student.targetBand ? ` · Mục tiêu ${drawerSummary.student.targetBand}` : ''}</p><dl className={cx('ins-stats', styles.stats)}><div><dt>Tổng bài</dt><dd>{drawerSummary.stats.totalEssays}</dd></div><div><dt>Đã chấm</dt><dd>{drawerSummary.stats.gradedCount}</dd></div><div><dt>Gắn cờ</dt><dd>{drawerSummary.stats.flaggedCount}</dd></div><div><dt>Band TB 5 bài</dt><dd>{drawerSummary.stats.averageBandLast5 ?? '—'}</dd></div></dl><h3>Bài gần đây</h3><div className={cx('ins-table-wrap', styles.tableWrap)}><table className={cx('ins-table', styles.table)}><thead><tr><th>Dạng</th><th>Trạng thái</th></tr></thead><tbody>{drawerSummary.recentEssays.length ? drawerSummary.recentEssays.map((essay: any) => <tr key={essay.id}><td>{displayLabel(TASK_LABELS, essay.taskType)}</td><td>{displayLabel(ESSAY_STATUS_LABELS, essay.status)}</td></tr>) : <EmptyRow columns={2}>Chưa có bài.</EmptyRow>}</tbody></table></div></>}</aside></>}
+    </div>
   );
 }

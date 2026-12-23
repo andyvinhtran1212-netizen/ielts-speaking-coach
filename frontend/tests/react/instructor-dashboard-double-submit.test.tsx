@@ -27,6 +27,10 @@ const dashboardData: Record<string, unknown> = {
 let get: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminV2Dialog uses native <dialog>).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   auth.user = { id: 'inst-1' };
   get = vi.fn(async (path: string) => dashboardData[path]);
   post = vi.fn();
