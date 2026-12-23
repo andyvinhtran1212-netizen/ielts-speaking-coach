@@ -15,7 +15,7 @@ import type { ExamRoomSaveStatus, ExamRoomSession } from '@/components/exam-room
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
-import { nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
+import { DUE_BATCH_SIZE, dueRemainingCount, nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 import styles from './flashcard-study-room.module.css';
@@ -68,6 +68,8 @@ export interface FlashcardStudyRoomProps {
   onMark(mark: PublicMark): void;
   onRetrySave(): void;
   onRestart(): void;
+  totalDue?: number | null;
+  onLoadNextBatch?: () => void;
   onOpenSource(trigger: HTMLButtonElement): void;
   flush(): Promise<{ unsaved: number }>;
   sourceDialog?: ReactNode;
@@ -171,9 +173,16 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
       </section>
     );
   } else if (phase === 'summary') {
+    const isDueBatch = typeof props.totalDue === 'number';
+    const remaining = isDueBatch ? dueRemainingCount(props.totalDue!, cards.length, props.breakdown.again) : 0;
+    const nextLabel = remaining >= DUE_BATCH_SIZE ? 'Ôn 20 thẻ tiếp' : `Ôn ${remaining} thẻ còn lại`;
     body = (
       <section className={styles.panel} aria-labelledby="fsr-summary-title">
-        <h1 id="fsr-summary-title" className={styles.heading} tabIndex={-1}>Xong bộ thẻ: {cards.length} thẻ</h1>
+        <h1 id="fsr-summary-title" className={styles.heading} tabIndex={-1}>{isDueBatch
+          ? (remaining > 0
+            ? `Xong ${cards.length} thẻ. Còn ${remaining} thẻ đến hạn hôm nay.`
+            : `Xong ${cards.length} thẻ. Hôm nay không còn thẻ đến hạn.`)
+          : `Xong bộ thẻ: ${cards.length} thẻ`}</h1>
         <p>{publicMode
           ? (props.storageOkay ? 'Đánh dấu đã được lưu trên thiết bị này.' : 'Trình duyệt không cho phép lưu; kết quả chỉ còn trong phiên này.')
           : 'Mọi đánh giá trong tổng kết đã được máy chủ xác nhận.'}</p>
@@ -188,8 +197,21 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
           ))}
         </dl>
         <div className={styles.actions}>
-          <Button onClick={props.onRestart}>Học lại</Button>
-          <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+          {isDueBatch ? (
+            remaining > 0 ? (
+              <>
+                <Button onClick={() => props.onLoadNextBatch?.()}>{nextLabel}</Button>
+                <Button variant="secondary" href={props.returnHref}>Để mai</Button>
+              </>
+            ) : (
+              <Button href={props.returnHref}>Chọn bộ khác</Button>
+            )
+          ) : (
+            <>
+              <Button onClick={props.onRestart}>Học lại</Button>
+              <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+            </>
+          )}
         </div>
       </section>
     );
@@ -197,6 +219,9 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     const personalContent = !publicMode && Boolean(card.definitionVi || card.definitionEn || card.example);
     body = (
       <div ref={stageRef} className={styles.stage}>
+        {typeof props.totalDue === 'number' && props.totalDue > DUE_BATCH_SIZE ? (
+          <p className={styles.muted}>Mẻ {DUE_BATCH_SIZE} thẻ trong tổng số {props.totalDue} thẻ đến hạn</p>
+        ) : null}
         <div className={styles.card} data-flipped={flipped ? '' : undefined}>
           {!flipped ? (
             <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
