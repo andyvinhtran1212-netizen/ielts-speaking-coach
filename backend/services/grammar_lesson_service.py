@@ -359,6 +359,8 @@ def answer_item(user_id: str, item_id: str, question_id: str,
     except Exception as exc:
         _translate_write_error(exc)
         raise
+    from services import learner_overdue
+    learner_overdue.invalidate_for_user(user_id)
     attempt = _owned_attempt(item_id, user_id)
     if not attempt:
         raise HTTPException(500, "Không đọc được câu trả lời Grammar vừa lưu.")
