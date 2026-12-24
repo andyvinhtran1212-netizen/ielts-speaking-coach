@@ -14,6 +14,7 @@ import { PageState } from '@/components/ui/page-state';
 import { TextField } from '@/components/ui/text-field';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getCurrentUser } from '@/lib/auth-api';
+import { getBrowserJson, postBrowserJsonAtWith } from '@/lib/browser-api';
 
 import { ListError, ListLoading, PracticeListFrame } from '../practice-list/practice-list';
 import { useListLoad } from '../practice-list/use-list-load';
@@ -42,7 +43,8 @@ async function readStacks(signal: AbortSignal): Promise<Stacks> {
   const me = await getCurrentUser(signal);
   if (!me) throw new Error('profile unavailable');
   if (me.flashcard_enabled !== true) return { locked: true };
-  const payload = await window.api.getWith<{ stacks?: Stack[] }>('/api/flashcards/stacks', undefined, { signal });
+  // The API contract leaves the stack bodies untyped; the page's own shapes stay.
+  const payload = await getBrowserJson('/api/flashcards/stacks', undefined, signal) as { stacks?: Stack[] };
   return { locked: false, stacks: Array.isArray(payload?.stacks) ? payload.stacks : [] };
 }
 
@@ -94,7 +96,7 @@ function NewStackDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
-    window.api.getWith<{ topics?: string[]; has_uncategorized?: boolean }>('/api/flashcards/vocab-topics', undefined, { signal: controller.signal })
+    (getBrowserJson('/api/flashcards/vocab-topics', undefined, controller.signal) as Promise<{ topics?: string[]; has_uncategorized?: boolean }>)
       .then((payload) => {
         if (controller.signal.aborted) return;
         setKnown([
@@ -120,9 +122,9 @@ function NewStackDialog({ onClose, onCreated }: { onClose: () => void; onCreated
     const controller = new AbortController();
     setPreview({ status: 'loading' });
     const timer = window.setTimeout(() => {
-      window.api.postWith<{ card_count?: number; preview_headwords?: string[] }>(
-        '/api/flashcards/stacks/preview', { filter_config: JSON.parse(filterKey) }, undefined, { signal: controller.signal },
-      ).then(
+      (postBrowserJsonAtWith(
+        '/api/flashcards/stacks/preview', '/api/flashcards/stacks/preview', { filter_config: JSON.parse(filterKey) }, { signal: controller.signal },
+      ) as Promise<{ card_count?: number; preview_headwords?: string[] }>).then(
         (payload) => {
           if (controller.signal.aborted) return;
           setPreview({
@@ -146,7 +148,7 @@ function NewStackDialog({ onClose, onCreated }: { onClose: () => void; onCreated
     setSaving(true);
     setError('');
     try {
-      const stack = await window.api.post<Stack>('/api/flashcards/stacks', { name: trimmed, type: 'manual', filter_config: filter });
+      const stack = await postBrowserJsonAtWith('/api/flashcards/stacks', '/api/flashcards/stacks', { name: trimmed, type: 'manual', filter_config: filter }) as Stack;
       if (!stack?.id) throw new Error('stack response has no id');
       if (alive.current) onCreated(stack);
     } catch (caught) {

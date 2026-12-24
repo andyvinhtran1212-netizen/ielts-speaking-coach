@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
 import { DUE_BATCH_SIZE, dueRemainingCount, nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
+import { useIsPhoneWidth } from '@/lib/use-phone-width';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 import styles from './flashcard-study-room.module.css';
@@ -152,6 +153,8 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   const { phase, cards, index, flipped, revealed, publicMode } = props;
   const card = cards[index] || null;
   const counter = phase === 'active' && cards.length ? `Thẻ ${index + 1} trên ${cards.length}` : undefined;
+  // FR-005: on a phone the bar cuts the title with "…" and would take the counter with it.
+  const phone = useIsPhoneWidth();
   const ratingLocked = !revealed || props.busy || props.hasPending;
   const stageRef = useFitStage(phase === 'active' && Boolean(card));
 
@@ -219,18 +222,26 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     const personalContent = !publicMode && Boolean(card.definitionVi || card.definitionEn || card.example);
     body = (
       <div ref={stageRef} className={styles.stage}>
+        {phone ? <p className={styles.counter}>{counter}</p> : null}
         {typeof props.totalDue === 'number' && props.totalDue > DUE_BATCH_SIZE ? (
           <p className={styles.muted}>Mẻ {DUE_BATCH_SIZE} thẻ trong tổng số {props.totalDue} thẻ đến hạn</p>
         ) : null}
         <div className={styles.card} data-flipped={flipped ? '' : undefined}>
           {!flipped ? (
-            <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
-              <span className={styles.pill}>{publicMode ? props.title : (card.topic || 'Từ vựng của bạn')}</span>
-              {props.previousMark ? <span className={styles.memory}>{props.previousMark === 'known' ? 'Tự đánh giá nhớ' : 'Cần ôn'}</span> : null}
-              <span className={styles.word} lang="en">{card.headword}</span>
-              {card.pronunciation || card.ipa ? <span className={styles.ipa}>{card.pronunciation || card.ipa}</span> : null}
-              <span className={styles.hint}>Bấm vào thẻ hoặc phím cách để lật</span>
-            </button>
+            <div className={styles.frontSide}>
+              <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
+                <span className={styles.pill}>{publicMode ? props.title : (card.topic || 'Từ vựng của bạn')}</span>
+                {props.previousMark ? <span className={styles.memory}>{props.previousMark === 'known' ? 'Tự đánh giá nhớ' : 'Cần ôn'}</span> : null}
+                <span className={styles.word} lang="en">{card.headword}</span>
+                {card.pronunciation || card.ipa ? <span className={styles.ipa}>{card.pronunciation || card.ipa}</span> : null}
+                <span className={styles.hint}>Bấm vào thẻ hoặc phím cách để lật</span>
+              </button>
+              {card.audioHeadword ? (
+                <div className={styles.frontAudio}>
+                  <AudioButton url={card.audioHeadword} say={card.headword} label={`Nghe phát âm ${card.headword}`} />
+                </div>
+              ) : null}
+            </div>
           ) : (
             <div className={styles.back} tabIndex={0} role="region" aria-label={`Mặt sau của thẻ ${card.headword}`}>
               <div className={styles.backHead}>
@@ -303,7 +314,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
         surface="drill"
         attemptKey={props.attemptKey}
         title={props.title}
-        subtitle={counter}
+        subtitle={phone ? undefined : counter}
         saveStatus={saveStatus}
         layout={{ kind: 'single', body: <div className={styles.body}>{body}</div> }}
         exit={{ href: props.returnHref, flush: props.flush, losesWork: () => unsaved > 0 }}

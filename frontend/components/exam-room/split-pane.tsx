@@ -52,7 +52,6 @@ function Locked({ locked, children }: { locked: boolean; children: ReactNode }) 
 export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, leftKey, width, separatorLabel, locked = false, revealRight = 0 }: SplitPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const leftRef = useRef<HTMLElement>(null);
-  useEffect(() => { if (leftRef.current) leftRef.current.scrollTop = 0; }, [leftKey]);
   const [preference, setPreference] = useState(() => readSplitRatio(safeStorage(), attemptKey));
   const [containerWidth, setContainerWidth] = useState<number | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
@@ -66,6 +65,16 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, left
     setSeenReveal(revealRight);
     if (layout === 'tabs') setTab('right');
   }
+
+  // A new text starts at its top. A browser ignores scrollTop on a hidden panel and
+  // brings the old position back with it, so the reset waits until the text shows.
+  const leftVisible = layout !== 'tabs' || tab === 'left';
+  const shownLeftKey = useRef(leftKey);
+  useEffect(() => {
+    if (!leftVisible || shownLeftKey.current === leftKey) return;
+    shownLeftKey.current = leftKey;
+    if (leftRef.current) leftRef.current.scrollTop = 0;
+  }, [leftKey, leftVisible]);
 
   useEffect(() => { setPreference(readSplitRatio(safeStorage(), attemptKey)); }, [attemptKey]);
 
