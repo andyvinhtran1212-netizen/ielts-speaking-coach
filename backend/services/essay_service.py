@@ -2440,6 +2440,27 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         summary["orphan_restored"] = orphan_res.get("restored", 0)
         summary["orphan_failed"] = orphan_res.get("failed", 0)
 
+    missing_res = await asyncio.to_thread(_reap_missing_job_assignments_sync, now)
+    if missing_res.get("read_failed"):
+        summary["read_failed"] = True
+        summary["missing_job_claimed"] = 0
+        summary["missing_job_over_24h"] = 0
+    else:
+        claimed_jobs = missing_res.get("claimed") or []
+        for essay_id, job_id in claimed_jobs:
+            observed_essays.add(essay_id)
+            _schedule_requeue(essay_id, job_id, delay=0.0, restore_status=None)
+        claimed_count = len(claimed_jobs)
+        over_24h_count = int(missing_res.get("missing_job_over_24h") or 0)
+        if claimed_count or over_24h_count:
+            summary["missing_job_claimed"] = claimed_count
+            summary["missing_job_over_24h"] = over_24h_count
+        if over_24h_count:
+            logger.warning(
+                "[writing-reaper] missing-job essays over 24h (manual review): %d",
+                over_24h_count,
+            )
+
     # Snapshot after ALL recovery attempts: no delay to this sweep's writes.
     # Reporting still extends total sweep duration by its bounded async work.
     # The best-effort writer may have partially failed: read canonical state,
@@ -2455,6 +2476,162 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 _ORPHAN_GRADING_STUCK_SECONDS = 10 * 60
 _ORPHAN_GRADING_ID_CHUNK = 100
 _ORPHAN_GRADING_COLS = "id, status, updated_at, delivered_at"
+
+# Mục 901 (D-1173 · WRITING-SUBMIT-NO-JOB-1)
+_MISSING_JOB_MIN_AGE_SECONDS = 10 * 60
+_MISSING_JOB_MAX_AGE_SECONDS = 24 * 60 * 60
+_MISSING_JOB_BATCH_LIMIT = 5
+_MISSING_JOB_ID_CHUNK = 100
+_MISSING_JOB_PAGE_SIZE = 100
+
+
+def _fetch_paginated_sync(build_query, page_size: int = _MISSING_JOB_PAGE_SIZE) -> list[dict]:
+    """Read all pages from a PostgREST query using .range(); any error raises."""
+    rows: list[dict] = []
+    offset = 0
+    while True:
+        page = build_query().range(offset, offset + page_size - 1).execute().data or []
+        rows.extend(page)
+        if len(page) < page_size:
+            break
+        offset += len(page)
+    return rows
+
+
+def _reap_missing_job_assignments_sync(now: datetime) -> dict:
+    """Find submitted writing_assignments (10m–24h old) whose essay is still
+    pending with ZERO writing_jobs rows ever created, and claim up to 5 oldest.
+
+    Runs strictly in a worker thread (via asyncio.to_thread). Returns the list
+    of (essay_id, job_id) pairs so the caller schedules _schedule_requeue on the
+    main event loop thread (Condition 1).
+
+    Condition 2: reads in 100-ID chunks with pagination. Any read failure on
+    writing_assignments, writing_essays, or writing_jobs aborts the sweep
+    without claiming any essay and returns read_failed=True.
+    """
+    min_cutoff = (now - timedelta(seconds=_MISSING_JOB_MIN_AGE_SECONDS)).isoformat()
+    max_cutoff = (now - timedelta(seconds=_MISSING_JOB_MAX_AGE_SECONDS)).isoformat()
+    stats: dict = {
+        "read_failed": False,
+        "claimed": [],
+        "missing_job_claimed": 0,
+        "missing_job_over_24h": 0,
+    }
+    try:
+        assignments = _fetch_paginated_sync(
+            lambda: (
+                supabase_admin.table("writing_assignments")
+                .select("id, essay_id, submitted_at")
+                .eq("status", "submitted")
+                .lt("submitted_at", min_cutoff)
+                .order("submitted_at", desc=False)
+                .order("id", desc=False)
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[writing-reaper] missing-job assignment query failed: %s", exc)
+        return {**stats, "read_failed": True}
+
+    if not assignments:
+        return stats
+
+    # Deduplicate by essay_id keeping oldest submitted_at.
+    by_essay: dict[str, dict] = {}
+    for row in assignments:
+        eid = str(row.get("essay_id") or "").strip()
+        if not eid:
+            continue
+        ts_raw = row.get("submitted_at")
+        if eid not in by_essay:
+            by_essay[eid] = {"essay_id": eid, "submitted_at": ts_raw, "id": str(row.get("id") or "")}
+    candidate_ids = list(by_essay.keys())
+    if not candidate_ids:
+        return stats
+
+    essays_by_id: dict[str, dict] = {}
+    jobs_essay_ids: set[str] = set()
+    try:
+        for start in range(0, len(candidate_ids), _MISSING_JOB_ID_CHUNK):
+            chunk = candidate_ids[start : start + _MISSING_JOB_ID_CHUNK]
+            e_rows = _fetch_paginated_sync(
+                lambda ch=chunk: (
+                    supabase_admin.table("writing_essays")
+                    .select("id, status, deleted_at, is_flagged, grading_skipped_at, "
+                            "sitting_id, grading_tier, analysis_level, selected_model")
+                    .in_("id", ch)
+                )
+            )
+            for row in e_rows:
+                eid = str(row.get("id") or "").strip()
+                if eid:
+                    essays_by_id[eid] = row
+
+            j_rows = _fetch_paginated_sync(
+                lambda ch=chunk: (
+                    supabase_admin.table("writing_jobs")
+                    .select("essay_id")
+                    .in_("essay_id", ch)
+                )
+            )
+            for row in j_rows:
+                eid = str(row.get("essay_id") or "").strip()
+                if eid:
+                    jobs_essay_ids.add(eid)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[writing-reaper] missing-job detail query failed: %s", exc)
+        return {**stats, "read_failed": True}
+
+    max_cutoff_dt = _parse_ts(max_cutoff)
+    eligible_window: list[tuple[datetime | None, str, str, dict]] = []
+    over_24h = 0
+
+    for eid, meta in by_essay.items():
+        if eid in jobs_essay_ids:
+            continue
+        essay = essays_by_id.get(eid)
+        if not essay:
+            continue
+        if essay.get("status") != "pending":
+            continue
+        if essay.get("deleted_at") is not None:
+            continue
+        if essay.get("is_flagged"):
+            continue
+        if essay.get("grading_skipped_at") is not None:
+            continue
+        if essay.get("sitting_id") is not None:
+            continue
+        sub_dt = _parse_ts(meta.get("submitted_at"))
+        if sub_dt is not None and max_cutoff_dt is not None and sub_dt < max_cutoff_dt:
+            over_24h += 1
+            continue
+        eligible_window.append((sub_dt, meta.get("id", ""), eid, essay))
+
+    eligible_window.sort(key=lambda item: (item[0] or datetime.min.replace(tzinfo=timezone.utc), item[1]))
+    claimed: list[tuple[str, str]] = []
+    for _sub_dt, _aid, eid, essay in eligible_window[:_MISSING_JOB_BATCH_LIMIT]:
+        tier = essay.get("grading_tier") or "standard"
+        level = essay.get("analysis_level")
+        if level is None:
+            level = 2
+        model = essay.get("selected_model") or "gemini-2.5-pro"
+        try:
+            job_info = claim_pending_for_grading(
+                eid,
+                grading_tier=str(tier),
+                analysis_level=int(level),
+                selected_model=str(model),
+            )
+            if isinstance(job_info, dict) and job_info.get("job_id"):
+                claimed.append((eid, str(job_info["job_id"])))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[writing-reaper] missing-job claim failed essay=%s: %s", eid, exc)
+
+    stats["claimed"] = claimed
+    stats["missing_job_claimed"] = len(claimed)
+    stats["missing_job_over_24h"] = over_24h
+    return stats
 
 
 def _read_stuck_grading_essays(cutoff: str) -> list[dict]:

@@ -1026,7 +1026,12 @@ async def startup_event():
                         background_loops.record_error("writing_reaper", "ReadFailed")
                     else:
                         background_loops.record_ok("writing_reaper")
-                    if res.get("requeued") or res.get("failed"):
+                    if (
+                        res.get("requeued")
+                        or res.get("failed")
+                        or res.get("missing_job_claimed")
+                        or res.get("missing_job_over_24h")
+                    ):
                         logger.info("[writing-reaper] sweep %s", res)
                 except _asyncio_reaper.CancelledError:
                     raise
