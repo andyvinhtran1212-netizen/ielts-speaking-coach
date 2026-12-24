@@ -63,5 +63,6 @@
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-9) var(--av2-space-7) var(--av2-space-11); }
   .title.title { font-size: var(--av2-fs-24); }
+  .sectionTitle.sectionTitle { font-size: var(--av2-fs-20); }
   .row, .mockOverall { flex-direction: column; align-items: flex-start; }
 }

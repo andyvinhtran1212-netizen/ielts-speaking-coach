@@ -7,6 +7,7 @@
 .missing { margin-bottom: var(--av2-space-8); }
 
 .empty { padding: var(--av2-space-9) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); }
+.empty > p { overflow-wrap: anywhere; }
 .emptyTitle { margin: 0 0 var(--av2-space-7); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 .emptyActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
 
@@ -31,7 +32,8 @@
 /* 390 px: each row is a card; the short title replaces the long one. */
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-8) var(--av2-space-6) var(--av2-space-10); }
-  .table, .table tbody, .table tr, .table th, .table td { display: block; }
+  .title.title { font-size: var(--av2-fs-24); }
+  .table, .caption, .table tbody, .table tr, .table th, .table td { display: block; }
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .table tbody tr { padding: var(--av2-space-6) 0; }
   .table th, .table td { padding: var(--av2-space-2) 0; }

@@ -1,0 +1,153 @@
+/* `/writing/result` v2 (sheet KetQuaWriting): what the shared result sheets do
+   not have. Tokens only. The old page's CSS stays loaded on this route. */
+
+.sheet { display: grid; gap: var(--av2-space-10); min-width: 0; }
+
+/* ── Đề bài ── */
+.prompt { max-width: 760px; border-top: var(--av2-rule-w) solid var(--av2-rule); border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.prompt .promptHead { font: inherit; }
+.promptToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--av2-ink);
+  font: var(--av2-fw-strong) var(--av2-fs-15) / var(--av2-lh-body) var(--av2-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.promptToggle::before { content: '+'; width: 1ch; color: var(--av2-muted); }
+.promptToggle[aria-expanded='true']::before { content: '−'; }
+.promptToggle:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.promptBody { display: grid; gap: var(--av2-space-6); padding-bottom: var(--av2-space-6); }
+.promptBody[data-open='false'] { display: none; }
+.promptText { font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+.promptImage {
+  display: grid;
+  gap: var(--av2-space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--av2-muted);
+  font: var(--av2-fw-regular) var(--av2-fs-14) / var(--av2-lh-body) var(--av2-font-sans);
+  text-align: left;
+  cursor: zoom-in;
+}
+.promptImage img { display: block; max-width: 100%; height: auto; }
+.promptImage:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+/* ── Band, việc nên sửa, tiêu chí: trên điện thoại việc nên sửa đứng trước tiêu chí ── */
+.summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-areas: 'score criteria' 'fixes fixes';
+  gap: var(--av2-space-10) var(--av2-space-11);
+  padding-top: var(--av2-space-7);
+  border-top: 2px solid var(--av2-ink);
+}
+.summary[data-scores='false'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'score' 'fixes'; }
+.score { grid-area: score; display: grid; align-content: start; gap: var(--av2-space-2); }
+.sheet .score h2 { font: var(--av2-fw-strong) var(--av2-fs-14) / var(--av2-lh-body) var(--av2-font-sans); }
+.fixes { grid-area: fixes; display: grid; gap: var(--av2-space-5); max-width: 760px; }
+.criteria { grid-area: criteria; min-width: 0; }
+.sheet .criteria h2 { margin-top: 0; }
+.criteriaList { margin: 0; }
+.criterion {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) var(--av2-space-11) minmax(0, 1fr);
+  gap: var(--av2-space-2) var(--av2-space-6);
+  align-items: baseline;
+  padding: var(--av2-space-5) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.criterion dt { font-weight: var(--av2-fw-strong); }
+.criterion dd { margin: 0; }
+.criterionNote { display: grid; gap: var(--av2-space-3); font-size: var(--av2-fs-15); color: var(--av2-muted); overflow-wrap: anywhere; }
+
+/* ── Phần của phiếu ── */
+.feedback { display: grid; gap: var(--av2-space-8); min-width: 0; scroll-margin-top: var(--av2-space-11); }
+.panel { display: grid; gap: var(--av2-space-7); min-width: 0; }
+.panel[data-active='false'] { display: none; }
+.sheet .panel > h2 { margin-top: 0; }
+
+.essay { max-width: 100%; }
+.essay > p:first-child { white-space: pre-line; overflow-wrap: anywhere; }
+.essay ol p { white-space: pre-line; overflow-wrap: anywhere; }
+.essayPlain { max-width: 70ch; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); line-height: 1.75; white-space: pre-line; overflow-wrap: anywhere; }
+.wrong { color: var(--av2-mark); }
+
+.parts { display: grid; gap: var(--av2-space-8); min-width: 0; }
+.part { display: grid; gap: var(--av2-space-5); min-width: 0; max-width: 760px; }
+
+/* Markup of the shared `WritingRenderers`: its own colours are turned into av2
+   ones here, and its small print and capitals are dropped. */
+.rendered, .tip {
+  --av-surface-card: var(--av2-surface);
+  --av-surface-elevated: var(--av2-tint);
+  --av-surface-sunken: var(--av2-tint);
+  --av-border-subtle: var(--av2-rule);
+  --av-border-default: var(--av2-rule);
+  --av-text-primary: var(--av2-ink);
+  --av-text-secondary: var(--av2-ink);
+  --av-text-muted: var(--av2-muted);
+  --av-text-faint: var(--av2-muted);
+  --av-primary: var(--av2-link);
+  --av-primary-hover: var(--av2-ink);
+  --av-primary-soft: var(--av2-tint);
+  --av-primary-border: var(--av2-rule);
+  --av-success: var(--av2-ok);
+  --av-success-soft: var(--av2-ok-bg);
+  --av-warning: var(--av2-mark);
+  --av-warning-soft: var(--av2-warn-bg);
+  --av-error: var(--av2-mark);
+  --av-error-soft: var(--av2-warn-bg);
+  --av-info: var(--av2-accent);
+  --av-info-soft: var(--av2-tint);
+  --av-radius-sm: var(--av2-radius);
+  --av-radius-md: var(--av2-radius);
+  --av-radius-lg: var(--av2-radius);
+  --av-font-sans: var(--av2-font-sans);
+  --av-font-mono: var(--av2-font-sans);
+  overflow-wrap: anywhere;
+}
+.rendered.rendered.rendered * { font-family: inherit; font-size: inherit; font-style: normal; letter-spacing: normal; text-transform: none; }
+.rendered.rendered.rendered :global(:is(.lexical-original, .lexical-upgrade)) { min-width: 0; flex: 0 1 auto; }
+.rendered.rendered.rendered :global(.stat-value) { font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); }
+.rendered.rendered.rendered :global(:is(.stat-label, .criterion-mini-label, .empty-state, .lexical-explain, .coherence-explain)) { font-size: var(--av2-fs-14); }
+
+/* ── Đang chờ ── */
+.progress { margin: 0; padding: 0; list-style: none; counter-reset: progress; display: flex; flex-wrap: wrap; gap: var(--av2-space-4) var(--av2-space-9); }
+.progressStep { counter-increment: progress; }
+.progressStep::before { content: counter(progress) '. '; font-weight: var(--av2-fw-strong); }
+.progressStep[data-state='current'] { color: var(--av2-accent); font-weight: var(--av2-fw-strong); }
+.progressStep[data-state='next'] { color: var(--av2-muted); }
+
+.regrade { display: grid; gap: var(--av2-space-6); max-width: 640px; padding: var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-ink); background: var(--av2-surface); }
+
+@media (max-width: 767px) {
+  .summary, .summary[data-scores='true'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'score' 'fixes' 'criteria'; }
+  .summary[data-scores='false'] { grid-template-areas: 'score' 'fixes'; }
+  .criterion { grid-template-columns: minmax(0, 1fr) auto; }
+  .criterionNote { grid-column: 1 / -1; }
+  .progress { flex-direction: column; }
+}
+
+/* On paper: the sheet only, with every tab and the prompt open. Blocks, not
+   grids: a grid row cut by a page break overlaps the next one. */
+@media print {
+  .noPrint.noPrint { display: none; }
+  .sheet, .summary, .fixes, .criteria, .feedback, .parts, .part, .essay.essay { display: block; }
+  .promptBody[data-open], .panel[data-active] { display: block; }
+  .sheet > *, .summary > *, .panel, .parts, .part, .essay > * { margin-top: var(--av2-space-8); }
+  .part > *, .panel > *, .promptBody > *, .fixes > * { margin-top: var(--av2-space-4); }
+  .sheet h2, .sheet h3 { break-after: avoid; }
+  .promptToggle::before, .promptToggle[aria-expanded]::before { content: none; }
+  .criterion, .essay li, .sheet ol > li, .rendered :global(:is(.lexical-card, .coherence-card, .idea-card, .issue-card, .stat-tile, .criterion-mini, .takeaway-block, .focus-theme-card, .callout-info, .callout-action)) { break-inside: avoid; }
+  .promptImage img { max-height: 90mm; }
+  :global(body):has(.sheet) :global(main) ~ * { display: none; }
+  :global(body):has(.sheet) :global(:is(header, nav, a):has(~ main)) { display: none; }
+}

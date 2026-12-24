@@ -15,9 +15,11 @@ import {
   normalizeAssignmentsPayload,
   normalizeCatalog,
   normalizeQuestions,
+  openDuplicateOf,
   selectAssignments,
   validateHomeworkDraft,
 } from '../lib/admin-class-homework-model.mjs';
+import { studentArtifactHref } from '../lib/admin-class-student-work-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -300,7 +302,7 @@ describe('admin class homework model — canonical truth', () => {
       id: 'draft-r', title: 'Draft', status: 'draft', exam_only: true, cohort_ids: [],
     }] }, 'exam', 'reading', 'class-5')[0];
     assert.equal(draftPaper.ready, false);
-    assert.equal(draftPaper.reason, 'Đề đang draft hoặc chưa sẵn sàng');
+    assert.equal(draftPaper.reason, 'Đề đang là bản nháp hoặc chưa sẵn sàng');
 
     const locked = normalizeCatalog({ items: [{
       id: 'cam-r', title: 'Cambridge 18', status: 'published', exam_only: true,
@@ -355,8 +357,8 @@ describe('admin class homework — integration contracts', () => {
     assert.match(UI, /onOpenSubmissions\?\.\(assignment\)/);
     assert.match(SUBMISSIONS, /\/assignments\/\$\{encodeURIComponent\(assignment\.id\)\}\/tally/);
     assert.doesNotMatch(UI, /pages\/admin\/classes\/index\.html\?cohort_id|markingHref/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'reading_attempt'/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'listening_attempt'/);
+    assert.equal(studentArtifactHref('reading_attempt', 'r1'), '/reading/review?attempt_id=r1&from=admin');
+    assert.equal(studentArtifactHref('listening_attempt', 'l1'), '/listening/review?attempt_id=l1&from=admin');
   });
 
   test('leaves Reading/Listening scope + assignment atomicity to one backend write', () => {
@@ -441,4 +443,28 @@ test('exam dictation modes use the assignment JSON path without enabling the pub
     draft.deliveryMode = 'standard';
     assert.equal(validateHomeworkDraft(draft, selected).body.dictation_mode, undefined);
   }
+});
+
+test('openDuplicateOf (#122): warns on matching open Reading, Listening exam/drill, and Grammar lesson; ignores non-matches', () => {
+  const rows = [
+    { id: 'r1', title: 'Cam 18 Reading', skill: 'reading', status: 'published', content_id: 'rt-1', content_config: {}, due_at: '2026-12-30T12:00:00Z' },
+    { id: 'l1', title: 'Full Listening 1', skill: 'listening', status: 'published', content_id: 'lt-1', content_config: {}, due_at: null },
+    { id: 'd1', title: 'Listening Drill 2', skill: 'listening', status: 'published', content_id: 'dr-2', content_config: { listening_skill_drill: true }, due_at: null },
+    { id: 'g1', title: 'Grammar B05', skill: 'grammar', status: 'published', content_id: null, content_config: { assignment_type: 'grammar_lesson', lesson_id: 'M30-B05' }, due_at: null },
+    { id: 'arch', title: 'Archived Reading', skill: 'reading', status: 'archived', content_id: 'rt-old', content_config: {}, due_at: null },
+    { id: 'diag', title: 'Diagnostic', skill: 'grammar', status: 'published', content_id: null, content_config: {}, due_at: null },
+  ];
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'reading', contentId: 'rt-1' })?.id, 'r1');
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'listening', contentId: 'lt-1' })?.id, 'l1');
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'listening', contentId: 'dr-2' })?.id, 'd1');
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'grammar_lesson', contentId: 'M30-B05' })?.id, 'g1');
+  // Non-matches:
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'reading', contentId: 'rt-old' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'listening', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(null, { kind: 'daily', skill: 'reading', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'speaking', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'course', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'grammar', contentId: 'M30-B05' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'reading', contentId: '' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'lesson', skill: 'reading', contentId: 'rt-1' }), null);
 });
