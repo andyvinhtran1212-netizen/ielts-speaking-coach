@@ -2085,3 +2085,363 @@ export async function runListeningSeededFuzz(seeds) {
   }
   return { total: seeds.length, mismatches };
 }
+
+
+// ── Đợt 5 (Mục 880 · D-1118): Phòng Writing (createWritingRoomController / createSaveQueue vs legacy) ──
+import {
+  countWords as writingCountWords,
+  decideRecovery,
+  verifyLocalCopy,
+} from '../../lib/writing-draft-recovery.mjs';
+import {
+  createSaveQueue,
+  readWritingCopy,
+  removeWritingCopy,
+  wordTargetFor,
+  writeWritingCopy,
+} from '../../lib/writing-exam-room-model.mjs';
+
+export const WR_OWNER_ID = 'learner-880-writing';
+export const WR_ASSIGNMENT_ID = 'asg-880-writing';
+
+/** Verbatim edge-case essays (100% synthetic): newlines, outer spaces, curly quotes, Word-pasted chars, VN. */
+export const WRITING_VERBATIM_SAMPLES_880 = Object.freeze({
+  newlines: '  First paragraph with\u00a0non-breaking space.\n\nSecond paragraph—em dash and en\u2013dash.  ',
+  curlyAndWord: '“Writer’s view” — a student’s notes\u00a0from Word’s clipboard.\nLine two keeps  double  spaces. ',
+  vietnamese: 'Đây là bài viết mẫu gồm dấu tiếng Việt: học tập, kiên trì và sáng tạo.\n\nKết đoạn ngắn.',
+});
+
+export function buildWritingWordFiller(wordCount, tail = '') {
+  const words = Array.from({ length: wordCount }, (_, i) => `term${i + 1}`);
+  return `${words.join(' ')}${tail}`;
+}
+
+export class WritingFakeServer {
+  constructor({
+    assignmentId = WR_ASSIGNMENT_ID,
+    fail503Times = 0,
+    reorder = false,
+    staleWinsOnReorder = false,
+    offline = false,
+    dropLastWrite = false,
+    initialDraft = '',
+  } = {}) {
+    this.assignmentId = assignmentId;
+    this.fail503Times = fail503Times;
+    this.reorder = reorder;
+    this.staleWinsOnReorder = staleWinsOnReorder;
+    this.offline = offline;
+    this.dropLastWrite = dropLastWrite;
+
+    this.draftPatches = [];
+    this.submits = [];
+    this.canonicalDraft = initialDraft;
+    this.submittedText = null;
+    this.serverUpdatedAt = '2026-12-01T08:00:00Z';
+
+    this._failCount = 0;
+    this._patchSeq = 0;
+    this._held = [];
+    this._appliedSeq = 0;
+  }
+
+  async patchDraft(body) {
+    if (this.offline) {
+      const err = new Error('Network offline');
+      err.status = undefined;
+      throw err;
+    }
+    if (this._failCount < this.fail503Times) {
+      this._failCount += 1;
+      throw Object.assign(new Error('HTTP 503'), { status: 503 });
+    }
+    const text = String(body?.draft_text ?? '');
+    const seq = ++this._patchSeq;
+    this.draftPatches.push({ draft_text: text, seq });
+
+    const applyWrite = () => {
+      if (this.dropLastWrite && seq === this._patchSeq) {
+        return { assignment_id: this.assignmentId };
+      }
+      if (this.staleWinsOnReorder || seq >= this._appliedSeq) {
+        this._appliedSeq = Math.max(this._appliedSeq, seq);
+        this.canonicalDraft = text;
+        this.serverUpdatedAt = `2026-12-01T08:00:${String(seq % 60).padStart(2, '0')}Z`;
+      }
+      return { assignment_id: this.assignmentId };
+    };
+
+    if (this.reorder && this._held.length === 0) {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const fallback = setTimeout(release, 25);
+      this._held.push(() => { clearTimeout(fallback); release(); });
+      await gate;
+      return applyWrite();
+    }
+
+    const reply = applyWrite();
+    if (this._held.length > 0) {
+      const pending = this._held.splice(0);
+      if (this.staleWinsOnReorder) {
+        setTimeout(() => pending.forEach((fn) => fn()), 1);
+      } else {
+        pending.forEach((fn) => fn());
+      }
+    }
+    return reply;
+  }
+
+  releaseHeld() {
+    for (const fn of this._held.splice(0)) fn();
+  }
+
+  async submitEssay(body) {
+    if (this.offline) {
+      const err = new Error('Network offline');
+      err.status = undefined;
+      throw err;
+    }
+    this.releaseHeld();
+    const essayText = String(body?.essay_text ?? '');
+    const requestId = String(body?.request_id ?? '');
+    this.submits.push({ essay_text: essayText, request_id: requestId });
+    this.submittedText = essayText;
+    return {
+      assignment_id: this.assignmentId,
+      status: 'submitted',
+      word_count: writingCountWords(essayText),
+    };
+  }
+
+  snapshot() {
+    const finalText = this.submittedText ?? this.canonicalDraft;
+    return {
+      finalText,
+      wordCount: writingCountWords(finalText),
+      submitted: this.submits.length > 0,
+      submitCount: this.submits.length,
+      uniqueRequestIds: new Set(this.submits.map((s) => s.request_id)).size,
+      canonicalDraft: this.canonicalDraft,
+      draftPatchCount: this.draftPatches.length,
+    };
+  }
+}
+
+export function compareWritingSnapshots(label, oldSnap, newSnap) {
+  const diffs = [];
+  if (oldSnap.finalText !== newSnap.finalText) {
+    diffs.push({
+      dim: 'S1_final_state_verbatim',
+      label,
+      oldLen: oldSnap.finalText.length,
+      newLen: newSnap.finalText.length,
+      oldSample: oldSnap.finalText.slice(0, 80),
+      newSample: newSnap.finalText.slice(0, 80),
+    });
+  }
+  if (oldSnap.wordCount !== newSnap.wordCount) {
+    diffs.push({
+      dim: 'S1_word_count',
+      label,
+      old: oldSnap.wordCount,
+      new: newSnap.wordCount,
+    });
+  }
+  if (oldSnap.submitted !== newSnap.submitted) {
+    diffs.push({
+      dim: 'S2_milestone_submit_flush',
+      label,
+      old: oldSnap.submitted,
+      new: newSnap.submitted,
+    });
+  }
+  if ((oldSnap.draftPatchCount > 0) !== (newSnap.draftPatchCount > 0)) {
+    diffs.push({
+      dim: 'S3_write_set',
+      label,
+      old: oldSnap.draftPatchCount,
+      new: newSnap.draftPatchCount,
+    });
+  }
+  if (
+    oldSnap.submitCount !== newSnap.submitCount
+    || oldSnap.uniqueRequestIds !== newSnap.uniqueRequestIds
+  ) {
+    diffs.push({
+      dim: 'S4_submit_count',
+      label,
+      old: { submits: oldSnap.submitCount, reqIds: oldSnap.uniqueRequestIds },
+      new: { submits: newSnap.submitCount, reqIds: newSnap.uniqueRequestIds },
+    });
+  }
+  return diffs;
+}
+
+export async function runWritingSeed(
+  seed,
+  { roomOn = false, fault = 'clean', dropLastWrite = false, staleWinsOnReorder = false } = {},
+) {
+  const rng = mulberry32(seed);
+  const storage = makeMemoryStorage();
+  const scope = { ownerKey: WR_OWNER_ID, assignmentId: WR_ASSIGNMENT_ID };
+  const server = new WritingFakeServer({
+    fail503Times: fault === '503' ? 2 : 0,
+    reorder: fault === 'reorder',
+    dropLastWrite,
+    staleWinsOnReorder,
+    initialDraft: 'Initial\u00a0draft.',
+  });
+
+  let text = 'Initial\u00a0draft.';
+  let ackedText = text;
+  const reqId = `req-${seed}`;
+
+  const sampleList = [
+    WRITING_VERBATIM_SAMPLES_880.newlines,
+    WRITING_VERBATIM_SAMPLES_880.curlyAndWord,
+    WRITING_VERBATIM_SAMPLES_880.vietnamese,
+  ];
+  const baseEssay = `${sampleList[Math.floor(rng() * sampleList.length)]}\n\n${buildWritingWordFiller(105 + Math.floor(rng() * 155))}`;
+  const finalEssay = `${baseEssay}\n\n  Closing “note’s” end—${seed}.  `;
+
+  if (roomOn) {
+    const queue = createSaveQueue({
+      getText: () => text,
+      delays: [5, 10, 20],
+      send: async (val) => {
+        await server.patchDraft({ draft_text: val });
+      },
+      onAck: (val) => {
+        ackedText = val;
+        if (val === text) removeWritingCopy(storage, scope);
+      },
+    });
+    queue.setAcked(ackedText);
+
+    text = baseEssay;
+    if (fault === 'offline') {
+      server.offline = true;
+      writeWritingCopy(storage, { ...scope, text, baseText: ackedText, baseSavedAt: '08:00', now: Date.now() });
+      queue.request();
+      await queue.whenIdle();
+      server.offline = false;
+      const decision = decideRecovery({
+        serverText: server.canonicalDraft,
+        serverSavedAt: '2026-12-01T08:05:00Z',
+        copy: readWritingCopy(storage, scope),
+        scope: { ...scope, now: Date.now() },
+      });
+      if (decision.action === 'use-local') text = decision.text;
+      queue.retryNow();
+    } else {
+      queue.request();
+      text = finalEssay;
+      queue.request();
+    }
+    if (fault === 'offline') {
+      text = finalEssay;
+      queue.request();
+    }
+    await queue.whenIdle();
+    server.releaseHeld();
+    await server.submitEssay({ essay_text: text, request_id: reqId });
+    removeWritingCopy(storage, scope);
+  } else {
+    const sendLegacy = async (val) => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          await server.patchDraft({ draft_text: val });
+          return;
+        } catch (err) {
+          if (attempt === 3) throw err;
+        }
+      }
+    };
+    text = baseEssay;
+    if (fault === 'offline') {
+      server.offline = true;
+      await sendLegacy(text).catch(() => undefined);
+      server.offline = false;
+    } else {
+      await sendLegacy(text).catch(() => undefined);
+    }
+    text = finalEssay;
+    await sendLegacy(text).catch(() => undefined);
+    server.releaseHeld();
+    await server.submitEssay({ essay_text: text, request_id: reqId });
+  }
+
+  return {
+    snap: server.snapshot(),
+    localCopyLeftover: Boolean(readWritingCopy(storage, scope)),
+    expectedText: finalEssay,
+    expectedWords: writingCountWords(finalEssay),
+    targetTask1: wordTargetFor('task1_academic'),
+    targetTask2: wordTargetFor('task2'),
+  };
+}
+
+export async function runWritingSelfTests880() {
+  const baseOld = await runWritingSeed(884001, { roomOn: false, fault: 'clean' });
+  const baseOld2 = await runWritingSeed(884001, { roomOn: false, fault: 'clean' });
+  const oldVsOld = compareWritingSnapshots('wr-old-vs-old', baseOld.snap, baseOld2.snap);
+
+  const cleanDrop = new WritingFakeServer();
+  await cleanDrop.patchDraft({ draft_text: 'OLD text' });
+  await cleanDrop.patchDraft({ draft_text: 'NEW text' });
+  const dropped = new WritingFakeServer({ dropLastWrite: true });
+  await dropped.patchDraft({ draft_text: 'OLD text' });
+  await dropped.patchDraft({ draft_text: 'NEW text' });
+  const dropDiffs = compareWritingSnapshots('wr-drop-last', cleanDrop.snapshot(), dropped.snapshot());
+
+  const cleanOrder = new WritingFakeServer();
+  await cleanOrder.patchDraft({ draft_text: 'OLD text' });
+  await cleanOrder.patchDraft({ draft_text: 'NEW text' });
+  const staleOrder = new WritingFakeServer({ reorder: true, staleWinsOnReorder: true });
+  const firstSlow = staleOrder.patchDraft({ draft_text: 'OLD text' });
+  await staleOrder.patchDraft({ draft_text: 'NEW text' });
+  await firstSlow;
+  const reorderDiffs = compareWritingSnapshots('wr-stale-wins', cleanOrder.snapshot(), staleOrder.snapshot());
+
+  const verifiedMismatch = verifyLocalCopy({
+    inputText: 'exact text',
+    readBack: { text: 'truncated', ownerKey: WR_OWNER_ID, attemptKey: WR_ASSIGNMENT_ID, expiresAt: Date.now() + 10000 },
+    ackedText: null,
+    scope: { ownerKey: WR_OWNER_ID, assignmentId: WR_ASSIGNMENT_ID, now: Date.now() },
+  });
+
+  return {
+    oldVsOldZeroDiff: oldVsOld.length === 0,
+    caughtDropLastWrite: dropDiffs.length > 0,
+    caughtStaleWinsOnReorder: reorderDiffs.length > 0,
+    caughtVerifyMismatch: verifiedMismatch.kept === false,
+    passed: oldVsOld.length === 0 && dropDiffs.length > 0 && reorderDiffs.length > 0 && verifiedMismatch.kept === false,
+  };
+}
+
+export async function runWritingSeededFuzz(seeds) {
+  const faults = ['clean', '503', 'reorder', 'offline'];
+  const mismatches = [];
+  for (let i = 0; i < seeds.length; i += 1) {
+    const seed = seeds[i];
+    const fault = faults[i % faults.length];
+    const oldRun = await runWritingSeed(seed, { roomOn: false, fault });
+    const newRun = await runWritingSeed(seed, { roomOn: true, fault });
+    const diffs = compareWritingSnapshots(`wr-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
+    if (oldRun.snap.finalText !== oldRun.expectedText) {
+      diffs.push({ dim: 'S1_old_verbatim_mismatch' });
+    }
+    if (newRun.snap.finalText !== newRun.expectedText) {
+      diffs.push({ dim: 'S1_new_verbatim_mismatch' });
+    }
+    if (oldRun.snap.wordCount !== oldRun.expectedWords || newRun.snap.wordCount !== newRun.expectedWords) {
+      diffs.push({ dim: 'S1_word_count_mismatch' });
+    }
+    if (oldRun.localCopyLeftover || newRun.localCopyLeftover) {
+      diffs.push({ dim: 'local_copy_leftover', detail: `old=${oldRun.localCopyLeftover} new=${newRun.localCopyLeftover}` });
+    }
+    if (diffs.length > 0) mismatches.push({ seed, fault, diffs });
+  }
+  return { total: seeds.length, mismatches };
+}
