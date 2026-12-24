@@ -80,6 +80,10 @@ type LiveStudent = {
   sections: Record<string, LiveSectionCell>;
   speaking: { required: boolean; count: number; completedAt: string | null };
   integrity: { blurCount: number; blurSeconds: number; offlineEvents: number; resumes: number };
+  sectionTimeLeftSeconds?: number | null;
+  expectedEndAt?: string | null;
+  currentSection?: string | null;
+  selfPacedState?: string | null;
 };
 
 type LiveSnapshot = {
@@ -96,6 +100,7 @@ type LiveSnapshot = {
     collectionSweepCompletedSection: string | null;
     sectionTimeLeftSeconds: number | null;
     configuredSections: string[];
+    hasSelfPacedTiming?: boolean;
   };
   roster: { expected: number | null; started: number; notStarted: string[]; offRoster: string[] };
   sections: Record<string, { submitted: number; working: number; absent: number; missed: number; expected: number }>;
@@ -995,6 +1000,12 @@ export function MockExamDetail({
                           <th key={section} scope="col">{SECTION_LABELS[section] || section}</th>
                         ))}
                         {speakingShown && <th scope="col">Speaking</th>}
+                        {isSelfPaced && snapshot.exam.hasSelfPacedTiming && (
+                          <>
+                            <th scope="col">Phần đang làm</th>
+                            <th scope="col">Còn lại</th>
+                          </>
+                        )}
                         <th scope="col">Trạng thái</th>
                         <th scope="col">Thao tác</th>
                       </tr>
@@ -1002,7 +1013,7 @@ export function MockExamDetail({
                     <tbody>
                       {visibleStudents.length === 0 ? (
                         <tr>
-                          <td colSpan={snapshot.exam.configuredSections.length + (speakingShown ? 4 : 3)} className={styles.empty}>
+                          <td colSpan={snapshot.exam.configuredSections.length + (speakingShown ? 4 : 3) + (isSelfPaced && snapshot.exam.hasSelfPacedTiming ? 2 : 0)} className={styles.empty}>
                             Không có thí sinh nào khớp bộ lọc.
                           </td>
                         </tr>
@@ -1035,10 +1046,29 @@ export function MockExamDetail({
                                     : `${student.speaking.count} phần`}
                               </td>
                             )}
+                            {isSelfPaced && snapshot.exam.hasSelfPacedTiming && (
+                              <>
+                                <td data-label="Phần đang làm">
+                                  {student.currentSection
+                                    ? (SECTION_LABELS[student.currentSection] || student.currentSection)
+                                    : '—'}
+                                </td>
+                                <td data-label="Còn lại">
+                                  {student.sectionTimeLeftSeconds != null ? formatClock(student.sectionTimeLeftSeconds) : '—'}
+                                  {student.expectedEndAt && (
+                                    <span className={styles.sub}>Hết giờ: {formatVnTime(student.expectedEndAt)}</span>
+                                  )}
+                                </td>
+                              </>
+                            )}
                             <td data-label="Trạng thái">
                               {isSelfPaced && spStatus ? (
                                 <>
-                                  <span className={styles.badge}>{SELF_PACED_STATUS_LABELS[spStatus]}</span>
+                                  <span className={styles.badge}>
+                                    {student.selfPacedState && student.selfPacedState in SELF_PACED_STATUS_LABELS
+                                      ? SELF_PACED_STATUS_LABELS[student.selfPacedState as keyof typeof SELF_PACED_STATUS_LABELS]
+                                      : SELF_PACED_STATUS_LABELS[spStatus]}
+                                  </span>
                                   {spStatus === 'in_progress' && activeSec && (
                                     <span className={styles.sub}>
                                       Đang làm {SECTION_LABELS[activeSec] || activeSec}

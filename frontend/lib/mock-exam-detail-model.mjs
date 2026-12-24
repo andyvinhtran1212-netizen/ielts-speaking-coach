@@ -102,12 +102,45 @@ export function normalizeDetailLiveSnapshot(raw) {
     exam: { ...raw.exam, exam_mode: legacyMode },
   });
   if (!normalized) return null;
+  const rawStudents = Array.isArray(raw.students) ? raw.students : [];
+  const rawByKey = new Map();
+  let hasSelfPacedTiming = false;
+  for (const rs of rawStudents) {
+    if (!rs || typeof rs !== 'object') continue;
+    const key = text(rs.sitting_id) || text(rs.user_id) || text(rs.student_name);
+    if (key) rawByKey.set(key, rs);
+    if (
+      Object.prototype.hasOwnProperty.call(rs, 'section_time_left_seconds') ||
+      Object.prototype.hasOwnProperty.call(rs, 'expected_end_at') ||
+      Object.prototype.hasOwnProperty.call(rs, 'current_section') ||
+      Object.prototype.hasOwnProperty.call(rs, 'self_paced_state')
+    ) {
+      hasSelfPacedTiming = true;
+    }
+  }
+  const mode = legacyMode === 'retake' ? 'self_paced' : 'live';
+  const students = normalized.students.map((st) => {
+    const key = st.sittingId || st.userId || st.studentName;
+    const rs = rawByKey.get(key) || {};
+    const timeLeft = typeof rs.section_time_left_seconds === 'number' && Number.isFinite(rs.section_time_left_seconds)
+      ? rs.section_time_left_seconds
+      : null;
+    return {
+      ...st,
+      sectionTimeLeftSeconds: timeLeft,
+      expectedEndAt: text(rs.expected_end_at) || null,
+      currentSection: text(rs.current_section) || null,
+      selfPacedState: text(rs.self_paced_state) || null,
+    };
+  });
   return {
     ...normalized,
     exam: {
       ...normalized.exam,
-      mode: legacyMode === 'retake' ? 'self_paced' : 'live',
+      mode,
+      hasSelfPacedTiming: mode === 'self_paced' && hasSelfPacedTiming,
     },
+    students,
   };
 }
 

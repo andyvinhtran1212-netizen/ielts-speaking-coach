@@ -146,4 +146,144 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Tải lại' })).toBeTruthy();
   });
+
+  it('FR-151: shows per-student remaining time & current section columns when present on self_paced /live', async () => {
+    const selfExam = {
+      exams: [
+        {
+          id: 'ex-sp',
+          code: 'SP-01',
+          title: 'Mock Tự Làm',
+          status: 'published',
+          exam_mode: 'retake',
+          exam_mode_v2: 'self_paced',
+          skills: ['listening', 'reading'],
+          listening_test_id: 'l-1',
+          reading_test_id: 'r-1',
+          audience_count: 1,
+          open_from: '2026-12-20T01:00:00Z',
+          open_until: '2026-12-30T04:00:00Z',
+        },
+      ],
+    };
+    const liveWithTiming = {
+      exam: {
+        id: 'ex-sp',
+        code: 'SP-01',
+        title: 'Mock Tự Làm',
+        status: 'published',
+        exam_mode: 'retake',
+        exam_mode_v2: 'self_paced',
+        is_open: true,
+        active_section: 'reading',
+        configured_sections: ['listening', 'reading'],
+      },
+      roster: { expected: 1, started: 1, not_started: [], off_roster: [] },
+      sections: {
+        listening: { submitted: 1, working: 0, absent: 0, missed: 0, expected: 1 },
+        reading: { submitted: 0, working: 1, absent: 0, missed: 0, expected: 1 },
+      },
+      students: [
+        {
+          user_id: 'u-1',
+          sitting_id: 's-1',
+          student_name: 'Lê Minh',
+          status: 'in_progress',
+          started: true,
+          in_roster: true,
+          needs_retest: false,
+          sections: {
+            listening: { state: 'submitted', answered: 40, total: 40, submitted_at: '2026-12-24T02:00:00Z', live: true, stalled: false },
+            reading: { state: 'working', answered: 12, total: 40, submitted_at: null, live: true, stalled: false },
+          },
+          speaking: { required: false, count: 0, completed_at: null },
+          integrity: { blur_count: 0, blur_seconds: 0, offline_events: 0, resumes: 0 },
+          section_time_left_seconds: 900,
+          expected_end_at: '2026-12-24T03:00:00Z',
+          current_section: 'reading',
+          self_paced_state: 'in_progress',
+        },
+      ],
+      server_time: '2026-12-24T02:45:00Z',
+    };
+    getMock.mockImplementation((url: string) => {
+      if (url === '/admin/mock-exams') return Promise.resolve(selfExam);
+      if (url.endsWith('/live')) return Promise.resolve(liveWithTiming);
+      return Promise.resolve({ items: [] });
+    });
+
+    render(<MockExamDetail examId="ex-sp" initialTab="theo-doi" />);
+    expect(await screen.findByText('Lê Minh')).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Phần đang làm' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Còn lại' })).toBeTruthy();
+    expect(screen.getByText('15:00')).toBeTruthy();
+    expect(screen.getByText(/Hết giờ: 10:00/)).toBeTruthy();
+  });
+
+  it('FR-151: hides per-student timing columns when /live omits FR-151 fields (no 0 rendered)', async () => {
+    const selfExam = {
+      exams: [
+        {
+          id: 'ex-sp2',
+          code: 'SP-02',
+          title: 'Mock Tự Làm Không Cờ',
+          status: 'published',
+          exam_mode: 'retake',
+          exam_mode_v2: 'self_paced',
+          skills: ['listening', 'reading'],
+          listening_test_id: 'l-1',
+          reading_test_id: 'r-1',
+          audience_count: 1,
+          open_from: '2026-12-20T01:00:00Z',
+          open_until: '2026-12-30T04:00:00Z',
+        },
+      ],
+    };
+    const liveWithoutTiming = {
+      exam: {
+        id: 'ex-sp2',
+        code: 'SP-02',
+        title: 'Mock Tự Làm Không Cờ',
+        status: 'published',
+        exam_mode: 'retake',
+        exam_mode_v2: 'self_paced',
+        is_open: true,
+        active_section: 'listening',
+        configured_sections: ['listening', 'reading'],
+      },
+      roster: { expected: 1, started: 1, not_started: [], off_roster: [] },
+      sections: {
+        listening: { submitted: 0, working: 1, absent: 0, missed: 0, expected: 1 },
+        reading: { submitted: 0, working: 0, absent: 1, missed: 0, expected: 1 },
+      },
+      students: [
+        {
+          user_id: 'u-1',
+          sitting_id: 's-1',
+          student_name: 'Phạm Hà',
+          status: 'in_progress',
+          started: true,
+          in_roster: true,
+          needs_retest: false,
+          sections: {
+            listening: { state: 'working', answered: 5, total: 40, submitted_at: null, live: true, stalled: false },
+            reading: { state: 'waiting', answered: null, total: 40, submitted_at: null, live: true, stalled: false },
+          },
+          speaking: { required: false, count: 0, completed_at: null },
+          integrity: { blur_count: 0, blur_seconds: 0, offline_events: 0, resumes: 0 },
+        },
+      ],
+      server_time: '2026-12-24T02:45:00Z',
+    };
+    getMock.mockImplementation((url: string) => {
+      if (url === '/admin/mock-exams') return Promise.resolve(selfExam);
+      if (url.endsWith('/live')) return Promise.resolve(liveWithoutTiming);
+      return Promise.resolve({ items: [] });
+    });
+
+    render(<MockExamDetail examId="ex-sp2" initialTab="theo-doi" />);
+    expect(await screen.findByText('Phạm Hà')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Phần đang làm' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Còn lại' })).toBeNull();
+  });
 });
