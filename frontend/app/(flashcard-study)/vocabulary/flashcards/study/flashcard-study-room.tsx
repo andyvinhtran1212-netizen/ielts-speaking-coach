@@ -41,7 +41,20 @@ export function drillSourceLabel(sourceType: unknown): string {
     : 'Từ vựng cá nhân';
 }
 
+/**
+ * FR-006: why a rating was not saved. It decides the words and the way on.
+ * - retry: no answer, a server fault or an answer nobody can read: the same rating can go again.
+ * - gone: the word was deleted. - quota: no reviews left today. - refused: any other 4xx.
+ */
+export type DrillSaveFailure = 'retry' | 'gone' | 'quota' | 'refused';
+
 export const DRILL_SAVE_ERROR = 'Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.';
+export const DRILL_SAVE_COPY: Record<DrillSaveFailure, string> = {
+  retry: DRILL_SAVE_ERROR,
+  gone: 'Từ này không còn trong sổ từ của bạn.',
+  quota: 'Bạn đã dùng hết lượt ôn hôm nay. Đánh giá thẻ này chưa được lưu; các đánh giá trước đó đã lưu. Lượt mới có từ 0 giờ.',
+  refused: 'Máy chủ không nhận đánh giá này.',
+};
 
 export interface FlashcardStudyRoomProps {
   phase: Phase;
@@ -54,7 +67,7 @@ export interface FlashcardStudyRoomProps {
   revealed: boolean;
   publicMode: boolean;
   busy: boolean;
-  saveError: boolean;
+  saveFailure: DrillSaveFailure | null;
   hasPending: boolean;
   storageOkay: boolean;
   previousMark: PublicMark | null;
@@ -68,9 +81,13 @@ export interface FlashcardStudyRoomProps {
   onRate(rating: Rating): void;
   onMark(mark: PublicMark): void;
   onRetrySave(): void;
+  /** Leaves a card the server will not take a rating for. */
+  onSkipCard(): void;
   onRestart(): void;
   totalDue?: number | null;
   onLoadNextBatch?: () => void;
+  /** Loads the stack again after a failed load; absent when trying again cannot help. */
+  onReload?: () => void;
   onOpenSource(trigger: HTMLButtonElement): void;
   flush(): Promise<{ unsaved: number }>;
   sourceDialog?: ReactNode;
@@ -155,7 +172,10 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   const counter = phase === 'active' && cards.length ? `Thẻ ${index + 1} trên ${cards.length}` : undefined;
   // FR-005: on a phone the bar cuts the title with "…" and would take the counter with it.
   const phone = useIsPhoneWidth();
-  const ratingLocked = !revealed || props.busy || props.hasPending;
+  const failure = props.busy ? null : props.saveFailure;
+  const ratingLocked = !revealed || props.busy || props.hasPending || failure === 'quota';
+  const canRetry = props.hasPending && (failure === 'retry' || failure === 'refused');
+  const canSkip = failure === 'gone' || failure === 'refused';
   const stageRef = useFitStage(phase === 'active' && Boolean(card));
 
   let body: ReactNode = null;
@@ -163,7 +183,16 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     body = <p className={styles.muted} role="status">Đang tải bộ thẻ…</p>;
   } else if (phase === 'error' || phase === 'disabled') {
     body = (
-      <Notice kind="error" title="Chưa mở được bộ thẻ." action={<Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>}>
+      <Notice
+        kind="error"
+        title="Chưa mở được bộ thẻ."
+        action={(
+          <span className={styles.actions}>
+            {phase === 'error' && props.onReload ? <Button onClick={props.onReload}>Tải lại</Button> : null}
+            <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+          </span>
+        )}
+      >
         {props.message}
       </Notice>
     );
@@ -289,9 +318,19 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
           </div>
           <div aria-live="polite">
             {!publicMode && props.busy ? <p className={styles.muted}>Đang lưu đánh giá…</p> : null}
-            {!publicMode && !props.busy && props.saveError ? (
-              <Notice kind="error" live="none" action={props.hasPending ? <Button variant="secondary" onClick={props.onRetrySave}>Thử lưu lại</Button> : undefined}>
-                {DRILL_SAVE_ERROR}
+            {!publicMode && failure ? (
+              <Notice
+                kind={failure === 'quota' ? 'warning' : 'error'}
+                live="none"
+                action={canRetry || canSkip || failure === 'quota' ? (
+                  <span className={styles.actions}>
+                    {canRetry ? <Button variant="secondary" onClick={props.onRetrySave}>Thử lưu lại</Button> : null}
+                    {canSkip ? <Button variant="secondary" onClick={props.onSkipCard}>Bỏ qua thẻ này</Button> : null}
+                    {failure === 'quota' ? <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button> : null}
+                  </span>
+                ) : undefined}
+              >
+                {DRILL_SAVE_COPY[failure]}
               </Notice>
             ) : null}
           </div>
@@ -306,7 +345,8 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   // "Chưa lưu" without a second retry button: the card's own "Thử lưu lại" is it.
   const saveStatus: ExamRoomSaveStatus = props.busy
     ? { state: 'saving' }
-    : unsaved > 0 ? { state: 'retrying', unsaved } : { state: 'idle' };
+    // The bar's words are "đang thử lại": not for a rating the server turned down, which only the card's notice explains.
+    : unsaved > 0 && !canSkip ? { state: 'retrying', unsaved } : { state: 'idle' };
   return (
     <>
       <ExamRoomShell
