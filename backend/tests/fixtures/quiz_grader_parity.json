@@ -269,6 +269,32 @@
       "js_answer": "abcdefgh ijklmnp",
       "expected_correct": false,
       "expected_corrected": null
+    },
+    {
+      "name": "text curly apostrophe typed on a phone, exact mode",
+      "question": { "input": "text", "type": "gap_text", "accept": ["don't"] },
+      "answer_given": "don’t",
+      "js_answer": "don’t",
+      "text_match_mode": "exact",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "text curly apostrophe in the key, straight typed, exact mode",
+      "question": { "input": "text", "type": "gap_text", "accept": ["teacher’s pet"] },
+      "answer_given": "teacher's pet",
+      "js_answer": "teacher's pet",
+      "text_match_mode": "exact",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "text curly apostrophe in a strict spelling item",
+      "question": { "input": "text", "type": "spelling", "accept": ["it's"] },
+      "answer_given": "it’s",
+      "js_answer": "it’s",
+      "expected_correct": true,
+      "expected_corrected": null
     }
   ],
   "documented_divergences": [

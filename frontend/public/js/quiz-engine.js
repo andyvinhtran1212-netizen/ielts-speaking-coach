@@ -17,7 +17,9 @@ import { resolveQuizEnginePolicy, quizTextMatchMode } from './quiz-text-match-po
 
 export function normalizeText(s, opts) {
   var caseSensitive = opts && opts.caseSensitive;
-  var t = String(s == null ? '' : s).trim().replace(/\s+/g, ' ').replace(/\u2019/g, "'");
+  var t = String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
+  // Phone keyboards type ’ for ' (backlog 160): both spell the same answer.
+  t = t.replace(/[\u2018\u2019]/g, "'");
   // strip surrounding quotes/punctuation
   t = t.replace(/^[\s"'.,;:!?(){}\[\]]+|[\s"'.,;:!?(){}\[\]]+$/g, '');
   return caseSensitive ? t : t.toLowerCase();

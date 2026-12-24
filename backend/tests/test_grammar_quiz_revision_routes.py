@@ -1,4 +1,5 @@
 """Concrete admin authorization/body/error and learner identity wire contracts."""
+import asyncio
 import json
 from unittest.mock import AsyncMock,MagicMock
 from uuid import uuid4
@@ -259,3 +260,79 @@ def test_ambiguous_or_unencodable_json_cannot_break_422_or_reach_write(wire,monk
     assert response.status_code==422
     assert response.json()['detail'][0]['type']=='json_invalid'
     action.assert_not_awaited()
+
+
+class _PgSupabase:
+    """Sync `supabase_admin` over the fixture's asyncpg connection: real rows, real RPC."""
+
+    def __init__(self, pg, loop):
+        self.pg, self.loop = pg, loop
+
+    def run(self, coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(20)
+
+    def rpc(self, name, params):
+        args = [encoded(v) if isinstance(v, list) else v for v in params.values()]
+        return _PgCall(lambda: self.run(self.pg.rpc(name, *args)))
+
+    def table(self, name):
+        return _PgSelect(self, name)
+
+
+class _PgCall:
+    def __init__(self, call): self.call = call
+    def execute(self): return MagicMock(data=self.call())
+
+
+class _PgSelect:
+    def __init__(self, db, name): self.db, self.name, self.filters = db, name, []
+    def select(self, columns): self.columns = columns; return self
+    def eq(self, column, value): self.filters.append((column, str(value))); return self
+    def limit(self, _n): return self
+
+    def execute(self):
+        where = ' AND '.join(f'{column}::text=${i + 1}' for i, (column, _v) in enumerate(self.filters))
+        rows = self.db.run(self.db.pg.c.fetch(
+            f'SELECT to_jsonb(r)::text AS j FROM (SELECT {self.columns} FROM {self.name} WHERE {where} LIMIT 1) r',
+            *[value for _c, value in self.filters]))
+        return MagicMock(data=[json.loads(row['j']) for row in rows])
+
+
+@pytest.mark.asyncio
+async def test_actual_pg_check_stores_replays_reviews_and_refuses_after_reset(pg, monkeypatch):
+    """SERVERCHECK-0108 T003 against the managed Grammar RPC and its real columns."""
+    await pg.enroll()
+    monkeypatch.setattr(quiz_service, 'supabase_admin', _PgSupabase(pg, asyncio.get_running_loop()))
+    run = await pg.start(current=True)
+    question = pg.primary
+
+    async def check(session, **over):
+        body = {'client_id': str(uuid4()), 'qid': question['qid'], 'answer_given': str(question['answer']), **over}
+        return await asyncio.to_thread(quiz_service.check_answer, user_id=str(pg.user),
+            session_id=str(session['session_id']), **body)
+
+    async def stored():
+        return await pg.c.fetchval('SELECT count(*) FROM quiz_attempts WHERE user_id=$1 AND bank_id=$2', pg.user, pg.new)
+
+    review = await pg.start(current=True, kind='review')
+    with pytest.raises(HTTPException) as unanswered:
+        await check(review)
+    assert unanswered.value.detail['code'] == 'review_needs_attempt'
+    assert await stored() == 0
+
+    cid = str(uuid4())
+    first = await check(run, client_id=cid)
+    assert first['is_correct'] is True and first['answer'] == question['answer'] and first['replayed'] is False
+    again = await check(run, client_id=cid, answer_given='99')
+    assert again['is_correct'] is True and again['replayed'] is True
+    assert await stored() == 1
+
+    reviewed = await check(review)
+    assert reviewed['is_correct'] is True and await stored() == 1
+
+    await pg.rpc('grammar_quiz_reset_service', pg.user, pg.new)
+    for session in (run, review):
+        with pytest.raises(HTTPException) as stale:
+            await check(session)
+        assert stale.value.detail.get('error_code', stale.value.detail.get('code')) == 'grammar_reset_stale'
+    assert await stored() == 1

@@ -241,11 +241,11 @@ export function QuizRoom(props: QuizRoomProps) {
           ) : null}
           {question.input === 'text' ? (
             <div className="qz-text-answer">
-              <input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={props.textAnswer} disabled={isDisabledOption} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !isDisabledOption) props.onTextEnter(); }} />
+              <input {...((typeof question.accepts_vietnamese === 'boolean' ? question.accepts_vietnamese : acceptsVietnameseAnswer(question.accept)) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={props.textAnswer} disabled={isDisabledOption} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !isDisabledOption) props.onTextEnter(); }} />
               <Button disabled={!props.textAnswer.trim() || isDisabledOption} onClick={() => props.onAnswer(props.textAnswer)}>{checkBusy ? 'Đang chấm…' : 'Kiểm tra'}</Button>
             </div>
           ) : null}
-          {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(props.textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
+          {question.input === 'text' && !(typeof question.accepts_vietnamese === 'boolean' ? question.accepts_vietnamese : acceptsVietnameseAnswer(question.accept)) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(props.textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
           <div aria-live="polite" className={styles.feedbackSlot}>
             {checkBusy ? <p role="status" className={styles.muted}>Đang chấm</p> : null}
             {checkState === 'retry' ? (

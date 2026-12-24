@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import struct
+import unicodedata
 from typing import Any
 
 from services.grammar_quiz_policy import _TEXT_TYPES
@@ -61,6 +62,21 @@ def quiz_text_match_eligible(question: dict[str, Any]) -> bool:
     return all(_valid_accept_entry(entry) for entry in accept)
 
 
+# Same letters as VIETNAMESE_LETTER_RE in ``frontend/lib/exam-text-input.ts``.
+_VIETNAMESE_LETTER_RE = re.compile(
+    "[đĐăĂâÂêÊôÔơƠưƯ\u1ea0-\u1ef9áàãÁÀÃèÈíìĩÍÌĨóòõÓÒÕúùũÚÙŨýÝ]"
+)
+
+
+def quiz_accepts_vietnamese(question: dict[str, Any]) -> bool:
+    """Whether an accepted form has Vietnamese letters, as ``acceptsVietnameseAnswer`` decides."""
+    accept = question.get("accept")
+    return question.get("input") == "text" and isinstance(accept, list) and any(
+        isinstance(entry, str) and _VIETNAMESE_LETTER_RE.search(unicodedata.normalize("NFC", entry))
+        for entry in accept
+    )
+
+
 def quiz_answer_word_count(question: dict[str, Any]) -> int | None:
     """Shared word count of accepted text answers, matching ``quiz-player.tsx``."""
     if question.get("input") != "text":
@@ -82,7 +98,9 @@ def quiz_answer_word_count(question: dict[str, Any]) -> int | None:
 def normalize_text(value: Any, *, case_sensitive: bool = False) -> str:
     """Normalize text identically to ``quiz-engine.js`` ``normalizeText``."""
     text = "" if value is None else str(value)
-    text = _JS_WS_RE.sub(" ", _js_trim(text)).replace("\u2019", "'")
+    text = _JS_WS_RE.sub(" ", _js_trim(text))
+    # Phone keyboards type ’ for ' (backlog 160): both spell the same answer.
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
     text = _JS_NORMALIZE_EDGE_RE.sub("", text)
     return text if case_sensitive else text.lower()
 

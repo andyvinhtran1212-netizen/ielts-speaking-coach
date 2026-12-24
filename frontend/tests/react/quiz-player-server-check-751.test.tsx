@@ -365,4 +365,50 @@ describe('QuizPlayer server-check mode (T005 / SERVERCHECK-0108)', () => {
     expect(progressCalls[0].word_stats).toHaveLength(1);
     expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull();
   });
+
+  it('uses derived accepts_vietnamese without accept to control Telex warning', async () => {
+    getWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/resume')) return [];
+      return {
+        bank: {
+          id: BANK_ID,
+          title: 'Viet bank',
+          skill_area: 'vocab',
+          meta: { correct_to_master: 1, require_distinct_skill: false, require_production_to_master: false },
+        },
+        questions: [
+          { qid: 'v1', item_key: 'viet', input: 'text', type: 'gap_text', skill: 'production', prompt: 'Viet', text_match_eligible: true, answer_word_count: 2, accepts_vietnamese: true },
+          { qid: 'e1', item_key: 'eng', input: 'text', type: 'gap_text', skill: 'production', prompt: 'Eng', text_match_eligible: true, answer_word_count: 1, accepts_vietnamese: false },
+        ],
+        word_cards: {},
+      };
+    });
+    postWith.mockImplementation(async (url: string, body: any) => {
+      if (url === '/api/quiz/sessions') return { session_id: SESSION_ID, resume: [] };
+      if (url.endsWith('/check')) {
+        return { client_id: body.client_id, qid: body.qid, is_correct: true, corrected: null, answer: null, accept: ['bền vững'], explain: '', why_wrong: null, replayed: false };
+      }
+      return { ok: true };
+    });
+
+    render(<QuizPlayer />);
+    const assertWarningForCurrent = () => {
+      const isViet = Boolean(screen.queryByText('Viet'));
+      const input = screen.getByLabelText('Đáp án của bạn');
+      fireEvent.change(input, { target: { value: 'bền vững' } });
+      const warning = screen.queryByText(/Nếu bàn phím vừa tự thêm dấu ngoài ý muốn/);
+      if (isViet) expect(warning).toBeNull();
+      else expect(warning).not.toBeNull();
+      return isViet;
+    };
+
+    await screen.findByLabelText('Đáp án của bạn');
+    const firstWasViet = assertWarningForCurrent();
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp →' }));
+
+    await waitFor(() => expect(screen.queryByText(firstWasViet ? 'Eng' : 'Viet')).not.toBeNull());
+    const secondWasViet = assertWarningForCurrent();
+    expect(secondWasViet).toBe(!firstWasViet);
+  });
 });

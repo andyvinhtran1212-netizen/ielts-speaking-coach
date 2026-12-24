@@ -103,7 +103,8 @@ def test_get_bank_for_play_published():
         out = quiz_service.get_bank_for_play(_BANK)
     assert out["bank"]["code"] == "L14"
     assert out["questions"] == [
-        {"qid": "a1", "answer_word_count": None, "text_match_eligible": False},
+        {"qid": "a1", "answer_word_count": None, "text_match_eligible": False,
+         "accepts_vietnamese": False},
     ]
 
 

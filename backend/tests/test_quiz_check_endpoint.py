@@ -405,7 +405,7 @@ def test_check_review_mode_requires_prior_attempt_and_never_writes(monkeypatch):
 
 def test_check_managed_grammar_uses_rpc_and_forces_review_session(monkeypatch):
     db = _FakeDB(
-        session=_session(admission_kind="review"),
+        session=_session(grammar_admission_kind="review"),
         bank=_bank(grammar_canonical_code="GRAMMAR-TEST"),
         questions=[_mcq_question()],
     )
@@ -432,7 +432,7 @@ def test_check_managed_grammar_uses_rpc_and_forces_review_session(monkeypatch):
     assert r_review.json()["detail"]["code"] == "review_needs_attempt"
     assert rpc_calls == []
 
-    db.tables["quiz_sessions"][0]["admission_kind"] = "run"
+    db.tables["quiz_sessions"][0]["grammar_admission_kind"] = "run"
     with (
         patch.object(quiz_service, "supabase_admin", db),
         patch.object(grammar_quiz_session, "is_managed", return_value=True),
@@ -452,7 +452,7 @@ def test_check_managed_grammar_uses_rpc_and_forces_review_session(monkeypatch):
 def test_check_managed_ended_and_reset_refuses_review_before_qid_and_delegates_run(monkeypatch, caplog):
     db = _FakeDB(
         session=_session(
-            admission_kind="review",
+            grammar_admission_kind="review",
             ended_at="2026-12-24T00:00:00Z",
             ended_by="completed",
             grammar_reset_at="2026-12-24T01:00:00Z",
@@ -481,7 +481,7 @@ def test_check_managed_ended_and_reset_refuses_review_before_qid_and_delegates_r
             json={"client_id": str(uuid4()), "qid": "FOREIGN", "answer_given": "1", "review": False},
         )
         # Explicit review=True on non-review managed ended session refuses with session_ended.
-        db.tables["quiz_sessions"][0]["admission_kind"] = "run"
+        db.tables["quiz_sessions"][0]["grammar_admission_kind"] = "run"
         db.tables["quiz_sessions"][0]["grammar_reset_at"] = None
         r_body_review = client.post(
             f"/api/quiz/sessions/{SESS}/check",
@@ -565,7 +565,7 @@ def test_check_managed_rpc_refusals_propagated_and_logged(monkeypatch, caplog):
     for error_code, message in cases:
         caplog.clear()
         db = _FakeDB(
-            session=_session(admission_kind="run"),
+            session=_session(grammar_admission_kind="run"),
             bank=_bank(grammar_canonical_code="GRAMMAR-TEST"),
             questions=[_mcq_question()],
         )
@@ -588,3 +588,40 @@ def test_check_managed_rpc_refusals_propagated_and_logged(monkeypatch, caplog):
         assert resp.status_code == 409
         assert resp.json()["detail"]["error_code"] == error_code
         assert f"[quiz] check failed session={SESS} code={error_code}" in caplog.text
+
+
+def test_replay_keeps_the_stored_verdict_when_the_key_changed_since(monkeypatch):
+    cid = str(uuid4())
+    db = _FakeDB(
+        session=_session(),
+        bank=_bank(),
+        questions=[_mcq_question(answer=2)],
+        attempts=[{"client_id": cid, "user_id": USER, "session_id": SESS, "qid": "Q1",
+                   "answer_given": "1", "is_correct": True}],
+    )
+    client = _client(monkeypatch)
+    with patch.object(quiz_service, "supabase_admin", db):
+        resp = client.post(
+            f"/api/quiz/sessions/{SESS}/check",
+            headers={"Authorization": "Bearer learner"},
+            json={"client_id": cid, "qid": "Q1", "answer_given": "1"},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["is_correct"] is True
+    assert resp.json()["replayed"] is True
+
+
+def test_check_refuses_when_the_assignment_scope_cannot_be_proved(monkeypatch):
+    db = _FakeDB(
+        session=_session(class_assignment_item_id="gone"), bank=_bank(), questions=[_mcq_question()],
+    )
+    client = _client(monkeypatch)
+    with patch.object(quiz_service, "supabase_admin", db):
+        resp = client.post(
+            f"/api/quiz/sessions/{SESS}/check",
+            headers={"Authorization": "Bearer learner"},
+            json={"client_id": str(uuid4()), "qid": "Q1", "answer_given": "1"},
+        )
+    assert resp.status_code == 404
+    assert "explain" not in resp.text
+    assert db.writes == []

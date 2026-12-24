@@ -242,6 +242,7 @@ def test_grammar_self_study_payload_keeps_its_keys(monkeypatch, case):
         **{k: v for k, v in _row("q1").items() if k in ALLOWLIST},
         "answer_word_count": None,
         "text_match_eligible": False,
+        "accepts_vietnamese": False,
     }
     assert question == expected
     assert KEY_FIELDS <= set(question)
@@ -256,7 +257,8 @@ def test_self_study_derived_fields_and_optional_quiz_contract_marker(monkeypatch
     q_mixed = _row("t2", input="text", type="spelling", accept=["climb the corporate ladder", "csr"])
     q_blank = _row("t3", input="text", type="gap_text", accept=["   "])
     q_mcq = _row("m1", input="choice", type="mcq", accept=None)
-    questions = [q_text, q_mixed, q_blank, q_mcq]
+    q_viet = _row("v1", input="text", type="gap_text", accept=["bền vững"])
+    questions = [q_text, q_mixed, q_blank, q_mcq, q_viet]
     fake = _FakeSupabase(responses={
         ("quiz_banks", "select"): [{"id": BANK, "skill_area": "vocab", "is_published": True, "meta": {}}],
         ("quiz_questions", "select"): questions,
@@ -276,6 +278,8 @@ def test_self_study_derived_fields_and_optional_quiz_contract_marker(monkeypatch
     assert by_qid["t3"]["text_match_eligible"] is False
     assert by_qid["m1"]["answer_word_count"] is None
     assert by_qid["m1"]["text_match_eligible"] is False
+    assert by_qid["v1"]["accepts_vietnamese"] is True
+    assert by_qid["t1"]["accepts_vietnamese"] is False
     # Keys stay present until T006.
     assert "accept" in by_qid["t1"]
     # Parity with validate_text_match_policy's eligibility check.

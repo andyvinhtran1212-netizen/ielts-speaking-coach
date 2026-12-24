@@ -177,6 +177,8 @@ class StudentQuizQuestion(_StrictModel):
     # SERVERCHECK-0108 (T001): derived non-key fields emitted alongside keys in step A.
     answer_word_count: int | None = None
     text_match_eligible: bool = False
+    # The answer box picks its keyboard hints from this once `accept` is gone (T006).
+    accepts_vietnamese: bool = False
 
 
 class QuizBankPlayResponse(_StrictModel):
