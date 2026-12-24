@@ -428,6 +428,11 @@
 .reading-next-player-page .reading-next-review-toggle { margin-right: auto; }
 .reading-next-player-page .exam-palette button:focus-visible { outline: 2px solid var(--ielts-current-ring); outline-offset: 2px; }
 
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (pointer: coarse) {
+  body.reading-next-player-page :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea) { font-size: max(16px, 1em); }
+}
+
 /* The existing dark presets also need dark question surfaces and legible controls. */
 body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) {
   --exam-surface-page: var(--exam-surface-sunken);

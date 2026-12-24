@@ -253,6 +253,10 @@
 @media (max-height: 260px) and (orientation: landscape) {
   .listening-next-shell .ielts-test-paper { padding-block: 4px; scroll-padding-block: 2px; }
 }
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (pointer: coarse) {
+  body.listening-next-player-page :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea) { font-size: max(16px, .9375em); }
+}
 @media (max-width: 768px) {
   .listening-next-shell .ielts-table th,
   .listening-next-shell .ielts-table td { font-size: .875em; }
@@ -260,6 +264,9 @@
   .listening-next-shell .ielts-table td .ielts-gap-input { font-size: 1.0714em; }
   .listening-next-shell .ielts-table th .ielts-question-num,
   .listening-next-shell .ielts-table td .ielts-question-num { font-size: .9286em; }
+}
+@media (max-width: 768px) and (pointer: coarse) {
+  body.listening-next-player-page .ielts-table :is(th, td) .ielts-gap-input { font-size: max(16px, 1.0714em); }
 }
 @media (max-width: 480px) {
   .listening-next-shell { width: min(100% - 20px, 1040px); padding-top: 16px; }
