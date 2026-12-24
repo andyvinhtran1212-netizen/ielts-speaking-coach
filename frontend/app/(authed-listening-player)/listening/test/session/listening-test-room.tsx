@@ -35,6 +35,8 @@ export type ListeningRoomAudio = {
   retrying: boolean;
   /** First play of a full test: the player waits for a click ("Play"). */
   needsGesture: boolean;
+  /** Play waits until answers can be written; the recording is heard once. */
+  playLocked?: boolean;
   /** The surface's <audio> element; this file never creates one. */
   element: ReactNode;
   onPlay(): void;
@@ -59,6 +61,8 @@ export type ListeningRoomAudio = {
 export type ListeningRoomLease = {
   lost: boolean;
   taking: boolean;
+  /** This tab is asking for the right to write and reading the saved answers: the fields are locked. */
+  loading?: boolean;
   /** H108: the first lease request gave up; the notice offers a manual "Retry". */
   stopped?: boolean;
   divergences: Array<{ q: number; stored: string | null; pending: string }>;
@@ -164,6 +168,8 @@ function playerState(audio: ListeningRoomAudio): AudioPlayerState {
 }
 
 const SKIP_SECONDS = 5;
+/** A shorter wait says nothing. */
+const LOADING_NOTE_MS = 1000;
 
 /** The player that leaves the paper enough room: practice gets the one with skip, A–B and speed when it fits. */
 export function listeningPlayerLayout(practice: boolean, width: number, height: number): 'compact' | 'phone' {
@@ -209,12 +215,21 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   useEffect(() => { if (divergenceCount) chooserRef.current?.scrollIntoView?.({ block: 'start' }); }, [divergenceCount]);
 
   // The failed player is out of reach: a learner standing on one of its buttons goes to the one that helps.
-  const playerRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<HTMLFieldSetElement>(null);
   const reloadRef = useRef<HTMLDivElement>(null);
   const audioFailed = Boolean(audio.error);
   useLayoutEffect(() => {
     if (audioFailed && playerRef.current?.contains(document.activeElement)) reloadRef.current?.querySelector('button')?.focus();
   }, [audioFailed]);
+
+  // Never together with the notice of a failed request (`submitBlocked`), which already says what is happening.
+  const waiting = Boolean(lease?.loading) && !submitBlocked && !closedElsewhere;
+  const [waitingLong, setWaitingLong] = useState(false);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setTimeout(() => setWaitingLong(true), LOADING_NOTE_MS);
+    return () => { clearTimeout(timer); setWaitingLong(false); };
+  }, [waiting]);
 
   const sections: ExamRoomSection[] = useMemo(() => sectionNums.map((num, index) => {
     const qs = questionsBySection.get(num) ?? [];
@@ -297,7 +312,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const player = <section className={`listening-next-room listening-next-player ${styles.player}`} aria-label="Audio controls">
     <div className={styles.playerMain}>
       {audio.error ? <div ref={reloadRef} className={`ft-audio-error ${styles.audioError}`} role="alert"><span>{audio.error}</span><Button variant="secondary" size="sm" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</Button></div> : null}
-      <div ref={playerRef} className={audio.error ? styles.playerHidden : undefined} inert={audioFailed}><ExamRoomAudioPlayer
+      <fieldset ref={playerRef} className={`${styles.playerBox}${audio.error ? ` ${styles.playerHidden}` : ''}`} inert={audioFailed} disabled={audio.playLocked}><ExamRoomAudioPlayer
         policy={audio.policy}
         ownsSpaceKey={!audio.error}
         layout={layout}
@@ -317,7 +332,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         onSetA={audio.onSetA}
         onSetB={audio.onSetB}
         onClearLoop={audio.onClearLoop}
-      /></div>
+      /></fieldset>
     </div>
     <div className={styles.controls}>
       {skips ? <>
@@ -354,6 +369,9 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   </>;
 
   const body = <div className={`listening-next-shell listening-next-room ${styles.room}`} data-exam-room-listening>
+    <div className={styles.waitLayer} role="status" data-answers-loading>
+      {waiting && waitingLong ? <p className={styles.wait}>Loading your saved answers. You can answer in a moment.</p> : null}
+    </div>
     {adminPreview ? <aside className="listening-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span></aside> : null}
     {closedElsewhere ? (
       <section className="error-banner" role="alert" data-closed-elsewhere>

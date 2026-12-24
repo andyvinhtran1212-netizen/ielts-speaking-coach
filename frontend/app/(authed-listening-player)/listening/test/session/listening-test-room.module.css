@@ -22,6 +22,8 @@
 /* An error lies over the player, which keeps its place, so the paper below does not move. */
 .playerMain { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-width: 0; }
 .playerMain > * { grid-area: 1 / 1; min-width: 0; }
+.playerBox { margin: 0; padding: 0; border: 0; }
+.playerBox:disabled button { opacity: 0.5; cursor: not-allowed; }
 .playerHidden { visibility: hidden; }
 
 .controls { display: flex; flex: 0 0 auto; align-items: center; gap: var(--av2-space-5); min-width: 0; }
@@ -71,6 +73,28 @@
   color: var(--av2-danger);
   font-size: var(--av2-fs-14);
   font-weight: var(--av2-fw-strong);
+}
+
+/* Over the top edge of the paper, out of its flow: the line comes and goes and no question moves. */
+.room { position: relative; }
+.waitLayer { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
+.wait.wait {
+  position: sticky;
+  top: 0;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--av2-space-3) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+/* Where the frame pads the paper, the line stands in that margin, clear of the words under it. */
+@media (min-width: 768px) and (min-height: 481px) {
+  .waitLayer { top: calc(-1 * var(--av2-space-7)); }
+  .wait.wait { top: calc(-1 * var(--av2-space-7)); }
 }
 
 /* Top of the paper: what to know before Play. */
