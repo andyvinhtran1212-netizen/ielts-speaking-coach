@@ -71,6 +71,9 @@ class ReadingFakeServer {
   submitBodies: unknown[] = [];
   offline = false;
   failStatus: number | null = null;
+  startedAtMs: number | null = null;
+  timeLimitMinutes = 60;
+  extraQuestions: Array<Record<string, unknown>> = [];
   private failNextPatch = false;
   private patchHook: ((body: { q_num: number; user_answer?: string; answer?: string }, apply: () => void) => Promise<void>) | null = null;
 
@@ -98,12 +101,19 @@ class ReadingFakeServer {
         get: vi.fn(),
         getWith: vi.fn(async (url: string) => {
           if (url.includes('/boot')) {
+            const payload = srv.extraQuestions.length
+              ? {
+                ...TEST_PAYLOAD,
+                total_questions: TEST_PAYLOAD.total_questions + srv.extraQuestions.length,
+                questions: [...TEST_PAYLOAD.questions, ...srv.extraQuestions],
+              }
+              : TEST_PAYLOAD;
             return {
-              test: TEST_PAYLOAD,
+              test: payload,
               in_progress: {
                 attempt_id: 'rd-att-880',
-                started_at: new Date(Date.now() - 60_000).toISOString(),
-                time_limit_minutes: 60,
+                started_at: new Date(srv.startedAtMs ?? (Date.now() - 60_000)).toISOString(),
+                time_limit_minutes: srv.timeLimitMinutes,
                 answers: [...srv.answers.entries()].map(([q_num, user_answer]) => ({ q_num, user_answer })),
                 renderer_affinity: 'next',
               },
@@ -321,7 +331,7 @@ describe('Mục 880 (D-1118) — Reading (ReadingExamSession real dual-room)', (
     cleanup();
   });
 
-  it('pagehide keeps local copy and reload restores unsaved verbatim answer (exam-room); offline->online auto-resends in BOTH rooms', async () => {
+  it('pagehide keeps local copy and reload restores unsaved verbatim answer (new room only); offline->online auto-resends in BOTH rooms', async () => {
     const runOfflineOnline = async (flagOn: boolean) => {
       const srv = new ReadingFakeServer();
       let online = true;
@@ -454,5 +464,61 @@ describe('Mục 880 (D-1118) — Reading (ReadingExamSession real dual-room)', (
     expect(newFlush.type).toBe('mock-flushed');
     expect(oldFlush.unsaved).toBeGreaterThanOrEqual(1);
     expect(newFlush.unsaved).toBeGreaterThanOrEqual(1);
+  });
+
+  it('Reading timeout while PATCH returns 503 auto-submits with unsaved answer in submit body (BOTH rooms)', async () => {
+    const runTimeout = async (flagOn: boolean) => {
+      const srv = new ReadingFakeServer();
+      srv.timeLimitMinutes = 1;
+      srv.startedAtMs = Date.now() - 59_200;
+      const { view, q1 } = await openReading(flagOn, srv);
+      srv.failStatus = 503;
+      fireEvent.change(q1, { target: { value: TRICKY_TEXT } });
+      await waitFor(() => expect(srv.submitCalls).toBe(1), { timeout: 6000 });
+      const body = srv.submitBodies[0] as { answers?: Array<{ q_num: number; user_answer: string }> };
+      const q1Entry = (body.answers || []).find((a) => a.q_num === 1);
+      view.unmount();
+      cleanup();
+      return q1Entry?.user_answer;
+    };
+
+    expect(await runTimeout(false)).toBe(TRICKY_TEXT);
+    expect(await runTimeout(true)).toBe(TRICKY_TEXT);
+  }, 15_000);
+
+  it('GroupedMcqRun (1 group of 2 questions, choose TWO) caps at 2 and unlocks on deselect in BOTH rooms', async () => {
+    const groupedQs = [
+      { q_num: 7, passage_order: 1, question_type: 'mcq_single', prompt: 'Which TWO features are mentioned?', payload: { options: ['A. Dock', 'B. Shed', 'C. Tower', 'D. Bridge'] } },
+      { q_num: 8, passage_order: 1, question_type: 'mcq_single', prompt: 'Which TWO features are mentioned?', payload: { options: ['A. Dock', 'B. Shed', 'C. Tower', 'D. Bridge'] } },
+    ];
+    const runGrouped = async (flagOn: boolean) => {
+      const srv = new ReadingFakeServer();
+      srv.extraQuestions = groupedQs;
+      const { view } = await openReading(flagOn, srv);
+      const group = await screen.findByRole('group', { name: 'Choose 2 answers for questions 7 to 8' });
+      const boxes = within(group).getAllByRole('checkbox') as HTMLInputElement[];
+      expect(boxes).toHaveLength(4);
+      fireEvent.click(boxes[0]); // A. Dock
+      fireEvent.click(boxes[1]); // B. Shed
+      expect(boxes[2].disabled).toBe(true);
+      expect(boxes[3].disabled).toBe(true);
+      // Deselect A. Dock -> C & D unlock; select C. Tower
+      fireEvent.click(boxes[0]);
+      expect(boxes[2].disabled).toBe(false);
+      fireEvent.click(boxes[2]);
+      expect(boxes[0].disabled).toBe(true);
+      expect(boxes[3].disabled).toBe(true);
+      await waitFor(() => expect(srv.answers.get(7)).toBe('B. Shed'), { timeout: 2500 });
+      await waitFor(() => expect(srv.answers.get(8)).toBe('C. Tower'), { timeout: 2500 });
+      const snap = { q7: srv.answers.get(7), q8: srv.answers.get(8) };
+      view.unmount();
+      cleanup();
+      return snap;
+    };
+
+    const oldSnap = await runGrouped(false);
+    const newSnap = await runGrouped(true);
+    expect(newSnap).toEqual(oldSnap);
+    expect(newSnap).toEqual({ q7: 'B. Shed', q8: 'C. Tower' });
   });
 });

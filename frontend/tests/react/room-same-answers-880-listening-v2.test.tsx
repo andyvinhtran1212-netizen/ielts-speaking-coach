@@ -127,6 +127,7 @@ class ListeningFakeServer {
   private patchHook: ((body: { q_num: number; user_answer?: string }, apply: () => void) => Promise<void>) | null = null;
   private guardedLease = false;
   private loseLeaseOnPatch = false;
+  leaseFailStatus: number | null = null;
 
   failOnce() { this.failNextPatch = true; }
   enableGuardedLease() { this.guardedLease = true; }
@@ -177,6 +178,11 @@ class ListeningFakeServer {
       srv.writePaths.push(`POST ${url}`);
       srv.requestLog.push({ method: 'POST', url, body });
       if (url.endsWith('/write-lease')) {
+        if (srv.leaseFailStatus !== null) {
+          const err = new Error(`HTTP ${srv.leaseFailStatus}`) as Error & { status?: number };
+          err.status = srv.leaseFailStatus;
+          throw err;
+        }
         if (srv.guardedLease) return { lease_token: 'lt-lease-880', expires_in_seconds: 60 };
         const err = new Error('Not Found') as Error & { status?: number };
         err.status = 404;
@@ -393,7 +399,7 @@ describe('Mục 880 (D-1118) — Listening test (ListeningTestSession real dual-
     expect(newRun.snap.submitBodies).toEqual(oldRun.snap.submitBodies);
   });
 
-  it('pagehide keeps local copy, reload restores unsaved verbatim answer (fresh phase-2 server), and offline->online auto-resends in BOTH rooms', async () => {
+  it('pagehide keeps local copy, reload restores unsaved verbatim answer (new room only, fresh phase-2 server), and offline->online auto-resends in BOTH rooms', async () => {
     const runOfflineOnline = async (flagOn: boolean) => {
       const srv = new ListeningFakeServer();
       let online = true;
@@ -507,5 +513,40 @@ describe('Mục 880 (D-1118) — Listening test (ListeningTestSession real dual-
     expect(text).toMatch(/another tab or window/i);
     expect(text).not.toMatch(/All answers saved|Saved at /i);
     view.unmount();
+  });
+
+  it('Write-lease 503 does NOT report Saved, writes nothing unguarded, and reports unsaved > 0 on mock-flush', async () => {
+    window.history.replaceState(null, '', '/listening/test/session?id=lt-test-880&mock_embed=1');
+    const srv = new ListeningFakeServer();
+    srv.enableGuardedLease();
+    srv.leaseFailStatus = 503;
+    const postSpy = vi.fn();
+    Object.defineProperty(window, 'parent', { configurable: true, value: { postMessage: postSpy } });
+    const { view, q1 } = await openListening(true, srv);
+    fireEvent.change(q1, { target: { value: 'lease-503-text' } });
+    fireEvent.blur(q1);
+    await waitFor(() => {
+      expect(document.body.textContent || '').toContain('Unable to confirm your saved answers yet');
+    }, { timeout: 2500 });
+    expect(srv.answers.get(1)).toBeUndefined();
+    expect(document.body.textContent || '').not.toMatch(/All answers saved|Saved at /i);
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: window.parent as unknown as MessageEventSource,
+        data: { type: 'mock-flush' },
+      }));
+    });
+    await waitFor(() => {
+      const found = postSpy.mock.calls.map((c) => c[0] as { type?: string }).find((m) => m?.type === 'mock-flushed');
+      if (!found) throw new Error('mock-flushed not received');
+    }, { timeout: 2500 });
+    const msg = postSpy.mock.calls.map((c) => c[0] as { type?: string; unsaved?: number }).find((m) => m?.type === 'mock-flushed')!;
+    expect(msg.unsaved).toBeGreaterThan(0);
+    expect(srv.answers.get(1)).toBeUndefined();
+    expect(srv.writePaths.some((p) => p.startsWith('PATCH '))).toBe(false);
+    expect(document.body.textContent || '').not.toMatch(/All answers saved|Saved at /i);
+    view.unmount();
+    cleanup();
   });
 });

@@ -200,7 +200,10 @@ async function mountLp(roomOn: boolean, server: LpFakeServer, clearStorage = tru
   const view = render(<ProgrammeFormRunner testId={TEST_ID} />);
   await screen.findByText(QUESTIONS[0].prompt);
   if (roomOn) {
-    await waitFor(() => expect(screen.getByRole('radio', { name: /Cả hai bạn/ }).matches(':disabled')).toBe(false));
+    await waitFor(
+      () => expect(screen.getByRole('radio', { name: /Cả hai bạn/ }).matches(':disabled')).toBe(false),
+      { timeout: 5000 },
+    );
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
   return view;

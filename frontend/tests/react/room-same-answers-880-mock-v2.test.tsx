@@ -325,7 +325,7 @@ describe('Mục 880 (D-1118) — Thi thử (thư 2255 §2)', () => {
       expect(newFinal).toEqual(oldFinal);
       expect(newFinal.task2.endsWith(' ')).toBe(true);
     }
-  }, 25_000);
+  }, Math.max(25_000, SEED_COUNT * 4_000));
 
   it('Writing: pagehide + offline->online on BOTH rooms, 503 retry, reload recovery, and time-up collect keeps Task 2', async () => {
     for (const flagOn of [false, true]) {

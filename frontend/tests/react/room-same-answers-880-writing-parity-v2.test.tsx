@@ -234,8 +234,8 @@ afterEach(() => {
   delete (window as any).WritingSubmitReceipt;
 });
 
-describe('Mục 880 (D-1118) — Writing legacy vs WritingExamRoom parity (#10159)', () => {
-  it('Immediate submit preserves leading/trailing spaces, curly quotes, \\n\\n in BOTH rooms', async () => {
+describe('Mục 880 (D-1118) — Writing legacy helpers (saveDraft/keepModalLocalDraft) vs WritingExamRoom parity (#10159)', () => {
+  it('Immediate submit preserves leading/trailing spaces, curly quotes, \\n\\n (legacy helper call vs new UI submit)', async () => {
     // 1) Legacy room (`writing-behavior.tsx`)
     const legacyId = nextId('leg-imm');
     const legacy = mountLegacy(legacyId);
@@ -259,7 +259,7 @@ describe('Mục 880 (D-1118) — Writing legacy vs WritingExamRoom parity (#1015
     expect(fresh.submitted[0]).toBe(legacy.submitted[0]);
   });
 
-  it('Auto-save while typing (3s debounce) saves verbatim text in BOTH rooms', async () => {
+  it('Auto-save while typing (legacy saveDraft call vs new room 3s debounce) saves verbatim text', async () => {
     // 1) Legacy `saveDraft`
     const legacyId = nextId('leg-as');
     const legacy = mountLegacy(legacyId);
@@ -282,7 +282,7 @@ describe('Mục 880 (D-1118) — Writing legacy vs WritingExamRoom parity (#1015
     expect(fresh.saved).toEqual(['new room autosave draft ']);
   });
 
-  it('Submit 503 auto-retries after SUBMIT_RETRY_MS (5s) and offline -> online recovers cleanly', async () => {
+  it('Submit 503 auto-retries after SUBMIT_RETRY_MS (5s) and offline -> online recovers cleanly (legacy helper vs new UI)', async () => {
     // 1) Legacy room: submit 503 keeps editor text + local draft for retry
     const legacyId = nextId('leg-503');
     const legacy = mountLegacy(legacyId, { failSubmit503: 1 });
@@ -314,7 +314,7 @@ describe('Mục 880 (D-1118) — Writing legacy vs WritingExamRoom parity (#1015
     expect(fresh.submitted).toEqual(['retry-essay-new ']);
   });
 
-  it('pagehide keeps local copy and reload restores verbatim unsaved text in BOTH rooms', async () => {
+  it('pagehide keeps local copy and reload restores verbatim unsaved text (legacy keepModalLocalDraft call vs new room)', async () => {
     // 1) Legacy room local draft restore on reopen
     const legacyId = nextId('leg-reload');
     const leg1 = mountLegacy(legacyId);
@@ -347,7 +347,7 @@ describe('Mục 880 (D-1118) — Writing legacy vs WritingExamRoom parity (#1015
     expect(box2.value).toBe('new unsaved reload ');
   });
 
-  it('Out-of-order saves keep latest text in BOTH rooms', async () => {
+  it('Out-of-order saves keep latest text (legacy saveDraft call vs new room)', async () => {
     // 1) Legacy room serial queue keeps newest text on server
     const legacyId = nextId('leg-ooo');
     const legacy = mountLegacy(legacyId, { delayFirstSave: true });

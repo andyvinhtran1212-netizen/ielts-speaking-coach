@@ -173,8 +173,6 @@ type RenderedQuestion = {
   imageUrl: string;
 };
 
-/** "Đáp án đúng: …" and "Đáp án chuẩn: …" lines the learner reads after an answer. */
-/** "Đáp án đúng: …", "Đáp án chuẩn: …" and question explanation lines read after an answer. */
 function explainTexts() {
   const known = new Set(['harbor = bến cảng.', 'Chấp nhận harbor hoặc harbor’s.', 'meadow = đồng cỏ.']);
   return Array.from(document.querySelectorAll('p'))
@@ -182,6 +180,7 @@ function explainTexts() {
     .filter((text) => known.has(text));
 }
 
+/** "Đáp án đúng: …" and "Đáp án chuẩn: …" lines the learner reads after an answer. */
 function answerNotes() {
   return Array.from(document.querySelectorAll('p'))
     .map((p) => (p.textContent || '').trim())
@@ -333,10 +332,16 @@ async function playQuizRun(
   server.releaseHeld();
   await waitFor(() => expect(server.endBodies.length).toBeGreaterThanOrEqual(1));
   await screen.findByRole('heading', { name: /Hoàn tất phiên!|Xong phiên/ });
+  const showAllBtn = screen.queryByRole('button', { name: /^Hiện tất cả/ });
+  if (showAllBtn) fireEvent.click(showAllBtn);
+  const knownExplains = new Set(['harbor = bến cảng.', 'Chấp nhận harbor hoặc harbor’s.', 'meadow = đồng cỏ.']);
+  const reviewExplains = Array.from(document.querySelectorAll('.qz-review-item p'))
+    .map((p) => (p.textContent || '').trim())
+    .filter((text) => knownExplains.has(text));
   accuracy = accuracyText();
   const snap = server.quizSnapshot();
   unmount();
-  return { snap, rendered, milestones, accuracy, sawWordCardExampleAudio, usedCheckButton, usedSaiButton };
+  return { snap, rendered, milestones, reviewExplains, accuracy, sawWordCardExampleAudio, usedCheckButton, usedSaiButton };
 }
 
 beforeAll(() => {
@@ -555,6 +560,8 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       const newRun = await playQuizRun(true, { seed });
       cleanup();
       expect(newRun.milestones).toEqual(oldRun.milestones);
+      expect(newRun.reviewExplains).toEqual(oldRun.reviewExplains);
+      expect(newRun.reviewExplains.length).toBeGreaterThanOrEqual(1);
       expect(oldRun.accuracy).toMatch(/%$/);
       expect(newRun.accuracy).toBe(oldRun.accuracy);
       seen.push(...oldRun.milestones.flatMap((m) => m.answerNotes));
