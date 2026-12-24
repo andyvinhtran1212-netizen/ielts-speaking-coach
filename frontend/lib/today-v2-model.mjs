@@ -179,7 +179,10 @@ function normalizeRepeatError(value) {
   const of = countOf(row?.of);
   const total = countOf(row?.total_errors);
   if (!row || !label || !count || !of || total === null) return null;
-  return { label, count, of, totalErrors: total, reviewHref: safePath(row.review_href) };
+  return {
+    label, count, of, totalErrors: total, reviewHref: safePath(row.review_href),
+    practiceUnread: row.practice_events_unavailable === true,
+  };
 }
 
 function normalizeNextLesson(value) {

@@ -24,6 +24,8 @@ def db(monkeypatch):
     fake = _DB()
     for module in (directory, learner_attention, staff_scope, admin_learner_attempts):
         monkeypatch.setattr(module, "supabase_admin", fake)
+    # Practice rows are read through kp_evidence's own client.
+    monkeypatch.setattr("services.kp_evidence.supabase_admin", fake)
     monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
     monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
     monkeypatch.setattr(mod, "require_admin", AsyncMock(return_value={"id": U_ADMIN}))
@@ -203,6 +205,17 @@ def test_a_failed_insight_is_null_and_named(db):
     out = _attempts(f"u-{U_LAN}")
     assert out["weak_grammar_groups"] is None and out["sources_failed"] == ["weak_grammar_groups"]
     assert len(out["items"]) == 10
+
+
+def test_unread_practice_is_named_not_shown_as_a_weakness_list(db):
+    from services.grammar_content import grammar_service
+    slug = next(iter(grammar_service.articles_by_slug))
+    db.rows["grammar_recommendations"] = [
+        {"id": f"g{n}", "user_id": U_LAN, "recommended_slug": slug, "created_at": _ago(days=n)} for n in (1, 2)]
+    assert _attempts(f"u-{U_LAN}")["weak_grammar_groups"]
+    db.fail.add("kp_evidence")
+    out = _attempts(f"u-{U_LAN}")
+    assert out["weak_grammar_groups"] is None and out["sources_failed"] == ["weak_grammar_groups"]
 
 
 def test_an_unknown_status_is_other_never_a_guess(db):

@@ -147,7 +147,14 @@ it('repeat_error renders distinct-session frequency, review link, and hides when
   expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
   expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
   expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/grammar?mode=learning#diem-can-cung-co');
+  expect(within(block).queryByText(/Chưa đọc được/)).toBeNull();
   view.unmount();
+
+  const unread = mount(payload({
+    repeat_error: { label: 'Mạo từ', count: 1, of: 4, review_href: null, total_errors: 2, practice_events_unavailable: true },
+  }));
+  expect(await screen.findByText(/Chưa đọc được kết quả luyện tập gần đây/)).toBeTruthy();
+  unread.unmount();
 
   mount(payload({ repeat_error: null }));
   await screen.findByRole('heading', { level: 1 });

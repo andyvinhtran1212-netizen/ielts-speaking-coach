@@ -17,6 +17,8 @@ export function normalizePersonalRoadmap(value) {
   if (!raw || (raw.mode !== 'static' && raw.mode !== 'personal') || !Array.isArray(raw.nodes)) {
     throw new Error('invalid-personal-roadmap');
   }
+  // The backend could not read the evidence: that is a failure, not "no data yet".
+  if (raw.unavailable === true) throw new Error('personal-roadmap-unavailable');
   if (raw.mode === 'static') {
     if (raw.nodes.length) throw new Error('invalid-personal-roadmap');
     return { mode: 'static', weakCount: 0, nodes: [] };

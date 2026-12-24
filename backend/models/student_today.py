@@ -44,6 +44,8 @@ class TodayRepeatError(BaseModel):
     of: int
     review_href: Optional[str] = None
     total_errors: int
+    # True when recent practice could not be read, so corrected errors may still be listed.
+    practice_events_unavailable: bool = False
 
 
 class TodayReturningLast(BaseModel):

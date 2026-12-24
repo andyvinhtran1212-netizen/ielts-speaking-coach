@@ -295,7 +295,7 @@ def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
     if not person.user:
         return None
     uid = str(person.user["id"])
-    areas, _rows = grammar_weak_areas.load_weak_areas_for_user(
+    areas, _rows, practice_unavailable = grammar_weak_areas.load_weak_areas_for_user_with_status(
         supabase_admin,
         uid,
         now=now,
@@ -307,6 +307,10 @@ def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
         ),
         get_article=grammar_service.get_article_by_slug,
     )
+    if practice_unavailable:
+        # Named in ``sources_failed`` by the caller: without the practice rows
+        # the list would show errors the learner has already corrected.
+        raise kp_evidence.KPEvidenceReadError("practice events unavailable")
     return areas
 
 

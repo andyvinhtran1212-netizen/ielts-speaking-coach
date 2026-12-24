@@ -119,5 +119,7 @@ export type RepeatErrorItem = {
 export type RepeatErrorsPayload = {
   cohort_id: string;
   window_days: number;
+  /** Recent practice could not be read: learners who already corrected an error may still be counted. */
+  practice_events_unavailable?: boolean;
   items: RepeatErrorItem[];
 };

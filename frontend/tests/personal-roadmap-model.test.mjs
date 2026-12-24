@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 
 import { normalizePersonalRoadmap } from '../lib/personal-roadmap-model.mjs';
 
+test('an unread roadmap is an error, not an empty roadmap', () => {
+  assert.throws(
+    () => normalizePersonalRoadmap({ mode: 'static', nodes: [], unavailable: true }),
+    /personal-roadmap-unavailable/,
+  );
+});
+
 describe('personal roadmap canonical payload', () => {
   test('giữ thứ tự prerequisite, status và weak count từ backend', () => {
     const data = normalizePersonalRoadmap({

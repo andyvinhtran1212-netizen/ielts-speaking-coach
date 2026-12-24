@@ -303,6 +303,7 @@ function RepeatError({ today }: { today: Today }) {
     <Section title="Lỗi đang lặp lại">
       <p className={styles.itemTitle}>{error.label}</p>
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
+      {error.practiceUnread ? <p className={styles.meta}>Chưa đọc được kết quả luyện tập gần đây, nên lỗi này có thể bạn đã sửa. Tải lại trang để thử lại.</p> : null}
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary">Ôn 10 phút</Button> : null}
         {GRAMMAR_ERRORS ? <a className={`${styles.link} ${styles.standalone}`} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}

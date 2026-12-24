@@ -138,7 +138,10 @@ def test_dashboard_filters_by_canonical_eligibility_before_recent_limit_and_pres
 
 def test_empty_canonical_catalog_offers_no_historical_links(monkeypatch):
     result, _ = run_dashboard(monkeypatch, {}, history({}))
-    assert result == {"grammar_focus_this_week": [], "weak_areas": [], "recently_viewed": [], "saved_articles": []}
+    assert result == {
+        "grammar_focus_this_week": [], "weak_areas": [], "practice_events_unavailable": False,
+        "recently_viewed": [], "saved_articles": [],
+    }
 
 
 @pytest.mark.parametrize("row_cap", [2, 3])

@@ -413,7 +413,7 @@ def get_recent_grammar_practice_events_for_users(
     db=None,
 ) -> dict[str, list[dict]]:
     """Batched read of direct grammar practice `kp_evidence` rows across many
-    learners since `since_iso`. Best-effort: returns {} on any DB/schema error."""
+    learners since `since_iso`. Raises KPEvidenceReadError on any DB/schema error."""
     ids = list(dict.fromkeys(str(uid) for uid in user_ids if uid))
     if not ids:
         return {}

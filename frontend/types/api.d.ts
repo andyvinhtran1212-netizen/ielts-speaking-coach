@@ -28926,6 +28926,11 @@ export interface components {
             review_href?: string | null;
             /** Total Errors */
             total_errors: number;
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
         };
         /** TodayResumeItem */
         TodayResumeItem: {

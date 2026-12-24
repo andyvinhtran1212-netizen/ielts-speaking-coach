@@ -268,6 +268,9 @@ def test_grammar_practice_events_f3_sets_unavailable_in_class_weak_areas_and_tod
         today._today_thread.now = None
     assert rep is not None
     assert rep["practice_events_unavailable"] is True
+    # The response model must not drop the flag on the way out.
+    from models.student_today import TodayRepeatError
+    assert TodayRepeatError(**rep).model_dump()["practice_events_unavailable"] is True
 
     # Truly empty kp_evidence -> unavailable is False
     ok_db = _FakeDB({"kp_evidence": []})
