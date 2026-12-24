@@ -16,6 +16,8 @@
 //   < 50 ký tự    → silent, không ghi log
 //   50–200 ký tự  → allow + POST /paste-log với blocked:false
 //   > 200 ký tự   → preventDefault() + alert + POST /paste-log với blocked:true
+//   chữ vừa cắt/chép từ chính bài hoặc dàn ý đang viết → allow, không ghi log,
+//   mọi độ dài (FREETRIAL-0047 FR-019, Q-9 bổ sung 24/12/2026)
 // Thresholds là cổng đánh giá: thay đổi chúng phá test.
 //
 // SUBMIT PHẢI GỬI essay_text TƯỜNG MINH (requirement 3). Backend coi essay_text
@@ -101,6 +103,7 @@ import {
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
 import { saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
+import { createOwnTextMemory, normalizeLineBreaks, selectedText, type OwnTextMemory } from '@/lib/writing-own-text-paste.mjs';
 import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
@@ -131,6 +134,8 @@ type ModalState = {
   room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
   /** The question before a timed assignment starts: being prepared (no dialog yet) or on screen. */
   timedStart: { dialog: { close: () => void } | null; showReady: () => void } | null;
+  /** The last piece copied or cut from the essay box while this answer is open. */
+  ownText: OwnTextMemory;
   /** `updated_at` of the server draft the textarea text is based on (R119). */
   draftBase: string | null;
   /** An unchosen tab copy must survive while the editor displays different text. */
@@ -188,7 +193,7 @@ function createModalState(page: PageState): ModalState {
     page,
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
-    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null, timedStart: null,
+    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null, timedStart: null, ownText: createOwnTextMemory(),
     draftBase: null, draftRecovery: null, selfPractice: null, composeScratchpad: false, elapsedInterval: null,
   };
 }
@@ -571,7 +576,9 @@ function readOutlineDomValues(ms?: ModalState) {
   };
 }
 
+// Every way in and out of an answer comes through here, so what was copied in it is forgotten here too.
 function resetOutlinePanel(ms?: ModalState) {
+  ms?.ownText.forget();
   const { panel, thesis, body1, body2, samplesLink } = outlineElements();
   if (ms?.selfPractice) {
     ms.selfPractice.lastOutlineCopy = null;
@@ -2095,12 +2102,20 @@ function startModalCountdown(ms: ModalState, initialSeconds: number) {
   }, 1000);
 }
 
+/** Copied or cut from the essay box, or from an outline that never took outside text. */
+function isOwnWritingText(pasted: string, ms: ModalState): boolean {
+  return ms.ownText.owns(pasted)
+    || Boolean(ms.selfPractice && isOutlineCopyPaste(normalizeLineBreaks(pasted), ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms)));
+}
+
 function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: ListenerRegistrar) {
+  for (const evName of ['copy', 'cut']) on(textarea, evName, () => ms.ownText.remember(textarea));
   on(textarea, 'paste', async (ev: ClipboardEvent) => {
     if (ms.draftRecovery) { ev.preventDefault(); return; }
     const clip = ev.clipboardData || (window as any).clipboardData;
     const pasted = clip ? clip.getData('text') : '';
     const len = (pasted || '').length;
+    if (isOwnWritingText(pasted, ms)) return;
 
     if (len > PASTE_BLOCK_THRESHOLD) {
       ev.preventDefault();
@@ -2123,12 +2138,6 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     }
 
     if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
-      if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
-        if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
-          ms.selfPractice.lastOutlineCopy = null;
-        }
-        return;
-      }
       recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
@@ -3725,6 +3734,8 @@ export function WritingBehavior() {
         for (const evName of ['copy', 'cut'] as const) {
           on(fieldEl, evName, () => {
             if (!ms.selfPractice || ms.dead) return;
+            // Copying with nothing selected leaves the clipboard as it was.
+            if (ms.selfPractice.lastOutlineCopy && !selectedText(fieldEl)) return;
             const copied = extractCopiedOutlineText(fieldEl, document);
             if (!copied) return;
             ms.selfPractice.lastOutlineCopy = {
@@ -3740,6 +3751,7 @@ export function WritingBehavior() {
           const clip = ev.clipboardData || (window as any).clipboardData;
           const pasted = clip ? clip.getData('text') : '';
           const len = (pasted || '').length;
+          if (isOwnWritingText(pasted, ms)) return;
           if (len > PASTE_BLOCK_THRESHOLD) {
             ev.preventDefault();
             showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự vào dàn ý. Bạn hãy tự ghi ý chính.');
@@ -3747,12 +3759,6 @@ export function WritingBehavior() {
             return;
           }
           if (len >= PASTE_LOG_THRESHOLD) {
-            if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
-              if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
-                ms.selfPractice.lastOutlineCopy = null;
-              }
-              return;
-            }
             ms.selfPractice.outlineHasExternalPaste = true;
             if (ms.accountId && isActiveSelfPracticeTask2(ms)) {
               writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues(ms));
