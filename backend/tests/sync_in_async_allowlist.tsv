@@ -14,38 +14,12 @@
 # stale entries removed or shrunk; the rows below the existing order marked
 # 'Existing staging #NNNN' are debt that was already on staging, not new code.
 main.py::get_topics::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
-routers/admin/_common.py::_generate_questions_for_topic::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/_common.py::_generate_questions_for_topic::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/_common.py::_replace_topic_questions_with_visibility_swap::db.execute	7	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/users_stats.py::admin_cleanup_e2e_session::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/users_stats.py::admin_cleanup_e2e_session::storage.remove	1	G5	Existing sync Storage network call; offload in G5.
-routers/admin/vocab.py::admin_create_lemma_override::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/vocab.py::admin_create_lemma_override::services.lemmatizer.reload_overrides	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_delete_d1_question::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/vocab.py::admin_delete_lemma_override::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/vocab.py::admin_delete_lemma_override::services.lemmatizer.reload_overrides	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_patch_d1_question::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/users_stats.py::admin_set_user_role::routers.admin.users_stats._committed_role_change	1	G5	Existing staging #1928 role-RPC recovery helper reaches blocking I/O; offload caller in G5.
-routers/admin/users_stats.py::admin_set_user_role::routers.admin.users_stats._demotion_may_be_unrevoked	1	G5	Existing staging #1928 role-RPC recovery helper reaches blocking I/O; offload caller in G5.
-routers/admin/users_stats.py::admin_set_user_role::services.staff_security.set_staff_privilege	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/vocab.py::admin_set_vocab_flag::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::bulk_add_topics::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::bulk_add_topics::routers.admin._common._serialize_topics_with_metadata	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::bulk_delete_topics::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::bulk_generate_topic_questions::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_codes.py::code_usage::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_codes.py::code_usage::routers.admin.access_codes._aggregate_usage_for_users	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::code_usage::routers.admin.access_codes._usage_paged	2	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::create_topic::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::create_topic::routers.admin._common._serialize_topics_with_metadata	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::create_topic_question::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::create_topic_question::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::dashboard_reading_attempts::services.admin_reading_dashboard.compute_reading_attempts_dashboard	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::delete_access_code::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::delete_access_code::routers.admin._audit_entitlement	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::delete_topic::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::delete_topic_question::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::delete_topic_question::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::foot_traffic::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_codes.py::generate_access_codes::routers.admin._audit_entitlement	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::generate_access_codes::services.access_code_gen.insert_with_unique_codes	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
@@ -63,8 +37,6 @@ routers/admin/access_codes.py::list_access_codes::services.access_code_permissio
 routers/admin/access_codes.py::list_unassigned_codes::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::patch_access_code::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::patch_access_code::routers.admin._audit_entitlement	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::patch_topic::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::patch_topic::routers.admin._common._serialize_topics_with_metadata	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::reassign_code::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::reassign_code::routers.admin.access_code_admin._activate_user_for_code	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::reassign_code::routers.admin.access_code_admin._assign_user_to_code	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
@@ -75,9 +47,6 @@ routers/admin/access_code_admin.py::refill_code::routers.admin._audit_entitlemen
 routers/admin/access_code_admin.py::refill_code::routers.admin.access_code_admin._issue_code_and_assign	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::remove_user_from_code::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::remove_user_from_code::routers.admin._audit_entitlement	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::render_topic_question_audio::db.execute	4	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::update_topic_question::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::update_topic_question::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::usage_by_user::routers.admin.access_codes._aggregate_usage_for_users	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::usage_by_user::routers.admin.access_codes._usage_paged	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin_class_assignments.py::assignment_tally::db.execute	4	G6	Existing inline sync DB execution; offload in G6.
@@ -154,18 +123,6 @@ routers/admin_class_assignments.py::update_assignment::db.execute	1	G6	Existing 
 routers/admin_class_assignments.py::update_assignment_due::routers.admin_class_assignments._require_cohort	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::update_assignment_due::services.class_assignment_service.change_assignment_due_at	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::update_assignment_due::services.class_assignment_service.log_class_action	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_lessons.py::create_lesson::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_class_lessons.py::create_lesson::routers.admin_class_lessons._require_cohort	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_lessons.py::delete_lesson::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_class_lessons.py::update_lesson::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_courses.py::create_course::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_courses.py::update_course::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_exam_content.py::restore_paper_policy::services.mock_paper_policy.mutate	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_exam_content.py::set_cohorts::services.exam_content_service.set_cohorts	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_exam_content.py::set_course_level::services.exam_content_service.set_course_level	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_exam_content.py::set_public_visibility::services.exam_content_service.set_public_visibility	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_exam_content.py::set_status::services.exam_content_service.set_status	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_flags.py::patch_flag::services.runtime_flags.set_flag	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 routers/admin_instructor_queue.py::claim_review::services.instructor_workflow.claim	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_instructor_queue.py::deliver_review::services.instructor_workflow.deliver	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_instructor_queue.py::get_queue::services.instructor_workflow.get_queue	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -185,9 +142,6 @@ routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_coun
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_reading_attempt_window	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_select	8	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::services.class_membership_service.active_memberships_for_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_quiz.py::delete_bank::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_quiz.py::import_bank::services.quiz_import.import_quiz_file	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_quiz.py::update_bank::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_reading.py::_commit_l3_parsed::db.execute	11	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_reading.py::admin_delete_diagram_image::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_reading.py::admin_delete_diagram_image::routers.admin_reading._fetch_question_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -216,23 +170,6 @@ routers/admin_reading.py::import_reading_content::db.execute	5	G6	Existing inlin
 routers/admin_reading.py::import_reading_content::routers.admin_reading._check_image_url_reachable	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_reading.py::list_reading_content::db.execute	3	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_reading.py::list_reading_content::routers.admin_reading._l3_test_rows	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_staff_security.py::admin_revoke_staff_sessions::services.staff_security.read_privilege_row	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_staff_security.py::admin_set_staff_active::routers.admin_staff_security._reban_if_still_suspended	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_staff_security.py::admin_set_staff_active::services.staff_security.read_privilege_row	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_staff_security.py::admin_set_staff_active::services.staff_security.set_staff_privilege	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_students.py::create_student::services.student_service.create_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_students.py::delete_student::services.student_service.archive_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_students.py::import_students_csv::services.student_service.bulk_import_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_students.py::restore_student::services.student_service.restore_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_students.py::update_student::services.student_service.update_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_topics.py::create_topic::services.topic_service.create_topic	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_topics.py::delete_topic::services.topic_service.delete_topic	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_topics.py::update_topic::services.topic_service.update_topic	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_vocab.py::bulk_delete_vocab::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_vocab.py::delete_vocab::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_vocab.py::import_vocab_word::services.vocab_import.import_vocab_file	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_vocab.py::update_vocab::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_vocab.py::update_vocab::services.topic_service.resolve_topic_id_for_category	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::bulk_mark_delivered::routers.admin_writing._deliver_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::create_essay::services.access_code_permissions.get_student_access_code_permissions	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::create_essay::services.access_code_permissions.student_has_writing_assignment	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -855,7 +792,6 @@ services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_serv
 services/rate_limit.py::rate_limit_exercise.decorator.wrapper::services.rate_limit.enforce_exercise_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/rate_limit.py::rate_limit_flashcard.decorator.wrapper::services.rate_limit.enforce_flashcard_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/staff_guard.py::resolve_staff::services.staff_guard.lookup_role	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
-services/staff_security.py::record_revocation::services.staff_security._record_over_rest	1	G7	Existing staging #1928 revocation write (formerly under revoke_and_record) reaches blocking I/O; offload in G7.
 services/tts_audio.py::get_or_create_audio::services.tts_audio.audio_exists	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/tts_audio.py::get_or_create_audio::services.tts_audio.upload_mp3	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/vocab_extractor.py::extract_vocab::anthropic.Anthropic.messages.create	1	G2	Existing sync AI client call; offload in G2.

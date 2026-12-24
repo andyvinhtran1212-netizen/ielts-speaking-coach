@@ -66,7 +66,8 @@ async def patch_flag(
     admin = await require_admin(authorization)
     if not _KEY_RE.match(key):
         raise HTTPException(422, "Flag key phải khớp ^[a-z0-9][a-z0-9_.-]{0,63}$")
-    stored = runtime_flags.set_flag(
+    stored = await asyncio.to_thread(
+        runtime_flags.set_flag,
         key, body.enabled, note=body.note, updated_by=admin.get("id"),
     )
     return {"flag": stored, "effective_within_seconds": 15}

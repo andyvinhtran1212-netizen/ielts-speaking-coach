@@ -111,3 +111,23 @@ it('localizes metric tiles and section headings in Vietnamese while keeping flow
   }
   expect(screen.queryByRole('heading', { name: 'Activity' })).toBeNull();
 });
+
+it('says which numbers and word names could not be read instead of showing none (849)', async () => {
+  const get = (window as any).api.get;
+  (window as any).api.get = vi.fn(async (url: string) => {
+    if (url === '/admin/vocab/stats') {
+      return { vocab_bank_total: 120, fp_reports_total: null, fp_rate_percent: null, users_with_vocab_enabled: 18, failures: ['fp_reports_total'] };
+    }
+    const body = await get(url);
+    body.stats.engagement.top_reviewed_words = [
+      { headword: null, headword_lookup_failed: true, review_count: 9 },
+      { headword: null, headword_lookup_failed: true, review_count: 7 },
+    ];
+    return body;
+  });
+  render(<AdminVocabStats />);
+  expect(await screen.findAllByText('Chưa đọc được tên từ')).toHaveLength(2);
+  expect(screen.queryByText('Chưa có lượt ôn trong khoảng thời gian này.')).toBeNull();
+  expect(screen.getByText(/Số hiện dấu — là số chưa đọc được/)).toBeTruthy();
+  expect(screen.getByText('120')).toBeTruthy();
+});

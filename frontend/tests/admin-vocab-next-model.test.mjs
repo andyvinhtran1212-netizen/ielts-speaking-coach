@@ -22,7 +22,7 @@ const flashcardPayload = {
 describe('Admin Vocabulary canonical payload models', () => {
   test('accepts exact backend Vocab fields and preserves zero', () => {
     assert.deepEqual(normalizeVocabStatsPayload({ vocab_bank_total: 0, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 0 }), {
-      vocab_bank_total: 0, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 0,
+      vocab_bank_total: 0, fp_reports_total: 0, fp_rate_percent: 0, users_with_vocab_enabled: 0, failures: [],
     });
     assert.equal(normalizeVocabStatsPayload({ vocab_bank_total: 1 }), null);
   });

@@ -161,7 +161,8 @@ it('the title opens the prompt, keeps the list, and closing goes back', async ()
   expect(new URLSearchParams(window.location.search).get('prompt')).toBe('p-open');
   expect(new URLSearchParams(window.location.search).get('task')).toBe('task1_academic');
   expect(within(dialog).getByRole('link', { name: 'Viết tiếp' }).getAttribute('href')).toBe('/writing/dashboard?self_practice_prompt_id=p-open');
-  expect(post).toHaveBeenCalledTimes(1);
+  // Sent from an effect, after the dialog is already on the page.
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post).toHaveBeenCalledWith('/api/analytics/events', { event_name: 'prompt_bank_view', event_data: { prompt_id: 'p-open', task_type: 'task1_academic' } });
   fireEvent.error(within(dialog).getByRole('img'));
   expect(within(dialog).getByText('Không tải được hình của đề này.')).toBeTruthy();

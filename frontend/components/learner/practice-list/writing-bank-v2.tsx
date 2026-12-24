@@ -76,7 +76,7 @@ function PromptDialog({ prompt, row, onClose, onReload }: {
       )}
     >
       {noImage ? (
-        <Notice kind="warning" live="status" action={<Button variant="secondary" size="sm" onClick={onReload}>Tải lại hình</Button>}>
+        <Notice kind="warning" live="status" action={<Button variant="secondary" onClick={onReload}>Tải lại hình</Button>}>
           Không tải được hình của đề này.
         </Notice>
       ) : prompt.prompt_image_url ? (
@@ -175,7 +175,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
             kind="warning"
             live="status"
             className={listStyles.notice}
-            action={<Button variant="secondary" size="sm" onClick={closePrompt}>Xem cả kho đề</Button>}
+            action={<Button variant="secondary" onClick={closePrompt}>Xem cả kho đề</Button>}
           >
             Không tìm thấy đề trong liên kết này. Có thể đề đã được gỡ.
           </Notice>
@@ -185,7 +185,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
             kind={eligibility ? 'info' : 'warning'}
             live="status"
             className={listStyles.notice}
-            action={eligibility ? undefined : <Button variant="secondary" size="sm" onClick={retry}>Thử lại</Button>}
+            action={eligibility ? undefined : <Button variant="secondary" onClick={retry}>Thử lại</Button>}
           >
             {[note, creditNote].filter(Boolean).join(' ')}
           </Notice>
