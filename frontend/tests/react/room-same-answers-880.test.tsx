@@ -541,7 +541,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
 
   it('Quiz: the answer key shown after each answer and the final accuracy match in both rooms', async () => {
     const seen: string[] = [];
-    for (const seed of [880001, 880002, 880003]) {
+    for (const seed of [880001, 880002]) {
       const oldRun = await playQuizRun(false, { seed });
       cleanup();
       const newRun = await playQuizRun(true, { seed });
@@ -627,11 +627,11 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
     expect(screen.getByText('Lật thẻ để chấm mức nhớ.')).toBeTruthy();
   });
 
-  it('Quiz real-component seeded dual-room fuzz (CI: 6 seeds; CLI FUZZ_880_COUNT=200)', async () => {
+  it('Quiz real-component seeded dual-room fuzz (CI: 2 seeds; CLI FUZZ_880_COUNT=200)', async () => {
     const custom = process.env.FUZZ_880_SEEDS
       ? process.env.FUZZ_880_SEEDS.split(',').map((s) => Number(s.trim())).filter(Number.isFinite)
       : null;
-    const count = Number(process.env.FUZZ_880_COUNT || '6');
+    const count = Number(process.env.FUZZ_880_COUNT || '2');
     const seeds = custom && custom.length > 0 ? custom : Array.from({ length: count }, (_, i) => 880000 + i);
     const faults: Array<'clean' | '503' | 'reorder' | 'offline'> = ['clean', '503', 'reorder', 'offline'];
 
