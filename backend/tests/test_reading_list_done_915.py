@@ -269,10 +269,12 @@ def test_review_link_skips_attempt_pending_confidence_capture(monkeypatch):
     }
     out, _ = _call_list(monkeypatch, tables)
     by_id = {it["id"]: it for it in out["items"]}
-    assert by_id["t-fallback"]["user_best_score"] == 37
+    # Mục 922 · D-1194: attempts awaiting confidence capture are excluded from
+    # user_best_score as well as user_latest_attempt_id while staying counted.
+    assert by_id["t-fallback"]["user_best_score"] == 30
     assert by_id["t-fallback"]["user_submitted_attempt_count"] == 2
     assert by_id["t-fallback"]["user_latest_attempt_id"] == "old-captured"
 
-    assert by_id["t-all-blocked"]["user_best_score"] == 33
+    assert by_id["t-all-blocked"]["user_best_score"] is None
     assert by_id["t-all-blocked"]["user_submitted_attempt_count"] == 1
     assert by_id["t-all-blocked"]["user_latest_attempt_id"] is None

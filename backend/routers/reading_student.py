@@ -1126,214 +1126,6 @@ def _reading_attempt_time(att: dict, key: str) -> float:
     return dt.timestamp()
 
 
-def _select_reviewable_latest_reading_attempt_ids(
-    submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]],
-    *,
-    sittings_by_id: dict[str, dict] | None = None,
-) -> dict[str, str]:
-    """Return newest review-eligible submitted Reading attempt ID per test.
-
-    Mirrors Listening's ``_select_reviewable_latest_attempt_ids`` (D-1185 /
-    D-1187): reuses the shared mock sitting visibility helpers and skips
-    attempts still pending post-test confidence capture (409 on /review).
-    """
-    from services.mock_exam_service import (
-        is_sitting_result_visible,
-        load_sitting_visibility_by_id,
-    )
-
-    if not submitted_candidates_by_test:
-        return {}
-
-    sitting_ids = sorted({
-        str(att["sitting_id"]).strip()
-        for items in submitted_candidates_by_test.values()
-        for _, att in items
-        if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
-    })
-    resolved_sittings: dict[str, dict] = dict(sittings_by_id) if sittings_by_id is not None else {}
-    if sitting_ids and sittings_by_id is None:
-        try:
-            resolved_sittings = load_sitting_visibility_by_id(sitting_ids, db=supabase_admin)
-        except Exception as exc:
-            logger.warning("[reading] mock_exam_sittings check failed (fail-closed): %s", exc)
-            resolved_sittings = {}
-
-    unsealed_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
-    for tid, items in submitted_candidates_by_test.items():
-        valid = []
-        for rank, att in items:
-            sid = att.get("sitting_id")
-            if sid is not None and str(sid).strip():
-                if not is_sitting_result_visible(resolved_sittings.get(str(sid).strip())):
-                    continue
-            valid.append((rank, att))
-        if valid:
-            unsealed_by_test[tid] = valid
-
-    if not unsealed_by_test:
-        return {}
-
-    explanation_test_ids: set[str] = set()
-    try:
-        exp_rows = (
-            supabase_admin.table("web_explanation_objects")
-            .select("reading_test_id")
-            .in_("reading_test_id", sorted(unsealed_by_test.keys()))
-            .eq("is_current", True)
-            .execute().data
-        ) or []
-        explanation_test_ids = {
-            str(r["reading_test_id"]) for r in exp_rows if r.get("reading_test_id")
-        }
-    except Exception as exc:
-        logger.warning("[reading] explanation objects lookup unavailable: %s", exc)
-        explanation_test_ids = set()
-
-    captured_ids: set[str] = set()
-    capture_lookup_failed = False
-    test_modes: dict[str, str] = {}
-    mock_exams_by_id: dict[str, dict] = {}
-    class_policies: dict[str, dict] = {}
-    test_policy_failed = False
-    mock_policy_failed = False
-    class_policy_failed = False
-
-    if explanation_test_ids:
-        exp_attempts = [
-            att
-            for tid in explanation_test_ids
-            for _, att in unsealed_by_test.get(tid, ())
-        ]
-        exp_attempt_ids = sorted({str(att["id"]).strip() for att in exp_attempts})
-        if exp_attempt_ids:
-            try:
-                for batch_start in range(0, len(exp_attempt_ids), 200):
-                    batch = exp_attempt_ids[batch_start:batch_start + 200]
-                    cap_rows = (
-                        supabase_admin.table("mock_post_test_captures")
-                        .select("reading_attempt_id")
-                        .in_("reading_attempt_id", batch)
-                        .execute().data
-                    ) or []
-                    captured_ids.update(
-                        str(r["reading_attempt_id"])
-                        for r in cap_rows
-                        if r.get("reading_attempt_id")
-                    )
-            except Exception as exc:
-                logger.warning("[reading] captures check failed (fail-closed): %s", exc)
-                captured_ids = set()
-                capture_lookup_failed = True
-
-        try:
-            t_rows = (
-                supabase_admin.table("reading_tests")
-                .select("id,web_explanation_mode")
-                .in_("id", sorted(explanation_test_ids))
-                .execute().data
-            ) or []
-            test_modes = {
-                str(r["id"]): str(r.get("web_explanation_mode") or "disabled")
-                for r in t_rows
-                if r.get("id")
-            }
-        except Exception as exc:
-            logger.warning("[reading] reading_tests policy check failed (fail-closed): %s", exc)
-            test_policy_failed = True
-
-        exp_exam_ids = sorted({
-            str(resolved_sittings[str(att["sitting_id"]).strip()]["mock_exam_id"])
-            for att in exp_attempts
-            if att.get("sitting_id")
-            and resolved_sittings.get(str(att["sitting_id"]).strip(), {}).get("mock_exam_id")
-        })
-        if exp_exam_ids:
-            try:
-                e_rows = (
-                    supabase_admin.table("mock_exams")
-                    .select("id,web_explanation_mode,post_test_capture_required")
-                    .in_("id", exp_exam_ids)
-                    .execute().data
-                ) or []
-                mock_exams_by_id = {str(r["id"]): r for r in e_rows if r.get("id")}
-            except Exception as exc:
-                logger.warning("[reading] mock_exams policy check failed (fail-closed): %s", exc)
-                mock_policy_failed = True
-
-        exp_item_ids = sorted({
-            str(att["class_assignment_item_id"])
-            for att in exp_attempts
-            if not att.get("sitting_id") and att.get("class_assignment_item_id")
-        })
-        if exp_item_ids:
-            try:
-                item_rows: list[dict] = []
-                for batch_start in range(0, len(exp_item_ids), 200):
-                    batch = exp_item_ids[batch_start:batch_start + 200]
-                    item_rows.extend((
-                        supabase_admin.table("class_assignment_items")
-                        .select("id,assignment_id")
-                        .in_("id", batch)
-                        .execute().data
-                    ) or [])
-                assignment_ids = sorted({
-                    str(r["assignment_id"]) for r in item_rows if r.get("assignment_id")
-                })
-                assignments_by_id: dict[str, dict] = {}
-                if assignment_ids:
-                    a_rows = (
-                        supabase_admin.table("class_assignments")
-                        .select("id,content_config")
-                        .in_("id", assignment_ids)
-                        .execute().data
-                    ) or []
-                    assignments_by_id = {str(r["id"]): r for r in a_rows if r.get("id")}
-                for item in item_rows:
-                    assign = assignments_by_id.get(str(item.get("assignment_id") or "")) or {}
-                    policy = (assign.get("content_config") or {}).get("correction_policy") or {}
-                    if policy:
-                        class_policies[str(item["id"])] = policy
-            except Exception as exc:
-                logger.warning("[reading] class assignment policy check failed (fail-closed): %s", exc)
-                class_policy_failed = True
-
-    def _capture_blocked(tid: str, att: dict) -> bool:
-        if tid not in explanation_test_ids:
-            return False
-        aid = str(att["id"]).strip()
-        if not capture_lookup_failed and aid in captured_ids:
-            return False
-        sid = att.get("sitting_id")
-        if sid is not None and str(sid).strip():
-            if capture_lookup_failed or mock_policy_failed:
-                return True
-            exam_id = str(resolved_sittings.get(str(sid).strip(), {}).get("mock_exam_id") or "")
-            exam = mock_exams_by_id.get(exam_id) or {}
-            mode = exam.get("web_explanation_mode") or "disabled"
-            return bool(exam.get("post_test_capture_required")) and mode != "disabled"
-        item_id = att.get("class_assignment_item_id")
-        if item_id:
-            if capture_lookup_failed or class_policy_failed:
-                return True
-            class_policy = class_policies.get(str(item_id))
-            if class_policy:
-                mode = class_policy.get("web_explanation_mode") or "disabled"
-                return bool(class_policy.get("post_test_capture_required", True)) and mode != "disabled"
-        if capture_lookup_failed or test_policy_failed:
-            return True
-        return (test_modes.get(tid) or "disabled") != "disabled"
-
-    selected: dict[str, str] = {}
-    for tid, items in unsealed_by_test.items():
-        for _, att in sorted(items, key=lambda pair: pair[0], reverse=True):
-            if _capture_blocked(tid, att):
-                continue
-            selected[tid] = str(att["id"]).strip()
-            break
-    return selected
-
-
 @router.get("/test", response_model=ReadingTestListResponse)
 async def list_reading_tests(
     module: str | None = Query(default=None),
@@ -1467,12 +1259,6 @@ async def list_reading_tests(
                             idx,
                         )
                         submitted_candidates_by_test.setdefault(tid, []).append((rank, att))
-                    score = att.get("score")
-                    if isinstance(score, (int, float)) and not isinstance(score, bool):
-                        score_int = int(score)
-                        prev = user_best.get(tid)
-                        if prev is None or score_int > prev:
-                            user_best[tid] = score_int
         except Exception as exc:
             logger.warning("[reading] attempts lookup failed: %s", exc)
             attempts_lookup_failed = True
@@ -1482,10 +1268,33 @@ async def list_reading_tests(
             submitted_candidates_by_test.clear()
             in_progress_latest_by_test.clear()
 
-    user_latest_attempt_ids = await asyncio.to_thread(
-        _select_reviewable_latest_reading_attempt_ids,
+    from services.library_attempt_visibility import (
+        latest_reviewable_attempt_id_by_test,
+        select_reviewable_attempt_ids,
+    )
+
+    reviewable_ids = await asyncio.to_thread(
+        select_reviewable_attempt_ids,
         submitted_candidates_by_test,
+        skill="reading",
+        db=supabase_admin,
         sittings_by_id=sittings_by_id,
+    )
+    # Mục 922 · D-1194: evaluate EVERY submitted attempt against reviewable_ids.
+    for tid, items in submitted_candidates_by_test.items():
+        for _, att in items:
+            aid = str(att.get("id") or "").strip()
+            if not aid or aid not in reviewable_ids:
+                continue
+            score = att.get("score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                score_int = int(score)
+                prev = user_best.get(tid)
+                if prev is None or score_int > prev:
+                    user_best[tid] = score_int
+    user_latest_attempt_ids = latest_reviewable_attempt_id_by_test(
+        submitted_candidates_by_test,
+        reviewable_ids,
     )
     now_dt = datetime.now(timezone.utc)
     out_items = []
