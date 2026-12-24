@@ -343,7 +343,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
       {retryHidden ? null : <div className={`lr-card__ans${neutral ? '' : ' is-correct'}`}><span>{neutral ? 'Đáp án tham khảo:' : 'Đáp án:'}</span> <code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.unordered_answer_group ? `{${item.unordered_answer_group.accepted_answers.join(', ')}}` : item.expected || '—'}</code>
         {(() => {
           if (!neutral || webExplanation || item.unordered_answer_group || !item.expected) return null;
-          const alts = (item.alternatives ?? []).filter((alt: string) => Boolean(alt) && alt !== item.expected);
+          const alts = [...new Set<string>((item.alternatives ?? []).filter((alt: string) => Boolean(alt) && alt !== item.expected))];
           return alts.length ? <>{' hoặc '}<small>{alts.join(' hoặc ')}</small></> : null;
         })()}
         {!webExplanation ? <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context}

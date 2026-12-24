@@ -55,7 +55,7 @@ describe('SELFCHECK-ALT-GLUED-1 (Mục 793 · D-994)', () => {
       },
       {
         q_num: 2, self_check: true, correct: null, user_answer: '', expected: 'Westfield ZX4 9QP',
-        alternatives: ['9QP', 'Westfield ZX4 9QP', 'ZX4 9QP'], section: '1', solution: {},
+        alternatives: ['9QP', 'Westfield ZX4 9QP', 'ZX4 9QP', '9QP'], section: '1', solution: {},
       },
       {
         q_num: 3, self_check: true, correct: null, user_answer: '', expected: 'Library',
