@@ -373,7 +373,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
       </Screen>
     );
   }
-  const examName = state.exam.readingTitle || props.code || 'IELTS';
+  const examName = state.exam.examTitle || state.exam.readingTitle || props.code || 'IELTS';
   const sp = selfPacedView(state);
   const closedUnconfirmed = outcome?.outcome === 'closed_unconfirmed';
 

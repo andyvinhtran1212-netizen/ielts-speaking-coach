@@ -176,14 +176,14 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.getAllByText('Đã lưu lúc 10:42').length).toBeGreaterThan(0);
   });
 
-  it('shows "5 minutes left" in words and announces it once', () => {
+  it('shows "Under 5 minutes" in words and announces it once', () => {
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 301, onExpire: vi.fn() } })} />);
-    expect(screen.queryByText('5 minutes left')).toBeNull();
+    expect(screen.queryByText('Under 5 minutes')).toBeNull();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 300, onExpire: vi.fn() } })} />);
     const live = document.querySelector('[aria-live="assertive"]');
-    expect((live)?.textContent).toContain('5 minutes left');
+    expect((live)?.textContent).toContain('Under 5 minutes');
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 299, onExpire: vi.fn() } })} />);
-    expect(screen.getAllByText('5 minutes left')).toHaveLength(2);
+    expect(screen.getAllByText('Under 5 minutes')).toHaveLength(2);
   });
 
   describe('time up and submitting are said by the live region', () => {
@@ -204,7 +204,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
       await show({ timer: timer(-1), submit: submit('submitting') });
       await show({ timer: timer(-2), submit: submit('submitting') });
       await show({ timer: timer(-2), submit: submit('confirmed') });
-      expect(said).toEqual(['5 minutes left', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
+      expect(said).toEqual(['Under 5 minutes', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
       expect(document.querySelector('span[aria-live="assertive"]')).toBe(live);
       watch.disconnect();
       // The box on screen says the same words, so it must not be a live region too.

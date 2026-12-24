@@ -100,6 +100,7 @@ function normalizeExam(raw) {
     : {};
   return Object.freeze({
     listeningTestId: nullableText(exam.listening_test_id),
+    examTitle: text(exam.exam_title),
     readingTestCode: nullableText(exam.reading_test_code),
     readingTitle: text(exam.reading_title),
     writingTask1: normalizePrompt(exam.writing_task1),

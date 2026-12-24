@@ -84,6 +84,7 @@ export interface MockState {
   exam: {
     listeningTestId: string | null;
     readingTestCode: string | null;
+    examTitle?: string;
     readingTitle: string;
     writingTask1: Prompt | null;
     writingTask2: Prompt | null;
@@ -291,7 +292,7 @@ function WaitingRoom({ state, code, onStart, starting, startError }: {
   startError: string | null;
 }) {
   const retake = state.examMode === 'retake';
-  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.readingTitle || code || 'IELTS'}`;
+  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.examTitle || state.exam.readingTitle || code || 'IELTS'}`;
   const message = retake
     ? 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.'
     : state.activeSection === 'not_started'

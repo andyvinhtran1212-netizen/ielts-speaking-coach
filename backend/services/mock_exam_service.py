@@ -382,6 +382,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
     assigned = sitting.get("assigned_skills")
     available = set(assigned) if assigned is not None else {*_LRW_ORDER, "speaking"}
     out: dict = {
+        "exam_title": exam.get("title"),
         "listening_test_id": exam.get("listening_test_id") if "listening" in available else None,
         "reading_test_code": None,
         "writing_task1": None,
