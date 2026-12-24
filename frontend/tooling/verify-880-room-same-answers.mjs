@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Mục 880 (D-1118) — One-command manual verifier for Quiz (Đợt 1) and
-// Listening Practice / ProgrammeFormRunner (Đợt 2), 200 seeded scenarios each,
-// self-tests, old-vs-old=0 invariant, and byte-for-byte determinism check.
+// Mục 880 (D-1118) — One-command manual verifier for Quiz (Đợt 1),
+// Listening Practice / ProgrammeFormRunner (Đợt 2), and Reading (Đợt 3),
+// 200 seeded scenarios each, self-tests, old-vs-old=0 invariant, and
+// byte-for-byte determinism check.
 
 import {
   runProgrammeSeededFuzz,
   runProgrammeSelfTests880,
+  runReadingSeededFuzz,
+  runReadingSelfTests880,
   runSeededQuizFuzz,
   runSelfTests880,
 } from '../tests/helpers/room-same-answers-880.mjs';
@@ -47,6 +50,17 @@ async function runOnce(args) {
       fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
     };
   }
+  if (args.room === 'all' || args.room === 'reading') {
+    const seeds = args.customSeeds && args.customSeeds.length > 0
+      ? args.customSeeds
+      : Array.from({ length: args.count }, (_, i) => 882000 + i);
+    const selfTests = await runReadingSelfTests880();
+    const fuzz = await runReadingSeededFuzz(seeds);
+    result.reading = {
+      selfTests,
+      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
+    };
+  }
   return result;
 }
 
@@ -65,6 +79,12 @@ if (r1.listeningPractice) {
   console.log(`LP_SELF_TEST_880 PASS: ${[st.caughtDropLastPatch, st.caughtStaleWinsOnReorder].filter(Boolean).length}/2 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
   console.log(`LP_FUZZ_880: total=${r1.listeningPractice.fuzz.total} mismatches=${r1.listeningPractice.fuzz.mismatchCount}`);
   if (!st.passed || r1.listeningPractice.fuzz.mismatchCount > 0) ok = false;
+}
+if (r1.reading) {
+  const st = r1.reading.selfTests;
+  console.log(`RD_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder].filter(Boolean).length}/2 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
+  console.log(`RD_FUZZ_880: total=${r1.reading.fuzz.total} mismatches=${r1.reading.fuzz.mismatchCount}`);
+  if (!st.passed || r1.reading.fuzz.mismatchCount > 0) ok = false;
 }
 if (!ok) {
   console.log(s1);

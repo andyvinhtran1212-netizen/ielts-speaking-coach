@@ -550,6 +550,7 @@ import {
   localCopyKey,
   planLocalCopyReplay,
   readLocalCopy,
+  removeAckedFromCopy,
   writeLocalCopy,
 } from '../../lib/exam-room/local-copy.mjs';
 import { writeSourceGapAnswers } from '../../lib/listening-source-responses.mjs';
@@ -898,6 +899,617 @@ export async function runProgrammeSeededFuzz(seeds) {
     const oldRun = await runProgrammeSeed(seed, { roomOn: false, fault });
     const newRun = await runProgrammeSeed(seed, { roomOn: true, fault });
     const diffs = compareProgrammeSnapshots(`lp-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
+    if (oldRun.localCopyLeftover || newRun.localCopyLeftover) {
+      diffs.push({ dim: 'local_copy_leftover', detail: `old=${oldRun.localCopyLeftover} new=${newRun.localCopyLeftover}` });
+    }
+    if (diffs.length > 0) mismatches.push({ seed, fault, diffs });
+  }
+  return { total: seeds.length, mismatches };
+}
+
+// ── Đợt 3 (Mục 880 · D-1118): Phòng Reading (saveAnswerRoom vs saveAnswerTracked) ──
+import { createReadingSaveCoordinator } from '../../lib/reading-exam-controller.mjs';
+
+export const READING_SURFACE = 'reading';
+export const READING_TEST_ID = 'reading-test-880';
+export const READING_ATTEMPT_ID = 'reading-attempt-880';
+export const READING_OWNER_ID = 'learner-880-reading';
+
+/**
+ * 16 Reading question types (1 question per canonical type from
+ * reading_prose_import._TYPE_LABEL_TO_ENUM + mcq_multi), 100% fabricated content.
+ */
+export const READING_QUESTION_TYPES_880 = Object.freeze([
+  'true_false_not_given',
+  'yes_no_not_given',
+  'mcq_single',
+  'mcq_multi',
+  'matching_headings',
+  'matching_information',
+  'matching_features',
+  'matching_sentence_endings',
+  'sentence_completion',
+  'summary_completion',
+  'notes_completion',
+  'table_completion',
+  'form_completion',
+  'flow_chart_completion',
+  'diagram_label_completion',
+  'short_answer',
+]);
+
+export function buildSyntheticReadingTest(extra = {}) {
+  return {
+    test_id: READING_TEST_ID,
+    title: 'Harbor Lantern Survey 880',
+    test_type: 'mini',
+    time_limit_minutes: 20,
+    total_questions: 16,
+    passages: [
+      {
+        passage_order: 1,
+        title: 'Harbor Signals',
+        body_markdown: 'Paragraph A. Coastal harbors used brass lanterns before electric lamps.\n\nParagraph B. Keepers recorded wind speed beside the pier.\n\nParagraph C. Volunteers restored the glass roof in 2019.',
+      },
+      {
+        passage_order: 2,
+        title: 'Lantern Maintenance',
+        body_markdown: 'Paragraph A. Weekly polishing stopped salt damage on lenses.\n\nParagraph B. Notes were kept inside a dry cedar box.',
+      },
+      {
+        passage_order: 3,
+        title: 'Community Archive',
+        body_markdown: 'Paragraph A. Local students copied harbor charts for public display.\n\nParagraph B. The archive opens every Tuesday morning.',
+      },
+    ],
+    questions: [
+      {
+        q_num: 1,
+        passage_order: 1,
+        question_type: 'true_false_not_given',
+        prompt: 'Brass lanterns were used before electric lamps.',
+      },
+      {
+        q_num: 2,
+        passage_order: 1,
+        question_type: 'yes_no_not_given',
+        prompt: 'The writer claims volunteers neglected the roof.',
+      },
+      {
+        q_num: 3,
+        passage_order: 1,
+        question_type: 'mcq_single',
+        prompt: 'What did keepers record beside the pier?',
+        payload: { options: ['A. Wind speed', 'B. Water depth', 'C. Boat weight', 'D. Fuel price'] },
+      },
+      {
+        q_num: 4,
+        passage_order: 1,
+        question_type: 'mcq_multi',
+        prompt: 'Choose TWO items mentioned in Passage 1.',
+        payload: { options: ['A. Brass lanterns', 'B. Glass roof', 'C. Steam engine', 'D. Stone wall'], template: { choose: 2 } },
+      },
+      {
+        q_num: 5,
+        passage_order: 1,
+        question_type: 'matching_headings',
+        prompt: 'Choose the heading for Paragraph A.',
+        payload: { options: ['i. Early lighting', 'ii. Winter storms', 'iii. Ticket rules'] },
+      },
+      {
+        q_num: 6,
+        passage_order: 1,
+        question_type: 'matching_information',
+        prompt: 'Mention of the year the roof was restored.',
+        payload: { paragraph_labels: ['A', 'B', 'C'] },
+      },
+      {
+        q_num: 7,
+        passage_order: 2,
+        question_type: 'matching_features',
+        prompt: 'Prevents salt damage on lenses.',
+        payload: { options: ['A. Polishing', 'B. Cedar box', 'C. Public chart'] },
+      },
+      {
+        q_num: 8,
+        passage_order: 2,
+        question_type: 'matching_sentence_endings',
+        prompt: 'Maintenance notes were stored',
+        payload: { options: ['A. inside a cedar box.', 'B. beneath the stairs.', 'C. near the gate.'] },
+      },
+      {
+        q_num: 9,
+        passage_order: 2,
+        question_type: 'sentence_completion',
+        prompt: 'Salt damage was avoided by weekly ____.',
+        payload: { word_limit: 'ONE WORD ONLY' },
+      },
+      {
+        q_num: 10,
+        passage_order: 2,
+        question_type: 'summary_completion',
+        prompt: 'Summary blank 10',
+        payload: { template: { summary_text: 'Keepers placed records inside a dry {{10}} box.' } },
+      },
+      {
+        q_num: 11,
+        passage_order: 2,
+        question_type: 'notes_completion',
+        prompt: 'Notes blank 11',
+        payload: { template: { summary_text: 'Care Routine\n- Clean glass every {{11}}' } },
+      },
+      {
+        q_num: 12,
+        passage_order: 3,
+        question_type: 'table_completion',
+        prompt: 'Table blank 12',
+        payload: {
+          template: {
+            heading: 'Archive Hours',
+            headers: ['Day', 'Session'],
+            rows: [['Tuesday', '{{12}}']],
+          },
+        },
+      },
+      {
+        q_num: 13,
+        passage_order: 3,
+        question_type: 'form_completion',
+        prompt: 'Form blank 13',
+        payload: { template: { summary_text: 'Visitor Form\nItem copied: {{13}}' } },
+      },
+      {
+        q_num: 14,
+        passage_order: 3,
+        question_type: 'flow_chart_completion',
+        prompt: 'Step 1: Collect old {{14}}.',
+        payload: { word_limit: 'ONE WORD ONLY' },
+      },
+      {
+        q_num: 15,
+        passage_order: 3,
+        question_type: 'diagram_label_completion',
+        prompt: 'Outer protective casing: ____.',
+        payload: { word_limit: 'ONE WORD ONLY' },
+      },
+      {
+        q_num: 16,
+        passage_order: 3,
+        question_type: 'short_answer',
+        prompt: 'Who copied the harbor charts?',
+        payload: { word_limit: 'NO MORE THAN THREE WORDS' },
+      },
+    ],
+    ...extra,
+  };
+}
+
+/**
+ * Mirrors readingSubmitAnswers() in reading-exam-session.tsx without importing TSX.
+ */
+export function buildReadingSubmitAnswers({ coordinator, answers, serverAnswers }) {
+  if (!coordinator) {
+    return [...answers].map(([q_num, user_answer]) => ({ q_num, user_answer }));
+  }
+  const pending = coordinator.snapshot?.();
+  const keys = new Set([
+    ...(pending ? pending.keys() : []),
+    ...answers.keys(),
+    ...serverAnswers.keys(),
+  ]);
+  const out = [];
+  for (const qNum of [...keys].sort((a, b) => a - b)) {
+    const localVal = answers.get(qNum) ?? '';
+    const serverVal = serverAnswers.get(qNum) ?? '';
+    if (pending?.has(qNum) || localVal !== serverVal) {
+      out.push({ q_num: qNum, user_answer: localVal });
+    }
+  }
+  return out;
+}
+
+/**
+ * Fake server for Reading dual-room verification:
+ * - Tracks attemptsCreated, PATCH answers, POST submit, abandon, flags
+ * - Supports 503 injection, out-of-order PATCH (reorder), staleWinsOnReorder bug mode,
+ *   offline mode, dropLastWrite bug mode, closed/expired rejections.
+ */
+export class ReadingFakeServer {
+  constructor({
+    attemptId = READING_ATTEMPT_ID,
+    fail503Times = 0,
+    reorder = false,
+    staleWinsOnReorder = false,
+    offline = false,
+    dropLastWrite = false,
+    closed = false,
+    expired = false,
+    initialAnswers = [],
+  } = {}) {
+    this.attemptId = attemptId;
+    this.fail503Times = fail503Times;
+    this.reorder = reorder;
+    this.staleWinsOnReorder = staleWinsOnReorder;
+    this.offline = offline;
+    this.dropLastWrite = dropLastWrite;
+    this.closed = closed;
+    this.expired = expired;
+
+    this.attemptsCreated = 0;
+    this.patches = [];
+    this.submits = [];
+    this.abandons = 0;
+    this.flags = new Set();
+    this.canonical = new Map();
+    for (const row of initialAnswers) {
+      const q = Number(row?.q_num);
+      const v = String(row?.user_answer ?? '');
+      if (Number.isInteger(q) && q > 0 && v) this.canonical.set(q, v);
+    }
+
+    this._failCount = 0;
+    this._patchSeq = 0;
+    this._heldByQ = new Map();
+    this._appliedSeqByQ = new Map();
+  }
+
+  createAttempt() {
+    this.attemptsCreated += 1;
+    return { attempt_id: this.attemptId, renderer_affinity: 'next' };
+  }
+
+  async patchAnswer(path, body) {
+    if (this.offline) {
+      const err = new Error('Network offline');
+      err.status = undefined;
+      throw err;
+    }
+    if (this.closed) {
+      throw Object.assign(new Error('HTTP 409'), { status: 409 });
+    }
+    if (this.expired) {
+      throw Object.assign(new Error('HTTP 422'), { status: 422 });
+    }
+    if (this._failCount < this.fail503Times) {
+      this._failCount += 1;
+      throw Object.assign(new Error('HTTP 503'), { status: 503 });
+    }
+
+    const qNum = Number(body?.q_num);
+    const value = String(body?.user_answer ?? '');
+    const seq = ++this._patchSeq;
+    this.patches.push({ path, q_num: qNum, user_answer: value, seq });
+
+    const applyWrite = () => {
+      if (this.dropLastWrite && seq === this._patchSeq) {
+        return { attempt_id: this.attemptId, q_num: qNum };
+      }
+      const prevSeq = this._appliedSeqByQ.get(qNum) ?? 0;
+      if (this.staleWinsOnReorder || seq >= prevSeq) {
+        this._appliedSeqByQ.set(qNum, Math.max(prevSeq, seq));
+        if (value) this.canonical.set(qNum, value);
+        else this.canonical.delete(qNum);
+      }
+      return { attempt_id: this.attemptId, q_num: qNum };
+    };
+
+    if (this.reorder && !this._heldByQ.has(qNum)) {
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const fallback = setTimeout(release, 25);
+      this._heldByQ.set(qNum, () => {
+        clearTimeout(fallback);
+        release();
+      });
+      await gate;
+      this._heldByQ.delete(qNum);
+      return applyWrite();
+    }
+
+    const heldRelease = this._heldByQ.get(qNum);
+    const reply = applyWrite();
+    if (heldRelease && this.staleWinsOnReorder) {
+      // Wait a microtask before letting stale older write land after newer write.
+      setTimeout(heldRelease, 1);
+    } else if (heldRelease) {
+      heldRelease();
+    }
+    return reply;
+  }
+
+  releaseHeld() {
+    for (const release of [...this._heldByQ.values()]) release();
+    this._heldByQ.clear();
+  }
+
+  async submitAttempt(path, body = {}) {
+    if (this.offline) {
+      const err = new Error('Network offline');
+      err.status = undefined;
+      throw err;
+    }
+    if (this.expired) {
+      throw Object.assign(new Error('HTTP 422'), { status: 422 });
+    }
+    if (this.closed) {
+      throw Object.assign(new Error('HTTP 409'), { status: 409 });
+    }
+    this.releaseHeld();
+    const submittedAnswers = Array.isArray(body?.answers) ? body.answers : [];
+    for (const row of submittedAnswers) {
+      const q = Number(row?.q_num);
+      const v = String(row?.user_answer ?? '');
+      if (Number.isInteger(q) && q > 0) {
+        if (v) this.canonical.set(q, v);
+        else this.canonical.delete(q);
+      }
+    }
+    this.submits.push({ path, answers: submittedAnswers });
+    this.closed = true;
+    return {
+      attempt_id: this.attemptId,
+      status: 'submitted',
+      score: this.canonical.size,
+      max_score: 16,
+      per_question: [...this.canonical.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([q_num, user_answer]) => ({ q_num, user_answer })),
+    };
+  }
+
+  snapshot() {
+    const finalAnswers = Object.fromEntries(
+      [...this.canonical.entries()].sort(([a], [b]) => a - b),
+    );
+    const submitMerged = {};
+    for (const sub of this.submits) {
+      for (const row of sub.answers) {
+        const q = String(Number(row.q_num));
+        const v = String(row.user_answer ?? '');
+        if (v) submitMerged[q] = v;
+        else delete submitMerged[q];
+      }
+    }
+    const writeSet = [...new Set(this.patches.map((p) => p.q_num))].sort((a, b) => a - b);
+    return {
+      finalAnswers,
+      submitted: this.submits.length > 0,
+      submitAnswersMerged: submitMerged,
+      writeSet,
+      submitCount: this.submits.length,
+      attemptsCreated: this.attemptsCreated,
+      abandons: this.abandons,
+    };
+  }
+}
+
+export function compareReadingSnapshots(label, oldSnap, newSnap) {
+  const diffs = [];
+  if (JSON.stringify(oldSnap.finalAnswers) !== JSON.stringify(newSnap.finalAnswers)) {
+    diffs.push({
+      dim: 'S1_final_state',
+      label,
+      old: oldSnap.finalAnswers,
+      new: newSnap.finalAnswers,
+    });
+  }
+  if (oldSnap.submitted !== newSnap.submitted) {
+    diffs.push({
+      dim: 'S2_milestone_submit_flush',
+      label,
+      old: { submitted: oldSnap.submitted },
+      new: { submitted: newSnap.submitted },
+    });
+  }
+  if (JSON.stringify(oldSnap.writeSet) !== JSON.stringify(newSnap.writeSet)) {
+    diffs.push({
+      dim: 'S3_write_set',
+      label,
+      old: oldSnap.writeSet,
+      new: newSnap.writeSet,
+    });
+  }
+  if (
+    oldSnap.attemptsCreated !== newSnap.attemptsCreated
+    || oldSnap.submitCount !== newSnap.submitCount
+    || oldSnap.abandons !== newSnap.abandons
+  ) {
+    diffs.push({
+      dim: 'S4_attempt_count',
+      label,
+      old: { attempts: oldSnap.attemptsCreated, submits: oldSnap.submitCount, abandons: oldSnap.abandons },
+      new: { attempts: newSnap.attemptsCreated, submits: newSnap.submitCount, abandons: newSnap.abandons },
+    });
+  }
+  return diffs;
+}
+
+export async function runReadingSeed(
+  seed,
+  { roomOn = false, fault = 'clean', dropLastWrite = false, staleWinsOnReorder = false } = {},
+) {
+  const rng = mulberry32(seed);
+  const storage = makeMemoryStorage();
+  const test = buildSyntheticReadingTest();
+  const copyScope = { surface: READING_SURFACE, ownerKey: READING_OWNER_ID, attemptKey: READING_ATTEMPT_ID };
+
+  const server = new ReadingFakeServer({
+    fail503Times: fault === '503' ? 2 : 0,
+    reorder: fault === 'reorder',
+    dropLastWrite,
+    staleWinsOnReorder,
+    initialAnswers: [{ q_num: 1, user_answer: 'TRUE' }],
+  });
+
+  const answers = new Map([[1, 'TRUE']]);
+  const serverAnswers = new Map([[1, 'TRUE']]);
+  let serverAnswersGeneration = 0;
+  const questionSaveSeq = new Map();
+
+  const saveAnswerTracked = async (qNum, value) => {
+    const baselineGen = serverAnswersGeneration;
+    const nextSeq = (questionSaveSeq.get(qNum) ?? 0) + 1;
+    questionSaveSeq.set(qNum, nextSeq);
+    const reply = await server.patchAnswer(
+      `/api/reading/test/attempts/${READING_ATTEMPT_ID}/answers`,
+      { q_num: qNum, user_answer: value },
+    );
+    if (
+      serverAnswersGeneration === baselineGen
+      && questionSaveSeq.get(qNum) === nextSeq
+      && reply?.attempt_id === READING_ATTEMPT_ID
+    ) {
+      if (value) serverAnswers.set(qNum, value);
+      else serverAnswers.delete(qNum);
+    }
+    return reply;
+  };
+
+  const saveAnswerRoom = async (qNum, value) => {
+    const reply = await saveAnswerTracked(qNum, value);
+    removeAckedFromCopy(storage, { ...copyScope, entries: [{ q: qNum, value }] });
+    return reply;
+  };
+
+  const coordinator = createReadingSaveCoordinator({
+    save: roomOn ? saveAnswerRoom : saveAnswerTracked,
+    debounceMs: 5,
+    retryDelays: [5, 10, 20],
+    requestTimeoutMs: 500,
+    flushTimeoutMs: 1000,
+  });
+  coordinator.seed(answers);
+
+  const valuePool = (qType) => {
+    switch (qType) {
+      case 'true_false_not_given': return ['TRUE', 'FALSE', 'NOT GIVEN'];
+      case 'yes_no_not_given': return ['YES', 'NO', 'NOT GIVEN'];
+      case 'mcq_single': return ['A', 'B', 'C', 'D'];
+      case 'mcq_multi': return ['A,B', 'A,C', 'B,D'];
+      case 'matching_headings': return ['i', 'ii', 'iii'];
+      case 'matching_information': return ['A', 'B', 'C'];
+      case 'matching_features': return ['A', 'B', 'C'];
+      case 'matching_sentence_endings': return ['A', 'B', 'C'];
+      case 'short_answer': return [' local students ', 'keeper’s box', 'harbor charts'];
+      default: return ['polishing', ' cedar ', 'lantern’s', 'Tuesday morning'];
+    }
+  };
+
+  const update = (qNum, val) => {
+    if (val) answers.set(qNum, val);
+    else answers.delete(qNum);
+    coordinator.update(qNum, val);
+  };
+
+  // Pick deterministic subset of questions across all types + change-of-mind edits
+  const touched = [];
+  for (const q of test.questions) {
+    if (q.q_num === 1 || q.q_num === 4 || q.q_num === 16 || rng() > 0.45) {
+      touched.push(q);
+    }
+  }
+  for (const q of touched) {
+    const pool = valuePool(q.question_type);
+    const val = pool[Math.floor(rng() * pool.length)];
+    update(q.q_num, val);
+  }
+
+  // Always exercise change-of-mind on q16 (and submit immediately after last keystroke before debounce)
+  if (fault === 'offline') {
+    server.offline = true;
+    const offlineVal = 'keeper’s pier';
+    update(16, offlineVal);
+    if (roomOn) {
+      writeLocalCopy(storage, {
+        ...copyScope,
+        answers: { '16': { value: offlineVal, baseValue: serverAnswers.get(16) || '' } },
+        expiresAt: Date.now() + 3_600_000,
+      });
+    }
+    await coordinator.flush();
+    server.offline = false;
+    if (roomOn) {
+      const serverObj = Object.fromEntries(
+        [...server.canonical.entries()].map(([k, v]) => [String(k), { value: v }]),
+      );
+      const plan = planLocalCopyReplay(readLocalCopy(storage, copyScope), { open: true, answers: serverObj });
+      for (const item of plan.resend) update(Number(item.q), String(item.value ?? ''));
+    }
+    coordinator.retryFailed();
+  } else {
+    // Immediate change on q16 right before submit (pre-debounce)
+    const lastPool = [' local students ', 'keeper’s archive', 'harbor’s chart '];
+    update(16, lastPool[Math.floor(rng() * lastPool.length)]);
+  }
+
+  // Submit flushes pending debounce/retry/in-flight writes in both rooms identically.
+  await coordinator.flush();
+  coordinator.retryFailed();
+  await coordinator.flush();
+  server.releaseHeld();
+  const submitBody = {
+    answers: buildReadingSubmitAnswers({ coordinator, answers, serverAnswers }),
+  };
+  await server.submitAttempt(`/api/reading/test/attempts/${READING_ATTEMPT_ID}/submit`, submitBody);
+  coordinator.dispose();
+  if (roomOn) clearLocalCopy(storage, copyScope);
+
+  return {
+    snap: server.snapshot(),
+    localCopyLeftover: Boolean(readLocalCopy(storage, copyScope)),
+    expectedAnswers: Object.fromEntries([...answers.entries()].sort(([a], [b]) => a - b)),
+  };
+}
+
+export async function runReadingSelfTests880() {
+  const baseOld = await runReadingSeed(882001, { roomOn: false, fault: 'clean' });
+  const baseOld2 = await runReadingSeed(882001, { roomOn: false, fault: 'clean' });
+  const oldVsOld = compareReadingSnapshots('rd-old-vs-old', baseOld.snap, baseOld2.snap);
+
+  // Drop last PATCH write directly (without submit delta hiding it) to prove S1/S2 catches lost write.
+  const cleanDrop = new ReadingFakeServer();
+  await cleanDrop.patchAnswer('/a', { q_num: 16, user_answer: 'OLD' });
+  await cleanDrop.patchAnswer('/a', { q_num: 16, user_answer: 'NEW' });
+  const dropped = new ReadingFakeServer({ dropLastWrite: true });
+  await dropped.patchAnswer('/a', { q_num: 16, user_answer: 'OLD' });
+  await dropped.patchAnswer('/a', { q_num: 16, user_answer: 'NEW' });
+  const dropDiffs = compareReadingSnapshots('rd-drop-last', cleanDrop.snapshot(), dropped.snapshot());
+
+  // Out-of-order stale PATCH wins -> must be caught by S1_final_state.
+  const cleanOrder = new ReadingFakeServer();
+  await cleanOrder.patchAnswer('/a', { q_num: 16, user_answer: 'OLD' });
+  await cleanOrder.patchAnswer('/a', { q_num: 16, user_answer: 'NEW' });
+  const staleOrder = new ReadingFakeServer({ reorder: true, staleWinsOnReorder: true });
+  const firstSlow = staleOrder.patchAnswer('/a', { q_num: 16, user_answer: 'OLD' });
+  await staleOrder.patchAnswer('/a', { q_num: 16, user_answer: 'NEW' });
+  await firstSlow;
+  const reorderDiffs = compareReadingSnapshots('rd-stale-wins', cleanOrder.snapshot(), staleOrder.snapshot());
+
+  return {
+    oldVsOldZeroDiff: oldVsOld.length === 0,
+    caughtDropLastWrite: dropDiffs.length > 0,
+    caughtStaleWinsOnReorder: reorderDiffs.length > 0,
+    passed: oldVsOld.length === 0 && dropDiffs.length > 0 && reorderDiffs.length > 0,
+  };
+}
+
+export async function runReadingSeededFuzz(seeds) {
+  const faults = ['clean', '503', 'reorder', 'offline'];
+  const mismatches = [];
+  for (let i = 0; i < seeds.length; i += 1) {
+    const seed = seeds[i];
+    const fault = faults[i % faults.length];
+    const oldRun = await runReadingSeed(seed, { roomOn: false, fault });
+    const newRun = await runReadingSeed(seed, { roomOn: true, fault });
+    const diffs = compareReadingSnapshots(`rd-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
+    if (JSON.stringify(oldRun.snap.finalAnswers) !== JSON.stringify(oldRun.expectedAnswers)) {
+      diffs.push({ dim: 'S1_old_lost_answer', expected: oldRun.expectedAnswers, actual: oldRun.snap.finalAnswers });
+    }
+    if (JSON.stringify(newRun.snap.finalAnswers) !== JSON.stringify(newRun.expectedAnswers)) {
+      diffs.push({ dim: 'S1_new_lost_answer', expected: newRun.expectedAnswers, actual: newRun.snap.finalAnswers });
+    }
     if (oldRun.localCopyLeftover || newRun.localCopyLeftover) {
       diffs.push({ dim: 'local_copy_leftover', detail: `old=${oldRun.localCopyLeftover} new=${newRun.localCopyLeftover}` });
     }
