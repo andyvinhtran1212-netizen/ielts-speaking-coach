@@ -20960,7 +20960,7 @@ export interface components {
             /** Submitted At */
             submitted_at: string;
             /** State */
-            state?: ("submitted" | "grading" | "reviewing" | "released") | null;
+            state?: ("submitted" | "grading" | "reviewing" | "released" | "failed") | null;
             /** Band */
             band?: number | null;
             /** Correct */

@@ -184,6 +184,7 @@ it('result words never show a score the server withheld', () => {
   expect(read({ kind: 'listening_mini', correct: 8, total: 10 })).toBe('Đúng 8 trên 10 câu');
   expect(read({ kind: 'listening_mini', correct: 0, total: 0 })).toBe('Đã nộp, không quy ra band');
   expect(read({ kind: 'speaking_full' })).toBe('Đang chấm');
+  expect(read({ kind: 'speaking_full', state: 'failed' })).toBe('Có phần chấm lỗi');
 });
 
 it('exam facts use Vietnam time and leave out what the server did not say', () => {

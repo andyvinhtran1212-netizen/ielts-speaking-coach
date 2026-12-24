@@ -318,7 +318,9 @@ def _speaking_rows(sb, user_id: str, anchors: List[Dict[str, Any]]) -> List[Dict
         done = all((chain.get(p) or {}).get("status") == "completed" for p in (1, 2, 3))
         band = ielts_round(sum(bands) / 3) if done and all(b is not None for b in bands) else None
         href = f"/full-test-result?{urlencode({'session_id': str(p1['id'])})}"
-        out.append(_result("speaking_full", str(p1["id"]), "Speaking Full Test", ts, href, band=band))
+        out.append(_result("speaking_full", str(p1["id"]), "Speaking Full Test", ts, href, band=band,
+                           state="failed" if any((chain.get(p) or {}).get("status") == "analysis_failed"
+                                                 for p in (1, 2, 3)) else None))
     return out
 
 

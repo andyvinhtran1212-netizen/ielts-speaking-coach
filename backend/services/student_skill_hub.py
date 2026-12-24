@@ -522,6 +522,17 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
                 continue
             seen.add(attempt)
             parts = parts_by_attempt.get(attempt) or [r]
+            if len(parts) == 1:
+                # Migration 200 gave every older Part its own attempt id: the
+                # chain can never be completed, so the Part is its own result.
+                out.append({
+                    "submitted_at": r.get("completed_at"),
+                    "title": f"Speaking Full Test Part {r.get('part')}",
+                    "kind": "Full test", "source": "ai_instant",
+                    "result": _result(band=float(band) if band is not None else None),
+                    "href": f"/result?{urlencode({'id': str(r['id'])})}",
+                })
+                continue
             part1 = next((p for p in parts if p.get("part") == 1), None)
             ready = (len(parts) == 3 and all(p.get("status") == "completed"
                                               and p.get("overall_band") is not None for p in parts))

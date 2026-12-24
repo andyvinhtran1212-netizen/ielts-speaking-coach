@@ -151,6 +151,7 @@ export function resultText(r: ExamResult): string {
   }
   if (r.band !== null) return `Band ${r.band.toFixed(1)}`;
   if (r.correct !== null && r.total !== null && r.total > 0) return `Đúng ${r.correct} trên ${r.total} câu`;
+  if (r.state === 'failed') return 'Có phần chấm lỗi';
   if (r.kind === 'speaking_full' || r.kind === 'writing_full') return 'Đang chấm';
   return 'Đã nộp, không quy ra band';
 }

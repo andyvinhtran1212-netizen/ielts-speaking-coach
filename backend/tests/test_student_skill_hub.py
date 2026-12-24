@@ -657,6 +657,19 @@ def test_speaking_full_test_with_a_part_still_grading_is_pending(wire):
     assert history[0]["result"]["band"] is None
 
 
+def test_speaking_part_with_its_own_attempt_id_keeps_its_band_and_link(wire):
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": f"old{p}", "user_id": UID, "status": "completed", "part": p, "mode": "test_full",
+         "full_test_attempt_id": f"solo-{p}", "overall_band": 6.0, "completed_at": _ts(minutes=10 - p)}
+        for p in (1, 2, 3)
+    ]
+    history = _run(_DB(t), "speaking")["history"]
+    assert [h["title"] for h in history] == [f"Speaking Full Test Part {p}" for p in (3, 2, 1)]
+    assert all(h["result"]["band"] == 6.0 and h["result"]["pending"] is False for h in history)
+    assert [h["href"] for h in history] == [f"/result?id=old{p}" for p in (3, 2, 1)]
+
+
 def test_speaking_history_shows_vietnamese_label_for_custom_topic(wire):
     """D-340 (item 317): /speaking history reads the learner label, the stored topic is untouched."""
     t = _base_tables()
