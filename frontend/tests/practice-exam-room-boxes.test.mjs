@@ -59,6 +59,7 @@ function sandbox({ on, blob = null, slots = null, complete = async () => ({}), n
     var _playerGeneration = 1, _playerActive = true, _sessionId = 'sess';
     var _navigate = function () {};
     var _recSubState = 'idle', _recordingDirty = false;
+    var _currentState = 'prep', _recorder = null;
     var _recordedBlob = ${blob ? 'new Object()' : 'null'};
     var _sheet = ${slots ? JSON.stringify({ slots }) : 'null'};
     var _sheetSubmitting = false;
@@ -107,11 +108,16 @@ describe('flag off: every path is the old one', () => {
     assert.ok(!views.some(([s]) => s === 'dialog'));
   });
 
-  test('Full Test upload debt is left to the bridge\'s beforeunload, as before', () => {
-    const { api, log } = sandbox({ on: false, fullTest: { getSnapshot: () => ({ pendingCount: 0, retryCount: 1 }) } });
-    assert.equal(api.hasUnsent(), false);
-    assert.equal(api.canLeave('/speaking'), true);
-    assert.deepEqual(log, []);
+  test('flag off guards Full Test upload debt on in-page exit too (mục 543 / D-634)', () => {
+    const busy = sandbox({ on: false, confirm: () => false, fullTest: { getSnapshot: () => ({ pendingCount: 0, retryCount: 1 }) } });
+    assert.equal(busy.api.hasUnsent(), true);
+    assert.equal(busy.api.canLeave('/speaking'), false);
+    assert.equal(busy.log[0][0], 'confirm');
+
+    const done = sandbox({ on: false, fullTest: { getSnapshot: () => ({ pendingCount: 0, retryCount: 0 }), hasUnsavedAudio: () => false } });
+    assert.equal(done.api.hasUnsent(), false);
+    assert.equal(done.api.canLeave('/result'), true);
+    assert.deepEqual(done.log, []);
   });
 
   test('complete is called exactly as before (no options)', async () => {

@@ -29,8 +29,22 @@ export type ExamRoomTimer =
   | null;
 
 export type ExamRoomLayout =
-  | { kind: 'split'; left: ReactNode; right: ReactNode; leftLabel: string; rightLabel: string }
-  | { kind: 'single'; body: ReactNode };
+  | {
+    kind: 'split'; left: ReactNode; right: ReactNode; leftLabel: string; rightLabel: string;
+    /** Which text the left column shows: when it changes, that column starts at its top. */
+    leftKey?: string | number;
+  }
+  | {
+    kind: 'single'; body: ReactNode;
+    /**
+     * Stays in view above the body while the body scrolls (Listening's player). It is locked
+     * together with the body. Pass it for as long as the room is open: the room is then held
+     * to one screen, and a media element inside keeps its place in the tree.
+     */
+    pinned?: ReactNode;
+    /** Which text the body shows: when it changes, the body starts at its top. */
+    bodyKey?: string | number;
+  };
 
 export interface ExamRoomSubmit {
   label: string;
@@ -92,13 +106,23 @@ export interface ExamRoomShellProps {
   surface: ExamRoomSurface;
   embedded?: boolean;
   /**
+   * Embedded only: keeps the question strip at the bottom of the frame. For a surface that
+   * shows one section at a time and draws no strip of its own (Listening).
+   */
+  embeddedNavigator?: boolean;
+  /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,
    * save status, navigator, submit box, session box and the tab guard stay.
    */
   bare?: boolean;
   isFullTest?: boolean;
-  /** Page tools in the right slot of the top bar, before the save status (Reading's Options). */
+  /** Warnings of the surface that must stay in view, after the frame's own ones. */
+  notices?: ReactNode;
+  /**
+   * Page tools in the right slot of the top bar, before the save status (Reading's Options).
+   * Embedded there is no top bar: they stand at the start of the question strip.
+   */
   toolbar?: ReactNode;
   attemptKey: string;
   title: string;
