@@ -17,7 +17,8 @@
 .top.top {
   position: sticky;
   top: 0;
-  z-index: var(--av2-z-sticky);
+  /* Keep sticky header above legacy header (30) and v2 topbar (11). */
+  z-index: calc(var(--av2-z-sticky) + 40);
   min-height: var(--av2-topbar-h);
   display: flex;
   align-items: center;
