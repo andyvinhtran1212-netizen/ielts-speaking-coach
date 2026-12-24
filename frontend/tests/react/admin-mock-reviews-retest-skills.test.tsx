@@ -8,7 +8,7 @@ vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id:
 // dropped behind a 200, so the console showed the generic refusal banner and the
 // box un-ticked itself. The roster now names the tickable skills and the backend
 // refuses the rest with 422 skill_not_in_sitting.
-const GENERIC = 'Backend không xác nhận cờ test lại vừa chọn.';
+const GENERIC = 'Hệ thống không xác nhận cờ test lại vừa chọn.';
 const NOT_IN_SITTING = 'Kỹ năng Listening không thuộc lượt thi này.';
 const rosterRow = (flags: Record<string, boolean>, retestSkills?: string[]) => ({
   sitting_id: 'sitting-a', review_id: 'review-a', student_name: 'E2E retake reading', sitting_status: 'submitted',
@@ -78,7 +78,7 @@ it('keeps the readback notice for any other failure', async () => {
   const reading = await screen.findByRole('checkbox', { name: 'R' });
   post.mockRejectedValueOnce(Object.assign(new Error('Gateway timeout'), { status: 504 }));
   fireEvent.click(reading);
-  expect((await screen.findByRole('alert')).textContent).toBe('Không cập nhật được: Gateway timeout Bảng đã được đọc lại từ backend.');
+  expect((await screen.findByRole('alert')).textContent).toBe('Không cập nhật được: Gateway timeout Bảng đã được đọc lại từ hệ thống.');
 });
 
 it('lets a stale true flag on an ineligible skill be unticked', async () => {

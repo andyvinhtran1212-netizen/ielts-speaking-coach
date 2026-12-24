@@ -88,7 +88,7 @@ The frontend always uses the `grading.py` route for submitting recordings.
   an independent browser client.
 
 **Key `.env` values (backend):**
-- `MAX_SESSIONS_PER_USER_PER_DAY` — default is `24` (`config.py`); override in `.env` for local development
+- `MAX_SESSIONS_PER_USER_PER_DAY` — default is `0` = no daily cap (`config.py`); a positive value turns a per-account cap on
 - `MAX_AUDIO_DURATION_SECONDS=300`
 - `OPENAI_API_KEY` — required for Whisper STT
 - `GEMINI_API_KEY` — required for the Speaking Gemini fallback, Writing grader and content audits

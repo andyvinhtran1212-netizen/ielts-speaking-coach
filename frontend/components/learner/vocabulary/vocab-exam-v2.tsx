@@ -5,6 +5,7 @@
 import { normalizeFamilies } from '@/app/(authed-vocab-exam)/vocabulary/exam/vocab-exam-behavior';
 import { Button } from '@/components/ui/button';
 import { PageState } from '@/components/ui/page-state';
+import { getBrowserJson } from '@/lib/browser-api';
 
 import { ListError, ListLoading, PracticeList, PracticeListFrame } from '../practice-list/practice-list';
 import { useListLoad } from '../practice-list/use-list-load';
@@ -13,7 +14,7 @@ import styles from './vocabulary-v2.module.css';
 
 export function VocabExamV2({ accountId }: { accountId: string }) {
   const { state, retry } = useListLoad(accountId, async (signal) => normalizeFamilies(
-    await window.api.getWith<unknown>('/api/vocabulary/exam', undefined, { signal }),
+    await getBrowserJson('/api/vocabulary/exam', undefined, signal),
   ));
   return (
     <PracticeListFrame

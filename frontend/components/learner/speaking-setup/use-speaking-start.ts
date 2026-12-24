@@ -7,6 +7,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { coreOperationHeaders } from '@/lib/core-operation-intent.mjs';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import {
+  formatFullTestCreditNotice,
+  FULL_TEST_CREDITS_REFRESH_EVENT,
+  parseInsufficientCredits402,
+} from '@/lib/full-test-credits';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import { createSpeakingStartController } from '@/lib/speaking-start-intent.mjs';
@@ -105,7 +110,10 @@ export function useSpeakingStart(accountId: string) {
       setBusy(false);
       const notice = speakingRateLimitNotice(caught);
       if (notice) { setFailure({ kind: 'limit', notice }); return; }
-      const message = learnerErrorMessage(caught, 'Không thể tạo buổi luyện.');
+      const lacking = request.slot === 'full' ? parseInsufficientCredits402(caught) : null;
+      if (lacking) window.dispatchEvent(new CustomEvent(FULL_TEST_CREDITS_REFRESH_EVENT));
+      const message = (lacking && formatFullTestCreditNotice({ metered: true, ...lacking })?.text)
+        ?? learnerErrorMessage(caught, 'Không thể tạo buổi luyện.');
       if (message === null) return;
       const canDiscard = (caught as { canDiscardStart?: boolean } | null)?.canDiscardStart === true;
       setFailure({ kind: 'error', message, discardSlot: canDiscard ? request.slot : null });
