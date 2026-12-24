@@ -211,14 +211,14 @@ def _bank_has_writing_for_play(bank_id: str, version) -> bool | None:
 # makes sense in the authored order. A bare B or D is enough; a bare A or C is
 # not, because "a", "ô C" (complement) and similar are ordinary lesson text.
 _NAMES_A_CHOICE = re.compile(
-    r"(?<!\w)[BD](?![\w'’])|\([A-Da-d]\)"
-    r"|(?:phương án|đáp án|lựa chọn|câu|phần|bản|option)\s+\**[AC](?!\w)"
-    r"|(?:phương án|đáp án|câu)\s+(?:trên|dưới|đầu|cuối|khác)(?!\w)|of the above"
-    r"|(?<!\w)[A-D]\s*[–—-]\s*[A-D](?!\w)"
+    r"(?<!\w)[BDE](?![\w'’])|\([A-Ea-e]\)"
+    r"|(?:[Pp]hương án|[Đđ]áp án|[Ll]ựa chọn|[Cc]âu|[Pp]hần|[Bb]ản|[Oo]ption)\s+\**[AC](?!\w)"
+    r"|(?:[Pp]hương án|[Đđ]áp án|(?<!\w)câu)\s+(?:trên|dưới|đầu|cuối|khác)(?!\w)|of the above"
+    r"|(?<!\w)[A-E]\s*[–—-]\s*[A-E](?!\w)"
     r"|^\W*[AC]\s+(?:đúng|sai|không|là đáp án)"
-    r"|(?<!\w)[Ff]rom A to D"
-    r"|(?<!\w)(?:chọn|key|loại|cả)\s+\**[AC](?!\w)"
-    r"|(?:[Pp]hương án|[Đđ]áp án|[Ll]ựa chọn|[Oo]ption)\s*(?:là|:|đúng là)?\s*\**[A-Da-d](?![\w'’])"
+    r"|(?<!\w)[Ff]rom A to [DE]"
+    r"|(?<!\w)(?:[Cc]họn|[Kk]ey|[Ll]oại|[Cc]ả)\s+\**[AC](?!\w)"
+    r"|(?:[Pp]hương án|[Đđ]áp án|[Ll]ựa chọn|[Oo]ption)\s*(?:là|:|đúng là)?\s*\**[A-Ea-e](?![\w'’])"
 )
 
 

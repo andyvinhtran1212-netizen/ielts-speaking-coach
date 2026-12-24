@@ -199,3 +199,12 @@ def test_student_payload_preview_and_report_share_same_order_and_handle_in_progr
     assert item["picked_text"] == "gamma"
     assert item["is_correct"] is False
     assert item["why_wrong"] == "trap gamma"
+
+
+def test_capitalised_and_fifth_letter_references_keep_the_authored_order():
+    base = {"qid": "LETTER-REF", "type": "mcq", "prompt": "Pick one",
+            "options": ["one", "two", "three", "four", "five"], "answer": 4, "why_wrong": {}}
+    assert common.course_option_order({**base, "explain": "Thì quá khứ đơn."}) is not None
+    for text in ("Chọn A vì đúng thì.", "Đáp án trên sai.", "Câu A sai.", "E sai vì thiếu động từ.",
+                 "Phương án (E) sai.", "Đáp án là E.", "A–E đều dùng được."):
+        assert common.course_option_order({**base, "explain": text}) is None, text
