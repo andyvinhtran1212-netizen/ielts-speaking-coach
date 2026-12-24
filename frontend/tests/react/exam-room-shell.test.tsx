@@ -852,8 +852,34 @@ describe('other tab (FR-017)', () => {
     expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(true);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Use this tab' })).toBeTruthy();
+    // Next to the submit button too, not only in the notice above the work.
+    expect(screen.getByText('This test is open in another tab').id).toBe(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby'));
     expect(track).toHaveBeenCalledWith('exam_room_other_tab', { surface: 'reading' });
     expect(onWriteRightChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('one tab, a slow start: locked with no other-tab claim, says it is opening after three seconds, then opens (item 844)', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => { cb({ name: 'x' }); return new Promise(() => {}); });
+      vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
+      let loaded = () => {};
+      const reloadFromServer = () => new Promise<void>((resolve) => { loaded = resolve; });
+      render(<ExamRoomShell {...base({ tabGuard: { reloadFromServer } })} />);
+      const submit = screen.getByRole('button', { name: 'Submit test' }) as HTMLButtonElement;
+      await act(async () => { await vi.advanceTimersByTimeAsync(2900); });
+      expect(submit.disabled).toBe(true);
+      expect(submit.getAttribute('aria-describedby')).toBeNull();
+      expect(screen.queryByText(/open in another tab/)).toBeNull();
+      expect(screen.queryByText('Opening your test…')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(screen.getByText('Opening your test…').id).toBe(submit.getAttribute('aria-describedby'));
+      expect(submit.disabled).toBe(true);
+      expect(screen.queryByText(/open in another tab/)).toBeNull();
+      await act(async () => { loaded(); await vi.advanceTimersByTimeAsync(0); });
+      expect(submit.disabled).toBe(false);
+      expect(screen.queryByText('Opening your test…')).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it('writer when the lock is free', async () => {

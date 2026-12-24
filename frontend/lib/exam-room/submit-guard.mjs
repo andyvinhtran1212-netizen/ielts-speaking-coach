@@ -54,14 +54,17 @@ export function submitDialogModel({ questions, strings, costNote = null }) {
 
 /**
  * The manual submit button. Offline wins (the label itself changes, FR-014),
- * then a submit in flight, then a read-only tab, then unsaved answers.
- * @param {{ online: boolean, submitting?: boolean, unsaved?: number, readOnly?: boolean, strings: any, disabledReason?: string | null }} input
+ * then a submit in flight, then a tab still being opened, then a read-only tab,
+ * then unsaved answers.
+ * @param {{ online: boolean, submitting?: boolean, unsaved?: number, readOnly?: boolean, opening?: 'none' | 'quiet' | 'long', strings: any, disabledReason?: string | null }} input
+ *   `opening`: the one-tab guard has not decided yet, so no "other tab" claim; `long` says the test is opening.
  *   `disabledReason` is a surface-specific reason passed through as is.
- * @returns {{ label: string, disabled: boolean, reason: string | null, why: 'offline' | 'submitting' | 'read_only' | 'saving' | 'surface' | null }}
+ * @returns {{ label: string, disabled: boolean, reason: string | null, why: 'offline' | 'submitting' | 'opening' | 'read_only' | 'saving' | 'surface' | null }}
  */
-export function submitButtonState({ online, submitting = false, unsaved = 0, readOnly = false, strings, disabledReason = null }) {
+export function submitButtonState({ online, submitting = false, unsaved = 0, readOnly = false, opening = 'none', strings, disabledReason = null }) {
   if (!online) return { label: strings.waitingConnection, disabled: true, reason: strings.waitingConnection, why: 'offline' };
   if (submitting) return { label: strings.submit, disabled: true, reason: strings.submitBusySubmitting, why: 'submitting' };
+  if (opening !== 'none') return { label: strings.submit, disabled: true, reason: opening === 'long' ? strings.submitOpening : null, why: 'opening' };
   if (readOnly) return { label: strings.submit, disabled: true, reason: strings.submitReadOnly, why: 'read_only' };
   if (unsaved > 0) return { label: strings.submit, disabled: true, reason: strings.submitBusySaving, why: 'saving' };
   if (disabledReason) return { label: strings.submit, disabled: true, reason: disabledReason, why: 'surface' };
