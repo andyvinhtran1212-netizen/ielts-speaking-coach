@@ -2618,18 +2618,32 @@ def deterministic_mock_speaking_session_id(
     return str(UUID(bytes=bytes(digest)))
 
 
-def _sibling_part_expired(
-    siblings: list[dict],
-    *,
-    now: Optional[datetime] = None,
-) -> bool:
-    """True when any non-completed sibling part in the same attempt has expired."""
+_SUBMITTED_SPEAKING_STATUSES = frozenset({"submitted", "completed", "analysis_failed"})
+
+
+def _sibling_part_expired(siblings: list[dict], *, now: Optional[datetime] = None) -> bool:
+    """True when any ``in_progress`` sibling part in the same attempt has expired."""
     from services.active_player_lifecycle import is_resume_active
 
     return any(
-        p.get("status") != "completed" and not is_resume_active(p, now=now)
+        p.get("status") == "in_progress" and not is_resume_active(p, now=now)
         for p in siblings
     )
+
+
+def _submitted_attempt_session_ids(siblings: list[dict]) -> list[str]:
+    """Return ``[p1, p2, p3]`` IDs iff all 3 parts of an attempt are submitted/completed/failed."""
+    by_part: dict[int, dict] = {}
+    for row in siblings:
+        try:
+            part_num = int(row.get("part") or 0)
+        except (TypeError, ValueError):
+            continue
+        if part_num in (1, 2, 3) and row.get("status") in _SUBMITTED_SPEAKING_STATUSES:
+            by_part.setdefault(part_num, row)
+    if set(by_part) == {1, 2, 3}:
+        return [str(by_part[p]["id"]) for p in (1, 2, 3)]
+    return []
 
 
 def find_mock_speaking_part1_state(
@@ -2640,11 +2654,13 @@ def find_mock_speaking_part1_state(
 ) -> dict:
     """Inspect every Part 1 session (and its attempt siblings) without expiry/status filter.
 
-    - Completed Part 1 rows are neither active nor expired (never counted in
-      ``expired_count`` and never trigger the 24h restart notice).
-    - A Part 1 row whose attempt contains an expired non-completed Part 2/3 is
-      treated as expired so both ``speaking_resume`` and ``POST /sessions``
-      agree to start a fresh attempt (``expired_count + 1``).
+    - Only ``status == 'in_progress'`` rows past ``resume_expires_at`` (or paired
+      with an expired ``in_progress`` sibling part) count toward ``expired_count``.
+    - ``submitted``, ``completed``, and ``analysis_failed`` rows are NEVER counted
+      as expired. When all 3 parts of an attempt are in those statuses,
+      ``already_submitted`` is True with ``submitted_session_ids`` ordered 1..3 so
+      both ``speaking_resume`` and ``POST /sessions`` reconcile via
+      ``record_speaking`` instead of starting a new attempt.
     """
     from services.active_player_lifecycle import is_resume_active
 
@@ -2665,7 +2681,7 @@ def find_mock_speaking_part1_state(
     attempt_ids = sorted({
         str(r["full_test_attempt_id"])
         for r in rows
-        if r.get("status") != "completed" and r.get("full_test_attempt_id")
+        if r.get("full_test_attempt_id")
     })
     siblings_by_attempt: dict[str, list[dict]] = {}
     for i in range(0, len(attempt_ids), 100):
@@ -2686,11 +2702,17 @@ def find_mock_speaking_part1_state(
 
     active_part1 = None
     expired_count = 0
+    submitted_session_ids: list[str] = []
     for row in rows:
-        if row.get("status") == "completed":
-            continue
+        status = row.get("status")
         aid = str(row.get("full_test_attempt_id") or "")
         sibs = siblings_by_attempt.get(aid, []) if aid else []
+        if status in _SUBMITTED_SPEAKING_STATUSES:
+            if not submitted_session_ids and sibs:
+                submitted_session_ids = _submitted_attempt_session_ids(sibs)
+            continue
+        if status != "in_progress":
+            continue
         if is_resume_active(row, now=now) and not _sibling_part_expired(sibs, now=now):
             if active_part1 is None:
                 active_part1 = row
@@ -2699,8 +2721,29 @@ def find_mock_speaking_part1_state(
     return {
         "active_part1": active_part1,
         "expired_count": expired_count,
-        "had_expired_speaking": expired_count > 0 and active_part1 is None,
+        "had_expired_speaking": expired_count > 0 and active_part1 is None and not submitted_session_ids,
+        "already_submitted": bool(submitted_session_ids),
+        "submitted_session_ids": submitted_session_ids,
     }
+
+
+def resolve_mock_speaking_action(
+    sitting_id: str,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+) -> dict:
+    """Single decision function shared by ``speaking_resume`` and ``POST /sessions``."""
+    state = find_mock_speaking_part1_state(sitting_id, user_id, now=now)
+    if state["active_part1"]:
+        action = "resume"
+    elif state["already_submitted"]:
+        action = "already_submitted"
+    elif state["had_expired_speaking"]:
+        action = "expired_restart"
+    else:
+        action = "start"
+    return {**state, "action": action}
 
 
 def sitting_speaking_resume_summary(
@@ -2709,18 +2752,33 @@ def sitting_speaking_resume_summary(
     *,
     now: Optional[datetime] = None,
 ) -> dict:
-    """Return UI state for Start vs Continue Speaking and 24h expiry notice."""
-    state = find_mock_speaking_part1_state(sitting_id, user_id, now=now)
-    active_p1 = state["active_part1"]
-    if active_p1:
+    """Return UI state for Start vs Continue Speaking, submitted reconcile, or 24h expiry notice."""
+    decision = resolve_mock_speaking_action(sitting_id, user_id, now=now)
+    if decision["action"] == "resume":
         return {
             "has_in_progress": True,
             "expired_restart": False,
-            "session_id": str(active_p1["id"]),
+            "session_id": str(decision["active_part1"]["id"]),
+        }
+    if decision["action"] == "already_submitted":
+        sids = list(decision["submitted_session_ids"])
+        try:
+            record_speaking(sitting_id, user_id, sids)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[mock-exam] failed reconciling submitted speaking sitting=%s: %s",
+                sitting_id, exc,
+            )
+        return {
+            "has_in_progress": False,
+            "expired_restart": False,
+            "session_id": None,
+            "already_submitted": True,
+            "submitted_session_ids": sids,
         }
     return {
         "has_in_progress": False,
-        "expired_restart": bool(state["had_expired_speaking"]),
+        "expired_restart": decision["action"] == "expired_restart",
         "session_id": None,
     }
 

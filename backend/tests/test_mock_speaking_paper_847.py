@@ -618,8 +618,118 @@ def test_completed_part1_is_not_counted_as_expired():
     with patch.object(svc, "supabase_admin", fake_db):
         state = svc.find_mock_speaking_part1_state("sit-1", "u-1", now=NOW)
         summary = svc.sitting_speaking_resume_summary("sit-1", "u-1", now=NOW)
-    assert state == {"active_part1": None, "expired_count": 0, "had_expired_speaking": False}
+    assert state == {
+        "active_part1": None,
+        "expired_count": 0,
+        "had_expired_speaking": False,
+        "already_submitted": False,
+        "submitted_session_ids": [],
+    }
     assert summary == {"has_in_progress": False, "expired_restart": False, "session_id": None}
+
+
+def test_submitted_and_analysis_failed_not_expired_and_3part_reconciles_and_blocks_create():
+    # Single submitted / analysis_failed Part 1 is never counted as expired.
+    for st in ("submitted", "analysis_failed"):
+        row = {
+            "id": f"s-p1-{st}",
+            "user_id": "u-1",
+            "sitting_id": "sit-1",
+            "mode": "test_full",
+            "part": 1,
+            "status": st,
+            "started_at": _iso(-30),
+            "resume_expires_at": _iso(-6),
+            "full_test_attempt_id": f"att-{st}",
+        }
+        with patch.object(svc, "supabase_admin", _FakeDB({"sessions": [row]})):
+            state = svc.find_mock_speaking_part1_state("sit-1", "u-1", now=NOW)
+            summary = svc.sitting_speaking_resume_summary("sit-1", "u-1", now=NOW)
+        assert state["expired_count"] == 0
+        assert state["had_expired_speaking"] is False
+        assert state["already_submitted"] is False
+        assert summary["expired_restart"] is False
+
+    # Full 3-part submitted attempt (mixed submitted / completed / analysis_failed).
+    parts = [
+        {
+            "id": "s-p1", "user_id": "u-1", "sitting_id": "sit-1", "mode": "test_full",
+            "part": 1, "status": "submitted", "started_at": _iso(-30),
+            "resume_expires_at": _iso(-6), "full_test_attempt_id": "att-full",
+        },
+        {
+            "id": "s-p2", "user_id": "u-1", "sitting_id": "sit-1", "mode": "test_full",
+            "part": 2, "status": "completed", "started_at": _iso(-29),
+            "resume_expires_at": _iso(-5), "full_test_attempt_id": "att-full",
+        },
+        {
+            "id": "s-p3", "user_id": "u-1", "sitting_id": "sit-1", "mode": "test_full",
+            "part": 3, "status": "analysis_failed", "started_at": _iso(-28),
+            "resume_expires_at": _iso(-4), "full_test_attempt_id": "att-full",
+        },
+    ]
+    fake_db = _FakeDB({"sessions": parts})
+    rec_calls: list[tuple] = []
+
+    def _fake_record(sitting_id, user_id, session_ids):
+        rec_calls.append((sitting_id, user_id, list(session_ids)))
+        return {"id": sitting_id}
+
+    with patch.object(svc, "supabase_admin", fake_db), \
+         patch.object(svc, "record_speaking", side_effect=_fake_record):
+        state = svc.find_mock_speaking_part1_state("sit-1", "u-1", now=NOW)
+        assert state["already_submitted"] is True
+        assert state["submitted_session_ids"] == ["s-p1", "s-p2", "s-p3"]
+        assert state["expired_count"] == 0
+        assert state["had_expired_speaking"] is False
+
+        summary = svc.sitting_speaking_resume_summary("sit-1", "u-1", now=NOW)
+        assert summary == {
+            "has_in_progress": False,
+            "expired_restart": False,
+            "session_id": None,
+            "already_submitted": True,
+            "submitted_session_ids": ["s-p1", "s-p2", "s-p3"],
+        }
+    assert rec_calls == [("sit-1", "u-1", ["s-p1", "s-p2", "s-p3"])]
+
+    # POST /sessions also reconciles and refuses with HTTP 409.
+    rec_calls.clear()
+    req = sessions_router.CreateSessionBody(
+        mode="test_full", part=1, topic="Work", sitting_id="sit-1",
+    )
+    with patch.object(sessions_router, "get_supabase_user", new=AsyncMock(return_value={"id": "u-1"})), \
+         patch.object(sessions_router, "_require_active", return_value=None), \
+         patch.object(sessions_router, "bind_owned_attempt"), \
+         patch.object(svc, "supabase_admin", fake_db), \
+         patch.object(svc, "validate_sitting_for_speaking", return_value={"id": "sit-1", "mock_exam_id": "ex-1"}), \
+         patch.object(svc, "get_published_exam_by_id", return_value=_mock_exam()), \
+         patch.object(svc, "record_speaking", side_effect=_fake_record):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(sessions_router.create_session(req, authorization="Bearer tok"))
+    assert exc.value.status_code == 409
+    assert rec_calls == [("sit-1", "u-1", ["s-p1", "s-p2", "s-p3"])]
+
+
+def test_part2_missing_topic_rejects_general_placeholder():
+    exam_no_p2 = _mock_exam(speaking_topic_set={"part1": ["Work", "Travel", "Food"]})
+    with patch.object(svc, "validate_sitting_for_speaking", return_value={"id": "sit-1", "mock_exam_id": "ex-1"}), \
+         patch.object(svc, "get_published_exam_by_id", return_value=exam_no_p2):
+        with pytest.raises(svc.SittingConflictError, match="Part 2"):
+            sessions_router._prepare_mock_speaking_create_sync(
+                "u-1", "sit-1", 2, requested_topic="General",
+            )
+
+
+def test_missing_snapshot_logs_exam_id_and_part(caplog):
+    exam_empty = _mock_exam(id="exam-xyz", speaking_topic_set={"part1": ["Work", "Travel", "Food"]})
+    with patch.object(svc, "get_sitting", return_value={"id": "sit-1", "mock_exam_id": "exam-xyz"}), \
+         patch.object(svc, "get_published_exam_by_id", return_value=exam_empty), \
+         patch.object(questions_router, "_load_mock_from_library", return_value=[]):
+        with caplog.at_level("WARNING", logger=questions_router.logger.name):
+            out = questions_router._resolve_and_insert_mock_questions_sync("sit-1", "Work|||Travel|||Food", 1, "s-1")
+    assert out is None
+    assert any("exam_id=exam-xyz" in rec.message and "part=1" in rec.message for rec in caplog.records)
 
 
 def test_empty_hmac_secret_fails_closed():

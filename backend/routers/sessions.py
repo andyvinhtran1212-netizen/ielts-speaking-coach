@@ -378,22 +378,40 @@ def _prepare_mock_speaking_create_sync(
     user_id: str,
     sitting_id: str,
     part: int,
+    requested_topic: str | None = None,
 ) -> dict:
-    """Validate mock sitting admission, resolve topic, and check active Part 1 off-loop."""
+    """Validate mock sitting admission, resolve topic, and decide Part 1 action off-loop."""
     from services import mock_exam_service
 
     mock_sitting = mock_exam_service.validate_sitting_for_speaking(sitting_id, user_id)
     mock_exam = mock_exam_service.get_published_exam_by_id(mock_sitting["mock_exam_id"])
     server_topic = mock_exam_service.resolve_mock_speaking_topic(mock_exam, part)
+    if part == 2 and not server_topic and (requested_topic is None or requested_topic.strip().lower() in ("", "general")):
+        raise mock_exam_service.SittingConflictError(
+            "Đề thi thử chưa có chủ đề Speaking Part 2."
+        )
+    decision = mock_exam_service.resolve_mock_speaking_action(sitting_id, user_id)
+    if decision["action"] == "already_submitted":
+        try:
+            mock_exam_service.record_speaking(
+                sitting_id, user_id, list(decision["submitted_session_ids"]),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[sessions] failed reconciling submitted speaking sitting=%s: %s",
+                sitting_id, exc,
+            )
+        raise mock_exam_service.SittingConflictError(
+            "Phần thi Speaking đã được nộp. Không thể tạo lượt mới."
+        )
     active_p1 = None
     mock_session_id = None
     if part == 1:
-        p1_state = mock_exam_service.find_mock_speaking_part1_state(sitting_id, user_id)
-        if p1_state["active_part1"]:
-            active_p1 = p1_state["active_part1"]
+        if decision["action"] == "resume":
+            active_p1 = decision["active_part1"]
         else:
             mock_session_id = mock_exam_service.deterministic_mock_speaking_session_id(
-                sitting_id, user_id, p1_state["expired_count"]
+                sitting_id, user_id, decision["expired_count"]
             )
     return {
         "server_topic": server_topic,
@@ -705,6 +723,7 @@ async def create_session(
                 user_id,
                 body.sitting_id,
                 body.part,
+                body.topic,
             )
         except mock_exam_service.NotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
