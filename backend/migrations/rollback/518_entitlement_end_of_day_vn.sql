@@ -110,7 +110,7 @@ BEGIN
         UPDATE public.users SET is_active = true
          WHERE id = v_order.user_id AND suspended_at IS NULL AND NOT is_active;
         IF NOT FOUND THEN
-            RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'order_confirm_user_changed';
+            RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'order_confirm_user_changed';
         END IF;
     END IF;
 
