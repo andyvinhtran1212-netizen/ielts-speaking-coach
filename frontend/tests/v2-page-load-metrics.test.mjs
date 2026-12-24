@@ -22,6 +22,8 @@ import {
   shouldInterceptApiOrAuth,
   summarizeSurfaceTimeline,
 } from '../tooling/v2-page-load-metrics.mjs';
+import { buildFullTestResult } from '../lib/speaking-full-test-result-model.mjs';
+import { normalizeSessionDetail, normalizeSessionHistory } from '../lib/session-wire-model.mjs';
 
 test('self-test: catches intentionally chained waterfall and duplicate /auth/me', () => {
   const requests = [
@@ -121,10 +123,10 @@ test('self-test (861 A-E + seeded slow bug): settledMs comparison, /sessions int
   // Fix B: /sessions/* intercepted, real fixture paths populated, redirect flagged HỎNG
   assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/sessions/p1/full-test-summary'), true);
   assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/sessions/sp-sample-861'), true);
-  assert.equal(buildFixtureApiResponse('/api/quiz/banks/sample-bank-861').id, 'sample-bank-861');
-  assert.equal(buildFixtureApiResponse('/api/grammar/lessons/items/sample-item-861').id, 'sample-item-861');
-  assert.equal(buildFixtureApiResponse('/sessions/p1-sample-861/full-test-summary').status, 'completed');
-  assert.equal(buildFixtureApiResponse('/api/mock-exams/sittings/sit-sample-861/result').status, 'released');
+  assert.equal(buildFixtureApiResponse('/api/quiz/banks/sample-bank-861').bank.id, 'sample-bank-861');
+  assert.equal(buildFixtureApiResponse('/api/grammar/lessons/items/sample-item-861').assignment_item_id, 'sample-item-861');
+  assert.equal(buildFixtureApiResponse('/sessions/p1-sample-861/full-test-summary').result_status, 'ready');
+  assert.equal(buildFixtureApiResponse('/api/mock-exams/sittings/sit-sample-861/result').final_bands.overall, 6.5);
   assert.equal(buildFixtureApiResponse('/api/writing/my-essays/essay-sample-861').status, 'delivered');
   assert.equal(assertRouteStayedPut({ finalUrl: 'http://127.0.0.1:3112/tests/mock', route: '/tests/mock/result?sitting=sit-sample-861' })[0].startsWith('HỎNG:'), true);
   assert.equal(assertRouteStayedPut({ finalUrl: 'http://127.0.0.1:3112/tests/mock/result?sitting=sit-sample-861', route: '/tests/mock/result?sitting=sit-sample-861' }).length, 0);
@@ -176,36 +178,25 @@ test('self-test: an error page is reported as CHƯA ĐO, never OK', () => {
   assert.equal(formatPageLoadMarkdownTable([row]).includes('| OK |'), true);
 });
 
-test('self-test (thư 2245 §3): enriched fixtures satisfy all 19 switched routes without empty/non-iterable traps', () => {
-  // skill-hub for listening, writing, speaking
+test('self-test (thư 2245 §3): fixtures pass the same readers the pages use', () => {
+  const session = '/sessions/sp-sample-861';
+  assert.ok(normalizeSessionDetail(buildFixtureApiResponse(session)));
+  assert.equal(normalizeSessionHistory(buildFixtureApiResponse('/sessions')).sessions.length, 1);
+  assert.equal(buildFullTestResult(buildFixtureApiResponse('/sessions/p1-sample-861/full-test-summary')).ready, true);
+  assert.equal(buildFixtureApiResponse('/topics', true, '?part=2')[0].part, 2);
   for (const skill of ['listening', 'writing', 'speaking']) {
-    const hub = buildFixtureApiResponse('/api/student/skill-hub', true, `?skill=${skill}`);
-    assert.equal(hub.skill, skill);
-    assert.equal(Array.isArray(hub.resume), true);
-    assert.equal(Array.isArray(hub.catalog), true);
-    assert.equal(Array.isArray(hub.history), true);
-    assert.equal(Array.isArray(hub.degraded), true);
+    assert.equal(buildFixtureApiResponse('/api/student/skill-hub', true, `?skill=${skill}`).skill, skill);
   }
-  // /tests
-  const testsHub = buildFixtureApiResponse('/api/student/tests', true);
-  assert.equal(Array.isArray(testsHub.assigned) && testsHub.assigned.length >= 1, true);
-  assert.equal(Array.isArray(testsHub.results) && testsHub.results.length >= 1, true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/api/mock-exams/my-sittings', true).sittings), true);
-  // /course/exercises non-empty questions
-  const bank = buildFixtureApiResponse('/api/quiz/banks/sample-bank-861', true);
-  assert.equal(Array.isArray(bank.questions) && bank.questions.length >= 2, true);
-  // /course/grammar-lesson iterable arrays
-  const gl = buildFixtureApiResponse('/api/grammar/lessons/items/sample-item-861', true);
-  assert.equal(Array.isArray(gl.sections) && gl.sections.length >= 1, true);
-  assert.equal(Array.isArray(gl.items), true);
-  assert.equal(Array.isArray(gl.exercises), true);
-  assert.equal(Array.isArray(gl.lesson.sections), true);
-  // /course/grammar-checkup/review, /speaking/full-test/result, /result, /speaking, /topics, /writing/prompts
-  assert.equal(Array.isArray(buildFixtureApiResponse('/api/grammar/diagnostics/review-routes/sample-route', true).items), true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/sessions/p1-sample-861/full-test-summary', true).parts), true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/sessions/sp-sample-861', true).responses), true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/sessions', true).sessions), true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/topics', true).topics), true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/api/writing/prompts', true).prompts), true);
-  assert.equal(Array.isArray(buildFixtureApiResponse('/api/mock-exams/sittings/sit-sample-861/result', true).speaking_report.parts), true);
+});
+
+test('self-test: /topics and /sessions without an id are answered by the fixture too', () => {
+  for (const path of ['/topics?part=1', '/sessions?page=1', '/sessions', '/sessions/a', '/api/x', '/auth/me']) {
+    assert.equal(shouldInterceptApiOrAuth(`http://127.0.0.1:3112${path}`), true, path);
+  }
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/speaking?tab=history'), false);
+});
+
+test('self-test: a locked or empty page is CHƯA ĐO', () => {
+  assert.ok(detectUnmeasuredPage('CẦN KHOÁ HỌC\nThi thử Speaking 3 Part chưa mở cho bạn'));
+  assert.ok(detectUnmeasuredPage('Lượt thi này không có nhận xét Speaking.'));
 });

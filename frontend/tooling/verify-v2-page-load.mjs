@@ -8,6 +8,7 @@
 import { chromium } from 'playwright';
 
 import {
+  API_URL,
   assertRouteStayedPut,
   detectUnmeasuredPage,
   isPageSettled,
@@ -33,7 +34,7 @@ const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3112';
 export const SWITCHED_ROUTES = Object.freeze([
   '/course/exercises?bank=sample-bank-861',
   '/course/grammar-checkup',
-  '/course/grammar-checkup/review/sample-route',
+  '/course/grammar-checkup/review/sample-route?session=ses-sample-861',
   '/course/grammar-lesson?assignment_item=sample-item-861',
   '/tests',
   '/speaking/full-test/result?p1=p1-sample-861&p2=p2-sample-861&p3=p3-sample-861',
@@ -56,7 +57,7 @@ export const SWITCHED_ROUTES = Object.freeze([
 export const ROUTE_SUSPECT_SOURCES = Object.freeze({
   '/course/exercises?bank=sample-bank-861': 'app/(authed)/course/exercises/course-exercises-switch.tsx:25',
   '/course/grammar-checkup': 'app/(authed)/course/grammar-checkup/grammar-checkup-switch.tsx:20',
-  '/course/grammar-checkup/review/sample-route': 'app/(authed)/course/grammar-checkup/review/[routeId]/review-route-switch.tsx:13',
+  '/course/grammar-checkup/review/sample-route?session=ses-sample-861': 'app/(authed)/course/grammar-checkup/review/[routeId]/review-route-switch.tsx:13',
   '/tests': 'app/(authed-full-test)/tests/tests-tree-switch.tsx:13',
   '/quiz/progress': 'app/(authed-quiz-progress)/quiz/progress/quiz-progress-switch.tsx:13',
   '/listening': 'components/learner/skill-hub/skill-hub-switch.tsx:79',
@@ -108,7 +109,7 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
   });
 
   // Fix B: intercept /api/, /auth/ AND /sessions/
-  await page.route(/^https?:\/\/[^/]+\/(api|auth|sessions)\//, async (routeReq) => {
+  await page.route(API_URL, async (routeReq) => {
     const req = routeReq.request();
     const url = req.url();
     if (!shouldInterceptApiOrAuth(url)) return routeReq.continue();

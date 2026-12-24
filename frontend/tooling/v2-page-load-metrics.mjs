@@ -179,15 +179,18 @@ export function isPageSettled({ now, textSince, lastActivityAt, inFlight, quietM
   return inFlight === 0 && now - textSince >= quietMs && now - lastActivityAt >= quietMs;
 }
 
-const ERROR_TEXT = /(?:không|chưa)(?: thể)? (?:tải|mở) được[^.\n]*|không thể tải[^.\n]*|thiếu phiên[^.\n]*|chưa có đủ điểm[^.\n]*|[^\n]*is not (?:iterable|a function|defined)|[^\n]*cannot read propert[^\n]*/i;
+const ERROR_TEXT = /[^\n]*chưa mở cho bạn[^\n]*|[^\n]*không có nhận xét[^\n]*|(?:không|chưa)(?: thể)? (?:tải|mở) được[^.\n]*|không thể tải[^.\n]*|thiếu phiên[^.\n]*|chưa có đủ điểm[^.\n]*|[^\n]*is not (?:iterable|a function|defined)|[^\n]*cannot read propert[^\n]*/i;
 
 /** The message an error page shows, or null. Its timing is not the lesson's timing. */
 export function detectUnmeasuredPage(text = '') {
   return String(text).match(ERROR_TEXT)?.[0].trim() || null;
 }
 
+/** Backend calls of the measured pages: `/api/*`, `/auth/*`, `/topics` and `/sessions` with or without an id. */
+export const API_URL = /^https?:\/\/[^/]+\/(?:(?:api|auth)\/|(?:sessions|topics)(?:[/?]|$))/;
+
 export function shouldInterceptApiOrAuth(url) {
-  return /^https?:\/\/[^/]+\/(api|auth|sessions)\//.test(String(url || ''));
+  return API_URL.test(String(url || ''));
 }
 
 /** Full `/auth/me` wire payload accepted by `normalizeAuthMe` (`lib/auth-wire-model.mjs`). */
@@ -205,7 +208,7 @@ export function buildFixtureAuthMe(v2Enabled = true) {
     exam_date: null,
     self_level: null,
     preferred_topics: [],
-    permissions: ['writing'],
+    permissions: ['writing', 'practice_single', 'practice_part', 'practice_full'],
     vocab_bank_enabled: false,
     d1_enabled: false,
     d3_enabled: false,
@@ -213,6 +216,11 @@ export function buildFixtureAuthMe(v2Enabled = true) {
     vocab_curated_enabled: false,
   };
 }
+
+const FIXTURE_SESSION = {
+  id: 'sp-sample-861', mode: 'practice', part: 1, topic: 'Daily Routine', status: 'completed', started_at: '2026-12-20T03:00:00Z', overall_band: 6.5,
+  retention: { days_until_audio_purge: 60, days_until_content_purge: null, is_audio_purged: false, is_content_purged: false, is_hidden: false },
+};
 
 /** Fixture JSON for `/auth/*`, `/sessions/*` and real learner/result API routes (861 fix B + thư 2245 §3). */
 export function buildFixtureApiResponse(pathname, v2Enabled = true, search = '') {
@@ -250,127 +258,114 @@ export function buildFixtureApiResponse(pathname, v2Enabled = true, search = '')
   if (pathname === '/api/mock-exams/my-sittings') {
     return { sittings: [], items: [], total: 0 };
   }
-  if (/^\/api\/quiz\/banks\/[^/]+$/.test(pathname)) {
-    const sampleQuestions = [
-      { id: 'q1-861', question_text: 'Choose the correct verb form.', options: ['go', 'goes', 'went', 'gone'], correct_answer: 'goes', explanation: 'Sample explanation 1.', question_type: 'mcq', order_num: 1 },
-      { id: 'q2-861', question_text: 'Choose the correct preposition.', options: ['in', 'on', 'at', 'by'], correct_answer: 'in', explanation: 'Sample explanation 2.', question_type: 'mcq', order_num: 2 },
-    ];
+  if (/^\/api\/quiz\/banks\/[^/]+\/course-resume$/.test(pathname)) {
+    return { answered: [], completed: [], stage: 0, session_id: null };
+  }
+  if (pathname === '/api/student/permissions') return { writing: true };
+  if (pathname === '/api/quiz/sessions') {
+    return { id: 'qs-sample-861', session_id: 'qs-sample-861' };
+  }
+  if (pathname === '/api/dashboard/init') {
     return {
-      id: 'sample-bank-861',
-      title: 'Sample Quiz Bank',
-      skill_area: 'grammar',
-      questions: sampleQuestions,
-      items: sampleQuestions,
-      total_questions: sampleQuestions.length,
-      question_count: sampleQuestions.length,
+      summary: { avg_band_30d: 6.5, total_sessions: 1, last_session_at: '2026-12-20T03:00:00Z', last_topic: 'Daily Routine', current_streak: 1 },
+      sessions: [FIXTURE_SESSION],
+    };
+  }
+  if (pathname === '/api/quiz/course/writing') {
+    return { questions: [], submitted: false, item_id: null, draft: null };
+  }
+  if (pathname === '/api/quiz/course/pronunciation') {
+    return { exercise: null, latest_attempt: null };
+  }
+  if (/^\/api\/quiz\/banks\/[^/]+$/.test(pathname)) {
+    const mcq = (n, prompt, options, answer) => ({
+      id: `q${n}-861`, qid: `q${n}-861`, type: 'mcq', item_key: `g-${n}`, prompt, options, answer, explain: `Sample explanation ${n}.`,
+    });
+    return {
+      bank: { id: 'sample-bank-861', title: 'Sample Quiz Bank', skill_area: 'grammar' },
+      questions: [
+        mcq(1, 'She ___ to school every day.', ['go', 'goes', 'went', 'gone'], 1),
+        mcq(2, 'They live ___ Hanoi.', ['in', 'on', 'at', 'by'], 0),
+      ],
+      mastery: null,
+    };
+  }
+  if (pathname === '/api/quiz/progress') {
+    return {
+      totals: { sessions: 3, time_sec: 3900, words_mastered: 12, avg_accuracy: 0.8 },
+      banks: [{ bank_id: 'b-861', code: 'SAMPLE-1', title: 'Passive Voice', skill_area: 'grammar', words_count: 10, mastered: 4, in_progress: 2 }],
+      recent_sessions: [{ code: 'SAMPLE-1', accuracy: 0.5, words_mastered: 2, duration_sec: 300, ended_at: '2026-12-14T18:30:00Z', ended_by: 'paused' }],
     };
   }
   if (/^\/api\/grammar\/lessons\/items\/[^/]+$/.test(pathname)) {
-    const sampleSections = [
-      { id: 'sec-1', title: 'Tổng quan', kind: 'theory', body: 'Sample grammar section.', items: [], examples: ['She goes to school.'] },
-    ];
     return {
-      id: 'sample-item-861',
-      title: 'Sample Grammar Lesson',
-      status: 'in_progress',
-      items: [],
-      sections: sampleSections,
-      blocks: sampleSections,
-      examples: ['She goes to school.'],
-      exercises: [],
-      practice_items: [],
-      rules: [],
-      tips: [],
-      points: [],
-      content: sampleSections,
-      lesson: {
-        id: 'lesson-861',
-        title: 'Sample Grammar Lesson',
-        sections: sampleSections,
-        blocks: sampleSections,
-        examples: ['She goes to school.'],
-        exercises: [],
-        items: [],
-      },
+      assignment_item_id: 'sample-item-861', lesson_id: 'M30-B04', title: 'Sample Grammar Lesson', focus: 'Dùng mạo từ', instructions: 'Đọc kỹ',
+      due_at: null, status: 'in_progress', can_submit: true, answered_count: 0, correct_count: 0,
+      question_count: 2, objective_count: 1, writing_count: 1, writing_answered_count: 0,
+      attempt_id: 'at-861', article: { category: 'foundations', slug: 'articles', title: 'Articles' },
+      questions: [
+        { id: 'q1', prompt: 'Choose the article for "hour".', options: ['a', 'an'] },
+        { id: 'w1', type: 'writing', prompt: 'Write one sentence with "the".', options: [] },
+      ],
     };
   }
-  if (/^\/api\/grammar\/diagnostics\//.test(pathname)) {
+  if (/^\/api\/grammar\/diagnostics\/sessions\/[^/]+\/report$/.test(pathname)) {
     return {
-      id: 'sample-route',
-      route_id: 'sample-route',
-      title: 'Sample Review Route',
-      status: 'ready',
-      items: [],
-      lessons: [],
-      weak_points: [],
-      priority_items: [],
-      recommendations: [],
+      session_id: 'ses-sample-861', assigned: true, calibration_note: '', productive_note: '',
+      priorities: [{
+        attribute_id: 'M04', title: 'Mạo từ', confidence_label: 'đã xác nhận', observed_pattern: 'Nhầm a/an.', risk: 'Giảm độ chính xác.',
+        next_action: 'Ôn lý thuyết.', contrast_example: 'a university', route_id: 'sample-route', lesson_sources: 'B4', exit_condition: 'Đúng 80%.',
+        evidence_status: { independent_items: 4, assisted_excluded: 0 },
+      }],
+      strengths: [], insufficient_evidence: [],
     };
   }
-  if (/^\/api\/writing\/(prompts|self-practice\/prompts)/.test(pathname)) {
-    const prompts = [
-      { id: 'pr-861-1', title: 'Sample Writing Task 2', task_type: 'task2', prompt_text: 'Discuss both views and give your own opinion.', topic: 'Education', is_active: true },
-    ];
-    return { prompts, items: prompts, total: prompts.length };
+  if (pathname === '/api/writing/prompt-bank') {
+    return { enabled: true, prompts: [{ id: 'pr-861-1', title: 'Sample Writing Task 2', task_type: 'task2', prompt_text: 'Discuss both views and give your own opinion.', tags: [], difficulty: null }] };
   }
   if (pathname === '/topics') {
-    const topics = [
-      { id: 't-861-1', title: 'Daily Routine', part: 1, category: 'Everyday', is_active: true, question_count: 3 },
-    ];
-    return { topics, items: topics, total: topics.length };
+    const part = Number(new URLSearchParams(String(search || '')).get('part')) || 1;
+    return [{ id: 't-861-1', title: 'Daily Routine', part, category: 'Everyday' }];
   }
   if (pathname === '/sessions') {
-    const sessions = [
-      { id: 'sp-sample-861', mode: 'practice', part: 1, status: 'completed', overall_band: 6.5, created_at: '2026-12-20T00:00:00Z', started_at: '2026-12-20T00:00:00Z', topic: 'Daily Routine' },
-    ];
-    return { sessions, items: sessions, total: sessions.length };
+    return { sessions: [FIXTURE_SESSION], total: 1, page: 1, page_size: 20, total_pages: 1 };
   }
   if (/^\/sessions\/[^/]+\/full-test-summary$/.test(pathname)) {
-    const parts = [
-      { part: 1, session_id: 'p1-sample-861', overall_band: 6.5, responses: [], questions: [] },
-      { part: 2, session_id: 'p2-sample-861', overall_band: 6.5, responses: [], questions: [] },
-      { part: 3, session_id: 'p3-sample-861', overall_band: 6.5, responses: [], questions: [] },
-    ];
     return {
-      id: 'p1-sample-861',
-      session_id: 'p1-sample-861',
-      status: 'completed',
-      overall_band: 6.5,
-      parts,
-      scores: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 },
-      band_fc: 6.5,
-      band_lr: 6.5,
-      band_gra: 6.5,
-      band_p: 6.5,
-      created_at: '2026-12-20T00:00:00Z',
+      result_status: 'ready', results_ready: true, chain_verified: true, full_test_attempt_id: 'ft-sample-861',
+      started_at: '2026-12-20T00:00:00Z', overall_band: 6.5, band_fc: 6.5, band_lr: 6.5, band_gra: 6.5, band_p: 6.5,
+      parts: [1, 2, 3].map((part) => ({
+        part, session_id: `p${part}-sample-861`, topic: `Topic ${part}`, status: 'completed', questions_count: part === 2 ? 1 : 5, band_avg: 6.5,
+        key_feedback: { strength: 'Clear ideas', improvement: 'More linking' },
+      })),
+      top_strengths: ['Clear ideas'], top_improvements: ['More linking'], top_grammar_issues: ['I go → I went'],
+      pronunciation: { response_count: 11, overall: 80, accuracy: 82, fluency: 78, completeness: 90, prosody: 76 },
     };
   }
   if (/^\/sessions\/[^/]+$/.test(pathname)) {
     return {
-      id: 'sp-sample-861',
-      session_id: 'sp-sample-861',
-      mode: 'practice',
-      part: 1,
-      status: 'completed',
-      overall_band: 6.5,
-      responses: [{ id: 'r-861', question_id: 'q-861', question_text: 'Do you like reading?', transcript: 'Yes, I enjoy reading every evening.', overall_band: 6.5, feedback: {} }],
-      questions: [],
-      scores: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 },
-      feedback: null,
-      created_at: '2026-12-20T00:00:00Z',
+      ...FIXTURE_SESSION,
+      session_id: FIXTURE_SESSION.id, response_receipts: [], question_lookup_failed: false, response_lookup_failed: false, results_sealed: false, class_task: null,
+      band_fc: 6.5, band_lr: 6.5, band_gra: 6.5, band_p: 6.5,
+      questions: [{ id: 'q-861', question_text: 'Do you like reading?' }],
+      responses: [{
+        id: 'r-861', question_id: 'q-861', grading_status: 'completed', audio_available: false, audio_lookup_failed: false, transcript: 'Yes, I enjoy reading every evening.',
+        feedback: { band_fc: 6.5, band_lr: 6.5, band_gra: 6.5, band_p: 6.5, grammar_issues: [], strengths: ['Clear ideas'], improvements: ['More linking'] },
+      }],
     };
   }
-  if (/^\/api\/mock-exams\/sittings\/[^/]+\/result$/.test(pathname) || /\/api\/mock-exams\/sittings\/[^/]+/.test(pathname)) {
+  if (/^\/api\/mock-exams\/sittings\/[^/]+\/result$/.test(pathname)) {
     return {
-      id: 'sit-sample-861',
-      mock_exam_id: 'ex-sample-861',
-      title: 'Mock Exam Sample',
-      status: 'released',
-      sealed: false,
-      overall_band: 6.5,
-      sections: { listening: null, reading: null, writing: null, speaking: { overall_band: 6.5, parts: [], status: 'released' } },
-      speaking_report: { overall_band: 6.5, summary: 'Sample speaking report', parts: [], criteria: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 } },
+      final_bands: { listening: 6, reading: 7, writing: 6, speaking: 6.5, overall: 6.5 },
+      overall_min_skills: 4, banded_skill_count: 4, sitting_skills: ['listening', 'reading', 'writing', 'speaking'],
+      per_skill_notes: { speaking: { bands: { fluency: 6 }, intro: 'Nói rõ ý, giữ nhịp đều.', sections: [] } },
     };
+  }
+  if (pathname === '/api/writing/my-essays') {
+    return { student: { id: 'st-861', code: 'S861' }, self_practice_prompts_known: true, essays: [{
+      id: 'essay-sample-861', task_type: 'task2', prompt_preview: 'Đề mẫu 861', status: 'delivered', created_at: '2026-12-21T05:00:00Z',
+      overall_band_score: 6, has_new_feedback: false, is_flagged: false, is_self_practice: false,
+    }] };
   }
   if (/^\/api\/writing\/my-essays\/[^/]+$/.test(pathname) || /\/api\/writing\/essays\/[^/]+/.test(pathname)) {
     return {
