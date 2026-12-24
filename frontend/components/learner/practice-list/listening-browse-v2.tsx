@@ -144,6 +144,12 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
   useEffect(() => {
     if (pastEnd) update({ page: paged.totalPages });
   }, [pastEnd, paged.totalPages, update]);
+  const chosen = [
+    MODE_LINKS.find(([value]) => value === mode)?.[1],
+    filters.accent && listeningAccentLabel(filters.accent),
+    filters.cefr,
+    filters.section && `Section ${filters.section}`,
+  ].filter((label): label is string => Boolean(label));
   const clear = () => query.update(CLEAR, { reset: true });
   let unread: ReactNode = null;
   if (state.status === 'loading') unread = <ListLoading title="Đang tải kho bài nghe" />;
@@ -163,6 +169,7 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
         count={total === null ? '' : filtered ? `${total} bài khớp` : `${total} bài`}
         filtered={filtered}
         clearPatch={CLEAR}
+        sheet={{ activeLabels: chosen, matches: total, noun: 'bài' }}
       >
         <FilterSelect
           label="Dạng luyện"
