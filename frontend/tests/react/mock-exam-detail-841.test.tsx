@@ -186,6 +186,22 @@ describe('mock-exam-detail-model', () => {
     expect(ev.actor).toBe('Cô Lan');
     expect(ev.summary).toBe('Cộng 5 phút cho Reading (lý do: rớt mạng)');
     expect(ev.summary).not.toContain('extra_time');
+
+    const msgWithBody = humanizeEvent({
+      kind: 'room_message',
+      actor_name: 'Cô Lan',
+      created_at: '2026-12-24T02:20:00Z',
+      payload: { message_id: 'msg-1', body: 'Còn 5 phút' },
+    });
+    expect(msgWithBody.summary).toBe('Nhắn cả phòng: Còn 5 phút');
+
+    const msgNoBody = humanizeEvent({
+      kind: 'room_message',
+      actor_name: 'Cô Lan',
+      created_at: '2026-12-24T02:21:00Z',
+      payload: { message_id: 'msg-2' },
+    });
+    expect(msgNoBody.summary).toBe('Gửi tin nhắn phòng thi');
   });
 });
 
