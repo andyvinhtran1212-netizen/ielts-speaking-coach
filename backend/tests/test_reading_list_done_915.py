@@ -162,6 +162,18 @@ def test_single_multiple_and_in_progress_attempts(monkeypatch):
     assert by_id["t-2"]["user_has_resumable_attempt"] is False
 
 
+def test_open_attempt_without_a_readable_expiry_is_not_offered_as_resumable(monkeypatch):
+    """GET /attempts/in-progress refuses these rows, so the list must not say "Làm tiếp"."""
+    row = {"test_id": "t-1", "user_id": "u-1", "status": "in_progress", "score": None, "created_at": "2026-12-03T00:00:00Z"}
+    for expiry in (None, "", "not-a-date"):
+        out, _ = _call_list(monkeypatch, {
+            "reading_public_practice_catalog": [_seed_test("t-1")],
+            "reading_test_attempts": [{**row, "id": "a1", "resume_expires_at": expiry}],
+        })
+        assert out["items"][0]["user_has_resumable_attempt"] is False
+        assert out["items"][0]["user_attempt_count"] == 1
+
+
 def test_sitting_visibility_rules_shared_with_listening(monkeypatch):
     tables = {
         "reading_public_practice_catalog": [_seed_test("t-only-sealed"), _seed_test("t-mix", "RT-2")],

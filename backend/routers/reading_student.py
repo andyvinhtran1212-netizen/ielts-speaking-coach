@@ -1126,24 +1126,6 @@ def _reading_attempt_time(att: dict, key: str) -> float:
     return dt.timestamp()
 
 
-def _has_resumable_reading_attempt(att: dict | None, *, now: datetime) -> bool:
-    if not isinstance(att, dict):
-        return False
-    raw_exp = att.get("resume_expires_at")
-    if raw_exp is None or (isinstance(raw_exp, str) and not raw_exp.strip()):
-        return True
-    exp_text = str(raw_exp).strip()
-    if exp_text.endswith("Z"):
-        exp_text = exp_text[:-1] + "+00:00"
-    try:
-        exp_dt = datetime.fromisoformat(exp_text)
-    except ValueError:
-        return False
-    if exp_dt.tzinfo is None:
-        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-    return exp_dt > now
-
-
 def _select_reviewable_latest_reading_attempt_ids(
     submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]],
     *,
@@ -1514,9 +1496,10 @@ async def list_reading_tests(
             "user_best_score": user_best.get(tid),
             "user_attempt_count": user_count.get(tid, 0),
             "user_submitted_attempt_count": user_submitted_count.get(tid, 0),
-            "user_has_resumable_attempt": _has_resumable_reading_attempt(
-                in_progress_latest_by_test[tid][1] if tid in in_progress_latest_by_test else None,
-                now=now_dt,
+            # Same rule as GET /attempts/in-progress, so "Làm tiếp" never leads to a refusal.
+            "user_has_resumable_attempt": (
+                tid in in_progress_latest_by_test
+                and is_resume_active(in_progress_latest_by_test[tid][1], now=now_dt)
             ),
             "user_latest_attempt_id": user_latest_attempt_ids.get(tid),
         })
