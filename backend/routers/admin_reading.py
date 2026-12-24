@@ -1681,6 +1681,17 @@ async def admin_delete_diagram_image(
             )
             # Continue — clearing the row metadata is the primary
             # source of truth, the stale bytes can be reaped later.
+        # The delete took a while: read the payload again so an edit or a newer
+        # image saved meanwhile is kept.
+        question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
+        payload = dict(question.get("payload") or {})
+        template = dict(payload.get("template") or {})
+        if template.get("image_storage_path") != storage_path:
+            logger.info(
+                "[reading_image] delete skipped stale path q=%s path=%s by=%s",
+                question_id, storage_path, admin_user.get("id"),
+            )
+            return {"question_id": question_id, "deleted": False}
 
     # Strip every image_* key from template; keep unrelated template
     # fields (e.g. a future summary_text) intact.

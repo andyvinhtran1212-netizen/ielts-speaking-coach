@@ -163,3 +163,134 @@ def test_diagram_upload_keeps_an_answer_saved_meanwhile(monkeypatch):
     assert saved[0]["payload"]["answer"] == "new"
     assert saved[0]["payload"]["template"]["image_source"] == "manual_upload"
     assert saved[0]["payload"]["template"]["title"] == "Cycle"
+
+
+def test_diagram_delete_keeps_an_answer_saved_meanwhile(monkeypatch):
+    payload = {
+        "answer": "old",
+        "template": {
+            "title": "Cycle",
+            "image_storage_path": "t1/q1-old.png",
+            "image_source": "manual_upload",
+        },
+    }
+    question = {"id": "q1", "passage_id": "p1", "payload": payload}
+    db = FakeDB({"reading_questions": [question]})
+    saved, table = [], db.table
+
+    def recorded(name):
+        query = table(name)
+        update = query.update
+        query.update = lambda value: (saved.append(value), update(value))[1]
+        return query
+    db.table = recorded
+    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+        remove=lambda _paths: question.update(payload={**payload, "answer": "new"})))
+    monkeypatch.setattr(admin_reading, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_reading, "supabase_admin", db)
+    monkeypatch.setattr(admin_reading, "_fetch_question_or_404", lambda _id: dict(question))
+    res = asyncio.run(admin_reading.admin_delete_diagram_image("q1", authorization="x"))
+    assert res == {"question_id": "q1", "deleted": True}
+    assert saved[0]["payload"]["answer"] == "new"
+    assert saved[0]["payload"]["template"] == {"title": "Cycle"}
+
+
+def test_diagram_delete_keeps_a_newer_image_uploaded_meanwhile(monkeypatch):
+    payload = {
+        "answer": "old",
+        "template": {
+            "title": "Cycle",
+            "image_storage_path": "t1/q1-old.png",
+            "image_source": "manual_upload",
+        },
+    }
+    newer = {
+        "answer": "old",
+        "template": {
+            "title": "Cycle",
+            "image_storage_path": "t1/q1-new.png",
+            "image_source": "manual_upload",
+        },
+    }
+    question = {"id": "q1", "passage_id": "p1", "payload": payload}
+    db = FakeDB({"reading_questions": [question]})
+    saved, table = [], db.table
+
+    def recorded(name):
+        query = table(name)
+        update = query.update
+        query.update = lambda value: (saved.append(value), update(value))[1]
+        return query
+    db.table = recorded
+    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+        remove=lambda _paths: question.update(payload=newer)))
+    monkeypatch.setattr(admin_reading, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_reading, "supabase_admin", db)
+    monkeypatch.setattr(admin_reading, "_fetch_question_or_404", lambda _id: dict(question))
+    res = asyncio.run(admin_reading.admin_delete_diagram_image("q1", authorization="x"))
+    assert res == {"question_id": "q1", "deleted": False}
+    assert saved == []
+    assert question["payload"]["template"]["image_storage_path"] == "t1/q1-new.png"
+
+
+def test_map_delete_keeps_an_answer_saved_meanwhile(monkeypatch):
+    payload = {
+        "template_kind": "plan_label",
+        "answer": "old",
+        "map_image_storage_path": "t1/e1-old.png",
+        "map_image_source": "manual_upload",
+    }
+    exercise = {"id": "e1", "content_id": "c1", "payload": payload}
+    db = FakeDB({"listening_exercises": [exercise]})
+    saved, table = [], db.table
+
+    def recorded(name):
+        query = table(name)
+        update = query.update
+        query.update = lambda value: (saved.append(value), update(value))[1]
+        return query
+    db.table = recorded
+    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+        remove=lambda _paths: exercise.update(payload={**payload, "answer": "new"})))
+    monkeypatch.setattr(admin_audit, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_audit, "supabase_admin", db)
+    monkeypatch.setattr(admin_audit, "_fetch_exercise_or_404", lambda _id: dict(exercise))
+    res = asyncio.run(admin_audit.admin_delete_map_image("e1", authorization="x"))
+    assert res == {"deleted": True, "had_image": True}
+    assert saved[0]["payload"]["answer"] == "new"
+    assert "map_image_storage_path" not in saved[0]["payload"]
+    assert "map_image_source" not in saved[0]["payload"]
+
+
+def test_map_delete_keeps_a_newer_image_uploaded_meanwhile(monkeypatch):
+    payload = {
+        "template_kind": "plan_label",
+        "answer": "old",
+        "map_image_storage_path": "t1/e1-old.png",
+        "map_image_source": "manual_upload",
+    }
+    newer = {
+        "template_kind": "plan_label",
+        "answer": "old",
+        "map_image_storage_path": "t1/e1-new.png",
+        "map_image_source": "manual_upload",
+    }
+    exercise = {"id": "e1", "content_id": "c1", "payload": payload}
+    db = FakeDB({"listening_exercises": [exercise]})
+    saved, table = [], db.table
+
+    def recorded(name):
+        query = table(name)
+        update = query.update
+        query.update = lambda value: (saved.append(value), update(value))[1]
+        return query
+    db.table = recorded
+    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+        remove=lambda _paths: exercise.update(payload=newer)))
+    monkeypatch.setattr(admin_audit, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_audit, "supabase_admin", db)
+    monkeypatch.setattr(admin_audit, "_fetch_exercise_or_404", lambda _id: dict(exercise))
+    res = asyncio.run(admin_audit.admin_delete_map_image("e1", authorization="x"))
+    assert res == {"deleted": False, "had_image": True}
+    assert saved == []
+    assert exercise["payload"]["map_image_storage_path"] == "t1/e1-new.png"

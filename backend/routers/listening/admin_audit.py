@@ -1341,6 +1341,16 @@ async def admin_delete_map_image(
             ).remove([storage_path]))
         except Exception as exc:                                              # pragma: no cover
             logger.warning("[map_image] storage delete failed for %s: %s", storage_path, exc)
+        # The delete took a while: read the payload again so an edit or a newer
+        # image saved meanwhile is kept.
+        exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
+        payload = dict(exercise.get("payload") or {})
+        if payload.get("map_image_storage_path") != storage_path:
+            logger.info(
+                "[map_image] delete skipped stale path exercise=%s path=%s",
+                exercise_id, storage_path,
+            )
+            return {"deleted": False, "had_image": bool(storage_path)}
 
     cleared = False
     # Sprint 13.5.9.3 — clear the new manual-upload tags too so a
