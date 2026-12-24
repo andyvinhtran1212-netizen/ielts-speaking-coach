@@ -67,7 +67,9 @@
 .root.root :global(.grade-header) {
   position: sticky;
   top: 0;
-  z-index: var(--av2-z-sticky);
+  /* Sit above .grade-tabs (+30 => 40), legacy aver-admin-chrome header (30), and v2 topbar (11). */
+  z-index: calc(var(--av2-z-sticky) + 40);
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -365,6 +367,11 @@
   cursor: pointer;
 }
 
+/* Legacy frame (<aver-admin-chrome>) already provides its own theme toggle; keep the page header toggle hidden there as before. */
+:global(aver-admin-chrome) .root.root :global(.av-theme-toggle) {
+  display: none;
+}
+
 .root.root :global(.av-theme-toggle svg) {
   width: 18px;
   height: 18px;
@@ -434,6 +441,7 @@
 .root.root :global(.blind-grading-panel),
 .root.root :global(.ai-compare-details),
 .root.root :global(.instructor-panel),
+.root.root :global(.learner-context-details),
 .root.root :global(.learner-context-panel) {
   max-width: 960px;
   margin: var(--av2-space-5) auto;
@@ -481,6 +489,7 @@
 .root.root :global(.blind-criterion-field select),
 .root.root :global(.blind-criterion-field input),
 .root.root :global(.blind-criterion-field textarea),
+.root.root :global(.json-edit),
 .root.root :global(.text-edit),
 .root.root :global(#gr-note),
 .root.root :global(#instructor-note-input),
@@ -499,11 +508,63 @@
   line-height: var(--av2-lh-body);
 }
 
-.root.root :global(.ai-compare-details summary),
-.root.root :global(.learner-context-summary) {
+.root.root :global(.json-edit) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--av2-fs-13);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.root.root :global(.json-edit:focus),
+.root.root :global(.text-edit:focus) {
+  border-color: var(--av2-accent);
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.root.root :global(.ai-compare-details summary) {
   font-weight: var(--av2-fw-strong);
   cursor: pointer;
   color: var(--av2-ink);
+}
+
+.root.root :global(.learner-context-summary) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-3) var(--av2-space-5);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+  color: var(--av2-ink);
+}
+
+.root.root :global(.learner-context-body) {
+  display: grid;
+  gap: var(--av2-space-4);
+  margin-top: var(--av2-space-5);
+}
+
+.root.root :global(.learner-context-repeated) {
+  display: grid;
+  gap: var(--av2-space-3);
+  padding-top: var(--av2-space-3);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.root.root :global(.learner-context-repeated-label) {
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.learner-context-error-count) {
+  color: var(--av2-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.root.root :global(#grade-rating-panel .meta-line) {
+  column-gap: var(--av2-space-3);
 }
 
 .root.root :global(.instructor-panel) {
@@ -655,7 +716,8 @@
 .root.root :global(.grade-tabs) {
   position: sticky;
   top: 64px;
-  z-index: var(--av2-z-sticky);
+  /* Sit below .grade-header (+40 => 50) and above legacy aver-admin-chrome header (30) and v2 topbar (11). */
+  z-index: calc(var(--av2-z-sticky) + 30);
   display: flex;
   gap: var(--av2-space-2);
   padding: var(--av2-space-4) var(--av2-space-10);
@@ -964,6 +1026,250 @@
   font-variant-numeric: tabular-nums;
 }
 
+.root.root :global(.band-pill.band-low) {
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.root.root :global(.band-pill.band-mid),
+.root.root :global(.issue-count),
+.root.root :global(.counter-pill.absent) {
+  background: var(--av2-warn-bg);
+  border-color: var(--av2-mark);
+  color: var(--av2-mark);
+}
+
+.root.root :global(.band-pill.band-good) {
+  background: var(--av2-tint);
+  border-color: var(--av2-accent);
+  color: var(--av2-accent);
+}
+
+.root.root :global(.band-pill.band-high),
+.root.root :global(.counter-pill.present) {
+  background: var(--av2-ok-bg);
+  border-color: var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.card-criterion-head h3) {
+  margin: 0;
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.card-criterion .summary) {
+  margin: var(--av2-space-2) 0 var(--av2-space-3);
+  font-size: var(--av2-fs-13);
+  font-style: italic;
+  color: var(--av2-muted);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.card-criterion .feedback) {
+  font-size: var(--av2-fs-14);
+  color: var(--av2-ink);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.mistake-card.mistake-high) {
+  border-left: 3px solid var(--av2-danger);
+}
+
+.root.root :global(.mistake-card.mistake-medium) {
+  border-left: 3px solid var(--av2-mark);
+}
+
+.root.root :global(.mistake-card.mistake-low),
+.root.root :global(.idea-card),
+.root.root :global(.coherence-card) {
+  border-left: 3px solid var(--av2-accent);
+}
+
+.root.root :global(.counter-block) {
+  border-left: 3px solid var(--av2-mark);
+}
+
+.root.root :global(.counter-status) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  margin-bottom: var(--av2-space-4);
+}
+
+.root.root :global(.idea-issue),
+.root.root :global(.coherence-issue) {
+  color: var(--av2-mark);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.root.root :global(.idea-row) {
+  margin-bottom: var(--av2-space-2);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.idea-row strong) {
+  display: inline-block;
+  min-width: 5.5rem;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.coherence-explain) {
+  margin-top: var(--av2-space-2);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.coherence-suggest) {
+  margin-top: var(--av2-space-3);
+  color: var(--av2-ok);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.issue-pattern) {
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.issue-examples) {
+  margin: var(--av2-space-3) 0 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.root.root :global(.issue-examples li) {
+  margin-bottom: var(--av2-space-2);
+  font-size: var(--av2-fs-13);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.issue-examples code) {
+  padding: var(--av2-space-1) var(--av2-space-2);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.root.root :global(.focus-theme-why) {
+  margin: 0 0 var(--av2-space-5);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.focus-theme-action) {
+  padding: var(--av2-space-5) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.root.root :global(.focus-theme-action p) {
+  margin: var(--av2-space-2) 0 0;
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.complexity-meter) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.root.root :global(.complexity-value) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.complexity-balanced),
+.root.root :global(.trend-improving) {
+  color: var(--av2-ok);
+}
+
+.root.root :global(.complexity-needs_more_simple),
+.root.root :global(.complexity-needs_more_complex) {
+  color: var(--av2-mark);
+}
+
+.root.root :global(.trend-stable) {
+  color: var(--av2-muted);
+}
+
+.root.root :global(.trend-declining) {
+  color: var(--av2-danger);
+}
+
+.root.root :global(.recurring-summary-label) {
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.root.root :global(.lexical-original),
+.root.root :global(.lexical-upgrade) {
+  padding: var(--av2-space-1) var(--av2-space-3);
+  border-radius: var(--av2-radius);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--av2-fs-13);
+}
+
+.root.root :global(.lexical-original) {
+  background: var(--av2-error-bg);
+  border: var(--av2-rule-w) solid var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.root.root :global(.lexical-arrow) {
+  font-size: var(--av2-fs-13);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.lexical-upgrade) {
+  background: var(--av2-ok-bg);
+  border: var(--av2-rule-w) solid var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.lexical-explain) {
+  margin-top: var(--av2-space-3);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-muted);
+}
+
+.root.root :global(.lexical-list .lexical-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.root.root :global(.lexical-list .lexical-upgrade) {
+  flex: 1 1 200px;
+}
+
 .root.root :global(.mistake-criterion),
 .root.root :global(.coherence-location),
 .root.root :global(.stat-label),
@@ -996,6 +1302,24 @@
   margin: var(--av2-space-3) 0;
 }
 
+.root.root :global(.mistake-original),
+.root.root :global(.mistake-suggestion),
+.root.root :global(.rewrite-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--av2-space-3);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.diff-label) {
+  flex-shrink: 0;
+  min-width: 3rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .root.root :global(.mistake-original code),
 .root.root :global(.mistake-suggestion code),
 .root.root :global(.rewrite-text) {
@@ -1005,6 +1329,36 @@
   border: var(--av2-rule-w) solid var(--av2-rule);
   color: var(--av2-ink);
   overflow-wrap: anywhere;
+}
+
+.root.root :global(.mistake-original code),
+.root.root :global(.rewrite-original .rewrite-text) {
+  background: var(--av2-error-bg);
+  border-color: var(--av2-danger);
+  color: var(--av2-danger);
+}
+
+.root.root :global(.mistake-suggestion code),
+.root.root :global(.rewrite-improved .rewrite-text) {
+  background: var(--av2-ok-bg);
+  border-color: var(--av2-ok);
+  color: var(--av2-ok);
+}
+
+.root.root :global(.mistake-explanation) {
+  margin: var(--av2-space-3) 0 0;
+  padding-top: var(--av2-space-3);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+}
+
+.root.root :global(.rewrite-rationale) {
+  margin-top: var(--av2-space-2);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
 }
 
 .root.root :global(.callout-info),
@@ -1048,6 +1402,13 @@
   color: var(--av2-mark);
 }
 
+.root.root :global(.likelihood-label) {
+  flex-shrink: 0;
+  min-width: 8rem;
+  font-size: var(--av2-fs-12);
+  color: var(--av2-muted);
+}
+
 .root.root :global(.likelihood-track) {
   flex: 1 1 120px;
   height: 8px;
@@ -1059,6 +1420,28 @@
 .root.root :global(.likelihood-fill) {
   height: 100%;
   background: var(--av2-accent);
+}
+
+.root.root :global(.likelihood-fill.likelihood-low) {
+  background: var(--av2-ok);
+}
+
+.root.root :global(.likelihood-fill.likelihood-mid) {
+  background: var(--av2-mark);
+}
+
+.root.root :global(.likelihood-fill.likelihood-high) {
+  background: var(--av2-danger);
+}
+
+.root.root :global(.likelihood-pct) {
+  flex-shrink: 0;
+  min-width: 3rem;
+  text-align: right;
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+  color: var(--av2-ink);
 }
 
 .root.root :global(.takeaway-list) {
@@ -1141,6 +1524,7 @@
   .root.root :global(.blind-grading-panel),
   .root.root :global(.ai-compare-details),
   .root.root :global(.instructor-panel),
+  .root.root :global(.learner-context-details),
   .root.root :global(.learner-context-panel) {
     margin: var(--av2-space-4) var(--av2-space-5);
   }
@@ -1148,11 +1532,9 @@
 
 @media (max-width: 640px) {
   .root.root :global(.grade-header) {
-    position: static;
     padding: var(--av2-space-5);
   }
   .root.root :global(.grade-tabs) {
-    position: static;
     padding: var(--av2-space-2) var(--av2-space-4);
   }
   .root.root :global(.grade-section),
