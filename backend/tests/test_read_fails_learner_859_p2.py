@@ -176,6 +176,15 @@ def test_b_permission_helpers_stay_fail_closed_while_endpoints_flag_unavailable(
     assert summary_bridge_fail["writing"] is False
     assert summary_bridge_fail["permissions_unavailable"] is True
 
+    # The students lookup before the bridge can fail too: still closed, still flagged.
+    monkeypatch.setattr(acp, "supabase_admin", _FakeDb(
+        {"user_code_assignments": [], "access_codes": [], "writing_assignments": []}, fail_tables={"students"}))
+    assert acp.student_id_for_user("u1") is None
+    summary_student_fail = acp.get_account_permissions_summary("u1", "An")
+    assert summary_student_fail["writing"] is False
+    assert summary_student_fail["permissions_unavailable"] is True
+    monkeypatch.setattr(acp, "supabase_admin", fail_bridge_db)
+
     # /api/student/permissions exposes the flag cleanly.
     async def _fake_user(_auth=None):
         return {"id": "u1", "user_metadata": {"full_name": "An"}}
@@ -273,17 +282,17 @@ def test_d_my_assignments_drafts_lookup_failed_vs_real_empty(monkeypatch):
 
     monkeypatch.setattr(writing_student, "supabase_admin", _FakeDb(base_tables))
     ok = asyncio.run(writing_student.list_my_assignments(student=student))
-    assert ok["drafts_lookup_failed"] is False
+    assert ok["drafts_unavailable"] is False
     assert ok["assignments"][0]["has_draft"] is False
     assert ok["assignments"][0]["draft_word_count"] == 0
 
     monkeypatch.setattr(writing_student, "supabase_admin", _FakeDb(base_tables, fail_tables={"writing_drafts"}))
     failed = asyncio.run(writing_student.list_my_assignments(student=student))
-    assert failed["drafts_lookup_failed"] is True
+    assert failed["drafts_unavailable"] is True
     assert failed["assignments"][0]["has_draft"] is None
     assert failed["assignments"][0]["draft_word_count"] is None
     assert failed["assignments"][0]["draft_updated_at"] is None
-    assert failed["assignments"][0]["drafts_lookup_failed"] is True
+    assert failed["assignments"][0]["drafts_unavailable"] is True
 
 
 def test_d_my_essay_feedback_and_note_unavailable_vs_real_empty(monkeypatch):

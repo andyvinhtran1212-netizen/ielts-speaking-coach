@@ -77,7 +77,7 @@ def _me(monkeypatch, *, perms, metering, entitled, active=True, suspended=False,
     monkeypatch.setattr(auth_module.settings, "USE_ASYNC_DB", False, raising=False)
     monkeypatch.setattr(auth_module, "get_supabase_user", _fake_user)
     monkeypatch.setattr(auth_module, "supabase_admin", _FakeAdmin(row))
-    monkeypatch.setattr(acp, "get_user_access_code_permissions_cached", lambda _uid: perms)
+    monkeypatch.setattr(acp, "get_user_access_code_permissions_with_status_cached", lambda _uid: (perms, False))
     monkeypatch.setattr(credits, "_metering_on", _metering)
     monkeypatch.setattr(entitlements, "has_feature_entitlement", _entitled)
     out = asyncio.run(auth_module.get_me(Response(), authorization="Bearer x"))

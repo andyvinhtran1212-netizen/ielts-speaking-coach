@@ -1851,7 +1851,7 @@ async def list_my_assignments(
 
     # Batch draft lookup keyed by assignment_id — saves N round-trips.
     drafts_by_assignment: dict[str, dict] = {}
-    drafts_lookup_failed = False
+    drafts_unavailable = False
     if assignments:
         try:
             d = (
@@ -1866,7 +1866,7 @@ async def list_my_assignments(
                     drafts_by_assignment[aid] = row
         except Exception as exc:
             # Non-fatal: drafts annotation is a UX hint, not load-bearing.
-            drafts_lookup_failed = True
+            drafts_unavailable = True
             logger.warning(
                 "[writing-student] drafts batch failed student=%s: %s",
                 student_id, exc,
@@ -1892,10 +1892,10 @@ async def list_my_assignments(
         d = drafts_by_assignment.get(a["id"])
         annotated.append({
             **a,
-            "has_draft":            None if drafts_lookup_failed else (d is not None),
-            "draft_word_count":     None if drafts_lookup_failed else (d or {}).get("word_count", 0),
-            "draft_updated_at":     None if drafts_lookup_failed else (d or {}).get("updated_at"),
-            "drafts_lookup_failed": drafts_lookup_failed,
+            "has_draft":            None if drafts_unavailable else (d is not None),
+            "draft_word_count":     None if drafts_unavailable else (d or {}).get("word_count", 0),
+            "draft_updated_at":     None if drafts_unavailable else (d or {}).get("updated_at"),
+            "drafts_unavailable": drafts_unavailable,
             **_class_archive_fields(a, cohort_rows.get(str(a.get("cohort_id") or ""))),
         })
     attach_signed_image_urls([a.get("writing_prompts") for a in annotated])
@@ -1903,7 +1903,7 @@ async def list_my_assignments(
     return {
         "student": _dashboard_student(student),
         "assignments": annotated,
-        "drafts_lookup_failed": drafts_lookup_failed,
+        "drafts_unavailable": drafts_unavailable,
     }
 
 

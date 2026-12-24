@@ -641,8 +641,10 @@ async function loadHome(
   hideError();
   renderHero(data);
   SKILLS_ORDER.forEach((id) => renderSkillCard(id, data.skills?.[id], permissions, cleanups));
-  const hasPermissions = Boolean(permissions && typeof permissions === 'object');
-  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, permissions), hasPermissions));
+  // Unread permissions count like a failed permissions call: no "đang mở" claim.
+  const readPermissions = permissions && typeof permissions === 'object'
+    && permissions.permissions_unavailable !== true ? permissions : null;
+  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, readPermissions), readPermissions !== null));
   // Ô nào đường render không chạm tới (ví dụ kỹ năng không có formatter) thì
   // cũng không còn đang tải — hiện số 0 thật thay vì nhấp nháy mãi mãi.
   clearStatLoading('0');

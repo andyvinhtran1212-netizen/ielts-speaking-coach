@@ -132,14 +132,15 @@ _ALL_FALSE = {
     "speaking_practice_full": False,
     "is_admin_override": False,
 }
-_ALL_TRUE = {k: True for k in _ALL_FALSE}
+_ALL_TRUE = {**{k: True for k in _ALL_FALSE}, "permissions_unavailable": False}
+_ALL_FALSE["permissions_unavailable"] = False
 
 
 @pytest.fixture
 def holds_all(monkeypatch):
-    monkeypatch.setattr(acp, "get_user_access_code_permissions", lambda _uid: ["all"])
-    monkeypatch.setattr(acp, "student_id_for_user", lambda *_a, **_k: "student-1")
-    monkeypatch.setattr(acp, "student_has_writing_assignment", lambda _sid: True)
+    monkeypatch.setattr(acp, "get_user_access_code_permissions_with_status", lambda _uid: (["all"], False))
+    monkeypatch.setattr(acp, "_student_id_for_user_with_status", lambda *_a, **_k: ("student-1", False))
+    monkeypatch.setattr(acp, "_student_has_writing_assignment_with_status", lambda _sid: (True, False))
 
 
 def test_permissions_endpoint_refuses_inactive_account_holding_all(gate, holds_all):
@@ -165,9 +166,9 @@ def test_permission_helper_unchanged_for_active_account_holding_all(gate, holds_
 
 
 def test_permission_helper_inactive_ignores_writing_assignment_bridge(gate, monkeypatch):
-    monkeypatch.setattr(acp, "get_user_access_code_permissions", lambda _uid: [])
-    monkeypatch.setattr(acp, "student_id_for_user", lambda *_a, **_k: "student-1")
-    monkeypatch.setattr(acp, "student_has_writing_assignment", lambda _sid: True)
+    monkeypatch.setattr(acp, "get_user_access_code_permissions_with_status", lambda _uid: ([], False))
+    monkeypatch.setattr(acp, "_student_id_for_user_with_status", lambda *_a, **_k: ("student-1", False))
+    monkeypatch.setattr(acp, "_student_has_writing_assignment_with_status", lambda _sid: (True, False))
     assert acp.get_account_permissions_summary(INACTIVE)["writing"] is False
     assert acp.get_account_permissions_summary(ACTIVE)["writing"] is True
 
@@ -195,7 +196,7 @@ def _stub_home(mp):
 
 
 def _stub_permissions(mp):
-    mp.setattr(acp, "get_user_access_code_permissions", lambda _uid: ["all"])
+    mp.setattr(acp, "get_user_access_code_permissions_with_status", lambda _uid: (["all"], False))
 
 
 def _stub_listening(mp):

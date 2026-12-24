@@ -248,12 +248,11 @@ def get_account_permissions_summary(
     summary = get_user_permissions_summary(perms)
     unavailable = codes_failed
     if not summary["writing"]:
-        has_assignment, bridge_failed = _student_has_writing_assignment_with_status(
-            student_id_for_user(user_id, display_name)
-        )
+        student_id, student_failed = _student_id_for_user_with_status(user_id, display_name)
+        has_assignment, bridge_failed = _student_has_writing_assignment_with_status(student_id)
         if has_assignment:
             summary["writing"] = True
-        elif bridge_failed:
+        elif student_failed or bridge_failed:
             unavailable = True
     return {**summary, "permissions_unavailable": unavailable}
 
@@ -272,12 +271,11 @@ async def aget_account_permissions_summary(
     summary = get_user_permissions_summary(perms)
     unavailable = codes_failed
     if not summary["writing"]:
-        has_assignment, bridge_failed = await _astudent_has_writing_assignment_with_status(
-            await astudent_id_for_user(user_id, display_name)
-        )
+        student_id, student_failed = await _astudent_id_for_user_with_status(user_id, display_name)
+        has_assignment, bridge_failed = await _astudent_has_writing_assignment_with_status(student_id)
         if has_assignment:
             summary["writing"] = True
-        elif bridge_failed:
+        elif student_failed or bridge_failed:
             unavailable = True
     return {**summary, "permissions_unavailable": unavailable}
 
@@ -808,6 +806,22 @@ async def astudent_has_writing_assignment(student_id: Optional[UUID | str]) -> b
     return (await _astudent_has_writing_assignment_with_status(student_id))[0]
 
 
+def _student_id_for_user_with_status(
+    user_id: Optional[UUID | str],
+    account_name: str = "",
+) -> tuple[Optional[str], bool]:
+    """``(student_id, lookup_failed)``. Gate callers use :func:`student_id_for_user`."""
+    if not user_id:
+        return None, False
+    try:
+        from services.student_service import fetch_linked_student
+        row = fetch_linked_student(supabase_admin, user_id, account_name)
+        return (row["id"] if row else None), False
+    except Exception as e:
+        logger.warning("student lookup by user_id failed for %s: %s", user_id, e)
+        return None, True
+
+
 def student_id_for_user(
     user_id: Optional[UUID | str],
     account_name: str = "",
@@ -819,15 +833,24 @@ def student_id_for_user(
     ``account_name`` breaks a tie when more than one students row shares the
     user id — the same chooser the class page and the writing dashboard use.
     """
+    return _student_id_for_user_with_status(user_id, account_name)[0]
+
+
+async def _astudent_id_for_user_with_status(
+    user_id: Optional[UUID | str],
+    account_name: str = "",
+) -> tuple[Optional[str], bool]:
+    if not settings.USE_ASYNC_DB:
+        return await asyncio.to_thread(_student_id_for_user_with_status, user_id, account_name)
     if not user_id:
-        return None
+        return None, False
     try:
-        from services.student_service import fetch_linked_student
-        row = fetch_linked_student(supabase_admin, user_id, account_name)
-        return row["id"] if row else None
+        from services.student_service import afetch_linked_student
+        row = await afetch_linked_student(user_id, account_name)
+        return (row["id"] if row else None), False
     except Exception as e:
         logger.warning("student lookup by user_id failed for %s: %s", user_id, e)
-        return None
+        return None, True
 
 
 async def astudent_id_for_user(
@@ -838,15 +861,7 @@ async def astudent_id_for_user(
     ``USE_ASYNC_DB`` off the sync function runs in a worker thread)."""
     if not settings.USE_ASYNC_DB:
         return await asyncio.to_thread(student_id_for_user, user_id, account_name)
-    if not user_id:
-        return None
-    try:
-        from services.student_service import afetch_linked_student
-        row = await afetch_linked_student(user_id, account_name)
-        return row["id"] if row else None
-    except Exception as e:
-        logger.warning("student lookup by user_id failed for %s: %s", user_id, e)
-        return None
+    return (await _astudent_id_for_user_with_status(user_id, account_name))[0]
 
 
 def get_student_access_code_permissions(student_id: UUID | str) -> list[str]:

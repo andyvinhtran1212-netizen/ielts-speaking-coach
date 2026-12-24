@@ -33,6 +33,12 @@ describe('mục 859 Nhánh 2 (Gói J): frontend handles null/unavailable truthfu
     assert.equal(realZero.sub, 'Bắt đầu lưu từ mới');
   });
 
+  it('C: a failed Quick-Check read is named, and an empty wallet is then unknown, not 0', () => {
+    const failed = { words_learned: 0, flashcards_due: 0, wallet_words: 0, quiz_words_mastered: null, quiz_sessions: null, unavailable: ['quiz_sessions'] };
+    assert.deepEqual(METRIC_FORMATTERS.vocabulary(failed), { primary: { value: '—', unit: 'từ' }, sub: 'Chưa tải được phần Quick-Check' });
+    assert.equal(METRIC_FORMATTERS.vocabulary({ ...failed, words_learned: 7, wallet_words: 7 }).primary.value, '7');
+  });
+
   it('D: normalizeAuthProfile accepts null total_sessions only when stats_unavailable is true', () => {
     const base = {
       id: 'u1',

@@ -7,6 +7,7 @@ import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-beha
 const state = vi.hoisted(() => ({
   user: { id: '550e8400-e29b-41d4-a716-446655440000' },
   getCalls: [] as string[],
+  me: {} as Record<string, unknown>,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 
 beforeEach(() => {
   state.getCalls = [];
+  state.me = {};
   window.sessionStorage.clear();
   window.history.replaceState(null, '', '/speaking');
   Object.defineProperty(window, 'api', {
@@ -34,6 +36,7 @@ beforeEach(() => {
             d1_enabled: true,
             d3_enabled: true,
             flashcard_enabled: true,
+            ...state.me,
           };
         }
         return {};
@@ -71,5 +74,15 @@ describe('K-D52-S089: Speaking omits dead mtab/flag containers while keeping mod
     expect(container.querySelector('#tab-practice .perm-locked-banner')).toBeNull();
     expect(container.querySelector('#tab-partbpart .perm-locked-banner')).not.toBeNull();
     expect(container.querySelector('#tab-fulltest .perm-locked-banner')).not.toBeNull();
+  });
+
+  it('unread permissions show the reload line, with no package or purchase wording (859)', async () => {
+    state.me = { permissions: [], permissions_unavailable: true };
+    const { container } = render(<><SpeakingShell /><SpeakingBehavior /></>);
+    await waitFor(() => {
+      expect(container.querySelector('.perm-locked-dashboard-banner')?.textContent).toBe('Chưa đọc được quyền của bạn. Tải lại trang để thử lại.');
+    });
+    expect(container.querySelector('#tab-fulltest .perm-locked-banner')?.textContent).toBe('Chưa đọc được quyền của bạn. Tải lại trang để thử lại.');
+    expect(container.querySelector('.mode-card[data-mode="fulltest"]')?.getAttribute('aria-disabled')).toBe('true');
   });
 });

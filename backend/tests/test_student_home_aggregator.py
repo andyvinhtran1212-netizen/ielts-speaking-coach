@@ -909,7 +909,9 @@ def test_vocabulary_quiz_failure_keeps_the_wallet_number(fake_db, aggregator):
 
     assert v["status"] == "active"
     assert v["words_learned"] == 1
-    assert v["quiz_words_mastered"] == 0
+    # 859: unread is not zero.
+    assert v["quiz_words_mastered"] is None
+    assert v["unavailable"] == ["quiz_sessions"]
 
 
 def test_vocabulary_exposes_both_sources_so_the_home_card_can_label_the_number(

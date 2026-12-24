@@ -246,7 +246,7 @@
 
     const unavailable = Array.isArray(v.unavailable) ? v.unavailable : [];
     const quizUnavailable = v.quiz_sessions === null || unavailable.includes('quiz_sessions');
-    if (wordsEl)  wordsEl.textContent  = String(v.words_learned || 0);
+    if (wordsEl)  wordsEl.textContent  = quizUnavailable && !v.wallet_words ? '—' : String(v.words_learned || 0);
     if (missedEl) missedEl.textContent = (quizUnavailable || v.quiz_words_missed === null) ? '—' : String(v.quiz_words_missed || 0);
     if (sessEl)   sessEl.textContent   = quizUnavailable ? '—' : String(v.quiz_sessions || 0);
   }

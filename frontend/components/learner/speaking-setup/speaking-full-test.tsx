@@ -25,7 +25,7 @@ import {
   type FullTestCreditsState,
 } from '@/lib/full-test-credits';
 import { createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
-import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
+import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -212,7 +212,14 @@ function Body({ accountId }: { accountId: string }) {
   // No permission list: let the learner try, the server decides.
   const permissions = effectiveSpeakingPermissions(profile.me);
   if (permissions && !hasPermission(permissions, 'practice_full')) {
-    return (
+    return permissionsUnread(profile.me) ? (
+      <PageState
+        kind="error"
+        title="Chưa mở được phần thi này"
+        body={PERMISSIONS_UNREAD_COPY}
+        action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
+      />
+    ) : (
       <PageState
         kind="locked"
         title={`${TITLE} chưa mở cho bạn`}

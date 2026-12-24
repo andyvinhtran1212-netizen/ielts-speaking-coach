@@ -363,3 +363,11 @@ it.each([
   expect(await screen.findByRole('link', { name: 'Luyện tiếp' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bài giao tiếp theo' })).toBeNull();
 });
+
+it('a returned essay whose feedback could not be read offers a retry, not "not ready" (859)', async () => {
+  await mount(delivered({}, { feedback: null, feedback_unavailable: true }));
+  expect(screen.getByText(/Chưa tải được nhận xét của bài này/)).toBeTruthy();
+  replies[ESSAY_PATH] = delivered();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /[Tt]hử lại|Tải lại/ })); });
+  expect(screen.getByTestId('overall')).toBeTruthy();
+});

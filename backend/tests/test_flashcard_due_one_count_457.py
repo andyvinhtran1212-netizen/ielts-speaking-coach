@@ -242,7 +242,8 @@ def test_error_contracts_across_all_call_sites(monkeypatch, caplog, broken_table
             monkeypatch.setattr(sha, "count_due_vocab", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("user_vocabulary unavailable")))
             home_vocab = sha._build_vocabulary(db, U1)
             db.broken.add("user_vocabulary")
-        assert home_vocab["flashcards_due"] == 0
+        assert home_vocab["flashcards_due"] is None
+        assert "flashcards_due" in home_vocab["unavailable"]
         assert home_vocab["primary_cta"] == "Xem từ vựng"
 
     assert any("due" in rec.getMessage() and "failed" in rec.getMessage() for rec in caplog.records)

@@ -1707,7 +1707,8 @@ function buildAssignmentCardHtml(a: any): string {
 
   const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
-  const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
+  // `null`: the draft read failed, so do not imply that no draft exists.
+  const startLabel = a.has_draft === null ? 'Mở bài' : a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
   return (
     '<div class="assignment-card" data-assignment-id="' + escapeHtml(a.id) + '"' +

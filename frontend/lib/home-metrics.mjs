@@ -141,14 +141,16 @@ export const METRIC_FORMATTERS = {
     // (Codex review, PR #876).
     const wallet = s.wallet_words || 0;
     const quiz = s.quiz_words_mastered || 0;
+    const quizUnavailable = s.quiz_sessions === null || unavailable.includes('quiz_sessions');
     let sub;
     if (dueUnavailable) sub = 'Chưa tải được thẻ đến hạn';
     else if (due) sub = '<span class="pulse"></span>' + due + ' thẻ đến hạn';
+    else if (quizUnavailable) sub = 'Chưa tải được phần Quick-Check';
     else if (wallet && quiz) sub = 'Wallet cá nhân + Quick-Check';
     else if (quiz) sub = 'Đã thuộc qua Quick-Check';
     else if (wallet) sub = 'Wallet từ vựng cá nhân';
     else sub = 'Bắt đầu lưu từ mới';
-    return { primary: { value: String(s.words_learned || 0), unit: 'từ' }, sub };
+    return { primary: { value: quizUnavailable && !wallet ? '—' : String(s.words_learned || 0), unit: 'từ' }, sub };
   },
   // G02-T04 (FR-02-003): a Reading/Listening band is shown only once the
   // backend says enough full (40-question) tests carry one (`band_ready`). The

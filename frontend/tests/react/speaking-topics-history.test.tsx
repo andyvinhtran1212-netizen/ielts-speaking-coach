@@ -117,6 +117,14 @@ describe('Chọn chủ đề Speaking', () => {
     expect(screen.queryByRole('button', { name: /Bắt đầu/ })).toBeNull();
   });
 
+  it('says the permissions could not be read instead of locked when /auth/me flags it (859)', async () => {
+    profile.value = { status: 'ready', me: { permissions: [], permissions_unavailable: true } };
+    await openTopics('?tab=practice');
+    expect(screen.getByText('Chưa đọc được quyền của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tải lại trang' })).toBeTruthy();
+    expect(screen.queryByText(/Gói truy cập của bạn/)).toBeNull();
+  });
+
   it('starts the row that was pressed, with the chosen way of practising', async () => {
     await openTopics('?tab=partbpart&part=2');
     expect(rows()).toHaveLength(1);
