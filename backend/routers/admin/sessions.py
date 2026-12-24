@@ -6,8 +6,10 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 """
 
 import asyncio
+from contextlib import contextmanager
 import json
 import math
+import threading
 import time
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
@@ -38,31 +40,20 @@ from routers.admin import (  # noqa: E402 — defined above this block in the pa
 )
 
 
-# ── GET /admin/sessions ────────────────────────────────────────────────────────
-
-@router.get("/sessions", response_model=list[AdminSpeakingSessionRow])
-async def admin_list_sessions(
-    authorization: str | None = Header(default=None),
-    user_id:    str | None = None,
-    user_email: str | None = None,
-    mode:       str | None = None,
-    status:     str | None = None,
-    error_code: str | None = None,
-    has_error:  bool | None = None,
-    date_from:  str | None = None,  # ISO date string, e.g. "2024-01-01"
-    date_to:    str | None = None,
-    limit:      int = 50,
-    offset:     int = 0,
-):
-    """
-    List all sessions across users (admin only).
-    Supports filtering by user_id or exact user_email, mode, status,
-    error_code, has_error, date range.
-    Returns sessions enriched with user email.
-    """
-    await require_admin(authorization)
-    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
-
+def _load_admin_sessions_sync(
+    *,
+    user_id: str | None,
+    user_email: str | None,
+    mode: str | None,
+    status: str | None,
+    error_code: str | None,
+    has_error: bool | None,
+    gte_at: str | None,
+    lt_at: str | None,
+    lte_at: str | None,
+    limit: int,
+    offset: int,
+) -> list[dict]:
     # Resolve an exact email on the server. Fetching the whole user directory in
     # the browser is incomplete once PostgREST applies its row cap. A lookup
     # outage must fail visibly instead of looking like zero matching sessions.
@@ -149,19 +140,7 @@ async def admin_list_sessions(
     return sessions
 
 
-# ── GET /admin/sessions/{session_id} ──────────────────────────────────────────
-
-@router.get("/sessions/{session_id}", response_model=AdminSpeakingSessionDetail)
-async def admin_get_session(
-    session_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """
-    Full session detail for admin: session row + questions + responses.
-    Does NOT enforce user_id ownership — admin can see any session.
-    """
-    await require_admin(authorization)
-
+def _load_admin_session_detail_sync(session_id: str) -> tuple[dict, list[dict], list[dict]]:
     # Session row
     try:
         s_res = (
@@ -274,30 +253,10 @@ async def admin_get_session(
     else:
         session["responses_lookup_failed"] = False
 
-    await attach_playback_urls(supabase_admin, responses)
-
-    return {
-        **session,
-        "session_id": session["id"],
-        "questions":  questions,
-        "responses":  responses,
-    }
+    return session, questions, responses
 
 
-# ── GET /admin/alerts ──────────────────────────────────────────────────────────
-
-@router.get("/alerts")
-async def admin_get_alerts(
-    authorization: str | None = Header(default=None),
-    limit: int = 30,
-):
-    """
-    Return recently failed sessions and responses for the admin alert panel.
-    Groups into session-level errors (stt_failed, etc.) and response-level
-    grading failures.
-    """
-    await require_admin(authorization)
-
+def _load_admin_alerts_sync(limit: int) -> dict:
     # Session-level errors (last `limit` sessions with error_code set)
     try:
         se_res = (
@@ -394,11 +353,174 @@ async def admin_get_alerts(
     }
 
 
+# ── GET /admin/sessions ────────────────────────────────────────────────────────
+
+@router.get("/sessions", response_model=list[AdminSpeakingSessionRow])
+async def admin_list_sessions(
+    authorization: str | None = Header(default=None),
+    user_id:    str | None = None,
+    user_email: str | None = None,
+    mode:       str | None = None,
+    status:     str | None = None,
+    error_code: str | None = None,
+    has_error:  bool | None = None,
+    date_from:  str | None = None,  # ISO date string, e.g. "2024-01-01"
+    date_to:    str | None = None,
+    limit:      int = 50,
+    offset:     int = 0,
+):
+    """
+    List all sessions across users (admin only).
+    Supports filtering by user_id or exact user_email, mode, status,
+    error_code, has_error, date range.
+    Returns sessions enriched with user email.
+    """
+    await require_admin(authorization)
+    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
+    return await asyncio.to_thread(
+        _load_admin_sessions_sync,
+        user_id=user_id,
+        user_email=user_email,
+        mode=mode,
+        status=status,
+        error_code=error_code,
+        has_error=has_error,
+        gte_at=gte_at,
+        lt_at=lt_at,
+        lte_at=lte_at,
+        limit=limit,
+        offset=offset,
+    )
+
+
+# ── GET /admin/sessions/{session_id} ──────────────────────────────────────────
+
+@router.get("/sessions/{session_id}", response_model=AdminSpeakingSessionDetail)
+async def admin_get_session(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """
+    Full session detail for admin: session row + questions + responses.
+    Does NOT enforce user_id ownership — admin can see any session.
+    """
+    await require_admin(authorization)
+    session, questions, responses = await asyncio.to_thread(
+        _load_admin_session_detail_sync, session_id
+    )
+    await attach_playback_urls(supabase_admin, responses)
+
+    return {
+        **session,
+        "session_id": session["id"],
+        "questions":  questions,
+        "responses":  responses,
+    }
+
+
+# ── GET /admin/alerts ──────────────────────────────────────────────────────────
+
+@router.get("/alerts")
+async def admin_get_alerts(
+    authorization: str | None = Header(default=None),
+    limit: int = 30,
+):
+    """
+    Return recently failed sessions and responses for the admin alert panel.
+    Groups into session-level errors (stt_failed, etc.) and response-level
+    grading failures.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_load_admin_alerts_sync, limit)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # REGRADE FLOW
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _REGRADE_AUDIO_BUCKET = "audio-responses"
+
+# In-process per-session lock table (single-process deployment only; does NOT
+# coordinate across multiple worker processes or replicas).
+#
+# G-1 — Known uncovered races (learner grading path is intentionally off-limits):
+#   * `update_session_bands` in `routers/sessions.py` (runs after pronunciation
+#     scoring) writes `sessions.overall_band` without taking this lock.
+#   * Learner session completion (`complete_session`) writes session bands and
+#     status without taking this lock.
+# To narrow that gap without touching learner code, all three admin finalize
+# paths re-read responses and recompute bands once inside this lock AFTER
+# writing `sessions`, rewriting `sessions` if bands changed, BEFORE calling
+# `sync_class_item_score`.
+_SESSION_LOCK_GUARD = threading.Lock()
+_SESSION_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+
+
+@contextmanager
+def _session_finalize_lock(session_id: str):
+    """Acquire a per-session ``threading.Lock`` on a worker thread.
+
+    Auto-prunes the lock table entry once the last holder/waiter exits so memory
+    does not grow unboundedly with historical session IDs.
+    """
+    with _SESSION_LOCK_GUARD:
+        entry = _SESSION_LOCKS.get(session_id)
+        if entry is None:
+            lock = threading.Lock()
+            refs = 1
+        else:
+            lock, refs = entry[0], entry[1] + 1
+        _SESSION_LOCKS[session_id] = (lock, refs)
+    try:
+        lock.acquire()
+        try:
+            yield
+        finally:
+            lock.release()
+    finally:
+        with _SESSION_LOCK_GUARD:
+            cur = _SESSION_LOCKS.get(session_id)
+            if cur is not None:
+                cur_lock, cur_refs = cur
+                if cur_refs <= 1:
+                    _SESSION_LOCKS.pop(session_id, None)
+                else:
+                    _SESSION_LOCKS[session_id] = (cur_lock, cur_refs - 1)
+
+
+def _write_session_with_regrade_meta_fallback(
+    session_id: str,
+    base_update: dict,
+    *,
+    admin_email: str,
+    now: str,
+    bump_regrade_count: bool = False,
+) -> None:
+    """Best-effort write of regrade metadata columns with fallback to ``base_update``
+    when ``last_regraded_*`` (or ``regrade_count``) columns do not exist yet."""
+    try:
+        full_update = {
+            **base_update,
+            "last_regraded_at": now,
+            "last_regraded_by": admin_email,
+        }
+        if bump_regrade_count:
+            current_count = (
+                (
+                    supabase_admin.table("sessions")
+                    .select("regrade_count")
+                    .eq("id", session_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or [{}]
+                )[0].get("regrade_count")
+                or 0
+            )
+            full_update["regrade_count"] = current_count + 1
+        supabase_admin.table("sessions").update(full_update).eq("id", session_id).execute()
+    except Exception:
+        supabase_admin.table("sessions").update(base_update).eq("id", session_id).execute()
 
 
 def _regrade_round_band(v: float) -> float:
@@ -562,6 +684,383 @@ def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
     return list(dict.fromkeys(incomplete))
 
 
+def _persist_regraded_response_sync(
+    grading: dict,
+    response_id: str,
+    mode: str,
+    word_count: int,
+    part: int,
+    resp: dict,
+    admin_email: str,
+    transcript: str,
+    re_transcribed: bool,
+) -> dict:
+    # Audit 2026-07-02 (P1) — the grader no longer scores pronunciation (Azure
+    # measures it server-side during the original grade). A regrade re-grades
+    # FC/LR/GRA only; the audio is UNCHANGED, so re-attach the previously
+    # audio-measured P band instead of dropping it — otherwise result/history
+    # pages and _regrade_compute_session_bands lose pronunciation after a regrade.
+    _reattach_pronunciation_for_regrade(grading, response_id, mode)
+    grading = _regrade_apply_heuristic_caps(grading, word_count, part)  # recomputes overall incl. P
+
+    now = datetime.now(timezone.utc).isoformat()
+    old_count = resp.get("regrade_count") or 0
+
+    # Persist the preserved P as the canonical final_band_p so the session
+    # aggregator (final_band_p precedence) keeps pronunciation. None (test mode
+    # with no stored Azure score, or practice mode) → cleared, honest "chưa đánh giá".
+    _preserved_p = grading.get("band_p") if mode != "practice" else None
+    update: dict = {
+        "feedback":           json.dumps(grading, ensure_ascii=False),
+        "overall_band":       grading["overall_band"],
+        "grading_status":     "completed",
+        "final_band_p":       _preserved_p,
+        "final_overall_band": grading["overall_band"] if _preserved_p is not None else None,
+    }
+    if re_transcribed:
+        update["transcript"] = transcript
+
+    # Best-effort: save regrade metadata (columns may not exist on old deployments)
+    try:
+        full_update = {
+            **update,
+            "last_regraded_at": now,
+            "last_regraded_by": admin_email,
+            "regrade_count":    old_count + 1,
+        }
+        supabase_admin.table("responses").update(full_update).eq("id", response_id).execute()
+    except Exception:
+        supabase_admin.table("responses").update(update).eq("id", response_id).execute()
+
+    return {"overall_band": grading["overall_band"], "re_transcribed": re_transcribed}
+
+
+def _load_regrade_response_context_sync(response_id: str) -> tuple[dict, dict, str]:
+    # Load response
+    r_res = (
+        supabase_admin.table("responses")
+        .select("id, session_id, question_id, transcript, audio_storage_path, audio_url, grading_status, regrade_count")
+        .eq("id", response_id)
+        .limit(1)
+        .execute()
+    )
+    if not r_res.data:
+        raise HTTPException(404, "Response không tồn tại")
+    resp = r_res.data[0]
+
+    # Load session
+    s_res = (
+        supabase_admin.table("sessions")
+        .select("id, part, mode, user_id, full_test_attempt_id, renderer_affinity")
+        .eq("id", resp["session_id"])
+        .limit(1)
+        .execute()
+    )
+    if not s_res.data:
+        raise HTTPException(404, "Session không tồn tại")
+    session = s_res.data[0]
+
+    # Load question
+    q_res = (
+        supabase_admin.table("questions")
+        .select("question_text")
+        .eq("id", resp["question_id"])
+        .limit(1)
+        .execute()
+    )
+    if not q_res.data:
+        raise HTTPException(404, "Câu hỏi không tồn tại")
+    question_text = q_res.data[0]["question_text"]
+    return resp, session, question_text
+
+
+def _finalize_regrade_response_sync(session_id: str, admin_email: str) -> tuple[dict, list[str], bool]:
+    # G-2: single worker-thread function under per-session lock covering read ->
+    # incomplete check -> band compute -> session write -> G-1 re-read -> class sync.
+    with _session_finalize_lock(session_id):
+        bands = _regrade_compute_session_bands(session_id)
+        session_updated = False
+        incomplete_ids = _regrade_incomplete_response_ids(session_id)
+        all_band_vals = [bands.get("overall_band")] + [
+            bands.get(k) for k in ("band_fc", "band_lr", "band_gra", "band_p")
+        ]
+        if not all(v is None for v in all_band_vals):
+            now = datetime.now(timezone.utc).isoformat()
+
+            def _build_update(cur_bands: dict, cur_incomplete: list[str], ts: str) -> dict:
+                upd: dict = {**cur_bands}
+                if cur_incomplete:
+                    upd.update({
+                        "status": "grading_failed",
+                        "error_code": "grading_failed",
+                        "error_message": f"Admin regrade còn {len(cur_incomplete)} response lỗi hoặc thiếu band.",
+                        "failed_step": "admin_regrade_response",
+                        "last_error_at": ts,
+                    })
+                else:
+                    upd.update({
+                        "status": "completed",
+                        "error_code": None,
+                        "error_message": None,
+                        "failed_step": None,
+                        "last_error_at": None,
+                    })
+                return upd
+
+            _write_session_with_regrade_meta_fallback(
+                session_id,
+                _build_update(bands, incomplete_ids, now),
+                admin_email=admin_email,
+                now=now,
+                bump_regrade_count=False,
+            )
+
+            # G-1: re-read responses once inside the lock; if a concurrent learner
+            # write shifted bands, rewrite sessions before syncing class ledger score.
+            reread_bands = _regrade_compute_session_bands(session_id)
+            if reread_bands != bands:
+                bands = reread_bands
+                incomplete_ids = _regrade_incomplete_response_ids(session_id)
+                reread_vals = [bands.get("overall_band")] + [
+                    bands.get(k) for k in ("band_fc", "band_lr", "band_gra", "band_p")
+                ]
+                if not all(v is None for v in reread_vals):
+                    reread_now = datetime.now(timezone.utc).isoformat()
+                    _write_session_with_regrade_meta_fallback(
+                        session_id,
+                        _build_update(bands, incomplete_ids, reread_now),
+                        admin_email=admin_email,
+                        now=reread_now,
+                        bump_regrade_count=False,
+                    )
+                else:
+                    return bands, incomplete_ids, False
+
+            session_updated = not incomplete_ids
+            logger.info("[admin/regrade-response] session bands updated session=%s overall_band=%s", session_id, bands["overall_band"])
+            # Only a canonical-complete result may replace the class ledger score.
+            if session_updated:
+                sync_class_item_score(supabase_admin, session_id)
+        return bands, incomplete_ids, session_updated
+
+
+def _load_regrade_session_context_sync(session_id: str) -> tuple[dict, dict, list[dict]]:
+    # Load session
+    s_res = (
+        supabase_admin.table("sessions")
+        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity")
+        .eq("id", session_id)
+        .limit(1)
+        .execute()
+    )
+    if not s_res.data:
+        raise HTTPException(404, "Session không tồn tại")
+    session = s_res.data[0]
+
+    # Load questions
+    q_res = (
+        supabase_admin.table("questions")
+        .select("id, question_text")
+        .eq("session_id", session_id)
+        .execute()
+    )
+    question_map = {q["id"]: q["question_text"] for q in (q_res.data or [])}
+
+    # Load all responses for this session
+    r_res = (
+        supabase_admin.table("responses")
+        .select("id, session_id, question_id, transcript, audio_storage_path, audio_url, grading_status, overall_band, regrade_count")
+        .eq("session_id", session_id)
+        .execute()
+    )
+    return session, question_map, (r_res.data or [])
+
+
+def _finalize_regrade_session_sync(
+    session_id: str,
+    admin_email: str,
+    regraded: int,
+    failed_ids: list[str],
+) -> tuple[list[str], bool, dict]:
+    # G-2: single worker-thread function under per-session lock covering
+    # incomplete check -> band compute -> session write -> G-1 re-read -> class sync.
+    with _session_finalize_lock(session_id):
+        def _build_update(cur_bands: dict, cur_failed_ids: list[str], ts: str) -> dict:
+            if cur_failed_ids:
+                # Mark session as degraded so the admin knows it needs attention.
+                # Do NOT restore status="completed" — the band scores are untrustworthy
+                # because some responses kept their old scores.
+                return {
+                    **cur_bands,
+                    "status": "grading_failed",
+                    "error_code": "grading_failed",
+                    "error_message": (
+                        f"Admin regrade chỉ hoàn tất một phần: {regraded} response thành công, "
+                        f"{len(cur_failed_ids)} response lỗi."
+                    ),
+                    "failed_step": "admin_regrade_session",
+                    "last_error_at": ts,
+                }
+            return {
+                **cur_bands,
+                "status": "completed",
+                "error_code": None,
+                "error_message": None,
+                "failed_step": None,
+                "last_error_at": None,
+            }
+
+        # Read persisted truth back after the loop. A grader call can return without
+        # producing a usable row, and a response outside the immediate exception
+        # list may still be failed/missing-band. Neither repair mode may finalize
+        # the session while any such row remains.
+        remaining_ids = _regrade_incomplete_response_ids(session_id)
+        merged_failed_ids = list(dict.fromkeys([*failed_ids, *remaining_ids]))
+        partial_failure = len(merged_failed_ids) > 0
+
+        # Recompute session-level bands from all responses (including already-good ones)
+        bands = _regrade_compute_session_bands(session_id)
+        now = datetime.now(timezone.utc).isoformat()
+
+        _write_session_with_regrade_meta_fallback(
+            session_id,
+            _build_update(bands, merged_failed_ids, now),
+            admin_email=admin_email,
+            now=now,
+            bump_regrade_count=True,
+        )
+
+        # G-1: re-read responses once inside the lock; rewrite if bands changed
+        # due to a concurrent learner write before syncing class ledger score.
+        reread_bands = _regrade_compute_session_bands(session_id)
+        if reread_bands != bands:
+            bands = reread_bands
+            reread_remaining = _regrade_incomplete_response_ids(session_id)
+            merged_failed_ids = list(dict.fromkeys([*failed_ids, *reread_remaining]))
+            partial_failure = len(merged_failed_ids) > 0
+            reread_now = datetime.now(timezone.utc).isoformat()
+            _write_session_with_regrade_meta_fallback(
+                session_id,
+                _build_update(bands, merged_failed_ids, reread_now),
+                admin_email=admin_email,
+                now=reread_now,
+                bump_regrade_count=False,
+            )
+
+        # Only a canonical-complete result may replace the class ledger score.
+        if not partial_failure:
+            sync_class_item_score(supabase_admin, session_id)
+
+        return merged_failed_ids, partial_failure, bands
+
+
+def _load_rebuild_sessions_sync(all_ids: list[str]) -> list[dict]:
+    s_res = (
+        supabase_admin.table("sessions")
+        .select("id, user_id, mode, part, status, full_test_attempt_id, renderer_affinity")
+        .in_("id", all_ids)
+        .execute()
+    )
+    return s_res.data or []
+
+
+def _rebuild_single_session_sync(sid: str, admin_email: str, now: str) -> dict:
+    # G-2: lock strictly one session at a time (never hold 3 locks simultaneously).
+    with _session_finalize_lock(sid):
+        bands = _regrade_compute_session_bands(sid)
+        if bands["overall_band"] is None:
+            return {"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"}
+
+        def _degraded_update(cur_bands: dict, count: int) -> dict:
+            return {
+                **cur_bands,
+                "status": "grading_failed",
+                "error_code": "grading_failed",
+                "error_message": f"Tổng hợp còn {count} response lỗi hoặc thiếu band.",
+                "failed_step": "admin_rebuild_summary",
+                "last_error_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+        def _completed_update(cur_bands: dict) -> dict:
+            return {
+                **cur_bands,
+                "status": "completed",
+                "error_code": None,
+                "error_message": None,
+                "failed_step": None,
+                "last_error_at": None,
+            }
+
+        incomplete_ids = _regrade_incomplete_response_ids(sid)
+        if incomplete_ids:
+            # Rebuild does not call AI, so it cannot repair failed/missing rows.
+            # Persist the recalculated partial bands but keep the session visibly
+            # degraded instead of laundering it into a completed result.
+            supabase_admin.table("sessions").update(_degraded_update(bands, len(incomplete_ids))).eq("id", sid).execute()
+            reread_bands = _regrade_compute_session_bands(sid)
+            if reread_bands != bands:
+                bands = reread_bands
+                if bands["overall_band"] is None:
+                    return {"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"}
+                incomplete_ids = _regrade_incomplete_response_ids(sid)
+                if incomplete_ids:
+                    supabase_admin.table("sessions").update(_degraded_update(bands, len(incomplete_ids))).eq("id", sid).execute()
+                    return {
+                        "session_id": sid,
+                        "ok": False,
+                        "error": f"Còn {len(incomplete_ids)} response lỗi hoặc thiếu band",
+                        **bands,
+                    }
+            else:
+                return {
+                    "session_id": sid,
+                    "ok": False,
+                    "error": f"Còn {len(incomplete_ids)} response lỗi hoặc thiếu band",
+                    **bands,
+                }
+
+        _write_session_with_regrade_meta_fallback(
+            sid,
+            _completed_update(bands),
+            admin_email=admin_email,
+            now=now,
+            bump_regrade_count=False,
+        )
+
+        # G-1: re-read responses once inside the lock; rewrite if a concurrent
+        # learner write changed bands before syncing class ledger score.
+        reread_bands = _regrade_compute_session_bands(sid)
+        if reread_bands != bands:
+            bands = reread_bands
+            if bands["overall_band"] is None:
+                return {"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"}
+            reread_incomplete = _regrade_incomplete_response_ids(sid)
+            if reread_incomplete:
+                supabase_admin.table("sessions").update(_degraded_update(bands, len(reread_incomplete))).eq("id", sid).execute()
+                return {
+                    "session_id": sid,
+                    "ok": False,
+                    "error": f"Còn {len(reread_incomplete)} response lỗi hoặc thiếu band",
+                    **bands,
+                }
+            _write_session_with_regrade_meta_fallback(
+                sid,
+                _completed_update(bands),
+                admin_email=admin_email,
+                now=now,
+                bump_regrade_count=False,
+            )
+
+        # Rebuild is another canonical score write-path. Keep a linked class
+        # assignment in step just like response/session regrade does.
+        sync_class_item_score(supabase_admin, sid)
+        return {"session_id": sid, "ok": True, **bands}
+
+
+def _rebuild_all_sessions_sync(all_ids: list[str], admin_email: str, now: str) -> list[dict]:
+    return [_rebuild_single_session_sync(sid, admin_email, now) for sid in all_ids]
+
+
 async def _run_regrade_response(
     resp: dict,
     session: dict,
@@ -640,7 +1139,8 @@ async def _run_regrade_response(
         )
         outcome = "success"
     finally:
-        log_fallback_events(
+        await asyncio.to_thread(
+            log_fallback_events,
             session_id=resp["session_id"],
             question_id=resp.get("question_id"),
             response_id=response_id,
@@ -650,44 +1150,18 @@ async def _run_regrade_response(
             "[admin/regrade-response] graded response=%s outcome=%s latency_ms=%d attempts=%d",
             response_id, outcome, int((time.monotonic() - started) * 1000), len(fallback_events),
         )
-    # Audit 2026-07-02 (P1) — the grader no longer scores pronunciation (Azure
-    # measures it server-side during the original grade). A regrade re-grades
-    # FC/LR/GRA only; the audio is UNCHANGED, so re-attach the previously
-    # audio-measured P band instead of dropping it — otherwise result/history
-    # pages and _regrade_compute_session_bands lose pronunciation after a regrade.
-    _reattach_pronunciation_for_regrade(grading, response_id, mode)
-    grading = _regrade_apply_heuristic_caps(grading, word_count, part)  # recomputes overall incl. P
-
-    now = datetime.now(timezone.utc).isoformat()
-    old_count = resp.get("regrade_count") or 0
-
-    # Persist the preserved P as the canonical final_band_p so the session
-    # aggregator (final_band_p precedence) keeps pronunciation. None (test mode
-    # with no stored Azure score, or practice mode) → cleared, honest "chưa đánh giá".
-    _preserved_p = grading.get("band_p") if mode != "practice" else None
-    update: dict = {
-        "feedback":           json.dumps(grading, ensure_ascii=False),
-        "overall_band":       grading["overall_band"],
-        "grading_status":     "completed",
-        "final_band_p":       _preserved_p,
-        "final_overall_band": grading["overall_band"] if _preserved_p is not None else None,
-    }
-    if re_transcribed:
-        update["transcript"] = transcript
-
-    # Best-effort: save regrade metadata (columns may not exist on old deployments)
-    try:
-        full_update = {
-            **update,
-            "last_regraded_at": now,
-            "last_regraded_by": admin_email,
-            "regrade_count":    old_count + 1,
-        }
-        supabase_admin.table("responses").update(full_update).eq("id", response_id).execute()
-    except Exception:
-        supabase_admin.table("responses").update(update).eq("id", response_id).execute()
-
-    return {"overall_band": grading["overall_band"], "re_transcribed": re_transcribed}
+    return await asyncio.to_thread(
+        _persist_regraded_response_sync,
+        grading,
+        response_id,
+        mode,
+        word_count,
+        part,
+        resp,
+        admin_email,
+        transcript,
+        re_transcribed,
+    )
 
 
 # ── POST /admin/responses/{response_id}/regrade ───────────────────────────────
@@ -705,88 +1179,23 @@ async def admin_regrade_response(
     admin = await require_admin(authorization)
     admin_email = admin.get("email", "admin")
 
-    # Load response
-    r_res = (
-        supabase_admin.table("responses")
-        .select("id, session_id, question_id, transcript, audio_storage_path, audio_url, grading_status, regrade_count")
-        .eq("id", response_id)
-        .limit(1)
-        .execute()
+    resp, session, question_text = await asyncio.to_thread(
+        _load_regrade_response_context_sync, response_id
     )
-    if not r_res.data:
-        raise HTTPException(404, "Response không tồn tại")
-    resp = r_res.data[0]
-
-    # Load session
-    s_res = (
-        supabase_admin.table("sessions")
-        .select("id, part, mode, user_id, full_test_attempt_id, renderer_affinity")
-        .eq("id", resp["session_id"])
-        .limit(1)
-        .execute()
-    )
-    if not s_res.data:
-        raise HTTPException(404, "Session không tồn tại")
-    session = s_res.data[0]
-
-    # Load question
-    q_res = (
-        supabase_admin.table("questions")
-        .select("question_text")
-        .eq("id", resp["question_id"])
-        .limit(1)
-        .execute()
-    )
-    if not q_res.data:
-        raise HTTPException(404, "Câu hỏi không tồn tại")
-    question_text = q_res.data[0]["question_text"]
     bind_owned_attempt(session)
 
     session_id = resp["session_id"]
     logger.info("[admin/regrade-response] response=%s session=%s by=%s", response_id, session_id, admin_email)
 
+    # AI grading runs outside _session_finalize_lock so concurrent calls never
+    # hold the lock while waiting on STT/LLM.
     result = await _run_regrade_response(resp, session, question_text, admin_email)
 
     # Recompute and persist session-level bands so Session History reflects the update.
     # Use the same canonical gate as complete_session(): only block if ALL band values are None.
-    bands = _regrade_compute_session_bands(session_id)
-    session_updated = False
-    incomplete_ids = _regrade_incomplete_response_ids(session_id)
-    all_band_vals = [bands.get("overall_band")] + [
-        bands.get(k) for k in ("band_fc", "band_lr", "band_gra", "band_p")
-    ]
-    if not all(v is None for v in all_band_vals):
-        now = datetime.now(timezone.utc).isoformat()
-        sess_update: dict = {**bands}
-        if incomplete_ids:
-            sess_update.update({
-                "status": "grading_failed",
-                "error_code": "grading_failed",
-                "error_message": f"Admin regrade còn {len(incomplete_ids)} response lỗi hoặc thiếu band.",
-                "failed_step": "admin_regrade_response",
-                "last_error_at": now,
-            })
-        else:
-            sess_update.update({
-                "status": "completed",
-                "error_code": None,
-                "error_message": None,
-                "failed_step": None,
-                "last_error_at": None,
-            })
-        try:
-            supabase_admin.table("sessions").update({
-                **sess_update,
-                "last_regraded_at": now,
-                "last_regraded_by": admin_email,
-            }).eq("id", session_id).execute()
-        except Exception:
-            supabase_admin.table("sessions").update(sess_update).eq("id", session_id).execute()
-        session_updated = not incomplete_ids
-        logger.info("[admin/regrade-response] session bands updated session=%s overall_band=%s", session_id, bands["overall_band"])
-        # Only a canonical-complete result may replace the class ledger score.
-        if session_updated:
-            sync_class_item_score(supabase_admin, session_id)
+    bands, incomplete_ids, session_updated = await asyncio.to_thread(
+        _finalize_regrade_response_sync, session_id, admin_email
+    )
 
     return {
         "ok":              True,
@@ -824,36 +1233,10 @@ async def admin_regrade_session(
     admin = await require_admin(authorization)
     admin_email = admin.get("email", "admin")
 
-    # Load session
-    s_res = (
-        supabase_admin.table("sessions")
-        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity")
-        .eq("id", session_id)
-        .limit(1)
-        .execute()
+    session, question_map, all_responses = await asyncio.to_thread(
+        _load_regrade_session_context_sync, session_id
     )
-    if not s_res.data:
-        raise HTTPException(404, "Session không tồn tại")
-    session = s_res.data[0]
     bind_owned_attempt(session)
-
-    # Load questions
-    q_res = (
-        supabase_admin.table("questions")
-        .select("id, question_text")
-        .eq("session_id", session_id)
-        .execute()
-    )
-    question_map = {q["id"]: q["question_text"] for q in (q_res.data or [])}
-
-    # Load all responses for this session
-    r_res = (
-        supabase_admin.table("responses")
-        .select("id, session_id, question_id, transcript, audio_storage_path, audio_url, grading_status, overall_band, regrade_count")
-        .eq("session_id", session_id)
-        .execute()
-    )
-    all_responses = r_res.data or []
 
     # Determine which responses need regrading
     # Keep synced with speakingResponseNeedsRepair in frontend/lib/admin-speaking-sessions-model.mjs
@@ -876,6 +1259,8 @@ async def admin_regrade_session(
     if not all_responses:
         failed_ids.append("session:no_responses")
         failed_errors.append("Session không có response để chấm hoặc tổng hợp")
+    # AI grading runs outside _session_finalize_lock so concurrent calls never
+    # hold the lock while waiting on STT/LLM.
     for resp in to_regrade:
         qid = resp.get("question_id")
         question_text = question_map.get(qid)
@@ -896,56 +1281,9 @@ async def admin_regrade_session(
             failed_ids.append(resp["id"])
             failed_errors.append(f"{resp['id']}: Chấm lại thất bại, vui lòng thử lại. (ref={ref})")
 
-    # Read persisted truth back after the loop. A grader call can return without
-    # producing a usable row, and a response outside the immediate exception
-    # list may still be failed/missing-band. Neither repair mode may finalize
-    # the session while any such row remains.
-    remaining_ids = _regrade_incomplete_response_ids(session_id)
-    failed_ids = list(dict.fromkeys([*failed_ids, *remaining_ids]))
-    partial_failure = len(failed_ids) > 0
-
-    # Recompute session-level bands from all responses (including already-good ones)
-    bands = _regrade_compute_session_bands(session_id)
-    now = datetime.now(timezone.utc).isoformat()
-
-    if partial_failure:
-        # Mark session as degraded so the admin knows it needs attention.
-        # Do NOT restore status="completed" — the band scores are untrustworthy
-        # because some responses kept their old scores.
-        session_update: dict = {
-            **bands,
-            "status": "grading_failed",
-            "error_code": "grading_failed",
-            "error_message": (
-                f"Admin regrade chỉ hoàn tất một phần: {regraded} response thành công, "
-                f"{len(failed_ids)} response lỗi."
-            ),
-            "failed_step": "admin_regrade_session",
-            "last_error_at": now,
-        }
-    else:
-        session_update = {
-            **bands,
-            "status": "completed",
-            "error_code": None,
-            "error_message": None,
-            "failed_step": None,
-            "last_error_at": None,
-        }
-
-    try:
-        full_sess_update = {
-            **session_update,
-            "last_regraded_at": now,
-            "last_regraded_by": admin_email,
-            "regrade_count":    ((supabase_admin.table("sessions").select("regrade_count").eq("id", session_id).limit(1).execute().data or [{}])[0].get("regrade_count") or 0) + 1,
-        }
-        supabase_admin.table("sessions").update(full_sess_update).eq("id", session_id).execute()
-        # Only a canonical-complete result may replace the class ledger score.
-        if not partial_failure:
-            sync_class_item_score(supabase_admin, session_id)
-    except Exception:
-        supabase_admin.table("sessions").update(session_update).eq("id", session_id).execute()
+    failed_ids, partial_failure, bands = await asyncio.to_thread(
+        _finalize_regrade_session_sync, session_id, admin_email, regraded, failed_ids
+    )
 
     if partial_failure:
         note_operation_failure()
@@ -987,13 +1325,7 @@ async def admin_rebuild_summary(
     all_ids = [sid for sid in [session_id, p2_id, p3_id] if sid]
 
     # Verify sessions exist
-    s_res = (
-        supabase_admin.table("sessions")
-        .select("id, user_id, mode, part, status, full_test_attempt_id, renderer_affinity")
-        .in_("id", all_ids)
-        .execute()
-    )
-    found_rows = s_res.data or []
+    found_rows = await asyncio.to_thread(_load_rebuild_sessions_sync, all_ids)
     found_ids = {s["id"] for s in found_rows}
     missing = [sid for sid in all_ids if sid not in found_ids]
     if missing:
@@ -1025,59 +1357,7 @@ async def admin_rebuild_summary(
     bind_owned_attempt(next(row for row in found_rows if row["id"] == session_id))
 
     now = datetime.now(timezone.utc).isoformat()
-    results = []
-
-    for sid in all_ids:
-        bands = _regrade_compute_session_bands(sid)
-        if bands["overall_band"] is None:
-            results.append({"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"})
-            continue
-
-        incomplete_ids = _regrade_incomplete_response_ids(sid)
-        if incomplete_ids:
-            # Rebuild does not call AI, so it cannot repair failed/missing rows.
-            # Persist the recalculated partial bands but keep the session visibly
-            # degraded instead of laundering it into a completed result.
-            now = datetime.now(timezone.utc).isoformat()
-            supabase_admin.table("sessions").update({
-                **bands,
-                "status": "grading_failed",
-                "error_code": "grading_failed",
-                "error_message": f"Tổng hợp còn {len(incomplete_ids)} response lỗi hoặc thiếu band.",
-                "failed_step": "admin_rebuild_summary",
-                "last_error_at": now,
-            }).eq("id", sid).execute()
-            results.append({
-                "session_id": sid,
-                "ok": False,
-                "error": f"Còn {len(incomplete_ids)} response lỗi hoặc thiếu band",
-                **bands,
-            })
-            continue
-
-        sess_update: dict = {
-            **bands,
-            "status": "completed",
-            "error_code": None,
-            "error_message": None,
-            "failed_step": None,
-            "last_error_at": None,
-        }
-        try:
-            full_update = {
-                **sess_update,
-                "last_regraded_at": now,
-                "last_regraded_by": admin_email,
-            }
-            supabase_admin.table("sessions").update(full_update).eq("id", sid).execute()
-        except Exception:
-            supabase_admin.table("sessions").update(sess_update).eq("id", sid).execute()
-
-        # Rebuild is another canonical score write-path. Keep a linked class
-        # assignment in step just like response/session regrade does.
-        sync_class_item_score(supabase_admin, sid)
-
-        results.append({"session_id": sid, "ok": True, **bands})
+    results = await asyncio.to_thread(_rebuild_all_sessions_sync, all_ids, admin_email, now)
 
     if any(not row["ok"] for row in results):
         note_operation_failure()
