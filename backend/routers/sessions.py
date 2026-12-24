@@ -712,6 +712,13 @@ async def create_session(
             raise HTTPException(status_code=403, detail=str(exc))
         except mock_exam_service.SittingConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
+        except RuntimeError as exc:
+            if "mock_speaking_session_secret_missing" in str(exc):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Hệ thống tạm thời chưa sẵn sàng để tạo phiên thi Speaking.",
+                ) from None
+            raise
         entitled_by_mock = True
         if mock_prep["server_topic"]:
             effective_topic = mock_prep["server_topic"]
@@ -847,9 +854,9 @@ async def create_session(
     max_daily = 2_000_000_000 if is_admin or daily_cap <= 0 else daily_cap
     affinity_aware = body.renderer_affinity_protocol == "claim-v1"
     new_session_affinity = None if affinity_aware else "legacy"
-    # Mục 847: mock Part 1 MUST always use v3 or v4 (never v1) so p_session_id
-    # deduplicates concurrent clicks and heals failed sitting_id binds.
-    force_v3_for_mock = bool(mock_session_id)
+    # Mục 847: mock Full Test parts MUST always use v3 or v4 (never v1) so
+    # p_session_id deduplicates concurrent clicks and heals failed sitting_id binds.
+    force_v3_for_mock = bool(mock_session_id or (body.sitting_id and body.mode == "test_full"))
     rpc_name = (
         "fn_create_session_daily_capped_v3"
         if (affinity_aware or force_v3_for_mock)

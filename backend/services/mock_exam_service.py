@@ -2607,12 +2607,29 @@ def deterministic_mock_speaking_session_id(
     import hmac
     from config import settings
 
-    secret = str(settings.SUPABASE_SERVICE_KEY or "").encode("utf-8")
+    raw_secret = str(settings.SUPABASE_SERVICE_KEY or "").strip()
+    if not raw_secret:
+        raise RuntimeError("mock_speaking_session_secret_missing")
+    secret = raw_secret.encode("utf-8")
     msg = f"mock-speaking-p1:{sitting_id}:{user_id}:{int(attempt_no)}".encode("utf-8")
     digest = bytearray(hmac.new(secret, msg, hashlib.sha256).digest()[:16])
     digest[6] = (digest[6] & 0x0F) | 0x50
     digest[8] = (digest[8] & 0x3F) | 0x80
     return str(UUID(bytes=bytes(digest)))
+
+
+def _sibling_part_expired(
+    siblings: list[dict],
+    *,
+    now: Optional[datetime] = None,
+) -> bool:
+    """True when any non-completed sibling part in the same attempt has expired."""
+    from services.active_player_lifecycle import is_resume_active
+
+    return any(
+        p.get("status") != "completed" and not is_resume_active(p, now=now)
+        for p in siblings
+    )
 
 
 def find_mock_speaking_part1_state(
@@ -2621,7 +2638,14 @@ def find_mock_speaking_part1_state(
     *,
     now: Optional[datetime] = None,
 ) -> dict:
-    """Inspect every Part 1 session for (user_id, sitting_id) without expiry/status filter."""
+    """Inspect every Part 1 session (and its attempt siblings) without expiry/status filter.
+
+    - Completed Part 1 rows are neither active nor expired (never counted in
+      ``expired_count`` and never trigger the 24h restart notice).
+    - A Part 1 row whose attempt contains an expired non-completed Part 2/3 is
+      treated as expired so both ``speaking_resume`` and ``POST /sessions``
+      agree to start a fresh attempt (``expired_count + 1``).
+    """
     from services.active_player_lifecycle import is_resume_active
 
     rows = (
@@ -2637,10 +2661,37 @@ def find_mock_speaking_part1_state(
         .execute()
     ).data or []
     rows.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
+
+    attempt_ids = sorted({
+        str(r["full_test_attempt_id"])
+        for r in rows
+        if r.get("status") != "completed" and r.get("full_test_attempt_id")
+    })
+    siblings_by_attempt: dict[str, list[dict]] = {}
+    for i in range(0, len(attempt_ids), 100):
+        chunk = attempt_ids[i:i + 100]
+        sib_rows = (
+            supabase_admin.table("sessions")
+            .select("id, part, status, full_test_attempt_id, resume_expires_at")
+            .eq("user_id", str(user_id))
+            .eq("sitting_id", str(sitting_id))
+            .eq("mode", "test_full")
+            .in_("full_test_attempt_id", chunk)
+            .execute()
+        ).data or []
+        for sib in sib_rows:
+            aid = str(sib.get("full_test_attempt_id") or "")
+            if aid:
+                siblings_by_attempt.setdefault(aid, []).append(sib)
+
     active_part1 = None
     expired_count = 0
     for row in rows:
-        if is_resume_active(row, now=now):
+        if row.get("status") == "completed":
+            continue
+        aid = str(row.get("full_test_attempt_id") or "")
+        sibs = siblings_by_attempt.get(aid, []) if aid else []
+        if is_resume_active(row, now=now) and not _sibling_part_expired(sibs, now=now):
             if active_part1 is None:
                 active_part1 = row
         else:
@@ -2659,24 +2710,9 @@ def sitting_speaking_resume_summary(
     now: Optional[datetime] = None,
 ) -> dict:
     """Return UI state for Start vs Continue Speaking and 24h expiry notice."""
-    from services.active_player_lifecycle import is_resume_active
-
     state = find_mock_speaking_part1_state(sitting_id, user_id, now=now)
     active_p1 = state["active_part1"]
     if active_p1:
-        attempt_id = active_p1.get("full_test_attempt_id")
-        if attempt_id:
-            parts = (
-                supabase_admin.table("sessions")
-                .select("id, part, status, resume_expires_at")
-                .eq("user_id", str(user_id))
-                .eq("sitting_id", str(sitting_id))
-                .eq("mode", "test_full")
-                .eq("full_test_attempt_id", str(attempt_id))
-                .execute()
-            ).data or []
-            if parts and any(not is_resume_active(p, now=now) for p in parts):
-                return {"has_in_progress": False, "expired_restart": True, "session_id": None}
         return {
             "has_in_progress": True,
             "expired_restart": False,
