@@ -28,6 +28,7 @@ from services.analytics import fire_event
 from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
+from services.flashcard_due import _VOCAB_ID_CHUNK
 from services import rate_limit
 from services.srs import update_srs
 
@@ -944,15 +945,17 @@ async def start_d1_session(
             blocked: set[str] = set()
             if vocab_ids:
                 try:
-                    vocab_status = (
-                        sb.table("user_vocabulary")
-                        .select("id, is_archived, is_pending")
-                        .in_("id", vocab_ids)
-                        .execute()
-                    )
-                    for v in (vocab_status.data or []):
-                        if v.get("is_archived") or v.get("is_pending"):
-                            blocked.add(v["id"])
+                    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+                        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+                        vocab_status = (
+                            sb.table("user_vocabulary")
+                            .select("id, is_archived, is_pending")
+                            .in_("id", chunk)
+                            .execute()
+                        )
+                        for v in (vocab_status.data or []):
+                            if v.get("is_archived") or v.get("is_pending"):
+                                blocked.add(v["id"])
                 except Exception as e:
                     logger.warning(
                         "[exercises] start_session vocab-status defense check failed (proceeding without it): %s", e,
