@@ -383,6 +383,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   }, [assignments, onOpenSubmissions, onOpenAssignmentMissing, openAssignmentId]);
 
   const canonicalMutation = async (success: string, { preserveOtherClass = false }: { preserveOtherClass?: boolean } = {}) => {
+    setMissingBackfill(null);
     if (!preserveOtherClass) {
       lastGive.current = null;
       otherClassRequestIds.current = {};
@@ -618,7 +619,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     if (!confirm || confirm.kind !== 'release-explanations' || busy) return;
     const assignment = confirm.assignment;
     setConfirm(null);
-    setBusy(true); setBanner(null);
+    setBusy(true); setBanner(null); setMissingBackfill(null);
     try {
       await window.api.patch(`/admin/mock-corrections/class-assignments/${encodeURIComponent(assignment.id)}`, { release_now: true });
       await canonicalMutation('Đã duyệt web explanation cho bài giao.');
@@ -629,7 +630,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const deleteAssignment = async () => {
     if (!confirm || busy) return;
     const assignment = confirm.assignment;
-    setConfirm(null); setBusy(true); setBanner(null);
+    setConfirm(null); setBusy(true); setBanner(null); setMissingBackfill(null);
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`);
       await canonicalMutation('Đã xóa bài giao chưa có bài nộp.');

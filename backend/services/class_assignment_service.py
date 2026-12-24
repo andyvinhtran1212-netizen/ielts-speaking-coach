@@ -931,8 +931,9 @@ def count_missing_assignment_students(
     due_at: Optional[str],
     now: Optional[datetime] = None,
 ) -> int:
-    """Count cohort learners (by ``students.cohort_id``, mig 193 — including
-    unactivated accounts) who still lack a ``class_assignment_items`` row.
+    """Count learners active in the cohort (the roster ``fn_backfill_assignment_items``
+    adds from, unactivated accounts included) who still lack a
+    ``class_assignment_items`` row.
 
     Returns 0 whenever the assignment cannot be backfilled for the whole class
     after the change: non-published, subset scope, archived cohort, or due_at
@@ -960,11 +961,10 @@ def count_missing_assignment_students(
     if not cohort_rows or is_cohort_archived(cohort_rows[0]):
         return 0
 
-    student_rows = _paged(
-        db, "students", "id",
-        lambda q: q.eq("cohort_id", cohort_id),
-    )
-    cohort_student_ids = {str(r["id"]) for r in student_rows if r.get("id")}
+    # Same roster as fn_backfill_assignment_items (mig 227): active memberships.
+    # students.cohort_id misses a learner whose first class is another one.
+    from services.class_membership_service import active_student_ids_for_cohort
+    cohort_student_ids = set(active_student_ids_for_cohort(db, cohort_id))
     if not cohort_student_ids:
         return 0
 

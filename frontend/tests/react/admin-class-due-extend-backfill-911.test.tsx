@@ -215,3 +215,29 @@ it('shows missing-student count and button on reopen', async () => {
   expect(await screen.findByText(/2 học viên trong lớp chưa có bài này\./)).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Bù học viên vào bài đã giao' })).toBeTruthy();
 });
+
+it('drops the backfill button once another action replaces the notice', async () => {
+  const progress = { assigned: 1, submitted: 0, late: 0, missing: 0, no_account: 0, left: 0 };
+  setupApi({
+    assignment: { ...ASSIGNMENT, progress } as typeof ASSIGNMENT,
+    patchImpl: vi.fn(async () => ({
+      due_at: '2026-12-30T12:00:00+00:00', audit_logged: true, missing_students: 4, missing_students_error: false,
+    })),
+  });
+  render(
+    <AdminClassHomework cohortId="cohort-a" courseId="course-1" members={MEMBERS} refreshKey={0} onMutation={vi.fn()} />,
+  );
+
+  await screen.findByText('Speaking 911');
+  fireEvent.click(screen.getByRole('button', { name: 'Đổi hạn' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Đổi hạn nộp' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đổi hạn' }));
+  expect(await screen.findByRole('button', { name: 'Bù học viên vào bài đã giao' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+  const confirm = await screen.findByRole('dialog', { name: 'Xóa bài giao?' });
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Xóa bài giao' }));
+
+  expect(await screen.findByText('Đã xóa bài giao chưa có bài nộp.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Bù học viên vào bài đã giao' })).toBeNull();
+});

@@ -4,7 +4,8 @@ Verifies missing-student counting after due-date change, due clearing, and
 assignment reopen (without auto-backfilling):
   - Only counts when published, recipient_scope='class', cohort not archived,
     and due_at is None or strictly in the future.
-  - Uses students.cohort_id (including unactivated learners), paged past 1,000.
+  - Uses active memberships, as the backfill RPC does (unactivated learners
+    included), paged past 1,000.
   - Counting errors never turn a committed write into 500.
   - Closing/archiving an assignment never calls the counter.
 """
@@ -29,6 +30,7 @@ class _FakeTable:
         self._db = db
         self._name = name
         self._filters = []
+        self._in = []
         self._limit = None
         self._range = None
         self._patch = None
@@ -41,6 +43,10 @@ class _FakeTable:
 
     def eq(self, col, val):
         self._filters.append((col, val))
+        return self
+
+    def in_(self, col, vals):
+        self._in.append((col, set(vals)))
         return self
 
     def limit(self, n):
@@ -59,7 +65,8 @@ class _FakeTable:
         if self._patch is None and self._name in self._db.fail_reads:
             raise RuntimeError(f"read failed on {self._name}")
         rows = self._db.tables.get(self._name, [])
-        hit = [r for r in rows if all(r.get(c) == v for c, v in self._filters)]
+        hit = [r for r in rows if all(r.get(c) == v for c, v in self._filters)
+               and all(r.get(c) in vals for c, vals in self._in)]
         if self._patch is not None:
             for r in hit:
                 r.update(self._patch)
@@ -79,6 +86,10 @@ class _FakeDB:
 
     def table(self, name):
         return _FakeTable(self, name)
+
+
+def _members(rows):
+    return [{"id": f"m-{r['id']}", "student_id": r["id"], "cohort_id": r["cohort_id"], "is_active": True} for r in rows]
 
 
 def _base_tables(**over):
@@ -105,7 +116,25 @@ def _base_tables(**over):
         ],
     }
     tables.update(over)
+    tables.setdefault("student_cohort_memberships", _members(tables["students"]))
     return tables
+
+
+def test_counts_the_roster_the_backfill_adds_from():
+    """A learner whose first class is another one is still in this class; one who left is not."""
+    tables = _base_tables()
+    tables["student_cohort_memberships"] = [
+        *_members(tables["students"]),
+        {"id": "m-second", "student_id": "s-other", "cohort_id": "c1", "is_active": True},
+        {"id": "m-third", "student_id": "s-other-2", "cohort_id": "c1", "is_active": True},
+    ]
+    for row in tables["student_cohort_memberships"]:
+        if row["student_id"] == "s3":
+            row["is_active"] = False
+    assert count_missing_assignment_students(
+        _FakeDB(tables), assignment_id="a1", cohort_id="c1",
+        status="published", recipient_scope="class", due_at=FUTURE, now=NOW,
+    ) == 3  # s2, s-other, s-other-2; not s3
 
 
 def test_counts_missing_whole_class_including_unactivated_for_future_or_no_due():
