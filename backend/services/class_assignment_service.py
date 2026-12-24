@@ -993,6 +993,9 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
+    expected_artifact_kind: Optional[str] = None,
+    expected_artifact_id: Optional[str] = None,
+    expected_submitted_at: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> dict:
     """Trả một mục bài giao về cho học viên làm tiếp. Ném `ReturnNotPossible`.
@@ -1034,6 +1037,13 @@ def return_item_to_student(
 
     if not was_submitted_at:
         raise ReturnNotPossible("Em này chưa nộp — không có gì để trả.")
+    if (
+        (expected_artifact_kind is not None and kind != expected_artifact_kind)
+        or (expected_artifact_id is not None and str(artifact_id or "") != str(expected_artifact_id))
+        or (expected_submitted_at is not None and str(was_submitted_at) != str(expected_submitted_at))
+    ):
+        raise ReturnNotPossible(
+            "Bài nộp của học viên vừa thay đổi. Tải lại bảng rồi trả bài.")
     if kind not in _RETURNABLE_KINDS:
         raise ReturnNotPossible(
             f"Chưa trả được bài dạng “{kind or 'không rõ'}”. Sổ lớp tự dựng lại "
@@ -1070,9 +1080,13 @@ def return_item_to_student(
     # SO SÁNH RỒI ĐỔI trên chính dấu nộp vừa đọc: giữa lúc đọc và lúc ghi, một
     # lượt vá sổ (hay một giáo viên khác) có thể đã đổi dòng này. 0 dòng nghĩa là
     # tiền đề sai, và đúng lúc ấy phải dừng chứ không ghi tiếp.
-    res = (db.table("class_assignment_items").update(patch)
-           .eq("id", item_id).eq("submitted_at", was_submitted_at)
-           .execute())
+    q = (db.table("class_assignment_items").update(patch)
+         .eq("id", item_id).eq("submitted_at", was_submitted_at))
+    if expected_artifact_kind is not None:
+        q = q.eq("artifact_kind", expected_artifact_kind)
+    if expected_artifact_id is not None:
+        q = q.eq("artifact_id", expected_artifact_id)
+    res = q.execute()
     if not (res.data or []):
         raise ReturnNotPossible(
             "Mục này vừa đổi ở nơi khác. Tải lại bảng rồi thử lại.")

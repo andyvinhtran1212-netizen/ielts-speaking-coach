@@ -2241,33 +2241,12 @@ async def student_course_writing(
     return await asyncio.to_thread(_student_course_writing_sync, cohort_id, assignment_id, student_id)
 
 
-@router.post("/{cohort_id}/assignments/{assignment_id}/return/{student_id}")
-async def return_student_work(
+def _return_student_work_sync(
     cohort_id: str,
     assignment_id: str,
     student_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """TRẢ BÀI: mở lại một mục đã nộp để học viên làm tiếp.
-
-    ── Vì sao có đường này ──────────────────────────────────────────────────
-    Ngày 07/08 em Lê Ngọc Hà Linh lưu nháp lúc 08:22:02 và nộp lúc 08:22:06.
-    Bốn giây — một cú bấm nhầm. Phần tự luận chỉ nộp được MỘT lần, và trong sản
-    phẩm không có đường lùi: phải chạy SQL tay trên máy chủ thật mới mở lại
-    được cho em ấy. Một việc sư phạm bình thường không nên cần tới đó.
-
-    ── Ba chốt, và cả ba đều từ chối thành LỜI ─────────────────────────────
-    · Quá hạn thì KHÔNG trả. `_assignment_item_for` đòi bài giao còn nhận bài,
-      nên trả bài sau hạn là mở ra một khung viết bấm Nộp sẽ ăn 404 — tệ hơn cả
-      không trả. Dời hạn trước đã.
-    · Dạng bài chưa gỡ được bằng chứng thì KHÔNG trả (`_RETURNABLE_KINDS`).
-    · Chưa nộp thì không có gì để trả.
-
-    Điểm chỉ xoá khi CHÍNH lượt nộp ấy ghi nó — cùng một luật với lúc chốt sổ
-    (`course_hand_in_score`). Bộ đề có trắc nghiệm thì điểm của mục là kết quả
-    trắc nghiệm; xoá nó ở đây là xoá đúng thứ em ấy đã làm được (#994).
-    """
-    actor = await require_admin(authorization)
+    actor: dict[str, Any],
+) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
@@ -2311,7 +2290,13 @@ async def return_student_work(
 
     try:
         out = return_item_to_student(
-            supabase_admin, item_id=item["id"], clear_score=clear_score)
+            supabase_admin,
+            item_id=item["id"],
+            clear_score=clear_score,
+            expected_artifact_kind=item.get("artifact_kind"),
+            expected_artifact_id=item.get("artifact_id"),
+            expected_submitted_at=item.get("submitted_at"),
+        )
     except ReturnNotPossible as exc:
         raise HTTPException(409, str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -2339,6 +2324,38 @@ async def return_student_work(
         at=out.get("changed_at"),
     )
     return {"returned": True, **out, "audit_logged": logged}
+
+
+@router.post("/{cohort_id}/assignments/{assignment_id}/return/{student_id}")
+async def return_student_work(
+    cohort_id: str,
+    assignment_id: str,
+    student_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """TRẢ BÀI: mở lại một mục đã nộp để học viên làm tiếp.
+
+    ── Vì sao có đường này ──────────────────────────────────────────────────
+    Ngày 07/08 em Lê Ngọc Hà Linh lưu nháp lúc 08:22:02 và nộp lúc 08:22:06.
+    Bốn giây — một cú bấm nhầm. Phần tự luận chỉ nộp được MỘT lần, và trong sản
+    phẩm không có đường lùi: phải chạy SQL tay trên máy chủ thật mới mở lại
+    được cho em ấy. Một việc sư phạm bình thường không nên cần tới đó.
+
+    ── Ba chốt, và cả ba đều từ chối thành LỜI ─────────────────────────────
+    · Quá hạn thì KHÔNG trả. `_assignment_item_for` đòi bài giao còn nhận bài,
+      nên trả bài sau hạn là mở ra một khung viết bấm Nộp sẽ ăn 404 — tệ hơn cả
+      không trả. Dời hạn trước đã.
+    · Dạng bài chưa gỡ được bằng chứng thì KHÔNG trả (`_RETURNABLE_KINDS`).
+    · Chưa nộp thì không có gì để trả.
+
+    Điểm chỉ xoá khi CHÍNH lượt nộp ấy ghi nó — cùng một luật với lúc chốt sổ
+    (`course_hand_in_score`). Bộ đề có trắc nghiệm thì điểm của mục là kết quả
+    trắc nghiệm; xoá nó ở đây là xoá đúng thứ em ấy đã làm được (#994).
+    """
+    actor = await require_admin(authorization)
+    return await asyncio.to_thread(
+        _return_student_work_sync, cohort_id, assignment_id, student_id, actor,
+    )
 
 
 def _longest_missing_run(cells: list[dict]) -> int:
@@ -3235,6 +3252,23 @@ class AssignmentPatch(BaseModel):
     status: Literal["published", "archived"]
 
 
+def _update_assignment_sync(cohort_id: str, assignment_id: str, body: AssignmentPatch) -> dict[str, Any]:
+    try:
+        r = (
+            supabase_admin.table("class_assignments")
+            .update({"status": body.status})
+            .eq("id", assignment_id).eq("cohort_id", cohort_id)
+            .execute()
+        )
+    except Exception as exc:
+        logger.error("[class] update assignment failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi khi cập nhật bài giao. Vui lòng thử lại.") from None
+
+    if not r.data:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    return r.data[0]
+
+
 @router.patch("/{cohort_id}/assignments/{assignment_id}")
 async def update_assignment(
     cohort_id: str,
@@ -3254,21 +3288,7 @@ async def update_assignment(
     that now belongs to another class.
     """
     await require_admin(authorization)
-
-    try:
-        r = (
-            supabase_admin.table("class_assignments")
-            .update({"status": body.status})
-            .eq("id", assignment_id).eq("cohort_id", cohort_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[class] update assignment failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi cập nhật bài giao. Vui lòng thử lại.") from None
-
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
-    return r.data[0]
+    return await asyncio.to_thread(_update_assignment_sync, cohort_id, assignment_id, body)
 
 
 def _class_action_log_sync(cohort_id: str, limit: int, before: str | None) -> dict[str, Any]:
@@ -3354,31 +3374,12 @@ class DuePatch(BaseModel):
     confirmed_flips: Optional[Dict[str, int]] = None
 
 
-@router.patch("/{cohort_id}/assignments/{assignment_id}/due")
-async def update_assignment_due(
+def _update_assignment_due_sync(
     cohort_id: str,
     assignment_id: str,
     body: DuePatch,
-    authorization: str | None = Header(default=None),
-):
-    """Đổi hạn nộp của một bài giao.
-
-    ── Vì sao có đường này ──────────────────────────────────────────────────
-    `PATCH .../assignments/{id}` cố ý chỉ nhận `status`, và chú thích ở đó ghi
-    rằng đổi hạn "cần suy nghĩ riêng". Đây là phần suy nghĩ ấy. Cho tới nay
-    không đổi hạn được từ trong sản phẩm: ngày 07/08 phải viết SQL rồi chạy tay
-    trên máy chủ thật — và chính cái thiếu ấy còn khoá luôn nút Trả bài, vì trả
-    bài đòi bài giao còn nhận bài.
-
-    ── Giờ hạn dựng ở ĐÂY, không ở trình duyệt ─────────────────────────────
-    `compose_due_at` ghép ngày với giờ theo múi giờ Việt Nam. Trình duyệt không
-    được tin với việc này: một giáo viên đang ở nước ngoài sẽ đặt hạn theo múi
-    giờ của họ mà không ai biết — cùng lý do `create_assignment` đã làm thế.
-
-    Một đường RIÊNG chứ không nhồi vào `PATCH` cũ: đường cũ đang được sửa ở một
-    nhánh khác, và thêm trường vào cùng một khuôn là dựng sẵn một cuộc va.
-    """
-    actor = await require_admin(authorization)
+    actor: dict[str, Any],
+) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     try:
@@ -3421,19 +3422,37 @@ async def update_assignment_due(
     return {**out, "audit_logged": logged}
 
 
-@router.delete("/{cohort_id}/assignments/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_assignment(
+@router.patch("/{cohort_id}/assignments/{assignment_id}/due")
+async def update_assignment_due(
     cohort_id: str,
     assignment_id: str,
+    body: DuePatch,
     authorization: str | None = Header(default=None),
 ):
-    """Delete a give — only while nothing has been handed in.
+    """Đổi hạn nộp của một bài giao.
 
-    Both ids are in the WHERE clause so a stale tab cannot delete an assignment
-    that now belongs to another class.
+    ── Vì sao có đường này ──────────────────────────────────────────────────
+    `PATCH .../assignments/{id}` cố ý chỉ nhận `status`, và chú thích ở đó ghi
+    rằng đổi hạn "cần suy nghĩ riêng". Đây là phần suy nghĩ ấy. Cho tới nay
+    không đổi hạn được từ trong sản phẩm: ngày 07/08 phải viết SQL rồi chạy tay
+    trên máy chủ thật — và chính cái thiếu ấy còn khoá luôn nút Trả bài, vì trả
+    bài đòi bài giao còn nhận bài.
+
+    ── Giờ hạn dựng ở ĐÂY, không ở trình duyệt ─────────────────────────────
+    `compose_due_at` ghép ngày với giờ theo múi giờ Việt Nam. Trình duyệt không
+    được tin với việc này: một giáo viên đang ở nước ngoài sẽ đặt hạn theo múi
+    giờ của họ mà không ai biết — cùng lý do `create_assignment` đã làm thế.
+
+    Một đường RIÊNG chứ không nhồi vào `PATCH` cũ: đường cũ đang được sửa ở một
+    nhánh khác, và thêm trường vào cùng một khuôn là dựng sẵn một cuộc va.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
+    return await asyncio.to_thread(
+        _update_assignment_due_sync, cohort_id, assignment_id, body, actor,
+    )
 
+
+def _delete_assignment_sync(cohort_id: str, assignment_id: str) -> None:
     # Check-then-delete happens inside one locking transaction (mig 179). As two
     # PostgREST calls, a student completing their session in between was recorded
     # as submitted and then erased by ON DELETE CASCADE — destroying exactly the
@@ -3463,6 +3482,21 @@ async def delete_assignment(
             409,
             "Đã có học viên nộp bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá.",
         )
+
+
+@router.delete("/{cohort_id}/assignments/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_assignment(
+    cohort_id: str,
+    assignment_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Delete a give — only while nothing has been handed in.
+
+    Both ids are in the WHERE clause so a stale tab cannot delete an assignment
+    that now belongs to another class.
+    """
+    await require_admin(authorization)
+    await asyncio.to_thread(_delete_assignment_sync, cohort_id, assignment_id)
 
 
 @router.get("/{cohort_id}/listening-source-catalog")
