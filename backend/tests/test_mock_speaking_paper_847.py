@@ -555,3 +555,86 @@ def test_sitting_speaking_resume_summary_active_and_expired():
     with patch.object(svc, "supabase_admin", db_exp):
         out_exp = svc.sitting_speaking_resume_summary("sit-1", "u-1", now=NOW)
     assert out_exp == {"has_in_progress": False, "expired_restart": True, "session_id": None}
+
+
+def test_expired_sibling_part_expires_attempt_for_both_summary_and_create():
+    real_now = datetime.now(timezone.utc)
+    def _rel(hours: float) -> str:
+        return (real_now + timedelta(hours=hours)).isoformat()
+
+    active_p1 = {
+        "id": "s-p1",
+        "user_id": "u-1",
+        "sitting_id": "sit-1",
+        "mode": "test_full",
+        "part": 1,
+        "status": "in_progress",
+        "started_at": _rel(-1),
+        "resume_expires_at": _rel(23),
+        "full_test_attempt_id": "att-1",
+    }
+    expired_p2 = {
+        "id": "s-p2-exp",
+        "user_id": "u-1",
+        "sitting_id": "sit-1",
+        "mode": "test_full",
+        "part": 2,
+        "status": "in_progress",
+        "started_at": _rel(-25),
+        "resume_expires_at": _rel(-1),
+        "full_test_attempt_id": "att-1",
+    }
+    fake_db = _FakeDB({"sessions": [active_p1, expired_p2]})
+    with patch.object(svc, "supabase_admin", fake_db):
+        state = svc.find_mock_speaking_part1_state("sit-1", "u-1", now=real_now)
+        summary = svc.sitting_speaking_resume_summary("sit-1", "u-1", now=real_now)
+    assert state["active_part1"] is None
+    assert state["expired_count"] == 1
+    assert state["had_expired_speaking"] is True
+    assert summary == {"has_in_progress": False, "expired_restart": True, "session_id": None}
+
+    with patch.object(svc, "supabase_admin", fake_db), \
+         patch.object(svc, "validate_sitting_for_speaking", return_value={"id": "sit-1", "mock_exam_id": "ex-1"}), \
+         patch.object(svc, "get_published_exam_by_id", return_value=_mock_exam()), \
+         patch.object(settings, "SUPABASE_SERVICE_KEY", "srv-secret"):
+        prep = sessions_router._prepare_mock_speaking_create_sync("u-1", "sit-1", 1)
+        assert prep["active_part1"] is None
+        assert prep["mock_session_id"] == svc.deterministic_mock_speaking_session_id("sit-1", "u-1", 1)
+
+
+def test_completed_part1_is_not_counted_as_expired():
+    completed_p1 = {
+        "id": "s-p1-done",
+        "user_id": "u-1",
+        "sitting_id": "sit-1",
+        "mode": "test_full",
+        "part": 1,
+        "status": "completed",
+        "started_at": _iso(-30),
+        "resume_expires_at": _iso(-6),
+        "full_test_attempt_id": "att-done",
+    }
+    fake_db = _FakeDB({"sessions": [completed_p1]})
+    with patch.object(svc, "supabase_admin", fake_db):
+        state = svc.find_mock_speaking_part1_state("sit-1", "u-1", now=NOW)
+        summary = svc.sitting_speaking_resume_summary("sit-1", "u-1", now=NOW)
+    assert state == {"active_part1": None, "expired_count": 0, "had_expired_speaking": False}
+    assert summary == {"has_in_progress": False, "expired_restart": False, "session_id": None}
+
+
+def test_empty_hmac_secret_fails_closed():
+    with patch.object(settings, "SUPABASE_SERVICE_KEY", "   "):
+        with pytest.raises(RuntimeError, match="mock_speaking_session_secret_missing"):
+            svc.deterministic_mock_speaking_session_id("sit-1", "u-1", 0)
+
+    req = sessions_router.CreateSessionBody(
+        mode="test_full", part=1, topic="Work", sitting_id="sit-1",
+    )
+    with patch.object(sessions_router, "get_supabase_user", new=AsyncMock(return_value={"id": "u-1"})), \
+         patch.object(sessions_router, "_require_active", return_value=None), \
+         patch.object(sessions_router, "bind_owned_attempt"), \
+         patch.object(sessions_router, "_prepare_mock_speaking_create_sync",
+                      side_effect=RuntimeError("mock_speaking_session_secret_missing")):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(sessions_router.create_session(req, authorization="Bearer tok"))
+    assert exc.value.status_code == 503
