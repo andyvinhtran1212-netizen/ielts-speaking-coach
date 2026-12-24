@@ -3,10 +3,13 @@
 // mobile (375px) and desktop (1280px) across light/dark themes, primary button
 // contrast tokens, .av2-root shell containment, single-flight /auth/me, and
 // stage filter URL round-trip without JSDOM CSS hacks. Also: the way there from
-// Luyện tập for a learner with no work yet (390px and 1280px).
+// Luyện tập for a learner with no work yet (390px and 1280px), and the finger
+// area of small controls on the new pages.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
+
+import { tapArea } from '../tests/visual/tap-area.mjs';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
 const LOCAL_BACKEND = 'http://localhost:8000';
@@ -371,6 +374,60 @@ try {
     await page.waitForURL(`${BASE}/listening/ielts/80-days`, { timeout: 12000 });
     await page.locator('a[data-status="today"]', { hasText: 'Day 54' }).waitFor({ timeout: 12000 });
     console.log(`PASS new learner reaches the Listening areas ${width}px`);
+    await context.close();
+  }
+
+  // LEARNER-V2-TAP-REST-2: 44 px for a finger, and the control beside it keeps its own area.
+  const TIPS = ['t1', 't2', 't3'].map((id) => ({ id, title: `Mẹo ${id}`, body_markdown: 'Viết câu chủ đề.', task_type: 'task_2' }));
+  const TAP_API = {
+    ...NEW_LEARNER_API,
+    '/api/writing/my-essays/e1': {
+      essay: { id: 'e1', status: 'delivered', task_type: 'task2', prompt_text: 'Discuss.', essay_text: 'One. Two.', created_at: '2026-11-15T14:38:00Z', review_mode: 'teacher_review' },
+      feedback: { overall_band_score: 6, band_source: 'ai', feedback_json: { overallBandScoreSummary: 'Bố cục rõ.', mistakeAnalysis: [] } },
+      instructor_note: null,
+    },
+    '/api/writing/tips': { tips: TIPS },
+  };
+  const notice = (page) => page.locator('.av-redirect-notice').getByRole('button', { name: 'Đóng' });
+  const TAP_CASES = [
+    ['classic link beside the breadcrumb', '/listening/ielts/80-days', (page) => page.getByRole('link', { name: 'Giao diện cũ' }), (page) => page.locator('a[aria-label^="Quay lại"]:visible, nav[aria-label="Vị trí trang"] a:visible').last()],
+    ['redirect notice, new page', '/listening?notice=lien-ket-thieu', notice, null, 0],
+    ['redirect notice, old page', '/listening?view=all&notice=lien-ket-thieu', notice, null, 1],
+    ['first tip above the second', '/writing/result?essay_id=e1', (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t1' }), (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t2' })],
+  ];
+  for (const width of [390, 1280]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await context.addInitScript({ content: supabaseStub });
+    await context.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === BASE) return route.continue();
+      if (!ALLOWED_API_ORIGINS.has(url.origin)) return route.abort();
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,POST,OPTIONS',
+          'access-control-allow-headers': 'authorization,content-type,x-request-id',
+        },
+        body: JSON.stringify(TAP_API[url.pathname] ?? {}),
+      });
+    });
+    for (const [label, path, target, neighbour, oldChrome = 0] of TAP_CASES) {
+      const page = await context.newPage();
+      await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
+      await target(page).waitFor({ timeout: 12000 });
+      await page.waitForLoadState('networkidle');
+      assert.equal(await page.locator('aver-chrome').count(), oldChrome, `${label} ${width}: old or new page`);
+      const box = await target(page).evaluate(tapArea);
+      assert.ok(box.width >= 43.5 && box.height >= 43.5, `${label} ${width}: ${box.width}x${box.height}`);
+      if (neighbour) {
+        const beside = await neighbour(page).evaluate(tapArea);
+        assert.ok(beside.whole, `${label} ${width}: the neighbour lost part of its area (${beside.width}x${beside.height})`);
+      }
+      console.log(`PASS tap area, ${label} ${width}px: ${box.width}x${box.height}`);
+      await page.close();
+    }
     await context.close();
   }
 } finally {

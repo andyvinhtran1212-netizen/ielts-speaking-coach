@@ -111,6 +111,9 @@ function RedirectNoticeLine() {
             fontWeight: 600,
             cursor: 'pointer',
             padding: 'var(--av-space-1) var(--av-space-2)',
+            // 44 px for a finger; the margin keeps the strip as low as its text.
+            minHeight: 'var(--av-control-min-height)',
+            marginBlock: '-7px',
           }}
         >
           Đóng
