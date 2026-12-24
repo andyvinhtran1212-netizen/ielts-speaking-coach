@@ -8,13 +8,14 @@ import { ListeningTestsBehavior } from '@/app/(authed-listening)/listening/tests
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner' } }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('sitting=s1') }));
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const section = (section_num: number, qNums: unknown[]) => ({ section_num, exercises: [{ payload: { questions: qNums.map(q_num => ({ q_num })) } }] });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it('self-check submission has completion, review action and no score metrics', () => {
   const view = render(<ResultView result={{ score: null, max_score: 0, score_mode: 'self_check_only', self_check_count: 2,
-    per_question: [1, 2].map((q_num) => ({ q_num, self_check: true, correct: null })),
-    section_breakdown: { s1: { total: 0, correct: 0 } } }}
-    attempt={{ attempt_id: 'a1', started_at: '' }} test={{ id: 't1', title: 'Self-check' }} from={null} sittingId={null} />);
+    per_question: [1, 2].map((q_num) => ({ q_num, self_check: true, correct: null })) }}
+    attempt={{ attempt_id: 'a1', started_at: '' }} test={{ id: 't1', title: 'Self-check', sections: [section(1, [1, 2])] }} from={null} sittingId={null} />);
   expect(screen.getByText('Không chấm điểm')).toBeTruthy();
   expect(screen.getByText('Đã hoàn thành · 2 câu tự đối chiếu')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Đối chiếu đáp án' }).getAttribute('href')).toContain('attempt_id=a1');
@@ -89,9 +90,8 @@ it.each(['self_check_only', 'mixed_no_band'])('mock gap explains %s without the 
 
 it.each(['drill', 'mini', 'practice'])('shows only authored parts and a compact band label for %s', (testType) => {
   const view = render(<ResultView result={{ score: 1, max_score: 1,
-    per_question: [{ q_num: 1, correct: true, user_answer: 'library' }],
-    section_breakdown: { section_1: { total: 0, correct: 0 }, section_2: { total: 1, correct: 1 }, section_3: { total: 0, correct: 0 }, section_4: { total: 0, correct: 0 } } }}
-    attempt={null} test={{ id: 't1', title: 'Short paper', test_type: testType, sections: [{ section_num: 2 }] }} from={null} sittingId={null} />);
+    per_question: [{ q_num: 1, correct: true, user_answer: 'library' }] }}
+    attempt={null} test={{ id: 't1', title: 'Short paper', test_type: testType, sections: [section(2, [1])] }} from={null} sittingId={null} />);
   expect(screen.getByText('LISTENING · HOÀN THÀNH')).toBeTruthy();
   expect([...view.container.querySelectorAll('.exam-result-part')].map(part => part.textContent)).toEqual(['Part 21/1']);
   expect(screen.getByText('Không quy đổi band').classList.contains('listening-next-band-label')).toBe(true);
@@ -100,11 +100,36 @@ it.each(['drill', 'mini', 'practice'])('shows only authored parts and a compact 
 
 it('preserves the full 40-question heading, numeric band style and four-part breakdown', () => {
   const view = render(<ResultView result={{ score: 32, max_score: 40, band_estimate: 7.5,
-    per_question: Array.from({ length: 40 }, (_, i) => ({ q_num: i + 1, correct: i < 32, user_answer: 'A' })),
-    section_breakdown: Object.fromEntries([1, 2, 3, 4].map(n => [`section_${n}`, { total: 10, correct: 8 }])) }}
-    attempt={null} test={{ id: 't1', title: 'Full paper', test_type: 'full', sections: [1, 2, 3, 4].map(section_num => ({ section_num })) }} from={null} sittingId={null} />);
+    per_question: Array.from({ length: 40 }, (_, i) => ({ q_num: i + 1, correct: i % 10 < 8, user_answer: 'A' })) }}
+    attempt={null} test={{ id: 't1', title: 'Full paper', test_type: 'full', sections: [1, 2, 3, 4].map(n => section(n, range(n * 10 - 9, n * 10))) }} from={null} sittingId={null} />);
   expect(screen.getByText('LISTENING · HOÀN THÀNH FULL TEST')).toBeTruthy();
   expect(screen.getByText('7.5').className).toBe('');
   expect([...view.container.querySelectorAll('.exam-result-part')].map(part => part.textContent)).toEqual([1, 2, 3, 4].map(n => `Part ${n}8/10`));
   expect(view.container.querySelector('.exam-result-metrics')?.textContent).toContain('32/40');
+});
+
+const partRows = (view: ReturnType<typeof render>) => [...view.container.querySelectorAll('.exam-result-part')].map(part => part.textContent);
+const showResult = (perQuestion: any[], sections: any[], extra = {}) => render(<ResultView
+  result={{ score: perQuestion.filter(row => row.correct).length, max_score: perQuestion.filter(row => !row.self_check).length, per_question: perQuestion, ...extra }}
+  attempt={null} test={{ id: 't1', title: 'Paper', test_type: 'practice', sections }} from={null} sittingId={null} />);
+
+it('shows one line for a 21-question part, whatever the server split into tens', () => {
+  const view = showResult(range(1, 21).map(q_num => ({ q_num, correct: false, user_answer: '' })), [section(1, range(1, 21))],
+    { section_breakdown: { section_1: { total: 10, correct: 0 }, section_2: { total: 10, correct: 0 }, section_3: { total: 1, correct: 0 } } });
+  expect(partRows(view)).toEqual(['Part 10/21']);
+  expect(screen.getByLabelText('Part 1: 0 đúng trên 21 câu')).toBeTruthy();
+});
+
+it('groups questions by the part that holds them and leaves out self-check questions', () => {
+  const view = showResult(range(1, 24).map(q_num => (q_num > 20 ? { q_num, correct: null, self_check: true } : { q_num, correct: q_num % 2 === 0, user_answer: 'A' })),
+    [section(1, range(1, 7)), section(2, range(8, 22)), section(3, [23, 24])]);
+  expect(partRows(view)).toEqual(['Part 13/7', 'Part 27/13']);
+  expect(view.container.querySelector('.exam-result-metrics')?.textContent).toContain('10/20');
+});
+
+it('hides the parts, not the result, when a question belongs to no part', () => {
+  const view = showResult([{ q_num: 1, correct: true, user_answer: 'A' }, { q_num: 2, correct: true, user_answer: 'A' }], [section(1, [1])]);
+  expect(partRows(view)).toEqual([]);
+  expect(screen.queryByText('Kết quả từng phần')).toBeNull();
+  expect(view.container.querySelector('.exam-result-metrics')?.textContent).toContain('2/2');
 });

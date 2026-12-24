@@ -11,6 +11,7 @@ import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { listeningResultParts } from '@/lib/listening-result-parts.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import {
   createListeningSaveCoordinator,
@@ -560,7 +561,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
   const fullTest = !isPracticeListeningTest(test) && maxScore === 40;
   const textBandLabel = selfCheckOnly || mixed || maxScore !== 40;
-  const sections = Object.entries(result?.section_breakdown || {}).filter(([, value]: [string, any]) => Number(value?.total || 0) > 0);
+  const parts = listeningResultParts(rows, test.sections, questionsForSection);
   return <main className="exam-result-shell listening-next-result">
     <section className="exam-result-page" aria-labelledby="listening-result-title">
       <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · HOÀN THÀNH FULL TEST' : 'LISTENING · HOÀN THÀNH'}</p><h1 id="listening-result-title">Kết quả</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Đã nộp"}</span></header>
@@ -575,12 +576,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
         </div>}
       </section>
 
-      {!selfCheckOnly && sections.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{sections.map(([key, value]: [string, any], index) => {
-        const total = Number(value?.total || 0);
-        const correct = Number(value?.correct || 0);
-        const sectionNumber = Number(String(key).match(/\d+/)?.[0]) || index + 1;
-        return <div className="exam-result-part" key={key}><div><span>Part {sectionNumber}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${sectionNumber}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${total ? Math.round((correct / total) * 100) : 0}%` }} /></div></div>;
-      })}</div></section> : null}
+      {!selfCheckOnly && parts.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{parts.map(({ part, correct, total }) => <div className="exam-result-part" key={part}><div><span>Part {part}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${part}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${Math.round((correct / total) * 100)}%` }} /></div></div>)}</div></section> : null}
 
       <section className="exam-result-review-card" aria-labelledby="listening-result-review-title"><div className="exam-result-section-heading"><div><p>BẢN ĐỒ CÂU HỎI</p><h2 id="listening-result-review-title">Tổng quan {rows.length} câu</h2></div>{!selfCheckOnly && <div className="exam-result-legend" aria-label="Chú giải"><span className="is-correct" />Đúng <span className="is-wrong" />Sai <span className="is-empty" />Chưa làm</div>}</div><div className="exam-result-question-map">{rows.map((row: any) => {
         if (row.self_check) return <span aria-label={`Câu ${row.q_num}: Tự đối chiếu`} key={row.q_num}>{row.q_num}</span>;
