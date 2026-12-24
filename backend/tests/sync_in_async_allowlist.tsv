@@ -487,68 +487,6 @@ routers/grammar.py::mark_recommendation_clicked::db.execute	1	G3	Existing inline
 routers/grammar.py::save_article::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
 routers/grammar.py::track_article_view::db.execute	3	G3	Existing inline sync DB execution; offload in G3.
 routers/grammar.py::unsave_article::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/instructor.py::_me::routers.instructor._audit_impersonate	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::_me::routers.instructor._role_of	2	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::claim_review::services.instructor_workflow.claim	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::compose_essay_version::services.essay_service.compose_version	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::compose_essay_version::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::create_assignment::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::create_assignment::services.instructor_give_service.create_give	1	G6	Existing staging #2125 (INSTRUCTORGIVE-0044) give path reaches blocking I/O; offload caller in G6.
-routers/instructor.py::create_assignment::services.instructor_give_service.replay_give	1	G6	Existing staging #2125 (INSTRUCTORGIVE-0044) give path reaches blocking I/O; offload caller in G6.
-routers/instructor.py::create_cohort::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::create_prompt::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::delete_assignment::services.writing_assignment_delete_guard.delete_unstarted_assignment	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::delete_prompt::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::deliver_review::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::deliver_review::services.instructor_workflow.deliver	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::essay_status::services.essay_service.get_essay_status	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::essay_status::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::export_docx::services.essay_service.get_essay_render_context	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::export_docx::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::fan_out::services.instructor_access.instructor_fan_out_roster	1	G6	Existing staging #2125 (INSTRUCTORGIVE-0044) give path reaches blocking I/O; offload caller in G6.
-routers/instructor.py::fan_out::services.instructor_give_service.create_give	1	G6	Existing staging #2125 (INSTRUCTORGIVE-0044) give path reaches blocking I/O; offload caller in G6.
-routers/instructor.py::fan_out::services.instructor_give_service.replay_give	1	G6	Existing staging #2125 (INSTRUCTORGIVE-0044) give path reaches blocking I/O; offload caller in G6.
-routers/instructor.py::fan_out_duplicates_preview::services.instructor_access.instructor_fan_out_preview	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::get_assignment::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::get_cohort::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::get_essay::services.essay_service.get_essay_with_feedback	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::get_essay::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::get_prompt::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::get_prompt::services.writing_image_access.attach_signed_image_urls	1	G6	Existing sync helper reaches Storage signing; offload caller in G6.
-routers/instructor.py::get_student::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::list_assignments::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::list_codes::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::list_cohorts::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::list_cohorts::services.test_data_visibility.hide_for	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::list_essay_versions::services.essay_service.get_live_versions	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::list_essay_versions::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::list_essays::services.instructor_access.instructor_list_essays	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::list_prompts::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::list_prompts::services.writing_image_access.attach_signed_image_urls	1	G6	Existing sync helper reaches Storage signing; offload caller in G6.
-routers/instructor.py::list_students::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::list_students::services.test_data_visibility.drop_test_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::list_students::services.test_data_visibility.hide_for	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::mint_codes::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::mint_codes::routers.instructor._audit_code	2	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::mint_codes::services.access_code_gen.insert_with_unique_codes	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::patch_assignment::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::patch_prompt::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::patch_prompt::services.writing_image_access.attach_signed_image_urls	1	G6	Existing sync helper reaches Storage signing; offload caller in G6.
-routers/instructor.py::regrade_essay::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::regrade_essay::services.essay_service.live_version_count	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::regrade_essay::services.essay_service.schedule_grading_job	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::regrade_essay::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::release_review::services.instructor_workflow.release	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::render_essay::services.essay_service.get_essay_render_context	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::render_essay::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::reviews_queue::services.instructor_workflow.get_instructor_queue	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::revoke_delivery::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::revoke_delivery::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::revoke_delivery::services.instructor_workflow.sync_revoke_review	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::student_summary::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::student_summary::services.essay_service.get_student_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/instructor.py::update_instructor_note::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/instructor.py::update_instructor_note::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/listening/student_fulltest.py::_change_listening_package_status::services.listening_package_import.set_package_status	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/admin_import.py::_publish_drill::db.execute	9	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/attempts.py::acknowledge_listening_attempt_playback_started::db.execute	2	G1	Existing inline sync DB execution; offload in G1.

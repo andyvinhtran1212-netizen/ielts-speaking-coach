@@ -121,13 +121,13 @@ async def _me(authorization: str | None, request: Request | None = None) -> str:
         return caller
     # Impersonation requested. Admin-only; a non-admin's param is IGNORED (act as
     # self) — never 500.
-    if _role_of(caller) != "admin":
+    if await asyncio.to_thread(lambda: _role_of(caller)) != "admin":
         return caller
     # The target must be a real instructor (else 403 — no impersonating non-GVs).
-    if _role_of(as_x) != "instructor":
+    if await asyncio.to_thread(lambda: _role_of(as_x)) != "instructor":
         raise HTTPException(403, "Không thể xem như: tài khoản không phải giảng viên.")
     # Audit EVERY impersonated request (fail-closed) before granting the override.
-    _audit_impersonate(caller, str(as_x), request.url.path if request else "")
+    await asyncio.to_thread(lambda: _audit_impersonate(caller, str(as_x), request.url.path if request else ""))
     return str(as_x)
 
 
@@ -143,9 +143,9 @@ _PROMPT_FIELDS = ("title", "task_type", "prompt_text", "difficulty", "tags")
 @router.get("/prompts")
 async def list_prompts(request: Request, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("writing_prompts").select("*").order("created_at", desc=True).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").select("*").order("created_at", desc=True).execute())
     prompts = r.data or []
-    attach_signed_image_urls(prompts)   # rows already scoped by instructor_db
+    await asyncio.to_thread(lambda: attach_signed_image_urls(prompts))   # rows already scoped by instructor_db
     return prompts
 
 
@@ -155,18 +155,18 @@ async def create_prompt(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, _PROMPT_FIELDS)
     if not payload.get("title") or not payload.get("task_type") or not payload.get("prompt_text"):
         raise HTTPException(422, "title, task_type, prompt_text là bắt buộc.")
-    r = instructor_db(me).table("writing_prompts").insert(payload).execute()  # stamps created_by
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").insert(payload).execute())  # stamps created_by
     return (r.data or [{}])[0]
 
 
 @router.get("/prompts/{prompt_id}")
 async def get_prompt(request: Request, prompt_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("writing_prompts").select("*").eq("id", str(prompt_id)).limit(1).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").select("*").eq("id", str(prompt_id)).limit(1).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")
     prompt = r.data[0]
-    attach_signed_image_urls([prompt])
+    await asyncio.to_thread(lambda: attach_signed_image_urls([prompt]))
     return prompt
 
 
@@ -176,18 +176,18 @@ async def patch_prompt(request: Request, prompt_id: UUID, body: dict, authorizat
     payload = _whitelist(body, _PROMPT_FIELDS + ("is_active",))
     if not payload:
         raise HTTPException(422, "Không có trường hợp lệ để cập nhật.")
-    r = instructor_db(me).table("writing_prompts").update(payload).eq("id", str(prompt_id)).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").update(payload).eq("id", str(prompt_id)).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")     # 0 rows = not owned / not exist
     prompt = r.data[0]
-    attach_signed_image_urls([prompt])
+    await asyncio.to_thread(lambda: attach_signed_image_urls([prompt]))
     return prompt
 
 
 @router.delete("/prompts/{prompt_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_prompt(request: Request, prompt_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("writing_prompts").delete().eq("id", str(prompt_id)).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").delete().eq("id", str(prompt_id)).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")
     return None
@@ -231,7 +231,7 @@ class AssignBody(BaseModel):
 @router.get("/assignments")
 async def list_assignments(request: Request, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("writing_assignments").select("*").order("created_at", desc=True).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_assignments").select("*").order("created_at", desc=True).execute())
     # A-S3 — "Nộp trễ" comes from the same rule /my-class and the admin matrix use.
     now = datetime.now(timezone.utc)
     return [{**row, "is_late": writing_give_timing(row, now)[0]} for row in (r.data or [])]
@@ -240,7 +240,7 @@ async def list_assignments(request: Request, authorization: str | None = Header(
 @router.get("/assignments/{assignment_id}")
 async def get_assignment(request: Request, assignment_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("writing_assignments").select("*").eq("id", str(assignment_id)).limit(1).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_assignments").select("*").eq("id", str(assignment_id)).limit(1).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")
     return r.data[0]
@@ -258,7 +258,7 @@ async def patch_assignment(request: Request, assignment_id: UUID, body: dict, au
         except ValueError as exc:
             raise HTTPException(422, "Hạn nộp không hợp lệ.") from exc
         payload["deadline"] = deadline.isoformat() if deadline else None
-    r = instructor_db(me).table("writing_assignments").update(payload).eq("id", str(assignment_id)).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_assignments").update(payload).eq("id", str(assignment_id)).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")
     return r.data[0]
@@ -269,12 +269,12 @@ async def delete_assignment(request: Request, assignment_id: UUID, authorization
     """Delete only while the student has not started (A-08): pending, no
     started_at / essay_id / draft — else 409, the draft would cascade away."""
     me = await _me(authorization, request)
-    delete_unstarted_assignment(
+    await asyncio.to_thread(lambda: delete_unstarted_assignment(
         str(assignment_id),
         assignments=lambda: instructor_db(me).table("writing_assignments"),
         drafts=lambda: supabase_admin.table("writing_drafts"),
         not_found_detail="Không tìm thấy.",
-    )
+    ))
     return None
 
 
@@ -286,24 +286,24 @@ async def create_assignment(request: Request, body: AssignBody, authorization: s
     and body returns the first row, another body → 409 (no new row)."""
     me = await _me(authorization, request)
     request_payload = body.model_dump(mode="json", exclude={"request_id"})
-    replay = instructor_give_service.replay_give(
+    replay = await asyncio.to_thread(lambda: instructor_give_service.replay_give(
         supabase_admin, body.request_id, owner=me, give_kind="individual",
-        request_payload=request_payload)
+        request_payload=request_payload))
     if replay is not None:
         return replay
-    p = (instructor_db(me).table("writing_prompts").select("id")
-         .eq("id", str(body.prompt_id)).limit(1).execute())
+    p = (await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").select("id")
+         .eq("id", str(body.prompt_id)).limit(1).execute()))
     if not p.data:
         raise HTTPException(403, "Đề bài không thuộc bạn.")
-    s = (instructor_db(me).table("students").select("id, archived_at")
-         .eq("id", str(body.student_id)).limit(1).execute())
+    s = (await asyncio.to_thread(lambda: instructor_db(me).table("students").select("id, archived_at")
+         .eq("id", str(body.student_id)).limit(1).execute()))
     if not s.data:
         raise HTTPException(403, "Học viên không thuộc bạn.")
     if s.data[0].get("archived_at"):
         raise student_service.student_archived_error([str(body.student_id)])
     # The RPC re-checks ownership, stamps assigned_by=me and, as before, gives
     # a named give its own group so the learner dashboard shows the name.
-    return instructor_give_service.create_give(
+    return await asyncio.to_thread(lambda: instructor_give_service.create_give(
         supabase_admin, body.request_id, owner=me, give_kind="individual",
         request_payload=request_payload,
         prompt_ids=[str(body.prompt_id)],
@@ -314,7 +314,7 @@ async def create_assignment(request: Request, body: AssignBody, authorization: s
         instructions=body.instructions,
         analysis_level=body.analysis_level,
         grading_tier=body.grading_tier,
-    )
+    ))
 
 
 @router.post("/assignments/fan-out", status_code=status.HTTP_201_CREATED)
@@ -324,14 +324,14 @@ async def fan_out(request: Request, body: FanOutBody, authorization: str | None 
     as the individual give)."""
     me = await _me(authorization, request)
     request_payload = body.model_dump(mode="json", exclude={"request_id"})
-    replay = instructor_give_service.replay_give(
+    replay = await asyncio.to_thread(lambda: instructor_give_service.replay_give(
         supabase_admin, body.request_id, owner=me, give_kind="fan_out",
-        request_payload=request_payload)
+        request_payload=request_payload))
     if replay is not None:
         return replay
     # instructor_fan_out_roster enforces prompt/cohort/student ownership → PermissionError → 403.
-    student_ids = instructor_fan_out_roster(
-        me, supabase_admin, prompt_ids=body.prompt_ids, cohort_id=body.cohort_id)
+    student_ids = await asyncio.to_thread(lambda: instructor_fan_out_roster(
+        me, supabase_admin, prompt_ids=body.prompt_ids, cohort_id=body.cohort_id))
     # CLASSARCHIVE-0030 W9: an archived class takes no new give (409). After the
     # replay (a completed request keeps its receipt) and the ownership gate (a
     # class that is not mine stays a 403); a legacy inactive class still takes it.
@@ -341,7 +341,7 @@ async def fan_out(request: Request, body: FanOutBody, authorization: str | None 
     if not student_ids:
         raise HTTPException(400, instructor_give_service.EMPTY_ROSTER_MESSAGE)
     try:
-        return instructor_give_service.create_give(
+        return await asyncio.to_thread(lambda: instructor_give_service.create_give(
             supabase_admin, body.request_id, owner=me, give_kind="fan_out",
             request_payload=request_payload,
             prompt_ids=[str(p) for p in body.prompt_ids],
@@ -353,7 +353,7 @@ async def fan_out(request: Request, body: FanOutBody, authorization: str | None 
             instructions=body.instructions,
             analysis_level=body.analysis_level,
             grading_tier=body.grading_tier,
-        )
+        ))
     except Exception as exc:
         # create_give maps `student_archived` first; an archive that commits
         # after the pre-check is refused by the 337 give guard → the same 409.
@@ -373,8 +373,8 @@ async def fan_out_duplicates_preview(request: Request, body: FanOutPreviewBody,
     computed like the fan-out's own `duplicates_warning`, so the UI can confirm
     a re-give BEFORE writing. Same ownership gates as the fan-out (403)."""
     me = await _me(authorization, request)
-    return instructor_fan_out_preview(me, supabase_admin,
-                                      prompt_ids=body.prompt_ids, cohort_id=body.cohort_id)
+    return await asyncio.to_thread(lambda: instructor_fan_out_preview(me, supabase_admin,
+                                      prompt_ids=body.prompt_ids, cohort_id=body.cohort_id))
 
 
 # ── Essays (DERIVED owner — assert_essay_owned per single-essay op) ───────────
@@ -391,19 +391,19 @@ async def list_essays(request: Request,
     me = await _me(authorization, request)
     # instructor_list_essays scopes to owned essays (2-branch) + checks any
     # student_id/cohort_id filter belongs to me (PermissionError → 403).
-    return instructor_list_essays(
+    return await asyncio.to_thread(lambda: instructor_list_essays(
         me, status=status_,
         student_id=str(student_id) if student_id else None,
         cohort_id=str(cohort_id) if cohort_id else None,
         limit=limit, offset=offset,
-    )
+    ))
 
 
 @router.get("/essays/{essay_id}")
 async def get_essay(request: Request, essay_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)               # → 403 if not owned
-    return essay_service.get_essay_with_feedback(str(essay_id))
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))               # → 403 if not owned
+    return await asyncio.to_thread(lambda: essay_service.get_essay_with_feedback(str(essay_id)))
 
 
 @router.get("/essays/{essay_id}/versions")
@@ -412,8 +412,8 @@ async def list_essay_versions(request: Request, essay_id: UUID, authorization: s
     full feedback for a truthful learner preview and the budget so the picker
     can pre-disable mix when no slot is free."""
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)               # → 403 if not owned
-    versions = essay_service.get_live_versions(str(essay_id))
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))               # → 403 if not owned
+    versions = await asyncio.to_thread(lambda: essay_service.get_live_versions(str(essay_id)))
     current = versions[0] if versions else None    # newest = current (linear chain)
     current_is_composed = bool(current and current.get("source") == "composed")
     # A new mix needs a slot UNLESS the current is already composed (re-mix = in-place).
@@ -447,7 +447,7 @@ async def compose_essay_version(request: Request, essay_id: UUID, body: ComposeB
     Selection only — instructors still cannot free-edit AI feedback (PATCH
     /feedback stays 403). Budget (Option A) inherited from upsert → 409 if full."""
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)               # → 403 if not owned
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))               # → 403 if not owned
     picks = {
         "mainCriterion":     body.mainCriterion,
         "coherenceCohesion": body.coherenceCohesion,
@@ -461,7 +461,7 @@ async def compose_essay_version(request: Request, essay_id: UUID, body: ComposeB
     }
     if body.expected_current_version is not None:
         compose_kwargs["expected_current_version"] = body.expected_current_version
-    version = essay_service.compose_version(str(essay_id), **compose_kwargs)
+    version = await asyncio.to_thread(lambda: essay_service.compose_version(str(essay_id), **compose_kwargs))
     await observe_writing_batch([str(essay_id)])
     return {"essay_id": str(essay_id), "version": version, "source": "composed"}
 
@@ -509,9 +509,9 @@ async def update_instructor_note(request: Request, essay_id: UUID, body: Instruc
     the instructor's review action; it transitions graded→reviewed WITHOUT
     touching admin_edits_json (AI immutable)."""
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)               # → 403 if not owned
-    cur = (supabase_admin.table("writing_essays").select("status")
-           .eq("id", str(essay_id)).limit(1).execute().data or [None])[0]
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))               # → 403 if not owned
+    cur = ((await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").select("status")
+           .eq("id", str(essay_id)).limit(1).execute())).data or [None])[0]
     if not cur:
         raise HTTPException(404, "Không tìm thấy.")
     if cur.get("status") in ("pending", "grading", "failed"):
@@ -522,7 +522,10 @@ async def update_instructor_note(request: Request, essay_id: UUID, body: Instruc
            "last_edited_by": me, "last_edited_at": _now_iso()}
     if cur.get("status") == "graded":
         upd["status"] = "reviewed"                 # instructor reviewed it
-    supabase_admin.table("writing_essays").update(upd).eq("id", str(essay_id)).execute()
+    saved = await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update(upd)
+                                    .eq("id", str(essay_id)).eq("status", cur["status"]).execute())
+    if not saved.data:   # a regrade started in between: never write "reviewed" over "grading"
+        raise HTTPException(409, "Bài vừa đổi trạng thái. Vui lòng tải lại rồi lưu nhận xét.")
     return {"essay_id": str(essay_id), "instructor_note": body.instructor_note,
             "status": upd.get("status", cur.get("status"))}
 
@@ -530,8 +533,8 @@ async def update_instructor_note(request: Request, essay_id: UUID, body: Instruc
 @router.get("/essays/{essay_id}/status")
 async def essay_status(request: Request, essay_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)
-    return essay_service.get_essay_status(str(essay_id))
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))
+    return await asyncio.to_thread(lambda: essay_service.get_essay_status(str(essay_id)))
 
 
 @router.get("/essays/{essay_id}/render")
@@ -540,8 +543,8 @@ async def render_essay(request: Request, essay_id: UUID, authorization: str | No
     (instructor_note) is carried in the render context SEPARATELY from the AI
     feedback (writing_render shows it in its own block — never merged into AI)."""
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)
-    ctx = essay_service.get_essay_render_context(str(essay_id))
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))
+    ctx = await asyncio.to_thread(lambda: essay_service.get_essay_render_context(str(essay_id)))
     html_doc = render_feedback_html(
         feedback=ctx["feedback"], essay_text=ctx["essay_text"],
         prompt_text=ctx["prompt_text"], task_type=ctx["task_type"],
@@ -553,8 +556,8 @@ async def render_essay(request: Request, essay_id: UUID, authorization: str | No
 @router.get("/essays/{essay_id}/export.docx")
 async def export_docx(request: Request, essay_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)
-    ctx = essay_service.get_essay_render_context(str(essay_id))
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))
+    ctx = await asyncio.to_thread(lambda: essay_service.get_essay_render_context(str(essay_id)))
     docx_bytes, filename = render_essay_to_docx(
         feedback=ctx["feedback"], essay_text=ctx["essay_text"],
         prompt_text=ctx["prompt_text"], task_type=ctx["task_type"],
@@ -576,11 +579,11 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     versions until the worker advances current_version; instructor_note (teacher-comment)
     is PRESERVED (survives regrade by design). analysis_level lever kept."""
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)
-    essay = (supabase_admin.table("writing_essays")
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))
+    essay = ((await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
              .select("id, status, is_flagged, task_type, analysis_level, "
                      "form_of_address, selected_model, grading_tier, regrade_count")
-             .eq("id", str(essay_id)).is_("deleted_at", "null").limit(1).execute().data or [None])[0]
+             .eq("id", str(essay_id)).is_("deleted_at", "null").limit(1).execute())).data or [None])[0]
     if not essay:
         raise HTTPException(404, "Không tìm thấy.")
     if essay.get("is_flagged"):
@@ -590,7 +593,7 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     # GV-1b — cap at 3 live versions; reject the 4th (no evict, no DELETE — prior
     # versions are kept for compare/compose). status→'grading' below serializes a
     # concurrent regrade (2nd sees 'grading' → 409). BG grader INSERTs next version.
-    if essay_service.live_version_count(str(essay_id)) >= essay_service.MAX_VERSIONS:
+    if await asyncio.to_thread(lambda: essay_service.live_version_count(str(essay_id))) >= essay_service.MAX_VERSIONS:
         raise HTTPException(
             409,
             f"Đã đạt tối đa {essay_service.MAX_VERSIONS} version chấm cho bài này "
@@ -601,13 +604,15 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     # so an instructor regrade is counted in the #regraded oversight metric and
     # attributed to the GV. AI feedback + instructor_note are NOT touched here.
     new_count = (essay.get("regrade_count") or 0) + 1
-    supabase_admin.table("writing_essays").update({
+    claimed = await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update({
         "status": "grading", "analysis_level": effective_level,
         "regrade_count": new_count, "last_regraded_at": _now_iso(), "last_regraded_by": me,
         "is_manually_edited": False,   # admin_edits_json DEAD post-GV-1c (not written)
-    }).eq("id", str(essay_id)).execute()   # instructor_note NOT cleared (preserved)
+    }).eq("id", str(essay_id)).eq("status", essay["status"]).execute())   # instructor_note preserved
+    if not claimed.data:   # a concurrent regrade claimed it first: never queue a second paid job
+        raise HTTPException(409, "Bài này đang được chấm lại.")
     note_writing_mutation(str(essay_id))
-    job_info = essay_service.schedule_grading_job(
+    job_info = await asyncio.to_thread(lambda: essay_service.schedule_grading_job(
         essay_id=str(essay_id), analysis_level=effective_level,
         selected_model=essay.get("selected_model") or "gemini-2.5-pro",
         grading_tier=essay.get("grading_tier") or "standard",
@@ -615,7 +620,7 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
         # job so an out-of-process reaper takeover can restore it (the in-memory
         # restore_status_on_fail below only covers the live BG task).
         restore_status=essay.get("status"),
-    )
+    ))
     # regrade-resilience: restore pre-regrade status on grader failure (essay's
     # status was read before the 'grading' write) — don't strand the prior version.
     background_tasks.add_task(essay_service._bg_grade_essay, str(essay_id), job_info["job_id"],
@@ -632,20 +637,20 @@ async def revoke_delivery(request: Request, essay_id: UUID, authorization: str |
     feedback + teacher-comment preserved; student stops seeing it. delivered→reviewed
     only (mirrors admin _revoke_essay)."""
     me = await _me(authorization, request)
-    assert_essay_owned(me, essay_id)
-    cur = (supabase_admin.table("writing_essays").select("status")
-           .eq("id", str(essay_id)).is_("deleted_at", "null").limit(1).execute().data or [None])[0]
+    await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))
+    cur = ((await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").select("status")
+           .eq("id", str(essay_id)).is_("deleted_at", "null").limit(1).execute())).data or [None])[0]
     if not cur:
         raise HTTPException(404, "Không tìm thấy.")
     if cur.get("status") != "delivered":
         raise HTTPException(409, f"Chỉ thu hồi được bài đã giao (status={cur.get('status')!r}).")
-    supabase_admin.table("writing_essays").update(
+    await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update(
         {"status": "reviewed", "delivered_at": None}
-    ).eq("id", str(essay_id)).execute()
+    ).eq("id", str(essay_id)).execute())
     # Fix-1 (D2) — bring the review row back into the active queue so the
     # essay can be re-delivered (delivered→claimed; no-op if no review row).
     note_writing_mutation(str(essay_id))
-    instructor_workflow.sync_revoke_review(essay_id)
+    await asyncio.to_thread(lambda: instructor_workflow.sync_revoke_review(essay_id))
     await observe_writing_batch([str(essay_id)])
     return {"essay_id": str(essay_id), "status": "reviewed",
             "message": "Đã thu hồi bài. Feedback giữ nguyên; học viên không còn thấy bài."}
@@ -680,9 +685,9 @@ def _flag_hidden_cohorts(rows: list[dict], hidden: set[str]) -> list[dict]:
 @router.get("/cohorts")
 async def list_cohorts(request: Request, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("cohorts").select("*").order("created_at", desc=True).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").select("*").order("created_at", desc=True).execute())
     rows = r.data or []
-    if test_data_visibility.hide_for(user_id=me):
+    if await asyncio.to_thread(lambda: test_data_visibility.hide_for(user_id=me)):
         rows = [c for c in rows if not _is_hidden_test_cohort(c)]
     return rows
 
@@ -693,14 +698,14 @@ async def create_cohort(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, ("name", "code_prefix", "description"))
     if not payload.get("name"):
         raise HTTPException(422, "name là bắt buộc.")
-    r = instructor_db(me).table("cohorts").insert(payload).execute()   # stamps created_by
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").insert(payload).execute())   # stamps created_by
     return (r.data or [{}])[0]
 
 
 @router.get("/cohorts/{cohort_id}")
 async def get_cohort(request: Request, cohort_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = instructor_db(me).table("cohorts").select("*").eq("id", str(cohort_id)).limit(1).execute()
+    r = await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").select("*").eq("id", str(cohort_id)).limit(1).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")
     return r.data[0]
@@ -712,12 +717,12 @@ async def get_cohort(request: Request, cohort_id: UUID, authorization: str | Non
 async def list_students(request: Request, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
     # Archived learners (STUDENTARCHIVE-0029) leave the roster.
-    r = (instructor_db(me).table("students").select("*").is_("archived_at", "null")
-         .order("created_at", desc=True).execute())
+    r = (await asyncio.to_thread(lambda: instructor_db(me).table("students").select("*").is_("archived_at", "null")
+         .order("created_at", desc=True).execute()))
     rows = r.data or []
-    hide = test_data_visibility.hide_for(user_id=me)
+    hide = await asyncio.to_thread(lambda: test_data_visibility.hide_for(user_id=me))
     if hide:
-        rows = test_data_visibility.drop_test_students(rows)
+        rows = await asyncio.to_thread(lambda: test_data_visibility.drop_test_students(rows))
     hidden = await asyncio.to_thread(_hidden_cohort_ids, me, hide)
     return _flag_hidden_cohorts(rows, hidden)
 
@@ -725,8 +730,8 @@ async def list_students(request: Request, authorization: str | None = Header(Non
 @router.get("/students/{student_id}")
 async def get_student(request: Request, student_id: UUID, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = (instructor_db(me).table("students").select("*").eq("id", str(student_id))
-         .is_("archived_at", "null").limit(1).execute())
+    r = (await asyncio.to_thread(lambda: instructor_db(me).table("students").select("*").eq("id", str(student_id))
+         .is_("archived_at", "null").limit(1).execute()))
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")
     return r.data[0]
@@ -737,11 +742,11 @@ async def student_summary(request: Request, student_id: UUID, authorization: str
     """Roster-detail aggregate. Owner-gated: the student must be mine (accessor
     scope) BEFORE the shared aggregation runs → non-owned student → 404 (empty)."""
     me = await _me(authorization, request)
-    owned = (instructor_db(me).table("students").select("id")
-             .eq("id", str(student_id)).is_("archived_at", "null").limit(1).execute())
+    owned = (await asyncio.to_thread(lambda: instructor_db(me).table("students").select("id")
+             .eq("id", str(student_id)).is_("archived_at", "null").limit(1).execute()))
     if not owned.data:
         raise HTTPException(404, "Không tìm thấy.")     # not my student (uniform w/ non-existent)
-    return essay_service.get_student_summary(str(student_id))
+    return await asyncio.to_thread(lambda: essay_service.get_student_summary(str(student_id)))
 
 
 # ── Codes (owner = issued_by) — STUDENT-ENROLL ONLY (W-6b) ───────────────────
@@ -777,10 +782,10 @@ def _audit_code(actor: str, code_id, action: str, *, cohort_id=None) -> None:
 @router.get("/codes")
 async def list_codes(request: Request, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
-    r = (instructor_db(me).table("access_codes")
+    r = (await asyncio.to_thread(lambda: instructor_db(me).table("access_codes")
          .select("id, code, is_used, used_by, used_at, is_active, cohort_id, "
                  "notes, grants_role, permissions, created_at")
-         .order("created_at", desc=True).execute())
+         .order("created_at", desc=True).execute()))
     hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=me)
     hidden = await asyncio.to_thread(_hidden_cohort_ids, me, hide)
     return _flag_hidden_cohorts(r.data or [], hidden)
@@ -792,7 +797,7 @@ async def mint_codes(request: Request, body: CodeMintBody, authorization: str | 
     # ANTI-ESCALATION: an instructor mints STUDENT-ENROLL codes only. grants_role
     # is hard-NULL server-side; ANY caller attempt to set it → 403 + audit.
     if body.grants_role is not None:
-        _audit_code(me, None, "code_mint_escalation_rejected")
+        await asyncio.to_thread(lambda: _audit_code(me, None, "code_mint_escalation_rejected"))
         raise HTTPException(
             403, "Giảng viên chỉ tạo được mã ghi danh học viên — không tạo được mã "
                  "cấp quyền giảng viên (chỉ admin).",
@@ -800,8 +805,8 @@ async def mint_codes(request: Request, body: CodeMintBody, authorization: str | 
     # cohort_id (optional) must be MY cohort — cross-tenant attach guard.
     if body.cohort_id is not None:
         # select("*"): the 337 archive columns, tolerating a schema without them.
-        owned = (instructor_db(me).table("cohorts").select("*")
-                 .eq("id", str(body.cohort_id)).limit(1).execute())
+        owned = (await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").select("*")
+                 .eq("id", str(body.cohort_id)).limit(1).execute()))
         if not owned.data:
             raise HTTPException(403, "Lớp không thuộc bạn.")
         # CLASSARCHIVE-0030 W7: no new class code for an archived class. There is
@@ -822,11 +827,11 @@ async def mint_codes(request: Request, body: CodeMintBody, authorization: str | 
     # F07 (CODEUNIQ-0028): unique batch, pre-check, retry on a 23505 for `code`.
     # Through the accessor: the pre-check sees only my codes; the retry is the
     # authoritative guard. The insert stamps issued_by=me.
-    r, codes = insert_with_unique_codes(lambda: instructor_db(me).table("access_codes"), rows)
+    r, codes = await asyncio.to_thread(lambda: insert_with_unique_codes(lambda: instructor_db(me).table("access_codes"), rows))
     created = r.data or []
     for row in created:
-        _audit_code(me, row.get("id"), "code_mint",
-                    cohort_id=str(body.cohort_id) if body.cohort_id else None)
+        await asyncio.to_thread(lambda: _audit_code(me, row.get("id"), "code_mint",
+                    cohort_id=str(body.cohort_id) if body.cohort_id else None))
     return {"created": len(created), "codes": codes}
 
 
@@ -836,7 +841,7 @@ async def mint_codes(request: Request, body: CodeMintBody, authorization: str | 
 async def reviews_queue(request: Request, authorization: str | None = Header(None)):
     me = await _me(authorization, request)
     # essay-ownership scoped — NOT claimed_by (claimable rows have claimed_by NULL).
-    return instructor_workflow.get_instructor_queue(me)
+    return await asyncio.to_thread(lambda: instructor_workflow.get_instructor_queue(me))
 
 
 @router.post("/reviews/{review_id}/claim")
@@ -844,7 +849,7 @@ async def claim_review(request: Request, review_id: UUID, authorization: str | N
     me = await _me(authorization, request)
     try:
         # owner_id=me → claim-time essay-owner check BEFORE the lock (→ 403 if not owned).
-        return instructor_workflow.claim(review_id, me, owner_id=me)
+        return await asyncio.to_thread(lambda: instructor_workflow.claim(review_id, me, owner_id=me))
     except NotFoundError:
         raise HTTPException(404, "Không tìm thấy.")
     except ConflictError as e:
@@ -856,7 +861,7 @@ async def release_review(request: Request, review_id: UUID, authorization: str |
     me = await _me(authorization, request)
     # release() only matches claimed_by=me → a non-owner release raises PermissionError → 403.
     try:
-        return instructor_workflow.release(review_id, me)
+        return await asyncio.to_thread(lambda: instructor_workflow.release(review_id, me))
     except NotFoundError:
         raise HTTPException(404, "Không tìm thấy.")
     except ConflictError as e:
@@ -870,14 +875,14 @@ async def deliver_review(request: Request, review_id: UUID, body: InstructorDeli
     me = await _me(authorization, request)
     # Bind the review mutation to the essay currently shown in the UI. This
     # prevents a stale/mixed URL from delivering review B while rendering essay A.
-    assert_essay_owned(me, body.essay_id)
+    await asyncio.to_thread(lambda: assert_essay_owned(me, body.essay_id))
     try:
-        result = instructor_workflow.deliver(
+        result = await asyncio.to_thread(lambda: instructor_workflow.deliver(
             review_id,
             me,
             instructor_note=body.instructor_note,
             expected_essay_id=body.essay_id,
-        )
+        ))
     except NotFoundError:
         raise HTTPException(404, "Không tìm thấy.")
     except ConflictError as e:
