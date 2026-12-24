@@ -21,6 +21,7 @@ import '@/styles/av2/base.css';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
 import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
@@ -159,6 +160,7 @@ function Resume({ hub, retry }: { hub: Hub; retry: Retry }) {
                   {item.state === 'draft' ? 'Bản nháp chưa nộp' : 'Đang làm dở'}
                   {vnDateCopy(item.updatedAt) ? ` · ${vnDateCopy(item.updatedAt)}` : ''}
                 </span>
+                {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
               </div>
               <Button href={item.href} variant="secondary">Làm tiếp</Button>
             </li>

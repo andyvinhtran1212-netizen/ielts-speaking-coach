@@ -980,3 +980,20 @@ it('558: a Speaking starter that meets a dead network answers in Vietnamese; a c
   expect(showToast).toHaveBeenCalledTimes(1);
   delete (window as { showToast?: unknown }).showToast;
 });
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  mount('listening', payload('listening', { resume: [{ kind: 'listening', title: 'Test 2', state: 'in_progress', href: '/listening/x', updated_at: '2026-12-20T03:00:00Z', ...fields }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
+});

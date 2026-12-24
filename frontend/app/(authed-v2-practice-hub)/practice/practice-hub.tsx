@@ -11,6 +11,7 @@
 // unmount, and a stale answer is never drawn.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { liveHref } from '@/components/ui/shell/learner-sections';
@@ -60,6 +61,7 @@ function ResumeBlock({ phase, owned, onRetry }: {
                 {resumeKindCopy(item.kind)}
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
+              {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
             </div>
             <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>

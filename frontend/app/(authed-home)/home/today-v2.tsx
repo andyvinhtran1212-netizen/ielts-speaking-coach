@@ -25,6 +25,7 @@ import '@/styles/av2/base.css';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
@@ -244,6 +245,7 @@ function Resume({ today }: { today: Today }) {
                 {resumeKindCopy(item.kind)}
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
+              {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
             </div>
             <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>

@@ -86,7 +86,9 @@ export function normalizeSkillHub(raw, skill) {
       const href = hrefOf(r.href);
       const title = textOf(r.title);
       return href && title ? [{ kind: textOf(r.kind), title, state: textOf(r.state), href,
-        updatedAt: textOf(r.updated_at) || null }] : [];
+        updatedAt: textOf(r.updated_at) || null,
+        classDueAt: textOf(r.class_due_at) || null,
+        classClosed: typeof r.class_closed === 'boolean' ? r.class_closed : null }] : [];
     }),
     starter: starter && hrefOf(starter.href) && textOf(starter.title)
       ? { title: textOf(starter.title), meta: textOf(starter.meta) || null,
