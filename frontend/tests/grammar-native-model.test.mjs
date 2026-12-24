@@ -4,17 +4,19 @@ import { readFileSync } from 'node:fs';
 import { normalizeQuizBank, quizEngineBank, quizStartBody, quizAdmissionAllowed,
   validQuizStart, validQuizResume, validQuizProgress, validQuizEnd, validOwnedQuizEnd, validQuizReset, validGrammarState, CANONICAL_GRAMMAR_CODES } from '../lib/quiz-player-model.mjs';
 import { createEngine } from '../public/js/quiz-engine.js';
+import { withDerivedBankEligibility } from './helpers/quiz-text-match-fixture.mjs';
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/grammar-native-public-wire.json', import.meta.url)));
 const requests = fixture.rows.flatMap((row) => row.requests.map((request) => ({ ...request, case: row.case })));
 const captures = requests.filter((r) => r.method === 'GET' && r.status === 200 && r.response.bank);
-const banks = new Map(captures.map((r) => [r.response.bank.id, normalizeQuizBank(r.response, { expectedBankId: r.response.bank.id })]));
+const eligibleBank = (payload) => withDerivedBankEligibility(payload);
+const banks = new Map(captures.map((r) => [r.response.bank.id, normalizeQuizBank(eligibleBank(r.response), { expectedBankId: r.response.bank.id })]));
 const clone = (value) => JSON.parse(JSON.stringify(value));
 for (const [i, row] of captures.entries()) test(`actual ASGI bank ${i} owns canonical identity/policy before pure preflight`, () => {
-  const bank = normalizeQuizBank(row.response, { expectedBankId: row.response.bank.id });
+  const bank = normalizeQuizBank(eligibleBank(row.response), { expectedBankId: row.response.bank.id });
   assert.ok(bank); assert.equal(quizEngineBank(bank).meta, row.response.bank.meta);
   const check = createEngine(quizEngineBank(bank));
   assert.ok(check.progress().total > 0); assert.deepEqual(check.drainBatch(), { attempts: [], word_stats: [] });
-  const wrong = clone(row.response); wrong.bank.id = 'wrong-bank';
+  const wrong = eligibleBank(clone(row.response)); wrong.bank.id = 'wrong-bank';
   assert.equal(normalizeQuizBank(wrong, { expectedBankId: row.response.bank.id }), null);
 });
 for (const [i, row] of requests.entries()) {
@@ -57,7 +59,7 @@ test('bad map/owner or conflicting canonical META never becomes a native bank', 
   const row = captures.find((r) => r.response.grammar.text_match_policy);
   const id = row.response.bank.id;
   for (const edit of [(p) => { p.bank.meta.text_match_by_qid = null; }, (p) => { p.bank.meta.text_match_by_qid = { foreign: 'exact' }; }, (p) => { p.meta = { ...p.bank.meta, text_match_by_qid: {} }; }, (p) => { p.grammar = null; }, (p) => { p.grammar.new_starts_enabled = 1; }, (p) => { p.bank.grammar_revision = null; }]) {
-    const payload = clone(row.response); edit(payload); assert.equal(normalizeQuizBank(payload, { expectedBankId: id }), null);
+    const payload = eligibleBank(clone(row.response)); edit(payload); assert.equal(normalizeQuizBank(payload, { expectedBankId: id }), null);
   }
 });
 test('disabled starts preserve admitted work and allow only server-proven continuation', () => {
@@ -84,7 +86,7 @@ test('managed code runtime floor is exactly the current generated twelve-code en
   assert.deepEqual([...CANONICAL_GRAMMAR_CODES].sort(), generated.sort());
 });
 
-const legacyCapture = captures.find((row) => row.response.grammar.content_state === 'legacy').response;
+const legacyCapture = eligibleBank(captures.find((row) => row.response.grammar.content_state === 'legacy').response);
 for (const field of ['current_bank_id', 'current_bank_revision']) for (const kind of ['singleton', 'null', 'number', 'boolean', 'object']) test(`legacy canonical ${field}/${kind} is refused before activation`, () => {
   const payload = clone(legacyCapture), original = payload.grammar[field];
   payload.grammar[field] = { singleton: [original], null: null, number: 7, boolean: true, object: { value: original } }[kind];

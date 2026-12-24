@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {createEngine} from '../public/js/quiz-engine.js';
 import {validateQuizTextMatchPolicy} from '../public/js/quiz-text-match-policy.js';
+import {withDerivedTextMatchEligibility} from './helpers/quiz-text-match-fixture.mjs';
 
 const wireBytes = readFileSync(new URL('./fixtures/grammar-exact-form-banks.json', import.meta.url));
 const fixture = JSON.parse(wireBytes);
@@ -35,7 +36,7 @@ test('actual bank-local selection is49 exact/9 legacy among264 questions', () =>
   const covered = new Set(controls.controls.map((row) => `${row.code}/${row.qid}`));
   assert.equal(covered.size, 58);
   for (const bank of fixture.banks) {
-    const policy = validateQuizTextMatchPolicy(bank.meta, bank.questions);
+    const policy = validateQuizTextMatchPolicy(bank.meta, withDerivedTextMatchEligibility(bank.questions));
     questions += bank.questions.length;
     for (const question of bank.questions.filter((q) => q.input === 'text')) {
       accepts += question.accept.length;
@@ -56,7 +57,7 @@ function incorrectAnswer(question) {
 // Keep the WHOLE authored map, META and question order. Wrong preceding items
 // prevent earlier mastery from suppressing the specific question under test.
 function answerNamedQuestion(bank, qid, answer) {
-  const engine = createEngine({meta: bank.meta, questions: bank.questions});
+  const engine = createEngine({meta: bank.meta, questions: withDerivedTextMatchEligibility(bank.questions)});
   for (let step = 0; step < bank.questions.length * 2; step++) {
     const next = engine.next();
     assert.ok(next, `${bank.code}/${qid} must be reachable under actual mastery/cooldown`);

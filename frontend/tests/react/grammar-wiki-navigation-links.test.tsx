@@ -6,6 +6,7 @@ import { ArticleBehavior } from '@/app/(public-content)/grammar/[category]/[slug
 import { GrammarLearningDashboard, GrammarModeSwitcher } from '@/app/(public-content)/grammar/grammar-home-mode';
 import { PersonalRoadmap } from '@/app/(public-content)/grammar/roadmap/personal-roadmap';
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
+import { buildFixtureCheckVerdict, withDerivedBankEligibility } from '../helpers/quiz-text-match-fixture.mjs';
 
 const scope = vi.hoisted(() => ({
   authStatus: 'signed-in' as 'signed-in' | 'signed-out',
@@ -155,8 +156,12 @@ describe('S-011: Grammar article quick-check preserves return_to back to the art
     };
     (window as any).api = {
       base: 'https://synthetic.invalid',
-      getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : bankPayload)),
-      postWith: vi.fn(async (url: string) => (url === '/api/quiz/sessions' ? { session_id: 'sess-g1', resume: [] } : { ok: true })),
+      getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : withDerivedBankEligibility(bankPayload))),
+      postWith: vi.fn(async (url: string, body?: any) => {
+        if (url === '/api/quiz/sessions') return { session_id: 'sess-g1', resume: [] };
+        if (url.endsWith('/check')) return buildFixtureCheckVerdict(bankPayload, body);
+        return { ok: true };
+      }),
       patchWith: vi.fn(async () => ({ id: 'sess-g1', ended_by: 'completed' })),
     };
 

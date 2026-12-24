@@ -5,6 +5,7 @@ import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
 import { createEngine } from '@/public/js/quiz-engine.js';
 import actualBanks from '../fixtures/grammar-exact-form-banks.json';
 import wire from '../fixtures/grammar-native-public-wire.json';
+import { buildFixtureCheckVerdict, withDerivedBankEligibility } from '../helpers/quiz-text-match-fixture.mjs';
 
 const scope = vi.hoisted(() => ({ params: new URLSearchParams(), user: { id: 'learner-a' }, status: 'signed-in' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => scope.params }));
@@ -16,7 +17,7 @@ function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: 
 // Actual parser questions/META and actual engine; IDs are isolated transport fixtures.
 function bank(id: string) {
   const parsed = actualBanks.banks.find((b) => b.code === 'G-tenses-past-perfect')!;
-  return { bank: { id, title: id === bankA ? 'Past Perfect A' : 'Past Perfect B', skill_area: 'grammar', meta: parsed.meta, grammar_revision: 'a'.repeat(64), grammar_canonical_code: parsed.code, grammar_is_current: true }, questions: parsed.questions, word_cards: {}, grammar: { canonical_code: parsed.code, bank_id: id, bank_revision: 'a'.repeat(64), content_state: 'current', new_starts_enabled: true, can_continue_legacy: false, can_continue_current: false, mastery_retained: false, current_bank_id: id, current_bank_revision: 'a'.repeat(64), text_match_policy: 'qid-exact-v1' } };
+  return withDerivedBankEligibility({ bank: { id, title: id === bankA ? 'Past Perfect A' : 'Past Perfect B', skill_area: 'grammar', meta: parsed.meta, grammar_revision: 'a'.repeat(64), grammar_canonical_code: parsed.code, grammar_is_current: true }, questions: parsed.questions, word_cards: {}, grammar: { canonical_code: parsed.code, bank_id: id, bank_revision: 'a'.repeat(64), content_state: 'current', new_starts_enabled: true, can_continue_legacy: false, can_continue_current: false, mastery_retained: false, current_bank_id: id, current_bank_revision: 'a'.repeat(64), text_match_policy: 'qid-exact-v1' } });
 }
 function firstPrompt(id: string) { return createEngine(bank(bankA), { resume: [], seed: id }).next().question.prompt; }
 let starts: ReturnType<typeof deferred<Record<string, unknown>>>[];
@@ -29,7 +30,11 @@ beforeEach(() => {
   Object.assign(window, {
     getSupabase: () => ({ auth: { getSession: () => { if (!holdToken) return Promise.resolve({ data: { session: { access_token: 'synthetic-token', user: { id: scope.user.id } } } }); const d = deferred<Record<string, unknown>>(); tokenCalls.push(d); return d.promise; } } }),
     api: { base: 'https://synthetic.invalid', getWith: vi.fn(async (url: string) => url.endsWith('/resume') ? [] : bank(url.includes(bankB) ? bankB : bankA)),
-      post: vi.fn((url: string) => { if (url === '/api/quiz/sessions') { const d = deferred<Record<string, unknown>>(); starts.push(d); return d.promise; } return Promise.resolve({ ok: true }); }),
+      post: vi.fn((url: string, body?: unknown) => {
+        if (url === '/api/quiz/sessions') { const d = deferred<Record<string, unknown>>(); starts.push(d); return d.promise; }
+        if (url.endsWith('/check')) return Promise.resolve(buildFixtureCheckVerdict(bank(scope.params.get('bank') || bankA), body));
+        return Promise.resolve({ ok: true });
+      }),
       patch: vi.fn(async () => ({})),
       postWith: (...args: unknown[]) => (window.api.post as any)(...args), patchWith: (...args: unknown[]) => (window.api.patch as any)(...args),
     },
@@ -78,13 +83,15 @@ function actualFlow(name: string) {
   const bankRows = rows.filter((r) => r.method === 'GET' && r.status === 200 && (r.response as any).bank);
   const bank = (name.includes('eligible_n_minus_one') ? bankRows[0] : bankRows.find((r) => (r.response as any).grammar.content_state === 'current') || bankRows[0]).response as any;
   const started = rows.find((r) => r.method === 'POST' && r.path === '/api/quiz/sessions' && r.status === 201 && (r.response as any).grammar.bank_id === bank.bank.id)!.response as any;
-  return { rows, bank: clone(bank), started: clone(started) };
+  return { rows, bank: withDerivedBankEligibility(clone(bank)), started: clone(started) };
 }
+const postUrls = () => (window.api.post as any).mock.calls.map(([url]: [string]) => url);
 function serve(flow: ReturnType<typeof actualFlow>, options: { start?: () => Promise<unknown>; progress?: (body?: any) => Promise<unknown>; end?: () => Promise<unknown>; resume?: unknown } = {}) {
   scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}`);
   window.api.getWith = vi.fn(async (url) => url.endsWith('/resume') ? clone(options.resume ?? flow.started.resume) : clone(flow.bank));
   window.api.post = vi.fn(async (url, body) => {
     if (url === '/api/quiz/sessions') return options.start ? options.start() : clone(flow.started);
+    if (url.endsWith('/check')) return buildFixtureCheckVerdict(flow.bank, body);
     if (url.endsWith('/progress')) return options.progress ? options.progress(body) : {};
     return {};
   });
@@ -107,11 +114,15 @@ async function finishActualQuestions(flow: ReturnType<typeof actualFlow>, { revi
       const name = q.input === 'boolean' ? value ? 'Đúng' : 'Sai' : renderedText((q.options || q.segments)[value]);
       fireEvent.click(screen.getByRole('button', { name, exact: true }));
     }
-    if (stopOnUnavailable && (window.api.post as any).mock.calls.some(([url]: [string]) => url.endsWith('/progress'))) {
-      await screen.findByRole('heading', { name: 'Không thể mở bài' }); return;
+    if (stopOnUnavailable) {
+      await waitFor(() => {
+        if (screen.queryByRole('heading', { name: 'Không thể mở bài' }) || screen.queryByText('✓ Chính xác')) return;
+        throw new Error('waiting for feedback or unavailable error');
+      });
+      if (document.querySelector('.qz-error')) return;
+    } else {
+      await screen.findByText('✓ Chính xác');
     }
-    await screen.findByText('✓ Chính xác');
-    if (stopOnUnavailable && document.querySelector('.qz-error')) return;
     fireEvent.click(screen.getByRole('button', { name: 'Tiếp →' }));
   }
 }
@@ -158,7 +169,9 @@ it('actual reset-stale response stops queued retry, unload and end after real en
   render(<QuizPlayer />); await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
   await finishActualQuestions(flow, { stopOnUnavailable: true });
   await screen.findByRole('heading', { name: 'Không thể mở bài' });
-  expect(window.api.post).toHaveBeenCalledTimes(2); expect(window.api.patch).not.toHaveBeenCalled();
+  expect(postUrls().filter((u: string) => u === '/api/quiz/sessions')).toHaveLength(1);
+  expect(postUrls().filter((u: string) => u.endsWith('/progress'))).toHaveLength(1);
+  expect(window.api.patch).not.toHaveBeenCalled();
   fireEvent(window, new Event('pagehide')); expect(fetch).not.toHaveBeenCalled();
   expect(screen.queryByText('🎉 Hoàn tất phiên!')).toBeNull();
 });
@@ -168,7 +181,7 @@ it('a delayed finish cannot display/end new scope after A→B→A', async () => 
   const ack = flow.rows.find((r) => r.path.endsWith('/progress') && r.status === 200)!.response;
   const pending = deferred<unknown>(); serve(flow, { progress: () => pending.promise });
   const view = render(<QuizPlayer />); await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
-  await finishActualQuestions(flow); await waitFor(() => expect(window.api.post).toHaveBeenCalledTimes(2));
+  await finishActualQuestions(flow); await waitFor(() => expect(postUrls().filter((u: string) => u.endsWith('/progress'))).toHaveLength(1));
   move(view, bankB); await waitFor(() => expect(screen.queryByText('Đang lưu phần tiến độ cuối và tổng kết phiên…')).toBeNull());
   scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}`); view.rerender(<QuizPlayer />);
   await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
@@ -196,9 +209,9 @@ it.each(['test_absent_empty_map_preserves_four_arg_and_redundant_ack[None]', 'te
 
 it('actual paused-current canonical proof allows existing unfinished work while new starts are disabled', async () => {
   const flow = actualFlow('test_paused_corrected_reload_derives_unmarked_run_not_newer_review[paused]');
-  flow.bank = clone(flow.rows.find((row) => row.method === 'GET' && (row.response as any).bank
+  flow.bank = withDerivedBankEligibility(clone(flow.rows.find((row) => row.method === 'GET' && (row.response as any).bank
     && (row.response as any).grammar.new_starts_enabled === false
-    && (row.response as any).grammar.can_continue_current === true)!.response as any);
+    && (row.response as any).grammar.can_continue_current === true)!.response as any));
   flow.started = clone(flow.rows.find((row) => row.status === 201
     && (row.response as any).grammar.new_starts_enabled === false)!.response as any);
   serve(flow); render(<QuizPlayer />); await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
@@ -210,7 +223,7 @@ it('actual paused-current canonical proof allows existing unfinished work while 
 
 it('actual canonical disabled-current state with no continuation exposes reopen but creates no session', async () => {
   const flow = actualFlow('test_reset_marks_open_lost_ack_all_admissions_and_stale_progress_zero_writes');
-  flow.bank = clone(flow.rows.findLast((row) => row.method === 'GET' && (row.response as any).bank)!.response as any);
+  flow.bank = withDerivedBankEligibility(clone(flow.rows.findLast((row) => row.method === 'GET' && (row.response as any).bank)!.response as any));
   serve(flow, { resume: [] }); render(<QuizPlayer />);
   await screen.findByRole('heading', { name: 'Bài đang tạm dừng lượt mới' });
   expect(screen.getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
@@ -236,7 +249,9 @@ it('explicit readonly admission uses the real engine but writes no attempts/mast
   await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
   expect((window.api.post as any).mock.calls[0][1].admission_kind).toBe('review');
   await finishActualQuestions(flow, { review: true }); await screen.findByRole('heading', { name: '🎉 Hoàn tất phiên!' });
-  expect(window.api.post).toHaveBeenCalledTimes(1); expect(fetch).not.toHaveBeenCalled();
+  expect(postUrls().filter((u: string) => u === '/api/quiz/sessions')).toHaveLength(1);
+  expect(postUrls().filter((u: string) => u.endsWith('/progress'))).toHaveLength(0);
+  expect(fetch).not.toHaveBeenCalled();
   const summary = (window.api.patch as any).mock.calls[0][1];
   expect(summary.total_questions).toBe(0); expect(summary.words_mastered).toBe(0); expect(summary.attempts).toEqual([]);
 });

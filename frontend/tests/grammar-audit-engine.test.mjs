@@ -4,6 +4,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {createEngine} from '../public/js/quiz-engine.js';
+import {withDerivedTextMatchEligibility} from './helpers/quiz-text-match-fixture.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('fixtures/grammar-audit-banks.json', import.meta.url), 'utf8'));
 const bindings = JSON.parse(readFileSync(new URL('../../backend/services/grammar_quiz_reviewed_sources.json', import.meta.url),'utf8'));
@@ -25,7 +26,7 @@ test('all 90 active parser exports remain bound to approved raw bytes and comple
 
 const wrong = q => q.input === 'boolean' ? !(q.answer===1 || q.answer===true) : q.input==='choice' || q.input==='syllable' ? -1 : '';
 function submit(bank,qid,answer) {
-  const engine=createEngine({meta:bank.metadata.meta,questions:bank.questions});
+  const engine=createEngine({meta:bank.metadata.meta,questions:withDerivedTextMatchEligibility(bank.questions)});
   for(let i=0;i<bank.questions.length*2;i++) {
     const next=engine.next();assert.ok(next,`${bank.code}/${qid} is reachable`);
     if(next.question.qid===qid) {

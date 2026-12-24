@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
+import { buildFixtureCheckVerdict, withDerivedBankEligibility } from '../helpers/quiz-text-match-fixture.mjs';
 
 // D-454 QUIZ-RESULT-GRAMMAR-LABELS-1: the Quick Check Grammar result screen
 // names grammar points with the bank's Vietnamese labels (EXAMDRILL-0073
@@ -73,8 +74,12 @@ function serve(payload: ReturnType<typeof grammarBank>) {
     writable: true,
     value: {
       base: 'https://synthetic.invalid',
-      getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : payload)),
-      postWith: vi.fn(async (url: string) => (url === '/api/quiz/sessions' ? { session_id: SESSION_ID, resume: [] } : { ok: true })),
+      getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : withDerivedBankEligibility(payload))),
+      postWith: vi.fn(async (url: string, body?: any) => {
+        if (url === '/api/quiz/sessions') return { session_id: SESSION_ID, resume: [] };
+        if (url.endsWith('/check')) return buildFixtureCheckVerdict(payload, body);
+        return { ok: true };
+      }),
       patchWith: vi.fn(async () => ({ id: SESSION_ID, ended_by: 'completed' })),
     },
   });

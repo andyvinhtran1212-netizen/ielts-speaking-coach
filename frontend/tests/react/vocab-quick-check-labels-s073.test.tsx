@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
 import { VocabularyHubBehavior } from '@/app/(authed-vocabulary-hub)/vocabulary/hub/vocabulary-hub-behavior';
 import { quizAreaModel } from '@/lib/quiz-player-model.mjs';
+import { buildFixtureCheckVerdict, withDerivedBankEligibility } from '../helpers/quiz-text-match-fixture.mjs';
 
 vi.mock('client-only', () => ({}));
 
@@ -121,8 +122,12 @@ describe('K-D52-S073 Quick Check naming alignment', () => {
       writable: true,
       value: {
         base: 'https://synthetic.invalid',
-        getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? resumePayload : untitledBank())),
-        postWith: vi.fn(async (url: string) => (url === '/api/quiz/sessions' ? { session_id: SESSION_ID, resume: resumePayload } : { ok: true })),
+        getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? resumePayload : withDerivedBankEligibility(untitledBank()))),
+        postWith: vi.fn(async (url: string, body?: any) => {
+          if (url === '/api/quiz/sessions') return { session_id: SESSION_ID, resume: resumePayload };
+          if (url.endsWith('/check')) return buildFixtureCheckVerdict(untitledBank(), body);
+          return { ok: true };
+        }),
         patchWith: vi.fn(async () => ({ id: SESSION_ID, ended_by: 'completed' })),
       },
     });

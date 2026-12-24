@@ -11,6 +11,7 @@ import { VocabularyStudy } from '@/app/(authed-vocabulary-hub)/vocabulary/study/
 import { VocabUnitLesson } from '@/app/(authed-vocab-curated)/vocabulary/learn/[unitSlug]/vocab-unit-lesson';
 import { AdvancedVocabularyLesson } from '@/app/(authed-advanced-vocab)/course/vocabulary/advanced-vocabulary-lesson';
 import { TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
+import { withDerivedBankEligibility } from '../helpers/quiz-text-match-fixture.mjs';
 
 const scope = vi.hoisted(() => ({ params: new URLSearchParams(), user: { id: 'learner-d427' } as { id: string } | null, status: 'signed-in' }));
 vi.mock('client-only', () => ({}));
@@ -71,11 +72,11 @@ describe('quiz player, both paths', () => {
       getSupabase: () => ({ auth: { getSession: () => Promise.resolve({ data: { session: { access_token: 'synthetic-token', user: { id: scope.user?.id } } } }) } }),
       api: {
         base: 'https://synthetic.invalid',
-        getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : {
+        getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : withDerivedBankEligibility({
           bank: { id: BANK_ID, title: 'Từ vựng Môi trường', skill_area: 'vocab', meta: { require_production_to_master: false } },
           questions: [{ qid: 'q1', item_key: 'sustainable', input: 'text', skill: 'form', prompt: 'Type the word for "bền vững".', accept }],
           word_cards: {},
-        })),
+        }))),
         postWith: vi.fn(async (url: string) => (url === '/api/quiz/sessions' ? { session_id: 'session-d427', resume: [] } : { ok: true })),
         patchWith: vi.fn(async () => ({ id: 'session-d427', ended_by: 'completed' })),
       },

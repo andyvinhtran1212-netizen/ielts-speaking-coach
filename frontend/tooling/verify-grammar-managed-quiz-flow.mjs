@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { createEngine } from '../public/js/quiz-engine.js';
 import { canonicalQuizBankPolicy } from '../public/js/quiz-text-match-policy.js';
+import { buildFixtureCheckVerdict, withDerivedBankEligibility } from '../tests/helpers/quiz-text-match-fixture.mjs';
 
 const BASE = new URL(process.argv[2] || 'http://localhost:3011').origin;
 const API = 'https://grammar-native-fixture.invalid';
@@ -28,7 +29,7 @@ function flow(name, legacy = false) {
   return { bank: clone(bank), start: clone(start), rows };
 }
 function engineFor(bank, options = {}) {
-  const validated = canonicalQuizBankPolicy(bank, bank.bank.id);
+  const validated = canonicalQuizBankPolicy(withDerivedBankEligibility(bank), bank.bank.id);
   return createEngine({ meta: validated.meta, questions: validated.questions }, options);
 }
 function masteredResume(bank) {
@@ -120,7 +121,7 @@ async function fixture(selected, options = {}) {
         if (request.failure()?.errorText === 'net::ERR_ABORTED') { entry.response = 'disposed-bank'; return; }
         if (readNumber === 2 && options.reset === 'success') await new Promise((resolve) => setTimeout(resolve, 250));
         if (options.bankStatus) { entry.response = 'bank-error'; return await json({ detail: 'Controlled owned bank unavailable' }, options.bankStatus); }
-        entry.response = 'bank'; return await json(readNumber > 1 && options.afterBank ? options.afterBank : banks.get(bankId).bank);
+        entry.response = 'bank'; return await json(withDerivedBankEligibility(readNumber > 1 && options.afterBank ? options.afterBank : banks.get(bankId).bank));
       } finally { if (readNumber === 1) holds.bank?.finish(); }
     }
     if (method === 'GET' && url.pathname.endsWith('/resume')) {
@@ -145,6 +146,13 @@ async function fixture(selected, options = {}) {
       if (options.start === 'wrong-revision') ack.grammar.bank_revision = 'c'.repeat(64);
       if (options.start === 'invalid-resume') ack.resume = null;
       entry.response = 'start'; return json(ack, 201);
+    }
+    if (method === 'POST' && url.pathname.endsWith('/check')) {
+      const owner = [...banks.values()].find((item) => url.pathname.includes(item.start.session_id)) || selected;
+      const verdict = buildFixtureCheckVerdict(owner.bank, entry.body);
+      entry.response = 'check';
+      entry.verdict = verdict;
+      return json(verdict);
     }
     if (method === 'POST' && url.pathname.endsWith('/progress')) {
       progressCount++;
@@ -238,6 +246,7 @@ async function complete(run, selected, { review = false, stopOnUnavailable = fal
   return engine.summary();
 }
 const posts = (run, suffix) => run.trace.filter((row) => row.method === 'POST' && row.path.endsWith(suffix));
+const itemKeyFor = (bank, qid) => bank.questions.find((q) => q.qid === qid)?.item_key;
 
 async function waitForQuizTrace(run, predicate, label) {
   let timer, poll;
@@ -283,19 +292,20 @@ try {
     if (!reached) throw new Error('Named morphology control exceeded its full-bank guard');
     // A threshold flush may already contain the target. Otherwise register the
     // exact waiter before the explicit unload; never wait for a nonexistent batch.
-    if (posts(run, '/progress').some((row) => row.body.attempts.some((item) => item.qid === target.qid))) {
+    const targetItemKey = itemKeyFor(selected.bank, target.qid);
+    if (posts(run, '/progress').some((row) => row.body.word_stats.some((item) => item.item_key === targetItemKey))) {
       await run.page.evaluate(() => dispatchEvent(new Event('pagehide')));
     } else {
-      const read = run.page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/progress') && request.postDataJSON().attempts.some((item) => item.qid === target.qid));
+      const read = run.page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/progress') && request.postDataJSON().word_stats.some((item) => item.item_key === targetItemKey));
       await Promise.all([read, run.page.evaluate(() => dispatchEvent(new Event('pagehide')))]);
     }
-    await waitForQuizTrace(run, (row) => row.method === 'POST' && row.path === `/api/quiz/sessions/${selected.start.session_id}/progress` && row.response === 'progress' && row.body.attempts.some((item) => item.qid === target.qid), 'Expected captured PastPerfect progress');
+    await waitForQuizTrace(run, (row) => row.method === 'POST' && row.path === `/api/quiz/sessions/${selected.start.session_id}/progress` && row.response === 'progress' && row.body.word_stats.some((item) => item.item_key === targetItemKey), 'Expected captured PastPerfect progress');
     const batches = posts(run, '/progress').map((row) => row.body);
-    const batch = batches.findLast((item) => item.attempts.some((attempt) => attempt.qid === target.qid));
+    const batch = batches.findLast((item) => item.word_stats.some((stat) => stat.item_key === targetItemKey));
     const expected = engine.drainBatch(), expectedAttempt = expected.attempts.at(-1);
-    const actual = batch.attempts.findLast((attempt) => attempt.qid === target.qid);
+    const actualCheck = posts(run, '/check').findLast((row) => row.body.qid === target.qid);
     const stats = batch.word_stats.find((item) => item.item_key === expectedAttempt.item_key);
-    check(`full PastPerfect/${positive ? 'authored positive' : 'morphology negative'} actual grade/credit`, actual.is_correct === positive && actual.answer_given === expectedAttempt.answer_given && stats.credit_count === Number(positive) && stats.production_done === positive && !run.trace.some((row) => row.method === 'PATCH'));
+    check(`full PastPerfect/${positive ? 'authored positive' : 'morphology negative'} actual grade/credit`, actualCheck?.verdict?.is_correct === positive && actualCheck?.body.answer_given === expectedAttempt.answer_given && batches.every((b) => b.attempts.length === 0) && stats.credit_count === Number(positive) && stats.production_done === positive && !run.trace.some((row) => row.method === 'PATCH'));
     await closeRun(`full PastPerfect/${positive}`, run);
   }
 
@@ -333,8 +343,9 @@ try {
   await complete(blocked, stale, { stopOnUnavailable: true }); await heading(blocked.page, 'Không thể mở bài').waitFor();
   const writes = blocked.trace.filter((row) => row.method !== 'GET').length;
   await blocked.page.evaluate(() => dispatchEvent(new Event('pagehide')));
+  const staleChecks = posts(blocked, '/check');
   const staleBatch = posts(blocked, '/progress')[0]?.body;
-  check('typed reset-stale sticky: actual correct batch/one failed progress/no retry/end/unload', staleBatch?.attempts.length === 5 && staleBatch.attempts.every((attempt) => attempt.is_correct === true) && posts(blocked, '/progress').length === 1 && !blocked.trace.some((row) => row.method === 'PATCH') && blocked.trace.filter((row) => row.method !== 'GET').length === writes);
+  check('typed reset-stale sticky: actual correct batch/one failed progress/no retry/end/unload', staleChecks.length === 5 && staleChecks.every((row) => row.verdict?.is_correct === true) && staleBatch?.attempts.length === 0 && staleBatch?.word_stats.length > 0 && posts(blocked, '/progress').length === 1 && !blocked.trace.some((row) => row.method === 'PATCH') && blocked.trace.filter((row) => row.method !== 'GET').length === writes);
   await closeRun('reset-stale', blocked);
 
   const legacy = flow('test_eligible_n_minus_one_start_and_corrected_explicit_ack', true);
@@ -513,9 +524,9 @@ try {
   }
   if (!textItem) throw new Error('No actual typed item reached');
   const input = keys.page.getByRole('textbox', { name: 'Đáp án của bạn' }); await input.fill('  ');
-  const promptBefore = await keys.page.locator(PROMPT).innerText(), attemptsBefore = posts(keys, '/progress').flatMap((r) => r.body.attempts).length;
+  const promptBefore = await keys.page.locator(PROMPT).innerText(), attemptsBefore = posts(keys, '/check').length;
   await input.press('Enter');
-  check('blank text Enter disabled/no feedback/no business attempt', await keys.page.getByRole('button', { name: 'Kiểm tra', exact: true }).isDisabled() && !await keys.page.locator('.qz-feedback').count() && await keys.page.locator(PROMPT).innerText() === promptBefore && posts(keys, '/progress').flatMap((r) => r.body.attempts).length === attemptsBefore);
+  check('blank text Enter disabled/no feedback/no business attempt', await keys.page.getByRole('button', { name: 'Kiểm tra', exact: true }).isDisabled() && !await keys.page.locator('.qz-feedback').count() && await keys.page.locator(PROMPT).innerText() === promptBefore && posts(keys, '/check').length === attemptsBefore);
   const value = rightAnswer(textItem.question), expected = keyboardEngine.submit(value);
   const expectedTypedBatch = keyboardEngine.drainBatch();
   const expectedTypedAttempt = expectedTypedBatch.attempts.findLast((r) => r.qid === textItem.question.qid);
@@ -523,17 +534,17 @@ try {
   await input.fill(String(value)); await keys.page.keyboard.down('Enter'); await keys.page.keyboard.down('Enter'); await keys.page.keyboard.up('Enter');
   await keys.page.locator(`.qz-feedback.${expected.correct ? 'ok' : 'no'}`).waitFor();
   await keys.page.waitForFunction((next) => document.activeElement?.textContent?.trim() === next, label('Tiếp →'));
-  if (posts(keys, '/progress').some((r) => r.body.attempts.some((a) => a.qid === textItem.question.qid))) {
+  if (posts(keys, '/progress').some((r) => r.body.word_stats.some((s) => s.item_key === expectedTypedAttempt.item_key))) {
     // Already flushed at the ordinary threshold; the explicit unload has no duplicate batch.
     await keys.page.evaluate(() => dispatchEvent(new Event('pagehide')));
   } else {
-    const batchRead = keys.page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/progress') && r.postDataJSON().attempts.some((a) => a.qid === textItem.question.qid));
+    const batchRead = keys.page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/progress') && r.postDataJSON().word_stats.some((s) => s.item_key === expectedTypedAttempt.item_key));
     await Promise.all([batchRead, keys.page.evaluate(() => dispatchEvent(new Event('pagehide')))]);
   }
-  await waitForQuizTrace(keys, (row) => row.method === 'POST' && row.path === `/api/quiz/sessions/${exact.start.session_id}/progress` && row.response === 'progress' && row.body.attempts.some((item) => item.qid === textItem.question.qid), 'Expected captured typed progress');
-  const typedAttempts = posts(keys, '/progress').flatMap((r) => r.body.attempts).filter((a) => a.qid === textItem.question.qid);
+  await waitForQuizTrace(keys, (row) => row.method === 'POST' && row.path === `/api/quiz/sessions/${exact.start.session_id}/progress` && row.response === 'progress' && row.body.word_stats.some((item) => item.item_key === expectedTypedAttempt.item_key), 'Expected captured typed progress');
+  const typedChecks = posts(keys, '/check').filter((r) => r.body.qid === textItem.question.qid);
   const typedStats = posts(keys, '/progress').flatMap((r) => r.body.word_stats).findLast((r) => r.item_key === expectedTypedAttempt.item_key);
-  check('repeated Enter keydown: one actual typed verdict/credit and Next focus/no skip', typedAttempts.length === 1 && typedAttempts[0].is_correct === expected.correct && typedAttempts[0].answer_given === expectedTypedAttempt.answer_given && typedStats.credit_count === expectedTypedStats.credit_count && typedStats.production_done === expectedTypedStats.production_done && await keys.page.locator(PROMPT).innerText() === promptBefore && !keys.trace.some((r) => r.method === 'PATCH'));
+  check('repeated Enter keydown: one actual typed verdict/credit and Next focus/no skip', typedChecks.length === 1 && typedChecks[0].verdict?.is_correct === expected.correct && typedChecks[0].body.answer_given === expectedTypedAttempt.answer_given && posts(keys, '/progress').every((r) => r.body.attempts.length === 0) && typedStats.credit_count === expectedTypedStats.credit_count && typedStats.production_done === expectedTypedStats.production_done && await keys.page.locator(PROMPT).innerText() === promptBefore && !keys.trace.some((r) => r.method === 'PATCH'));
   await closeRun('keyboard text/choice', keys);
 
   // Only-typo nonempty metadata is covered by pure/model controls. All11 nonempty

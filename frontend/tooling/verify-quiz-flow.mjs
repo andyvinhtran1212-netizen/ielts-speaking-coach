@@ -1,6 +1,7 @@
 // Fixture-backed browser contract for the native authenticated /quiz player.
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { buildFixtureCheckVerdict, withDerivedBankEligibility } from '../tests/helpers/quiz-text-match-fixture.mjs';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
 const API = 'https://api.quiz-fixture.invalid';
@@ -71,6 +72,7 @@ async function fixture({
   const context = await browser.newContext({ viewport });
   const pageErrors = [];
   const sessionBodies = [];
+  const checkBodies = [];
   const progressBodies = [];
   const endBodies = [];
   // Learner API calls in order (telemetry and error logs left out): FR-001 compares both branches.
@@ -117,7 +119,7 @@ window.__AVER_SUPABASE_CLIENT__ = { auth: {
     const body = () => JSON.parse(request.postData() || '{}');
     if (!['/api/analytics/events', '/api/error-logs'].includes(url.pathname)) calls.push(`${request.method()} ${url.pathname}`);
 
-    if (request.method() === 'GET' && url.pathname === '/api/quiz/banks/bank-1') return json(bank);
+    if (request.method() === 'GET' && url.pathname === '/api/quiz/banks/bank-1') return json(withDerivedBankEligibility(bank));
     if (request.method() === 'GET' && url.pathname === '/api/quiz/banks/bank-1/resume') {
       resumeReads += 1;
       return json(resumeState);
@@ -126,6 +128,11 @@ window.__AVER_SUPABASE_CLIENT__ = { auth: {
       sessionBodies.push(body());
       if (sessionDelayMs) await new Promise((resolve) => setTimeout(resolve, sessionDelayMs));
       return json({ session_id: sessionId, resume: resumeState }, 201);
+    }
+    if (request.method() === 'POST' && url.pathname === `/api/quiz/sessions/${sessionId}/check`) {
+      const payload = body();
+      checkBodies.push(payload);
+      return json(buildFixtureCheckVerdict(bank, payload));
     }
     if (request.method() === 'POST' && url.pathname === `/api/quiz/sessions/${sessionId}/progress`) {
       progressBodies.push(body());
@@ -155,7 +162,7 @@ window.__AVER_SUPABASE_CLIENT__ = { auth: {
   page.on('pageerror', (error) => pageErrors.push(String(error)));
   page.on('dialog', (dialog) => { dialogs += 1; if (drill) void dialog.dismiss(); });
   return {
-    context, page, pageErrors, sessionBodies, progressBodies, endBodies, calls,
+    context, page, pageErrors, sessionBodies, checkBodies, progressBodies, endBodies, calls,
     get dialogs() { return dialogs; },
     get resetPosts() { return resetPosts; },
     get resumeReads() { return resumeReads; },
@@ -224,11 +231,11 @@ await run.page.getByRole('heading', { name: '🎉 Hoàn tất phiên!' }).waitFo
 await run.page.getByRole('button', { name: /Hiện tất cả/ }).click();
 const reviewText = await run.page.locator('.qz-review-item').allInnerTexts();
 const mobileContained = await run.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
-const attempts = run.progressBodies.flatMap((payload) => payload.attempts || []);
-const uniqueAttempts = new Set(attempts.map((row) => row.client_id)).size;
+const uniqueAttempts = new Set(run.checkBodies.map((row) => row.client_id)).size;
+const progressAttempts = run.progressBodies.flatMap((payload) => payload.attempts || []);
 check('player làm đủ choice + text, không bỏ câu khi bấm Tiếp lặp',
-  answered === 3 && uniqueAttempts === 3,
-  `answered=${answered}; uniqueAttempts=${uniqueAttempts}`);
+  answered === 3 && uniqueAttempts === 3 && progressAttempts.length === 0,
+  `answered=${answered}; uniqueAttempts=${uniqueAttempts}; progressAttempts=${progressAttempts.length}`);
 check('progress lỗi một lần được retry trước khi chốt session',
   run.progressBodies.length === 2 && run.endBodies.length === 1 && run.endBodies[0].ended_by === 'completed');
 check('bảng tổng kết giữ câu sai, đáp án và giải thích',
@@ -332,10 +339,11 @@ for (let guard = 0; guard < 8; guard += 1) {
 await drillRun.page.getByRole('heading', ROOM_SUMMARY).waitFor();
 await drillRun.page.getByRole('button', { name: /Hiện tất cả/ }).click();
 const drillReview = await drillRun.page.locator('.qz-review-item').allInnerTexts();
-const drillAttempts = drillRun.progressBodies.flatMap((payload) => payload.attempts || []);
+const drillAttempts = new Set(drillRun.checkBodies.map((row) => row.client_id)).size;
+const drillProgressAttempts = drillRun.progressBodies.flatMap((payload) => payload.attempts || []);
 check('drill: làm đủ choice + text, "Câu N" tăng theo từng câu, bấm lặp không bỏ câu',
-  drillAnswered === 3 && new Set(drillAttempts.map((row) => row.client_id)).size === 3 && counters.join(',') === '1,2,3',
-  `answered=${drillAnswered}; counters=${counters.join(',')}`);
+  drillAnswered === 3 && drillAttempts === 3 && drillProgressAttempts.length === 0 && counters.join(',') === '1,2,3',
+  `answered=${drillAnswered}; checks=${drillAttempts}; progressAttempts=${drillProgressAttempts.length}; counters=${counters.join(',')}`);
 check('drill: progress lỗi một lần được retry trước khi chốt session',
   drillRun.progressBodies.length === 2 && drillRun.endBodies.length === 1 && drillRun.endBodies[0].ended_by === 'completed');
 check('drill: tổng kết giữ câu sai, đáp án và giải thích',
