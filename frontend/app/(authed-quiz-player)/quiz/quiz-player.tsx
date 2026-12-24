@@ -42,7 +42,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { createEngine } from '../../../public/js/quiz-engine.js';
 import { buildReviewList } from '../../../public/js/quiz-review.js';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
@@ -138,9 +138,8 @@ export function QuizPlayer() {
   // as the same account resumes it, another account starts over (answers dropped).
   const heldKeyRef = useRef<string | null>(null);
   const requestKey = status === 'signed-in' && user?.id ? `${user.id}:${querySource}` : status === 'signed-out' ? heldKeyRef.current : null;
-  // Read once on the client: the room flag never changes during a page load.
-  const [drill, setDrill] = useState<boolean | null>(null);
-  useEffect(() => { setDrill(examRoomEnabled('drill')); }, []);
+  // null until the runtime config has loaded; never changes after that.
+  const drill = useExamRoomFlag('drill');
   const [session, setSession] = useState<'active' | 'expired'>('active');
   const sessionStateRef = useRef(session);
   sessionStateRef.current = session;

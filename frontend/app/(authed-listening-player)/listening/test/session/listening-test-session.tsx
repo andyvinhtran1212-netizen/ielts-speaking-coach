@@ -50,7 +50,7 @@ import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import {
@@ -800,11 +800,19 @@ export function ListeningTestSession() {
   const submitCancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => { answersRef.current = answers; }, [answers]);
+  // The link is read at once; the page starts (`params`) only when the room is known.
+  const roomFlag = useExamRoomFlag('listening');
+  const linkRef = useRef<ReturnType<typeof listeningTestParams> | null>(null);
   useEffect(() => {
-    try { setExamRoom(examRoomEnabled('listening')); setParams(listeningTestParams(window.location.search)); }
+    try { linkRef.current = listeningTestParams(window.location.search); }
     // G02-T11: no valid test in the link → back to Listening with a notice.
     catch { leaveForParent('/listening'); }
   }, []);
+  useEffect(() => {
+    if (roomFlag === null || !linkRef.current) return;
+    setExamRoom(roomFlag);
+    setParams(linkRef.current);
+  }, [roomFlag]);
 
   const isFullListeningEntry = Boolean(
     !params?.classItem
