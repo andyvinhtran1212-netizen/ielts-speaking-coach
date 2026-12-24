@@ -796,10 +796,6 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
                 rows = (await conn.execute(text(sql), {"ids": ids})).mappings().all()
             data[f"{e.table}.{e.column}"] = [dict(r) for r in rows]
             parent_ids.setdefault(e.table, []).extend(str(r["id"]) for r in rows if "id" in r)
-        _child_export_columns = {
-            # Never export staff-internal reason or actor_id to the learner data bundle (mục 840).
-            "mock_exam_score_edits": "id, sitting_id, skill, old_band, new_band, created_at",
-        }
         for child, parent in inventory.CHILD_TABLES.items():
             ids = parent_ids.get(parent)
             if child not in present or not ids:
@@ -813,9 +809,8 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
             if not fk:
                 skipped.append({"table": child, "reason": "no_foreign_key_to_parent"})
                 continue
-            cols = _child_export_columns.get(child, "*")
             rows = (await conn.execute(text(
-                f'SELECT {cols} FROM public."{child}" WHERE "{fk}"::text = ANY(:ids)'), {"ids": ids})).mappings().all()
+                f'SELECT * FROM public."{child}" WHERE "{fk}"::text = ANY(:ids)'), {"ids": ids})).mappings().all()
             data[f"{child}.{fk}"] = [dict(r) for r in rows]
         if "course_open_alerts" in present:
             alerts = (await conn.execute(text("""

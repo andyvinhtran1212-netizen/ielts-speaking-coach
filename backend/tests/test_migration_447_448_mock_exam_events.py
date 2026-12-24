@@ -99,6 +99,9 @@ def test_offline_contract():
     # PostgREST 14 retries 40001 indefinitely; conflict raises P0001 instead.
     assert "ERRCODE = '40001'" not in _code(UP448)
     assert "RAISE EXCEPTION 'mock_score_edit_conflict' USING ERRCODE = 'P0001';" in _code(UP448)
+    # Mục 840 hướng D: mock_exam_events.sitting_id must CASCADE on sitting delete.
+    assert "sitting_id uuid REFERENCES public.mock_exam_sittings(id) ON DELETE CASCADE" in _code(UP447)
+    assert "sitting_id uuid REFERENCES public.mock_exam_sittings(id) ON DELETE SET NULL" not in _code(UP447)
 
 
 def test_no_446_references_remain_and_with_both_names_handles_old_and_new():
@@ -141,6 +144,21 @@ def test_register_policy_readme_rows():
 def test_448_needs_447(pg):
     result = pg(UP448, check=False)
     assert result.returncode != 0 and "mock_exam_448_requires_447" in result.stderr
+
+
+def test_447_cascade_deletes_sitting_events_and_keeps_exam_events(pg):
+    """Deleting a sitting removes its per-sitting events (incl. extra_time reason)
+    while keeping exam-wide events (sitting_id IS NULL)."""
+    pg(UP447)
+    pg(f"""
+    INSERT INTO public.mock_exam_events (exam_id, sitting_id, kind, payload) VALUES
+        ({EXAM}, {SITTING}, 'extra_time', '{{"section":"reading","seconds":300,"reason":"tech issue"}}'),
+        ({EXAM}, NULL, 'room_opened', '{{}}');
+    DELETE FROM public.mock_exam_sittings WHERE id = {SITTING};
+    """)
+    assert one(pg, f"SELECT count(*) FROM public.mock_exam_events WHERE sitting_id = {SITTING}") == "0"
+    assert one(pg, "SELECT count(*) FROM public.mock_exam_events WHERE kind = 'extra_time'") == "0"
+    assert one(pg, f"SELECT count(*) FROM public.mock_exam_events WHERE exam_id = {EXAM} AND sitting_id IS NULL AND kind = 'room_opened'") == "1"
 
 
 def test_447_448_apply_after_445_without_446(pg):

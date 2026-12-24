@@ -427,7 +427,10 @@ def test_room_message_only_in_an_open_live_room(db):
     _exam(db)["is_open"] = True
     out = room.send_room_message(EXAM, "  Còn 5 phút  ", ADMIN)
     assert out["body"] == "Còn 5 phút" and out["event_logged"] is True
-    assert db.events("room_message")[0]["payload"]["message_id"] == out["id"]
+    assert db.events("room_message")[0]["payload"] == {"message_id": out["id"]}
+    listed = room.list_events(EXAM, kinds=["room_message"])["items"]
+    assert listed[0]["payload"]["message_id"] == out["id"]
+    assert listed[0]["payload"]["body"] == "Còn 5 phút"
 
 
 # --- timeline and analysis -------------------------------------------------------

@@ -50,7 +50,10 @@ $chk$;
 CREATE TABLE IF NOT EXISTS public.mock_exam_events (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     exam_id    uuid NOT NULL REFERENCES public.mock_exams(id) ON DELETE CASCADE,
-    sitting_id uuid REFERENCES public.mock_exam_sittings(id) ON DELETE SET NULL,
+    -- CASCADE on purpose (mục 840 hướng D): deleting a learner sitting removes
+    -- its per-sitting events (including extra_time reasons); exam-wide events
+    -- (sitting_id IS NULL) remain.
+    sitting_id uuid REFERENCES public.mock_exam_sittings(id) ON DELETE CASCADE,
     kind       text NOT NULL,
     payload    jsonb NOT NULL DEFAULT '{}'::jsonb,
     actor_id   uuid,

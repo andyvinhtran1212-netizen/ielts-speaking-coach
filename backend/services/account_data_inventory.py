@@ -173,7 +173,9 @@ _STAFF_ACTOR = _many(
     instructor_writing_assignment_requests.assigned_by lemma_overrides.created_by
     listening_content.created_by listening_content_packages.imported_by
     listening_content_packages.status_changed_by listening_tests.web_explanations_released_by
-    mock_correction_release_events.actor_id mock_exams.web_explanations_released_by
+    mock_correction_release_events.actor_id mock_exam_events.actor_id
+    mock_exam_room_messages.sent_by mock_exam_score_edits.actor_id
+    mock_exams.web_explanations_released_by
     reading_passages.created_by reading_tests.created_by
     reading_tests.web_explanations_released_by speaking_lesson_sets.created_by
     student_cohort_memberships.added_by students.archived_by students.created_by
@@ -282,7 +284,15 @@ EMAIL_KEYED: tuple[EmailKeyed, ...] = (
 # Columns from tables older than the migration system. FR-006: listed by
 # hand, reconciled with a read-only staging catalog query (T001 gate 2).
 PRE_MIGRATION: frozenset[tuple[str, str]] = frozenset(
-    {("users", "id"), ("sessions", "user_id"), ("access_codes", "used_by")}
+    {
+        ("users", "id"),
+        ("sessions", "user_id"),
+        ("access_codes", "used_by"),
+        # Migrations 447/448 staff-actor columns without FK to auth.users (mục 840 hướng D).
+        ("mock_exam_events", "actor_id"),
+        ("mock_exam_room_messages", "sent_by"),
+        ("mock_exam_score_edits", "actor_id"),
+    }
 )
 
 # Tables reached only through a parent's foreign key (no user column of
@@ -304,7 +314,9 @@ CHILD_TABLES: dict[str, str] = {
     "exercise_book_attempt_links": "listening_test_attempts",
     "listening_programme_feedback_reveals": "listening_test_attempts",
     "mock_exam_reviews": "mock_exam_sittings",
-    "mock_exam_score_edits": "mock_exam_sittings",
+    # mock_exam_events and mock_exam_score_edits are intentionally omitted from CHILD_TABLES:
+    # both CASCADE on mock_exam_sittings delete (migrations 447/448) and must NOT be exported
+    # with staff-internal reason or actor_id (mục 840 hướng D).
     "listening_drill_playback": "class_assignment_items",
 }
 

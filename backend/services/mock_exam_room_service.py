@@ -113,9 +113,38 @@ def list_events(exam_id: str, kinds: Optional[Iterable[str]] = None, limit: int 
     if wanted:
         q = q.in_("kind", wanted)
     rows = q.order("created_at", desc=True).limit(max(1, min(int(limit), 500))).execute().data or []
+    msg_ids = sorted({
+        str((r.get("payload") or {}).get("message_id"))
+        for r in rows
+        if r.get("kind") == "room_message" and (r.get("payload") or {}).get("message_id")
+    })
+    msg_bodies: dict[str, str] = {}
+    if msg_ids:
+        for start in range(0, len(msg_ids), 100):
+            chunk = msg_ids[start : start + 100]
+            msg_rows = (
+                supabase_admin.table("mock_exam_room_messages")
+                .select("id, body")
+                .in_("id", chunk)
+                .execute()
+            ).data or []
+            for mr in msg_rows:
+                if mr.get("id") and mr.get("body") is not None:
+                    msg_bodies[str(mr["id"])] = str(mr["body"])
     names = wf.resolve_display_names({r["actor_id"] for r in rows if r.get("actor_id")})
-    return {"items": [{**r, "actor_name": names.get(str(r.get("actor_id"))) if r.get("actor_id") else None}
-                      for r in rows]}
+    items = []
+    for r in rows:
+        payload = dict(r.get("payload") or {})
+        if r.get("kind") == "room_message":
+            mid = payload.get("message_id")
+            if mid and str(mid) in msg_bodies:
+                payload["body"] = msg_bodies[str(mid)]
+        items.append({
+            **r,
+            "payload": payload,
+            "actor_name": names.get(str(r.get("actor_id"))) if r.get("actor_id") else None,
+        })
+    return {"items": items}
 
 
 # --- extra time (FR-146, plan 5.5 point 8) -----------------------------------
@@ -205,7 +234,7 @@ def send_room_message(exam_id: str, body: str, actor_id: Optional[str]) -> dict:
            .insert({"exam_id": exam["id"], "body": body, "sent_by": actor_id})
            .execute()).data or []
     msg = row[0] if row else {"exam_id": exam["id"], "body": body}
-    logged = record_event_quietly(exam["id"], "room_message", {"body": body, "message_id": msg.get("id")},
+    logged = record_event_quietly(exam["id"], "room_message", {"message_id": msg.get("id")},
                                   actor_id=actor_id)
     return {**msg, "event_logged": logged}
 
