@@ -76,78 +76,81 @@ async def admin_cleanup_e2e_session(
     if not _staging_e2e_cleanup_enabled():
         raise HTTPException(404, "Not found")
 
-    try:
-        session_result = (
-            supabase_admin.table("sessions")
-            .select("id, user_id, topic, sitting_id, class_assignment_item_id")
-            .eq("id", session_id)
-            .limit(1)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] load E2E session failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không thể kiểm tra E2E session. Vui lòng thử lại.") from None
+    def _cleanup():
+        try:
+            session_result = (
+                supabase_admin.table("sessions")
+                .select("id, user_id, topic, sitting_id, class_assignment_item_id")
+                .eq("id", session_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] load E2E session failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không thể kiểm tra E2E session. Vui lòng thử lại.") from None
 
-    rows = session_result.data or []
-    if not rows:
+        rows = session_result.data or []
+        if not rows:
+            return Response(status_code=204)
+        session = rows[0]
+        if session.get("sitting_id") or session.get("class_assignment_item_id"):
+            raise HTTPException(403, "Session có liên kết nghiệp vụ, không được cleanup")
+        if not _is_staging_e2e_topic(session.get("topic")):
+            raise HTTPException(403, "Session không thuộc staging E2E")
+
+        try:
+            owner_result = (
+                supabase_admin.table("users")
+                .select("email")
+                .eq("id", session.get("user_id"))
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] load E2E session owner failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không thể kiểm tra chủ E2E session. Vui lòng thử lại.") from None
+        owner_rows = owner_result.data or []
+        owner_email = str(owner_rows[0].get("email") or "").lower() if owner_rows else ""
+        if not owner_email.endswith(_STAGING_E2E_EMAIL_SUFFIX):
+            raise HTTPException(403, "Session không thuộc tài khoản staging E2E")
+
+        try:
+            response_result = (
+                supabase_admin.table("responses")
+                .select("audio_storage_path")
+                .eq("session_id", session_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] load E2E session audio failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không thể kiểm tra audio E2E session. Vui lòng thử lại.") from None
+        audio_paths = sorted({
+            str(row.get("audio_storage_path"))
+            for row in (response_result.data or [])
+            if row.get("audio_storage_path")
+        })
+        expected_prefix = f"{session.get('user_id')}/{session_id}/"
+        if any(not path.startswith(expected_prefix) for path in audio_paths):
+            raise HTTPException(409, "Audio path của E2E session không hợp lệ")
+
+        try:
+            # Storage-first is intentional. If object removal fails, keep the DB
+            # paths so the cleanup remains discoverable and retryable rather than
+            # creating permanent orphans outside the retention sweep's reach.
+            if audio_paths:
+                supabase_admin.storage.from_(_STAGING_E2E_AUDIO_BUCKET).remove(audio_paths)
+            # This FK predates the later CASCADE conventions and is NO ACTION.
+            # Questions/responses cascade; usage/vocabulary references SET NULL.
+            supabase_admin.table("grammar_recommendations").delete().eq(
+                "session_id", session_id,
+            ).execute()
+            supabase_admin.table("sessions").delete().eq("id", session_id).execute()
+        except Exception as exc:
+            logger.error("[admin] cleanup E2E session failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không thể cleanup E2E session. Vui lòng thử lại.") from None
         return Response(status_code=204)
-    session = rows[0]
-    if session.get("sitting_id") or session.get("class_assignment_item_id"):
-        raise HTTPException(403, "Session có liên kết nghiệp vụ, không được cleanup")
-    if not _is_staging_e2e_topic(session.get("topic")):
-        raise HTTPException(403, "Session không thuộc staging E2E")
 
-    try:
-        owner_result = (
-            supabase_admin.table("users")
-            .select("email")
-            .eq("id", session.get("user_id"))
-            .limit(1)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] load E2E session owner failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không thể kiểm tra chủ E2E session. Vui lòng thử lại.") from None
-    owner_rows = owner_result.data or []
-    owner_email = str(owner_rows[0].get("email") or "").lower() if owner_rows else ""
-    if not owner_email.endswith(_STAGING_E2E_EMAIL_SUFFIX):
-        raise HTTPException(403, "Session không thuộc tài khoản staging E2E")
-
-    try:
-        response_result = (
-            supabase_admin.table("responses")
-            .select("audio_storage_path")
-            .eq("session_id", session_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] load E2E session audio failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không thể kiểm tra audio E2E session. Vui lòng thử lại.") from None
-    audio_paths = sorted({
-        str(row.get("audio_storage_path"))
-        for row in (response_result.data or [])
-        if row.get("audio_storage_path")
-    })
-    expected_prefix = f"{session.get('user_id')}/{session_id}/"
-    if any(not path.startswith(expected_prefix) for path in audio_paths):
-        raise HTTPException(409, "Audio path của E2E session không hợp lệ")
-
-    try:
-        # Storage-first is intentional. If object removal fails, keep the DB
-        # paths so the cleanup remains discoverable and retryable rather than
-        # creating permanent orphans outside the retention sweep's reach.
-        if audio_paths:
-            supabase_admin.storage.from_(_STAGING_E2E_AUDIO_BUCKET).remove(audio_paths)
-        # This FK predates the later CASCADE conventions and is NO ACTION.
-        # Questions/responses cascade; usage/vocabulary references SET NULL.
-        supabase_admin.table("grammar_recommendations").delete().eq(
-            "session_id", session_id,
-        ).execute()
-        supabase_admin.table("sessions").delete().eq("id", session_id).execute()
-    except Exception as exc:
-        logger.error("[admin] cleanup E2E session failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không thể cleanup E2E session. Vui lòng thử lại.") from None
-    return Response(status_code=204)
+    return await asyncio.to_thread(_cleanup)
 
 
 class UserRolePayload(BaseModel):
@@ -225,24 +228,29 @@ async def admin_set_user_role(
         raise HTTPException(404, "User not found") from None
 
     request_id = current_request_id()
-    try:
-        change = staff_security.set_staff_privilege(
-            supabase_admin, actor_id=admin_id, target_id=target, role=role,
-            request_id=request_id, refusal=_suspended_role_change_refusal,
-        )
-    except staff_security.PrivilegeOutcomeUnknown:
-        # The RPC may have committed before its answer was lost (PC-J66 F05):
-        # its audit row carries this request's id. Found → carry on as a
-        # committed change, so a demotion still revokes; otherwise the 500.
-        change = _committed_role_change(target, request_id, role)
-        if change is None:
-            raise
+
+    def _apply_role():
+        try:
+            change = staff_security.set_staff_privilege(
+                supabase_admin, actor_id=admin_id, target_id=target, role=role,
+                request_id=request_id, refusal=_suspended_role_change_refusal,
+            )
+        except staff_security.PrivilegeOutcomeUnknown:
+            # The RPC may have committed before its answer was lost (PC-J66 F05):
+            # its audit row carries this request's id. Found → carry on as a
+            # committed change, so a demotion still revokes; otherwise the 500.
+            change = _committed_role_change(target, request_id, role)
+            if change is None:
+                raise
+        if change.changed:
+            revoke = staff_security.removes_staff_privilege(
+                change.before.get("role"), change.after.get("role"))
+        else:
+            revoke = _demotion_may_be_unrevoked(target, role)
+        return change, revoke
+
+    change, revoke = await asyncio.to_thread(_apply_role)
     sessions_revoked = revoke_error = revoke_audit_id = None
-    if change.changed:
-        revoke = staff_security.removes_staff_privilege(
-            change.before.get("role"), change.after.get("role"))
-    else:
-        revoke = _demotion_may_be_unrevoked(target, role)
     if revoke:
         # A suspended account's role is frozen (FR-019), so a demotion never
         # bans: the demoted account may sign in again under its new role.
