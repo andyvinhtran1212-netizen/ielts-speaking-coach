@@ -16,9 +16,9 @@ import {
 } from '../lib/instructor-grade-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PAGE = readFileSync(join(ROOT, 'app', '(authed-instructor-grade)', 'instructor', 'grade', 'page.tsx'), 'utf8');
-const VIEW = readFileSync(join(ROOT, 'app', '(authed-instructor-grade)', 'instructor', 'grade', 'instructor-grade.tsx'), 'utf8');
-const LAYOUT = readFileSync(join(ROOT, 'app', '(authed-instructor-grade)', 'layout.tsx'), 'utf8');
+const PAGE = readFileSync(join(ROOT, 'app', '(authed-v2-instructor-grade)', 'instructor', 'grade', 'page.tsx'), 'utf8');
+const VIEW = readFileSync(join(ROOT, 'app', '(authed-v2-instructor-grade)', 'instructor', 'grade', 'instructor-grade.tsx'), 'utf8');
+const LAYOUT = readFileSync(join(ROOT, 'app', '(authed-v2-instructor-grade)', 'layout.tsx'), 'utf8');
 const DASHBOARD_MODEL = readFileSync(join(ROOT, 'lib', 'instructor-dashboard-model.mjs'), 'utf8');
 const COMPARE_MODEL = readFileSync(join(ROOT, 'lib', 'instructor-compare-model.mjs'), 'utf8');
 const WORKFLOW = readFileSync(join(ROOT, '..', '.github', 'workflows', 'next-native-browser.yml'), 'utf8');
@@ -93,8 +93,8 @@ describe('/instructor/grade native route contracts', () => {
   test('owns App Router UI, shared renderers, canonical links and no browser confirm', () => {
     assert.match(PAGE, /InstructorGrade/);
     assert.match(LAYOUT, /chrome="none"/);
-    assert.match(LAYOUT, /writing-renderers\.css/);
-    assert.match(LAYOUT, /writing-highlight\.css/);
+    assert.match(LAYOUT, /writing-renderers-v2\.css/);
+    assert.match(LAYOUT, /writing-highlight-v2\.css/);
     assert.match(LAYOUT, /av2FontClass/);
     assert.match(VIEW, /window\.WritingRenderers/);
     assert.match(VIEW, /renderer\(value, \{ isStaffViewer: true \}\)/);
@@ -128,7 +128,7 @@ describe('/instructor/grade native route contracts', () => {
     assert.match(VIEW, /Không xác định được ngân sách phiên bản/);
     assert.match(VIEW, /Chưa xác nhận được review từ hàng chờ/);
     for (const path of [
-      "frontend/app/(authed-instructor-grade)/**",
+      "frontend/app/(authed-v2-instructor-grade)/**",
       'frontend/lib/instructor-grade-model.mjs',
       'frontend/public/css/instructor-grade-next.css',
       'backend/routers/instructor.py',

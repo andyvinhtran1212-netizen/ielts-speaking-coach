@@ -1,0 +1,756 @@
+/*
+ * frontend/styles/av2/writing-renderers-v2.css — v2-tokenized port of frontend/public/css/writing-renderers.css
+ * (Mục 678/680 vòng 2 · D-799 / D-974). Zero raw hex, zero --av-* vars.
+ */
+
+.prose-block {
+  color: var(--av2-ink);
+  font-size: 14.5px;
+  line-height: 1.7;
+  max-width: 70ch;
+}
+.prose-block p { margin-bottom: 0.625rem; }
+
+.empty-state {
+  color: var(--av2-muted);
+  font-style: italic;
+  font-size: 13px;
+}
+
+.subsection-heading {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--av2-muted);
+  margin-bottom: 0.5rem;
+  font-weight: var(--av2-fw-strong);
+}
+
+
+/* ── Generic chips for arrays of labels ──────────────────────────── */
+
+.chip-list { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.chip {
+  padding: 0.25rem 0.625rem;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: var(--av2-fw-regular);
+  line-height: 1.4;
+}
+.chip-success .chip {
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+  border: 1px solid var(--av2-ok);
+}
+.chip-warning .chip {
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  border: 1px solid var(--av2-mark);
+}
+.chip-info .chip {
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+  border: 1px solid var(--av2-accent);
+}
+
+
+/* ── Callouts ────────────────────────────────────────────────────── */
+
+.callout-info,
+.callout-action {
+  padding: 0.75rem 1rem;
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.callout-info {
+  background: var(--av2-tint);
+  border-left: 3px solid var(--av2-accent);
+}
+.callout-action {
+  background: var(--av2-tint);
+  border-left: 3px solid var(--av2-accent);
+}
+.recurring-summary-label {
+  display: block;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  margin-bottom: 0.25rem;
+}
+.callout-label {
+  display: block;
+  font-size: 11px;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-accent);
+  margin-bottom: 0.25rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+
+/* ── Instructor note — teal-tinted highlighted block ─────────────── */
+
+.instructor-note-block {
+  background: var(--av2-tint);
+  border-left: 3px solid var(--av2-accent);
+  padding: 1rem 1.125rem;
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+
+/* ── IELTS criteria cards (4-up grid) ────────────────────────────── */
+
+.criteria-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.625rem;
+}
+.card-criterion {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  padding: 0.875rem 1rem;
+}
+.card-criterion-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.card-criterion-head h3 {
+  font-size: 13.5px;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  line-height: 1.3;
+}
+
+.band-pill {
+  font-size: 1.35rem;
+  font-weight: var(--av2-fw-strong);
+  padding: 0.125rem 0.625rem;
+  border-radius: var(--av2-radius);
+  line-height: 1.2;
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.band-low  { background: var(--av2-error-bg);   color: var(--av2-danger); }
+.band-mid  { background: var(--av2-warn-bg); color: var(--av2-mark); }
+.band-good { background: var(--av2-tint); color: var(--av2-accent); }
+.band-high { background: var(--av2-ok-bg); color: var(--av2-ok); }
+
+.card-criterion .summary {
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--av2-muted);
+  margin-bottom: 0.5rem;
+  line-height: 1.5;
+}
+.card-criterion .feedback {
+  font-size: 13.5px;
+  color: var(--av2-ink);
+  line-height: 1.6;
+}
+
+
+/* ── Mistake cards — severity-coded diff layout ──────────────────── */
+
+.mistake-card {
+  background: var(--av2-surface);
+  border-left: 3px solid var(--av2-mark);
+  border-radius: var(--av2-radius);
+  padding: 0.875rem 1rem;
+  margin-bottom: 0.625rem;
+}
+.mistake-card.mistake-high { border-left-color: var(--av2-danger); }
+.mistake-card.mistake-low  { border-left-color: var(--av2-accent); }
+
+.mistake-header {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 0.625rem;
+  font-size: 11.5px;
+}
+.mistake-type-badge {
+  background: var(--av2-surface);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--av2-radius);
+  color: var(--av2-ink);
+  font-weight: var(--av2-fw-regular);
+}
+.mistake-criterion {
+  color: var(--av2-muted);
+  font-style: italic;
+}
+.mistake-diff { margin-bottom: 0.5rem; }
+.mistake-original,
+.mistake-suggestion {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mistake-original code,
+.mistake-suggestion code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--av2-radius);
+  flex: 1;
+  word-break: break-word;
+}
+.mistake-original code   { color: var(--av2-danger); }
+.mistake-suggestion code { color: var(--av2-ok); }
+
+.diff-label {
+  flex-shrink: 0;
+  width: 3rem;
+  color: var(--av2-muted);
+  font-size: 11px;
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mistake-explanation {
+  color: var(--av2-ink);
+  font-size: 13px;
+  line-height: 1.6;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--av2-rule);
+}
+
+
+/* ── Stat tiles for band trajectory ──────────────────────────────── */
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.625rem;
+}
+.stat-tile {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  padding: 0.875rem;
+  text-align: center;
+}
+.stat-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--av2-muted);
+  margin-bottom: 0.5rem;
+  font-weight: var(--av2-fw-strong);
+}
+.stat-value {
+  font-size: 1.5rem;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  line-height: 1.2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.trend-improving { color: var(--av2-ok); }
+.trend-stable    { color: var(--av2-muted); }
+.trend-declining { color: var(--av2-danger); }
+
+
+/* ── Per-criterion mini stats (band trajectory) ──────────────────── */
+
+.criterion-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+.criterion-mini {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  padding: 0.625rem;
+  text-align: center;
+}
+.criterion-mini-label {
+  font-size: 10.5px;
+  color: var(--av2-muted);
+  margin-bottom: 0.25rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.criterion-mini-value {
+  font-size: 1rem;
+  font-weight: var(--av2-fw-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+
+/* ── Focus-theme card — featured this-week practice ──────────────── */
+
+.focus-theme-card {
+  background: var(--av2-tint);
+  border: 1px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  padding: 1.125rem 1.25rem;
+}
+.focus-theme-eyebrow {
+  font-size: 11.5px;
+  color: var(--av2-accent);
+  font-weight: var(--av2-fw-strong);
+  margin-bottom: 0.375rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.focus-theme-title {
+  font-size: 1.05rem;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  margin-bottom: 0.5rem;
+  line-height: 1.35;
+}
+.focus-theme-why {
+  font-size: 13.5px;
+  color: var(--av2-ink);
+  line-height: 1.65;
+  margin-bottom: 0.875rem;
+}
+.focus-theme-action {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--av2-radius);
+}
+.focus-theme-action .action-label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-accent);
+  margin-bottom: 0.25rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.focus-theme-action p {
+  color: var(--av2-ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+
+/* ── Issue cards — pattern + count + examples ────────────────────── */
+
+.issue-card {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  padding: 0.75rem 0.875rem;
+}
+.issue-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.issue-pattern {
+  font-size: 13px;
+  color: var(--av2-ink);
+  font-weight: var(--av2-fw-regular);
+}
+.issue-count {
+  font-size: 11.5px;
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--av2-radius);
+  font-weight: var(--av2-fw-strong);
+}
+.issue-examples {
+  margin-top: 0.5rem;
+  padding-left: 0;
+  list-style: none;
+}
+.issue-examples li {
+  margin-bottom: 0.25rem;
+  font-size: 12.5px;
+  color: var(--av2-muted);
+}
+.issue-examples code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--av2-radius);
+}
+
+
+/* ── Complexity meter — text indicator ───────────────────────────── */
+
+.complexity-meter {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--av2-radius);
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+}
+.complexity-label {
+  color: var(--av2-muted);
+  font-size: 13px;
+}
+.complexity-value { font-weight: var(--av2-fw-strong); }
+.complexity-balanced { color: var(--av2-ok); }
+.complexity-needs_more_simple,
+.complexity-needs_more_complex { color: var(--av2-mark); }
+
+
+/* ── Takeaway 2-column grid ──────────────────────────────────────── */
+
+.takeaway-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.875rem;
+}
+.takeaway-block {
+  border-radius: var(--av2-radius);
+  padding: 0.875rem 1rem;
+}
+.takeaway-success {
+  background: var(--av2-ok-bg);
+  border-left: 3px solid var(--av2-ok);
+}
+.takeaway-warning {
+  background: var(--av2-warn-bg);
+  border-left: 3px solid var(--av2-mark);
+}
+.takeaway-heading {
+  font-size: 13px;
+  font-weight: var(--av2-fw-strong);
+  margin-bottom: 0.5rem;
+}
+.takeaway-success .takeaway-heading { color: var(--av2-ok); }
+.takeaway-warning .takeaway-heading { color: var(--av2-mark); }
+.takeaway-list {
+  padding-left: 1.125rem;
+  list-style: disc;
+}
+.takeaway-list li {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--av2-ink);
+  margin-bottom: 0.25rem;
+}
+
+
+/* ── AI-content likelihood gauge ─────────────────────────────────── */
+
+.likelihood-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.625rem;
+}
+.likelihood-label {
+  font-size: 11.5px;
+  color: var(--av2-muted);
+  flex-shrink: 0;
+  min-width: 8rem;
+}
+.likelihood-track {
+  flex: 1;
+  height: 8px;
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.likelihood-fill {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+.likelihood-low  { background: var(--av2-ok); }
+.likelihood-mid  { background: var(--av2-mark); }
+.likelihood-high { background: var(--av2-danger); }
+.likelihood-pct {
+  font-size: 13px;
+  font-weight: var(--av2-fw-strong);
+  flex-shrink: 0;
+  min-width: 3rem;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+
+/* ── Idea-development paragraph cards ────────────────────────────── */
+
+.idea-card {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-left: 3px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  padding: 0.75rem 0.875rem;
+  margin-bottom: 0.625rem;
+}
+.idea-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.idea-paragraph-tag {
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--av2-radius);
+  font-size: 11px;
+  font-weight: var(--av2-fw-strong);
+}
+.idea-issue {
+  font-size: 13px;
+  color: var(--av2-mark);
+  font-weight: var(--av2-fw-regular);
+}
+.idea-row {
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin-bottom: 0.25rem;
+  color: var(--av2-ink);
+}
+.idea-row strong {
+  display: inline-block;
+  min-width: 5.5rem;
+  font-weight: var(--av2-fw-regular);
+  color: var(--av2-muted);
+}
+
+
+/* ── Coherence list rows ─────────────────────────────────────────── */
+
+.coherence-card {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-left: 3px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  padding: 0.75rem 0.875rem;
+  margin-bottom: 0.5rem;
+}
+.coherence-card-head {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.coherence-location {
+  background: var(--av2-tint);
+  color: var(--av2-accent);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--av2-radius);
+  font-size: 11px;
+  font-weight: var(--av2-fw-strong);
+}
+.coherence-issue {
+  color: var(--av2-mark);
+  font-size: 13px;
+  font-weight: var(--av2-fw-regular);
+}
+.coherence-explain {
+  color: var(--av2-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.coherence-suggest {
+  font-size: 12.5px;
+  color: var(--av2-ok);
+  line-height: 1.55;
+  margin-top: 0.375rem;
+}
+
+
+/* ── Counterargument feedback ────────────────────────────────────── */
+
+.counter-block {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-left: 3px solid var(--av2-mark);
+  padding: 0.875rem 1rem;
+  border-radius: var(--av2-radius);
+}
+.counter-status {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+.counter-pill {
+  padding: 0.125rem 0.625rem;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: var(--av2-fw-strong);
+}
+.counter-pill.present {
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+}
+.counter-pill.absent {
+  background: var(--av2-warn-bg);
+  color: var(--av2-mark);
+}
+
+
+/* ── Lexical word-upgrade rows ───────────────────────────────────── */
+
+.lexical-card {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  padding: 0.75rem 0.875rem;
+  margin-bottom: 0.5rem;
+}
+.lexical-row {
+  display: flex;
+  gap: 0.625rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.lexical-original {
+  color: var(--av2-danger);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--av2-error-bg);
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--av2-radius);
+}
+.lexical-arrow {
+  color: var(--av2-muted);
+  font-size: 13px;
+}
+.lexical-upgrade {
+  color: var(--av2-ok);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--av2-ok-bg);
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--av2-radius);
+}
+.lexical-explain {
+  font-size: 12.5px;
+  color: var(--av2-ink);
+  line-height: 1.55;
+  margin-top: 0.375rem;
+}
+
+
+/* ── Improved-essay block — same font as original essay ──────────── */
+
+.essay-improved-block {
+  background: var(--av2-tint);
+  border: 1px solid var(--av2-accent);
+  border-left: 3px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  padding: 1rem 1.125rem;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--av2-ink);
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+
+/* ── Lexical simple-map render (word → suggestion) ───────────────── */
+
+.lexical-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.lexical-list .lexical-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+}
+.lexical-list .lexical-original,
+.lexical-list .lexical-upgrade {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--av2-radius);
+  font-size: 13px;
+}
+.lexical-list .lexical-original {
+  background: var(--av2-error-bg);
+  color: var(--av2-danger);
+}
+.lexical-list .lexical-upgrade {
+  background: var(--av2-ok-bg);
+  color: var(--av2-ok);
+  flex: 1;
+  min-width: 200px;
+}
+
+
+/* ── Sprint 2.7b — Deep tier sentenceRewrites (Pass 3 output) ────── */
+
+.rewrite-card {
+  background: var(--av2-surface);
+  border: 1px solid var(--av2-rule);
+  border-left: 3px solid var(--av2-mark);    /* matches .tier-deep accent */
+  border-radius: var(--av2-radius);
+  padding: 0.875rem 1rem;
+  margin-bottom: 0.625rem;
+}
+.rewrite-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 13.5px;
+  line-height: 1.6;
+  margin-bottom: 0.25rem;
+}
+.rewrite-label {
+  flex-shrink: 0;
+  width: 4.5rem;
+  font-size: 11px;
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--av2-muted);
+}
+.rewrite-text {
+  flex: 1;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+}
+.rewrite-original .rewrite-text { color: var(--av2-danger); }
+.rewrite-improved .rewrite-text { color: var(--av2-ok); }
+.rewrite-rationale {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--av2-rule);
+  color: var(--av2-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+
+/* ── Mobile collapse ─────────────────────────────────────────────── */
+
+@media (max-width: 1024px) {
+  .criteria-grid       { grid-template-columns: 1fr; }
+  .stat-grid           { grid-template-columns: 1fr; }
+  .criterion-mini-grid { grid-template-columns: repeat(2, 1fr); }
+  .takeaway-grid       { grid-template-columns: 1fr; }
+  .rewrite-row         { flex-direction: column; }
+  .rewrite-label       { width: auto; }
+}

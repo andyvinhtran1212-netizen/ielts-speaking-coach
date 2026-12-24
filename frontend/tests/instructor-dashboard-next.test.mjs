@@ -31,9 +31,9 @@ import {
 } from '../lib/instructor-dashboard-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PAGE = readFileSync(join(ROOT, 'app', '(authed-instructor)', 'instructor', 'page.tsx'), 'utf8');
-const VIEW = readFileSync(join(ROOT, 'app', '(authed-instructor)', 'instructor', 'instructor-dashboard.tsx'), 'utf8');
-const LAYOUT = readFileSync(join(ROOT, 'app', '(authed-instructor)', 'layout.tsx'), 'utf8');
+const PAGE = readFileSync(join(ROOT, 'app', '(authed-v2-instructor)', 'instructor', 'page.tsx'), 'utf8');
+const VIEW = readFileSync(join(ROOT, 'app', '(authed-v2-instructor)', 'instructor', 'instructor-dashboard.tsx'), 'utf8');
+const LAYOUT = readFileSync(join(ROOT, 'app', '(authed-v2-instructor)', 'layout.tsx'), 'utf8');
 const CSS = readFileSync(join(ROOT, 'public', 'css', 'instructor-next.css'), 'utf8');
 
 describe('/instructor native dashboard model', () => {

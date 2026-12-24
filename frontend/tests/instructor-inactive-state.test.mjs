@@ -9,16 +9,16 @@ import {
   INSTRUCTOR_INACTIVE_DETAIL,
   INSTRUCTOR_INACTIVE_TITLE,
   isInstructorInactiveError,
-} from '../app/(authed-instructor)/instructor/instructor-inactive-model.mjs';
+} from '../app/(authed-v2-instructor)/instructor/instructor-inactive-model.mjs';
 
 // ADMINAAL2-0032 FR-014 (T011). Rendered behaviour of the three clients lives
 // in tests/react/instructor-inactive-state.test.tsx.
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BACKEND_GATE = readFileSync(join(ROOT, '..', 'backend', 'services', 'activation_gate.py'), 'utf8');
 const CLIENTS = [
-  ['(authed-instructor)', 'instructor', 'instructor-dashboard.tsx'],
-  ['(authed-instructor-grade)', 'instructor', 'grade', 'instructor-grade.tsx'],
-  ['(authed-instructor-compare)', 'instructor', 'compare', 'instructor-compare.tsx'],
+  ['(authed-v2-instructor)', 'instructor', 'instructor-dashboard.tsx'],
+  ['(authed-v2-instructor-grade)', 'instructor', 'grade', 'instructor-grade.tsx'],
+  ['(authed-v2-instructor-compare)', 'instructor', 'compare', 'instructor-compare.tsx'],
 ].map((parts) => [parts.at(-1), readFileSync(join(ROOT, 'app', ...parts), 'utf8')]);
 
 describe('inactive 403 detection', () => {

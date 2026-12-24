@@ -3,11 +3,12 @@ import Script from 'next/script';
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
+import '@/styles/av2/writing-renderers-v2.css';
 import { av2FontClass } from '@/styles/av2/fonts';
 import { AuthedShell } from '@/components/authed-shell';
 
 // Mục 680 · D-799 / D-974: outside admin frame, self-load v2 fonts and .av2-root.
-// Keep writing-renderers.css for the JS preview renderer.
+// Load v2-tokenized writing-renderers CSS (no legacy /css/ link).
 export default function InstructorCompareLayout({ children }: { children: ReactNode }) {
   return (
     <AuthedShell
@@ -19,7 +20,6 @@ export default function InstructorCompareLayout({ children }: { children: ReactN
       bodyClass={`av2-root av2-body ${av2FontClass}`}
       extraScripts={<Script src="/js/writing-renderers.js" strategy="afterInteractive" />}
     >
-      <link rel="stylesheet" href="/css/writing-renderers.css" />
       <div className={`av2-root ${av2FontClass}`}>{children}</div>
     </AuthedShell>
   );

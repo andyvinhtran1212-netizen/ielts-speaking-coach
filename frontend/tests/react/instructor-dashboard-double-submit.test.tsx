@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
+import { InstructorDashboard } from '@/app/(authed-v2-instructor)/instructor/instructor-dashboard';
 
 // PC-J114 (PC-J100 step c): `pending` is React state read from the submit
 // handler's closure, so two submits before the next render both passed it and

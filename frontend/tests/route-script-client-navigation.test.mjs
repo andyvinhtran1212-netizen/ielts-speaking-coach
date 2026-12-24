@@ -8,7 +8,7 @@ const frontend = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const ROUTE_SCRIPTS = [
   ['app/(authed-home)/layout.tsx', ['/js/speaking-debt.js']],
-  ['app/(authed-instructor-compare)/layout.tsx', ['/js/writing-renderers.js']],
+  ['app/(authed-v2-instructor-compare)/layout.tsx', ['/js/writing-renderers.js']],
   ['app/(authed-listening-dictation)/layout.tsx', ['/js/components/audio-player.js']],
   ['app/(authed-listening-player)/layout.tsx', ['/js/mock-exam-hook.js']],
   ['app/(authed-listening-practice-run)/layout.tsx', ['/js/components/audio-player.js']],
@@ -36,7 +36,7 @@ const ORDERED_ROUTE_SCRIPTS = [
   ['app/(authed-admin-reading-preview)/layout.tsx', 3],
   ['app/(authed-admin-writing-grade)/layout.tsx', 3],
   ['app/(authed-admin-writing-tips)/layout.tsx', 3],
-  ['app/(authed-instructor-grade)/layout.tsx', 2],
+  ['app/(authed-v2-instructor-grade)/layout.tsx', 2],
   ['app/(authed-listening)/listening/(standalone-exercises)/layout.tsx', 2],
   ['app/(authed-listening-review)/layout.tsx', 2],
   ['app/(authed-my-class)/layout.tsx', 4],

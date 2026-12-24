@@ -30,7 +30,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
   InstructorInactiveState,
   useInstructorInactiveGuard,
-} from '@/app/(authed-instructor)/instructor/instructor-inactive';
+} from '@/app/(authed-v2-instructor)/instructor/instructor-inactive';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import styles from './instructor-grade.module.css';
 

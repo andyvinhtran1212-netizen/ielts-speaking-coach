@@ -481,8 +481,8 @@
 }
 
 .bannerWarning.bannerWarning {
-  border-color: var(--av2-mark);
-  background: var(--av2-warn-bg);
+  border-color: color-mix(in srgb, var(--av2-highlight) 70%, var(--av2-ink));
+  background: color-mix(in srgb, var(--av2-highlight) 42%, var(--av2-surface));
   color: var(--av2-ink);
 }
 

@@ -1,0 +1,111 @@
+/*
+ * frontend/styles/av2/writing-highlight-v2.css — v2-tokenized port of frontend/public/css/writing-highlight.css
+ * (Mục 678/680 vòng 2 · D-799 / D-974). Zero raw hex, zero --av-* vars.
+ */
+
+/* Per-type accent — one custom prop drives underline, ring, and popover bar. */
+.wh-mark.wh-type-grammar     { --wh-accent: var(--av2-mark); }
+.wh-mark.wh-type-spelling    { --wh-accent: var(--av2-danger); }
+.wh-mark.wh-type-lexical     { --wh-accent: var(--av2-accent); }
+.wh-mark.wh-type-coherence   { --wh-accent: var(--av2-accent); }
+.wh-mark.wh-type-punctuation { --wh-accent: var(--av2-muted); }
+.wh-mark.wh-type-other       { --wh-accent: var(--av2-muted); }
+
+.wh-mark {
+  --wh-accent: var(--av2-muted);
+  background: transparent;
+  color: inherit;                       /* keep the essay's own colour */
+  text-decoration: underline wavy var(--wh-accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  border-radius: var(--av2-radius);
+  padding: 0 1px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.wh-mark:hover,
+.wh-mark:focus-visible {
+  background: color-mix(in srgb, var(--wh-accent) 16%, transparent);
+}
+
+.wh-mark:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--wh-accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* ── Popover ──────────────────────────────────────────────────────── */
+
+.wh-popover {
+  position: fixed;
+  z-index: 2000;
+  max-width: min(22rem, calc(100vw - 1rem));
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  border: 1px solid var(--av2-control-border);
+  border-left: 3px solid var(--wh-accent, var(--av2-muted));
+  border-radius: var(--av2-radius);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  padding: 0.7rem 0.85rem;
+  font-size: var(--av2-fs-13);
+  line-height: var(--av2-lh-body);
+  animation: wh-pop-in 150ms ease;
+}
+
+.wh-popover[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wh-popover { animation: none; }
+}
+
+.wh-popover.wh-type-grammar     { --wh-accent: var(--av2-mark); }
+.wh-popover.wh-type-spelling    { --wh-accent: var(--av2-danger); }
+.wh-popover.wh-type-lexical     { --wh-accent: var(--av2-accent); }
+.wh-popover.wh-type-coherence   { --wh-accent: var(--av2-accent); }
+.wh-popover.wh-type-punctuation { --wh-accent: var(--av2-muted); }
+.wh-popover.wh-type-other       { --wh-accent: var(--av2-muted); }
+
+@keyframes wh-pop-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.wh-popover__type {
+  display: inline-block;
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--wh-accent);
+  margin-bottom: 0.4rem;
+}
+
+.wh-popover__diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--av2-fs-13);
+  margin-bottom: 0.45rem;
+}
+
+.wh-popover__from {
+  color: var(--av2-danger);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--av2-danger) 65%, transparent);
+}
+
+.wh-popover__arrow { color: var(--av2-muted); }
+
+.wh-popover__to {
+  color: var(--av2-ok);
+  font-weight: var(--av2-fw-strong);
+}
+
+.wh-popover__explain {
+  margin: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  line-height: 1.65;
+}

@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
-import { InstructorCompare } from '@/app/(authed-instructor-compare)/instructor/compare/instructor-compare';
-import { InstructorGrade } from '@/app/(authed-instructor-grade)/instructor/grade/instructor-grade';
+import { InstructorDashboard } from '@/app/(authed-v2-instructor)/instructor/instructor-dashboard';
+import { InstructorCompare } from '@/app/(authed-v2-instructor-compare)/instructor/compare/instructor-compare';
+import { InstructorGrade } from '@/app/(authed-v2-instructor-grade)/instructor/grade/instructor-grade';
 import { MIX_CRITERIA } from '@/lib/instructor-compare-model.mjs';
 
 // ADMINAAL2-0032 FR-014 (T011): an instructor suspended while a page is open

@@ -142,3 +142,24 @@ it('renders inside av2-root with one h1 and preserves exact write endpoints and 
 
   expect(postWith).toHaveBeenCalledTimes(5);
 });
+
+it('keeps error banner visible with no auto-dismiss timer until the next action', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    postWith.mockRejectedValueOnce(new Error('máy chủ bận'));
+    render(<AdminSpeakingSessions />);
+
+    const detailDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Repair câu lỗi' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Repair các câu lỗi?' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Repair session' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Không hoàn tất thao tác: máy chủ bận');
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(screen.getByRole('alert').textContent).toContain('Không hoàn tất thao tác: máy chủ bận');
+  } finally {
+    vi.useRealTimers();
+  }
+});

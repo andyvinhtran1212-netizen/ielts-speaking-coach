@@ -1410,3 +1410,11 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Speaking sessions error banner persistence — 2026-12-24 (Mục 678 vòng 2 / D-799)
+
+`/admin/speaking/sessions` migrated to `AdminV2StatusBanner`. Per `TESTPOLICY-0057`, the `speaking-sessions` portion of the source-reading regex in `admin-toast.test.mjs` was retired (`writing-queue` kept unchanged) and replaced by an executed check:
+
+| Retired source check | Replacement (renders `AdminSpeakingSessions` in Vitest) |
+|---|---|
+| `frontend/tests/admin-toast.test.mjs` `admin-speaking-sessions.tsx` `<StatusBanner banner={banner} />` / no `setTimeout` regex | `frontend/tests/react/admin-speaking-sessions-v2-writes.test.tsx` "keeps error banner visible with no auto-dismiss timer until the next action" (advances fake timers 10 s after a failed repair POST and asserts the `role="alert"` banner remains visible) |

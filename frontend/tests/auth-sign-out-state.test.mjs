@@ -116,7 +116,7 @@ test('the chrome logout records, revokes, then purges before announcing and navi
 });
 
 test('other sign-out paths purge too; /login skips /auth/me for a signed-out session', () => {
-  const instructor = read('app', '(authed-instructor)', 'instructor', 'instructor-dashboard.tsx');
+  const instructor = read('app', '(authed-v2-instructor)', 'instructor', 'instructor-dashboard.tsx');
   const signOut = instructor.slice(instructor.indexOf('const signOut = async'));
   assert.ok(signOut.indexOf('rememberSignedOutSession(client)') < signOut.indexOf('auth?.signOut?.()')
     && signOut.indexOf('auth?.signOut?.()') < signOut.indexOf('clearPersistedAuthSession()')

@@ -84,19 +84,16 @@ describe('migration — mechanical, timing preserved', () => {
       assert.doesNotMatch(src, /(?<![.\w])confirm\(/, f.at(-1));
     }
   });
-  // The Next speaking-sessions and writing-queue pages keep the banner until the
-  // next action (no 5 s auto-dismiss); errors still persist.
-  test('Next speaking-sessions + writing-queue report through StatusBanner, no timer', () => {
-    for (const f of [
-      ['app', '(authed-admin)', '(speaking-sessions)', 'admin', 'speaking', 'sessions', 'admin-speaking-sessions.tsx'],
-      ['app', '(authed-admin-writing-queue)', 'admin', 'writing', 'queue', 'admin-writing-queue.tsx'],
-    ]) {
-      const src = read(...f);
-      assert.match(src, /<StatusBanner banner=\{banner\} \/>/, f.at(-1));
-      assert.match(src, /setBanner\(\{ kind: 'error', text: /, f.at(-1));
-      assert.doesNotMatch(src, /setTimeout\(\(\) => \{?\s*setBanner\(null\);?\s*\}?, \d+\)/, f.at(-1));
-      assert.doesNotMatch(src, /(?<![.\w])alert\(/, f.at(-1));
-    }
+  // The Next writing-queue page keeps the banner until the next action (no 5 s
+  // auto-dismiss); errors still persist. speaking-sessions migrated to
+  // AdminV2StatusBanner and is verified behaviorally in
+  // tests/react/admin-speaking-sessions-v2-writes.test.tsx (TESTPOLICY-0057).
+  test('Next writing-queue reports through StatusBanner, no timer', () => {
+    const src = read('app', '(authed-admin-writing-queue)', 'admin', 'writing', 'queue', 'admin-writing-queue.tsx');
+    assert.match(src, /<StatusBanner banner=\{banner\} \/>/, 'admin-writing-queue.tsx');
+    assert.match(src, /setBanner\(\{ kind: 'error', text: /, 'admin-writing-queue.tsx');
+    assert.doesNotMatch(src, /setTimeout\(\(\) => \{?\s*setBanner\(null\);?\s*\}?, \d+\)/, 'admin-writing-queue.tsx');
+    assert.doesNotMatch(src, /(?<![.\w])alert\(/, 'admin-writing-queue.tsx');
   });
   test('persist preserved: overview load error stays until the next load', () => {
     const o = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');

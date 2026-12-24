@@ -8,7 +8,7 @@ import { AdminVocabularySetEditor } from '@/app/(authed-admin)/(vocab)/admin/voc
 import { AdminVocabPilotMetrics } from '@/app/(authed-admin)/(vocab)/admin/vocab/pilot-metrics/admin-vocab-pilot-metrics';
 import { AdminVocabStats } from '@/app/(authed-admin)/(vocab)/admin/vocab/stats/admin-vocab-stats';
 import { AdminWritingGradeBehavior } from '@/app/(authed-admin-writing-grade)/admin/writing/grade/writing-grade-behavior';
-import { InstructorGrade } from '@/app/(authed-instructor-grade)/instructor/grade/instructor-grade';
+import { InstructorGrade } from '@/app/(authed-v2-instructor-grade)/instructor/grade/instructor-grade';
 
 const nav = vi.hoisted(() => ({
   params: new URLSearchParams({ essay_id: 'essay-s081' }),

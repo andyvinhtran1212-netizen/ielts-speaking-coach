@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
+import { InstructorDashboard } from '@/app/(authed-v2-instructor)/instructor/instructor-dashboard';
 
 const MOCK_IDENTITY = { id: 'teacher-1', role: 'instructor', email: 'teacher1@example.com' };
 

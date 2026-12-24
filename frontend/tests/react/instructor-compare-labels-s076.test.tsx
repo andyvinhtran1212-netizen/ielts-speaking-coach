@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { InstructorCompare } from '@/app/(authed-instructor-compare)/instructor/compare/instructor-compare';
+import { InstructorCompare } from '@/app/(authed-v2-instructor-compare)/instructor/compare/instructor-compare';
 import { MIX_CRITERIA } from '@/lib/instructor-compare-model.mjs';
 
 vi.mock('@/lib/auth/auth-provider', () => ({

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
+import { InstructorDashboard } from '@/app/(authed-v2-instructor)/instructor/instructor-dashboard';
 
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'admin-s105' } }),

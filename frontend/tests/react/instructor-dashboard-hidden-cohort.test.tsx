@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
+import { InstructorDashboard } from '@/app/(authed-v2-instructor)/instructor/instructor-dashboard';
 
 // PC-J215: with staging test-data hiding on, /instructor/cohorts drops QA
 // classes while students and codes keep their cohort_id, flagged

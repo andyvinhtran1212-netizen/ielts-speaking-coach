@@ -78,6 +78,10 @@ const detail = {
 const originalApi = Object.getOwnPropertyDescriptor(window, 'api');
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminV2Dialog uses native <dialog>).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   mockState.search = '';
   mockState.replace.mockReset();
   mockState.getSessions.mockReset().mockResolvedValue([row]);

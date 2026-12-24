@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { InstructorGrade } from '@/app/(authed-instructor-grade)/instructor/grade/instructor-grade';
+import { InstructorGrade } from '@/app/(authed-v2-instructor-grade)/instructor/grade/instructor-grade';
 
 const nav = vi.hoisted(() => ({ params: new URLSearchParams() }));
 

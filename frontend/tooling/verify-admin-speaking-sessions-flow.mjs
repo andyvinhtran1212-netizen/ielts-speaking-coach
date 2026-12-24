@@ -65,7 +65,7 @@ await page.getByRole('heading', { name: 'Sessions & grading', exact: true }).wai
 await page.getByRole('dialog').waitFor();
 check('admin gate, filter URL và deep-link đều chạy', requests.some((item) => item.path === '/auth/me') && requests.some((item) => item.path === '/admin/sessions' && item.search.includes('mode=test_part')) && detailReads >= 1 && new URL(page.url()).searchParams.get('session') === 's1');
 check('hostile text render thành text, không tạo node hay script', await page.locator('.ass-detail-dialog img').count() === 0 && await page.locator('.ass-detail-dialog script').count() === 0 && await page.evaluate(() => !window.__sessionsXss));
-check('unsafe audio URL bị loại nhưng storage truth vẫn hiện', await page.getByText('Audio có trong storage nhưng chưa lấy được URL phát an toàn.', { exact: true }).count() === 1 && await page.locator('audio').count() === 0);
+check('unsafe audio URL bị loại nhưng storage truth vẫn hiện', await page.getByText(/Audio có trong storage nhưng chưa lấy được URL phát an toàn\./).count() === 1 && await page.locator('audio').count() === 0);
 
 await page.keyboard.press('Escape');
 await page.waitForURL((url) => !url.searchParams.has('session'));
@@ -86,7 +86,7 @@ await page.getByRole('button', { name: 'Kiểm tra' }).click();
 await page.getByRole('dialog').waitFor();
 const readsBeforeRepair = { list: listReads, detail: detailReads };
 await page.getByRole('button', { name: 'Repair câu lỗi' }).click();
-check('confirm dialog không chồng hai aria-modal', await page.getByRole('dialog').count() === 1 && await page.getByRole('dialog', { name: 'Repair các câu lỗi?' }).count() === 1);
+check('confirm dialog không chồng hai aria-modal', await page.getByRole('dialog').count() === 0 && await page.getByRole('alertdialog').count() === 1 && await page.getByRole('alertdialog', { name: 'Repair các câu lỗi?' }).count() === 1);
 await page.getByRole('button', { name: 'Repair session' }).click();
 await page.getByText(/Regrade chỉ hoàn tất một phần.*Session vẫn cần được kiểm tra/).waitFor();
 check('partial repair báo lỗi và canonical readback cả detail/list', listReads > readsBeforeRepair.list && detailReads > readsBeforeRepair.detail && await page.getByText('Chấm lỗi', { exact: true }).count() >= 1);
