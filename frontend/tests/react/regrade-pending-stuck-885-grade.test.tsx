@@ -96,3 +96,19 @@ it('shows warning when pending_regrade_request_error is true and still allows de
     { method: 'google_docs_paste', hide_subbands: false },
   ));
 });
+
+it('puts each sentence of the confirm text on its own line and says so when the request stays open', async () => {
+  const get = vi.fn().mockResolvedValue(makeEssay({
+    pending_regrade_request: { id: REQ_ID, essay_id: 'essay-885', reason: 'Lý do không có dấu chấm', status: 'pending', created_at: '2026-12-21T08:00:00+00:00' },
+  }));
+  const post = vi.fn().mockResolvedValue({ essay_id: 'essay-885', status: 'delivered', regrade_request_closed: false });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+  render(<AdminWritingGradeBehavior />);
+
+  fireEvent.click(await screen.findByRole('button', { name: '✓ Trả bài cho học viên' }));
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.querySelectorAll('p br')).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Trả bài' }));
+  expect(await screen.findByText(/yêu cầu chấm lại chưa đóng theo/)).toBeTruthy();
+});

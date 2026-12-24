@@ -95,13 +95,16 @@ class _FakeQuery:
 
     def execute(self):
         self._db.ops.append((self._table, self._op, self._payload))
-        if self._table in self._db.raise_tables:
+        if self._table in self._db.raise_tables or (self._op == "update" and self._table in self._db.raise_update_tables):
             raise RuntimeError(f"boom:{self._table}")
         rows = self._db.tables.setdefault(self._table, [])
         matched = [r for r in rows if self._matches(r)]
         if self._op == "select":
             return SimpleNamespace(data=[dict(r) for r in matched])
         # update
+        if self._db.before_update:
+            self._db.before_update(self._table, rows)
+            matched = [r for r in rows if self._matches(r)]
         if self._table in self._db.empty_update_tables:
             return SimpleNamespace(data=[])
         updated = []
@@ -116,7 +119,9 @@ class _FakeDB:
         self.tables = {k: [dict(r) for r in v] for k, v in tables.items()}
         self.ops: list[tuple[str, str, dict | None]] = []
         self.raise_tables: set[str] = set()
+        self.raise_update_tables: set[str] = set()
         self.empty_update_tables: set[str] = set()
+        self.before_update = None
         self.rpc_handler = rpc_handler
         self.rpc_calls: list[tuple[str, dict]] = []
 
@@ -437,3 +442,102 @@ def test_instructor_deliver_sealed_mock_does_not_touch_regrade_request():
             )
     assert exc.value.code == "mock_sealed"
     assert db.tables["essay_regrade_requests"][0]["status"] == "pending"
+
+
+@pytest.mark.parametrize("essay_status", ["delivered", "grading", "graded"])
+def test_essay_not_reviewed_never_touches_the_request(essay_status):
+    db = _FakeDB(
+        _base_tables(essay_status=essay_status),
+        rpc_handler=lambda *_a: [{"ok": False, "reason": "not_reviewed", "status": essay_status}],
+    )
+    with (
+        patch.object(admin_writing, "supabase_admin", db),
+        patch.object(regrade_helper, "supabase_admin", db),
+    ):
+        out = admin_writing._deliver_essay(
+            ESSAY_ID, "google_docs_paste", False, actor_id=ADMIN_ID, regrade_request_id=REQ_ID,
+        )
+    assert out["ok"] is False
+    assert not [op for op in db.ops if op[0] == "essay_regrade_requests" and op[1] == "update"]
+
+
+def test_promote_write_error_stops_the_delivery():
+    db = _FakeDB(_base_tables(), rpc_handler=_deliver_rpc_ok)
+    db.raise_update_tables.add("essay_regrade_requests")
+    with (
+        patch.object(admin_writing, "supabase_admin", db),
+        patch.object(regrade_helper, "supabase_admin", db),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            admin_writing._deliver_essay(
+                ESSAY_ID, "google_docs_paste", False, actor_id=ADMIN_ID, regrade_request_id=REQ_ID,
+            )
+    assert exc.value.status_code == 500
+    assert db.rpc_calls == []
+
+
+def test_mark_fulfilled_loses_to_a_decision_made_in_another_tab():
+    db = _FakeDB(_base_tables(essay_status="delivered", delivered_at="2026-12-21T10:00:00+00:00"))
+
+    def reject_first(table, rows):
+        if table == "essay_regrade_requests":
+            rows[0]["status"] = "rejected"
+
+    db.before_update = reject_first
+    with patch.object(admin_writing_regrade, "supabase_admin", db):
+        with pytest.raises(HTTPException) as exc:
+            admin_writing_regrade._mark_fulfilled_sync(UUID(REQ_ID), {"id": ADMIN_ID})
+    assert exc.value.status_code == 409
+    assert db.tables["essay_regrade_requests"][0]["status"] == "rejected"
+
+
+def test_admin_deliver_route_passes_the_request_id_on(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    async def admin(*_a, **_kw):
+        return {"id": ADMIN_ID, "role": "admin"}
+
+    seen = {}
+
+    def deliver(essay_id, *_a, regrade_request_id=None, **_kw):
+        seen["id"] = regrade_request_id
+        return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None, "regrade_request_closed": True}
+
+    async def observed(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(admin_writing, "require_admin", admin)
+    monkeypatch.setattr(admin_writing, "_deliver_essay", deliver)
+    monkeypatch.setattr(admin_writing, "observe_writing_batch", observed)
+    res = TestClient(app).post(
+        f"/admin/writing/essays/{ESSAY_ID}/mark-delivered",
+        json={"method": "google_docs_paste", "regrade_request_id": REQ_ID},
+    )
+    assert res.status_code == 200, res.text
+    assert seen["id"] == REQ_ID
+    assert res.json()["regrade_request_closed"] is True
+
+
+def test_instructor_queue_deliver_route_passes_the_request_id_on(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+    import routers.admin_instructor_queue as queue
+
+    async def admin(*_a, **_kw):
+        return {"id": ADMIN_ID, "role": "admin"}
+
+    seen = {}
+
+    def deliver(*_a, regrade_request_id=None, **_kw):
+        seen["id"] = str(regrade_request_id)
+        raise instructor_workflow.ConflictError("stop here")
+
+    monkeypatch.setattr(queue, "require_admin", admin)
+    monkeypatch.setattr(queue.instructor_workflow, "deliver", deliver)
+    res = TestClient(app).post(
+        f"/admin/instructor/reviews/{REVIEW_ID}/deliver",
+        json={"instructor_note": None, "regrade_request_id": REQ_ID},
+    )
+    assert res.status_code == 409, res.text
+    assert seen["id"] == REQ_ID

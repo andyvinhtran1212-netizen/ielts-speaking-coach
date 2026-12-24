@@ -1199,6 +1199,19 @@ function LearnerWritingContextPanel({
   );
 }
 
+/** Confirm text plus, on their own lines, the learner's regrade reason and what delivering tells them. */
+function withRegradeNote(text: string, request: any, delivering: boolean) {
+  if (!request || typeof request !== 'object') return text;
+  return (
+    <>
+      {text}
+      <br />
+      {`Yêu cầu chấm lại (${formatDate(request.created_at)}): ${request.reason || ''}`}
+      {delivering ? <><br />Trả bài sẽ báo học viên là bài đã được chấm lại theo yêu cầu.</> : null}
+    </>
+  );
+}
+
 export function AdminWritingGradeBehavior({
   resolveLiveHref,
   frameV2 = true,
@@ -1793,7 +1806,8 @@ export function AdminWritingGradeBehavior({
           ...(result.regrade_request_closed ? { pending_regrade_request: null } : {}),
         },
       }));
-      setMessage('success', 'Đã trả bài cho học viên.');
+      if (regradeRequestId && !result.regrade_request_closed) setMessage('warn', 'Đã trả bài cho học viên, nhưng yêu cầu chấm lại chưa đóng theo. Bạn kiểm tra ở trang Yêu cầu chấm lại.');
+      else setMessage('success', 'Đã trả bài cho học viên.');
     } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
   };
   const deliver = () => {
@@ -1837,8 +1851,9 @@ export function AdminWritingGradeBehavior({
     try {
       const payload: Record<string, unknown> = { instructor_note: note || null };
       if (regradeRequestId) payload.regrade_request_id = regradeRequestId;
-      await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, payload));
-      setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
+      const delivered = await runMutation('instructor-deliver', () => window.api.post<any>(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, payload));
+      if (regradeRequestId && !delivered.regrade_request_closed) setMessage('warn', 'Đã deliver, nhưng yêu cầu chấm lại chưa đóng theo. Bạn kiểm tra ở trang Yêu cầu chấm lại.');
+      else setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
       setReloadToken((value) => value + 1);
     } catch (caught) {
       setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
@@ -2196,11 +2211,11 @@ export function AdminWritingGradeBehavior({
           confirmAction?.kind === 'save-before'
             ? 'Bạn có thay đổi chưa lưu. Hệ thống sẽ lưu & duyệt trước khi tiếp tục.'
             : confirmAction?.kind === 'deliver'
-              ? `Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.${detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? `\nYêu cầu chấm lại (${formatDate(detail.pending_regrade_request.created_at)}): ${detail.pending_regrade_request.reason || ''}\nTrả bài sẽ báo học viên là bài đã được chấm lại theo yêu cầu.` : ''}`
+              ? withRegradeNote(`Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.`, detail.pending_regrade_request, true)
               : confirmAction?.kind === 'revoke'
-                ? `Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.${detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? `\nYêu cầu chấm lại (${formatDate(detail.pending_regrade_request.created_at)}): ${detail.pending_regrade_request.reason || ''}` : ''}`
+                ? withRegradeNote('Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.', detail.pending_regrade_request, false)
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? `${confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.'}${detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? `\nYêu cầu chấm lại (${formatDate(detail.pending_regrade_request.created_at)}): ${detail.pending_regrade_request.reason || ''}\nTrả bài sẽ báo học viên là bài đã được chấm lại theo yêu cầu.` : ''}`
+                  ? withRegradeNote(confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.', detail.pending_regrade_request, true)
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
                     : confirmAction?.kind === 'reload-stale'
