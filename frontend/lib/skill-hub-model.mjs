@@ -53,6 +53,7 @@ function normalizeResult(value) {
     correct: intOf(r.correct),
     total: intOf(r.total),
     pending: r.pending === true,
+    state: r.state === 'failed' || r.state === 'not_graded' ? r.state : null,
   };
 }
 
@@ -167,6 +168,8 @@ export function resultCopy(result) {
   if (result.total !== null && result.total > 0 && result.correct !== null) {
     return `Đúng ${result.correct} trên ${result.total} câu`;
   }
+  if (result.state === 'failed') return 'Chưa chấm được';
+  if (result.state === 'not_graded') return 'Bị đánh dấu';
   return result.pending ? 'Đang chấm' : '';
 }
 

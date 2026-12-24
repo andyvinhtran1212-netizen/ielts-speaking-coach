@@ -398,7 +398,7 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
                 lambda extra, flt: (
                     apply_committed_essay_filter(
                         sb.table("writing_essays")
-                        .select(f"id, task_type, delivered_at{extra}")
+                        .select(f"id, task_type, delivered_at, is_flagged{extra}")
                         .in_("student_id", student_ids)
                         .eq("status", "delivered")
                         .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
@@ -414,7 +414,8 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
         )
         for e in essays:
             ts = _parse_ts(e.get("delivered_at"))
-            if ts is None:
+            # A flagged hand-in is stored `delivered` but nobody graded it.
+            if ts is None or e.get("is_flagged"):
                 continue
             key = f"writing:{e['id']}"
             candidates.append((ts, key, {

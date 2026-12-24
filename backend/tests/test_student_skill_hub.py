@@ -734,7 +734,7 @@ def test_history_five_newest_with_source_and_valid_result(wire):
     assert len(out["history"]) == 5
     first, second = out["history"][0], out["history"][1]
     assert first["source"] == "auto" and first["kind"] == "Mini test"
-    assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False}
+    assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False, "state": None}
     assert second["result"]["band"] == 7.0
     assert first["href"] == "/listening/review?attempt_id=la0&from=mini"
     assert second["href"] == "/listening/review?attempt_id=la1&from=full"

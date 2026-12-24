@@ -27394,6 +27394,8 @@ export interface components {
              * @default false
              */
             pending: boolean;
+            /** State */
+            state?: ("failed" | "not_graded") | null;
         };
         /** SkillHubResumeItem */
         SkillHubResumeItem: {

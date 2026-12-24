@@ -294,9 +294,9 @@ def test_skill_hub_writing_history_mixed_hidden_missing_and_visible():
     })
     out = student_skill_hub._history_for(db, _USER_ID, "writing")
     assert [(r["href"], r["result"]) for r in out] == [
-        ("/writing/result?essay_id=e-vis", {"band": 6.5, "correct": None, "total": None, "pending": False}),
-        ("/writing/result?essay_id=e-hid", {"band": None, "correct": None, "total": None, "pending": False}),
-        ("/writing/result?essay_id=e-miss", {"band": None, "correct": None, "total": None, "pending": False}),
+        ("/writing/result?essay_id=e-vis", {"band": 6.5, "correct": None, "total": None, "pending": False, "state": None}),
+        ("/writing/result?essay_id=e-hid", {"band": None, "correct": None, "total": None, "pending": False, "state": None}),
+        ("/writing/result?essay_id=e-miss", {"band": None, "correct": None, "total": None, "pending": False, "state": None}),
     ]
     fb_calls = [c for c in db.calls if c["table"] == "writing_feedback_current"]
     assert len(fb_calls) == 1

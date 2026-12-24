@@ -487,8 +487,8 @@ def build_suggestions(*, course_lesson, assigned: List[Dict[str, Any]], error_re
 # ── history (FR-115) — TEMPORARY until T16 `results` ──────────────────────────
 
 
-def _result(band=None, correct=None, total=None, pending=False) -> Dict[str, Any]:
-    return {"band": band, "correct": correct, "total": total, "pending": pending}
+def _result(band=None, correct=None, total=None, pending=False, state=None) -> Dict[str, Any]:
+    return {"band": band, "correct": correct, "total": total, "pending": pending, "state": state}
 
 
 def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
@@ -605,10 +605,14 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             essay_id = str(r["id"])
             label = today._TASK_LABELS.get(r.get("task_type"), "Writing")
             is_delivered = r.get("status") == "delivered"
-            if is_delivered:
+            if r.get("is_flagged"):
+                result = _result(state="not_graded")
+            elif is_delivered:
                 result = _result(band=bands.get(essay_id))
+            elif r.get("status") == "failed":
+                result = _result(state="failed")
             else:
-                result = _result(pending=r.get("status") != "failed")
+                result = _result(pending=True)
             out.append({
                 "submitted_at": r.get("created_at"), "title": label,
                 "kind": label.replace("Writing ", ""),
