@@ -55,6 +55,8 @@ function harness(enabled) {
   h.submittedText = [];
   vm.runInNewContext(compiled + `
     const fixtureModalState = createModalState(createPageState());
+    // The question before a timed start has its own tests (react/writing-timed-start.test.tsx); here the editor opens at once.
+    fixtureModalState.page.untimedAssignmentIds = { has: () => true };
     exports.renderWorkspace = renderModal;
     exports.saveDraft = saveDraft;
     showTimerToast = () => {};
