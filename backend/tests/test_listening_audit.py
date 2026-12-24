@@ -446,7 +446,6 @@ def test_edit_keep_change_rejects_contradictory_keys_without_write(monkeypatch, 
     assert ex["payload"] == original
 
 
-
 @pytest.mark.parametrize("patch", [{"prompt": "Repaired printed value"}, {"alternatives": ["Westfield"]}])
 def test_edit_keep_change_validates_and_repairs_entire_key(monkeypatch, patch):
     ex, c, t = _keep_change_edit_ctx()

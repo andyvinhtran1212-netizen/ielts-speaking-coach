@@ -330,7 +330,9 @@ function QuestionEditor({ section, audio, question, busy, issueSet, onSave, onPl
     if (saved) {
       const canonical = draftFromQuestion(saved);
       baseline.current = canonical;
-      setDraft(canonical);
+      // Text typed while the save was in flight is newer than the saved draft: keep it.
+      setDraft((current) => sameDraft(current, draft) ? canonical
+        : { ...current, requiredRepairs: canonical.requiredRepairs, hadAudioWindow: canonical.hadAudioWindow });
       setBaseVersion(saved.exerciseUpdatedAt);
       setStale(false);
     }
