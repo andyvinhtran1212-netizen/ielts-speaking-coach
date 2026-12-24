@@ -217,6 +217,29 @@ def test_condition_3_return_cas_update_rejects_artifact_swap_before_write():
     assert db.tables["class_assignment_items"][0]["score"] == 99
 
 
+def test_condition_3_return_refuses_first_submission_arriving_midway(monkeypatch):
+    """Lần đọc đầu chưa nộp, học viên nộp chen vào -> không được trả lại bài vừa nộp."""
+    tables = _base_tables()
+    tables["class_assignment_items"][0].update(
+        submitted_at=None, artifact_kind=None, artifact_id=None, state="opened", score=None)
+    db = _RaceDB(tables)
+    real_return = mod.return_item_to_student
+
+    def submit_then_return(d, **kw):
+        d.tables["class_assignment_items"][0].update(
+            submitted_at="2026-12-24T05:00:00+00:00", artifact_kind="course_writing",
+            artifact_id="sub-old", state="graded", score=95)
+        return real_return(d, **kw)
+
+    monkeypatch.setattr(mod, "return_item_to_student", submit_then_return)
+    monkeypatch.setattr(mod, "require_admin", AsyncMock(return_value=ADMIN))
+    monkeypatch.setattr(mod, "supabase_admin", db)
+    monkeypatch.setattr(mod, "log_class_action", lambda *_a, **_k: True)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(mod.return_student_work(CID, AID, SID, authorization="x"))
+    assert exc.value.status_code == 409
+
+
 def test_condition_3_delete_and_due_preserve_409_and_404(monkeypatch):
     monkeypatch.setattr(mod, "require_admin", AsyncMock(return_value=ADMIN))
     # Delete: RPC returns False when student submitted concurrently -> 409

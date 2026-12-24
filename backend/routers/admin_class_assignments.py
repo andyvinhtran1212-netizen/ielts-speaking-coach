@@ -2295,7 +2295,9 @@ def _return_student_work_sync(
             clear_score=clear_score,
             expected_artifact_kind=item.get("artifact_kind"),
             expected_artifact_id=item.get("artifact_id"),
-            expected_submitted_at=item.get("submitted_at"),
+            # Lần đọc đầu chưa nộp thì gửi "": None nghĩa là không so, và bài học
+            # viên vừa nộp chen vào sẽ bị trả lại nhầm.
+            expected_submitted_at=item.get("submitted_at") or "",
         )
     except ReturnNotPossible as exc:
         raise HTTPException(409, str(exc))
