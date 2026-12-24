@@ -281,6 +281,7 @@ def _purge_content(session: dict) -> None:
         "raw_transcript_text":   None,
         "feedback":              None,
         "pronunciation_payload": None,
+        "transcript_logprobs":   None,   # older rows keep the spoken words per segment
     }).eq("session_id", sid).execute()
     supabase_admin.table("sessions").update(
         {"content_purged_at": _now_iso()}
@@ -378,9 +379,37 @@ def _purge_content_locked(session: dict) -> str:
     status = (result or {}).get("status") if isinstance(result, dict) else None
     if status is None:
         raise RuntimeError(f"{_PURGE_RPC} answered {result!r}")
+    if status in ("purged", "already_purged"):
+        # 505 does not know this column; older rows keep the spoken words in it.
+        # The session is stamped by now, so a failure must reach the run's errors.
+        supabase_admin.table("responses").update({"transcript_logprobs": None}).eq("session_id", session["id"]).execute()
     if status == "kept":
         logger.info("[sweep] content kept session=%s reason=%s", session["id"], result.get("reason"))
     return status
+
+
+_SEGMENT_RETRY_DAYS = 7
+
+
+def _clear_missed_segments() -> None:
+    """A session stamped by 505 is never a candidate again, so a failed clear of
+    ``transcript_logprobs`` after it would leave the spoken words for good.
+    Clear it again for everything purged in the last week; nothing older."""
+    since = _cutoff_iso(_SEGMENT_RETRY_DAYS)
+    offset = 0
+    while True:
+        rows = (
+            supabase_admin.table("sessions").select("id")
+            .gte("content_purged_at", since).order("id")
+            .range(offset, offset + _PAGE - 1).execute().data
+        ) or []
+        if not rows:
+            return
+        ids = [row["id"] for row in rows]
+        for i in range(0, len(ids), _STORAGE_BATCH):
+            supabase_admin.table("responses").update({"transcript_logprobs": None}).in_(
+                "session_id", ids[i:i + _STORAGE_BATCH]).execute()
+        offset += len(rows)
 
 
 def _window_purge_on() -> Optional[bool]:
@@ -425,6 +454,12 @@ def sweep_content() -> dict:
         except Exception as exc:  # noqa: BLE001
             errors.append({"session_id": s["id"], "error": str(exc)})
             logger.warning("[sweep] content purge failed session=%s: %s", s["id"], exc)
+    if not DRY_RUN:
+        try:
+            _clear_missed_segments()
+        except Exception as exc:  # noqa: BLE001 — reported; the next run tries again
+            errors.append({"error": str(exc)})
+            logger.warning("[sweep] segment clear failed: %s", exc)
     if kept:
         logger.warning("[sweep] content kept=%d sessions (window changed or unreadable at purge time)", kept)
     return {"op": "content", "eligible": len(eligible), "purged": purged, "kept": kept, "errors": errors}

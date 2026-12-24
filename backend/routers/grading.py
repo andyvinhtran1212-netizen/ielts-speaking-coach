@@ -1263,7 +1263,10 @@ async def grade_response_endpoint(
             "transcript_model":            transcript_model,
             "transcript_reliability":      reliability["reliability_label"],
             "transcript_reliability_score": reliability["reliability_score"],
-            "transcript_logprobs":         json.dumps(stt_segments, ensure_ascii=False) if stt_segments else None,
+            "transcript_logprobs":         json.dumps(
+                # Numbers only: the words live in `transcript`, which retention scrubs.
+                [{k: v for k, v in seg.items() if k != "text"} for seg in stt_segments]
+            ) if stt_segments else None,
             "assessment_confidence":       reliability["reliability_label"],
             "score_confidence":            score_confidence,
             "duration_seconds":            round(duration_sec, 2) if duration_sec else None,

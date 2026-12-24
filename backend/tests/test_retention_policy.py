@@ -214,19 +214,22 @@ def test_4_content_stays_45_days_after_the_last_course_then_hides(flag, access, 
     _run(sessions_module.list_sessions(**_LIST_DEFAULTS, include_hidden=False))
     assert ("id", "null") in rec["is_"] and "or_" not in rec
     # G04-T10b: the sweep now purges it, through the locked 505 RPC only
-    # (no direct update of responses from Python).
+    # (Python then clears only transcript_logprobs, which 505 does not know).
     sweep_db.tables["entitlements"].append(_ent_row("e1", expires=_ago(45)))
     sweep_db.tables["sessions"].append(_session("s70", 70))
     sweep_db.tables["responses"].append({"id": "r1", "session_id": "s70", "transcript": "hi",
-                                         "raw_transcript_text": "hi", "feedback": {}, "pronunciation_payload": None})
+                                         "raw_transcript_text": "hi", "feedback": {}, "pronunciation_payload": None,
+                                         "transcript_logprobs": [{"text": "hi"}]})
     assert _swept(sweep_db) == ["s70"]
     monkeypatch.setattr(sweep, "DRY_RUN", False)
     res = sweep.sweep_content()
     assert (res["eligible"], res["purged"], res["kept"]) == (1, 1, 0)
     assert [(name, params["p_session_id"], params["p_after_expiry_days"]) for name, params in sweep_db.rpcs] \
         == [("fn_retention_purge_content", "s70", 45)]
-    assert not any(t == "responses" and op == "update" for t, op in sweep_db.calls)
+    # The per-session clear and the last-week pass; the transcript itself went through 505.
+    assert [op for t, op in sweep_db.calls if t == "responses" and op == "update"] == ["update", "update"]
     assert sweep_db.tables["responses"][0]["transcript"] is None
+    assert sweep_db.tables["responses"][0]["transcript_logprobs"] is None
     monkeypatch.setattr(sweep, "DRY_RUN", True)
     # Writing: hidden at read time only.
     _writing(essays=[dict(ESSAY)], monkeypatch=monkeypatch)
@@ -501,6 +504,31 @@ def test_15_a_kept_answer_from_the_rpc_keeps_the_content(flag, access, sweep_db,
     assert (res["eligible"], res["purged"], res["kept"], res["errors"]) == (1, 0, 1, [])
     assert sweep_db.tables["responses"][0]["transcript"] == "hello"
     assert not any(op == "update" and t in ("responses",) for t, op in sweep_db.calls)
+
+
+def test_15b_words_left_behind_after_the_rpc_are_reported(flag, access, sweep_db, monkeypatch):
+    monkeypatch.setattr(sweep, "DRY_RUN", False)
+    _old_session_with_content(sweep_db)
+    table = sweep_db.table
+
+    def broken(name):
+        query = table(name)
+        if name == "responses":
+            query.update = lambda _payload: (_ for _ in ()).throw(RuntimeError("db down"))
+        return query
+    monkeypatch.setattr(sweep_db, "table", broken)
+    res = sweep.sweep_content()
+    assert res["purged"] == 0 and {e["error"] for e in res["errors"]} == {"db down"}
+
+    # The session is stamped, so it is no candidate any more: the next run still clears the words.
+    monkeypatch.setattr(sweep_db, "table", table)
+    sweep_db.tables["responses"][0]["transcript_logprobs"] = [{"text": "hello"}]
+    # Purged long ago: left for a separate, approved clean-up.
+    sweep_db.tables["sessions"].append({**_session("old", 200), "content_purged_at": _iso(_ago(30))})
+    sweep_db.tables["responses"].append({"id": "r-old", "session_id": "old", "transcript_logprobs": [{"text": "old"}]})
+    res = sweep.sweep_content()
+    assert (res["eligible"], res["errors"]) == (0, [])
+    assert [r["transcript_logprobs"] for r in sweep_db.tables["responses"]] == [None, [{"text": "old"}]]
 
 
 def test_16_flag_on_without_505_purges_nothing_and_never_falls_back(flag, access, sweep_db, monkeypatch):
