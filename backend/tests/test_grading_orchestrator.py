@@ -379,5 +379,55 @@ async def test_cancelled_speaking_call_records_no_final_failure(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await orch.invoke("sys", "user", order=("claude_haiku", "gemini"), sleep=_noop_sleep)
 
+    assert [(row["route_slot"], row["outcome"]) for row in recorded] == [
+        ("claude_haiku", "fallback"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_during_backoff_keeps_the_error_as_retry(monkeypatch):
+    """Cancelled while waiting to retry the same slot: the real error stays, as a retry."""
+    import asyncio
+    from services import ai_failure_log
+
+    recorded: list[dict] = []
+    monkeypatch.setattr(ai_failure_log, "record", lambda **kw: recorded.append(kw))
+
+    class _FailingProvider:
+        model = "gemini-test"
+        retry_attempts = 2
+
+        async def invoke(self, *_args, **_kwargs):
+            raise RetryableError(provider="gemini", status=529)
+
+    async def _cancel_on_sleep(_delay):
+        raise asyncio.CancelledError()
+
+    orch = GradingOrchestrator({"gemini": _FailingProvider()}, feature="speaking_grading")
+    with pytest.raises(asyncio.CancelledError):
+        await orch.invoke("sys", "user", order=("gemini",), sleep=_cancel_on_sleep)
+
+    assert [(row["route_slot"], row["outcome"]) for row in recorded] == [("gemini", "retry")]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_on_first_call_records_no_rows(monkeypatch):
+    """Cancelled on the very first provider call: zero failure-log rows."""
+    import asyncio
+    from services import ai_failure_log
+
+    recorded: list[dict] = []
+    monkeypatch.setattr(ai_failure_log, "record", lambda **kw: recorded.append(kw))
+
+    class _CancelProvider:
+        model = "claude-haiku-test"
+        retry_attempts = 1
+
+        async def invoke(self, *_args, **_kwargs):
+            raise asyncio.CancelledError()
+
+    orch = GradingOrchestrator({"claude_haiku": _CancelProvider()}, feature="speaking_grading")
+    with pytest.raises(asyncio.CancelledError):
+        await orch.invoke("sys", "user", order=("claude_haiku",), sleep=_noop_sleep)
+
     assert recorded == []
-    assert not any(row.get("outcome") == "final" for row in recorded)

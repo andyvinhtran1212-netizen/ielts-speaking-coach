@@ -133,14 +133,15 @@ class GradingOrchestrator:
             cancelled = True
             raise
         finally:
-            if not cancelled:
-                self._record_failures(events)
+            self._record_failures(events, cancelled=cancelled)
 
-    def _record_failures(self, events: list[FallbackEvent]) -> None:
+    def _record_failures(self, events: list[FallbackEvent], *, cancelled: bool = False) -> None:
         """One failure-log row per non-success attempt (AIOPS-0024 FR-007).
 
         Outcome: ``retry`` when the next attempt is the same slot,
         ``fallback`` when another slot follows, ``final`` when none does.
+        A cancelled call never ran to its end, so its last error is recorded as
+        the step the chain was moving to, not as ``final``.
         """
         if not self._feature:
             return
@@ -154,6 +155,12 @@ class GradingOrchestrator:
                 outcome = "retry"
             elif following is not None:
                 outcome = "fallback"
+            elif cancelled:
+                retries = getattr(
+                    self._providers.get(event.provider), "retry_attempts", RETRY_ATTEMPTS_PER_PROVIDER,
+                )
+                will_retry = event.outcome == "retryable_error" and event.attempt < retries
+                outcome = "retry" if will_retry else "fallback"
             else:
                 outcome = "final"
             provider = self._providers.get(event.provider)
