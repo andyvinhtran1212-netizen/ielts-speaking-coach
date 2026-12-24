@@ -175,6 +175,19 @@ test('typed during a normal grading: unsent items persisted too', async () => {
   w.dispose();
 });
 
+test('a box emptied during grading is not shown as text the learner added', async () => {
+  let W;
+  const { w } = await make({
+    post: (s, b) => { const r = save(s, b); W.write('E1', '  '); return r; },
+  });
+  W = w;
+  fill(w);
+  const o = await w.submit();
+  assert.equal(o.unsent, false);
+  assert.deepEqual(w.unsentItems, []);
+  w.dispose();
+});
+
 test('not received: error, newest text resubmits', async () => {
   const { w, srv } = await make({
     post: (s, b, n) => { if (n === 1) throw net(); return save(s, b); },

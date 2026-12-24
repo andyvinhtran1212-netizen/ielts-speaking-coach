@@ -463,7 +463,7 @@ export function createWriting({
     (items || []).forEach((g) => {
       if (!(g.qid in draft)) return;
       const local = String(draft[g.qid] || '');
-      if (local.trim() !== String(g.answer || '').trim()) {
+      if (local.trim() && local.trim() !== String(g.answer || '').trim()) {
         out.push({ qid: g.qid, index: qids().indexOf(g.qid) + 1, text: local });
       }
     });

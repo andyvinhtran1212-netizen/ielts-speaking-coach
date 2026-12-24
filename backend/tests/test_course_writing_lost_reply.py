@@ -85,3 +85,25 @@ async def test_parallel_revise_course_writing_grades_once_and_marks_in_flight():
         await first
         assert len(calls) == 1
         assert ("it1", 1) not in WRITING_IN_FLIGHT
+
+
+def test_state_read_while_the_grade_is_being_saved_still_says_in_flight():
+    """The flag is read before the row: a grade that lands in between must not look unsent."""
+    db = _db([], quiz_questions=_QS)
+    ps = _env(db, None)
+    real = db.table
+
+    def table(name):
+        if name == "course_writing_drafts":
+            WRITING_IN_FLIGHT.discard(("it1", 1))
+        return real(name)
+
+    for p in ps: p.start()
+    WRITING_IN_FLIGHT.add(("it1", 1))
+    try:
+        with patch.object(db, "table", table):
+            state = qs.course_writing_state(user_id="u1", bank_id="b1")
+        assert state["submitted"] is False and state["in_flight"] is True
+    finally:
+        WRITING_IN_FLIGHT.discard(("it1", 1))
+        for p in ps: p.stop()
