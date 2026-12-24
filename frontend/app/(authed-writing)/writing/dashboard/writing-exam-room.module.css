@@ -22,6 +22,10 @@
 .counterWarn { border-inline-start: 3px solid var(--av2-mark); padding-inline-start: var(--av2-space-5); }
 .counterLabel { color: var(--av2-mark); font-weight: 600; }
 .footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-6); }
+/* The buttons stay put: the save line keeps its place while hidden, and the reason a
+   submit is blocked takes a line of its own. */
+.footer > span[hidden] { display: block; visibility: hidden; }
+.footer > span:last-child { flex-basis: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-5); }
 .timer { font-variant-numeric: tabular-nums; font-weight: 600; }
 .spellList { margin: 0; padding-inline-start: var(--av2-space-9); max-height: 40vh; overflow-y: auto; }
