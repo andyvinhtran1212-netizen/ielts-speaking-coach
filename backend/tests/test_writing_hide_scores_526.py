@@ -285,6 +285,13 @@ def test_skill_hub_writing_history_mixed_hidden_missing_and_visible():
             {"id": "e-miss", "student_id": _STUDENT_ID, "task_type": "task2", "status": "delivered",
              "review_mode": None, "self_practice_committed": True,
              "sitting_id": None, "deleted_at": None, "created_at": "2026-12-22T03:00:00Z"},
+            # Mục 876: held back by a flag (stored `delivered`), and a broken grading run.
+            {"id": "e-flag", "student_id": _STUDENT_ID, "task_type": "task2", "status": "delivered",
+             "is_flagged": True, "review_mode": None, "self_practice_committed": True,
+             "sitting_id": None, "deleted_at": None, "created_at": "2026-12-22T02:00:00Z"},
+            {"id": "e-fail", "student_id": _STUDENT_ID, "task_type": "task2", "status": "failed",
+             "is_flagged": False, "review_mode": None, "self_practice_committed": True,
+             "sitting_id": None, "deleted_at": None, "created_at": "2026-12-22T01:00:00Z"},
         ],
         "writing_feedback_current": [
             {"essay_id": "e-vis", "overall_band_score": 6.5},
@@ -297,6 +304,9 @@ def test_skill_hub_writing_history_mixed_hidden_missing_and_visible():
         ("/writing/result?essay_id=e-vis", {"band": 6.5, "correct": None, "total": None, "pending": False, "state": None}),
         ("/writing/result?essay_id=e-hid", {"band": None, "correct": None, "total": None, "pending": False, "state": None}),
         ("/writing/result?essay_id=e-miss", {"band": None, "correct": None, "total": None, "pending": False, "state": None}),
+        ("/writing/result?essay_id=e-flag",
+         {"band": None, "correct": None, "total": None, "pending": False, "state": "not_graded"}),
+        (None, {"band": None, "correct": None, "total": None, "pending": False, "state": "failed"}),
     ]
     fb_calls = [c for c in db.calls if c["table"] == "writing_feedback_current"]
     assert len(fb_calls) == 1

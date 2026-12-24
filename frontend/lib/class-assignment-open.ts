@@ -67,10 +67,11 @@ export async function openClassAssignment(row: OpenableAssignment, { router, isC
   // Writing dashboard — send the learner there to do the task.
   if (opensWithoutRequest(row)) {
     // A returned essay opens its result directly; the path is the server's,
-    // already pinned to /writing/result by the strict boundary.
+    // already pinned to /writing/result by the strict boundary. An essay held
+    // back by a flag carries the same path in `action.href`.
     const action = assignmentAction(row, from === 'my-class' ? { from: 'my-class' } : undefined) as { kind?: string; href?: string } | null;
-    window.location.assign(action?.kind === 'result' && row.resultPath
-      ? (action.href || row.resultPath) : '/writing/dashboard');
+    window.location.assign(action?.href
+      || (action?.kind === 'result' && row.resultPath ? row.resultPath : '/writing/dashboard'));
     return;
   }
   const raw = await window.api.post<ClassStartWire>(

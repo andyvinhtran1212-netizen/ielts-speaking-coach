@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { creditsEmpty, creditsLine, normalizeSkillHub } from '../lib/skill-hub-model.mjs';
+import { creditsEmpty, creditsLine, normalizeSkillHub, resultCopy } from '../lib/skill-hub-model.mjs';
 
 test('creditsLine handles metered, not_metered, unknown, missing credits and non-AI skills', () => {
   assert.deepEqual(creditsLine({ total: 5, metering: 'metered' }, 'speaking'), { kind: 'count', total: 5 });
@@ -38,4 +38,12 @@ test('skillTotal overrides total in creditsLine and creditsEmpty for metered ski
 
   assert.deepEqual(creditsLine({ total: 120, skillTotal: 0, metering: 'not_metered' }, 'writing'), { kind: 'not_metered', total: null });
   assert.equal(creditsEmpty({ total: 120, skillTotal: 0, metering: 'not_metered' }), false);
+});
+
+test('a Writing result that will never turn into a band says why (876)', () => {
+  const none = { band: null, correct: null, total: null, pending: false };
+  assert.equal(resultCopy({ ...none, state: 'failed' }), 'Chưa chấm được');
+  assert.equal(resultCopy({ ...none, state: 'not_graded' }), 'Bị đánh dấu');
+  assert.equal(resultCopy({ ...none, pending: true, state: null }), 'Đang chấm');
+  assert.equal(resultCopy({ ...none, band: 6.5, state: null }), 'Band 6.5');
 });
