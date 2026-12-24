@@ -236,6 +236,15 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
 
     now = datetime.now(timezone.utc)
     latest_resumable = bool(latest and _is_resumable_speaking_session(latest, now))
+    if latest_resumable and latest.get("mode") == "test_full" and latest.get("full_test_attempt_id"):
+        from services.student_today import full_test_resume_groups
+
+        attempt_id = str(latest["full_test_attempt_id"])
+        try:
+            groups = full_test_resume_groups(sb, user_id, [attempt_id], now)
+            latest_resumable = groups.get(attempt_id) is not None
+        except Exception:
+            latest_resumable = False
     latest_completed_viewable = bool(
         latest and _is_viewable_completed_speaking_session(latest)
     )

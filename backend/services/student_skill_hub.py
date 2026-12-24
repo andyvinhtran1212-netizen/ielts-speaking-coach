@@ -166,7 +166,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
+        fetch_limit = RESUME_LIMIT * 3 if kind in ("reading", "speaking") else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
@@ -175,9 +175,8 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         if kind == "reading":
             rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
+            for title, r in today._group_speaking_resume_rows(sb, user_id, rows, now):
+                items.append(_resume_row(kind, title, r,
                                          today._launch("speaking", session_id=str(r["id"]))))
             continue
         tests_table = "reading_tests" if kind == "reading" else "listening_tests"

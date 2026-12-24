@@ -167,7 +167,7 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
 
 _RESUME_SOURCES = (
     # (kind, table, extra columns)
-    ("speaking", "sessions", "part, mode"),
+    ("speaking", "sessions", "part, mode, full_test_attempt_id"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
     ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
@@ -263,6 +263,114 @@ def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[
                      "updated_at": _iso(updated) if updated else None}
 
 
+def full_test_resume_groups(
+    sb,
+    user_id: str,
+    attempt_ids: List[str],
+    now: datetime,
+) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Check every Part (without status/expiry filters) for Full Test resume groups.
+
+    Returns ``{attempt_id: {"latest_row": ..., "latest_part": N, "earliest_expires_at": iso}}``
+    only when every Part row is ``in_progress``, contiguous from Part 1..N with no
+    duplicates, and has a valid ``resume_expires_at`` strictly greater than ``now``.
+    Otherwise maps that ``attempt_id`` to ``None``.
+    """
+    unique_attempts = sorted({str(a) for a in attempt_ids if a})
+    if not unique_attempts:
+        return {}
+    rows = (
+        sb.table("sessions")
+        .select("id, full_test_attempt_id, part, status, resume_expires_at, started_at")
+        .eq("user_id", user_id)
+        .eq("mode", "test_full")
+        .in_("full_test_attempt_id", unique_attempts)
+        .execute()
+    ).data or []
+
+    by_attempt: Dict[str, List[Dict[str, Any]]] = {aid: [] for aid in unique_attempts}
+    for row in rows:
+        aid = str(row.get("full_test_attempt_id") or "")
+        if aid in by_attempt and row.get("id"):
+            by_attempt[aid].append(row)
+
+    out: Dict[str, Optional[Dict[str, Any]]] = {}
+    now_utc = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    for aid, part_rows in by_attempt.items():
+        if not part_rows:
+            out[aid] = None
+            continue
+        valid = True
+        earliest_exp: Optional[datetime] = None
+        seen_parts: Dict[int, Dict[str, Any]] = {}
+        for pr in part_rows:
+            if pr.get("status") != "in_progress":
+                valid = False
+                break
+            part_num = pr.get("part")
+            if not isinstance(part_num, int) or part_num not in (1, 2, 3) or part_num in seen_parts:
+                valid = False
+                break
+            exp_dt = _parse_ts(pr.get("resume_expires_at"))
+            if exp_dt is None or exp_dt <= now_utc:
+                valid = False
+                break
+            if earliest_exp is None or exp_dt < earliest_exp:
+                earliest_exp = exp_dt
+            seen_parts[part_num] = pr
+        if not valid or not seen_parts or earliest_exp is None:
+            out[aid] = None
+            continue
+        max_part = max(seen_parts.keys())
+        if set(seen_parts.keys()) != set(range(1, max_part + 1)):
+            out[aid] = None
+            continue
+        latest_row = seen_parts[max_part]
+        out[aid] = {
+            "latest_row": latest_row,
+            "latest_part": max_part,
+            "earliest_expires_at": _iso(earliest_exp),
+        }
+    return out
+
+
+def _group_speaking_resume_rows(
+    sb,
+    user_id: str,
+    rows: List[Dict[str, Any]],
+    now: datetime,
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """Collapse active Full Test Parts sharing ``full_test_attempt_id`` into 1 row.
+
+    Legacy sessions without ``full_test_attempt_id`` keep their individual rows.
+    """
+    attempt_ids = sorted({
+        str(r["full_test_attempt_id"])
+        for r in rows
+        if r.get("mode") == "test_full" and r.get("full_test_attempt_id")
+    })
+    groups = full_test_resume_groups(sb, user_id, attempt_ids, now) if attempt_ids else {}
+    emitted_attempts = set()
+    entries: List[Tuple[str, Dict[str, Any]]] = []
+    for r in rows:
+        if r.get("mode") == "test_full" and r.get("full_test_attempt_id"):
+            aid = str(r["full_test_attempt_id"])
+            if aid in emitted_attempts:
+                continue
+            emitted_attempts.add(aid)
+            group = groups.get(aid)
+            if not group:
+                continue
+            latest_row = dict(group["latest_row"])
+            latest_row["resume_expires_at"] = group["earliest_expires_at"]
+            entries.append((f"Speaking Full Test, đang ở Part {group['latest_part']}", latest_row))
+            continue
+        part = r.get("part")
+        title = f"Speaking Part {part}" if part else "Speaking"
+        entries.append((title, r))
+    return entries
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
     from services.reading_deadline import drop_expired_reading
 
@@ -277,9 +385,10 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra Reading candidates before dropping past-deadline attempts so
-        # newer expired rows do not crowd out an older still-open attempt (#433).
-        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
+        # Fetch extra candidates before dropping past-deadline Reading rows (#433)
+        # or collapsing multi-part Full Test Speaking attempts (mục 843) so
+        # multiple Parts / expired rows never crowd out another resumable session.
+        fetch_limit = RESUME_LIMIT * 3 if kind in ("reading", "speaking") else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
@@ -288,9 +397,7 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         if kind == "reading":
             rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                title = f"Speaking Part {part}" if part else "Speaking"
+            for title, r in _group_speaking_resume_rows(sb, user_id, rows, now):
                 items.append(_resume_item(kind, title, r,
                                           _launch("speaking", session_id=str(r["id"]))))
             continue
