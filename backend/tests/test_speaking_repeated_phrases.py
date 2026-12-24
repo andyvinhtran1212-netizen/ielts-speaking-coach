@@ -6,7 +6,9 @@ are called directly; no source text is read.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+import time
 from unittest.mock import patch
 
 from fastapi import HTTPException, Response
@@ -592,3 +594,42 @@ async def test_phrase_after_a_leading_and_is_shown_without_it():
     phrases = _phrases(out)
     assert not any(p.lower().startswith("and ") for p in phrases), phrases
     assert phrases == ["I usually cook dinner"]
+
+
+@pytest.mark.asyncio
+async def test_other_work_keeps_running_while_the_phrases_are_computed():
+    computing = {"on": False}
+
+    def slow(*_args, **_kwargs):
+        computing["on"] = True
+        time.sleep(0.3)
+        computing["on"] = False
+        return mod.RepeatedPhrasesResponse(window_days=mod.WINDOW_DAYS, items=[])
+
+    beats = 0
+
+    async def heartbeat():
+        nonlocal beats
+        while True:
+            beats += computing["on"]
+            await asyncio.sleep(0.01)
+
+    db = _FakeDB(sessions=[_session("s1", "work")], responses=[_answer("r1", "s1", "I like my job")])
+    beat = asyncio.create_task(heartbeat())
+    try:
+        with patch.object(mod, "_aggregate_repeated_phrases", slow):
+            out, _ = await _call(db)
+    finally:
+        beat.cancel()
+    assert out.items == []
+    assert beats >= 3
+
+
+@pytest.mark.asyncio
+async def test_an_error_while_computing_is_not_swallowed():
+    def broken(*_args, **_kwargs):
+        raise ValueError("bad row")
+
+    db = _FakeDB(sessions=[_session("s1", "work")], responses=[_answer("r1", "s1", "I like my job")])
+    with patch.object(mod, "_aggregate_repeated_phrases", broken), pytest.raises(ValueError, match="bad row"):
+        await _call(db)

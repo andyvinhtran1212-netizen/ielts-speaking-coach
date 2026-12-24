@@ -9,6 +9,7 @@ const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'account-a' } 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('from=general') }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font' }));
 
 function deferred<T = unknown>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const attemptOf = (test: string, user = auth.user?.id) => `attempt-${user}-${test}`;

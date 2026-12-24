@@ -30,6 +30,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Đã lưu lúc ${t}`,
   notSaved: 'Chưa lưu được, đang thử lại',
+  notSavedStopped: 'Chưa lưu được',
   retry: 'Thử lưu lại',
 
   /** @param {number} n @param {number} total */
