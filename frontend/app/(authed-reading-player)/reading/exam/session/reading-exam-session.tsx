@@ -2437,6 +2437,29 @@ export function ReadingExamSession() {
     bar.style.top = `${Math.max(12, Math.min(selectionMenu.y, window.innerHeight - box.height - 12))}px`;
   }, [roomOn, selectionMenu]);
 
+  // The room's bar belongs to the words it was opened for. Pressing anything else (the Questions tab,
+  // the question list) or scrolling moves on from them, so it closes rather than float over an answer.
+  useEffect(() => {
+    if (!roomOn || !selectionMenu) return undefined;
+    const openedAt = performance.now();
+    const close = () => { pendingHighlightRef.current = null; setSelectionMenu(null); };
+    const onPress = (event: Event) => {
+      if (!selectionToolsRef.current?.contains(event.target as Node)) close();
+    };
+    // Enter or Space on a tab is a click without a pointer; a mouse click follows the drag that opened the bar.
+    const onClick = (event: MouseEvent) => { if (event.detail === 0) onPress(event); };
+    // Selecting near the edge scrolls the text, and that last scroll can arrive just after the bar opens.
+    const onScroll = () => { if (performance.now() - openedAt > 150) close(); };
+    document.addEventListener('pointerdown', onPress, true);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true);
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [roomOn, selectionMenu]);
+
   const startNote = () => {
     const pending = pendingHighlightRef.current;
     window.getSelection()?.removeAllRanges();

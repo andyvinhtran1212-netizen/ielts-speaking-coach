@@ -181,3 +181,32 @@ test('a finger selection opens the bar below the words, on a phone and in the mo
     await context.close();
   }
 });
+
+test('the bar closes when the learner moves on from the words: Questions tab, keyboard, scroll', async ({ page }) => {
+  await openRoom(page, { width: 390 });
+  const bar = page.getByRole('toolbar', { name: 'Selected text tools' });
+  const questions = page.getByRole('tab', { name: 'Questions' });
+  const passage = page.getByRole('tab', { name: 'Reading passage' });
+  const open = async () => {
+    await passage.click();
+    await selectWord(page, 'Marker1');
+    await expect(bar).toBeVisible();
+    // Nothing the learner did after the selection: the bar stays.
+    await page.waitForTimeout(300);
+    await expect(bar).toBeVisible();
+  };
+  await open();
+  await questions.click();
+  await expect(page.locator('#exam-questions')).toBeVisible();
+  await expect(bar).toHaveCount(0);
+
+  await open();
+  await questions.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#exam-questions')).toBeVisible();
+  await expect(bar).toHaveCount(0);
+
+  await open();
+  await page.mouse.wheel(0, 200);
+  await expect(bar).toHaveCount(0);
+});
