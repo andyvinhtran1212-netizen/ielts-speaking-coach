@@ -1397,6 +1397,15 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
 
+## Grammar check-up boot guards — 2026-12-22 (mục 481 / D-561)
+
+The check-up and review routes moved their loading into hooks shared by the old and v2 pages, so regexes over the component text no longer matched. Per `TESTPOLICY-0057` they were retired; the behaviour they stood for is executed:
+
+| Retired source check (`frontend/tests/route-auth-guard-inventory.test.mjs`) | Replacement |
+|---|---|
+| "grammar review route reads its report only once signed in" (two regexes) and the review loading-state regex | `frontend/tests/react/learner-route-auth-boot.test.tsx` "reads its report exactly once, only after sign-in" and "signed-out shows no error box and redirects" |
+| Four `/course/grammar-checkup` regexes (account key, boot once per account, effect deps, neutral loading state) | `frontend/tests/react/learner-route-auth-boot.test.tsx` "/grammar-checkup direct load boots exactly once after sign-in" and "signed-out shows no content or error"; `frontend/tests/react/grammar-checkup-account-switch.test.tsx` for a different account |
+
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
@@ -1438,3 +1447,11 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+
+## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
+
+Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
+
+| Retired source check (`listening-test-native-controller.test.mjs`, "groups question navigation by Part…") | Replacement (`frontend/tests/react/exam-jump-focus.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |

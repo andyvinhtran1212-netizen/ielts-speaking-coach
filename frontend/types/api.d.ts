@@ -28844,7 +28844,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "speaking" | "reading" | "listening" | "dictation";
+            kind: "speaking" | "reading" | "listening" | "dictation" | "writing";
             /** Title */
             title: string;
             /** Progress */
@@ -38302,7 +38302,9 @@ export interface operations {
     };
     grade_ratings_summary_admin_writing_grade_ratings_summary_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
