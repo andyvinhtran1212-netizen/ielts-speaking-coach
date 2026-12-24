@@ -36,6 +36,8 @@ export type MockRoomOutcome = {
   closedAt: string | null;
   savedUpTo: string | null;
   sectionSubmitted: boolean;
+  /** Out of retries with the connection lost: sent once more when it returns. */
+  waitingForConnection?: boolean;
 };
 
 export interface MockExamRoomProps {
@@ -126,6 +128,8 @@ export const MOCK_ROOM_COPY = {
     submitting: 'Submitting your answers. The connection is unstable; retrying…',
     submit_failed: 'Your answers have not been submitted yet. Keep this tab open. The invigilator can collect your saved answers.',
   } as Record<Exclude<ConnectionState, null>, string>,
+  /** A submit is owed and the connection is lost: the page sends it by itself. */
+  offlineOwed: 'Connection lost. Your answers are still on this page. Keep this tab open: they will be submitted when the connection returns.',
   /** Under the frame's own "Connection lost" strip, instead of a second warning saying the same. */
   offlineKeepOpen: 'Keep this tab open without reloading. Saving and submitting will retry automatically.',
   waitingStart: { en: 'Waiting for the invigilator to start the test…', vi: 'Đang chờ giám thị bắt đầu bài thi…' },
@@ -510,9 +514,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
           : null}
         <PreviousClosedNotice outcome={outcome} section={section} />
         {props.collecting ? <Notice kind="info" lang="en" live="status">{MOCK_ROOM_COPY.collecting}</Notice> : null}
-        {props.connection === 'offline' && browserOffline
-          ? <p className={styles.text}>{MOCK_ROOM_COPY.offlineKeepOpen}</p>
-          : props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
+        {outcome?.waitingForConnection
+          ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.offlineOwed}</Notice>
+          : props.connection === 'offline' && browserOffline
+            ? <p className={styles.text}>{MOCK_ROOM_COPY.offlineKeepOpen}</p>
+            : props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
         {props.timerLive && props.remaining > 0 && props.remaining <= 5 * 60
           ? <p className={styles.text} role="note">{MOCK_ROOM_COPY.autoSubmit}</p>
           : null}

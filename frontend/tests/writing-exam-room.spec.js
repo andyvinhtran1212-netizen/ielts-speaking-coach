@@ -12,6 +12,12 @@ const A = '22222222-2222-4222-8222-222222222222';
 const TOKEN = 'local-writing-room-fixture-token';
 const PATH = `/api/writing/my-assignments/${A}`;
 const session = { access_token: TOKEN, user: { id: USER, email: 'learner@fixture.invalid' } };
+const V2_PROFILE = {
+  id: USER, email: 'learner@fixture.invalid', display_name: 'Fixture learner', avatar_url: null, role: 'student',
+  is_active: true, onboarding_completed: true, target_band: 6.5, exam_date: null, self_level: null, preferred_topics: [],
+  permissions: ['practice_writing'], vocab_bank_enabled: false, d1_enabled: false, d3_enabled: false,
+  flashcard_enabled: false, vocab_curated_enabled: false, learner_v2_enabled: true,
+};
 const cors = {
   'access-control-allow-origin': ORIGIN,
   'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
@@ -28,7 +34,7 @@ async function setup(context, page, options = {}) {
   await context.addInitScript({ content: `window.__AVER_SUPABASE_CLIENT__={auth:{getSession:async()=>({data:{session:${JSON.stringify(session)}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})}};` });
   page.on('dialog', async (d) => { state.dialogs.push(d.message()); await d.dismiss(); });
   const timer = () => ({ is_timed: state.timed, time_limit_minutes: state.timed ? 40 : null, time_remaining_seconds: state.timed ? (options.expired ? 0 : 2100) : null, is_expired: Boolean(state.timed && options.expired), status: 'in_progress', started_at: state.startedAt });
-  const assignment = () => ({ id: A, name: 'QA TEST Task 2 – do not use', status: 'pending', deadline: null, has_draft: !!state.draft, draft_word_count: 0, renderer_affinity: 'next', is_timed: state.timed, time_limit_minutes: state.timed ? 40 : null, allow_soft_check: false, instructions: '', writing_prompts: { id: 'p1', title: 'Fixture prompt', task_type: 'task2', prompt_text: 'Discuss the benefits of learning.', prompt_image_url: null } });
+  const assignment = () => ({ id: A, name: 'QA TEST Task 2 – do not use', status: 'pending', deadline: null, has_draft: !!state.draft, draft_word_count: 0, renderer_affinity: 'next', is_timed: state.timed, time_limit_minutes: state.timed ? 40 : null, allow_soft_check: false, instructions: '', writing_prompts: { id: 'p1', title: 'Fixture prompt', task_type: 'task2', prompt_text: options.prompt ?? 'Discuss the benefits of learning.', prompt_image_url: null } });
   await context.route('**/*', async (route) => {
     const request = route.request(); const url = new URL(request.url()); const method = request.method();
     if (url.origin === ORIGIN) {
@@ -43,7 +49,7 @@ async function setup(context, page, options = {}) {
     const p = url.pathname;
     if (method === 'POST' && ['/api/analytics/events', '/api/error-logs'].includes(p)) return route.fulfill({ status: 204, headers: cors });
     if (method === 'GET') {
-      if (p === '/auth/me') return route.fulfill(json({ id: USER, role: 'student' }));
+      if (p === '/auth/me') return route.fulfill(json(options.learnerV2 ? V2_PROFILE : { id: USER, role: 'student' }));
       if (p === '/auth/check-active') return route.fulfill(json({ is_active: true }));
       if (p === '/api/student/permissions') return route.fulfill(json({ writing: true }));
       if (p === '/api/writing/my-assignments') return route.fulfill(json({ student: { display_name: 'Fixture learner', student_code: 'LOCAL', target_band: 6.5 }, assignments: [assignment()] }));
@@ -64,7 +70,8 @@ async function setup(context, page, options = {}) {
       state.draft = request.postDataJSON().draft_text;
       return route.fulfill(json({ assignment_id: A }));
     }
-    if (method === 'POST' && p === PATH + '/submit') { state.submits.push(request.postDataJSON()); return route.fulfill(json({ assignment_id: A, essay_id: 'e1', status: 'submitted' })); }
+    if (method === 'POST' && p === PATH + '/submit' && options.submitStatus) return route.fulfill(json({ detail: 'fixture' }, options.submitStatus));
+    if (method === 'POST' && p === PATH + '/submit') { state.submits.push(request.postDataJSON()); return route.fulfill(json({ assignment_id: A, essay_id: 'e1', status: 'submitted', ...options.submitAck })); }
     return route.abort('blockedbyclient');
   });
   return state;
@@ -188,7 +195,8 @@ test('timed: 410 on save submits the last text once, by status, with no question
   await page.locator('#modal-btn-save').click();
   await expect.poll(() => state.submits.length, { timeout: 15_000 }).toBe(1);
   expect(state.submits[0].essay_text).toBe(words(60));
-  await expect(page.locator('#focus-content').getByText('Bài của bạn đã được lưu và nộp.')).toBeVisible();
+  // The room also reads the sentence out from a hidden live region.
+  await expect(page.locator('#focus-content').getByRole('paragraph').filter({ hasText: 'Bài của bạn đã được lưu và nộp.' })).toBeVisible();
   expect(state.dialogs).toEqual([]);
 });
 
@@ -201,4 +209,176 @@ test('401 on save: the sign-in-again box, text still in the box', async ({ page,
   await expect(page.getByRole('alertdialog', { name: 'Phiên đăng nhập đã hết hạn' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Đăng nhập lại' })).toBeVisible();
   expect(state.dialogs).toEqual([]);
+});
+
+// EXAM-ROOM-SPLIT-SCROLL-1, Writing part: a room open over the assignment list is one screen; the prompt and the
+// answer scroll on their own and nothing behind the room moves or takes focus.
+const LONG = Array.from({ length: 70 }, (_, i) => `Prompt line ${i + 1}`).join('\n');
+const roomRoot = (page) => page.locator('[data-writing-exam-room-root]');
+const column = (page, index) => roomRoot(page).locator('section').nth(index);
+const top = (pane) => pane.evaluate((node) => Math.round(node.scrollTop));
+const outer = (page) => page.evaluate(() => {
+  const overlay = document.querySelector('[data-writing-exam-room-root] #submit-modal');
+  return { room: overlay.scrollHeight - overlay.clientHeight, page: scrollY, sideways: document.documentElement.scrollWidth - innerWidth };
+});
+const reachableBehind = (page) => page.evaluate(() => [...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+  .filter((el) => !el.closest('[data-writing-exam-room-root]') && !el.closest('[inert]') && el.tabIndex >= 0 && el.checkVisibility())
+  .map((el) => el.outerHTML.slice(0, 80)));
+
+for (const timed of [false, true]) {
+  const kind = timed ? 'timed' : 'untimed';
+  // 911x512 is a 1366x768 laptop at 150% zoom.
+  for (const [width, height] of [[1280, 720], [1366, 768], [1920, 1080], [911, 512]]) {
+    test(`${kind} ${width}x${height}: each column scrolls on its own over a still list`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      await setup(context, page, { timed, prompt: LONG, draft: words(60) });
+      const area = await openRoom(page);
+      expect(await outer(page)).toEqual({ room: 0, page: 0, sideways: 0 });
+      const box = await column(page, 0).boundingBox();
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      // Past the end of the prompt too: neither the answer nor the list may start moving.
+      for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, 600);
+      await expect.poll(() => column(page, 0).evaluate((n) => Math.ceil(n.scrollTop + n.clientHeight) >= n.scrollHeight - 1)).toBe(true);
+      expect(await top(column(page, 0))).toBeGreaterThan(100);
+      expect(await top(column(page, 1))).toBe(0);
+      expect(await outer(page)).toEqual({ room: 0, page: 0, sideways: 0 });
+      await expect(area).toBeInViewport();
+      expect(await reachableBehind(page)).toEqual([]);
+      // The answer column reaches its own end: the submit button is not cut off.
+      await page.locator('#modal-btn-submit').scrollIntoViewIfNeeded();
+      await expect(page.locator('#modal-btn-submit')).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  for (const height of [844, 664]) {
+    test(`${kind} 390x${height}: the open tab scrolls and each tab keeps its place`, async ({ page, context }) => {
+      await page.setViewportSize({ width: 390, height });
+      await setup(context, page, { timed, prompt: LONG, draft: words(60) });
+      await page.goto('/writing/dashboard');
+      await page.locator(card).click();
+      await expect(roomRoot(page).getByRole('tab', { name: 'Đề bài' })).toBeVisible();
+      await column(page, 0).evaluate((n) => { n.scrollTop = 300; });
+      expect(await top(column(page, 0))).toBe(300);
+      await roomRoot(page).getByRole('tab', { name: 'Bài làm' }).click();
+      await page.locator('#modal-btn-submit').scrollIntoViewIfNeeded();
+      await expect(page.locator('#modal-btn-submit')).toBeInViewport({ ratio: 1 });
+      await roomRoot(page).getByRole('tab', { name: 'Đề bài' }).click();
+      expect(await top(column(page, 0))).toBe(300);
+      expect(await outer(page)).toEqual({ room: 0, page: 0, sideways: 0 });
+    });
+  }
+
+  test(`${kind} 844x390: a window this low scrolls the room as one page`, async ({ page, context }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await setup(context, page, { timed, prompt: LONG, draft: words(60) });
+    await page.goto('/writing/dashboard');
+    await page.locator(card).click();
+    await expect(roomRoot(page).getByRole('tab', { name: 'Đề bài' })).toBeVisible();
+    const box = await outer(page);
+    expect(box.room).toBeGreaterThan(400);
+    expect(box).toMatchObject({ page: 0, sideways: 0 });
+  });
+}
+
+for (const [width, height] of [[1280, 720], [390, 664]]) {
+  test(`timed ${width}x${height}: time up shows its message whole and the room scrolls`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    await setup(context, page, { timed: true, expired: true, prompt: LONG, draft: words(60), submitStatus: 500 });
+    await page.goto('/writing/dashboard');
+    await page.locator(card).click();
+    await expect(roomRoot(page).locator('[data-outcome]')).toBeInViewport({ ratio: 1 });
+    const box = await outer(page);
+    expect(box.room).toBeGreaterThan(400);
+    expect(box).toMatchObject({ page: 0, sideways: 0 });
+  });
+}
+
+for (const [width, height] of [[844, 390], [390, 844], [1280, 720]]) {
+  for (const flagged of [false, true]) {
+    test(`timed ${width}x${height}: ${flagged ? 'a warning on' : 'the result of'} the submitted essay is in view at once`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      const warning = 'Bài có dưới 100 từ nên không được chấm.';
+      await setup(context, page, { timed: true, prompt: LONG, submitAck: flagged ? { is_flagged: true, message: warning } : {} });
+      await page.goto('/writing/dashboard');
+      await page.locator(card).click();
+      if (width < 1024) await roomRoot(page).getByRole('tab', { name: 'Bài làm' }).click();
+      const area = roomRoot(page).locator('#modal-essay-textarea'); // the old modal keeps a hidden one
+      await expect(area).toBeVisible();
+      await expect(area).toBeEditable();
+      await area.fill(words(260));
+      await page.locator('#modal-btn-submit').click();
+      const structure = page.locator('[data-exam-room-structure-confirm]');
+      const confirm = page.locator('[data-exam-room-submit-confirm]');
+      await expect(structure.or(confirm)).toBeVisible();
+      if (await structure.isVisible()) await structure.click();
+      await confirm.click();
+      await expect(page.locator('[data-outcome="confirmed"]')).toBeVisible();
+      if (flagged) await expect(page.getByRole('button', { name: 'Đã hiểu' })).toBeInViewport({ ratio: 1 });
+      if (flagged) await expect(page.locator('dialog[open]').getByText(warning)).toBeInViewport({ ratio: 1 });
+      else await expect(page.locator('[data-outcome="confirmed"]')).toBeInViewport({ ratio: 1 });
+      if (process.env.ROOM_SHOTS) await page.screenshot({ path: `${process.env.ROOM_SHOTS}/503-${flagged ? 'canh-bao' : 'da-nop'}-${width}x${height}.png` });
+    });
+  }
+}
+
+test('timed on a phone: time up on the prompt tab still shows why the essay is not marked', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const warning = 'Bài có dưới 100 từ nên không được chấm.';
+  await setup(context, page, { timed: true, expired: true, prompt: LONG, draft: words(60), submitAck: { is_flagged: true, message: warning } });
+  await page.goto('/writing/dashboard');
+  await page.locator(card).click();
+  await expect(roomRoot(page).getByRole('tab', { name: 'Đề bài' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('dialog[open]').getByText(warning)).toBeInViewport({ ratio: 1 });
+  if (process.env.ROOM_SHOTS) await page.screenshot({ path: `${process.env.ROOM_SHOTS}/503-canh-bao-tab-de-bai-390x844.png` });
+  await page.getByRole('button', { name: 'Đã hiểu' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('[data-outcome="confirmed"]')).toBeInViewport({ ratio: 1 });
+});
+
+test('closing the room gives the list its scroll and focus back', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await setup(context, page, { prompt: LONG });
+  await openRoom(page);
+  await page.locator('#modal-close').click();
+  await expect(roomRoot(page)).toHaveCount(0);
+  await expect(page.locator(card)).toBeFocused();
+  expect(await page.evaluate(() => ({ overflow: getComputedStyle(document.documentElement).overflowY, inert: document.querySelectorAll('[inert]').length }))).toEqual({ overflow: 'visible', inert: 0 });
+});
+
+// Item 551: with the new learner UI on, closing the room must not uncover the old page under it.
+for (const [from, to] of [['/course/assigned', '/course/assigned'], ['/home', '/writing/dashboard'], [null, '/writing/dashboard']]) {
+  test(`new UI: closing the room opened from ${from ?? 'a saved link'} goes to ${to}`, async ({ page, context }) => {
+    const state = await setup(context, page, { learnerV2: true });
+    await page.goto(`/writing/dashboard?assignment_id=${A}`, from ? { referer: ORIGIN + from } : undefined);
+    const area = page.locator('[data-writing-exam-room-root] #modal-essay-textarea');
+    await expect(area).toBeEditable();
+    await area.fill('kept before leaving');
+    await page.locator('[data-writing-exam-room-root] #modal-close').click();
+    await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe(to);
+    await expect(page.locator('[data-writing-exam-room-root]')).toHaveCount(0);
+    if (to === '/writing/dashboard') await expect(page.locator('.av2-root').first()).toBeVisible();
+    await expect(page.locator('main.shell')).toHaveCount(0);
+    expect(state.draft).toBe('kept before leaving');
+    expect(state.dialogs).toEqual([]);
+  });
+}
+
+test('new UI: a submit is confirmed in the room, then its close leaves', async ({ page, context }) => {
+  const state = await setup(context, page, { learnerV2: true });
+  await page.goto(`/writing/dashboard?assignment_id=${A}`);
+  const area = page.locator('[data-writing-exam-room-root] #modal-essay-textarea');
+  await expect(area).toBeEditable();
+  await area.fill(words(260));
+  await page.locator('#modal-btn-submit').click();
+  const structure = page.locator('[data-exam-room-structure-confirm]');
+  const confirm = page.locator('[data-exam-room-submit-confirm]');
+  await expect(structure.or(confirm)).toBeVisible();
+  if (await structure.isVisible()) await structure.click();
+  await confirm.click();
+  await expect(page.locator('[data-outcome="confirmed"]')).toBeVisible();
+  await page.locator('[data-writing-exam-room-root] #modal-close').click();
+  await expect(page.locator('[data-writing-exam-room-root]')).toHaveCount(0);
+  await expect(page.locator('main.shell')).toHaveCount(0);
+  expect(state.submits).toHaveLength(1);
 });
