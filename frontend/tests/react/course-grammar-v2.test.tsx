@@ -1,4 +1,5 @@
 // The three learner grammar pages under learner_v2.
+import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -339,4 +340,20 @@ it('lesson: a logout button removes the writing from the device, so signing in a
   auth.status = 'signed-in'; auth.user = first;
   view.rerender(lesson());
   expect((await screen.findByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('');
+});
+
+it('lesson: text and choices not sent yet are still there when Back shows the hidden page again', async () => {
+  nav.search = 'assignment_item=item-1';
+  get.mockResolvedValue(LESSON);
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{lesson()}</Activity>; // how Next keeps a page left by a link
+  const view = render(page('visible'));
+  fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Draft text' } });
+  fireEvent.click(screen.getByRole('radio', { name: 'B. an' }));
+  view.rerender(page('hidden'));
+  view.rerender(page('visible'));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect((await screen.findByRole('radio', { name: 'B. an' }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Draft text');
+  expect(draftOf('learner-1')).toBe('Draft text');
+  expect(JSON.parse(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')!)).toEqual({ choices: { q1: 1 } });
 });
