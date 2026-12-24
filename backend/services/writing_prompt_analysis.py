@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
@@ -27,10 +27,26 @@ from services.writing_prompt_image import detect_format
 logger = logging.getLogger(__name__)
 
 _FETCH_TIMEOUT_S = 20.0
+STUCK_PENDING_TIMEOUT_SECONDS = 15 * 60
+STUCK_PENDING_ERROR_MESSAGE = (
+    "Máy chủ khởi động lại khi đang phân tích. Bấm phân tích lại."
+)
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_ts(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 _SYSTEM_PROMPT = (
     "You are an IELTS Academic Writing Task 1 examiner. Read the prompt IMAGE and "
@@ -288,3 +304,93 @@ async def run_and_store_analysis(
                 failure_query.execute()
         except Exception:  # noqa: BLE001 — best effort
             pass
+
+
+def reap_stuck_prompt_analyses(
+    *,
+    now: datetime | None = None,
+    timeout_seconds: int = STUCK_PENDING_TIMEOUT_SECONDS,
+) -> dict:
+    """Flip Task 1 prompt image analyses stuck in 'pending' past timeout to 'failed'.
+
+    Never calls AI. Uses a compare-and-set on both status='pending' and the
+    observed ``prompt_image_analysis_at`` token, and writes a NEW token on
+    transition so a late AI result from the old run cannot overwrite a manual
+    answer key saved after the prompt unlocks.
+    """
+    from database import supabase_admin
+
+    current = (
+        datetime.now(timezone.utc)
+        if now is None
+        else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
+    )
+    cutoff = current - timedelta(seconds=timeout_seconds)
+    summary = {"candidates": 0, "failed": 0, "skipped": 0}
+
+    try:
+        rows = (
+            supabase_admin.table("writing_prompts")
+            .select("id, prompt_image_analysis_at")
+            .eq("prompt_image_analysis_status", "pending")
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[prompt-analysis-reaper] candidate query failed: %s", exc)
+        return {**summary, "read_failed": True}
+
+    summary["candidates"] = len(rows)
+    for row in rows:
+        prompt_id = row.get("id")
+        pending_at = row.get("prompt_image_analysis_at")
+        if not prompt_id:
+            summary["skipped"] += 1
+            continue
+        if not pending_at:
+            logger.warning(
+                "[prompt-analysis-reaper] skipping prompt=%s with missing prompt_image_analysis_at",
+                prompt_id,
+            )
+            summary["skipped"] += 1
+            continue
+        pending_ts = _parse_ts(pending_at)
+        if pending_ts is None:
+            logger.warning(
+                "[prompt-analysis-reaper] skipping prompt=%s with invalid prompt_image_analysis_at=%r",
+                prompt_id, pending_at,
+            )
+            summary["skipped"] += 1
+            continue
+        if pending_ts > cutoff:
+            summary["skipped"] += 1
+            continue
+        try:
+            new_token = current.isoformat()
+            res = (
+                supabase_admin.table("writing_prompts")
+                .update({
+                    "prompt_image_analysis_status": "failed",
+                    "prompt_image_analysis_error":  STUCK_PENDING_ERROR_MESSAGE,
+                    "prompt_image_analysis_at":     new_token,
+                })
+                .eq("id", prompt_id)
+                .eq("prompt_image_analysis_status", "pending")
+                .eq("prompt_image_analysis_at", pending_at)
+                .execute()
+            )
+            if not (res.data or []):
+                summary["skipped"] += 1
+                continue
+            summary["failed"] += 1
+            logger.warning(
+                "[prompt-analysis-reaper] marked stuck pending prompt=%s failed",
+                prompt_id,
+            )
+        except Exception as exc:  # noqa: BLE001 — one bad row must not stop the sweep
+            logger.exception(
+                "[prompt-analysis-reaper] recovery failed prompt=%s: %s",
+                prompt_id, exc,
+            )
+            summary["skipped"] += 1
+
+    return summary

@@ -364,7 +364,7 @@ def test_alert_send_failure_retries_after_5_minutes_and_writes_exactly_once(monk
 
 
 def test_four_loops_mark_read_failed_and_ignore_single_item_failures(monkeypatch):
-    from services import essay_service, mock_exam_service, row_growth_alert
+    from services import essay_service, mock_exam_service, row_growth_alert, writing_prompt_analysis
     from services.quiz_service import sentence_lab
 
     # 1) writing_reaper: candidate query error returns read_failed=True
@@ -416,6 +416,8 @@ def test_four_loops_mark_read_failed_and_ignore_single_item_failures(monkeypatch
         async def _fake_to_thread(fn, *args, **kwargs):
             if fn is background_loops._alert_fn:
                 return fn(*args, **kwargs)
+            if fn is writing_prompt_analysis.reap_stuck_prompt_analyses:
+                return {"candidates": 0, "failed": 0, "skipped": 0}
             nonlocal idx
             if idx >= len(results):
                 raise _StopLoop()
