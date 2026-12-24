@@ -1743,6 +1743,8 @@ async def assignment_tally(
     hạn thì không. Hai thứ đó phải phân biệt được bằng mắt.
     """
     await require_admin(authorization)
+    return await run_in_threadpool(_assignment_tally_sync, cohort_id, assignment_id)
+def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
     _require_cohort(cohort_id)
 
     rows = (
@@ -1760,8 +1762,7 @@ async def assignment_tally(
         # dedicated six-part evidence ledger says so.
         from services import advanced_vocab_service
 
-        report = await run_in_threadpool(
-            advanced_vocab_service.assignment_results,
+        report = advanced_vocab_service.assignment_results(
             assignment_id=str(assignment["id"]),
         )
         av_sids = [
@@ -1771,9 +1772,7 @@ async def assignment_tally(
         ]
         av_degraded: list[str] = []
         try:
-            av_left = await run_in_threadpool(
-                left_memberships_for_cohort, supabase_admin, cohort_id, av_sids,
-            )
+            av_left = left_memberships_for_cohort(supabase_admin, cohort_id, av_sids)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[class] advanced vocab left membership lookup failed asg=%s: %s",
                            assignment_id, exc)
@@ -1808,8 +1807,8 @@ async def assignment_tally(
     from services.listening_drill_homework import drill_config, report_by_item
 
     skill_drill = drill_config(assignment)
-    drill_reports = await run_in_threadpool(report_by_item, supabase_admin, items, skill_drill) if skill_drill else {}
-    listening_fields = await run_in_threadpool(_listening_item_score_fields, items)
+    drill_reports = report_by_item(supabase_admin, items, skill_drill) if skill_drill else {}
+    listening_fields = _listening_item_score_fields(items)
     grammar_attempts: dict[str, dict] = {}
     grammar_attempts_failed = False
     if (assignment.get("skill") == "grammar"
@@ -1850,9 +1849,7 @@ async def assignment_tally(
 
     degraded: list[str] = []
     try:
-        left_map = await run_in_threadpool(
-            left_memberships_for_cohort, supabase_admin, cohort_id, sids,
-        )
+        left_map = left_memberships_for_cohort(supabase_admin, cohort_id, sids)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[class] tally left membership lookup failed asg=%s: %s",
                        assignment_id, exc)
@@ -1996,6 +1993,17 @@ async def assignment_tally(
                         it["score"] = pct
                     it["artifact_kind"] = "course_writing"
                     it["artifact_id"] = w["id"]
+                else:
+                    # 651 (D-785): lượt mở bảng khác vừa ghi `submitted_at` giữa
+                    # lúc đọc và lúc ghi. Đọc lại đúng mục này như đoạn điền bù
+                    # điểm ở trên để cả hai thân trả về đều ghi đã nộp.
+                    back = (supabase_admin.table("class_assignment_items")
+                            .select("submitted_at, state, score, artifact_kind, artifact_id")
+                            .eq("id", it["id"])
+                            .limit(1).execute().data) or []
+                    if back:
+                        for col in ("submitted_at", "state", "score", "artifact_kind", "artifact_id"):
+                            it[col] = back[0].get(col)
             except Exception as exc:  # noqa: BLE001
                 stale = True
                 logger.warning("[class] vá sổ tự luận hỏng item=%s: %s", it["id"], exc)
@@ -2512,6 +2520,10 @@ async def speaking_daily_board(
     hạn 07:00 sáng thì thành ngày HÔM TRƯỚC, và cả cột lệch đi một ngày.
     """
     await require_admin(authorization)
+    return await run_in_threadpool(_speaking_daily_board_sync, cohort_id, days)
+
+
+def _speaking_daily_board_sync(cohort_id: str, days: int) -> dict:
     _require_cohort(cohort_id)
 
     days = max(1, min(int(days or 21), 120))
@@ -2659,6 +2671,10 @@ async def speaking_performance(
     hạng trong lớp trả lời một câu hỏi khác, và ở đây nó sẽ chôn mất em thứ hai.
     """
     await require_admin(authorization)
+    return await run_in_threadpool(_speaking_performance_sync, cohort_id)
+
+
+def _speaking_performance_sync(cohort_id: str) -> dict:
     _require_cohort(cohort_id)
 
     assignments = _paged(

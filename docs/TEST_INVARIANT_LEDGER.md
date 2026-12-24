@@ -99,6 +99,12 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
+## Mục 652 PR 2 — Dictation session submit exam_only gate — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `backend/tests/test_exam_only_content.py` | Removed `async def submit_listening_dictation_session(` from structural source scan in `test_every_dictation_route_goes_through_the_one_gated_loader` after moving the body into `_submit_dictation_finalize_sync` (`run_in_threadpool`), per `TESTPOLICY-0057`. | `backend/tests/test_exam_only_content.py::test_submit_dictation_session_rejects_exam_only_without_writes` (behavioral check with `with_attempt=False` and `with_attempt=True`: rejects `exam_only` with HTTP `404` `"Paper not found or unavailable"` via `fn_resolve_mock_paper_access` and performs `0` DB inserts/updates). |
+
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
 The failed-check copy on Reading practice changed from "Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại." to "Không kiểm tra được câu này. Bạn thử lại nhé." (no technical words for learners). Per `TESTPOLICY-0057`, the source regex pinning the old sentence was retired and replaced by a behaviour test that renders the real `ReadingDetail`:
