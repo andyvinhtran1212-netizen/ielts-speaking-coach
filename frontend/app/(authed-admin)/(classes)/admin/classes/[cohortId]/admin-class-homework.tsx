@@ -180,6 +180,9 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     message: string;
     openedUnsubmitted: number | null;
     countFailed: boolean;
+    // False when the box opened from a refused delete: the server has not been
+    // asked about closing yet, so there is no count to confirm.
+    counted: boolean;
   } | null>(null);
   const [actionLog, setActionLog] = useState<ActionLogPayload | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -588,6 +591,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
           message: typeof detail.message === 'string' && detail.message ? detail.message : 'Đóng bài này?',
           openedUnsubmitted: typeof detail.opened_unsubmitted === 'number' ? detail.opened_unsubmitted : null,
           countFailed: Boolean(detail.count_failed),
+          counted: true,
         });
       } else {
         setCloseConfirm(null);
@@ -613,22 +617,19 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     if (!confirm || busy) return;
     const assignment = confirm.assignment;
     setConfirm(null); setBusy(true); setBanner(null);
-    let openClose = false;
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`);
       await canonicalMutation('Đã xóa bài giao chưa có bài nộp.');
     } catch (caught) {
       const statusCode = caught && typeof caught === 'object' ? Number((caught as { status?: unknown }).status) : 0;
-      if (statusCode === 409) {
-        openClose = true;
+      if (statusCode === 409 && assignment.status !== 'archived') {
+        // Offer to close, never close on a click that said "Xóa".
+        setCloseConfirm({ assignment, message: messageOf(caught), openedUnsubmitted: null, countFailed: false, counted: false });
       } else {
         setBanner({ kind: 'error', text: messageOf(caught) });
       }
     }
     finally { setBusy(false); }
-    if (openClose) {
-      await setAssignmentStatus(assignment, 'archived');
-    }
   };
 
   const openDue = (assignment: ClassAssignment) => {
@@ -1007,10 +1008,13 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
           <button
             className="adm-btn-primary"
             type="button"
-            onClick={() => closeConfirm && void setAssignmentStatus(closeConfirm.assignment, 'archived', { openedUnsubmitted: closeConfirm.openedUnsubmitted, countFailed: closeConfirm.countFailed })}
+            onClick={() => closeConfirm && void setAssignmentStatus(
+              closeConfirm.assignment, 'archived',
+              closeConfirm.counted ? { openedUnsubmitted: closeConfirm.openedUnsubmitted, countFailed: closeConfirm.countFailed } : undefined,
+            )}
             disabled={busy}
           >
-            Vẫn đóng bài
+            {closeConfirm?.counted === false ? 'Đóng bài' : 'Vẫn đóng bài'}
           </button>
         </>}
       />

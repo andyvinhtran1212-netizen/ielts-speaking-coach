@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
@@ -55,6 +55,9 @@ describe('AdminClassHomework — đóng bài & xoá 409 (Mục 918)', () => {
     render(<AdminClassHomework cohortId="coh-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+    const offer = await screen.findByRole('dialog', { name: 'Đóng bài giao?' });
+    expect(patchMock).not.toHaveBeenCalled();
+    fireEvent.click(within(offer).getByRole('button', { name: 'Đóng bài' }));
 
     expect(await screen.findByText(/2 em đã mở bài mà chưa nộp\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Vẫn đóng bài' }));
@@ -91,9 +94,32 @@ describe('AdminClassHomework — đóng bài & xoá 409 (Mục 918)', () => {
     render(<AdminClassHomework cohortId="coh-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+    const offer = await screen.findByRole('dialog', { name: 'Đóng bài giao?' });
+    expect(patchMock).not.toHaveBeenCalled();
+    fireEvent.click(within(offer).getByRole('button', { name: 'Đóng bài' }));
 
     expect(await screen.findByText(/Không đếm được số em đang làm dở\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Để sau' }));
     expect(patchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('never closes by itself when a delete is refused and nobody is mid-attempt', async () => {
+    // Everyone who opened the give has handed it in: the server would close without asking.
+    const deleteMock = vi.fn().mockRejectedValueOnce(Object.assign(
+      new Error('Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.'), { status: 409 },
+    ));
+    const patchMock = vi.fn().mockResolvedValue({ ...ASSIGNMENT, status: 'archived' });
+    const getMock = vi.fn(async (url: string) => (url.includes('/assignments') ? { assignments: [ASSIGNMENT] } : {}));
+    (window as any).api = { get: getMock, delete: deleteMock, patch: patchMock, post: vi.fn() };
+
+    render(<AdminClassHomework cohortId="coh-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+
+    const offer = await screen.findByRole('dialog', { name: 'Đóng bài giao?' });
+    expect(within(offer).getByText(/không xoá được\. Bạn có thể đóng bài\./)).toBeTruthy();
+    fireEvent.click(within(offer).getByRole('button', { name: 'Để sau' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Đóng bài giao?' })).toBeNull());
+    expect(patchMock).not.toHaveBeenCalled();
   });
 });
