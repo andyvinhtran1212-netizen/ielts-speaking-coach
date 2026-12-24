@@ -233,6 +233,10 @@ describe('admin overview model — partial_failures (PC-J216)', () => {
     assert.deepEqual(partialFailureTiles(['access_codes']), ['Mã đang dùng']);
     assert.deepEqual(partialFailureTiles(['cohorts']), ['Phân bố theo lớp']);
     assert.deepEqual(partialFailureTiles(['listening_content_count']), ['Số đề Listening']);
+    assert.deepEqual(partialFailureTiles(['study_sources']), ['Đang hoạt động (7 ngày)', 'Hoạt động 30 ngày']);
+    assert.deepEqual([...partialFailureStats(['study_sources'])], [
+      'students.active_7d', 'students.active_30d',
+    ]);
     assert.deepEqual([...partialFailureStats(['sessions_total', 'vocab_learning'])], [
       'speaking.sessions_total', 'vocab.due_review_today',
     ]);
