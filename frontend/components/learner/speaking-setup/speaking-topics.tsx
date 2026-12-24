@@ -1,0 +1,196 @@
+'use client';
+
+// Chọn chủ đề Speaking, `/speaking?tab=partbpart|practice` and `?view=all` with
+// learner_v2 on (SKILL-HUB-VIEW-ALL-V2-1, item 554; sheet DanhSachDe). `tab`
+// carries how the learner practises, so an old link opens the way it always did.
+import { useState } from 'react';
+
+import { useLearnerMe } from '@/components/learner/learner-frame';
+import { FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame } from '@/components/learner/practice-list/practice-list';
+import { useListLoad } from '@/components/learner/practice-list/use-list-load';
+import { useListQuery, type ListQuery } from '@/components/learner/practice-list/use-list-query';
+import { Button } from '@/components/ui/button';
+import { ChoiceGroup } from '@/components/ui/choice-group';
+import { PageState } from '@/components/ui/page-state';
+import { foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
+import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
+
+import { OwnTopicDialog } from './own-topic-dialog';
+import { MODES, PART_OPTIONS, type PracticeMode } from './practice-choices';
+import styles from './speaking-setup.module.css';
+import { StartFailureNotice } from './start-failure';
+import { useSpeakingStart } from './use-speaking-start';
+
+type Topic = { id: string; title: string; category: string | null; part: number };
+
+const PARENTS = [{ label: 'Speaking', href: '/speaking' }];
+
+async function readTopics(signal: AbortSignal): Promise<Topic[]> {
+  const rows = await window.api.getWith<unknown>('/topics', undefined, { signal });
+  if (!Array.isArray(rows) || rows.some((row) => typeof row?.title !== 'string' || !row.title.trim())) {
+    throw new Error('unexpected /topics reply');
+  }
+  return rows as Topic[];
+}
+
+function TopicList({ accountId, query, mode }: { accountId: string; query: ListQuery; mode: PracticeMode }) {
+  const { state, retry } = useListLoad(`speaking-topics:${accountId}`, readTopics);
+  const { busy, failure, start, discard } = useSpeakingStart(accountId);
+  const [started, setStarted] = useState<string | null>(null);
+
+  if (state.status === 'loading') return <ListLoading title="Đang tải chủ đề Speaking" />;
+  if (state.status === 'error') return <ListError title="Chưa tải được danh sách chủ đề." onRetry={retry} />;
+  const topics = state.data;
+  if (!topics.length) {
+    return <PageState kind="empty" title="Chưa có chủ đề nào" body="Bạn vẫn luyện được với đề của mình: bấm “Dùng đề của bạn” ở trên." />;
+  }
+
+  const part = oneOf(query.params.get('part')?.trim(), PART_OPTIONS.map((o) => o.value));
+  const inPart = topics.filter((topic) => !part || String(topic.part) === part);
+  const groups = [...new Set(inPart.map((topic) => topic.category?.trim() || ''))].filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'vi'));
+  const group = oneOf(query.params.get('group'), groups);
+  const search = query.params.get('q') ?? '';
+  const needle = foldText(search);
+  const matches = inPart.filter((topic) => (!group || topic.category?.trim() === group)
+    && (!needle || foldText(topic.title).includes(needle)));
+  const current = pageOf(matches, readPage(query.params));
+  const filtered = Boolean(part || group || needle);
+  const clear = { part: null, group: null, q: null };
+
+  const begin = (topic: Topic) => {
+    setStarted(topic.id);
+    void start({
+      slot: 'topic',
+      intent: { mode, part: topic.part, topic: topic.title.trim() },
+      prepare: async () => ({ body: { mode, part: topic.part, topic: topic.title } }),
+    });
+  };
+
+  return (
+    <>
+      <FilterBar
+        query={query}
+        search={{ label: 'Tìm chủ đề', placeholder: 'Tìm tên chủ đề' }}
+        count={filtered ? `${matches.length} chủ đề khớp` : `${topics.length} chủ đề`}
+        filtered={filtered}
+        clearPatch={clear}
+        sheet={{ activeLabels: [part && `Part ${part}`, group].filter(Boolean), matches: matches.length, noun: 'chủ đề' }}
+      >
+        <FilterChoices
+          label="Part"
+          value={part}
+          options={[{ value: '', label: 'Tất cả' }, ...PART_OPTIONS]}
+          onChange={(value) => query.update({ part: value, group: null })}
+        />
+        {groups.length ? (
+          <FilterSelect
+            label="Nhóm"
+            value={group}
+            options={[{ value: '', label: 'Tất cả' }, ...groups.map((name) => ({ value: name, label: name }))]}
+            onChange={(value) => query.update({ group: value })}
+          />
+        ) : null}
+      </FilterBar>
+      {matches.length ? (
+        <PagedList query={query} page={current.page} totalPages={current.totalPages} totalLabel={`${matches.length} chủ đề`}>
+          <PracticeList
+            label="Danh sách chủ đề Speaking"
+            titleLabel="Chủ đề"
+            columns={[{ key: 'part', label: 'Phần', width: '100px' }, { key: 'group', label: 'Nhóm', width: '220px' }]}
+            actionWidth="150px"
+            rows={current.items.map((topic) => ({
+              key: topic.id,
+              title: topic.title,
+              facts: { part: `Part ${topic.part}`, group: topic.category },
+              status: null,
+              action: {
+                label: 'Bắt đầu',
+                busy: busy && started === topic.id,
+                busyLabel: 'Đang tạo buổi luyện…',
+                onClick: () => { if (!busy) begin(topic); },
+              },
+              // Beside the button that was pressed, wherever that row is on the screen.
+              sub: started === topic.id && failure
+                ? <StartFailureNotice failure={failure} onDiscard={(slot) => { void discard(slot); }} />
+                : null,
+            }))}
+          />
+        </PagedList>
+      ) : (
+        <NoMatch
+          title="Không có chủ đề nào khớp."
+          body="Thử bỏ bớt một điều kiện, hoặc bấm “Dùng đề của bạn” để nhập chủ đề này."
+          onClear={() => query.update(clear, { reset: true })}
+        />
+      )}
+    </>
+  );
+}
+
+function Body({ accountId }: { accountId: string }) {
+  const profile = useLearnerMe();
+  const query = useListQuery();
+  const [ownOpen, setOwnOpen] = useState(false);
+  if (profile.status === 'loading') return <ListLoading title="Đang tải chủ đề Speaking" />;
+
+  // No permission list: let the learner try, the server decides.
+  const permissions = effectiveSpeakingPermissions(profile.me);
+  const allowed = MODES.filter((mode) => !permissions || hasPermission(permissions, mode.scope));
+  if (!allowed.length) {
+    return (
+      <PageState
+        kind="locked"
+        title="Luyện Speaking theo chủ đề chưa mở cho bạn"
+        body="Gói truy cập của bạn không bao gồm phần luyện này. Liên hệ admin để nâng cấp."
+        action={<Button href="/account" variant="secondary">Khoá học và lượt AI</Button>}
+      />
+    );
+  }
+  const wanted = query.params.get('tab')?.trim().toLowerCase() === 'practice' ? 'practice' : 'test_part';
+  const mode = (allowed.find((m) => m.value === wanted) ?? allowed[0]).value;
+
+  return (
+    <div className={styles.fields}>
+      <div className={styles.modeBar}>
+        <ChoiceGroup
+          mode="single"
+          className={styles.modes}
+          legend="Cách luyện"
+          value={mode}
+          options={MODES.map((m) => ({ value: m.value, label: m.label, disabled: !allowed.includes(m) }))}
+          hint={allowed.length < MODES.length ? 'Gói truy cập của bạn chỉ mở một cách luyện.' : undefined}
+          onChange={(value) => query.update({
+            tab: MODES.find((m) => m.value === value)?.tab, view: null, page: readPage(query.params),
+          })}
+        />
+        <Button variant="secondary" aria-haspopup="dialog" onClick={() => setOwnOpen(true)}>Dùng đề của bạn</Button>
+      </div>
+      <TopicList accountId={accountId} query={query} mode={mode} />
+      <OwnTopicDialog
+        accountId={accountId}
+        open={ownOpen}
+        part={Number(query.params.get('part'))}
+        mode={mode}
+        modeLabel={MODES.find((m) => m.value === mode)!.label}
+        onClose={() => setOwnOpen(false)}
+      />
+    </div>
+  );
+}
+
+export function SpeakingTopics({ accountId }: { accountId: string }) {
+  return (
+    <PracticeListFrame
+      title="Chọn chủ đề Speaking"
+      lede="Chọn cách luyện, rồi chọn một chủ đề. Câu hỏi được soạn theo chủ đề khi bạn bấm bắt đầu."
+      parents={PARENTS}
+      links={[
+        { label: 'Thi thử Speaking 3 Part', href: '/speaking?tab=fulltest' },
+        { label: 'Bài nói đã làm', href: '/speaking?tab=history' },
+      ]}
+    >
+      <Body key={accountId} accountId={accountId} />
+    </PracticeListFrame>
+  );
+}

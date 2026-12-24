@@ -34,6 +34,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, createElement, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { countWords } from '@/lib/writing-word-count.mjs';
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
@@ -53,6 +54,8 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
 import {
@@ -83,6 +86,7 @@ import {
 } from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
+import { writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
@@ -1330,7 +1334,6 @@ function spHooks(): SelfPracticeUiHooks {
   return {
     $,
     escapeHtml,
-    countWords,
     statusCode,
     showSubmissionNotice,
     showModalNotice,
@@ -1927,7 +1930,17 @@ function scheduleModalAutoSave(ms: ModalState) {
   if (pendingEl) pendingEl.classList.remove('hidden');
   const statusEl = $('modal-save-status');
   if (statusEl) statusEl.classList.add('hidden');
-  ms.autoSaveTimer = setTimeout(() => saveDraft(ms), 3000);
+  ms.autoSaveTimer = setTimeout(() => { ms.autoSaveTimer = null; void saveDraft(ms); }, 3000);
+}
+
+/** Leaving before the 3 s autosave fires: send what was just typed while the editor is still on the page. */
+function flushPendingAutoSave(ms: ModalState, unloading: boolean) {
+  if (!ms.autoSaveTimer || ms.dead || !ms.workspaceReady) return;
+  if (unloading && !ms.selfPractice) return;
+  clearTimeout(ms.autoSaveTimer);
+  ms.autoSaveTimer = null;
+  if (unloading) void saveSelfPracticeDraft(ms, spHooks(), true);
+  else void saveDraft(ms);
 }
 
 const DRAFT_SAVE_TIMEOUT_MS = 30_000;
@@ -2192,6 +2205,7 @@ function hideSpellPanel() {
   if (panel) panel.classList.add('hidden');
 }
 
+/** `force` means time is up: no spelling panel, no question. Every other submit asks first. */
 async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
   if (ms.selfPractice) return submitSelfPracticeFromModal(ms, force, spHooks());
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
@@ -2201,7 +2215,11 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   const generation = ms.openGeneration;
   const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === generation;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   let text = textarea ? textarea.value : '';
+
+  // The essay is on its way: a spelling panel left open would ask about it again.
+  if (force) hideSpellPanel();
 
   if (!force && ms.allowSoftCheck) {
     const checkSpell = softCheck ?? runSpellCheck;
@@ -2209,7 +2227,8 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       const checkedText = text;
       let spellIssues: any[] = [];
       try { spellIssues = await checkSpell(checkedText); } catch (e) { spellIssues = []; }
-      if (!isCurrent()) return;
+      // Time can run out while the dictionary loads; that submit already owns the essay.
+      if (!isCurrent() || submitBtn?.disabled) return;
       const latestText = textarea ? textarea.value : '';
       if (latestText !== checkedText) {
         text = latestText;
@@ -2221,19 +2240,16 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   }
 
   text = textarea ? textarea.value : text;
-  const wc = countWords(text);
 
   if (!force) {
-    if (wc < 100) {
-      if (!confirm('Bài viết chỉ có ' + wc + ' từ.\nIELTS Task 2 yêu cầu tối thiểu 250 từ.\nBạn chắc muốn nộp bài?')) return;
-    }
-    if (!confirm('Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?')) return;
+    const question = ungradedEssayWarning(text)?.question
+      ?? 'Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?';
+    if (!confirm(question)) return;
   }
 
   text = textarea ? textarea.value : text;
   const helper = (window as any).WritingSubmitReceipt;
   const receipt = helper.begin(accountId, assignmentId, text);
-  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
   const choiceButtons = ms.draftRecovery === 'offered'
     ? $('modal-notice')?.querySelectorAll<HTMLButtonElement>('.wd-notice-action') : undefined;
@@ -2280,7 +2296,9 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
 
     if (result.isFlagged) {
       showNotGradedNotice([result]);
-    } else if (!force) {
+    } else if (force) {
+      showSubmissionNotice('success', 'Hết giờ. Bài của bạn đã được nộp.');
+    } else {
       showSubmissionNotice('success', 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.');
     }
 
@@ -2404,6 +2422,23 @@ function closeModal(ms: ModalState) {
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
   if (returnFocus?.isConnected) returnFocus.focus();
+}
+
+/**
+ * The learner closes the editor. With the new UI a self-practice draft goes
+ * back to the new prompt bank (item 550), but only once the server has it: a
+ * failed save stays here, where the old page can still show the prompt.
+ */
+function closeByLearner(ms: ModalState) {
+  const text = ($('modal-essay-textarea') as HTMLTextAreaElement | null)?.value;
+  const toBank = Boolean(ms.selfPractice) && learnerV2Enabled(getAuthMeProfile(ms.accountId));
+  const saving = text || ms.selfPractice ? saveDraft(ms) : null;
+  closeModal(ms);
+  if (!toBank || !saving) return;
+  const generation = ms.openGeneration;
+  void saving.then((saved) => {
+    if (saved === true && !ms.dead && ms.openGeneration === generation) window.location.assign('/writing/dashboard?tab=prompt-bank');
+  });
 }
 
 function openScratchpadComposer(ms: ModalState) {
@@ -2694,14 +2729,39 @@ function retireLegacyEditorIds() {
   const legacy = $('submit-modal');
   if (!legacy || legacy.dataset.examRoomRetired) return;
   legacy.dataset.examRoomRetired = '1';
-  // Keep the ids test and write flows know (FR-002) for the room alone.
-  legacy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
-  legacy.removeAttribute('id');
+  // Keep the ids test and write flows know (FR-002) for the room alone while it is open.
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[id]')].forEach((el) => {
+    el.dataset.examRoomId = el.id;
+    el.removeAttribute('id');
+  });
+}
+
+/** Self practice still writes in the old editor, so it gets its ids back once the room is gone. */
+function restoreLegacyEditorIds() {
+  const legacy = document.querySelector<HTMLElement>('[data-exam-room-retired]');
+  if (!legacy) return;
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[data-exam-room-id]')].forEach((el) => {
+    // The page may have drawn a new editor meanwhile; an id stays on one element only.
+    const id = el.dataset.examRoomId;
+    if (id && !document.getElementById(id)) el.id = id;
+    delete el.dataset.examRoomId;
+  });
+  delete legacy.dataset.examRoomRetired;
+}
+
+/** The room covers the page: the list under it takes no scroll, focus or screen-reader reading meanwhile. */
+function setPageBehindRoom(covered: boolean) {
+  document.documentElement.style.overflow = covered ? 'hidden' : '';
+  document.querySelectorAll<HTMLElement>('main.shell, aver-chrome').forEach((el) => {
+    if (covered) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  });
 }
 
 function closeExamRoom(ms: ModalState) {
   const room = ms.room;
   if (!room) return;
+  const assignmentId = ms.assignmentId;
   ms.room = null;
   ms.assignmentId = null;
   ms.openGeneration += 1;
@@ -2711,9 +2771,21 @@ function closeExamRoom(ms: ModalState) {
   try { room.controller.dispose(); } catch { /* already closed */ }
   room.root.unmount();
   room.host.remove();
-  const returnFocus = ms.returnFocus;
+  restoreLegacyEditorIds();
+  setPageBehindRoom(false);
+  // The card opens the room through a page load, so usually nothing had focus before it: go back to the card.
+  const opener = ms.returnFocus?.isConnected && ms.returnFocus !== document.body
+    ? ms.returnFocus
+    : [...document.querySelectorAll<HTMLElement>('.assignment-card')].find((el) => el.dataset.assignmentId === assignmentId)
+      ?.querySelector<HTMLElement>('.btn-start-assignment');
   ms.returnFocus = null;
-  if (returnFocus?.isConnected) returnFocus.focus();
+  opener?.focus();
+}
+
+/** With the new learner UI on, the page under the room is the old one: name the new screen to leave for. */
+function examRoomReturnHref(accountId: string): string | null {
+  if (!learnerV2Enabled(getAuthMeProfile(accountId))) return null;
+  return writingRoomReturnHref(document.referrer, window.location.origin);
 }
 
 async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
@@ -2745,6 +2817,8 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
     reconcile: (receipt) => reconcileSubmission(receipt, api, { noRedirect: true }),
     runSpellCheck,
     storage: () => { try { return window.localStorage; } catch { return null; } },
+    tabStorage: draftStorage,
+    returnHref: () => examRoomReturnHref(accountId),
     preflight: async (id) => {
       try {
         const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
@@ -2823,13 +2897,18 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   };
 
   retireLegacyEditorIds();
+  setPageBehindRoom(true);
   const mount = document.createElement('div');
   mount.dataset.writingExamRoomRoot = '';
   document.body.appendChild(mount);
   const root = createRoot(mount);
-  const controller = createWritingRoomController(host, assignmentId, () => {
+  const controller = createWritingRoomController(host, assignmentId, (byLearner) => {
     // The room closed itself (saved + closed, submitted, nothing to open).
-    if (ms.room?.controller === controller) closeExamRoom(ms);
+    if (ms.room?.controller !== controller) return;
+    closeExamRoom(ms);
+    // A room that closed on its own leaves its reason on this page, so only the learner's own close moves on.
+    const href = byLearner ? host.returnHref?.() : null;
+    if (href) window.location.assign(href);
   });
   ms.room = { controller, root, host: mount };
   root.render(createElement(Suspense, { fallback: null }, createElement(writingRoom(), { controller })));
@@ -3371,6 +3450,16 @@ export function WritingBehavior() {
     // the open editor's text in this tab; `false` (nothing open or blank)
     // keeps /login from claiming a draft was saved.
     cleanups.push(registerDraftSaver(() => keepModalLocalDraft(ms)));
+    // Back/Forward can swap this page for a new screen (item 557). Capture runs
+    // before the listener that swaps it, so the editor's text is still there.
+    const onPopState = () => flushPendingAutoSave(ms, false);
+    const onPageHide = () => flushPendingAutoSave(ms, true);
+    window.addEventListener('popstate', onPopState, true);
+    window.addEventListener('pagehide', onPageHide);
+    cleanups.push(() => {
+      window.removeEventListener('popstate', onPopState, true);
+      window.removeEventListener('pagehide', onPageHide);
+    });
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
@@ -3486,18 +3575,12 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value || ms.selfPractice) saveDraft(ms);
-          closeModal(ms);
+          closeByLearner(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
-      on(modalClose, 'click', () => {
-        if ((textarea && textarea.value) || ms.selfPractice) {
-          saveDraft(ms);
-        }
-        closeModal(ms);
-      });
+      on(modalClose, 'click', () => closeByLearner(ms));
 
       if (textarea) {
         on(textarea, 'input', () => {
@@ -3613,7 +3696,8 @@ export function WritingBehavior() {
 
       on(spellBtnSubmit, 'click', () => {
         hideSpellPanel();
-        submitFromModal(ms, true);
+        // Skips the spelling step only: the learner still gets the submit question.
+        submitFromModal(ms, false, async () => []);
       });
     };
 
