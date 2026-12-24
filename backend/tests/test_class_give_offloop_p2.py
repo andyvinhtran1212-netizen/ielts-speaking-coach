@@ -44,7 +44,11 @@ class _StatefulQuery:
         return self
 
     def eq(self, col, val):
-        self.filters.append(lambda r: r.get(col) == val)
+        if col in ("id", "cohort_id") and isinstance(val, str):
+            low = val.lower()
+            self.filters.append(lambda r: str(r.get(col) or "").lower() == low)
+        else:
+            self.filters.append(lambda r: r.get(col) == val)
         return self
 
     def in_(self, col, vals):
@@ -305,3 +309,57 @@ def test_conditions_1_and_6_mid_failure_keeps_error_and_leaves_no_rows(monkeypat
     assert exc.value.status_code == expected_status
     assert exc.value.detail == expected_msg
     assert db.tables["class_assignments"] == []
+
+
+def test_lock_normalizes_uuid_case_and_survives_cancellation(monkeypatch):
+    uid_lower = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    uid_upper = uid_lower.upper()
+
+    tables = _base_tables()
+    tables["cohorts"] = [{"id": uid_lower, "course_id": CRS, "status": "active", "name": "Lớp U"}]
+    db = _StatefulDB(tables, rpc_fn=lambda _n, _p: [{"quiz_course_bank_assignment_revision": "rev-1"}])
+    _wire_common(monkeypatch, db)
+    started = threading.Event()
+    release = threading.Event()
+    created = []
+
+    def slow_create(_db, **kw):
+        started.set()
+        release.wait(timeout=2.0)
+        row = {
+            "id": f"a-{len(created) + 1}",
+            "cohort_id": uid_lower,
+            "skill": kw["skill"],
+            "content_id": kw["content_id"],
+            "title": kw["title"],
+            "content_config": kw["content_config"],
+        }
+        created.append(row)
+        db.tables["class_assignments"].append(row)
+        return {"assignment": row, "student_count": 1, "unactivated_count": 0}
+
+    monkeypatch.setattr(mod, "create_class_assignment", slow_create)
+    body = mod.AssignmentCreate(skill="speaking", title="Home", content_id=TID, part=2)
+
+    async def run():
+        assert mod._cohort_give_lock(uid_lower) is mod._cohort_give_lock(uid_upper)
+        t1 = asyncio.create_task(mod.create_assignment(uid_lower, body, authorization="x"))
+        while not started.is_set():
+            await asyncio.sleep(0.005)
+        t1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t1
+        # Retry with uppercase UUID while t1's worker thread is still running.
+        t2 = asyncio.create_task(mod.create_assignment(uid_upper, body, authorization="x"))
+        await asyncio.sleep(0.02)
+        assert not t2.done(), "retry must wait for shielded lock until worker thread finishes"
+        release.set()
+        with pytest.raises(HTTPException) as exc:
+            await t2
+        assert exc.value.status_code == 409
+        # Let shielded task finish before event loop closes.
+        if mod._inflight_give_tasks:
+            await asyncio.gather(*list(mod._inflight_give_tasks), return_exceptions=True)
+
+    asyncio.run(run())
+    assert len(created) == 1

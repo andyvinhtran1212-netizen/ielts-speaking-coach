@@ -2953,7 +2953,10 @@ def _prepare_listening_drill(test: dict, content_id: str, required: bool) -> dic
     }
 
 
-_give_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+_give_locks: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Lock]
+] = weakref.WeakKeyDictionary()
+_inflight_give_tasks: set[asyncio.Task] = set()
 
 
 def _cohort_give_lock(cohort_id: str) -> asyncio.Lock:
@@ -2964,9 +2967,17 @@ def _cohort_give_lock(cohort_id: str) -> asyncio.Lock:
     through create_class_assignment preserves that exclusion for speaking
     topics, speaking lesson sets, and course banks without give_request_id.
     """
-    lock = _give_locks.get(cohort_id)
+    try:
+        key = str(UUID(str(cohort_id)))
+    except (ValueError, AttributeError, TypeError):
+        key = str(cohort_id).lower()
+    loop = asyncio.get_running_loop()
+    per_cohort = _give_locks.get(loop)
+    if per_cohort is None:
+        per_cohort = _give_locks[loop] = weakref.WeakValueDictionary()
+    lock = per_cohort.get(key)
     if lock is None:
-        lock = _give_locks[cohort_id] = asyncio.Lock()
+        lock = per_cohort[key] = asyncio.Lock()
     return lock
 
 
@@ -3193,8 +3204,18 @@ async def create_assignment(
     """
     admin = await require_admin(authorization)
     lock = _cohort_give_lock(cohort_id)
-    async with lock:
-        return await asyncio.to_thread(_create_assignment_sync, cohort_id, body, admin)
+
+    async def _run_locked() -> dict[str, Any]:
+        async with lock:
+            return await asyncio.to_thread(_create_assignment_sync, cohort_id, body, admin)
+
+    # Keep the lock held until the worker thread actually finishes even if the
+    # HTTP request is cancelled mid-flight (prevents a retry from overlapping the
+    # in-flight duplicate-check + insert sequence).
+    task = asyncio.ensure_future(_run_locked())
+    _inflight_give_tasks.add(task)
+    task.add_done_callback(_inflight_give_tasks.discard)
+    return await asyncio.shield(task)
 
 
 class BackfillBody(BaseModel):
