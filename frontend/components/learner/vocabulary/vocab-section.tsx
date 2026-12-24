@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 
 import styles from './vocabulary-v2.module.css';
 
@@ -23,4 +23,20 @@ export function VocabSection({ title, count, note, children }: {
       {children}
     </section>
   );
+}
+
+/** Wraps content that is swapped in place: when `view` changes after the first
+ *  one, focus and scroll go to the top of it. `null` means nothing to read yet. */
+export function useFocusOnChange(view: string | null): RefObject<HTMLDivElement | null> {
+  const top = useRef<HTMLDivElement>(null);
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    if (view === null) return;
+    const changed = shown.current !== null && shown.current !== view;
+    shown.current = view;
+    if (!changed) return;
+    top.current?.focus({ preventScroll: true });
+    top.current?.scrollIntoView?.({ block: 'start' });
+  }, [view]);
+  return top;
 }
