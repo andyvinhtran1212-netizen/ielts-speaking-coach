@@ -48,7 +48,7 @@ aver-admin-chrome[data-collapsed="1"] > .todo-shell { width: min(1180px, calc(10
 .todo-table tr.is-overdue th, .todo-table tr.is-overdue td { background: var(--av-warning-soft); }
 .todo-table tr.is-warning th, .todo-table tr.is-warning td { background: var(--av-error-soft); }
 .todo-table td.is-flag { color: var(--av-warning); font-weight: var(--av-fw-semibold); }
-.todo-entry { display: flex; flex-wrap: wrap; gap: var(--av-space-2); align-items: center; }
+.todo-entry-actions { display: flex; flex-wrap: wrap; gap: var(--av-space-2); align-items: center; }
 .todo-flag { display: inline-block; padding: 0 var(--av-space-1); border-radius: var(--av-radius-sm); background: var(--av-error); color: var(--av-text-on-primary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); }
 .todo-row-note { display: block; margin-top: 2px; color: var(--av-text-muted); font-size: var(--av-fs-xs); }
 

@@ -3,7 +3,7 @@
 // EXAMMOCK-0071 T002 (G08-T16): the exam-room branch of the mock runner. It only
 // draws: every request, the clock, collection and submit stay in
 // mock-exam-runner.tsx and arrive here as state and callbacks (FR-002).
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { MicCheck, type MicCheckCopy } from '@/components/learner/mic-check';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
@@ -17,7 +17,10 @@ import {
   configuredMockSections, formatMockTime, mockWordCount, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
 } from '@/lib/mock-exam-model.mjs';
 
+import styles from './mock-exam-room.module.css';
 import type { ConnectionState, MockState, Section } from './mock-exam-runner';
+import { MockWritingRoom } from './mock-writing-room';
+// Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the runner).
 
 export interface MockSubmitTrack {
   section: Section;
@@ -33,6 +36,8 @@ export type MockRoomOutcome = {
   closedAt: string | null;
   savedUpTo: string | null;
   sectionSubmitted: boolean;
+  /** Out of retries with the connection lost: sent once more when it returns. */
+  waitingForConnection?: boolean;
 };
 
 export interface MockExamRoomProps {
@@ -53,8 +58,11 @@ export interface MockExamRoomProps {
   timerLive: boolean;
   frameSrc: string | null;
   frameRef: RefObject<HTMLIFrameElement | null>;
-  /** The Writing room; it reports its save state for the frame's status line (FR-006). */
-  renderWriting(onSaveStatus: (status: ExamRoomSaveStatus) => void): ReactNode;
+  /**
+   * The Writing room; it reports its save state for the frame's status line (FR-006).
+   * The component is handed over so that it loads with this lazy file, not with the runner.
+   */
+  renderWriting(onSaveStatus: (status: ExamRoomSaveStatus) => void, WritingRoom: typeof MockWritingRoom): ReactNode;
   capture: ReactNode;
   /** FR-012: `expired` after a 401 seen with `noRedirect`. */
   session: 'active' | 'expired';
@@ -120,13 +128,23 @@ export const MOCK_ROOM_COPY = {
     submitting: 'Submitting your answers. The connection is unstable; retrying…',
     submit_failed: 'Your answers have not been submitted yet. Keep this tab open. The invigilator can collect your saved answers.',
   } as Record<Exclude<ConnectionState, null>, string>,
+  /** A submit is owed and the connection is lost: the page sends it by itself. */
+  offlineOwed: 'Connection lost. Your answers are still on this page. Keep this tab open: they will be submitted when the connection returns.',
+  /** Under the frame's own "Connection lost" strip, instead of a second warning saying the same. */
+  offlineKeepOpen: 'Keep this tab open without reloading. Saving and submitting will retry automatically.',
   waitingStart: { en: 'Waiting for the invigilator to start the test…', vi: 'Đang chờ giám thị bắt đầu bài thi…' },
   waitingNext: { en: 'Section submitted. Waiting for the invigilator to open the next section…', vi: 'Đã nộp phần thi. Đang chờ giám thị mở phần tiếp theo…' },
+  /** FR-007: the section was closed without a confirmed last save, so nothing here says "submitted". */
+  waitingNextUnconfirmed: { en: 'Waiting for the invigilator to open the next section…', vi: 'Đang chờ giám thị mở phần tiếp theo…' },
   retake: { en: 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.', vi: 'Chọn một phần để bắt đầu. Mỗi phần có đồng hồ riêng và tự nộp khi hết giờ.' },
   collected: { en: 'Test collected', vi: 'Bài thi đã được thu' },
   collectedBody: (days: number) => ({
     en: `Your answers have been received. Results are expected in ${days} days and will appear on the Mock Tests page.`,
     vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
+  }),
+  collectedBodyUnconfirmed: (days: number) => ({
+    en: `Results are expected in ${days} days and will appear on the Mock Tests page.`,
+    vi: `Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
   }),
   speaking: { en: 'Complete the three-part Speaking section to finish the test.', vi: 'Hãy làm phần Speaking ba phần để hoàn thành bài thi.' },
   micCheck: {
@@ -175,10 +193,16 @@ export const MOCK_ROOM_COPY = {
     }),
     start: 'Start test',
     next: (section: string) => `Section submitted. Next: ${section}`,
+    nextUnconfirmed: (section: string) => `Next: ${section}`,
     between: { en: 'Section submitted. Opening the next section…', vi: 'Đã nộp phần thi. Đang mở phần tiếp theo…' },
+    betweenUnconfirmed: { en: 'Opening the next section…', vi: 'Đang mở phần tiếp theo…' },
     gap: (section: string, clock: string) => ({
       en: `Section submitted. Next: ${section} starts in ${clock}.`,
       vi: `Đã nộp phần thi. Phần ${section} bắt đầu sau ${clock}.`,
+    }),
+    gapUnconfirmed: (section: string, clock: string) => ({
+      en: `Next: ${section} starts in ${clock}.`,
+      vi: `Phần ${section} bắt đầu sau ${clock}.`,
     }),
     closing: { en: 'Time is up. Your last section is being submitted…', vi: 'Hết giờ. Phần cuối đang được nộp…' },
     missed: { en: 'The window for this test has closed. Contact your teacher if you need a make-up test.', vi: 'Kỳ thi đã đóng. Bạn liên hệ giáo viên nếu cần thi bù.' },
@@ -188,20 +212,19 @@ export const MOCK_ROOM_COPY = {
 } as const;
 
 function Vi({ children }: { children: string }) {
-  return <span lang="vi" className="me-muted" style={{ display: 'block' }}>{children}</span>;
+  return <span lang="vi" className={styles.vi}>{children}</span>;
 }
 
 /** FR-005: text strip from the sitting's own sections; not a navigation control. */
 export function MockSectionStrip({ state, current }: { state: MockState; current: Section | null }) {
   const sections = configuredMockSections(state) as Section[];
   return (
-    <ol className="me-checklist" aria-label={MOCK_ROOM_COPY.strip} data-mock-section-strip="">
+    <ol className={styles.strip} aria-label={MOCK_ROOM_COPY.strip} data-mock-section-strip="">
       {sections.map((s) => {
         const done = Boolean(submittedAtFor(state, s));
         const word = done ? MOCK_ROOM_COPY.submitted : s === current ? MOCK_ROOM_COPY.current : MOCK_ROOM_COPY.upcoming;
         return (
           <li
-            className={`me-check-pill${done ? ' done' : ''}`}
             key={s}
             aria-current={!done && s === current ? 'step' : undefined}
             data-section={s}
@@ -215,7 +238,7 @@ export function MockSectionStrip({ state, current }: { state: MockState; current
 }
 
 function Screen({ children }: { children: ReactNode }) {
-  return <main className="me-center" data-mock-exam-room="" lang="en">{children}</main>;
+  return <main className={styles.screen} data-mock-exam-room="" lang="en">{children}</main>;
 }
 
 /** HH:MM of a server timestamp (ISO), or null. */
@@ -274,9 +297,20 @@ function WritingConfirmed({ state, outcome }: { state: MockState; outcome: MockR
   );
 }
 
+function subscribeOnline(listener: () => void) {
+  window.addEventListener('online', listener);
+  window.addEventListener('offline', listener);
+  return () => {
+    window.removeEventListener('online', listener);
+    window.removeEventListener('offline', listener);
+  };
+}
+
 export function MockExamRoom(props: MockExamRoomProps) {
   const { state, view, outcome } = props;
   const [writingSave, setWritingSave] = useState<ExamRoomSaveStatus>({ state: 'idle' });
+  // While the browser itself is offline the frame shows its own strip (FR-011).
+  const browserOffline = useSyncExternalStore(subscribeOnline, () => navigator.onLine === false, () => false);
   const micCancelRef = useRef<(() => void) | null>(null);
   const [micCancelSignal, setMicCancelSignal] = useState(0);
   useEffect(() => {
@@ -314,12 +348,13 @@ export function MockExamRoom(props: MockExamRoomProps) {
     });
   }, [props.ownerKey, sittingId, writingSubmittedAt, serverTask1, serverTask2]);
 
-  if (props.loading) return <Screen><PageState kind="loading" title="Loading the test" /></Screen>;
+  if (props.loading) return <Screen><PageState kind="loading" label="Loading" title="Loading the test" /></Screen>;
   if (props.fatal) {
     return (
       <Screen>
         <PageState
           kind="error"
+          headingLevel={1}
           label="Error"
           title={MOCK_ROOM_COPY.error.en}
           body={<>{props.fatal}<Vi>{MOCK_ROOM_COPY.error.vi}</Vi></>}
@@ -330,43 +365,45 @@ export function MockExamRoom(props: MockExamRoomProps) {
       </Screen>
     );
   }
-  if (!state || view === 'released') return <Screen><PageState kind="loading" title="Loading the test" /></Screen>;
+  if (!state || view === 'released') return <Screen><PageState kind="loading" label="Loading" title="Loading the test" /></Screen>;
   if (view === 'void') {
     return (
       <Screen>
-        <PageState kind="error" label="Cancelled" title={MOCK_ROOM_COPY.error.en} body={<>{MOCK_ROOM_COPY.cancelled.en}<Vi>{MOCK_ROOM_COPY.cancelled.vi}</Vi></>} />
+        <PageState kind="error" headingLevel={1} label="Cancelled" title={MOCK_ROOM_COPY.error.en} body={<>{MOCK_ROOM_COPY.cancelled.en}<Vi>{MOCK_ROOM_COPY.cancelled.vi}</Vi></>} />
       </Screen>
     );
   }
   const examName = state.exam.readingTitle || props.code || 'IELTS';
   const sp = selfPacedView(state);
+  const closedUnconfirmed = outcome?.outcome === 'closed_unconfirmed';
 
   if ((sp === 'entry' || sp === 'missed' || sp === 'between' || sp === 'gap' || sp === 'closing') && !props.collecting) {
     const entry = selfPacedEntry(state);
     const copy = MOCK_ROOM_COPY.selfPaced;
+    const between = closedUnconfirmed ? copy.betweenUnconfirmed : copy.between;
     const closes = entry?.closesAt ? copy.closes(serverClock(entry.closesAt) || entry.closesAt) : null;
     return (
       <Screen>
-        <section className="me-card me-status-card" data-mock-self-paced={sp}>
-          <h1 className="me-h1">{`${MOCK_ROOM_COPY.titlePrefix} · ${examName}`}</h1>
+        <section className={styles.card} data-mock-self-paced={sp}>
+          <h1 className={styles.title}>{`${MOCK_ROOM_COPY.titlePrefix} · ${examName}`}</h1>
           {props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
           {props.session === 'expired' ? <SignInNotice /> : null}
           <ClosedNotice outcome={outcome} />
           {props.startError ? <Notice kind="error" lang="en" live="alert">{props.startError}</Notice> : null}
-          {sp === 'missed' ? <p className="me-muted" role="status">{copy.missed.en}<Vi>{copy.missed.vi}</Vi></p> : null}
-          {sp === 'between' ? <p className="me-muted" role="status">{copy.between.en}<Vi>{copy.between.vi}</Vi></p> : null}
-          {sp === 'closing' ? <p className="me-muted" role="status">{copy.closing.en}<Vi>{copy.closing.vi}</Vi></p> : null}
+          {sp === 'missed' ? <p className={styles.text} role="status">{copy.missed.en}<Vi>{copy.missed.vi}</Vi></p> : null}
+          {sp === 'between' ? <p className={styles.text} role="status">{between.en}<Vi>{between.vi}</Vi></p> : null}
+          {sp === 'closing' ? <p className={styles.text} role="status">{copy.closing.en}<Vi>{copy.closing.vi}</Vi></p> : null}
           {sp === 'gap' && state.selfPaced?.currentSection ? (() => {
-            const line = copy.gap(
+            const line = (closedUnconfirmed ? copy.gapUnconfirmed : copy.gap)(
               MOCK_ROOM_SECTION_NAMES[state.selfPaced.currentSection],
               formatMockTime(props.gapRemaining ?? state.selfPaced.startsInSeconds),
             );
             // role="timer": read on demand, not announced every second.
-            return <p role="timer" data-mock-gap="">{line.en}<Vi>{line.vi}</Vi></p>;
+            return <p className={styles.text} role="timer" data-mock-gap="">{line.en}<Vi>{line.vi}</Vi></p>;
           })() : null}
           {sp === 'entry' && entry ? (
             <>
-              <p>{copy.total(entry.totalMinutes).en}<Vi>{copy.total(entry.totalMinutes).vi}</Vi></p>
+              <p className={styles.text}>{copy.total(entry.totalMinutes).en}<Vi>{copy.total(entry.totalMinutes).vi}</Vi></p>
               <Notice kind="info" lang="en">{copy.notice.en}<Vi>{copy.notice.vi}</Vi></Notice>
               {closes ? <Notice kind="warning" lang="en">{closes.en}<Vi>{closes.vi}</Vi></Notice> : null}
             </>
@@ -390,21 +427,22 @@ export function MockExamRoom(props: MockExamRoomProps) {
 
   if ((view === 'waiting' || view === 'retake-menu') && !props.collecting) {
     const retake = state.examMode === 'retake';
-    const message = retake ? MOCK_ROOM_COPY.retake : state.activeSection === 'not_started' ? MOCK_ROOM_COPY.waitingStart : MOCK_ROOM_COPY.waitingNext;
+    const message = retake ? MOCK_ROOM_COPY.retake : state.activeSection === 'not_started' ? MOCK_ROOM_COPY.waitingStart
+      : closedUnconfirmed ? MOCK_ROOM_COPY.waitingNextUnconfirmed : MOCK_ROOM_COPY.waitingNext;
     const sections = configuredMockSections(state) as Section[];
     return (
       <Screen>
-        <section className="me-card me-status-card">
-          <h1 className="me-h1">{`${retake ? 'Retake' : MOCK_ROOM_COPY.titlePrefix} · ${examName}`}</h1>
+        <section className={styles.card}>
+          <h1 className={styles.title}>{`${retake ? 'Retake' : MOCK_ROOM_COPY.titlePrefix} · ${examName}`}</h1>
           {props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
           {props.session === 'expired' ? <SignInNotice /> : null}
           <ClosedNotice outcome={outcome} />
           <WritingConfirmed state={state} outcome={outcome} />
           {props.startError ? <Notice kind="error" lang="en" live="alert">{props.startError}</Notice> : null}
-          <p className="me-muted" role="status">{message.en}<Vi>{message.vi}</Vi></p>
+          <p className={styles.text} role="status">{message.en}<Vi>{message.vi}</Vi></p>
           <MockSectionStrip state={state} current={null} />
           {retake ? (
-            <div className="me-checklist">
+            <div className={styles.actions}>
               {sections.filter((s) => !submittedAtFor(state, s)).map((s) => (
                 <Button
                   key={s}
@@ -424,20 +462,20 @@ export function MockExamRoom(props: MockExamRoomProps) {
   }
   if (view === 'submitted') {
     const speakingPending = state.sitting.status === 'speaking_pending';
-    const body = MOCK_ROOM_COPY.collectedBody(state.exam.reviewSlaDays ?? 3);
+    const body = (closedUnconfirmed ? MOCK_ROOM_COPY.collectedBodyUnconfirmed : MOCK_ROOM_COPY.collectedBody)(state.exam.reviewSlaDays ?? 3);
     return (
       <Screen>
-        <section className="me-card me-status-card">
-          {state.selfPaced
-            ? <h1 className="me-h1">{MOCK_ROOM_COPY.selfPaced.submitted.en}<Vi>{MOCK_ROOM_COPY.selfPaced.submitted.vi}</Vi></h1>
-            : <h1 className="me-h1">{MOCK_ROOM_COPY.collected.en}<Vi>{MOCK_ROOM_COPY.collected.vi}</Vi></h1>}
+        <section className={styles.card}>
+          {state.selfPaced && !closedUnconfirmed
+            ? <h1 className={styles.title}>{MOCK_ROOM_COPY.selfPaced.submitted.en}<Vi>{MOCK_ROOM_COPY.selfPaced.submitted.vi}</Vi></h1>
+            : <h1 className={styles.title}>{MOCK_ROOM_COPY.collected.en}<Vi>{MOCK_ROOM_COPY.collected.vi}</Vi></h1>}
           {props.session === 'expired' ? <SignInNotice /> : null}
           <ClosedNotice outcome={outcome} />
           <WritingConfirmed state={state} outcome={outcome} />
-          <p className="me-muted">{body.en}<Vi>{body.vi}</Vi></p>
+          <p className={styles.text}>{body.en}<Vi>{body.vi}</Vi></p>
           {speakingPending ? (
-            <div className="me-submitted-extra">
-              <p className="me-muted">{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
+            <>
+              <p className={styles.text}>{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
               <MicCheck copy={MOCK_ROOM_COPY.micCheck} cancelRef={micCancelRef} cancelSignal={micCancelSignal} />
               <Button
                 disabled={props.openingSpeaking}
@@ -451,8 +489,8 @@ export function MockExamRoom(props: MockExamRoomProps) {
               >
                 Start Speaking →
               </Button>
-            </div>
-          ) : <p className="me-muted me-submitted-extra">{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}
+            </>
+          ) : <p className={styles.text}>{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}
           <Button variant="secondary" href={MOCK_ROOM_COPY.resultsHref}>Back to Mock Tests</Button>
         </section>
       </Screen>
@@ -464,32 +502,41 @@ export function MockExamRoom(props: MockExamRoomProps) {
   const sections = configuredMockSections(state) as Section[];
   const index = section ? sections.indexOf(section) : -1;
   const shellResult = shellOutcome(outcome, section);
+  const subtitle = section && index >= 0 ? `Section ${index + 1} of ${sections.length}: ${MOCK_ROOM_SECTION_NAMES[section]}` : undefined;
+  const waiting = !props.canWrite && (props.guardState === 'pending' || props.guardState === 'acquiring');
   const body = (
-    <div data-mock-section={section || ''}>
-      <MockSectionStrip state={state} current={section} />
-      {nextBanner && nextBanner === section
-        ? <Notice kind="success" lang="en" live="status">{MOCK_ROOM_COPY.selfPaced.next(MOCK_ROOM_SECTION_NAMES[nextBanner])}</Notice>
-        : null}
-      <PreviousClosedNotice outcome={outcome} section={section} />
-      {props.collecting ? <Notice kind="info" lang="en" live="status">{MOCK_ROOM_COPY.collecting}</Notice> : null}
-      {props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
-      {props.timerLive && props.remaining > 0 && props.remaining <= 5 * 60
-        ? <p className="me-muted" role="note">{MOCK_ROOM_COPY.autoSubmit}</p>
-        : null}
-      <div inert={props.collecting || undefined} aria-busy={props.collecting || undefined}>
+    <div className={styles.section} data-mock-section={section || ''}>
+      <h1 className={styles.srOnly}>{`${MOCK_ROOM_COPY.titlePrefix}: ${section ? MOCK_ROOM_SECTION_NAMES[section] : examName}`}</h1>
+      <div className={styles.top}>
+        <MockSectionStrip state={state} current={section} />
+        {nextBanner && nextBanner === section
+          ? <Notice kind={closedUnconfirmed ? 'info' : 'success'} lang="en" live="status">{(closedUnconfirmed ? MOCK_ROOM_COPY.selfPaced.nextUnconfirmed : MOCK_ROOM_COPY.selfPaced.next)(MOCK_ROOM_SECTION_NAMES[nextBanner])}</Notice>
+          : null}
+        <PreviousClosedNotice outcome={outcome} section={section} />
+        {props.collecting ? <Notice kind="info" lang="en" live="status">{MOCK_ROOM_COPY.collecting}</Notice> : null}
+        {outcome?.waitingForConnection
+          ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.offlineOwed}</Notice>
+          : props.connection === 'offline' && browserOffline
+            ? <p className={styles.text}>{MOCK_ROOM_COPY.offlineKeepOpen}</p>
+            : props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
+        {props.timerLive && props.remaining > 0 && props.remaining <= 5 * 60
+          ? <p className={styles.text} role="note">{MOCK_ROOM_COPY.autoSubmit}</p>
+          : null}
+      </div>
+      <div className={styles.work} inert={props.collecting || undefined} aria-busy={props.collecting || undefined}>
         {section === 'writing'
-          ? props.renderWriting(onWritingSave)
-          : !props.canWrite && (props.guardState === 'pending' || props.guardState === 'acquiring')
+          ? props.renderWriting(onWritingSave, MockWritingRoom)
+          : waiting
             // FR-013: the guard has not decided yet: this tab has not lost the right to
             // anyone, so no "other tab" claim and no child yet.
-            ? <p className="me-muted" role="status" aria-busy="true">{MOCK_ROOM_COPY.opening.en}<Vi>{MOCK_ROOM_COPY.opening.vi}</Vi></p>
+            ? <p className={`${styles.text} ${styles.message}`} role="status" aria-busy="true">{MOCK_ROOM_COPY.opening.en}<Vi>{MOCK_ROOM_COPY.opening.vi}</Vi></p>
             : !props.canWrite
-            // FR-013: a read-only tab does not load the child (it keeps its own lock).
-            ? <Notice kind="info" lang="en">{MOCK_ROOM_COPY.otherTab.en}<Vi>{MOCK_ROOM_COPY.otherTab.vi}</Vi></Notice>
-            : props.frameSrc
-            // Embedded child players run their own exam room in `embedded` mode (FR-003).
-            ? <iframe inert={props.collecting} ref={props.frameRef} src={props.frameSrc} title={`${section} test`} style={{ width: '100%', minHeight: '70vh', border: 0 }} />
-            : <Notice kind="error" lang="en">{MOCK_ROOM_COPY.unavailable.en}</Notice>}
+              // FR-013: a read-only tab does not load the child (it keeps its own lock).
+              ? <div className={styles.message}><Notice kind="info" lang="en">{MOCK_ROOM_COPY.otherTab.en}<Vi>{MOCK_ROOM_COPY.otherTab.vi}</Vi></Notice></div>
+              : props.frameSrc
+                // Embedded child players run their own exam room in `embedded` mode (FR-003).
+                ? <iframe className={shellResult === 'idle' ? styles.frame : `${styles.frame} ${styles.frameBelowResult}`} inert={props.collecting} ref={props.frameRef} src={props.frameSrc} title={`${section} test`} />
+                : <div className={styles.message}><Notice kind="error" lang="en">{MOCK_ROOM_COPY.unavailable.en}<Vi>{MOCK_ROOM_COPY.unavailable.vi}</Vi></Notice></div>}
       </div>
     </div>
   );
@@ -501,11 +548,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
       isFullTest
       attemptKey={state.sitting.id}
       title={`${MOCK_ROOM_COPY.titlePrefix} · ${examName}`}
-      subtitle={section && index >= 0 ? `Section ${index + 1} of ${sections.length}: ${MOCK_ROOM_SECTION_NAMES[section]}` : undefined}
+      subtitle={subtitle}
       // The runner owns the clock and the timed submit; the frame only shows it (FR-003).
       timer={props.timerLive ? { kind: 'countdown', remainingSeconds: props.remaining, onExpire: () => {} } : null}
       saveStatus={section === 'writing' ? writingSave : { state: 'idle' }}
-      layout={{ kind: 'single', body }}
+      layout={{ kind: 'single', body, fill: true }}
       // FR-014: the box lists blank questions of the embedded Reading/Listening
       // page (reported by the page itself); no navigator, since no sections.
       questions={state.selfPaced && section && section !== 'writing' && props.frameQuestions

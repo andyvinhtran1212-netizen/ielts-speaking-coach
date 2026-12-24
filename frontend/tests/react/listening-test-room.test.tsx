@@ -312,3 +312,22 @@ describe('ListeningTestRoom', () => {
     expect(live.textContent).toBe('');
   });
 });
+
+describe('screens before the room (EXAM-ROOM-STATE-CONTRAST-1)', () => {
+  it('loading is the shared page state, announced as busy', () => {
+    render(<ListeningTestRoom {...props({ phase: 'loading' })} />);
+    const state = screen.getByRole('status');
+    expect(state.getAttribute('aria-busy')).toBe('true');
+    expect(within(state).getByText('Đang tải bài Listening…')).toBeTruthy();
+  });
+
+  it('a failed load is the shared page state: the message as a heading, "Thử lại" reloads, the list is one link away', () => {
+    const onReload = vi.fn();
+    render(<ListeningTestRoom {...props({ phase: 'error', error: 'Không tải được bài.', onReload })} />);
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByRole('heading', { name: 'Không tải được bài.' })).toBeTruthy();
+    expect(within(alert).getByRole('link', { name: '← Về danh sách đề' }).getAttribute('href')).toBe('/listening');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+});

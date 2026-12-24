@@ -83,7 +83,7 @@ function Due({ hub }: { hub: Hub }) {
         <p className={styles.text}>Chưa biết từ đến hạn trong bộ từ của lớp vì danh sách bộ từ chưa tải được.</p>
       ) : null}
       {dueStatus === 'error' ? (
-        <Notice kind="warning" live="status" title="Chưa tải được lịch ôn của sổ từ." action={<Button variant="secondary" size="sm" onClick={retryPersonal}>Thử lại</Button>}>
+        <Notice kind="warning" live="status" title="Chưa tải được lịch ôn của sổ từ." action={<Button variant="secondary" onClick={retryPersonal}>Thử lại</Button>}>
           Từ và tiến độ của bạn vẫn còn nguyên.
         </Notice>
       ) : null}
@@ -148,7 +148,7 @@ function Personal({ hub }: { hub: Hub }) {
   return (
     <VocabSection title="Sổ từ và luyện tập của bạn">
       {statsError ? (
-        <Notice kind="warning" live="status" title="Chưa tải được số liệu từ vựng của bạn." action={<Button variant="secondary" size="sm" onClick={retryPersonal}>Thử lại</Button>}>
+        <Notice kind="warning" live="status" title="Chưa tải được số liệu từ vựng của bạn." action={<Button variant="secondary" onClick={retryPersonal}>Thử lại</Button>}>
           Từ đã lưu vẫn còn nguyên.
         </Notice>
       ) : (
@@ -175,7 +175,7 @@ function Weak({ hub }: { hub: Hub }) {
   return (
     <VocabSection title="Từ nên ôn thêm" note="Chọn theo các lỗi từ vựng đã ghi nhận trong bài làm của bạn.">
       {weakVocab.status === 'error' ? (
-        <Notice kind="warning" live="status" action={<Button variant="secondary" size="sm" onClick={retryPersonal}>Thử lại</Button>}>
+        <Notice kind="warning" live="status" action={<Button variant="secondary" onClick={retryPersonal}>Thử lại</Button>}>
           Chưa tải được danh sách từ nên ôn thêm.
         </Notice>
       ) : (
