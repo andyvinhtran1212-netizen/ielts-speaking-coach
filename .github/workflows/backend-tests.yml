@@ -64,12 +64,16 @@ env:
     tests/test_activate_rate_limit.py
     tests/test_staging_clone_preflight_postgres.py
 
-# CI queue (23/11): a new push or a base-branch merge on a PR cancels that
-# PR's older run of this workflow instead of leaving it queued. Push, schedule
-# and dispatch runs get a group of their own (run_id), so a staging/main SHA
-# that the promotion gate needs is never cancelled or replaced.
+# A new push or a base-branch merge on a PR cancels that PR's older run.
+# Pushes to staging share one group and are not cancelled while running: GitHub
+# keeps the running run and the newest waiting one and drops the ones between.
+# So only the tip of a merge window is sure to have a full run, and a release
+# cut must be that tip; the promotion gate refuses a SHA whose run was dropped.
+# Do not re-run an older staging run while a newer push is waiting: the re-run
+# takes the waiting slot. Pushes to main, schedule and dispatch runs get a
+# group per run_id and are never dropped.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'push-staging' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -274,15 +278,24 @@ jobs:
 
       - name: Install audio validation tools
         if: env.RUN_TESTS == 'true'
+        timeout-minutes: 8
         run: |
-          # #412 / D-445 + #3521 (item 401): skip apt when ffmpeg, ffprobe, and DejaVuSans.ttf already exist; support runners without sudo.
+          # #412 / D-445 + #3521 (item 401) + #462 / D-524: skip apt when ffmpeg, ffprobe, and DejaVuSans.ttf already exist; support runners without sudo.
           if ! (command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 && test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf); then
             SUDO="sudo"
             command -v sudo >/dev/null 2>&1 || SUDO=""
             # Drop broken third-party Microsoft apt repo on GitHub runners (403).
             $SUDO rm -f /etc/apt/sources.list.d/microsoft-prod.list* /etc/apt/sources.list.d/microsoft*.list* /etc/apt/sources.list.d/microsoft*.sources* || true
-            $SUDO apt-get -o Acquire::Retries=3 update
-            $SUDO apt-get -o Acquire::Retries=3 install --yes --no-install-recommends ffmpeg fonts-dejavu-core
+            download_audio_pkgs() {
+              $SUDO timeout -k 10 "$1" sh -c 'apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install --yes --no-install-recommends --download-only ffmpeg fonts-dejavu-core'
+            }
+            if ! download_audio_pkgs 120; then
+              if [ -f /etc/apt/apt-mirrors.txt ]; then
+                $SUDO sed -i 's|http://azure.archive.ubuntu.com/ubuntu/|https://archive.ubuntu.com/ubuntu/|' /etc/apt/apt-mirrors.txt
+              fi
+              download_audio_pkgs 180
+            fi
+            $SUDO apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install --yes --no-install-recommends --no-download ffmpeg fonts-dejavu-core
           fi
           ffmpeg -version
           ffprobe -version
@@ -330,7 +343,7 @@ jobs:
   backend-pg17:
     name: Backend PG17 migration/privilege tests (advisory) ${{ matrix.shard }}/3
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     continue-on-error: true
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false')) }}
@@ -390,16 +403,32 @@ jobs:
       # disposable loopback SCRAM clusters they start themselves, so they need
       # PG 17.6+ server and client binaries, not the service container.
       - name: Install PostgreSQL 17 binaries for the clone tests
+        timeout-minutes: 8
         run: |
           SUDO="sudo"
           command -v sudo >/dev/null 2>&1 || SUDO=""
           # Drop broken third-party Microsoft apt repo on GitHub runners (403; pgdg script runs apt-get update).
           $SUDO rm -f /etc/apt/sources.list.d/microsoft-prod.list* /etc/apt/sources.list.d/microsoft*.list* /etc/apt/sources.list.d/microsoft*.sources* || true
-          $SUDO apt-get install -y postgresql-common
-          $SUDO /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          download_pg_common() {
+            $SUDO timeout -k 10 "$1" sh -c 'apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --download-only postgresql-common'
+          }
+          if ! download_pg_common 60; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              $SUDO sed -i 's|http://azure.archive.ubuntu.com/ubuntu/|https://archive.ubuntu.com/ubuntu/|' /etc/apt/apt-mirrors.txt
+            fi
+            download_pg_common 90
+          fi
+          $SUDO apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --no-download postgresql-common
+          $SUDO timeout -k 10 60 /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y || $SUDO timeout -k 10 60 /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           $SUDO sed -i 's/^#*[[:space:]]*create_main_cluster.*/create_main_cluster = false/' \
             /etc/postgresql-common/createcluster.conf
-          $SUDO apt-get install -y --no-install-recommends postgresql-17
+          download_pg17() {
+            $SUDO timeout -k 10 "$1" apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --download-only postgresql-17
+          }
+          if ! download_pg17 60; then
+            download_pg17 90
+          fi
+          $SUDO apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --no-download postgresql-17
           /usr/lib/postgresql/17/bin/postgres --version
           echo "STAGING_CLONE_PG_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
 

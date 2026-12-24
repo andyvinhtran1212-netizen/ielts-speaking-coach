@@ -14,10 +14,7 @@
 //   per-class block is drawn at all (HOLD patch).
 // - No teacher comments, uploads/players or course test report (FR-125).
 // - Data is owned by the account that loaded it (same rule as Today).
-import '@/styles/av2/tokens.css';
-import '@/styles/av2/base.css';
-
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
@@ -80,8 +77,31 @@ type WorkRead =
   | { kind: 'error' }
   | { kind: 'ready'; owner: string; items: AssignedItem[]; links: Map<string, string>; linksDown: boolean; stale: boolean };
 
+/**
+ * Sanitised Markdown as nodes, each table in its own scrolling, named frame.
+ * The frame is added after DOMPurify, so nothing more is allowed through, and
+ * the nodes go on the page as they are: the HTML is not written out and parsed
+ * again.
+ */
+function framedContent(html: string): DocumentFragment {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const tables = [...template.content.querySelectorAll('table')].filter((table) => !table.parentElement?.closest('table'));
+  tables.forEach((table, index) => {
+    const frame = document.createElement('div');
+    frame.className = styles.tableFrame;
+    frame.setAttribute('role', 'region');
+    frame.setAttribute('aria-label', `Bảng ${index + 1}, cuộn ngang để xem hết`);
+    frame.tabIndex = 0;
+    table.replaceWith(frame);
+    frame.append(table);
+  });
+  return document.importNode(template.content, true);
+}
+
 function Markdown({ value }: { value: string }) {
   const [html, setHtml] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let disposed = false;
     setHtml(null);
@@ -91,8 +111,21 @@ function Markdown({ value }: { value: string }) {
       });
     return () => { disposed = true; };
   }, [value]);
-  if (html == null) return <p className={styles.body}>{value}</p>;
-  return <div className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />;
+  useLayoutEffect(() => {
+    if (html != null) bodyRef.current?.replaceChildren(framedContent(html));
+  }, [html]);
+  if (html == null) return <p className={`${styles.body} ${styles.plain}`}>{value}</p>;
+  return <div ref={bodyRef} className={styles.body} />;
+}
+
+/** Item 556: on a phone, a list this long shows only three sessions around the open one. */
+const COMPACT_FROM = 5;
+const isPhone = () => Boolean(window.matchMedia?.('(max-width: 767px)').matches);
+
+/** Whether session `index` stays in the short list: the open one and its neighbours, always three. */
+function inShortList(index: number, current: number, total: number): boolean {
+  const start = Math.min(Math.max(current - 1, 0), total - 3);
+  return index >= start && index < start + 3;
 }
 
 function Materials({ lesson }: { lesson: Lesson }) {
@@ -167,7 +200,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
                   </span>
                 </div>
                 {label ? (
-                  <Button variant="secondary" size="sm" loading={opening === entry.row.itemId}
+                  <Button variant="secondary" size="sm" className={styles.action} loading={opening === entry.row.itemId}
                     loadingLabel="Đang mở…" onClick={() => onOpen(entry)}>{label}</Button>
                 ) : null}
               </li>
@@ -186,6 +219,19 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const [selection, setSelection] = useState<{ classId: string | null; lessonId: string | null }>(
     { classId: null, lessonId: null });
   const [opening, setOpening] = useState<string | null>(null);
+  // Phone only. `all`: every session is listed now. `left`: how the list was when
+  // a session was picked from it, which "‹ Danh sách buổi" brings back.
+  const [list, setList] = useState({ all: false, left: false });
+  // Where to go once the list has been redrawn; the ref makes each jump happen
+  // once, also when Activity runs the effect again.
+  const jumpRef = useRef<'detail' | 'list' | null>(null);
+  const [jumps, setJumps] = useState(0);
+  const jump = useCallback((to: 'detail' | 'list') => {
+    jumpRef.current = to;
+    setJumps((n) => n + 1);
+  }, []);
+  const listId = useId();
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const openingRef = useRef<symbol | null>(null);
@@ -213,6 +259,20 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     window.addEventListener('pageshow', onShow);
     return () => window.removeEventListener('pageshow', onShow);
   }, [clearOpening]);
+
+  useLayoutEffect(() => {
+    const to = jumpRef.current;
+    jumpRef.current = null;
+    if (to === 'detail') {
+      detailRef.current?.scrollIntoView?.({ block: 'start' });
+      if (isPhone()) titleRef.current?.focus({ preventScroll: true });
+    } else if (to === 'list') {
+      const row = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (list.all && row) row.scrollIntoView?.({ block: 'center' });
+      else listRef.current?.scrollIntoView?.({ block: 'start' });
+      row?.focus({ preventScroll: true });
+    }
+  }, [jumps, list.all]);
 
   const loadClass = useCallback(async () => {
     classAbort.current?.abort();
@@ -269,11 +329,10 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
 
   useEffect(() => { void loadClass(); void loadWork(); }, [loadClass, loadWork]);
 
-  const select = useCallback((next: { classId: string | null; lessonId: string | null }, scroll = false) => {
+  const select = useCallback((next: { classId: string | null; lessonId: string | null }) => {
     setSelection(next);
     const search = selectionSearch(window.location.search, next);
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
-    if (scroll) detailRef.current?.scrollIntoView?.({ block: 'start' });
   }, []);
 
   const open = useCallback(async (entry: AssignedItem) => {
@@ -329,6 +388,8 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     const cls = classes.find((c) => c.id === classId) || classes[0];
     const lessons = data.lessons ? lessonsOfClass(data.lessons as Lesson[], classId, classes.length) as Lesson[] : null;
     const lesson = lessons?.find((l) => l.id === selection.lessonId) || null;
+    const current = lessons ? lessons.findIndex((l) => l.id === lesson?.id) : -1;
+    const compact = lessons !== null && lessons.length >= COMPACT_FROM;
     const info = cls?.id ? meta.get(cls.id) : undefined;
     const sub = [cls?.course?.name, info?.teacher ? `giáo viên ${info.teacher}` : null, info?.schedule]
       .filter(Boolean).join(' · ');
@@ -347,6 +408,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
               onChange={(next) => {
                 const nextLessons = data.lessons ? lessonsOfClass(data.lessons as Lesson[], next, classes.length) : [];
                 select({ classId: next, lessonId: defaultLessonId(nextLessons, null, today) });
+                setList({ all: false, left: false });
               }} />
           ) : null}
         </section>
@@ -361,15 +423,20 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
           <div className={styles.split}>
             <section ref={listRef} className={styles.sessions} aria-label="Các buổi học">
               <h2 className={styles.blockTitle}>Các buổi học</h2>
-              <ol className={styles.sessionList}>
-                {lessons.map((l) => {
+              <ol className={styles.sessionList} id={listId}>
+                {lessons.map((l, index) => {
                   const status = lessonStatus(l, today);
                   const date = lessonDateLabel(l.lessonDate);
                   return (
-                    <li key={l.id}>
+                    <li key={l.id} className={compact && !list.all && !inShortList(index, current, lessons.length)
+                      ? styles.phoneHidden : undefined}>
                       <button type="button" className={styles.session}
                         aria-current={l.id === lesson?.id ? 'true' : undefined}
-                        onClick={() => select({ classId, lessonId: l.id }, true)}>
+                        onClick={() => {
+                          select({ classId, lessonId: l.id });
+                          setList((was) => ({ all: false, left: was.all }));
+                          jump('detail');
+                        }}>
                         <span className={styles.sessionNo}>{lessonHeading(l)}</span>
                         <span className={styles.title}>{l.title}</span>
                         <span className={styles.meta}>
@@ -380,17 +447,26 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
                   );
                 })}
               </ol>
+              {compact ? (
+                <Button variant="text" className={styles.listToggle} aria-expanded={list.all} aria-controls={listId}
+                  onClick={() => setList((was) => ({ all: !was.all, left: !was.all }))}>
+                  {list.all ? 'Thu gọn' : `Xem cả ${lessons.length} buổi`}
+                </Button>
+              ) : null}
             </section>
             {lesson ? (
               <article ref={detailRef} className={styles.detail} aria-label={`${lessonHeading(lesson)} · ${lesson.title}`}>
                 <button type="button" className={styles.back}
-                  onClick={() => listRef.current?.scrollIntoView?.({ block: 'start' })}>‹ Danh sách buổi</button>
+                  onClick={() => {
+                    setList((was) => ({ ...was, all: was.left }));
+                    jump('list');
+                  }}>‹ Danh sách buổi</button>
                 <p className={styles.meta}>
                   {[lessonHeading(lesson), lesson.lessonNo != null ? lessonDateLabel(lesson.lessonDate) : null]
                     .filter(Boolean).join(' · ')}
                   {lessonStatus(lesson, today) ? ` · ${STATUS_LABELS[lessonStatus(lesson, today) as keyof typeof STATUS_LABELS]}` : ''}
                 </p>
-                <h2 className={styles.detailTitle}>{lesson.title}</h2>
+                <h2 className={styles.detailTitle} ref={titleRef} tabIndex={-1}>{lesson.title}</h2>
                 {lesson.bodyMarkdown ? <Markdown value={lesson.bodyMarkdown} /> : null}
                 <Materials lesson={lesson} />
                 {classId ? (
@@ -408,21 +484,19 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const hasClass = Boolean(owned?.data.hasClass);
   const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
   return (
-    <div className={`av2-root ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
-        <header className={styles.header}>
-          <h1 className={styles.heading}>Lộ trình</h1>
-          <p className={styles.lead}>
-            Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
-          </p>
-        </header>
-        <nav className={styles.cards} aria-label="Lộ trình">
-          <a className={styles.card} href="/course">Các khoá và bài học</a>
-          <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
-          {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
-        </nav>
-        {body}
-      </main>
+    <div className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
+      <header className={styles.header}>
+        <h1 className={styles.heading}>Lộ trình</h1>
+        <p className={styles.lead}>
+          Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
+        </p>
+      </header>
+      <nav className={styles.cards} aria-label="Lộ trình">
+        <a className={styles.card} href="/course">Các khoá và bài học</a>
+        <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
+        {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
+      </nav>
+      {body}
     </div>
   );
 }
