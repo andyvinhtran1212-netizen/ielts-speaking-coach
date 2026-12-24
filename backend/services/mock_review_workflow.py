@@ -853,6 +853,7 @@ def bulk_release_sittings(
     {released: [sitting_id], skipped: [{sitting_id, reason}]} — callers must show
     `skipped`, never just the released count.
     """
+    from services import mock_exam_service  # local import avoids import-order coupling
     released: list = []
     skipped: list = []
     for sid in sitting_ids:
@@ -862,7 +863,9 @@ def bulk_release_sittings(
             if not review:
                 skipped.append({"sitting_id": sid, "reason": "Chưa có hồ sơ duyệt."})
                 continue
-            if review.get("status") == "released":
+            if review.get("status") == "released" and not release_incomplete(
+                review, mock_exam_service.get_sitting(sid) or {},
+            ):
                 skipped.append({"sitting_id": sid, "reason": "Đã công bố trước đó."})
                 continue
             release_results(review["id"], admin_id, channel)
@@ -1084,7 +1087,7 @@ def release_results(
                     + ", ".join(pending)
                     + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
                 )
-            needs_unseal = (_sit.get("status") != "released") or bool(_sit.get("sealed"))
+            needs_unseal = _sitting_still_locked(_sit)
             needs_deliver = _has_undelivered_reviewed_writing(_sit)
             if needs_unseal or needs_deliver:
                 if needs_unseal:
@@ -1164,11 +1167,11 @@ def release_results(
     return review
 
 
-def _has_undelivered_reviewed_writing(sitting: dict) -> bool:
-    """True if any promoted Writing essay linked to the sitting is still 'reviewed'."""
-    ids = [str(e) for e in (sitting.get("essay_task1_id"), sitting.get("essay_task2_id")) if e]
+def _undelivered_reviewed_essays(sittings: Iterable[dict]) -> set[str]:
+    """Ids of the sittings' promoted Writing essays that are still 'reviewed'."""
+    ids = [str(e) for s in sittings for e in (s.get("essay_task1_id"), s.get("essay_task2_id")) if e]
     if not ids:
-        return False
+        return set()
     rows = (
         supabase_admin.table("writing_essays")
         .select("id, status")
@@ -1176,7 +1179,24 @@ def _has_undelivered_reviewed_writing(sitting: dict) -> bool:
         .eq("status", "reviewed")
         .execute()
     ).data or []
-    return bool(rows)
+    return {str(r["id"]) for r in rows}
+
+
+def _has_undelivered_reviewed_writing(sitting: dict) -> bool:
+    return bool(_undelivered_reviewed_essays([sitting]))
+
+
+def _sitting_still_locked(sitting: dict) -> bool:
+    return sitting.get("status") != "released" or bool(sitting.get("sealed"))
+
+
+def release_incomplete(review: dict, sitting: dict) -> bool:
+    """The review says 'released' but the learner cannot see all of it yet: the
+    sitting is still locked, or a reviewed essay was not delivered. Releasing
+    again finishes it."""
+    if review.get("status") != "released" or not sitting.get("id") or sitting.get("status") == "void":
+        return False
+    return _sitting_still_locked(sitting) or _has_undelivered_reviewed_writing(sitting)
 
 
 def _deliver_writing_for_sitting(sitting_id: str) -> None:
@@ -1539,7 +1559,7 @@ def roster(mock_exam_id: str) -> list[dict]:
     Batched attempt/review lookups avoid N+1. Ordered by student name."""
     from services import mock_exam_service  # local import avoids import-order coupling
     sittings = supabase_admin.table("mock_exam_sittings").select(
-        "id, user_id, status, listening_attempt_id, reading_attempt_id, "
+        "id, user_id, status, sealed, listening_attempt_id, reading_attempt_id, "
         "writing_submission, essay_task1_id, essay_task2_id, speaking_session_ids, "
         "needs_retest, assigned_skills, writing_not_applicable_at, "
         "listening_submitted_at, reading_submitted_at, writing_submitted_at",
@@ -1578,6 +1598,16 @@ def roster(mock_exam_id: str) -> list[dict]:
         {str(s["id"]): s for s in sittings if isinstance(s, dict) and s.get("id")},
     )
     review_by_sitting = {rv["sitting_id"]: rv for rv in reviews}
+    released_sittings = [
+        s for s in sittings
+        if (review_by_sitting.get(s["id"]) or {}).get("status") == "released"
+    ]
+    undelivered = _undelivered_reviewed_essays(released_sittings)
+    incomplete_ids = {
+        s["id"] for s in released_sittings
+        if _sitting_still_locked(s)
+        or {str(s.get("essay_task1_id")), str(s.get("essay_task2_id"))} & undelivered
+    }
 
     names = resolve_display_names(s.get("user_id") for s in sittings)
 
@@ -1657,6 +1687,8 @@ def roster(mock_exam_id: str) -> list[dict]:
                 "band_is_final": (rv.get("final_bands") or {}).get("speaking") is not None,
             },
             "review_status":  rv.get("status"),
+            # Published, but the learner cannot see all of it: release again.
+            "release_incomplete": s["id"] in incomplete_ids,
             "claimed":        bool(rv.get("claimed_by")),
             "needs_retest":   bool(s.get("needs_retest")),
             # Which skills the admin decided the student must retake. Distinct

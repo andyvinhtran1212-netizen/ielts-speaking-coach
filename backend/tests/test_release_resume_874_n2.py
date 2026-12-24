@@ -229,3 +229,42 @@ def test_resume_refuses_voided_sitting_and_other_admin_and_pending_writing():
          patch.object(mock_exam_service, "get_sitting", lambda sid: db_pend.tables["mock_exam_sittings"][0]):
         with pytest.raises(mrw.ConflictError, match="task1"):
             mrw.release_results(REVIEW_ID, ADMIN_ID, channel="in_app")
+
+
+@pytest.mark.parametrize(
+    ("review_status", "sitting_status", "sealed", "essay_status", "incomplete"),
+    [
+        ("released", "lrw_submitted", True, "reviewed", True),
+        ("released", "released", True, "delivered", True),
+        ("released", "released", False, "reviewed", True),
+        ("released", "released", False, "delivered", False),
+        ("released", "void", True, "reviewed", False),
+        ("reviewed", "lrw_submitted", True, "reviewed", False),
+    ],
+)
+def test_admin_sees_and_bulk_release_finishes_a_half_finished_release(
+    review_status, sitting_status, sealed, essay_status, incomplete,
+):
+    db = _KillDB(_base_tables(review_status=review_status, sitting_status=sitting_status,
+                              sealed=sealed, essay_status=essay_status))
+    review, sitting = db.tables["mock_exam_reviews"][0], db.tables["mock_exam_sittings"][0]
+    sitting.update(user_id=None, mock_exam_id="exam-1")
+    delivered = []
+    with patch.object(mrw, "supabase_admin", db), \
+         patch.object(mrw, "_writing_pending_tasks", lambda *_: []), \
+         patch.object(mrw, "_strip_unreviewed_writing_drafts", lambda rows, *_: rows), \
+         patch.object(mrw, "resolve_display_names", lambda *_: {}), \
+         patch.object(mock_exam_service, "get_sitting", lambda sid: sitting), \
+         patch.object(essay_service, "deliver_reviewed_essay", _deliver_factory(db, delivered)):
+        assert mrw.release_incomplete(review, sitting) is incomplete
+        assert [r["release_incomplete"] for r in mrw.roster("exam-1")] == (
+            [] if sitting_status == "void" else [incomplete]
+        )
+        if review_status == "released" and sitting_status != "void":
+            out = mrw.bulk_release_sittings([SITTING_ID], ADMIN_ID)
+            if incomplete:
+                assert out == {"released": [SITTING_ID], "skipped": []}
+            else:
+                assert out["released"] == [] and out["skipped"][0]["reason"] == "Đã công bố trước đó."
+            assert mrw.release_incomplete(review, sitting) is False
+            assert review["released_at"] == ORIG_RELEASED_AT

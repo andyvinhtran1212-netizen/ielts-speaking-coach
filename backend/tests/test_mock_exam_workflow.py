@@ -2560,6 +2560,10 @@ def test_bulk_release_never_relaxes_the_writing_gate(fake_db, svc, wf, monkeypat
 def test_bulk_release_skips_an_already_published_sitting(fake_db, svc, wf, monkeypatch):
     admin = "admin-1"
     _seed_releasable(fake_db, "sit-1", "rv-1", admin, status="released")
+    # Fully published: a sitting still locked is a half-finished release (874).
+    next(r for r in fake_db.rows("mock_exam_sittings") if r["id"] == "sit-1").update(
+        status="released", sealed=False,
+    )
     monkeypatch.setattr(wf, "_writing_pending_tasks", lambda _sid: [])
     out = wf.bulk_release_sittings(["sit-1"], admin)
     assert out["released"] == []

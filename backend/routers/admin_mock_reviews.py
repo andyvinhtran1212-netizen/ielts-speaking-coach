@@ -110,6 +110,7 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
     return {
         "review": review,
         "sitting": sitting,
+        "release_incomplete": await run_in_threadpool(wf.release_incomplete, review, sitting),
         "required_skills": required_skills,
         # Of those, the ones the examiner may legitimately leave blank: their raw
         # score has no published band, so there is nothing to enter. Without this
