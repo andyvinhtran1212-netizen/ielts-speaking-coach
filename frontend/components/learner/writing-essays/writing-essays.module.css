@@ -23,16 +23,6 @@
 .notice { margin-bottom: var(--av2-space-7); }
 .stateActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
 
-.page .link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--av2-control-md);
-  color: var(--av2-link);
-  font-weight: var(--av2-fw-strong);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 /* Filters */
 .chips { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-bottom: var(--av2-space-7); }
 .chip {

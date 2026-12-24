@@ -27,8 +27,9 @@ import {
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { downloadEssay } from './download-essay';
+import { ReconciledNotice } from './reconciled-notice';
 import { RetainedDrafts } from './retained-drafts';
-import { useWritingEssays, type Reconciled, type WritingAssignment } from './use-writing-essays';
+import { useWritingEssays } from './use-writing-essays';
 import styles from './writing-essays.module.css';
 
 const PRACTICE_HREF = liveHref({ href: '/practice', today: null });
@@ -86,7 +87,7 @@ function WritingEssaysPage({ accountId }: { accountId: string }) {
               ]}
             />
             <h1 ref={heading} tabIndex={-1} className={styles.title}>Bài viết của tôi</h1>
-            {reconciled ? <ReconciledNotice reconciled={reconciled} assignments={assignments} /> : null}
+            {reconciled ? <ReconciledNotice reconciled={reconciled} assignments={assignments} className={styles.notice} /> : null}
             {/* Drawn after the check, which may settle some of these copies. */}
             {reconciled && assignments ? (
               <RetainedDrafts accountId={accountId} assignments={assignments} onEmptied={focusHeading} />
@@ -110,47 +111,6 @@ function WritingEssaysPage({ accountId }: { accountId: string }) {
         </div>
       </LearnerFrame>
     </div>
-  );
-}
-
-function ReconciledNotice({ reconciled, assignments }: { reconciled: Reconciled; assignments: WritingAssignment[] | null }) {
-  const { outcome, notGraded, unanswered } = reconciled;
-  return (
-    <>
-      {notGraded.length ? (
-        <Notice kind="warning" live="status" className={styles.notice}>
-          {[...notGraded, 'Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'].join(' ')}
-        </Notice>
-      ) : null}
-      {outcome === 'confirmed' && !notGraded.length ? (
-        <Notice kind="success" className={styles.notice}>Đã đối chiếu: bài viết của bạn đã được nộp thành công.</Notice>
-      ) : null}
-      {outcome === 'superseded' ? (
-        <Notice kind="warning" live="status" className={styles.notice}>
-          Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.
-        </Notice>
-      ) : null}
-      {unanswered.map((assignmentId) => {
-        const listed = assignments?.find((a) => a.id === assignmentId);
-        const name = listed?.name || listed?.writing_prompts?.title;
-        return (
-          <Notice
-            key={assignmentId}
-            kind="warning"
-            live="status"
-            className={styles.notice}
-            title={name ? `Bài “${name}” chưa nhận được xác nhận đã nộp.` : 'Có một bài nộp chưa nhận được xác nhận.'}
-            action={(
-              <a className={styles.link} href={`${WRITING_HREF}?assignment_id=${encodeURIComponent(assignmentId)}`}>
-                Mở lại bài
-              </a>
-            )}
-          >
-            Mở lại bài để đối chiếu hoặc gửi lại an toàn với cùng mã yêu cầu.
-          </Notice>
-        );
-      })}
-    </>
   );
 }
 

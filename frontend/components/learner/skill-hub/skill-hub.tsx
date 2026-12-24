@@ -26,6 +26,7 @@ import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4
 import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
+import { PendingSubmissions } from '@/components/learner/writing-essays/pending-submissions';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -292,10 +293,10 @@ function CreditsLine({ hub }: { hub: Hub }) {
 
 /** Remounts for another skill or account, so nobody sees the previous data even for one frame. */
 export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string }) {
-  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} />;
+  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} accountId={accountId} />;
 }
 
-function SkillHubPage({ skill }: { skill: Skill }) {
+function SkillHubPage({ skill, accountId }: { skill: Skill; accountId: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [reloading, setReloading] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -406,6 +407,7 @@ function SkillHubPage({ skill }: { skill: Skill }) {
               <SkillTabs skill={skill} />
               {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
             </header>
+            {skill === 'writing' ? <PendingSubmissions accountId={accountId} onSettled={load} /> : null}
             {body}
           </div>
         </div>
