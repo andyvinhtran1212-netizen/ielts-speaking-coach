@@ -309,10 +309,18 @@ GENERAL PRONUNCIATION PRACTICE TIPS — up to 3 general suggestions.
   "Người Việt thường nên luyện giữ âm cuối /t/ /d/ rõ hơn khi nói nhanh").
   If the response is short or simple, give 1 general encouragement about pronunciation practice.
 
-CORRECTIONS — Pick the 2–4 most important errors. For each:
+CORRECTIONS — List only real errors: wrong grammar, wrong word form, wrong word, or a
+  phrase that is clearly unnatural in English. Between 0 and 4 items, most important
+  first. If there are more than 4 real errors, choose the 4 that matter most; otherwise
+  include every one.
+  IMPORTANT — No-error guard: return [] when the answer has no real error. Never add an
+  item to fill the list, and never rewrite a correct phrase only to make it richer,
+  longer or more advanced; show that in the sample answer instead. If your explanation
+  would say the original is already correct, leave the item out.
+  For each:
   - original:    exact phrase from the transcript (keep short, ≤ 15 words)
-  - corrected:   improved version
-  - explanation: 1–2 câu giải thích bằng tiếng Việt tại sao cách này tốt hơn
+  - corrected:   the same phrase with only the error fixed
+  - explanation: 1–2 câu tiếng Việt nói rõ chỗ đó sai ở đâu và vì sao
 
 STRENGTHS — 2–3 genuine things the learner did well (tiếng Việt).
 
@@ -362,7 +370,7 @@ STRICT OUTPUT RULES — violations cause grading failure:
   "vocabulary_evidence":  [{"evidence": "exact transcript phrase", "corrected": "corrected phrase", "issue_type": "verb_frame", "confidence": "high"}],
   "pronunciation_issues": ["Gợi ý luyện phát âm chung 1", "Gợi ý luyện phát âm chung 2"],
   "corrections": [
-    {"original": "phrase from transcript", "corrected": "better version", "explanation": "giải thích bằng tiếng Việt"}
+    {"original": "phrase from transcript", "corrected": "phrase with the error fixed", "explanation": "giải thích bằng tiếng Việt"}
   ],
   "strengths":   ["Điểm mạnh 1", "Điểm mạnh 2"],
   "sample_answer": "A complete Band 7 spoken answer here.\\nSecond sentence here.",

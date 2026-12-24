@@ -280,3 +280,17 @@ def test_validator_treats_empty_rubric_version_as_v1():
     result, err = _parse_and_validate(raw)
     assert err is None
     assert result["rubric_version"] == "v1"
+
+
+def test_practice_prompt_allows_an_answer_without_corrections():
+    prompt = _load_practice_prompt()
+    assert "2–4 most important errors" not in prompt
+    assert "return [] when the answer has no real error" in prompt
+
+
+def test_practice_validator_keeps_an_empty_corrections_list():
+    from services.claude_grader import _parse_and_validate_practice
+
+    result, err = _parse_and_validate_practice(json.dumps(_minimum_valid_practice_payload()))
+    assert err is None
+    assert result["corrections"] == []
