@@ -25,12 +25,17 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import anthropic
 
 from config import settings
-from services.d1_question_generator import _call_with_retry
+from services.d1_question_generator import (
+    _RATE_LIMIT_DELAYS_S as _RETRY_RATE_LIMIT_DELAYS_S,
+    _call_with_retry,
+    _is_rate_limit,
+)
 from services import ai_usage_logger
 from services.claude_compat import json_request_kwargs, response_text
 
@@ -40,6 +45,18 @@ logger = logging.getLogger(__name__)
 _DEFAULT_MODEL = "claude-haiku-5-5"
 _MAX_TOKENS = 400
 _TEMPERATURE = 0.3
+
+# GIST-GRADE-OFFLOOP-1 (834 · D-1059): keep SDK retries disabled so only
+# `_call_with_retry` retries, cap each HTTP call, and abort before sleeping past
+# the total wall-clock budget (strictly <= 30s including retries and backoff).
+_GIST_MAX_ATTEMPTS = 3
+_GIST_BASE_DELAY_MS = 500
+_GIST_CALL_TIMEOUT_S = 10.0
+_GIST_TOTAL_DEADLINE_S = 30.0
+
+
+class _GistDeadlineExceeded(Exception):
+    """Non-retryable sentinel so `_call_with_retry` stops before sleeping past budget."""
 
 
 _SYSTEM_PROMPT = """\
@@ -91,7 +108,11 @@ def _get_client() -> anthropic.Anthropic:
     if _client is None:
         if not settings.ANTHROPIC_API_KEY:
             raise RuntimeError("ANTHROPIC_API_KEY not configured")
-        _client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+        _client = anthropic.Anthropic(
+            api_key=settings.ANTHROPIC_API_KEY,
+            timeout=_GIST_CALL_TIMEOUT_S,
+            max_retries=0,
+        )
     return _client
 
 
@@ -182,8 +203,18 @@ def grade_gist_response(
         )
 
     model = settings.LISTENING_GIST_MODEL or _DEFAULT_MODEL
+    deadline = time.monotonic() + _GIST_TOTAL_DEADLINE_S
+    attempt_counter = [0]
 
     def _do_call() -> dict[str, Any]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _GistDeadlineExceeded(
+                f"listening gist grading exceeded {_GIST_TOTAL_DEADLINE_S:.0f}s deadline"
+            )
+        attempt_counter[0] += 1
+        call_num = attempt_counter[0]
+        call_timeout = min(_GIST_CALL_TIMEOUT_S, remaining)
         client = _get_client()
         user_msg = _build_user_message(
             user_response=user_response,
@@ -195,6 +226,7 @@ def grade_gist_response(
                 **json_request_kwargs(model, max_tokens=_MAX_TOKENS, temperature=_TEMPERATURE),
                 system=_SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": user_msg}],
+                timeout=call_timeout,
             )
         except Exception as exc:
             ai_usage_logger.log_unpriced_usage(
@@ -206,6 +238,18 @@ def grade_gist_response(
                 status="error",
                 error_code=type(exc).__name__,
             )
+            if call_num < _GIST_MAX_ATTEMPTS:
+                remaining_after = deadline - time.monotonic()
+                if _is_rate_limit(exc):
+                    needed_s = _RETRY_RATE_LIMIT_DELAYS_S[
+                        min(call_num - 1, len(_RETRY_RATE_LIMIT_DELAYS_S) - 1)
+                    ]
+                else:
+                    needed_s = (_GIST_BASE_DELAY_MS / 1000.0) * (2 ** (call_num - 1))
+                if remaining_after < needed_s + _GIST_CALL_TIMEOUT_S:
+                    raise _GistDeadlineExceeded(
+                        f"listening gist grading exceeded {_GIST_TOTAL_DEADLINE_S:.0f}s deadline"
+                    ) from exc
             raise
         status, error_code = "error", "invalid_response"
         try:
@@ -236,7 +280,13 @@ def grade_gist_response(
             )
 
     try:
-        return _call_with_retry(_do_call, provider="anthropic", vocab_id="gist")
+        return _call_with_retry(
+            _do_call,
+            provider="anthropic",
+            vocab_id="gist",
+            max_attempts=_GIST_MAX_ATTEMPTS,
+            base_delay_ms=_GIST_BASE_DELAY_MS,
+        )
     except Exception as e:
         logger.warning(
             "[listening_gist_grader] Haiku grading failed after retries; "
