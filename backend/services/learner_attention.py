@@ -35,6 +35,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from database import supabase_admin
 from services import test_data_visibility
+from services.class_membership_service import left_before_due
 from services.writing_self_practice import (
     apply_committed_essay_filter,
     filter_committed_essays,
@@ -202,6 +203,31 @@ def _timed(timings: Any, name: str, fn: Callable[[], Any]) -> Any:
         timings.add(name, (perf_counter() - start) * 1000.0)
 
 
+def _left_memberships_by_student(student_ids: list[str]) -> dict[tuple[str, str], str]:
+    """Read inactive memberships with ``left_at`` for ``student_ids`` (batched).
+
+    Read errors propagate so callers surface failure instead of inventing missing work.
+    """
+    out: dict[tuple[str, str], str] = {}
+    for offset in range(0, len(student_ids), _ID_CHUNK):
+        chunk = student_ids[offset:offset + _ID_CHUNK]
+        rows = _paged(
+            lambda c=chunk: supabase_admin.table("student_cohort_memberships")
+            .select("id, student_id, cohort_id, left_at")
+            .in_("student_id", c)
+            .eq("is_active", False)
+            .not_.is_("left_at", "null")
+            .order("id")
+        )
+        for row in rows:
+            sid = row.get("student_id")
+            cid = row.get("cohort_id")
+            left_at = row.get("left_at")
+            if sid and cid and left_at:
+                out[(str(sid), str(cid))] = str(left_at)
+    return out
+
+
 def class_work(student_ids: Iterable[str], now: datetime,
                cohort_ids: Optional[frozenset[str]] = None,
                *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, list[dict[str, Any]]]:
@@ -307,7 +333,7 @@ def class_work(student_ids: Iterable[str], now: datetime,
         if lesson else {}
     )
 
-    out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
+    candidates: list[tuple[str, dict[str, Any]]] = []
     for item in items:
         a = assignments[str(item["assignment_id"])]
         due = _parse(a.get("due_at"))
@@ -319,12 +345,12 @@ def class_work(student_ids: Iterable[str], now: datetime,
             proof = evidence.get(str(item.get("id")))
             if proof is not None and (due is None or proof <= due):
                 submitted = proof
-        out.setdefault(str(item["student_id"]), []).append({
+        candidates.append((str(item["student_id"]), {
             "item_id": str(item.get("id")), "assignment_id": str(a["id"]),
             "cohort_id": str(a.get("cohort_id") or ""), "title": a.get("title") or "",
             "due_at": due, "submitted_at": submitted, "unconfirmed": unconfirmed,
             "handed_in": not unconfirmed and (submitted is not None or item.get("state") in ("submitted", "graded")),
-        })
+        }))
     for wa in writing_rows:
         due = _parse(wa.get("deadline"))
         submitted = _parse(wa.get("submitted_at"))
@@ -335,7 +361,7 @@ def class_work(student_ids: Iterable[str], now: datetime,
             f"writing:{group_id}:{prompt_id}" if (group_id and prompt_id) else f"writing:{wa['id']}"
         )
         title = wa.get("name") or (prompt_titles.get(str(prompt_id)) if prompt_id else None) or "Bài viết"
-        out.setdefault(str(wa["student_id"]), []).append({
+        candidates.append((str(wa["student_id"]), {
             "item_id": f"wa:{wa['id']}",
             "assignment_id": assignment_key,
             "cohort_id": str(wa.get("cohort_id") or ""),
@@ -344,7 +370,26 @@ def class_work(student_ids: Iterable[str], now: datetime,
             "submitted_at": submitted,
             "unconfirmed": False,
             "handed_in": handed_in,
-        })
+        }))
+
+    # Mục 920 · D-1192: bỏ dòng chưa nộp (kể cả unconfirmed và Writing có cohort_id)
+    # của người rời lớp trước hoặc đúng hạn, SAU khi đã đọc xong bằng chứng nộp.
+    pending_sids = sorted({
+        sid for sid, row in candidates if not row["handed_in"] and row["cohort_id"]
+    })
+    left_map = (
+        _timed(timings, f"{sub_pfx}left", lambda: _left_memberships_by_student(pending_sids))
+        if pending_sids else {}
+    )
+    out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
+    for sid, row in candidates:
+        if (
+            not row["handed_in"]
+            and row["cohort_id"]
+            and left_before_due(left_map.get((sid, row["cohort_id"])), row["due_at"])
+        ):
+            continue
+        out.setdefault(sid, []).append(row)
     return out
 
 

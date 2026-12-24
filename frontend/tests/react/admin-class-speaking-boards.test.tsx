@@ -498,3 +498,38 @@ it('opening the daily grid after performance keeps the note until performance is
     expect({ reads, note }).not.toEqual({ reads: 1, note: false });
   });
 });
+
+it('renders Đã rời lớp / Chưa có tài khoản / Không được giao bài này on none cells (920)', async () => {
+  mockWindowApi(async () => ({
+    tasks: [
+      { id: 't1', title: 'B1', day: '2026-12-01', due_at: null },
+      { id: 't2', title: 'B2', day: '2026-12-02', due_at: null },
+      { id: 't3', title: 'B3', day: '2026-12-03', due_at: null },
+    ],
+    students: [{
+      student_id: 'st-1',
+      name: 'Học viên A',
+      student_code: 'HV1',
+      activated: false,
+      cells: [
+        { state: 'none', score: null, session_id: null, reason: 'left' },
+        { state: 'none', score: null, session_id: null, reason: 'no-account' },
+        { state: 'none', score: null, session_id: null },
+      ],
+      done: 0,
+      missing: 0,
+      streak: 0,
+      avg_band: null,
+    }],
+    assignment_count: 3,
+    stale: false,
+  }));
+
+  render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-1'])} />);
+  fireEvent.click(screen.getByRole('button', { name: /Bài Speaking hằng ngày/ }));
+  await screen.findByRole('region', { name: /Lưới bài Speaking hằng ngày/ });
+
+  expect(screen.getByLabelText('Đã rời lớp').textContent).toBe('—');
+  expect(screen.getByLabelText('Chưa có tài khoản').textContent).toBe('—');
+  expect(screen.getByLabelText('Không được giao bài này').textContent).toBe('—');
+});

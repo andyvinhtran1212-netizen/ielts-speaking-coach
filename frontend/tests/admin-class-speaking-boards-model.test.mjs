@@ -224,3 +224,38 @@ test('normalizeSpeakingPerformancePayload fails closed on malformed payloads', (
     null,
   );
 });
+
+test('normalizeSpeakingDailyPayload preserves valid optional reason on none cells and drops unknown reason (920)', () => {
+  const parsed = normalizeSpeakingDailyPayload({
+    tasks: [
+      { id: 't1', title: 'B1', day: '2026-12-01', due_at: null },
+      { id: 't2', title: 'B2', day: '2026-12-02', due_at: null },
+      { id: 't3', title: 'B3', day: '2026-12-03', due_at: null },
+      { id: 't4', title: 'B4', day: '2026-12-04', due_at: null },
+    ],
+    students: [{
+      student_id: 'st-1',
+      name: 'An',
+      activated: false,
+      cells: [
+        { state: 'none', score: null, session_id: null, reason: 'left' },
+        { state: 'none', score: null, session_id: null, reason: 'no-account' },
+        { state: 'none', score: null, session_id: null, reason: 'unknown-future' },
+        { state: 'none', score: null, session_id: null },
+      ],
+      done: 0,
+      missing: 0,
+      streak: 0,
+      avg_band: null,
+    }],
+    assignment_count: 4,
+    stale: false,
+  });
+
+  assert.ok(parsed);
+  assert.deepEqual(SPEAKING_CELL_STATES, ['done', 'late', 'missing', 'pending', 'none']);
+  assert.equal(parsed.students[0].cells[0].reason, 'left');
+  assert.equal(parsed.students[0].cells[1].reason, 'no-account');
+  assert.equal('reason' in parsed.students[0].cells[2], false);
+  assert.equal('reason' in parsed.students[0].cells[3], false);
+});

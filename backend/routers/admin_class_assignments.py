@@ -2585,6 +2585,21 @@ async def speaking_daily_board(
 
     due_of = {a["id"]: _at(a.get("due_at")) for _d, a in dated}
     now = datetime.now(timezone.utc)
+    # Mục 920 · D-1192: chỉ đọc bản ghi rời lớp khi còn mục chưa nộp;
+    # lỗi đọc giữ cách tính cũ và bật stale để giáo viên biết.
+    left_by_student: dict[str, str] = {}
+    has_unsubmitted = any(
+        it["assignment_id"] in keep_ids and not _at(it.get("submitted_at"))
+        for it in items
+    )
+    if has_unsubmitted and sids:
+        try:
+            left_by_student = await asyncio.to_thread(
+                left_memberships_for_cohort, supabase_admin, cohort_id, sids,
+            )
+        except Exception as exc:  # noqa: BLE001
+            stale = True
+            logger.warning("[class] daily board left-membership lookup failed cohort=%s: %s", cohort_id, exc)
     # (student, BÀI GIAO) → ô. Trước đây khoá theo NGÀY rồi gộp nhiều bài trong
     # cùng ngày thành một ô — nên một ngày giao hai bài chỉ hiện được một, và
     # một em nộp bài A mà bỏ bài B đọc thành "ngày ấy có làm". Cột nay là BÀI,
@@ -2594,20 +2609,32 @@ async def speaking_daily_board(
         aid = it["assignment_id"]
         if aid not in keep_ids:
             continue
+        sid = it["student_id"]
         sub = _at(it.get("submitted_at"))
         due = due_of.get(aid)
+        reason: str | None = None
         if sub:
             state = "late" if (due and sub > due) else "done"
         elif due and now > due:
-            state = "missing"
+            if left_before_due(left_by_student.get(sid), due):
+                state = "none"
+                reason = "left"
+            elif not (students.get(sid) or {}).get("user_id"):
+                state = "none"
+                reason = "no-account"
+            else:
+                state = "missing"
         else:
             state = "pending"     # chưa tới hạn — chưa phải là bỏ bài
-        cells[(it["student_id"], aid)] = {
+        cell = {
             "state": state,
             "score": it.get("score"),
             "session_id": (it.get("artifact_id")
                            if it.get("artifact_kind") == "session" else None),
         }
+        if reason is not None:
+            cell["reason"] = reason
+        cells[(sid, aid)] = cell
 
     rows = []
     for sid, st in students.items():
@@ -2715,6 +2742,19 @@ async def speaking_performance(
 
     flags_by_session = _response_flags_for(items)
 
+    # Mục 920 · D-1192: chỉ đọc bản ghi rời lớp khi còn mục chưa nộp;
+    # lỗi đọc giữ cách tính cũ và bật stale.
+    left_by_student: dict[str, str] = {}
+    has_unsubmitted = any(not _at(it.get("submitted_at")) for it in items)
+    if has_unsubmitted and sids:
+        try:
+            left_by_student = await asyncio.to_thread(
+                left_memberships_for_cohort, supabase_admin, cohort_id, sids,
+            )
+        except Exception as exc:  # noqa: BLE001
+            stale = True
+            logger.warning("[class] performance board left-membership lookup failed cohort=%s: %s", cohort_id, exc)
+
     now = datetime.now(timezone.utc)
     by_student: dict = {}
     for it in items:
@@ -2741,7 +2781,10 @@ async def speaking_performance(
             elif r["assignment_id"] in archived:
                 states.append("pending")     # xem ghi chú `archived` ở trên
             elif due and now > due:
-                states.append("missing")
+                if left_before_due(left_by_student.get(sid), due) or not s.get("user_id"):
+                    states.append("pending")
+                else:
+                    states.append("missing")
             else:
                 # Chưa tới hạn thì CHƯA phải là bỏ bài. Đếm nó vào sẽ gắn cờ cho
                 # cả những em đang còn thời gian làm.

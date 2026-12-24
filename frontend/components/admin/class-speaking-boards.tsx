@@ -50,7 +50,11 @@ function CellMark({ cell, stale }: { cell: SpeakingDailyCell; stale: boolean }) 
         ? 'Quá hạn chưa nộp'
         : cell.state === 'pending'
           ? 'Chưa tới hạn'
-          : 'Không được giao bài này';
+          : cell.reason === 'left'
+            ? 'Đã rời lớp'
+            : cell.reason === 'no-account'
+              ? 'Chưa có tài khoản'
+              : 'Không được giao bài này';
   const className = `acx-spk-cell is-${cell.state}${cell.state === 'missing' && stale ? ' is-stale' : ''}`;
   const href = speakingSessionHref(cell.session_id);
   const content = href
