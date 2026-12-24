@@ -541,10 +541,17 @@ def _active_writing_job_exists(essay_id: str) -> bool:
     return bool(res.data)
 
 
-def _release_failed_essay_resources(essay_id: str) -> None:
-    """Return assignment/credit/self-practice quota after a terminal 'failed' flip."""
+def _release_failed_essay_resources(essay_id: str) -> str:
+    """Return assignment/credit/self-practice quota after a terminal 'failed' flip.
+
+    Returns the verified credit-release status string (``'failed'`` when an open
+    credit hold could not be released; callers must keep the job open for retry
+    in that case). Self-practice quota release stays best-effort because it has
+    its own dedicated reconciliation sweep."""
     writing_assignment_status_sync.revert_assignment_to_submitted(essay_id)
-    credits.release_for_resource(WRITING_CREDIT_RESOURCE, essay_id, "grader_failed")
+    credit_status = credits.release_for_resource_verified(
+        WRITING_CREDIT_RESOURCE, essay_id, "grader_failed",
+    )
     try:
         sp_rows = (
             supabase_admin.table("writing_essays")
@@ -561,6 +568,7 @@ def _release_failed_essay_resources(essay_id: str) -> None:
             }).execute()
     except Exception as sp_exc:  # noqa: BLE001
         logger.warning("[grade %s] self-practice quota release failed: %s", essay_id, sp_exc)
+    return str(credit_status)
 
 
 def claim_pending_for_grading(
@@ -1827,6 +1835,18 @@ def _mark_failed(
             "error_message": msg,
         }).eq("id", essay_id).execute()
 
+        # Mục 874 · Nhánh 3: perform idempotent resource returns BEFORE closing
+        # writing_jobs so a crash or credit-release failure leaves the job open
+        # for the reaper. Self-practice quota has its own sweep and does not gate.
+        if essay_status == "failed":
+            credit_status = _release_failed_essay_resources(essay_id)
+            if credit_status == "failed":
+                logger.warning(
+                    "[grade %s] credit release failed for job=%s; leaving job open for reaper",
+                    essay_id, job_id,
+                )
+                return False
+
         final_q = supabase_admin.table("writing_jobs").update({
             "status":       "failed",
             "completed_at": _now(),
@@ -1843,11 +1863,6 @@ def _mark_failed(
     except Exception as inner:
         logger.error("[grade %s] failure-state write also failed: %s", essay_id, inner)
         return False
-    # COURSEACCESS-0055 plan 5.6: a terminal failure returns the credit. A
-    # restored regrade keeps its earlier grade and holds nothing to return.
-    # The RPC settles an open hold once, so a second terminal write is a no-op.
-    if essay_status == "failed":
-        _release_failed_essay_resources(essay_id)
     return True
 
 
@@ -1861,6 +1876,29 @@ _REAPER_INFLIGHT_STATUSES = ("queued", "running")
 # recovering). Anything else (graded/delivered/failed/…) means it already
 # resolved between the candidate query and this check — skip.
 _REAPER_RECOVERABLE_ESSAY_STATUSES = (None, "pending", "grading")
+
+
+def _has_newer_job_for_essay(
+    essay_id: str, job_id: str, job_created_at: Any,
+) -> bool:
+    """Return True if another writing_jobs row for ``essay_id`` supersedes ``job_id``."""
+    cur_ts = _parse_ts(job_created_at)
+    rows = (
+        supabase_admin.table("writing_jobs")
+        .select("id, created_at, status")
+        .eq("essay_id", essay_id)
+        .execute()
+    ).data or []
+    for row in rows:
+        if row.get("id") == job_id:
+            continue
+        other_ts = _parse_ts(row.get("created_at"))
+        if cur_ts is not None and other_ts is not None:
+            if other_ts > cur_ts:
+                return True
+        elif row.get("status") in _REAPER_INFLIGHT_STATUSES:
+            return True
+    return False
 
 
 def _parse_ts(value) -> datetime | None:
@@ -2178,6 +2216,30 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 
             attempt_no = int(job.get("attempt_count") or 0)
             max_attempts = int(job.get("max_attempts") or settings.WRITING_GRADING_MAX_ATTEMPTS)
+            # Mục 874 · Nhánh 3 (stale-job trap): if a newer job already exists
+            # for this essay (e.g. admin triggered regrade while this old job
+            # stayed open), close this superseded job only — never requeue it,
+            # never mutate the essay, and never refund resources.
+            if _has_newer_job_for_essay(essay_id, job_id, job.get("created_at")):
+                logger.info(
+                    "[writing-reaper] closing superseded job=%s for essay=%s",
+                    job_id, essay_id,
+                )
+                close_q = (
+                    supabase_admin.table("writing_jobs")
+                    .update({"status": "failed", "completed_at": _now()})
+                    .eq("id", job_id)
+                )
+                if job.get("status"):
+                    close_q = close_q.eq("status", job["status"])
+                if job.get("attempt_count") is not None:
+                    close_q = close_q.eq("attempt_count", attempt_no)
+                if "started_at" in job:
+                    close_q = _apply_started_at_filter(close_q, job.get("started_at"))
+                close_q.execute()
+                summary["skipped"] += 1
+                continue
+
             if is_interrupted_terminal:
                 stuck_exc = RuntimeError(
                     essay.get("error_message")
