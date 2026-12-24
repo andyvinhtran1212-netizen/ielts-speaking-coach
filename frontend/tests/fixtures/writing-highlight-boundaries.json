@@ -106,5 +106,29 @@
     "essay": "Iago out",
     "original": "go out",
     "expected": []
+  },
+  {
+    "name": "art matches inside modifier apostrophe U+02BC edge quotes",
+    "essay": "start of \u02bcart\u02bc class",
+    "original": "art",
+    "expected": [[10, 13]]
+  },
+  {
+    "name": "people rejected inside modifier apostrophe U+02BC possessive",
+    "essay": "people\u02bcs lives",
+    "original": "people",
+    "expected": []
+  },
+  {
+    "name": "art matches inside prime U+2032 edge quotes",
+    "essay": "start of \u2032art\u2032 class",
+    "original": "art",
+    "expected": [[10, 13]]
+  },
+  {
+    "name": "people rejected inside prime U+2032 possessive",
+    "essay": "people\u2032s lives",
+    "original": "people",
+    "expected": []
   }
 ]

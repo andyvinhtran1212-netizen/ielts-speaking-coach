@@ -273,7 +273,11 @@ def _build_criteria_grid_rows(criteria: list[dict]) -> list[list[dict]]:
 
 
 def _is_word_at(text: str, i: int) -> bool:
-    return 0 <= i < len(text) and (text[i].isalnum() or unicodedata.category(text[i])[0] == "M")
+    return (
+        0 <= i < len(text)
+        and not _is_apostrophe_at(text, i)
+        and (text[i].isalnum() or unicodedata.category(text[i])[0] == "M")
+    )
 
 
 def _is_apostrophe_at(text: str, i: int) -> bool:
