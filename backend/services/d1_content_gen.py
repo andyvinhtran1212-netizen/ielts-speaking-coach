@@ -25,6 +25,7 @@ import google.generativeai as genai
 from config import settings
 from services.d1_quality import validate_d1_quality
 from services import ai_usage_logger
+from services.rate_limit import PaidAIQuotaRefused, enforce_ai_kill_switch
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +156,12 @@ def _generate_single_chunk(
         f"(produce up to {len(words)} items):\n\n"
         + "\n".join(f"- {w}" for w in words)
     )
+
+    # Our own error, so the chunks already paid for are still returned and saved.
+    try:
+        enforce_ai_kill_switch("d1_content_generation")
+    except PaidAIQuotaRefused as e:
+        raise GeminiBatchError("AI is paused (AI_KILL_SWITCH)") from e
 
     chosen_model = model_name or _DEFAULT_MODEL
     try:
