@@ -1,8 +1,15 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExamContentLibrary } from '@/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library';
 import { getAdminExamContentPage } from '@/lib/admin-exam-content-api';
+
+// jsdom has no showModal/close; the v2 dialogs are native <dialog> elements.
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 vi.mock('@/lib/admin-exam-content-api', () => ({ getAdminExamContentPage: vi.fn() }));
 
@@ -75,7 +82,7 @@ describe('K-D52-S076-EXAM-CONTENT-LABELS — localized ExamContentLibrary copy',
 
     fireEvent.click(screen.getByRole('button', { name: 'Mở công khai', hidden: true }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Mở công khai', { selector: 'p.mex-kicker' })).toBeTruthy();
+    expect(within(dialog).getByText('Mở công khai', { selector: 'p' })).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('Web explanation'), { target: { value: 'immediate_after_capture' } });
     expect(within(dialog).getByText('Bật lời giải web được xem là xác nhận duyệt đúng 40 lời giải của đề này. Hệ thống vẫn chặn nếu thiếu dữ liệu câu hoặc có lỗi đối chiếu, hiển thị.')).toBeTruthy();
     expect(within(dialog).queryByText(/Mở public|thiếu object|matcher\/serving blocker/)).toBeNull();

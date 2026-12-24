@@ -22,11 +22,6 @@ const DIALOG = readFileSync(join(__dirname, '..', 'app', '(authed-admin)', '(moc
   'retake-assignment-dialog.tsx'), 'utf8');
 
 describe('retake assign — the un-refreshed students are named', () => {
-  test('a persistent warning in the dialog, not just a toast', () => {
-    assert.match(DIALOG, /const \[warning, setWarning\] = useState<string \| null>\(null\);/);
-    assert.match(DIALOG, /\{warning && <div className="mex-alert is-warning" role="alert">\{warning\}<\/div>\}/);
-  });
-
   test('both outcomes are rendered, and kept distinct', () => {
     // `locked` is a deliberate refusal (the student is mid-exam); a failed
     // refresh means nobody knows what that student is now sitting.

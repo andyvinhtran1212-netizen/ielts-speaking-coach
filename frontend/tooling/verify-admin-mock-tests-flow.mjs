@@ -220,7 +220,7 @@ for (const width of [1440, 1024, 768, 390]) {
   await frame.getByRole('dialog').waitFor();
   const dialogVisible = await page.locator('iframe.mts-frame').evaluate((node) => {
     const frame = node.getBoundingClientRect();
-    const dialog = node.contentDocument.querySelector('[role="dialog"]').getBoundingClientRect();
+    const dialog = node.contentDocument.querySelector('dialog[open]').firstElementChild.getBoundingClientRect();
     return frame.top + dialog.top >= 0 && frame.top + dialog.bottom <= innerHeight;
   });
   check(`hộp thoại ở học viên cuối ${width}px hiển thị đủ trong viewport`, dialogVisible);
@@ -256,6 +256,17 @@ check('tablet xếp rail và workspace một cột, không tràn ngang', tablet.
 await page.setViewportSize({ width: 390, height: 844 });
 const mobile = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, tabHeight: parseFloat(getComputedStyle(document.querySelector('.mts-tabs button')).minHeight) }));
 check('mobile không tràn ngang và tab đạt 44px', mobile.width <= mobile.viewport && mobile.tabHeight >= 44, `${mobile.width}/${mobile.viewport}, ${mobile.tabHeight}px`);
+const controls = await page.evaluate(() => [...document.querySelectorAll('.mts-shell button, .mts-shell input, .mts-shell a')]
+  .filter((node) => node.getClientRects().length).map((node) => ({ name: node.textContent?.trim() || node.tagName, height: node.getBoundingClientRect().height })));
+check('mobile mọi nút và ô nhập của trang cao từ 44px', controls.length > 0 && controls.every((item) => item.height >= 43.5), JSON.stringify(controls.filter((item) => item.height < 43.5)));
+await page.locator('.mts-filters button').first().focus();
+await page.keyboard.press('Tab');
+const focusRing = await page.evaluate(() => { const style = getComputedStyle(document.activeElement); return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) }; });
+check('đi bàn phím thấy viền focus', focusRing.style !== 'none' && focusRing.width >= 2, JSON.stringify(focusRing));
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const moving = await page.evaluate(() => [...document.querySelectorAll('.mts-shell, .mts-shell *')].filter((node) => { const style = getComputedStyle(node); return parseFloat(style.transitionDuration) > 0.01 || (style.animationName !== 'none' && parseFloat(style.animationDuration) > 0.01); }).length);
+check('giảm chuyển động: trang không còn hiệu ứng chạy', moving === 0, `${moving}`);
+await page.emulateMedia({ reducedMotion: null });
 check('không có lỗi JavaScript', errors.length === 0, errors.join(' | '));
 
 await browser.close();

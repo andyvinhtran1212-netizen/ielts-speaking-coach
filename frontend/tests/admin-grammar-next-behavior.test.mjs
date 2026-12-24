@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,24 +8,19 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-admin)/(grammar)', 'admin', 'grammar', 'page.tsx');
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(grammar)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-grammar-hub-next.css');
-const LEGACY = read('public', 'pages', 'admin', 'grammar', 'index.html');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const OVERVIEW = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
-const ROLLBACK_OVERVIEW = read('public', 'pages', 'admin', 'index.html');
 const CONFIG = read('next.config.ts');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('/admin/grammar native hub', () => {
-  test('owns the canonical route while preserving a direct rollback artifact', () => {
+  test('owns the canonical route', () => {
+    // Legacy public/pages/admin/grammar/index.html & admin-grammar-hub-next.css
+    // retired in mục 662 · D-799 (TESTPOLICY-0057).
     assert.match(PAGE, /function AdminGrammarPage/);
     assert.doesNotMatch(CONFIG, /source:\s*['"]\/admin\/grammar['"]/);
-    assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'grammar', 'index.html')));
     assert.match(CHROME, /section: 'grammar',[^\n]*href: '\/admin\/grammar'/);
     assert.match(OVERVIEW, /grammar: '\/admin\/grammar'/);
-    assert.match(ROLLBACK_OVERVIEW, /href="\/admin\/grammar"[^>]*data-skill="grammar"/);
-    assert.doesNotMatch(ROLLBACK_OVERVIEW, /href="\/pages\/admin\/grammar\/index\.html"/);
-    assert.match(LEGACY, /<aver-admin-chrome\s+active=["']grammar["']/);
   });
 
   test('fails closed on canonical backend-owned admin truth', () => {
@@ -54,25 +49,11 @@ describe('/admin/grammar native hub', () => {
       '/admin/grammar/recommend-test',
       '/admin/vocab/topics?skill_area=grammar',
     ]) assert.ok(PAGE.includes(`href: '${href}'`) || PAGE.includes(`href="${href}"`), href);
-    assert.equal((PAGE.match(/className={`grh-card/g) || []).length, 1);
+    assert.match(PAGE, /grh-card/);
     assert.match(PAGE, /destinations\.map/);
   });
 
-  test('has a responsive and reduced-motion visual contract in CI', () => {
-    for (const stylesheet of [
-      'admin-components.css',
-      'admin-buttons.css',
-      'admin-status.css',
-      'admin-grammar-hub-next.css',
-    ]) {
-      assert.ok(LAYOUT.includes(stylesheet), `layout missing ${stylesheet}`);
-      assert.ok(WORKFLOW.includes(`frontend/public/css/${stylesheet.startsWith('admin-grammar') ? '' : 'aver-design/'}${stylesheet}`),
-        `parity paths missing ${stylesheet}`);
-    }
-    assert.match(CSS, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-    assert.match(CSS, /@media \(max-width: 768px\)/);
-    assert.match(CSS, /@media \(max-width: 480px\)/);
-    assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)/);
+  test('keeps browser flow ownership in CI', () => {
     assert.match(WORKFLOW, /frontend\/app\/\(authed-admin\)\/\(grammar\)\/\*\*/);
     assert.match(WORKFLOW, /verify-admin-grammar-flow\.mjs/);
   });

@@ -3,6 +3,18 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type { ApiGetJson } from '@/lib/openapi-contract';
+import {
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  Button,
+  Notice,
+  PageState,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
+
+import styles from './grammar-diagnostic.module.css';
 
 type Report = ApiGetJson<'/admin/grammar-diagnostic/sessions/{session_id}/report'>;
 
@@ -49,81 +61,121 @@ export function GrammarDiagnosticReport() {
   const session = useSearchParams()?.get('session') || '';
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+
   useEffect(() => {
-    if (!session) { setError('Thiếu mã phiên Grammar Diagnostic.'); return; }
+    if (!session) {
+      setError('Thiếu mã phiên Grammar Diagnostic.');
+      return;
+    }
     let active = true;
+    setError('');
+    setReport(null);
     void window.api.get<Report>(`/admin/grammar-diagnostic/sessions/${encodeURIComponent(session)}/report`)
       .then((value) => { if (active) setReport(value); })
       .catch((caught) => { if (active) setError(caught instanceof Error ? caught.message : String(caught)); });
     return () => { active = false; };
-  }, [session]);
-  if (error) return <main className="agdr-shell"><div className="agdr-empty" role="alert">{error}</div></main>;
-  if (!report) return <main className="agdr-shell"><div className="agdr-empty">Đang tải báo cáo…</div></main>;
+  }, [session, reload]);
+
+  if (error) {
+    return (
+      <AdminV2Page className="agdr-shell">
+        <div role="alert">
+          <PageState
+            kind="error"
+            headingLevel={1}
+            title="Không tải được báo cáo"
+            body={error}
+            action={session ? (
+              <Button variant="secondary" onClick={() => setReload((value) => value + 1)}>
+                Thử lại
+              </Button>
+            ) : undefined}
+          />
+        </div>
+      </AdminV2Page>
+    );
+  }
+  if (!report) {
+    return (
+      <AdminV2Page className="agdr-shell">
+        <PageState kind="loading" title="Đang tải báo cáo…" />
+      </AdminV2Page>
+    );
+  }
+
   const calibrationNote =
     report.calibration_note && !/\bband\b/i.test(report.calibration_note)
       ? report.calibration_note
       : EDUCATOR_CALIBRATION_NOTE;
   const strengths = report.strengths || [];
+
   return (
-    <main className="agdr-shell">
-      <a className="agdr-back" href="/admin/grammar">← Khu vực Grammar</a>
-      <header className="agdr-hero">
-        <div>
-          <p>CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN</p>
-          <h1>Hồ sơ sẵn sàng ngữ pháp</h1>
-          <span>
+    <AdminV2Page className="agdr-shell">
+      <AdminV2Header
+        backHref="/admin/grammar"
+        backLabel="← Khu vực Grammar"
+        eyebrow="CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN"
+        title="Hồ sơ sẵn sàng ngữ pháp"
+        subtitle={(
+          <span className={styles.meta}>
             {labelOf(TEST_LENGTH_LABELS, report.test_length, 'Kiểm tra ngữ pháp')}
             {' · '}
             {labelOf(MODE_LABELS, report.mode, 'Theo lộ trình')}
             {' · '}
             {labelOf(MODULE_LABELS, report.module, 'Khác')}
           </span>
-        </div>
-        <div className="agdr-count">
-          <strong>{report.objective_items}</strong>
-          <span>câu trắc nghiệm</span>
-        </div>
-      </header>
-      <div className="agdr-warning">{calibrationNote}</div>
-      <section aria-labelledby="agdr-priorities-heading">
-        <h2 id="agdr-priorities-heading">Ưu tiên đã phát hiện</h2>
+        )}
+        actions={(
+          <div className={styles.countCard}>
+            <strong className={styles.countValue}>{report.objective_items}</strong>
+            <span className={styles.countLabel}>câu trắc nghiệm</span>
+          </div>
+        )}
+      />
+
+      <Notice kind="info" live="none">{calibrationNote}</Notice>
+
+      <AdminV2Section id="agdr-priorities-heading" title="Ưu tiên đã phát hiện">
         {report.priorities.length ? (
-          <div className="agdr-cards">
+          <div className={styles.cards}>
             {report.priorities.map((row) => (
-              <article key={row.attribute_id}>
-                <span>{row.attribute_id} · {labelOf(PRIORITY_STATE_LABELS, row.state, 'Đang theo dõi')}</span>
-                <h3>{row.title}</h3>
+              <article key={row.attribute_id} className={styles.card}>
+                <span className={styles.cardTag}>
+                  {row.attribute_id} · {labelOf(PRIORITY_STATE_LABELS, row.state, 'Đang theo dõi')}
+                </span>
+                <h3 className={styles.cardTitle}>{row.title}</h3>
                 <p>{row.observed_pattern}</p>
                 <p><strong>Can thiệp:</strong> {row.next_action}</p>
               </article>
             ))}
           </div>
         ) : (
-          <div className="agdr-note">Chưa phát hiện nhóm ưu tiên cần can thiệp.</div>
+          <div className={styles.note}>Chưa phát hiện nhóm ưu tiên cần can thiệp.</div>
         )}
-      </section>
-      <section aria-labelledby="agdr-strengths-heading">
-        <h2 id="agdr-strengths-heading">Điểm mạnh</h2>
+      </AdminV2Section>
+
+      <AdminV2Section id="agdr-strengths-heading" title="Điểm mạnh">
         {strengths.length ? (
-          <div className="agdr-cards agdr-strengths">
+          <div className={styles.cards}>
             {strengths.map((row) => (
-              <article key={row.attribute_id}>
-                <span>
+              <article key={row.attribute_id} className={cx(styles.card, styles.cardStrength)}>
+                <span className={styles.cardTag}>
                   {row.attribute_id} · {labelOf(STRENGTH_STATE_LABELS, row.state, 'Tạm thời')}
                 </span>
-                <h3>{row.title}</h3>
+                <h3 className={styles.cardTitle}>{row.title}</h3>
                 <p>{row.independent_items} mẫu độc lập</p>
               </article>
             ))}
           </div>
         ) : (
-          <div className="agdr-note">Chưa có vùng đủ bằng chứng để gọi là điểm mạnh.</div>
+          <div className={styles.note}>Chưa có vùng đủ bằng chứng để gọi là điểm mạnh.</div>
         )}
-      </section>
-      <section aria-labelledby="agdr-evidence-heading">
-        <h2 id="agdr-evidence-heading">Bằng chứng theo 14 năng lực</h2>
-        <div className="agdr-table-wrap" tabIndex={0}>
-          <table>
+      </AdminV2Section>
+
+      <AdminV2Section id="agdr-evidence-heading" title="Bằng chứng theo 14 năng lực">
+        <div className={adminV2Styles.tableWrap} tabIndex={0}>
+          <table className={adminV2Styles.table}>
             <thead>
               <tr>
                 <th>Năng lực</th>
@@ -148,7 +200,7 @@ export function GrammarDiagnosticReport() {
             </tbody>
           </table>
         </div>
-      </section>
-    </main>
+      </AdminV2Section>
+    </AdminV2Page>
   );
 }

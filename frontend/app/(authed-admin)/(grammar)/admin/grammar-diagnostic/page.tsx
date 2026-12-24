@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { AdminV2Page, PageState } from '@/components/admin/v2';
 import { redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 import { GrammarDiagnosticReport } from './report';
 
@@ -11,7 +12,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-const LOADING = <main className="agdr-shell"><div className="agdr-empty">Đang tải báo cáo…</div></main>;
+const LOADING = (
+  <AdminV2Page className="agdr-shell">
+    <PageState kind="loading" title="Đang tải báo cáo…" />
+  </AdminV2Page>
+);
 
 async function AdminGrammarDiagnosticBody({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
@@ -20,7 +25,6 @@ async function AdminGrammarDiagnosticBody({ searchParams }: { searchParams: Prom
   return (
     <aver-admin-chrome active="grammar">
       <AdminAccessGate>
-        <link rel="stylesheet" href="/css/admin-grammar-diagnostic.css" />
         <Suspense fallback={LOADING}>
           <GrammarDiagnosticReport />
         </Suspense>

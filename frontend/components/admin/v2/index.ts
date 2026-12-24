@@ -1,0 +1,38 @@
+// Shared exports for admin/teacher v2 content pages (mục 662 · D-799).
+export {
+  AdminV2Dialog,
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  AdminV2StatusBanner,
+  adminV2MessageOf,
+  adminV2Styles,
+  type AdminV2Banner,
+} from './admin-v2-page';
+
+export {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DataTableEmpty,
+  Dialog,
+  Notice,
+  PageState,
+  Pagination,
+  SearchField,
+  Select,
+  StatCard,
+  StatCardGrid,
+  StatusBadge,
+  Tabs,
+  TextArea,
+  TextField,
+  type ButtonProps,
+  type DataTableColumn,
+  type DialogProps,
+  type NoticeKind,
+  type NoticeProps,
+  type PageStateKind,
+  type PageStateProps,
+} from '@/components/ui';

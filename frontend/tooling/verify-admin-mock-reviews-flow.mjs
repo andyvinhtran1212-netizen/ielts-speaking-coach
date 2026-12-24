@@ -87,6 +87,31 @@ if (process.env.CAPTURE_UI) await page.screenshot({ path: '/tmp/admin-mock-revie
 check('retry đọc lại roster canonical và mở pipeline thật', await page.getByText('MOCK-1 — Kỳ thi tháng 8').count() === 1 && await page.locator('.mrr-pipeline').count() === 1 && requests.filter((item) => item.path === '/admin/mock-exams/exam-1/roster').length >= 2);
 check('trạng thái sitting review dùng đúng enum canonical', await page.getByText('Đã nộp đủ', { exact: true }).count() === 1);
 
+// Item 679: measured on the page instead of reading the stylesheet.
+async function measure(name) {
+  const sideways = [];
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const box = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth }));
+    if (box.width > box.viewport) sideways.push(`${width}: ${box.width}`);
+  }
+  check(`${name}: không tràn ngang ở 1440, 1024, 768 và 390`, sideways.length === 0, sideways.join(', '));
+  // A checkbox is pressed through its label.
+  const small = await page.locator('.mrr-shell, .mrr-report-shell').first().evaluate((root) => [...root.querySelectorAll('button, a, select, input, textarea')]
+    .map((node) => ({ node, target: node.type === 'checkbox' ? node.closest('label') : node }))
+    .filter(({ node }) => node.checkVisibility())
+    .map(({ node, target }) => ({ name: node.getAttribute('aria-label') || node.textContent || node.type, height: target?.getBoundingClientRect().height ?? 0 }))
+    .filter((item) => item.height < 43.5));
+  check(`${name}: nút, ô nhập và ô chọn cao từ 44px ở 390`, small.length === 0, JSON.stringify(small.slice(0, 5)));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+}
+await measure('bảng lớp');
+await page.getByRole('button', { name: '↻ Tải lại' }).focus();
+await page.keyboard.press('Tab');
+check('Tab hiện viền tiêu điểm', await page.evaluate(() => { const style = getComputedStyle(document.activeElement); return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2; }));
+const pill = () => page.locator('.mrr-roster .mrr-status').evaluate((node) => { const style = getComputedStyle(node); return `${style.color} ${style.backgroundColor}`; });
+const waitingPill = await pill();
+
 const readingRetest = page.locator('.mrr-flags label[title="Reading"] input');
 await readingRetest.click();
 await page.getByText('Đã đánh dấu Reading cần test lại.').waitFor();
@@ -100,6 +125,7 @@ await page.getByText('Nguyễn An', { exact: true }).waitFor();
 await page.locator('.mrr-skill-result').getByText(/Kết quả/).waitFor();
 check('detail tải độc lập L/R và trạng thái Writing', ['/api/listening/tests/attempts/listen-1/review', '/api/reading/test/attempts/read-1/review', '/admin/writing/essays/essay-1/status', '/admin/writing/essays/essay-2/status'].every((path) => requests.some((item) => item.path === path)));
 
+await measure('hồ sơ, Listening');
 await page.getByRole('button', { name: 'Nhận bài để chấm' }).click();
 await page.getByText('Đã nhận hồ sơ.').waitFor();
 check('claim chỉ thành công sau readback đúng owner', review.claimed_by === adminId && requests.filter((item) => item.path === '/admin/mock-reviews/review-1').length >= 2);
@@ -115,6 +141,7 @@ await page.getByRole('button', { name: 'Lưu bài chấm Speaking' }).click();
 await page.getByText('Đã lưu bài chấm Speaking.').waitFor();
 check('Speaking assessment refetch tạo input band extra', Boolean(review.ai_draft.speaking) && await page.locator('a[href="/speaking/full-test/result?session_id=session-1"]').count() === 1);
 
+await measure('hồ sơ, Speaking');
 const bandInputs = page.locator('.mrr-band-grid input[type="number"]');
 check('band cuối điền sẵn L/R/W/S từ draft canonical', await bandInputs.count() === 4 && await bandInputs.nth(3).inputValue() === '7');
 await page.getByLabel('Nhận xét tổng cho học viên').fill('Nền tảng tốt, tiếp tục giữ nhịp.');
@@ -127,12 +154,17 @@ await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận công b�
 await page.getByText('Đã công bố kết quả cho học viên.').waitFor();
 check('release dùng dialog và chỉ đóng sau canonical released', review.status === 'released');
 
+await page.getByRole('button', { name: '← Bảng lớp' }).click();
+await page.locator('.mrr-roster .mrr-status', { hasText: 'Đã trả bài' }).waitFor();
+check('trạng thái đã trả bài có màu riêng', await pill() !== waitingPill, `${waitingPill} / ${await pill()}`);
+
 await page.goto(`${BASE}/admin/mock-reviews/report?review_id=review-1&mock_exam_id=exam-1`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Phiếu báo điểm' }).waitFor();
 const speakingScore = page.locator('.mrr-report-score').filter({ hasText: 'Speaking' });
 const overallScore = page.locator('.mrr-report-score').filter({ hasText: 'Overall' });
 check('report LRW vẫn hiện Speaking extra và overall canonical', await speakingScore.getByText('7.0', { exact: true }).count() === 1 && await overallScore.getByText('7.0', { exact: true }).count() === 1);
 
+await measure('phiếu điểm');
 await page.emulateMedia({ media: 'print' });
 const printLayout = await page.evaluate(() => {
   const chrome = document.querySelector('aver-admin-chrome');
@@ -148,6 +180,11 @@ const printLayout = await page.evaluate(() => {
   };
 });
 check('print media chỉ giữ report card, shadow admin chrome bị ẩn tại nguồn', printLayout.header === 'none' && printLayout.sidebar === 'none' && printLayout.backdrop === 'none' && printLayout.body === 'block' && printLayout.contentPadding === '0px' && printLayout.report !== 'none' && printLayout.actions === 'none', JSON.stringify(printLayout));
+await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+await page.waitForTimeout(400);
+const inks = await page.evaluate(() => [...document.querySelectorAll('.mrr-report-card :is(h1, h2, strong)')].map((node) => getComputedStyle(node).color));
+check('in từ giao diện tối: chữ trên phiếu vẫn là mực đậm', inks.length > 0 && inks.every((color) => Math.max(...color.match(/\d+/g).slice(0, 3).map(Number)) < 100), inks.join(' | '));
+await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
 await page.emulateMedia({ media: 'screen' });
 
 await page.setViewportSize({ width: 390, height: 844 });

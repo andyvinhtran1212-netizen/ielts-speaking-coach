@@ -31,7 +31,6 @@ const COMPONENT = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exam
 const ASSIGN = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'retake-assignment-dialog.tsx');
 const CONTENT = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'exam-content-library.tsx');
 const CREATE = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'exam-create-form.tsx');
-const CSS = read('public', 'css', 'admin-mock-exams-next.css');
 const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -173,8 +172,7 @@ describe('/admin/mock-exams native ownership and mutation truth', () => {
     assert.doesNotMatch(`${COMPONENT}\n${ASSIGN}\n${CONTENT}`, /dangerouslySetInnerHTML|http:\/\/localhost:8000|railway\.app/);
   });
 
-  test('pins responsive evidence in CI', () => {
-    for (const token of ['min-height:44px', '@media(max-width:600px)', ':focus-visible', '@media(prefers-reduced-motion:reduce)']) assert.ok(CSS.includes(token), token);
+  test('has CI browser evidence', () => {
     for (const token of ['frontend/app/(authed-admin)/(mock-exams)/**', 'frontend/lib/admin-mock-exams-model.mjs', 'verify-admin-mock-exams-flow.mjs', 'node tooling/verify-admin-mock-exams-flow.mjs']) assert.ok(WORKFLOW.includes(token), token);
   });
 });

@@ -341,7 +341,9 @@ export function buildFinalBandsPayload(detail, draft, flags, comment) {
   }
   const retestFlags = {};
   for (const skill of reviewBandSkills(detail)) retestFlags[skill] = flags?.[skill] === true;
-  return { ok: true, value: { final_bands: finalBands, examiner_comment_vi: TEXT(comment) || null, retest_flags: retestFlags } };
+  const trimmedComment = TEXT(comment);
+  const hadComment = Boolean(TEXT(detail.review?.examinerComment));
+  return { ok: true, value: { final_bands: finalBands, examiner_comment_vi: trimmedComment || (hadComment ? '' : null), retest_flags: retestFlags } };
 }
 
 export function overallPreview(detail, draft) {

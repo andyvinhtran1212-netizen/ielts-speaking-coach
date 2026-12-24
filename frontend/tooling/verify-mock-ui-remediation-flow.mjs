@@ -85,7 +85,7 @@ try {
   await page.getByRole('button', { name: 'Về draft' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận' }).click();
   await page.getByRole('alert').filter({ hasText: 'Fixture write rejected 409' }).waitFor();
-  await page.waitForFunction(() => !document.querySelector('#test-library .mex-dialog-actions button')?.disabled);
+  await page.waitForFunction(() => [...document.querySelectorAll('#test-library dialog button')].some((node) => node.textContent === 'Xác nhận' && !node.disabled));
   check('409 failure survives GET 200 with published canonical badge', await page.locator('#test-library .mex-pill.is-published').count() === 1);
   check('mutation failure and dismiss action are accessible inside the dialog', await page.getByRole('dialog').getByRole('alert').isVisible());
   await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();

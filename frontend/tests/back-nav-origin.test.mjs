@@ -185,8 +185,8 @@ describe('admin mock-review report — back returns to the SAME exam queue', () 
   test('replays the exam id, encoded, as a query VALUE on a fixed path', () => {
     assert.match(REPORT, /const back = examId \? `\/admin\/mock-reviews\?mock_exam_id=\$\{encodeURIComponent\(examId\)\}` : '\/admin\/mock-tests\?tab=review';/);
   });
-  test('the back control is a real link', () => {
-    assert.match(REPORT, /<a className="adm-btn-secondary" href=\{back\}>← Quay lại bàn duyệt<\/a>/);
+  // The rendered link: tests/react/admin-mock-reviews-v2.test.tsx.
+  test('the back control does not replay history', () => {
     assert.doesNotMatch(REPORT, /history\.back\(/);
   });
 });

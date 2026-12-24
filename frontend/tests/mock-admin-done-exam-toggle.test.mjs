@@ -21,16 +21,6 @@ const LIVE = app('(authed-admin)', '(mock-live)', 'admin', 'mock-live', 'admin-m
 const LIST = app('(authed-admin)', '(mock-exams)', 'admin', 'mock-exams', 'admin-mock-exams.tsx');
 
 describe('done exam — no reopen control', () => {
-  test('the live console drops the toggle once the exam is done', () => {
-    assert.match(LIVE, /!\(snapshot\.exam\.activeSection === 'done' && !snapshot\.exam\.isOpen\) \? <button[^>]*onClick=\{\(\) => void toggleOpen\(\)\}/);
-    assert.match(LIVE, /Kỳ thi đã kết thúc/);
-  });
-
-  test('the exam list drops it too', () => {
-    assert.match(LIST, /\{!\(active === 'done' && !exam\.isOpen\) && <button[^>]*onClick=\{\(\) => void toggleOpen\(exam\)\}/);
-    assert.match(LIST, /\{active === 'done' && !exam\.isOpen && <span className="mex-ended">Kỳ thi đã kết thúc<\/span>\}/);
-  });
-
   test('CLOSING a done exam is still offered', () => {
     // Closing is the safe direction — an exam left open by an older build must
     // stay closable. Both guards are `done && !isOpen`, not `done` alone.

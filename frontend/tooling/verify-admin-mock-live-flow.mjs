@@ -202,36 +202,27 @@ check('pacing giữ caveat last-touch và cleared-save không tính là đáp á
 check('pacing back-link trả đúng exam canonical', (await page.getByRole('link', { name: 'Về đúng phòng thi' }).getAttribute('href')) === '/admin/mock-live?exam_id=exam-1');
 
 await page.setViewportSize({ width: 390, height: 844 });
-const mobile = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, button: parseFloat(getComputedStyle(document.querySelector('.mpn-hero .adm-btn-secondary')).minHeight) }));
+const mobile = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, button: parseFloat(getComputedStyle(document.querySelector('.mpn-hero a')).minHeight) }));
 check('pacing mobile không tràn ngang và back action đạt 44px', mobile.width <= mobile.viewport && mobile.button >= 44, `${mobile.width}/${mobile.viewport}, ${mobile.button}px`);
 
 await page.goto(`${BASE}/admin/mock-live?exam_id=exam-1`, { waitUntil: 'domcontentloaded' });
 await page.getByText('Nguyễn An', { exact: true }).waitFor();
 await page.setViewportSize({ width: 1440, height: 980 });
 await page.getByRole('button', { name: 'Hủy lượt' }).click();
-const desktopDialog = await page.evaluate(() => {
-  const backdrop = document.querySelector('.acd-dialog-backdrop');
-  const panel = document.querySelector('.acd-dialog');
-  if (!backdrop || !panel) return null;
-  const rect = panel.getBoundingClientRect();
-  return { position: getComputedStyle(backdrop).position, panelWidth: rect.width, centerDelta: Math.abs(rect.left + rect.width / 2 - innerWidth / 2) };
+const desktopDialog = await page.getByRole('dialog').evaluate((dialog) => {
+  const rect = dialog.firstElementChild.getBoundingClientRect();
+  return { modal: dialog.matches(':modal'), panelWidth: rect.width, centerDelta: Math.abs(rect.left + rect.width / 2 - innerWidth / 2) };
 });
-check('void dialog có backdrop cố định và panel căn giữa ở desktop', desktopDialog?.position === 'fixed' && desktopDialog.panelWidth <= 520 && desktopDialog.centerDelta <= 2, JSON.stringify(desktopDialog));
+check('void dialog là modal và panel căn giữa ở desktop', desktopDialog.modal && desktopDialog.panelWidth <= 520 && desktopDialog.centerDelta <= 2, JSON.stringify(desktopDialog));
 await page.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
 await page.setViewportSize({ width: 390, height: 844 });
 await page.getByRole('button', { name: 'Hủy lượt' }).click();
-const mobileDialog = await page.evaluate(() => {
-  const backdrop = document.querySelector('.acd-dialog-backdrop');
-  const panel = document.querySelector('.acd-dialog');
-  const action = document.querySelector('.acd-dialog__actions button');
-  if (!backdrop || !panel || !action) return null;
-  const rect = panel.getBoundingClientRect();
-  const actions = document.querySelector('.acd-dialog__actions');
-  const actionStyle = actions ? getComputedStyle(actions) : null;
-  const actionContentWidth = actions && actionStyle ? actions.getBoundingClientRect().width - parseFloat(actionStyle.paddingLeft) - parseFloat(actionStyle.paddingRight) : 0;
-  return { align: getComputedStyle(backdrop).alignItems, bottomDelta: Math.abs(innerHeight - rect.bottom), actionWidth: action.getBoundingClientRect().width, actionContentWidth, panelWidth: rect.width };
+const mobileDialog = await page.getByRole('dialog').evaluate((dialog) => {
+  const rect = dialog.firstElementChild.getBoundingClientRect();
+  const buttons = [...dialog.querySelectorAll('button')].map((node) => node.getBoundingClientRect());
+  return { left: rect.left, right: innerWidth - rect.right, top: rect.top, bottom: innerHeight - rect.bottom, buttonHeight: Math.min(...buttons.map((box) => box.height)), pageOverflow: document.documentElement.scrollWidth > innerWidth };
 });
-check('void dialog thành bottom sheet và action full-width ở mobile', mobileDialog?.align === 'end' && mobileDialog.bottomDelta <= 2 && mobileDialog.actionWidth >= mobileDialog.actionContentWidth - 2, JSON.stringify(mobileDialog));
+check('void dialog nằm gọn trong màn 390px và nút cao từ 44px', Math.min(mobileDialog.left, mobileDialog.right, mobileDialog.top, mobileDialog.bottom) >= 0 && mobileDialog.buttonHeight >= 43.5 && !mobileDialog.pageOverflow, JSON.stringify(mobileDialog));
 await page.getByRole('dialog').getByLabel('Lý do hủy *').fill('Mở nhầm đề; chưa bắt đầu làm');
 await page.getByRole('dialog').getByRole('button', { name: 'Hủy lượt thi' }).click();
 await page.getByText('Đã hủy lượt thi của Nguyễn An.').waitFor();

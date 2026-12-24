@@ -581,7 +581,8 @@ def save_final_bands(
         # rewrite the released bands (which would change what the student sees
         # with no new release audit).
         raise ConflictError(
-            f"Review {review_id} đã công bố — không thể sửa band. Thu hồi trước nếu cần."
+            f"Review {review_id} đã công bố — không thể sửa band. "
+            "Kết quả đã công bố nên không đổi được nữa."
         )
     skills = _required_skills(review["sitting_id"])
     # A skill whose raw score falls below the published Cambridge table has NO
@@ -795,7 +796,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             if st == "released":
                 skipped.append({
                     "sitting_id": sid,
-                    "reason": "Đã công bố — thu hồi trước nếu cần sửa band.",
+                    "reason": "Đã công bố — kết quả không đổi được nữa.",
                 })
                 continue
             bands = _draft_final_bands(review)
@@ -911,7 +912,7 @@ def set_retest_flags_for_sitting(
     if review.get("status") == "released":
         raise ConflictError(
             f"Sitting {sitting_id} đã công bố — không thể đổi quyết định test lại. "
-            "Thu hồi trước nếu cần."
+            "Kết quả đã công bố nên không đổi được nữa."
         )
     # A teacher-assessed Speaking component may live outside the exam's
     # speaking_topic_set.  It is still a real review skill once the direct
@@ -938,7 +939,7 @@ def set_retest_flags_for_sitting(
             raise NotFoundError(f"Review {review['id']} not found")
         raise ConflictError(
             f"Sitting {sitting_id} đã công bố — không thể đổi quyết định test lại. "
-            "Thu hồi trước nếu cần."
+            "Kết quả đã công bố nên không đổi được nữa."
         )
     logger.info(
         "[mock-review] retest flags set from roster sitting=%s by=%s flags=%s",

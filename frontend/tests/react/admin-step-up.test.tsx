@@ -14,8 +14,10 @@ vi.mock('@/lib/admin-mfa-api', () => ({
   getAdminMfaStatus: vi.fn(async () => ({ aal: 'aal2', enforce: true, verified_factor_count: 1, next_step: 'none' })),
 }));
 
+import { Dialog as LegacyDialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog } from '@/components/admin/v2';
 import { ADMIN_STEP_UP_EVENT, AdminAccessGate } from '@/components/admin-access-gate';
-import { ADMIN_MFA_DIALOG_STYLESHEET, STEP_UP_PROMPT } from '@/app/(authed-admin-mfa)/admin/mfa/admin-mfa';
+import { STEP_UP_PROMPT } from '@/app/(authed-admin-mfa)/admin/mfa/admin-mfa';
 
 const verified = (id: string, name: string) => ({ id, factor_type: 'totp', status: 'verified', friendly_name: name });
 let factors: ReturnType<typeof verified>[];
@@ -49,6 +51,10 @@ async function enterCode(code = '123456') {
 }
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (see tests/react/ui/overlays.test.tsx).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   factors = [verified('f1', 'Ứng dụng xác thực')];
   const w = window as unknown as { api: unknown; getSupabase: unknown };
   w.api = { get: vi.fn() };
@@ -61,25 +67,61 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  for (const link of document.querySelectorAll(`link[href="${ADMIN_MFA_DIALOG_STYLESHEET}"]`)) link.remove();
 });
 
 describe('AdminAccessGate step-up prompt', () => {
-  // PR #2023 Codex P1: the prompt opens on any admin page (e.g. a direct load
-  // of /admin/users), whose layout does not list the MFA stylesheet.
-  it('brings its own stylesheet and scoped dialog classes to any admin page', async () => {
-    const stylesheets = () => document.querySelectorAll(`link[rel="stylesheet"][href="${ADMIN_MFA_DIALOG_STYLESHEET}"]`);
-    expect(stylesheets()).toHaveLength(0);
-    const view = await renderReady();
-    expect(stylesheets()).toHaveLength(1);
-    expect(stylesheets()[0].parentElement).toBe(document.head);
+  // Mục 662 · D-799: native <dialog> + showModal() puts the step-up prompt in
+  // the browser top layer above both legacy and v2 dialogs, scoped to .av2-root.
+  it('opens a native modal dialog scoped to .av2-root via showModal()', async () => {
+    await renderReady();
     expect(requestStepUp(vi.fn())).toBe(true);
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.classList.contains('amfa-dialog')).toBe(true);
-    expect(dialog.parentElement?.classList.contains('amfa-dialog-backdrop')).toBe(true);
-    view.unmount();
-    await renderReady();
-    expect(stylesheets()).toHaveLength(1);
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
+    expect(dialog.querySelector('.av2-root')).not.toBeNull();
+    await screen.findByLabelText('Mã 6 số');
+  });
+
+  it('Escape closes only the step-up prompt when opened over a legacy Dialog', async () => {
+    const outerClose = vi.fn();
+    render(
+      <AdminAccessGate>
+        <LegacyDialog open title="Hộp xác nhận cũ" onClose={outerClose} actions={<button type="button">Lưu</button>}>
+          <p>Nội dung cũ</p>
+        </LegacyDialog>
+      </AdminAccessGate>,
+    );
+    await screen.findByText('Nội dung cũ');
+    await act(async () => {});
+    const resolve = vi.fn();
+    expect(requestStepUp(resolve)).toBe(true);
+    await screen.findByRole('dialog', { name: 'Xác thực 2 bước' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith(false));
+    expect(outerClose).not.toHaveBeenCalled();
+    expect(screen.getByText('Nội dung cũ')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Xác thực 2 bước' })).toBeNull();
+  });
+
+  it('Escape closes only the step-up prompt when opened over a v2 AdminV2Dialog', async () => {
+    const outerClose = vi.fn();
+    render(
+      <AdminAccessGate>
+        <AdminV2Dialog open title="Hộp xác nhận mới" onClose={outerClose} actions={<button type="button">Xác nhận</button>}>
+          <p>Nội dung mới</p>
+        </AdminV2Dialog>
+      </AdminAccessGate>,
+    );
+    await screen.findByText('Nội dung mới');
+    await act(async () => {});
+    const resolve = vi.fn();
+    expect(requestStepUp(resolve)).toBe(true);
+    await screen.findByRole('dialog', { name: 'Xác thực 2 bước' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith(false));
+    expect(outerClose).not.toHaveBeenCalled();
+    expect(screen.getByText('Nội dung mới')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Xác thực 2 bước' })).toBeNull();
   });
 
   it('opens the code dialog with the approved sentence and answers true once after challenge + verify', async () => {

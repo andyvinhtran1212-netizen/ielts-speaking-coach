@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, Button, TextArea } from '@/components/admin/v2';
+import styles from './admin-mock-live.module.css';
 
 export function VoidSittingDialog({ studentName, busy, onCancel, onConfirm }: {
   studentName: string;
@@ -17,37 +18,39 @@ export function VoidSittingDialog({ studentName, busy, onCancel, onConfirm }: {
     const value = reason.trim();
     if (!value) {
       setError('Cần nêu lý do để lưu nhật ký kiểm tra cho lượt thi bị hủy.');
+      // The field carries the error text: focusing it reads the error out.
+      document.getElementById('mlv-void-reason')?.focus();
       return;
     }
     setError('');
     await onConfirm(value);
   };
 
-  return <Dialog
-    open
-    title={`Hủy lượt thi của ${studentName}?`}
-    description="Lượt thi vẫn được giữ trong dữ liệu với trạng thái đã hủy và không thể công bố kết quả."
-    busy={busy}
-    onClose={onCancel}
-    panelClassName="mlv-void-dialog"
-    actions={<>
-      <button type="button" className="adm-btn-secondary" onClick={onCancel} disabled={busy}>Quay lại</button>
-      <button type="button" className="adm-btn-danger" onClick={() => void submit()} disabled={busy}>{busy ? 'Đang đối chiếu…' : 'Hủy lượt thi'}</button>
-    </>}
-  >
-      <div className="mlv-void-body">
-        <label htmlFor="mlv-void-reason">Lý do hủy <span aria-hidden="true">*</span></label>
-        <textarea
+  return (
+    <AdminV2Dialog
+      open
+      size="md"
+      title={`Hủy lượt thi của ${studentName}?`}
+      busy={busy}
+      onClose={onCancel}
+      className="mlv-void-dialog"
+      actions={<>
+        <Button variant="danger" onClick={() => void submit()} disabled={busy}>{busy ? 'Đang đối chiếu…' : 'Hủy lượt thi'}</Button>
+        <Button variant="secondary" onClick={onCancel} disabled={busy}>Quay lại</Button>
+      </>}
+    >
+      <div className={styles.voidBody}>
+        <p>Lượt thi vẫn được giữ trong dữ liệu với trạng thái đã hủy và không thể công bố kết quả.</p>
+        <TextArea
           id="mlv-void-reason"
-          rows={4}
+          label="Lý do hủy *"
           value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? 'mlv-void-error' : undefined}
+          onChange={(value) => setReason(value)}
+          error={error || undefined}
           disabled={busy}
           placeholder="Ví dụ: học viên mở nhầm đề và chưa bắt đầu làm bài"
         />
-        {error && <p id="mlv-void-error" className="mlv-field-error" role="alert">{error}</p>}
       </div>
-  </Dialog>;
+    </AdminV2Dialog>
+  );
 }
