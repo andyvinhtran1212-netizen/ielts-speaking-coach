@@ -906,7 +906,6 @@ export async function runProgrammeSeededFuzz(seeds) {
   }
   return { total: seeds.length, mismatches };
 }
-
 // ── Đợt 3 (Mục 880 · D-1118): Phòng Reading (saveAnswerRoom vs saveAnswerTracked) ──
 import { createReadingSaveCoordinator } from '../../lib/reading-exam-controller.mjs';
 
@@ -1504,6 +1503,575 @@ export async function runReadingSeededFuzz(seeds) {
     const oldRun = await runReadingSeed(seed, { roomOn: false, fault });
     const newRun = await runReadingSeed(seed, { roomOn: true, fault });
     const diffs = compareReadingSnapshots(`rd-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
+    if (JSON.stringify(oldRun.snap.finalAnswers) !== JSON.stringify(oldRun.expectedAnswers)) {
+      diffs.push({ dim: 'S1_old_lost_answer', expected: oldRun.expectedAnswers, actual: oldRun.snap.finalAnswers });
+    }
+    if (JSON.stringify(newRun.snap.finalAnswers) !== JSON.stringify(newRun.expectedAnswers)) {
+      diffs.push({ dim: 'S1_new_lost_answer', expected: newRun.expectedAnswers, actual: newRun.snap.finalAnswers });
+    }
+    if (oldRun.localCopyLeftover || newRun.localCopyLeftover) {
+      diffs.push({ dim: 'local_copy_leftover', detail: `old=${oldRun.localCopyLeftover} new=${newRun.localCopyLeftover}` });
+    }
+    if (diffs.length > 0) mismatches.push({ seed, fault, diffs });
+  }
+  return { total: seeds.length, mismatches };
+}
+
+// ── Đợt 4 (Mục 880 · D-1118): Phòng Listening (saveAnswerInRoom vs saveAnswer) ──
+import { createListeningSaveCoordinator } from '../../lib/listening-test-controller.mjs';
+
+export const LT_SURFACE = 'listening';
+export const LT_TEST_ID = 'lt-test-880';
+export const LT_ATTEMPT_ID = 'lt-attempt-880';
+export const LT_OWNER_ID = 'learner-880-listening';
+
+/**
+ * All 12 canonical Listening exercise kinds rendered by listening-test-session.tsx:493-504
+ * plus plain short_answer gap fallback (13 kinds, 14 questions total). 100% fabricated content.
+ */
+export const LISTENING_QUESTION_TYPES_880 = Object.freeze([
+  'form_completion',
+  'table_completion',
+  'notes_completion',
+  'summary_completion',
+  'sentence_completion',
+  'flow_chart_completion',
+  'mcq_3option',
+  'mcq_multi',
+  'matching',
+  'mcq_letter_label',
+  'plan_label',
+  'keep_change',
+  'short_answer',
+]);
+
+export function buildSyntheticListeningTest(extra = {}) {
+  return {
+    id: LT_TEST_ID,
+    title: 'Harbor Tour Briefing 880',
+    test_type: 'mini',
+    audio_url: 'https://fixture.invalid/harbor-880.wav',
+    sections: [
+      {
+        section_num: 1,
+        title: 'Part 1',
+        exercises: [
+          {
+            id: 'ex-form',
+            exercise_type: 'form_completion',
+            payload: {
+              template_kind: 'form_completion',
+              questions: [{ q_num: 1, prompt: 'Visitor name' }],
+              template: {
+                heading: 'Booking Form',
+                rows: [{ label: 'Name', q_num: 1, prefix: 'Mr' }],
+              },
+            },
+          },
+          {
+            id: 'ex-table',
+            exercise_type: 'table_completion',
+            payload: {
+              template_kind: 'table_completion',
+              questions: [{ q_num: 2, prompt: 'Pier number' }],
+              template: {
+                heading: 'Schedule',
+                headers: ['Tour', 'Pier'],
+                rows: [['Morning', { q_num: 2, prefix: 'Pier' }]],
+              },
+            },
+          },
+          {
+            id: 'ex-notes',
+            exercise_type: 'notes_completion',
+            payload: {
+              template_kind: 'notes_completion',
+              questions: [{ q_num: 3, prompt: 'Ticket desk' }],
+              template: {
+                heading: 'Arrival Notes',
+                groups: [{ heading: 'Check-in', items: [{ q_num: 3, prefix: 'Collect map at' }] }],
+              },
+            },
+          },
+        ],
+      },
+      {
+        section_num: 2,
+        title: 'Part 2',
+        exercises: [
+          {
+            id: 'ex-summary',
+            exercise_type: 'summary_completion',
+            payload: {
+              template_kind: 'summary_completion',
+              questions: [{ q_num: 4, prompt: 'Summary word' }],
+              template: { paragraph: 'Visitors walk beside the {{Q4}} before boarding.' },
+            },
+          },
+          {
+            id: 'ex-sentence',
+            exercise_type: 'sentence_completion',
+            payload: {
+              template_kind: 'sentence_completion',
+              questions: [{ q_num: 5, prompt: 'Safety jacket' }],
+              template: { sentences: [{ q_num: 5, prefix: 'Each guest wears a', suffix: 'on deck.' }] },
+            },
+          },
+          {
+            id: 'ex-flow',
+            exercise_type: 'flow_chart_completion',
+            payload: {
+              template_kind: 'flow_chart_completion',
+              metadata: { flow_direction: 'top_to_bottom' },
+              questions: [{ q_num: 6, prompt: 'Flow step' }],
+              template: {
+                heading: 'Boarding Steps',
+                steps: [{ text: 'Arrive at gate' }, { q_num: 6, prefix: 'Scan your' }],
+              },
+            },
+          },
+        ],
+      },
+      {
+        section_num: 3,
+        title: 'Part 3',
+        exercises: [
+          {
+            id: 'ex-mcq3',
+            exercise_type: 'mcq_3option',
+            payload: {
+              template_kind: 'mcq_3option',
+              questions: [
+                {
+                  q_num: 7,
+                  prompt: 'When does the boat depart?',
+                  options: [
+                    { label: 'A', text: '9:00 AM' },
+                    { label: 'B', text: '10:30 AM' },
+                    { label: 'C', text: '1:00 PM' },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            id: 'ex-multi',
+            exercise_type: 'mcq_multi',
+            payload: {
+              template_kind: 'mcq_multi',
+              metadata: {
+                choose: 2,
+                match_options: [
+                  { label: 'A', text: 'Compass' },
+                  { label: 'B', text: 'Lantern' },
+                  { label: 'C', text: 'Map' },
+                ],
+              },
+              questions: [
+                { q_num: 8, prompt: 'Item 1' },
+                { q_num: 9, prompt: 'Item 2' },
+              ],
+            },
+          },
+          {
+            id: 'ex-match',
+            exercise_type: 'matching',
+            payload: {
+              template_kind: 'matching',
+              metadata: {
+                match_options: [
+                  { label: 'A', text: 'Guide' },
+                  { label: 'B', text: 'Captain' },
+                  { label: 'C', text: 'Archivist' },
+                ],
+              },
+              questions: [{ q_num: 10, prompt: 'Explains harbor maps' }],
+            },
+          },
+        ],
+      },
+      {
+        section_num: 4,
+        title: 'Part 4',
+        exercises: [
+          {
+            id: 'ex-letter',
+            exercise_type: 'mcq_letter_label',
+            payload: {
+              template_kind: 'mcq_letter_label',
+              metadata: { letter_options: ['A', 'B', 'C'] },
+              map_svg: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></svg>',
+              questions: [{ q_num: 11, prompt: 'Ticket office' }],
+            },
+          },
+          {
+            id: 'ex-plan',
+            exercise_type: 'plan_label',
+            payload: {
+              template_kind: 'plan_label',
+              metadata: { letter_options: ['A', 'B', 'C'] },
+              map_svg: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></svg>',
+              questions: [{ q_num: 12, prompt: 'Pier entrance' }],
+            },
+          },
+          {
+            id: 'ex-keep',
+            exercise_type: 'keep_change',
+            payload: {
+              template_kind: 'keep_change',
+              questions: [{ q_num: 13, printed_value: 'Old Gate' }],
+            },
+          },
+          {
+            id: 'ex-short',
+            exercise_type: 'dictation_gap_fill',
+            payload: {
+              questions: [{ q_num: 14, prompt: 'Final stop: ____' }],
+            },
+          },
+        ],
+      },
+    ],
+    ...extra,
+  };
+}
+
+/**
+ * Fake server for Listening Test dual-room verification:
+ * - Tracks attemptsCreated, PATCH answers, empty POST submit, abandon
+ * - Supports 503 injection, out-of-order PATCH (reorder), staleWinsOnReorder bug mode,
+ *   offline mode, dropLastWrite bug mode, optional LISTENLEASE-0105 lease token validation.
+ */
+export class ListeningFakeServer {
+  constructor({
+    attemptId = LT_ATTEMPT_ID,
+    fail503Times = 0,
+    reorder = false,
+    staleWinsOnReorder = false,
+    offline = false,
+    dropLastWrite = false,
+    closed = false,
+    guarded = false,
+    initialAnswers = [],
+  } = {}) {
+    this.attemptId = attemptId;
+    this.fail503Times = fail503Times;
+    this.reorder = reorder;
+    this.staleWinsOnReorder = staleWinsOnReorder;
+    this.offline = offline;
+    this.dropLastWrite = dropLastWrite;
+    this.closed = closed;
+    this.guarded = guarded;
+    this.leaseToken = guarded ? 'lease-tok-880' : null;
+
+    this.attemptsCreated = 0;
+    this.patches = [];
+    this.submits = [];
+    this.abandons = 0;
+    this.canonical = new Map();
+    for (const row of initialAnswers) {
+      const q = Number(row?.q_num);
+      const v = String(row?.user_answer ?? '');
+      if (Number.isInteger(q) && q > 0 && v) this.canonical.set(q, v);
+    }
+
+    this._failCount = 0;
+    this._patchSeq = 0;
+    this._heldByQ = new Map();
+    this._appliedSeqByQ = new Map();
+  }
+
+  createAttempt() {
+    this.attemptsCreated += 1;
+    return { attempt_id: this.attemptId, renderer_affinity: 'next' };
+  }
+
+  async patchAnswer(path, body) {
+    if (this.offline) {
+      const err = new Error('Network offline');
+      err.status = undefined;
+      throw err;
+    }
+    if (this.closed) {
+      throw Object.assign(new Error('HTTP 409'), { status: 409 });
+    }
+    if (this._failCount < this.fail503Times) {
+      this._failCount += 1;
+      throw Object.assign(new Error('HTTP 503'), { status: 503 });
+    }
+    if (this.guarded && body?.lease_token !== this.leaseToken) {
+      throw Object.assign(new Error('lease_lost'), { status: 409, detail: { reason: 'lease_lost' } });
+    }
+
+    const qNum = Number(body?.q_num);
+    const value = String(body?.user_answer ?? '');
+    const seq = ++this._patchSeq;
+    this.patches.push({
+      path,
+      q_num: qNum,
+      user_answer: value,
+      ...(body && 'base_value' in body ? { base_value: body.base_value } : {}),
+      ...(body && 'lease_token' in body ? { lease_token: body.lease_token } : {}),
+      seq,
+    });
+
+    const applyWrite = () => {
+      if (this.dropLastWrite && seq === this._patchSeq) {
+        return { attempt_id: this.attemptId, q_num: qNum };
+      }
+      const prevSeq = this._appliedSeqByQ.get(qNum) ?? 0;
+      if (this.staleWinsOnReorder || seq >= prevSeq) {
+        this._appliedSeqByQ.set(qNum, Math.max(prevSeq, seq));
+        if (value) this.canonical.set(qNum, value);
+        else this.canonical.delete(qNum);
+      }
+      return { attempt_id: this.attemptId, q_num: qNum };
+    };
+
+    if (this.reorder && !this._heldByQ.has(qNum)) {
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const fallback = setTimeout(release, 25);
+      this._heldByQ.set(qNum, () => {
+        clearTimeout(fallback);
+        release();
+      });
+      await gate;
+      this._heldByQ.delete(qNum);
+      return applyWrite();
+    }
+
+    const heldRelease = this._heldByQ.get(qNum);
+    const reply = applyWrite();
+    if (heldRelease && this.staleWinsOnReorder) {
+      setTimeout(heldRelease, 1);
+    } else if (heldRelease) {
+      heldRelease();
+    }
+    return reply;
+  }
+
+  releaseHeld() {
+    for (const release of [...this._heldByQ.values()]) release();
+    this._heldByQ.clear();
+  }
+
+  async submitAttempt(path) {
+    if (this.offline) {
+      const err = new Error('Network offline');
+      err.status = undefined;
+      throw err;
+    }
+    if (this.closed) {
+      throw Object.assign(new Error('HTTP 409'), { status: 409 });
+    }
+    this.releaseHeld();
+    // Listening submit reads canonical answers from server (empty body contract).
+    this.submits.push({ path });
+    this.closed = true;
+    return {
+      attempt_id: this.attemptId,
+      score: this.canonical.size,
+      max_score: 14,
+      band_estimate: 6,
+      per_question: [...this.canonical.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([q_num, user_answer]) => ({ q_num, correct: true, user_answer, expected: user_answer })),
+    };
+  }
+
+  snapshot() {
+    const finalAnswers = Object.fromEntries(
+      [...this.canonical.entries()].sort(([a], [b]) => a - b),
+    );
+    const writeSet = [...new Set(this.patches.map((p) => p.q_num))].sort((a, b) => a - b);
+    return {
+      finalAnswers,
+      submitted: this.submits.length > 0,
+      writeSet,
+      submitCount: this.submits.length,
+      attemptsCreated: this.attemptsCreated,
+      abandons: this.abandons,
+    };
+  }
+}
+
+export function compareListeningSnapshots(label, oldSnap, newSnap) {
+  const diffs = [];
+  if (JSON.stringify(oldSnap.finalAnswers) !== JSON.stringify(newSnap.finalAnswers)) {
+    diffs.push({ dim: 'S1_final_state', label, old: oldSnap.finalAnswers, new: newSnap.finalAnswers });
+  }
+  if (oldSnap.submitted !== newSnap.submitted) {
+    diffs.push({ dim: 'S2_milestone_submit_flush', label, old: oldSnap.submitted, new: newSnap.submitted });
+  }
+  if (JSON.stringify(oldSnap.writeSet) !== JSON.stringify(newSnap.writeSet)) {
+    diffs.push({ dim: 'S3_write_set', label, old: oldSnap.writeSet, new: newSnap.writeSet });
+  }
+  if (
+    oldSnap.attemptsCreated !== newSnap.attemptsCreated
+    || oldSnap.submitCount !== newSnap.submitCount
+    || oldSnap.abandons !== newSnap.abandons
+  ) {
+    diffs.push({
+      dim: 'S4_attempt_count',
+      label,
+      old: { attempts: oldSnap.attemptsCreated, submits: oldSnap.submitCount, abandons: oldSnap.abandons },
+      new: { attempts: newSnap.attemptsCreated, submits: newSnap.submitCount, abandons: newSnap.abandons },
+    });
+  }
+  return diffs;
+}
+
+export async function runListeningSeed(
+  seed,
+  { roomOn = false, fault = 'clean', dropLastWrite = false, staleWinsOnReorder = false } = {},
+) {
+  const rng = mulberry32(seed);
+  const storage = makeMemoryStorage();
+  const copyScope = { surface: LT_SURFACE, ownerKey: LT_OWNER_ID, attemptKey: LT_ATTEMPT_ID };
+  const server = new ListeningFakeServer({
+    fail503Times: fault === '503' ? 2 : 0,
+    reorder: fault === 'reorder',
+    dropLastWrite,
+    staleWinsOnReorder,
+    initialAnswers: [{ q_num: 1, user_answer: 'An' }],
+  });
+
+  const answers = new Map([[1, 'An']]);
+  const acked = new Map([[1, 'An']]);
+
+  const saveAnswer = (qNum, value) => server.patchAnswer(
+    `/api/listening/tests/attempts/${LT_ATTEMPT_ID}/answers`,
+    { q_num: qNum, user_answer: value },
+  );
+
+  const saveAnswerInRoom = (qNum, value) => saveAnswer(qNum, value).then((reply) => {
+    if (value) acked.set(qNum, value); else acked.delete(qNum);
+    removeAckedFromCopy(storage, { ...copyScope, entries: [{ q: qNum, value }] });
+    return reply;
+  });
+
+  const coordinator = createListeningSaveCoordinator({
+    save: roomOn ? saveAnswerInRoom : saveAnswer,
+    debounceMs: 5,
+    retryDelays: [5, 10, 20],
+    requestTimeoutMs: 500,
+    flushTimeoutMs: 1000,
+  });
+  coordinator.seed(answers);
+
+  const pools = {
+    1: ['An', 'Binh', 'Minh'],
+    2: ['3', '5', '7'],
+    3: ['lobby', 'side desk'],
+    4: ['harbor', 'canal'],
+    5: ['vest', 'lifejacket'],
+    6: ['ticket', 'pass'],
+    7: ['A', 'B', 'C'],
+    8: ['A', 'B'],
+    9: ['B', 'C'],
+    10: ['A', 'B', 'C'],
+    11: ['A', 'B', 'C'],
+    12: ['A', 'B', 'C'],
+    13: ['KEEP', 'CHANGE: North Gate'],
+    14: [' harbor’s dock ', 'pier 2', 'old beacon '],
+  };
+
+  const update = (qNum, val) => {
+    if (val) answers.set(qNum, val); else answers.delete(qNum);
+    coordinator.update(qNum, val);
+  };
+
+  for (let q = 1; q <= 14; q += 1) {
+    if (q === 1 || q === 13 || q === 14 || rng() > 0.4) {
+      const pool = pools[q];
+      update(q, pool[Math.floor(rng() * pool.length)]);
+    }
+  }
+
+  if (fault === 'offline') {
+    server.offline = true;
+    const offlineVal = 'harbor’s gate';
+    update(14, offlineVal);
+    if (roomOn) {
+      writeLocalCopy(storage, {
+        ...copyScope,
+        answers: { '14': { value: offlineVal, baseValue: acked.get(14) ?? '' } },
+        expiresAt: Date.now() + 3_600_000,
+      });
+    }
+    await coordinator.flush();
+    server.offline = false;
+    if (roomOn) {
+      const serverObj = Object.fromEntries(
+        [...server.canonical.entries()].map(([k, v]) => [String(k), { value: v }]),
+      );
+      const plan = planLocalCopyReplay(readLocalCopy(storage, copyScope), { open: true, answers: serverObj });
+      for (const item of plan.resend) update(Number(item.q), String(item.value ?? ''));
+    }
+    coordinator.retryFailed();
+  } else {
+    const finalVal = [' harbor’s dock ', 'west pier', 'lighthouse’s quay '][Math.floor(rng() * 3)];
+    update(14, finalVal);
+  }
+
+  // Submit immediately flushes coordinator before empty POST /submit!
+  await coordinator.flush();
+  coordinator.retryFailed();
+  await coordinator.flush();
+  server.releaseHeld();
+  await server.submitAttempt(`/api/listening/tests/attempts/${LT_ATTEMPT_ID}/submit`);
+  coordinator.dispose();
+  if (roomOn) clearLocalCopy(storage, copyScope);
+
+  return {
+    snap: server.snapshot(),
+    localCopyLeftover: Boolean(readLocalCopy(storage, copyScope)),
+    expectedAnswers: Object.fromEntries([...answers.entries()].sort(([a], [b]) => a - b)),
+  };
+}
+
+export async function runListeningSelfTests880() {
+  const baseOld = await runListeningSeed(883001, { roomOn: false, fault: 'clean' });
+  const baseOld2 = await runListeningSeed(883001, { roomOn: false, fault: 'clean' });
+  const oldVsOld = compareListeningSnapshots('lt-old-vs-old', baseOld.snap, baseOld2.snap);
+
+  const cleanDrop = new ListeningFakeServer();
+  await cleanDrop.patchAnswer('/a', { q_num: 14, user_answer: 'OLD' });
+  await cleanDrop.patchAnswer('/a', { q_num: 14, user_answer: 'NEW' });
+  const dropped = new ListeningFakeServer({ dropLastWrite: true });
+  await dropped.patchAnswer('/a', { q_num: 14, user_answer: 'OLD' });
+  await dropped.patchAnswer('/a', { q_num: 14, user_answer: 'NEW' });
+  const dropDiffs = compareListeningSnapshots('lt-drop-last', cleanDrop.snapshot(), dropped.snapshot());
+
+  const cleanOrder = new ListeningFakeServer();
+  await cleanOrder.patchAnswer('/a', { q_num: 14, user_answer: 'OLD' });
+  await cleanOrder.patchAnswer('/a', { q_num: 14, user_answer: 'NEW' });
+  const staleOrder = new ListeningFakeServer({ reorder: true, staleWinsOnReorder: true });
+  const firstSlow = staleOrder.patchAnswer('/a', { q_num: 14, user_answer: 'OLD' });
+  await staleOrder.patchAnswer('/a', { q_num: 14, user_answer: 'NEW' });
+  await firstSlow;
+  const reorderDiffs = compareListeningSnapshots('lt-stale-wins', cleanOrder.snapshot(), staleOrder.snapshot());
+
+  return {
+    oldVsOldZeroDiff: oldVsOld.length === 0,
+    caughtDropLastWrite: dropDiffs.length > 0,
+    caughtStaleWinsOnReorder: reorderDiffs.length > 0,
+    passed: oldVsOld.length === 0 && dropDiffs.length > 0 && reorderDiffs.length > 0,
+  };
+}
+
+export async function runListeningSeededFuzz(seeds) {
+  const faults = ['clean', '503', 'reorder', 'offline'];
+  const mismatches = [];
+  for (let i = 0; i < seeds.length; i += 1) {
+    const seed = seeds[i];
+    const fault = faults[i % faults.length];
+    const oldRun = await runListeningSeed(seed, { roomOn: false, fault });
+    const newRun = await runListeningSeed(seed, { roomOn: true, fault });
+    const diffs = compareListeningSnapshots(`lt-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
     if (JSON.stringify(oldRun.snap.finalAnswers) !== JSON.stringify(oldRun.expectedAnswers)) {
       diffs.push({ dim: 'S1_old_lost_answer', expected: oldRun.expectedAnswers, actual: oldRun.snap.finalAnswers });
     }
