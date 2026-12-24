@@ -76,13 +76,11 @@ def test_score_edits_and_events_not_in_child_tables_or_exported(monkeypatch):
 
     monkeypatch.setattr(account_export, "_existing_tables", _fake_existing)
     monkeypatch.setattr(account_export, "_student_ids", _fake_students)
-    monkeypatch.setattr(
-        account_export,
-        "export_entries",
-        lambda: [SimpleNamespace(table="mock_exam_sittings", column="user_id")],
-    )
+    real_entries = account_export.export_entries()
+    assert not any(e.table in {"mock_exam_score_edits", "mock_exam_events"} for e in real_entries)
 
     data, _skipped = asyncio.run(account_export.collect_rows(engine, "u-1"))
+    assert "mock_exam_sittings.user_id" in data
     assert "mock_exam_score_edits.sitting_id" not in data
     assert "mock_exam_events.sitting_id" not in data
     assert not any("mock_exam_score_edits" in s for s in executed_sql)

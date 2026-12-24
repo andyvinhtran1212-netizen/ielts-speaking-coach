@@ -248,10 +248,13 @@ def test_deletes_cascade_or_detach(pg):
     pg(UP447)
     pg(UP448)
     pg(f"INSERT INTO public.mock_exam_events (exam_id, sitting_id, kind) VALUES ({EXAM}, {SITTING}, 'extra_time');"
+       f"INSERT INTO public.mock_exam_events (exam_id, sitting_id, kind) VALUES ({EXAM}, NULL, 'room_opened');"
        f"INSERT INTO public.mock_exam_score_edits (sitting_id, skill, new_band, reason) "
        f"VALUES ({SITTING}, 'reading', 7.0, 'chấm lại');")
     pg(f"DELETE FROM public.mock_exam_sittings WHERE id = {SITTING};")
-    assert one(pg, "SELECT count(*) || '|' || bool_and(sitting_id IS NULL) FROM public.mock_exam_events;") == "1|true"
+    # Hướng D (mục 840): sitting_id cascades; sitting's event is deleted while exam-level event stays.
+    assert one(pg, "SELECT count(*) FROM public.mock_exam_events WHERE sitting_id IS NOT NULL;") == "0"
+    assert one(pg, "SELECT count(*) || '|' || min(kind) FROM public.mock_exam_events;") == "1|room_opened"
     assert one(pg, "SELECT count(*) FROM public.mock_exam_score_edits;") == "0"
     pg(f"DELETE FROM public.mock_exams WHERE id = {EXAM};")
     assert one(pg, "SELECT count(*) FROM public.mock_exam_events;") == "0"
