@@ -1,0 +1,148 @@
+// Mục 880 (D-1118) — Reading (`ReadingExamSession` flag OFF vs flag ON 'reading').
+// Real dual-room seeded parity (< 20s CI), zero product edits, zero hand-simulated rooms.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
+
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: 'signed-in', user: { id: 'learner-880-rd', email: 'rd@example.test' } }),
+}));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+
+const TEST_PAYLOAD = {
+  test_id: 'rd-test-880',
+  title: 'Reading Parity 880',
+  time_limit_minutes: 60,
+  total_questions: 2,
+  passages: [
+    { passage_order: 1, title: 'Passage 1', body_markdown: 'The northern harbor opened in 1892.' },
+  ],
+  questions: [
+    { q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Which harbor opened?' },
+    { q_num: 2, passage_order: 1, question_type: 'short_answer', prompt: 'In which year?' },
+  ],
+};
+
+function mulberry32(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+class ReadingFakeServer {
+  answers = new Map<number, string>();
+  writePaths: string[] = [];
+  submitCalls = 0;
+
+  snapshot() {
+    return {
+      finalAnswers: Object.fromEntries([...this.answers.entries()].sort(([a], [b]) => a - b)),
+      uniqueWritePaths: [...new Set(this.writePaths)].sort(),
+      submitCalls: this.submitCalls,
+    };
+  }
+
+  install(flagOn: boolean) {
+    const srv = this;
+    Object.assign(window, {
+      __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: flagOn ? ['reading'] : [] },
+      renderMarkdown: (t: string) => `<p>${t}</p>`,
+      api: {
+        get: vi.fn(),
+        getWith: vi.fn(async (url: string) => {
+          if (url.includes('/boot')) {
+            return {
+              test: TEST_PAYLOAD,
+              in_progress: {
+                attempt_id: 'rd-att-880',
+                started_at: new Date(Date.now() - 60_000).toISOString(),
+                time_limit_minutes: 60,
+                answers: [...srv.answers.entries()].map(([q_num, user_answer]) => ({ q_num, user_answer })),
+                renderer_affinity: 'next',
+              },
+            };
+          }
+          return {};
+        }),
+        postWith: vi.fn(async (url: string) => {
+          srv.writePaths.push(`POST ${url}`);
+          if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+          if (url.endsWith('/submit')) { srv.submitCalls += 1; return { attempt_id: 'rd-att-880', status: 'submitted' }; }
+          return { attempt_id: 'rd-att-880' };
+        }),
+        patchWith: vi.fn(async (url: string, body: { q_num: number; user_answer?: string; answer?: string }) => {
+          srv.writePaths.push(`PATCH ${url}`);
+          const val = String(body.user_answer ?? body.answer ?? '');
+          srv.answers.set(Number(body.q_num), val);
+          return { attempt_id: 'rd-att-880', q_num: body.q_num };
+        }),
+      },
+    });
+  }
+}
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/reading/exam/session?test_id=rd-test-880&from=full');
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+  delete (window as unknown as Record<string, unknown>).__AVER_RUNTIME_CONFIG__;
+});
+
+describe('Mục 880 (D-1118) — Reading (ReadingExamSession real dual-room seeded parity)', () => {
+  it('Seeded dual-room episodes (3 seeds) match finalAnswers & writePaths incl. clear ""', async () => {
+    const runSeed = async (flagOn: boolean, seed: number) => {
+      const rng = mulberry32(seed);
+      const srv = new ReadingFakeServer();
+      srv.install(flagOn);
+      const { unmount } = render(<ReadingExamSession />);
+      const cont = await screen.findByRole('button', { name: /Continue|Resume/i });
+      fireEvent.click(cont);
+      const inputs = await waitFor(() => {
+        const list = screen.getAllByRole('textbox') as HTMLInputElement[];
+        expect(list.length).toBeGreaterThanOrEqual(2);
+        return list;
+      });
+      await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+      const v1 = `northern harbor ${seed % 100}`;
+      const v2 = rng() > 0.35 ? '1892' : '';
+      fireEvent.change(inputs[0], { target: { value: v1 } });
+      fireEvent.blur(inputs[0]);
+      fireEvent.change(inputs[1], { target: { value: '1800' } });
+      fireEvent.change(inputs[1], { target: { value: v2 } });
+      fireEvent.blur(inputs[1]);
+
+      await waitFor(() => expect(srv.answers.get(1)).toBe(v1), { timeout: 2500 });
+      await waitFor(() => expect(srv.answers.get(2)).toBe(v2), { timeout: 2500 });
+      const snap = srv.snapshot();
+      unmount();
+      cleanup();
+      return snap;
+    };
+
+    for (const seed of [882001, 882002, 882003]) {
+      const oldSnap = await runSeed(false, seed);
+      const newSnap = await runSeed(true, seed);
+      expect(newSnap.finalAnswers).toEqual(oldSnap.finalAnswers);
+      expect(newSnap.uniqueWritePaths).toEqual(oldSnap.uniqueWritePaths);
+    }
+  });
+});
