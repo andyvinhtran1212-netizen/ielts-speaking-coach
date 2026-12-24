@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  assertNotLoginPage,
+  buildSupabaseSessionInitScript,
   buildWaterfallByHolding,
   evaluateRedFlags,
   findDuplicateApiCalls,
   isNextPrefetchRequest,
   medianAndRange,
+  shouldInterceptApiOrAuth,
 } from '../tooling/v2-page-load-metrics.mjs';
 
 test('self-test: catches intentionally chained waterfall and duplicate /auth/me', () => {
@@ -51,4 +54,23 @@ test('self-test: clean parallel page produces 0 red flags and excludes Next pref
     newRow: { fcpMs: medianAndRange([640, 650, 660]), duplicates, transferKb: 112, cls: 0.02 },
   });
   assert.equal(flags.length, 0);
+});
+
+test('self-test: open-page /login guard fails red and session script matches /auth/*', async () => {
+  assert.equal(assertNotLoginPage({ finalUrl: 'http://127.0.0.1:3112/login', route: '/tests' }).length, 1);
+  assert.equal(assertNotLoginPage({ finalUrl: 'http://127.0.0.1:3112/login?next=/tests', route: '/tests' }).length, 1);
+  assert.equal(assertNotLoginPage({ finalUrl: 'http://127.0.0.1:3112/tests', route: '/tests' }).length, 0);
+
+  const fakeWin = {};
+  new Function('window', buildSupabaseSessionInitScript({ apiBase: 'http://127.0.0.1:3112', signedIn: true }))(fakeWin);
+  assert.equal((await fakeWin.__AVER_SUPABASE_CLIENT__.auth.getSession()).data.session.access_token, 'fixture-861-token');
+
+  const fakeWinOut = {};
+  new Function('window', buildSupabaseSessionInitScript({ apiBase: 'http://127.0.0.1:3112', signedIn: false }))(fakeWinOut);
+  assert.equal((await fakeWinOut.__AVER_SUPABASE_CLIENT__.auth.getSession()).data.session, null);
+
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/auth/me'), true);
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/auth/check-active'), true);
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/api/home/summary'), true);
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/tests'), false);
 });

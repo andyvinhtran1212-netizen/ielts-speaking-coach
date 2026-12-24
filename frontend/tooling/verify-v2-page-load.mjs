@@ -5,12 +5,15 @@
 import { chromium } from 'playwright';
 
 import {
+  assertNotLoginPage,
+  buildSupabaseSessionInitScript,
   buildWaterfallByHolding,
   evaluateRedFlags,
   findDuplicateApiCalls,
   formatPageLoadMarkdownTable,
   isNextPrefetchRequest,
   medianAndRange,
+  shouldInterceptApiOrAuth,
 } from './v2-page-load-metrics.mjs';
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3112';
@@ -38,6 +41,7 @@ export const SWITCHED_ROUTES = Object.freeze([
 async function measureOnce(browser, route, { v2Enabled, width, height, delayMs }) {
   // Điều kiện 3: fresh browser context with empty cache on every run.
   const context = await browser.newContext({ viewport: { width, height } });
+  await context.addInitScript({ content: buildSupabaseSessionInitScript({ apiBase: BASE_URL, signedIn: true }) });
   const page = await context.newPage();
   const requests = [];
   let prefetchCount = 0;
@@ -58,17 +62,26 @@ async function measureOnce(browser, route, { v2Enabled, width, height, delayMs }
     }
   });
 
-  await page.route('**/api/**', async (routeReq) => {
+  await page.route(/^https?:\/\/[^/]+\/(api|auth)\//, async (routeReq) => {
     const req = routeReq.request();
     const url = req.url();
+    if (!shouldInterceptApiOrAuth(url)) return routeReq.continue();
+    const pathname = new URL(url).pathname;
     const isPrefetch = isNextPrefetchRequest({ headers: req.headers(), url });
     requests.push({ method: req.method(), url, isPrefetch });
     await new Promise((r) => setTimeout(r, delayMs));
-    if (url.includes('/auth/me')) {
+    if (pathname === '/auth/me') {
       return routeReq.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ id: 'u-1', email: 'sv@example.com', display_name: 'Học Viên', role: 'student', learner_v2_enabled: v2Enabled }),
+      });
+    }
+    if (pathname === '/auth/check-active') {
+      return routeReq.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ active: true, activated: true, status: 'active' }),
       });
     }
     return routeReq.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], rows: [], total: 0 }) });
@@ -76,6 +89,12 @@ async function measureOnce(browser, route, { v2Enabled, width, height, delayMs }
 
   const t0 = Date.now();
   await page.goto(`${BASE_URL}${route}`, { waitUntil: 'networkidle', timeout: 45_000 });
+  const finalUrl = page.url();
+  const loginErrors = assertNotLoginPage({ finalUrl, route });
+  if (loginErrors.length > 0) {
+    await context.close();
+    throw new Error(loginErrors[0]);
+  }
   const metrics = await page.evaluate(() => {
     const paints = performance.getEntriesByType('paint');
     const fcp = paints.find((p) => p.name === 'first-contentful-paint')?.startTime ?? null;

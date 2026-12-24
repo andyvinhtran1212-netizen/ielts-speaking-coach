@@ -93,6 +93,45 @@ export function evaluateRedFlags({ oldRow, newRow } = {}) {
   return flags;
 }
 
+export function isLoginUrl(finalUrl) {
+  try {
+    const pathname = new URL(String(finalUrl || ''), 'http://127.0.0.1').pathname;
+    return pathname === '/login' || pathname.startsWith('/login/');
+  } catch {
+    return /^\/login(\/|$|\?)/.test(String(finalUrl || ''));
+  }
+}
+
+export function assertNotLoginPage({ finalUrl = '', route = '' } = {}) {
+  if (isLoginUrl(finalUrl)) {
+    return [`Đo nhầm trang đăng nhập: mở "${route || '?'}" nhưng URL cuối là "${finalUrl}".`];
+  }
+  return [];
+}
+
+export function shouldInterceptApiOrAuth(url) {
+  return /^https?:\/\/[^/]+\/(api|auth)\//.test(String(url || ''));
+}
+
+export function buildSupabaseSessionInitScript({
+  apiBase = 'http://127.0.0.1:3112',
+  signedIn = true,
+  user = { id: 'u-1', email: 'sv@example.com' },
+} = {}) {
+  const sessionExpr = signedIn
+    ? JSON.stringify({ access_token: 'fixture-861-token', user })
+    : 'null';
+  const cfg = JSON.stringify({ apiBase, environment: 'production', examRoomSurfaces: [] });
+  return [
+    `Object.defineProperty(window,'__AVER_RUNTIME_CONFIG__',{writable:false,configurable:true,value:Object.freeze(${cfg})});`,
+    `window.__AVER_SUPABASE_CLIENT__={auth:{`,
+    `getSession:async()=>({data:{session:${sessionExpr}},error:null}),`,
+    `onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),`,
+    `signOut:async()=>({error:null})`,
+    `}};`,
+  ].join('');
+}
+
 export function formatPageLoadMarkdownTable(rows = []) {
   const sorted = [...rows].sort((a, b) => (b.deltaMs ?? -999999) - (a.deltaMs ?? -999999));
   const lines = [
