@@ -244,6 +244,69 @@ describe('/progress', () => {
     expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
   });
 
+  describe('the band choices (item 579)', () => {
+    const TEN = ['4.0', '4.5', '5.0', '5.5', '6.0', '6.5', '7.0', '7.5', '8.0', '8.5'];
+    const select = () => screen.getByLabelText('Band muốn đạt') as HTMLSelectElement;
+    const choices = () => [...select().options].map((o) => o.value).filter(Boolean);
+    const shown = () => select().selectedOptions[0]?.textContent;
+    const withBand = async (band: number | null) => {
+      state.me = { status: 'ready', me: { id: 'A', target_band: band, exam_date: '2027-03-20' } };
+      state.profile = PROFILE({ target_band: band });
+      await mount();
+    };
+    const save = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+      await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    };
+
+    it.each([4, 5, 8, 8.5])('a saved %s is shown among the ten choices', async (band) => {
+      await withBand(band);
+      expect(shown()).toBe(band.toFixed(1));
+      expect(choices()).toEqual(TEN);
+    });
+
+    it.each([[9, [...TEN, '9.0']], [3.5, ['3.5', ...TEN]]])('a saved %s outside them is added in order', async (band, expected) => {
+      await withBand(band);
+      expect(shown()).toBe(band.toFixed(1));
+      expect(choices()).toEqual(expected);
+    });
+
+    it.each([null, 0, -1, 9.5])('%s is not a goal: "Chưa đặt", nothing added', async (band) => {
+      await withBand(band);
+      expect(shown()).toBe('Chưa đặt');
+      expect(choices()).toEqual(TEN);
+    });
+
+    it('8.0 can be chosen and is sent', async () => {
+      await withBand(null);
+      fireEvent.change(select(), { target: { value: '8.0' } });
+      await save();
+      expect(patches).toEqual([{ target_band: 8, exam_date: '2027-03-20' }]);
+      expect(shown()).toBe('8.0');
+    });
+
+    it('changing only the date does not send the added band back', async () => {
+      await withBand(9);
+      fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '2027-05-02' } });
+      await save();
+      expect(patches).toEqual([{ exam_date: '2027-05-02' }]);
+      expect(shown()).toBe('9.0');
+    });
+
+    it('trying another band keeps the saved one to go back to; once saved, it is gone', async () => {
+      await withBand(9);
+      fireEvent.change(select(), { target: { value: '7.0' } });
+      expect(choices()).toContain('9.0');
+      fireEvent.change(select(), { target: { value: '9.0' } });
+      expect(shown()).toBe('9.0');
+      fireEvent.change(select(), { target: { value: '7.0' } });
+      await save();
+      expect(patches).toEqual([{ target_band: 7, exam_date: '2027-03-20' }]);
+      expect(shown()).toBe('7.0');
+      expect(choices()).toEqual(TEN);
+    });
+  });
+
   it('emptying a saved date sends exam_date: null, clears it after reload, and shows saved', async () => {
     await mount();
     fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });

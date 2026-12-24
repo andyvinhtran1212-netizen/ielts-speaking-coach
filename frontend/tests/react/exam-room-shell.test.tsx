@@ -86,6 +86,12 @@ describe('EXAM-ROOM-SPLIT-SCROLL-1: one screen, each column scrolls on its own',
     expect(held({ bare: true })).toBe(false);
   });
 
+  it('one column with `fill` is held too, until a result sits above it', () => {
+    const layout = { kind: 'single' as const, body: <p>Embedded paper</p>, fill: true };
+    expect(held({ layout })).toBe(true);
+    expect(held({ layout, submit: { label: 'Submit section', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' } })).toBe(false);
+  });
+
   it.each([1280, 390])('both columns take focus, and a new passage starts at its top (%ipx)', (viewportWidth) => {
     const layout = (leftKey: string) => ({ kind: 'split' as const, left: <p>Passage text</p>, right: <p>Questions here</p>, leftLabel: 'Passage', rightLabel: 'Questions', leftKey });
     const view = render(<ExamRoomShell {...base({ viewportWidth, layout: layout('one') })} />);
@@ -336,6 +342,32 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     expect(track).toHaveBeenCalledWith('exam_room_offline', expect.objectContaining({ duration_s: expect.any(Number) }));
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
     expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
+  });
+
+  it('the bar says "Offline" next to the clock while disconnected, without a second announcement', () => {
+    render(<ExamRoomShell {...base({ saveStatus: { state: 'idle' } })} />);
+    const bar = screen.getByRole('timer').closest('header') as HTMLElement;
+    expect(within(bar).queryByText('Offline')).toBeNull();
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const label = within(bar).getByText('Offline');
+    expect(label.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+    expect(label.compareDocumentPosition(screen.getByRole('timer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(within(bar).queryByText('Offline')).toBeNull();
+  });
+
+  it('a practice room says it in Vietnamese; an embedded or bare room has no bar to say it in', () => {
+    render(<ExamRoomShell {...base({ mode: 'practice' })} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(screen.getByText('Mất mạng')).toBeTruthy();
+    cleanup();
+    for (const over of [{ embedded: true }, { bare: true }]) {
+      render(<ExamRoomShell {...base(over)} />);
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(screen.getByText(/Connection lost/)).toBeTruthy();
+      expect(screen.queryByText('Offline')).toBeNull();
+      cleanup();
+    }
   });
 
   it('unsaved answers lock the manual submit with a reason', () => {

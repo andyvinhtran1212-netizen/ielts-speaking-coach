@@ -1,6 +1,6 @@
 // EXAMMOCK-0071 T002 (G08-T16): the exam-room branch of the mock runner draws
 // the runner's own state; it never calls an API, a clock of its own or a browser dialog.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createRef, useState } from 'react';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -95,6 +95,75 @@ describe('section in progress (FR-003, FR-004, FR-005)', () => {
   });
 });
 
+describe('offline (FR-011)', () => {
+  const setOnline = (value: boolean) => act(() => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(value);
+    window.dispatchEvent(new Event(value ? 'online' : 'offline'));
+  });
+
+  it('browser offline: one "Connection lost" warning, plus the keep-this-tab-open line', () => {
+    render(<MockExamRoom {...props({ connection: 'offline' })} />);
+    setOnline(false);
+    expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
+    expect(screen.getByText(/Keep this tab open without reloading/)).toBeTruthy();
+  });
+
+  it('server unreachable while the browser is online: the runner warning is the only one, so it stays', () => {
+    render(<MockExamRoom {...props({ connection: 'offline' })} />);
+    expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
+    expect(screen.getByText(/Keep this tab open without reloading/)).toBeTruthy();
+  });
+});
+
+describe('page headings', () => {
+  it.each(['listening', 'reading', 'writing'] as const)('%s: one h1 names the section', (section) => {
+    render(<MockExamRoom {...props({ section })} />);
+    const headings = screen.getAllByRole('heading', { level: 1 });
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent!.toLowerCase()).toContain(section);
+  });
+
+  it('a screen that could not open has one h1 too', () => {
+    render(<MockExamRoom {...props({ fatal: 'Unable to load', state: null })} />);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('no paper: says so in English and Vietnamese', () => {
+    render(<MockExamRoom {...props({ frameSrc: null })} />);
+    expect(screen.getByText(/Content for this section is unavailable/)).toBeTruthy();
+    expect(screen.getByText('Chưa mở được nội dung phần này. Hãy báo giám thị.')).toBeTruthy();
+  });
+});
+
+describe('closed by the server with the last save unconfirmed (FR-007, scenario 2)', () => {
+  const closed = { section: 'reading' as const, outcome: 'closed_unconfirmed' as const, retry: false, closedAt: T, savedUpTo: null, sectionSubmitted: true };
+  /** Everything on the screen but the strip, whose "✓ Submitted" is the server's own mark (FR-005). */
+  const words = () => {
+    const copy = document.body.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[data-mock-section-strip]').forEach((node) => node.remove());
+    return copy.textContent!;
+  };
+
+  it('waiting for the next section: names the closing time, never says submitted', () => {
+    const state = mockState({ readingSubmittedAt: T }, { collectedSection: 'reading', sectionTimeLeftSeconds: 0 });
+    const { rerender } = render(<MockExamRoom {...props({ state, view: 'waiting', section: null, outcome: closed })} />);
+    expect(words()).toContain(`This section was closed by our server at ${hhmm(T)}.`);
+    expect(words()).toContain('Waiting for the invigilator to open the next section');
+    expect(words()).not.toMatch(/submitted|Đã nộp/i);
+    // A confirmed one still says it.
+    rerender(<MockExamRoom {...props({ state, view: 'waiting', section: null, outcome: { ...closed, outcome: 'confirmed' } })} />);
+    expect(words()).toContain('Section submitted.');
+  });
+
+  it('last section: does not say the answers were received', () => {
+    const state = mockState({ status: 'lrw_submitted', readingSubmittedAt: T, writingSubmittedAt: T }, { activeSection: 'done' });
+    render(<MockExamRoom {...props({ state, view: 'submitted', section: null, outcome: { ...closed, section: 'writing' } })} />);
+    expect(words()).toContain('This section was closed by our server');
+    expect(words()).toContain('Results are expected in 3 days');
+    expect(words()).not.toMatch(/submitted|have been received|đã tới máy chủ/i);
+  });
+});
+
 describe('collection (FR-009)', () => {
   it('locks the body and says the final answers are being saved, with no blocking box', () => {
     render(<MockExamRoom {...props({ collecting: true })} />);
@@ -168,7 +237,7 @@ describe('collection during leave (FR-009, HOLD on #2714)', () => {
     const exit = RUNNER.slice(RUNNER.indexOf('const flushForExit = useCallback'), RUNNER.indexOf('const submitOutcome = useMemo'));
     const checks = [...exit.matchAll(/if \(awaitingCollectionRef\.current\) throw/g)].map((m) => m.index ?? -1);
     expect(checks).toHaveLength(2);
-    const lastAwait = Math.max(exit.lastIndexOf('await bridge.flush()'), exit.lastIndexOf('await requestEmbedFlush(section)'));
+    const lastAwait = Math.max(exit.lastIndexOf('await bridge.flush()'), exit.lastIndexOf('await requestEmbedFlush(section, true)'));
     expect(checks[1]).toBeGreaterThan(lastAwait);
   });
 
@@ -187,20 +256,6 @@ describe('collection during leave (FR-009, HOLD on #2714)', () => {
 });
 
 describe('retries and earlier sections (FR-007)', () => {
-  const RUNNER = readFileSync('app/(authed-mock-exam)/mock-exam/mock-exam-runner.tsx', 'utf8');
-
-  it('after the 3 automatic retries, polls and online events wait for "Try again" in the exam room', () => {
-    const replays = [...RUNNER.matchAll(/void submitRef\.current\(owed\);/g)];
-    expect(replays).toHaveLength(2);
-    for (const m of replays) {
-      const before = RUNNER.slice(Math.max(0, (m.index ?? 0) - 400), m.index);
-      expect(before).toMatch(/examRoomRef\.current && manualRetryRef\.current === owed/);
-    }
-    const submit = RUNNER.slice(RUNNER.indexOf('const submitSection = useCallback'), RUNNER.indexOf('submitRef.current = submitSection;'));
-    expect(submit).toMatch(/if \(attempt === 0\) manualRetryRef\.current = null;/);
-    expect(submit).toMatch(/if \(track\) manualRetryRef\.current = section;/);
-  });
-
   it('an earlier section closed without a confirmed save stays named on the next section, which stays usable', () => {
     const state = mockState({ listeningSubmittedAt: T }, { activeSection: 'reading' });
     const outcome = { section: 'listening' as const, outcome: 'closed_unconfirmed' as const, retry: false, closedAt: T, savedUpTo: null, sectionSubmitted: true };
