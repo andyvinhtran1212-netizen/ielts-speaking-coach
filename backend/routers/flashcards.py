@@ -592,6 +592,75 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     )
 
 
+_STACK_COUNT_PAGE_SIZE = 1000
+_STACK_COUNT_MAX_PAGES = 50
+_STACK_COUNT_ID_CHUNK = 200
+
+
+def _count_eligible_manual_stack_cards(sb, stack_ids: list[str]) -> dict[str, int] | None:
+    """Count eligible cards across manual stacks without per-stack N+1 queries.
+
+    Uses the caller's RLS-scoped ``sb`` client and ``_apply_flashcard_eligible_vocab``
+    so archived, skipped, pending, and ``needs_review`` rows never inflate counts.
+    Returns ``None`` on any read failure, malformed response, or truncation cap so
+    callers report ``card_count=None, count_failed=True`` instead of silent ``0``.
+    """
+    if not stack_ids:
+        return {}
+    counts: dict[str, int] = {sid: 0 for sid in stack_ids}
+    seen_ids: set[str] = set()
+    try:
+        for idx in range(0, len(stack_ids), _STACK_COUNT_ID_CHUNK):
+            chunk = stack_ids[idx:idx + _STACK_COUNT_ID_CHUNK]
+            start = 0
+            completed = False
+            for _ in range(_STACK_COUNT_MAX_PAGES):
+                query = (
+                    _apply_flashcard_eligible_vocab(
+                        sb.table("flashcard_cards")
+                        .select("id, stack_id, user_vocabulary!inner(id)")
+                        .in_("stack_id", chunk),
+                        prefix="user_vocabulary.",
+                    )
+                    .order("id")
+                )
+                has_range = callable(getattr(query, "range", None))
+                if has_range:
+                    query = query.range(start, start + _STACK_COUNT_PAGE_SIZE - 1)
+                res = query.execute()
+                raw_rows = getattr(res, "data", None)
+                if not isinstance(raw_rows, list):
+                    logger.warning("[flashcards] grouped card count returned non-list data")
+                    return None
+                for card in raw_rows:
+                    if not isinstance(card, dict):
+                        logger.warning("[flashcards] grouped card count returned malformed row")
+                        return None
+                    cid = card.get("id")
+                    if cid is not None:
+                        cid_str = str(cid)
+                        if cid_str in seen_ids:
+                            continue
+                        seen_ids.add(cid_str)
+                    sid = card.get("stack_id")
+                    if sid in counts:
+                        counts[sid] += 1
+                if not has_range or len(raw_rows) < _STACK_COUNT_PAGE_SIZE:
+                    completed = True
+                    break
+                start += _STACK_COUNT_PAGE_SIZE
+            if not completed:
+                logger.warning(
+                    "[flashcards] grouped card count hit max_pages=%d; failing closed",
+                    _STACK_COUNT_MAX_PAGES,
+                )
+                return None
+    except Exception as e:
+        logger.warning("[flashcards] grouped manual stack card count failed: %s", e)
+        return None
+    return counts
+
+
 def _list_stacks_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
@@ -649,30 +718,20 @@ def _list_stacks_sync(user_id: str, token: str):
         logger.error("[flashcards] list_stacks select failed: %s", e)
         raise HTTPException(500, "Could not load stacks.")
 
+    stack_ids = [row["id"] for row in rows]
+    counts_by_stack = _count_eligible_manual_stack_cards(sb, stack_ids)
+
     manual_stacks: list[dict] = []
     for row in rows:
-        # Per-stack card_count via flashcard_cards count.  N+1 looks scary at
-        # first glance but a typical user has well under 20 manual stacks
-        # and each count is a cheap index lookup.  If this becomes hot we
-        # can switch to a single grouped RPC.
-        count_failed = False
-        try:
-            cnt = int((
-                _apply_flashcard_eligible_vocab(
-                    sb.table("flashcard_cards")
-                    .select("id, user_vocabulary!inner(id)", count="exact")
-                    .eq("stack_id", row["id"]),
-                    prefix="user_vocabulary.",
-                )
-                .limit(1)
-                .execute()
-            ).count or 0)
-        except Exception as e:
-            logger.warning("[flashcards] card count failed stack=%s: %s", row["id"], e)
+        sid = row["id"]
+        if counts_by_stack is None or sid not in counts_by_stack:
             cnt = None
             count_failed = True
+        else:
+            cnt = counts_by_stack[sid]
+            count_failed = False
         manual_stacks.append({
-            "id":           row["id"],
+            "id":           sid,
             "name":         row["name"],
             "type":         row.get("type") or "manual",
             "card_count":   cnt,
