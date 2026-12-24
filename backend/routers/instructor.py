@@ -579,7 +579,8 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     assert_essay_owned(me, essay_id)
     essay = (supabase_admin.table("writing_essays")
              .select("id, status, is_flagged, task_type, analysis_level, "
-                     "form_of_address, selected_model, grading_tier, regrade_count")
+                     "form_of_address, selected_model, grading_tier, regrade_count, "
+                     "last_regraded_at, last_regraded_by, is_manually_edited")
              .eq("id", str(essay_id)).is_("deleted_at", "null").limit(1).execute().data or [None])[0]
     if not essay:
         raise HTTPException(404, "Không tìm thấy.")
@@ -600,22 +601,55 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     # Fix-3 (D1) — bump the regrade audit fields (mirrors admin_writing.py regrade)
     # so an instructor regrade is counted in the #regraded oversight metric and
     # attributed to the GV. AI feedback + instructor_note are NOT touched here.
+    now_iso = _now_iso()
     new_count = (essay.get("regrade_count") or 0) + 1
-    supabase_admin.table("writing_essays").update({
+    claimed = supabase_admin.table("writing_essays").update({
         "status": "grading", "analysis_level": effective_level,
-        "regrade_count": new_count, "last_regraded_at": _now_iso(), "last_regraded_by": me,
+        "regrade_count": new_count, "last_regraded_at": now_iso, "last_regraded_by": me,
         "is_manually_edited": False,   # admin_edits_json DEAD post-GV-1c (not written)
-    }).eq("id", str(essay_id)).execute()   # instructor_note NOT cleared (preserved)
+    }).eq("id", str(essay_id)).eq("status", essay["status"]).execute()   # instructor_note NOT cleared (preserved)
+    if not (claimed.data or []):
+        raise HTTPException(
+            409,
+            "Bài đang được chấm lại bởi một yêu cầu khác. Đợi lượt đó xong rồi thử lại.",
+        )
     note_writing_mutation(str(essay_id))
-    job_info = essay_service.schedule_grading_job(
-        essay_id=str(essay_id), analysis_level=effective_level,
-        selected_model=essay.get("selected_model") or "gemini-2.5-pro",
-        grading_tier=essay.get("grading_tier") or "standard",
-        # regrade-resilience (Sprint W-MM): persist the pre-regrade status on the
-        # job so an out-of-process reaper takeover can restore it (the in-memory
-        # restore_status_on_fail below only covers the live BG task).
-        restore_status=essay.get("status"),
-    )
+    try:
+        job_info = essay_service.schedule_grading_job(
+            essay_id=str(essay_id), analysis_level=effective_level,
+            selected_model=essay.get("selected_model") or "gemini-2.5-pro",
+            grading_tier=essay.get("grading_tier") or "standard",
+            # regrade-resilience (Sprint W-MM): persist the pre-regrade status on the
+            # job so an out-of-process reaper takeover can restore it (the in-memory
+            # restore_status_on_fail below only covers the live BG task).
+            restore_status=essay.get("status"),
+        )
+    except Exception:
+        try:
+            job_exists = await asyncio.to_thread(essay_service._active_writing_job_exists, str(essay_id))
+        except Exception as lookup_exc:  # noqa: BLE001
+            job_exists = True
+            logger.error(
+                "[instructor] regrade job lookup failed essay=%s; leaving grading for reaper: %s",
+                essay_id, lookup_exc, exc_info=True,
+            )
+        if not job_exists:
+            try:
+                supabase_admin.table("writing_essays").update({
+                    "status": essay["status"],
+                    "analysis_level": essay.get("analysis_level"),
+                    "regrade_count": essay.get("regrade_count"),
+                    "last_regraded_at": essay.get("last_regraded_at"),
+                    "last_regraded_by": essay.get("last_regraded_by"),
+                    "is_manually_edited": bool(essay.get("is_manually_edited")),
+                }).eq("id", str(essay_id)).eq("status", "grading").eq("last_regraded_at", now_iso).execute()
+                note_writing_mutation(str(essay_id))
+            except Exception as restore_exc:  # noqa: BLE001
+                logger.error(
+                    "[instructor] regrade status restore failed essay=%s: %s",
+                    essay_id, restore_exc, exc_info=True,
+                )
+        raise
     # regrade-resilience: restore pre-regrade status on grader failure (essay's
     # status was read before the 'grading' write) — don't strand the prior version.
     background_tasks.add_task(essay_service._bg_grade_essay, str(essay_id), job_info["job_id"],

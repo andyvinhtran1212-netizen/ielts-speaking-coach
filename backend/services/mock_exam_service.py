@@ -2045,7 +2045,7 @@ def claim_mock_writing_grading(
     logged, never raised — auto-grading must not fail the student's submit."""
     from services import essay_service  # local import avoids import-order coupling
     ids = [str(e) for e in essay_ids if e]
-    result: dict = {"queued": [], "short": [], "skipped": []}
+    result: dict = {"queued": [], "short": [], "skipped": [], "failed": []}
     if not ids:
         return result
     try:
@@ -2075,6 +2075,7 @@ def claim_mock_writing_grading(
             )
         except Exception:  # noqa: BLE001
             logger.exception("[mock-exam] auto-grade claim failed essay=%s", eid)
+            result["failed"].append(eid)
             continue
         if job:
             result["queued"].append((eid, job["job_id"]))
