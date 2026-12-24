@@ -19,12 +19,22 @@ function requiredMetrics(source, keys) {
 }
 
 export function normalizeVocabStatsPayload(raw) {
-  return requiredMetrics(raw, [
+  const row = record(raw);
+  if (!row) return null;
+  const keys = [
     'vocab_bank_total',
     'fp_reports_total',
     'fp_rate_percent',
     'users_with_vocab_enabled',
-  ]);
+  ];
+  const output = {};
+  for (const key of keys) {
+    output[key] = metric(row[key]);
+  }
+  output.failures = Array.isArray(row.failures)
+    ? row.failures.filter((item) => typeof item === 'string' && item.trim())
+    : [];
+  return output;
 }
 
 export function normalizeFlashcardStatsPayload(raw) {

@@ -146,8 +146,9 @@ async def patch_access_code(
         )
         if cur.data:
             before = {k: cur.data[0].get(k) for k in update}
-    except Exception:
-        before = {}
+    except Exception as exc:
+        logger.warning("[admin] access code before-snapshot lookup failed code=%s: %s", code_id, exc)
+        before = {"before_unavailable": True}
 
     try:
         res = (

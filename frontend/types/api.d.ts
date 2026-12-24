@@ -17142,7 +17142,12 @@ export interface components {
             /** Role */
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
-            sessions_today: number;
+            sessions_today?: number | null;
+            /**
+             * Sessions Today Lookup Failed
+             * @default false
+             */
+            sessions_today_lookup_failed: boolean;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */

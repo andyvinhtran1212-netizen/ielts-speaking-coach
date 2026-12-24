@@ -344,6 +344,7 @@ async def admin_get_alerts(
 
     # For grading failures we need to look up session → user_id
     user_id_for_session: dict[str, str] = {}
+    user_lookup_failed = False
     if grading_session_ids:
         try:
             gs_res = (
@@ -354,8 +355,9 @@ async def admin_get_alerts(
             )
             for row in (gs_res.data or []):
                 user_id_for_session[row["id"]] = row.get("user_id") or ""
-        except Exception:
-            pass
+        except Exception as exc:
+            user_lookup_failed = True
+            logger.warning("[admin/alerts] grading session lookup failed: %s", exc)
 
     all_user_ids = session_error_ids | set(user_id_for_session.values())
     email_map: dict[str, str] = {}
@@ -369,15 +371,18 @@ async def admin_get_alerts(
             )
             for u in (ur.data or []):
                 email_map[u["id"]] = u.get("email") or ""
-        except Exception:
-            pass
+        except Exception as exc:
+            user_lookup_failed = True
+            logger.warning("[admin/alerts] user email lookup failed: %s", exc)
 
     for s in session_errors:
         s["user_email"] = email_map.get(s.get("user_id") or "", "")
+        s["user_lookup_failed"] = user_lookup_failed
 
     for r in grading_failures:
         uid = user_id_for_session.get(r.get("session_id") or "", "")
         r["user_email"] = email_map.get(uid, "")
+        r["user_lookup_failed"] = user_lookup_failed
 
     # Exclude sessions that are already in session_errors to avoid duplication
     session_error_ids_set = {s["id"] for s in session_errors}

@@ -131,7 +131,11 @@ export function normalizeUser(value) {
     created_at: text(row.created_at) || null,
     is_active: row.is_active !== false,
     role: ROLES.has(role) ? role : 'student',
-    sessions_today: Math.max(0, finite(row.sessions_today)),
+    sessions_today:
+      row.sessions_today_lookup_failed || row.sessions_today == null
+        ? null
+        : Math.max(0, finite(row.sessions_today)),
+    sessions_today_lookup_failed: Boolean(row.sessions_today_lookup_failed),
     cohort_name: text(row.cohort_name) || null,
     cohort_names: cohortNames,
     cohort_lookup_failed: Boolean(row.cohort_lookup_failed),

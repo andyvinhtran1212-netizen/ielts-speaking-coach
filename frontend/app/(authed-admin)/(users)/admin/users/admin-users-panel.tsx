@@ -431,6 +431,9 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       </div>
 
       {loadError && <div className="au-inline-error" role="alert">Không tải được người dùng: {loadError}</div>}
+      {rows.some((u) => u.sessions_today_lookup_failed || u.sessions_today == null) && (
+        <div className="au-inline-error" role="status">⚠ Chưa đọc được số phiên hôm nay. Tải lại trang để thử lại.</div>
+      )}
       {loading && !users.length ? <LoadingState /> : rows.length === 0 ? (
         <EmptyState title="Không có tài khoản phù hợp" detail="Thử xóa bộ lọc hoặc tìm bằng email khác." />
       ) : (
@@ -460,7 +463,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
                 <td>{summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
                 <td>{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
                 <td><span className={`au-role is-${user.role}`}>{user.role}</span></td>
-                <td className="au-number">{user.sessions_today.toLocaleString('vi-VN')}</td>
+                <td className="au-number">{user.sessions_today == null || user.sessions_today_lookup_failed ? '—' : user.sessions_today.toLocaleString('vi-VN')}</td>
                 <td>{user.is_active ? <span className="adm-status-pill is-active">Active</span> : <span className="adm-status-pill is-revoked">Inactive</span>}</td>
                 <td><time dateTime={user.created_at || undefined}>{formatDate(user.created_at)}</time></td>
                 <td><div className="au-row-actions">

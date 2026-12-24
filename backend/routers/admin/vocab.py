@@ -28,6 +28,8 @@ async def admin_vocab_stats(authorization: str | None = Header(default=None)):
     """Return vocab bank aggregate stats for admin monitoring."""
     await require_admin(authorization)
 
+    failures: list[str] = []
+
     try:
         fp_res = (
             supabase_admin.table("analytics_events")
@@ -35,9 +37,11 @@ async def admin_vocab_stats(authorization: str | None = Header(default=None)):
             .eq("event_name", "vocab_fp_reported")
             .execute()
         )
-        fp_total = fp_res.count or 0
-    except Exception:
-        fp_total = 0
+        fp_total: int | None = int(fp_res.count or 0)
+    except Exception as exc:
+        logger.warning("[admin/vocab/stats] fp_reports_total lookup failed: %s", exc)
+        fp_total = None
+        failures.append("fp_reports_total")
 
     try:
         bank_res = (
@@ -46,26 +50,37 @@ async def admin_vocab_stats(authorization: str | None = Header(default=None)):
             .eq("is_archived", False)
             .execute()
         )
-        bank_total = bank_res.count or 0
-    except Exception:
-        bank_total = 0
+        bank_total: int | None = int(bank_res.count or 0)
+    except Exception as exc:
+        logger.warning("[admin/vocab/stats] vocab_bank_total lookup failed: %s", exc)
+        bank_total = None
+        failures.append("vocab_bank_total")
 
-    fp_rate = round(fp_total / bank_total * 100, 1) if bank_total > 0 else 0.0
+    if fp_total is not None and bank_total is not None:
+        fp_rate: float | None = round(fp_total / bank_total * 100, 1) if bank_total > 0 else 0.0
+    else:
+        fp_rate = None
 
     try:
-        flag_res = supabase_admin.table("users").select("feature_flags").execute()
-        enabled_count = sum(
-            1 for u in (flag_res.data or [])
-            if isinstance(u.get("feature_flags"), dict) and u["feature_flags"].get("vocab_enabled") is True
+        flag_res = (
+            supabase_admin.table("users")
+            .select("id", count="exact")
+            .contains("feature_flags", {"vocab_enabled": True})
+            .limit(1)
+            .execute()
         )
-    except Exception:
-        enabled_count = 0
+        enabled_count: int | None = int(flag_res.count or 0)
+    except Exception as exc:
+        logger.warning("[admin/vocab/stats] users_with_vocab_enabled lookup failed: %s", exc)
+        enabled_count = None
+        failures.append("users_with_vocab_enabled")
 
     return {
         "fp_reports_total": fp_total,
         "vocab_bank_total": bank_total,
         "fp_rate_percent": fp_rate,
         "users_with_vocab_enabled": enabled_count,
+        "failures": failures,
     }
 
 
@@ -549,6 +564,7 @@ def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
     top_pairs = word_counts.most_common(10)
     top_vocab_ids = [vid for vid, _ in top_pairs]
 
+    headword_lookup_failed = False
     if top_vocab_ids:
         try:
             vocab_res = (
@@ -561,8 +577,13 @@ def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
         except Exception as exc:
             logger.warning("[admin/flashcards/stats] top-words headword lookup failed: %s", exc)
             vocab_map = {}
+            headword_lookup_failed = True
         top_words = [
-            {"headword": vocab_map.get(vid) or "(unknown)", "review_count": cnt}
+            {
+                "headword": (None if headword_lookup_failed and vid not in vocab_map else (vocab_map.get(vid) or "(unknown)")),
+                "headword_lookup_failed": headword_lookup_failed and vid not in vocab_map,
+                "review_count": cnt,
+            }
             for vid, cnt in top_pairs
         ]
     else:
@@ -572,6 +593,7 @@ def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
         "avg_reviews_per_user_last_7_days":  avg_reviews_per_user,
         "avg_dau_last_30_days":              avg_dau,
         "top_reviewed_words":                top_words,
+        "headword_lookup_failed":            headword_lookup_failed,
     }
 
 
@@ -686,6 +708,7 @@ async def admin_list_d1_questions(
     # a polymorphic JOIN and the result set is bounded by `limit`.
     vocab_ids = list({i["vocabulary_id"] for i in items if i.get("vocabulary_id")})
     headword_map: dict[str, str] = {}
+    headword_lookup_failed = False
     if vocab_ids:
         try:
             vres = (
@@ -698,15 +721,23 @@ async def admin_list_d1_questions(
                 headword_map[row["id"]] = row.get("headword") or ""
         except Exception as exc:
             logger.warning("[admin] headword hydrate failed: %s", exc)
+            headword_lookup_failed = True
 
     for i in items:
-        i["headword"] = headword_map.get(i.get("vocabulary_id"), "")
+        vid = i.get("vocabulary_id")
+        if headword_lookup_failed and vid and vid not in headword_map:
+            i["headword"] = None
+            i["headword_lookup_failed"] = True
+        else:
+            i["headword"] = headword_map.get(vid, "")
+            i["headword_lookup_failed"] = False
 
     return {
         "items":  items,
         "total":  res.count or 0,
         "offset": offset,
         "limit":  limit,
+        "headword_lookup_failed": headword_lookup_failed,
     }
 
 

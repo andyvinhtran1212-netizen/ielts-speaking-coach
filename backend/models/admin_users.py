@@ -38,7 +38,8 @@ class AdminUserDirectoryRowOut(_StrictOut):
     # `user` is a validated legacy database value; the frontend deliberately
     # normalizes it to the learner-facing `student` role.
     role: Literal["user", "student", "instructor", "admin"] | None = None
-    sessions_today: int = Field(ge=0)
+    sessions_today: int | None = Field(default=None, ge=0)
+    sessions_today_lookup_failed: bool = False
     cohort_name: str | None = None
     cohort_names: list[str]
     cohort_lookup_failed: bool
