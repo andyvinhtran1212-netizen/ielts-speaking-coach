@@ -34,6 +34,8 @@ export function normalizeVocabStatsPayload(raw) {
   output.failures = Array.isArray(row.failures)
     ? row.failures.filter((item) => typeof item === 'string' && item.trim())
     : [];
+  const hasAnyMetric = keys.some((key) => output[key] !== null);
+  if (!hasAnyMetric && output.failures.length === 0) return null;
   return output;
 }
 
