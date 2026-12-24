@@ -16813,6 +16813,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -16888,6 +16890,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */

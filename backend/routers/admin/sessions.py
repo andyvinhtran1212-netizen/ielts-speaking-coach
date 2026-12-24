@@ -670,6 +670,9 @@ async def _run_regrade_response(
     if re_transcribed:
         update["transcript"] = transcript
 
+    # Recheck session content retention right before overwriting response feedback.
+    await asyncio.to_thread(_assert_session_unpurged_in_db, session["id"])
+
     # Best-effort: save regrade metadata (columns may not exist on old deployments)
     try:
         full_update = {
@@ -700,6 +703,63 @@ _FULL_TEST_ACTIVE_DETAIL = (
 _FULL_TEST_STATUS_LOOKUP_DETAIL = (
     "Chưa kiểm tra được trạng thái các Part của bài Full Test. Vui lòng thử lại."
 )
+
+
+_CONTENT_PURGED_DETAIL = (
+    "Nội dung bài này đã hết hạn lưu nên không chấm lại được. Điểm cũ được giữ nguyên."
+)
+
+
+def _assert_content_available(session: dict) -> None:
+    """Block admin repair once a session's content has been purged by retention."""
+    if session.get("content_purged_at"):
+        raise HTTPException(409, _CONTENT_PURGED_DETAIL)
+
+
+def _assert_session_unpurged_in_db(session_id: str) -> None:
+    """Re-read ``sessions.content_purged_at`` right before mutating responses."""
+    res = (
+        supabase_admin.table("sessions")
+        .select("content_purged_at")
+        .eq("id", session_id)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    if rows and rows[0].get("content_purged_at"):
+        raise HTTPException(409, _CONTENT_PURGED_DETAIL)
+
+
+def _update_session_if_unpurged(
+    session_id: str,
+    full_update: dict,
+    fallback_update: dict | None = None,
+) -> None:
+    """Update a session only while ``content_purged_at IS NULL``.
+
+    Raises HTTP 409 strictly outside the fallback ``try/except`` so a purge
+    racing with grading is never swallowed or overwritten by the short retry.
+    """
+    try:
+        res = (
+            supabase_admin.table("sessions")
+            .update(full_update)
+            .eq("id", session_id)
+            .is_("content_purged_at", "null")
+            .execute()
+        )
+    except Exception:
+        if fallback_update is None:
+            raise
+        res = (
+            supabase_admin.table("sessions")
+            .update(fallback_update)
+            .eq("id", session_id)
+            .is_("content_purged_at", "null")
+            .execute()
+        )
+    if not (res and res.data):
+        raise HTTPException(409, _CONTENT_PURGED_DETAIL)
 
 
 def _assert_full_test_not_active(session: dict) -> None:
@@ -899,7 +959,7 @@ async def admin_regrade_response(
     # Load session
     s_res = (
         supabase_admin.table("sessions")
-        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at")
+        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at, content_purged_at")
         .eq("id", resp["session_id"])
         .limit(1)
         .execute()
@@ -920,6 +980,7 @@ async def admin_regrade_response(
         raise HTTPException(404, "Câu hỏi không tồn tại")
     question_text = q_res.data[0]["question_text"]
     bind_owned_attempt(session)
+    _assert_content_available(session)
     await asyncio.to_thread(_assert_full_test_not_active, session)
 
     session_id = resp["session_id"]
@@ -966,14 +1027,16 @@ async def admin_regrade_response(
             if not session.get("completed_at") and repaired_completed_at:
                 sess_update["completed_at"] = repaired_completed_at
         if not skip_session_write:
-            try:
-                supabase_admin.table("sessions").update({
+            await asyncio.to_thread(
+                _update_session_if_unpurged,
+                session_id,
+                {
                     **sess_update,
                     "last_regraded_at": now,
                     "last_regraded_by": admin_email,
-                }).eq("id", session_id).execute()
-            except Exception:
-                supabase_admin.table("sessions").update(sess_update).eq("id", session_id).execute()
+                },
+                sess_update,
+            )
             session_updated = not incomplete_ids
             logger.info("[admin/regrade-response] session bands updated session=%s overall_band=%s", session_id, bands["overall_band"])
             # Only a canonical-complete result may record/replace the class ledger entry.
@@ -1025,7 +1088,7 @@ async def admin_regrade_session(
     # Load session
     s_res = (
         supabase_admin.table("sessions")
-        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at")
+        .select("id, part, mode, user_id, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at, content_purged_at")
         .eq("id", session_id)
         .limit(1)
         .execute()
@@ -1034,6 +1097,7 @@ async def admin_regrade_session(
         raise HTTPException(404, "Session không tồn tại")
     session = s_res.data[0]
     bind_owned_attempt(session)
+    _assert_content_available(session)
     await asyncio.to_thread(_assert_full_test_not_active, session)
 
     # Load questions
@@ -1145,15 +1209,21 @@ async def admin_regrade_session(
 
     if not skip_session_write:
         try:
+            current_regrade_count = ((supabase_admin.table("sessions").select("regrade_count").eq("id", session_id).limit(1).execute().data or [{}])[0].get("regrade_count") or 0) + 1
             full_sess_update = {
                 **session_update,
                 "last_regraded_at": now,
                 "last_regraded_by": admin_email,
-                "regrade_count":    ((supabase_admin.table("sessions").select("regrade_count").eq("id", session_id).limit(1).execute().data or [{}])[0].get("regrade_count") or 0) + 1,
+                "regrade_count": current_regrade_count,
             }
-            supabase_admin.table("sessions").update(full_sess_update).eq("id", session_id).execute()
         except Exception:
-            supabase_admin.table("sessions").update(session_update).eq("id", session_id).execute()
+            full_sess_update = session_update
+        await asyncio.to_thread(
+            _update_session_if_unpurged,
+            session_id,
+            full_sess_update,
+            session_update,
+        )
 
     # Only a canonical-complete result may record/replace the class ledger entry.
     if not partial_failure:
@@ -1207,7 +1277,7 @@ async def admin_rebuild_summary(
     # Verify sessions exist
     s_res = (
         supabase_admin.table("sessions")
-        .select("id, user_id, mode, part, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at")
+        .select("id, user_id, mode, part, status, full_test_attempt_id, renderer_affinity, completed_at, class_assignment_item_id, started_at, resume_expires_at, content_purged_at")
         .in_("id", all_ids)
         .execute()
     )
@@ -1241,6 +1311,8 @@ async def admin_rebuild_summary(
             raise HTTPException(409, "Ba session không thuộc cùng một Full Test canonical")
 
     logger.info("[admin/rebuild-summary] sessions=%s by=%s", all_ids, admin_email)
+    for row in found_rows:
+        _assert_content_available(row)
     primary_row = next(row for row in found_rows if row["id"] == session_id)
     bind_owned_attempt(primary_row)
     await asyncio.to_thread(_assert_full_test_not_active, primary_row)
@@ -1267,14 +1339,18 @@ async def admin_rebuild_summary(
                 # Persist the recalculated partial bands but keep the session visibly
                 # degraded instead of laundering it into a completed result.
                 now = datetime.now(timezone.utc).isoformat()
-                supabase_admin.table("sessions").update({
-                    **bands,
-                    "status": "grading_failed",
-                    "error_code": "grading_failed",
-                    "error_message": f"Tổng hợp còn {len(incomplete_ids)} response lỗi hoặc thiếu band.",
-                    "failed_step": "admin_rebuild_summary",
-                    "last_error_at": now,
-                }).eq("id", sid).execute()
+                await asyncio.to_thread(
+                    _update_session_if_unpurged,
+                    sid,
+                    {
+                        **bands,
+                        "status": "grading_failed",
+                        "error_code": "grading_failed",
+                        "error_message": f"Tổng hợp còn {len(incomplete_ids)} response lỗi hoặc thiếu band.",
+                        "failed_step": "admin_rebuild_summary",
+                        "last_error_at": now,
+                    },
+                )
             results.append({
                 "session_id": sid,
                 "ok": False,
@@ -1293,15 +1369,16 @@ async def admin_rebuild_summary(
         }
         if not session_row.get("completed_at") and repaired_completed_at:
             sess_update["completed_at"] = repaired_completed_at
-        try:
-            full_update = {
+        await asyncio.to_thread(
+            _update_session_if_unpurged,
+            sid,
+            {
                 **sess_update,
                 "last_regraded_at": now,
                 "last_regraded_by": admin_email,
-            }
-            supabase_admin.table("sessions").update(full_update).eq("id", sid).execute()
-        except Exception:
-            supabase_admin.table("sessions").update(sess_update).eq("id", sid).execute()
+            },
+            sess_update,
+        )
 
         # Rebuild is another canonical score write-path. Record/keep a linked
         # class assignment in step just like response/session regrade does.

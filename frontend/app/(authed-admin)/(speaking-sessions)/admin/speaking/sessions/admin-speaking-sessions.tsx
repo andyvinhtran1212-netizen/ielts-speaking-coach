@@ -121,12 +121,15 @@ function SessionDetail({
     </section>
     {data.errorCode && <section className="ass-error-card" role="alert"><div><span>{ERROR[data.errorCode] || data.errorCode}</span><strong>{data.failedStep || 'Không rõ bước lỗi'}</strong></div><p>{data.errorMessage || 'Không có mô tả lỗi.'}</p><time dateTime={data.lastErrorAt || undefined}>{formatTime(data.lastErrorAt)}</time></section>}
     {(() => {
+      const contentPurged = Boolean(data.contentPurgedAt);
+      const repairDisabled = busy || data.responsesLookupFailed || contentPurged;
+      const purgedNotice = 'Nội dung bài này đã hết hạn lưu nên không chấm lại được. Điểm cũ được giữ nguyên.';
       const repairControls = (
-        <section className="ass-repair"><div><p className="acd-eyebrow">Repair controls</p><h3>Khôi phục kết quả canonical</h3><span>Repair chỉ chấm các câu lỗi/thiếu. Full regrade có thể thay đổi cả điểm đang hợp lệ.</span></div><div>
-          <button className="adm-btn-secondary" type="button" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'repair', sessionId: data.id })}>Repair câu lỗi</button>
-          <button className="adm-btn-secondary" type="button" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'rebuild', sessionId: data.id, detailId: data.id, full: false, p2Id: null, p3Id: null })}>Tổng hợp lại</button>
-          {data.mode === 'test_full' && <button className="adm-btn-secondary" type="button" disabled={busy || data.responsesLookupFailed || data.fullTestSiblingsLookupFailed || !data.p1SessionId || !data.p2SessionId || !data.p3SessionId} title={!data.p1SessionId || !data.p2SessionId || !data.p3SessionId ? 'Full Test chưa có đủ ba Part để tổng hợp.' : undefined} onClick={() => onAction({ kind: 'rebuild', sessionId: data.p1SessionId!, detailId: data.id, full: true, p2Id: data.p2SessionId, p3Id: data.p3SessionId })}>Tổng hợp Full Test</button>}
-          <button className="adm-btn-danger" type="button" disabled={busy || data.responsesLookupFailed} onClick={() => onAction({ kind: 'force', sessionId: data.id })}>Full regrade</button>
+        <section className="ass-repair"><div><p className="acd-eyebrow">Repair controls</p><h3>Khôi phục kết quả canonical</h3><span>{contentPurged ? purgedNotice : 'Repair chỉ chấm các câu lỗi/thiếu. Full regrade có thể thay đổi cả điểm đang hợp lệ.'}</span></div><div>
+          <button className="adm-btn-secondary" type="button" disabled={repairDisabled} title={contentPurged ? purgedNotice : undefined} onClick={() => onAction({ kind: 'repair', sessionId: data.id })}>Repair câu lỗi</button>
+          <button className="adm-btn-secondary" type="button" disabled={repairDisabled} title={contentPurged ? purgedNotice : undefined} onClick={() => onAction({ kind: 'rebuild', sessionId: data.id, detailId: data.id, full: false, p2Id: null, p3Id: null })}>Tổng hợp lại</button>
+          {data.mode === 'test_full' && <button className="adm-btn-secondary" type="button" disabled={repairDisabled || data.fullTestSiblingsLookupFailed || !data.p1SessionId || !data.p2SessionId || !data.p3SessionId} title={contentPurged ? purgedNotice : (!data.p1SessionId || !data.p2SessionId || !data.p3SessionId ? 'Full Test chưa có đủ ba Part để tổng hợp.' : undefined)} onClick={() => onAction({ kind: 'rebuild', sessionId: data.p1SessionId!, detailId: data.id, full: true, p2Id: data.p2SessionId, p3Id: data.p3SessionId })}>Tổng hợp Full Test</button>}
+          <button className="adm-btn-danger" type="button" disabled={repairDisabled} title={contentPurged ? purgedNotice : undefined} onClick={() => onAction({ kind: 'force', sessionId: data.id })}>Full regrade</button>
         </div></section>
       );
       return classView ? (
