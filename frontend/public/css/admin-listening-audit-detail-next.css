@@ -11,7 +11,7 @@
 .alqad-shell :focus-visible { outline: 3px solid color-mix(in srgb, var(--av-brand-teal-600) 36%, transparent); outline-offset: 2px; }
 
 .alqad-breadcrumb { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; color: var(--av-text-muted); font-size: 13px; }
-.alqad-breadcrumb a { color: var(--av-brand-teal-700); text-underline-offset: 3px; }
+.alqad-breadcrumb a { color: var(--av-primary); text-underline-offset: 3px; }
 
 .alqad-hero {
   display: flex; justify-content: space-between; gap: 28px; align-items: flex-end;
@@ -62,7 +62,7 @@
 .alqad-issue { display: grid; grid-template-columns: auto auto minmax(150px, .55fr) 1fr; gap: 10px; align-items: center; min-height: 44px; padding: 10px 12px; border: 1px solid var(--av-border-default); border-radius: 11px; background: var(--av-surface-page); font-size: 13px; }
 .alqad-issue.is-error { border-left: 3px solid var(--av-error); }
 .alqad-issue.is-warning { border-left: 3px solid var(--av-warning); }
-.alqad-issue input { width: 18px; height: 18px; accent-color: var(--av-brand-teal-700); }
+.alqad-issue input { width: 18px; height: 18px; accent-color: var(--av-primary); }
 .alqad-source { width: fit-content; padding: 3px 7px; border-radius: 999px; background: var(--av-surface-sunken); color: var(--av-text-secondary); font: 700 10px/1 var(--av-font-mono); letter-spacing: .07em; }
 .alqad-issue > span:last-child { color: var(--av-text-secondary); line-height: 1.45; }
 
