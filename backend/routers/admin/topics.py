@@ -35,6 +35,8 @@ from ._common import (  # noqa: E402
     UpdateTopicQuestionRequest,
     _serialize_topics_with_metadata,
     _generate_questions_for_topic,
+    _acquire_topic_rotate_lock,
+    _release_topic_rotate_lock,
 )
 
 
@@ -350,45 +352,52 @@ async def create_topic_question(
         raise HTTPException(400, "Câu hỏi không được để trống")
 
     def _create_q():
-        # Auto order_num if not provided
-        order = body.order_num
-        if order == 0:
-            try:
-                cnt = (
-                    supabase_admin.table("topic_questions")
-                    .select("id", count="exact")
-                    .eq("topic_id", topic_id)
-                    .eq("part", body.part)
-                    .eq("is_active", True)
-                    .execute()
-                )
-                order = (cnt.count or 0) + 1
-            except Exception as exc:
-                logger.error("[admin] count topic questions for order failed: %s", exc, exc_info=True)
-                raise HTTPException(500, "Không xác định được thứ tự câu hỏi. Vui lòng thử lại.") from None
-
-        cue_card_bullets = [item.strip() for item in (body.cue_card_bullets or []) if item.strip()] or None
-        cue_card_reflection = (body.cue_card_reflection or "").strip() or None
-        if body.part != 2:
-            cue_card_bullets = None
-            cue_card_reflection = None
-
-        row = {
-            "topic_id":            topic_id,
-            "part":                body.part,
-            "order_num":           order,
-            "question_text":       question_text,
-            "question_type":       body.question_type.strip(),
-            "cue_card_bullets":    cue_card_bullets,
-            "cue_card_reflection": cue_card_reflection,
-        }
+        # Per-topic in-process lock (single-worker only, same invariant as 827)
+        # so two rapid creates don't read the same count and collide on order_num.
+        lock = _acquire_topic_rotate_lock(topic_id)
         try:
-            res = supabase_admin.table("topic_questions").insert(row).execute()
-        except Exception as exc:
-            logger.error("[admin] create topic question failed: %s", exc, exc_info=True)
-            raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
-        _touch_topic(topic_id)
-        return res.data[0]
+            with lock:
+                # Auto order_num if not provided
+                order = body.order_num
+                if order == 0:
+                    try:
+                        cnt = (
+                            supabase_admin.table("topic_questions")
+                            .select("id", count="exact")
+                            .eq("topic_id", topic_id)
+                            .eq("part", body.part)
+                            .eq("is_active", True)
+                            .execute()
+                        )
+                        order = (cnt.count or 0) + 1
+                    except Exception as exc:
+                        logger.error("[admin] count topic questions for order failed: %s", exc, exc_info=True)
+                        raise HTTPException(500, "Không xác định được thứ tự câu hỏi. Vui lòng thử lại.") from None
+
+                cue_card_bullets = [item.strip() for item in (body.cue_card_bullets or []) if item.strip()] or None
+                cue_card_reflection = (body.cue_card_reflection or "").strip() or None
+                if body.part != 2:
+                    cue_card_bullets = None
+                    cue_card_reflection = None
+
+                row = {
+                    "topic_id":            topic_id,
+                    "part":                body.part,
+                    "order_num":           order,
+                    "question_text":       question_text,
+                    "question_type":       body.question_type.strip(),
+                    "cue_card_bullets":    cue_card_bullets,
+                    "cue_card_reflection": cue_card_reflection,
+                }
+                try:
+                    res = supabase_admin.table("topic_questions").insert(row).execute()
+                except Exception as exc:
+                    logger.error("[admin] create topic question failed: %s", exc, exc_info=True)
+                    raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
+                _touch_topic(topic_id)
+                return res.data[0]
+        finally:
+            _release_topic_rotate_lock(topic_id)
 
     return await asyncio.to_thread(_create_q)
 

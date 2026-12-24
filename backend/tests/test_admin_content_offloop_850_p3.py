@@ -109,6 +109,10 @@ async def test_visibility_swap_preserves_order_and_rolls_back_on_activate_error(
             self._payload = None
             self._filters = []
 
+        def select(self, *_a, **_kw):
+            self._op = "select"
+            return self
+
         def insert(self, payload):
             self._op = "insert"
             self._payload = payload
@@ -141,6 +145,9 @@ async def test_visibility_swap_preserves_order_and_rolls_back_on_activate_error(
 
         def execute(self):
             nonlocal seq
+            if self._op == "select":
+                matched = [dict(r) for r in rows_db.values() if self._match(r)]
+                return SimpleNamespace(data=matched, count=len(matched))
             if self._op == "insert":
                 inserted = []
                 for item in self._payload:
@@ -208,6 +215,10 @@ async def test_visibility_swap_serializes_concurrent_rotates(monkeypatch):
             self._op = None
             self._payload = None
 
+        def select(self, *_a, **_kw):
+            self._op = "select"
+            return self
+
         def insert(self, payload):
             self._op = "insert"
             self._payload = payload
@@ -250,6 +261,160 @@ async def test_visibility_swap_serializes_concurrent_rotates(monkeypatch):
     )
     assert max_active_calls == 1
     assert "t-9" not in mod._TOPIC_ROTATE_LOCKS
+
+
+@pytest.mark.asyncio
+async def test_visibility_swap_rereads_active_rows_inside_lock(monkeypatch):
+    """Two concurrent rotates that both captured stale set A before AI must leave only ONE active set."""
+    import routers.admin._common as mod
+
+    rows_db = {
+        "a-1": {"id": "a-1", "topic_id": "t-r", "part": 1, "order_num": 1, "is_active": True},
+    }
+    seq = 0
+    guard = threading.Lock()
+
+    class _Query:
+        def __init__(self):
+            self._op = None
+            self._payload = None
+            self._filters = []
+
+        def select(self, *_a, **_kw):
+            self._op = "select"
+            return self
+
+        def insert(self, payload):
+            self._op = "insert"
+            self._payload = payload
+            return self
+
+        def update(self, payload):
+            self._op = "update"
+            self._payload = payload
+            return self
+
+        def delete(self):
+            self._op = "delete"
+            return self
+
+        def eq(self, k, v):
+            self._filters.append(("eq", k, v))
+            return self
+
+        def in_(self, k, vals):
+            self._filters.append(("in", k, set(vals)))
+            return self
+
+        def _match(self, row):
+            for kind, k, v in self._filters:
+                if kind == "eq" and row.get(k) != v:
+                    return False
+                if kind == "in" and row.get(k) not in v:
+                    return False
+            return True
+
+        def execute(self):
+            nonlocal seq
+            with guard:
+                if self._op == "select":
+                    matched = [dict(r) for r in rows_db.values() if self._match(r)]
+                    return SimpleNamespace(data=matched, count=len(matched))
+                if self._op == "insert":
+                    inserted = []
+                    for item in self._payload:
+                        seq += 1
+                        rid = f"n-{seq}"
+                        row = {**item, "id": rid}
+                        rows_db[rid] = row
+                        inserted.append(dict(row))
+                    return SimpleNamespace(data=inserted)
+                if self._op == "update":
+                    for row in rows_db.values():
+                        if self._match(row):
+                            row.update(self._payload)
+                    return SimpleNamespace(data=[])
+                if self._op == "delete":
+                    for rid in [rid for rid, row in rows_db.items() if self._match(row)]:
+                        del rows_db[rid]
+                    return SimpleNamespace(data=[])
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(mod, "supabase_admin", SimpleNamespace(table=lambda _n: _Query()))
+    stale_snapshot = [dict(rows_db["a-1"])]
+    rows_b = [{"topic_id": "t-r", "part": 1, "order_num": 1, "question_text": "B1"}]
+    rows_c = [{"topic_id": "t-r", "part": 1, "order_num": 1, "question_text": "C1"}]
+
+    await asyncio.gather(
+        mod._replace_topic_questions_with_visibility_swap("t-r", rows_b, stale_snapshot),
+        mod._replace_topic_questions_with_visibility_swap("t-r", rows_c, stale_snapshot),
+    )
+
+    active = [r for r in rows_db.values() if r.get("is_active")]
+    assert len(active) == 1, f"Expected exactly 1 active question set, got {active}"
+    assert "t-r" not in mod._TOPIC_ROTATE_LOCKS
+
+
+@pytest.mark.asyncio
+async def test_create_topic_question_serializes_order_num_per_topic(monkeypatch):
+    """Two concurrent creates with order_num=0 must get distinct consecutive numbers [1, 2]."""
+    import routers.admin.topics as mod
+    import routers.admin._common as common_mod
+
+    async def _fake_admin(_auth=None):
+        return {"id": "admin-1", "email": "admin@averlearning.com", "role": "admin"}
+
+    monkeypatch.setattr(mod, "require_admin", _fake_admin)
+    monkeypatch.setattr(mod, "_touch_topic", lambda _tid: None)
+
+    stored: list[dict] = []
+    guard = threading.Lock()
+
+    class _Query:
+        def __init__(self):
+            self._op = None
+            self._payload = None
+
+        def select(self, *_a, **_kw):
+            self._op = "select"
+            return self
+
+        def insert(self, payload):
+            self._op = "insert"
+            self._payload = payload
+            return self
+
+        def eq(self, *_a, **_kw):
+            return self
+
+        def execute(self):
+            if self._op == "select":
+                with guard:
+                    count = len(stored)
+                time.sleep(0.06)
+                return SimpleNamespace(data=[], count=count)
+            with guard:
+                row = {**self._payload, "id": f"q-{len(stored) + 1}", "is_active": True}
+                stored.append(row)
+                return SimpleNamespace(data=[dict(row)])
+
+    monkeypatch.setattr(mod, "supabase_admin", SimpleNamespace(table=lambda _n: _Query()))
+
+    r1, r2 = await asyncio.gather(
+        mod.create_topic_question(
+            "t-q",
+            mod.CreateTopicQuestionRequest(part=1, question_text="Q1", order_num=0),
+            authorization="Bearer t",
+        ),
+        mod.create_topic_question(
+            "t-q",
+            mod.CreateTopicQuestionRequest(part=1, question_text="Q2", order_num=0),
+            authorization="Bearer t",
+        ),
+    )
+
+    assert sorted([r1["order_num"], r2["order_num"]]) == [1, 2]
+    assert "t-q" not in common_mod._TOPIC_ROTATE_LOCKS
 
 
 @pytest.mark.asyncio

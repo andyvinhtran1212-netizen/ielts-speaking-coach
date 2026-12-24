@@ -167,7 +167,34 @@ async def _replace_topic_questions_with_visibility_swap(
 
                 inserted_rows = inserted_res.data or []
                 inserted_ids = [row["id"] for row in inserted_rows if row.get("id")]
-                old_ids = [row["id"] for row in (existing_rows or []) if row.get("id")]
+                inserted_id_set = set(inserted_ids)
+
+                # Re-read currently active question IDs INSIDE the topic lock so a
+                # concurrent rotate that finished while we awaited AI cannot leave
+                # two active question sets (old B + new C) visible at once.
+                try:
+                    current_active_res = (
+                        supabase_admin.table("topic_questions")
+                        .select("id")
+                        .eq("topic_id", topic_id)
+                        .eq("is_active", True)
+                        .execute()
+                    )
+                    old_ids = [
+                        row["id"]
+                        for row in (current_active_res.data or [])
+                        if row.get("id") and row["id"] not in inserted_id_set
+                    ]
+                except Exception as exc:
+                    try:
+                        if inserted_ids:
+                            supabase_admin.table("topic_questions").delete().in_("id", inserted_ids).execute()
+                    except Exception:
+                        logger.warning("[admin.topics] failed to remove staged rotate rows topic=%s", topic_id, exc_info=True)
+                    raise HTTPException(
+                        500,
+                        "Lỗi khi thay thế bộ câu hỏi. Hệ thống đã giữ nguyên bộ câu hỏi trước đó.",
+                    ) from exc
 
                 try:
                     if old_ids:
