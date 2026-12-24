@@ -381,4 +381,118 @@ describe('MockExamDetail — Nhánh 1', () => {
     expect(within(logTable).getByText('09:00 24/12/2026')).toBeTruthy();
     expect(document.body.textContent).not.toContain('room_opened');
   });
+
+  it('recollect failure reports error instead of false success (M1)', async () => {
+    const snap = liveSnapshot({
+      sections: {
+        listening: { submitted: 2, working: 0, absent: 0, missed: 1, expected: 3 },
+        reading: { submitted: 0, working: 0, absent: 3, missed: 0, expected: 3 },
+      },
+    });
+    get.mockImplementation(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [liveExam({ display_state: 'running' })] };
+      if (path === '/admin/mock-exams/e1/live') return snap;
+      throw new Error(`unexpected GET ${path}`);
+    });
+    post.mockRejectedValueOnce(Object.assign(new Error('Lỗi máy chủ khi thu lại.'), { status: 500 }));
+
+    render(<MockExamDetail examId="e1" />);
+    const recollectBtn = await screen.findByRole('button', { name: 'Thu lại Listening' });
+    fireEvent.click(recollectBtn);
+    const dlg = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Xác nhận thu lại' }));
+    expect(await screen.findByText('Lỗi máy chủ khi thu lại.')).toBeTruthy();
+    expect(screen.queryByText(/Máy chủ đã xác nhận/i)).toBeNull();
+  });
+
+  it('warns when extra-time succeeds with event_logged: false (840 point 5)', async () => {
+    const selfExam = liveExam({ exam_mode: 'retake', exam_mode_v2: 'self_paced', display_state: 'running', is_open: true });
+    const selfSnap = liveSnapshot({
+      exam: { exam_mode: 'retake', is_open: true, active_section: 'listening', section_time_left_seconds: null },
+      students: [
+        {
+          user_id: 'u2',
+          student_name: 'Bình Đang Làm',
+          sitting_id: 's2',
+          status: 'lrw_in_progress',
+          started: true,
+          in_roster: true,
+          needs_retest: false,
+          sections: {
+            listening: { state: 'working', answered: 10, total: 40, submitted_at: null, last_activity_at: '2026-12-24T02:10:00Z', live: true, stalled: false },
+            reading: { state: 'waiting', answered: null, total: 40, submitted_at: null, last_activity_at: null, live: false, stalled: false },
+          },
+          speaking: { required: false, count: 0, completed_at: null },
+          integrity: { blur_count: 0, blur_seconds: 0, offline_events: 1, resumes: 0 },
+        },
+      ],
+    });
+    get.mockImplementation(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [selfExam] };
+      if (path === '/admin/mock-exams/e1/live') return selfSnap;
+      throw new Error(`unexpected GET ${path}`);
+    });
+    post.mockResolvedValueOnce({ sitting_id: 's2', extra_seconds: { listening: 300 }, event_logged: false });
+
+    render(<MockExamDetail examId="e1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cộng giờ…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cộng giờ cho Bình Đang Làm' });
+    fireEvent.change(within(dialog).getByLabelText('Lý do (bắt buộc)'), { target: { value: 'mất mạng 5 phút' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cộng giờ' }));
+    expect(await screen.findByText(/nhật ký chưa ghi được/i)).toBeTruthy();
+  });
+
+  it('voided self-paced student is never shown as in_progress or given Cộng giờ (Low)', async () => {
+    const { selfPacedStudentStatus, canAddExtraTime } = await import('../../lib/mock-exam-detail-model.mjs');
+    const voided = {
+      sittingId: 's-void',
+      started: true,
+      status: 'void',
+      sections: { listening: { state: 'working' } },
+    };
+    expect(selfPacedStudentStatus(voided, {})).toBe('missed');
+    expect(canAddExtraTime('self_paced', voided, {})).toBe(false);
+  });
+
+  it('extra-time error reloads /live and keeps dialog actionable (M3)', async () => {
+    const selfExam = liveExam({ exam_mode: 'retake', exam_mode_v2: 'self_paced', display_state: 'running', is_open: true });
+    const selfSnap = liveSnapshot({
+      exam: { exam_mode: 'retake', is_open: true, active_section: 'listening', section_time_left_seconds: null },
+      students: [
+        {
+          user_id: 'u2',
+          student_name: 'Bình Đang Làm',
+          sitting_id: 's2',
+          status: 'lrw_in_progress',
+          started: true,
+          in_roster: true,
+          needs_retest: false,
+          sections: {
+            listening: { state: 'working', answered: 10, total: 40, submitted_at: null, last_activity_at: '2026-12-24T02:10:00Z', live: true, stalled: false },
+            reading: { state: 'waiting', answered: null, total: 40, submitted_at: null, last_activity_at: null, live: false, stalled: false },
+          },
+          speaking: { required: false, count: 0, completed_at: null },
+          integrity: { blur_count: 0, blur_seconds: 0, offline_events: 1, resumes: 0 },
+        },
+      ],
+    });
+    let liveReads = 0;
+    get.mockImplementation(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [selfExam] };
+      if (path === '/admin/mock-exams/e1/live') {
+        liveReads += 1;
+        return selfSnap;
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    post.mockRejectedValueOnce(new Error('network timeout'));
+
+    render(<MockExamDetail examId="e1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cộng giờ…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cộng giờ cho Bình Đang Làm' });
+    fireEvent.change(within(dialog).getByLabelText('Lý do (bắt buộc)'), { target: { value: 'mất mạng 5 phút' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cộng giờ' }));
+    await waitFor(() => expect(liveReads).toBeGreaterThanOrEqual(2));
+    expect(await within(dialog).findByText(/Đã tải lại số liệu để đối chiếu/i)).toBeTruthy();
+  });
 });

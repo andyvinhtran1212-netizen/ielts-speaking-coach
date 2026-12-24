@@ -310,8 +310,10 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
     operation: () => Promise<unknown>,
     postcondition: (next: LiveSnapshot) => boolean,
     successText: string,
+    opts?: { trustPostconditionOnError?: boolean },
   ): Promise<boolean> => {
-    if (busyRef.current) return false;
+    const trustPostconditionOnError = opts?.trustPostconditionOnError ?? true;
+    if (busyRef.current || staleError) return false;
     busyRef.current = true;
     setBusyKey(key);
     setNotice(null);
@@ -343,7 +345,7 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
         });
         return false;
       }
-      if (postcondition(canonical)) {
+      if (trustPostconditionOnError && postcondition(canonical)) {
         setNotice({ kind: 'success', text: `${successText} Máy chủ đã xác nhận dù phản hồi ban đầu bị gián đoạn.` });
         return true;
       }
@@ -360,7 +362,7 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
 
   const executeConfirm = async () => {
     const action = confirmAction;
-    if (!action || !snapshot || busyRef.current) return;
+    if (!action || !snapshot || busyRef.current || staleError) return;
     if (action.kind === 'open') {
       const ok = await runLiveMutation(
         'open',
@@ -404,12 +406,13 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
       ),
       () => true,
       `Đã xếp hàng thu lại phần ${SECTION_LABELS[action.section] || action.section}.`,
+      { trustPostconditionOnError: false },
     );
     if (ok || !busyRef.current) setConfirmAction(null);
   };
 
   const submitExtraTime = async () => {
-    if (!extraTarget || busyRef.current) return;
+    if (!extraTarget || busyRef.current || staleError) return;
     const trimmed = extraReason.trim();
     const secs = Number(extraSeconds);
     if (trimmed.length < 3) {
@@ -425,25 +428,31 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
     setExtraError('');
     setNotice(null);
     try {
-      await window.api.post(`/admin/mock-exams/${encodeURIComponent(examId)}/extra-time`, {
+      const res = (await window.api.post(`/admin/mock-exams/${encodeURIComponent(examId)}/extra-time`, {
         sitting_id: extraTarget.sittingId,
         section: extraTarget.section,
         seconds: secs,
         reason: trimmed,
-      });
+      })) as { event_logged?: boolean } | null;
       await loadLive();
-      setNotice({
-        kind: 'success',
-        text: `Đã cộng ${Math.max(1, Math.round(secs / 60))} phút cho ${extraTarget.studentName}.`,
-      });
+      const minutes = Math.max(1, Math.round(secs / 60));
+      if (res && res.event_logged === false) {
+        setNotice({
+          kind: 'warning',
+          text: `Đã cộng ${minutes} phút cho ${extraTarget.studentName}, nhưng nhật ký chưa ghi được. Hãy báo quản trị viên kiểm tra.`,
+        });
+      } else {
+        setNotice({
+          kind: 'success',
+          text: `Đã cộng ${minutes} phút cho ${extraTarget.studentName}.`,
+        });
+      }
       setExtraTarget(null);
       setExtraReason('');
     } catch (caught) {
       const msg = messageOf(caught);
-      setExtraError(msg);
-      if (isConflictError(caught)) {
-        await loadLive();
-      }
+      setExtraError(`${msg} Đã tải lại số liệu để đối chiếu trước khi thao tác tiếp.`);
+      await loadLive();
     } finally {
       busyRef.current = false;
       setBusyKey('');
@@ -451,7 +460,7 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
   };
 
   const submitVoid = async () => {
-    if (!voidTarget || busyRef.current) return;
+    if (!voidTarget || busyRef.current || staleError) return;
     const trimmed = voidReason.trim();
     if (trimmed.length < 3) {
       setVoidError('Cần ghi lý do huỷ lượt thi.');
@@ -470,10 +479,8 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
       setVoidTarget(null);
       setVoidReason('');
     } catch (caught) {
-      setVoidError(messageOf(caught));
-      if (isConflictError(caught)) {
-        await loadLive();
-      }
+      setVoidError(`${messageOf(caught)} Đã tải lại số liệu để đối chiếu trước khi thao tác tiếp.`);
+      await loadLive();
     } finally {
       busyRef.current = false;
       setBusyKey('');
@@ -1022,7 +1029,7 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
             <Button variant="secondary" disabled={busyKey === 'extra-time'} onClick={() => setExtraTarget(null)}>
               Huỷ
             </Button>
-            <Button disabled={busyKey === 'extra-time'} onClick={() => void submitExtraTime()}>
+            <Button disabled={busyKey === 'extra-time' || isStale} onClick={() => void submitExtraTime()}>
               {busyKey === 'extra-time' ? 'Đang gửi…' : 'Xác nhận cộng giờ'}
             </Button>
           </>
@@ -1064,7 +1071,7 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
             <Button variant="secondary" disabled={busyKey === 'void'} onClick={() => setVoidTarget(null)}>
               Quay lại
             </Button>
-            <Button variant="danger" disabled={busyKey === 'void'} onClick={() => void submitVoid()}>
+            <Button variant="danger" disabled={busyKey === 'void' || isStale} onClick={() => void submitVoid()}>
               {busyKey === 'void' ? 'Đang huỷ…' : 'Xác nhận huỷ lượt'}
             </Button>
           </>

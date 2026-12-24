@@ -117,6 +117,7 @@ export function normalizeDetailLiveSnapshot(raw) {
 export function selfPacedStudentStatus(student, exam, nowMs = Date.now()) {
   if (!student) return 'not_started';
   const rawStatus = text(student.status);
+  if (rawStatus === 'void' || rawStatus === 'voided') return 'missed';
   const sections = Object.values(student.sections || {});
   if (SUBMITTED_SITTING_STATES.has(rawStatus) || (sections.length > 0 && sections.every((s) => s.state === 'submitted'))) {
     return 'submitted';
@@ -192,7 +193,7 @@ function formatBandValue(value) {
 export function humanizeEvent(event) {
   const kind = text(event?.kind);
   const payload = event?.payload && typeof event.payload === 'object' ? event.payload : {};
-  const actor = text(event?.actor_name) || 'Hệ thống';
+  const actor = text(event?.actor_name) || text(event?.actor_display_name) || 'Hệ thống';
   const time = formatVnDateTime(event?.created_at);
   let summary = 'Hoạt động kỳ thi';
 
