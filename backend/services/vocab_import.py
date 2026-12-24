@@ -110,12 +110,16 @@ def parse_vocab_markdown(text: str) -> VocabParsed:
     category = _normalize_category(fm.get("category"))
 
     scalars = {k: ("" if fm.get(k) is None else str(fm.get(k))) for k in _SCALAR_FIELDS}
-    string_lists = {k: [str(x) for x in (fm.get(k) or []) if x is not None]
+    # A value that is not a list is reported by validate_vocab; iterating a plain
+    # string here would store it letter by letter.
+    def items(k):
+        return [x for x in fm[k] if x is not None] if isinstance(fm.get(k), list) else []
+
+    string_lists = {k: [str(x) for x in items(k)]
                     for k in _STRING_LIST_FIELDS}
     # Preserve items VERBATIM (dict for the rich shape, or legacy string like
     # "metro (n)") — coercing would corrupt the object form.
-    object_lists = {k: [x for x in (fm.get(k) or []) if x is not None]
-                    for k in _OBJECT_LIST_FIELDS}
+    object_lists = {k: items(k) for k in _OBJECT_LIST_FIELDS}
     lists = {**string_lists, **object_lists}
 
     md_proc = markdown.Markdown(extensions=_MD_EXTENSIONS)
@@ -149,6 +153,10 @@ def validate_vocab(p: VocabParsed) -> list[dict]:
         err("slug", "Chỉ gồm chữ thường a–z, số 0–9 và dấu gạch ngang.")
     if not p.category:
         err("category", "Bắt buộc.")
+    for k in _LIST_FIELDS:
+        value = p.raw_frontmatter.get(k)
+        if value not in (None, "") and not isinstance(value, list):
+            err(k, "Phải là danh sách trong ngoặc vuông, ví dụ [big, large].")
     return errors
 
 
@@ -235,6 +243,41 @@ def import_vocab_markdown(
 _FENCE_RE = re.compile(r"^---[ \t]*$")
 
 
+_HEADER_KEY_RE = re.compile(r"^(headword|slug|category|kind|code|id|type)[ \t]*:")
+
+
+_ANY_KEY_RE = re.compile(r"^[a-z][a-z_]*[ \t]*:")
+
+
+def _first_line(chunk: list[str]) -> str:
+    """First line that carries content; blank lines and YAML comments are skipped."""
+    return next((ln for ln in chunk if ln.strip() and not ln.startswith("#")), "")
+
+
+def _looks_like_header(chunk: list[str]) -> bool:
+    return bool(_HEADER_KEY_RE.match(_first_line(chunk)))
+
+
+def swallowed_block_errors(body: str) -> list[dict]:
+    """A body that contains another block's header means that block was lost.
+
+    Three ways to get here: the block above forgot its closing ``---`` (so the next
+    block's opening fence closed it), the lost block's own opening fence is missing or
+    mistyped, or it starts with a key the splitter does not treat as a header. Shared by the vocab and quiz importers."""
+    lines = (body or "").splitlines()
+    # A header key at the start of any body line: the lost block's own opening fence may
+    # be missing or mistyped ("--", "----", a pasted dash), so do not look for a fence.
+    lost = [ln for ln in lines if _HEADER_KEY_RE.match(ln)]
+    if not lost:
+        after_fence = [_first_line(lines[i + 1:]) for i, ln in enumerate(lines) if _FENCE_RE.match(ln)]
+        lost = [ln for ln in after_fence if _ANY_KEY_RE.match(ln)]
+    return [{
+        "field": "frontmatter",
+        "message": f"Phần nội dung chứa đầu của một khối khác: \"{ln.strip()[:80]}\". "
+                   "Kiểm tra dòng '---' đóng của khối này và cú pháp của khối kế tiếp.",
+    } for ln in lost[:1]]
+
+
 def split_word_blocks(text: str) -> list[str]:
     r"""A lesson file = N word-blocks concatenated, each a standard
     ``---\n<frontmatter>\n---\n<body>`` document (the content_vocab shape). Split
@@ -258,11 +301,13 @@ def split_word_blocks(text: str) -> list[str]:
         while j < n and not _FENCE_RE.match(lines[j]):
             j += 1
         if j >= n:
-            return False                       # no closing fence
+            return _looks_like_header(lines[i + 1:])
         try:
             return isinstance(yaml.safe_load("\n".join(lines[i + 1:j])), dict)
         except yaml.YAMLError:
-            return False
+            # Broken YAML that still starts like a word header opens a block, so
+            # the per-block parser reports it instead of the previous word eating it.
+            return _looks_like_header(lines[i + 1:j])
 
     blocks: list[str] = []
     i = 0
@@ -327,7 +372,8 @@ def import_vocab_file(
         entry["slug"] = parsed.slug
         entry["_cat"] = parsed.category   # for per-(category, slug) dedup below
         entry["parsed_data"] = parsed.as_preview()
-        entry["validation_errors"] = validate_vocab(parsed)
+        entry["validation_errors"] = (
+            validate_vocab(parsed) + swallowed_block_errors(_split_frontmatter(chunk)[1]))
         entry["_parsed"] = parsed
         blocks.append(entry)
 

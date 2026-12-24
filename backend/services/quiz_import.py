@@ -23,7 +23,7 @@ import yaml
 
 from database import supabase_admin
 from services.content_import_service import _FRONTMATTER_RE, _split_frontmatter, FrontmatterError
-from services.vocab_import import split_word_blocks
+from services.vocab_import import split_word_blocks, swallowed_block_errors
 from services.grammar_quiz_policy import (
     GrammarQuizPolicyInvalid, guard_quiz_source, validate_text_match_policy,
 )
@@ -405,13 +405,15 @@ def import_quiz_file(
 
     for idx, chunk in enumerate(chunks):
         try:
-            fm, _body = _split_frontmatter(chunk)
+            fm, body = _split_frontmatter(chunk)
         except FrontmatterError as exc:
             q_entries.append({"index": idx, "qid": "", "item_key": "",
                               "validation_errors": [{"field": "frontmatter", "message": str(exc)}]})
             continue
 
+        lost = swallowed_block_errors(body)
         if _is_meta_block(fm):
+            meta_errors.extend(lost)
             meta_info = parse_quiz_meta(fm)
             if not meta_info["code"]:
                 meta_errors.append({"field": "code", "message": "META thiếu 'code'."})
@@ -428,7 +430,7 @@ def import_quiz_file(
         # boolean answer is a real bool in YAML — keep it separately (answer col is int).
         bool_answer = fm.get("answer") if isinstance(fm.get("answer"), bool) else None
         payload["_bool_answer"] = bool_answer
-        verrs = validate_question(payload) + validate_text_values(fm, _written_scalars(chunk))
+        verrs = validate_question(payload) + validate_text_values(fm, _written_scalars(chunk)) + lost
         q_entries.append({
             "index": idx, "qid": payload.get("qid") or "", "item_key": payload.get("item_key") or "",
             "payload": payload, "_bool_answer": bool_answer, "validation_errors": verrs,
