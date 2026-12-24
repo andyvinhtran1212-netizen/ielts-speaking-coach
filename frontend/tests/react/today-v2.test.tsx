@@ -2,7 +2,7 @@
 // switch. Cases from plan.md "T14": the four states, the three banners, one
 // broken block, N = 0, overdue first, legacy class code without credits, goal
 // without an exam date, every null source hides its block, and the seen call
-// only after "Vừa có kết quả" rendered.
+// only after the last row of "Vừa có kết quả" was on screen.
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -59,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   push.mockReset();
   // /home now remembers the learner_v2 hint (HOME-V2-NO-FLASH-1); start each test without one.
   window.localStorage.clear();
@@ -251,17 +252,73 @@ it('every null source hides its block (FR-026, FR-077)', async () => {
   expect(document.body.textContent).not.toMatch(/(^|\s)—(\s|$)/);
 });
 
-it('sends the seen cursor once, only after "Vừa có kết quả" rendered (FR-078)', async () => {
-  mount(payload({
-    new_results: [{ kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z',
-      key: 'writing:e2', href: '/writing/result?essay_id=e2' }],
-    new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
-  }));
-  const block = await screen.findByRole('region', { name: 'Vừa có kết quả' });
-  expect(within(block).getByRole('link', { name: 'Mở phiếu' }).getAttribute('href')).toBe('/writing/result?essay_id=e2');
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+// Scenario 5 (D-633): a stand-in for the browser's viewport watcher.
+class FakeObserver {
+  static live: FakeObserver[] = [];
+  watched: Element[] = [];
+  off = false;
+  constructor(private readonly notify: (entries: unknown[], self: unknown) => void) { FakeObserver.live.push(this); }
+  observe(target: Element) { this.watched.push(target); }
+  unobserve() {}
+  disconnect() { this.off = true; }
+  show(target: Element, intersectionRatio: number) {
+    if (this.off || !this.watched.includes(target)) return;
+    act(() => this.notify([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio }], this));
+  }
+}
+/** `row` is on screen by `ratio`: every live observer that watches it is told. */
+const scrollTo = (row: Element, ratio = 1) => FakeObserver.live.forEach((observer) => observer.show(row, ratio));
+function watchViewport() {
+  FakeObserver.live = [];
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+}
+
+const TWO_RESULTS = payload({
+  new_results: [
+    { kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z', key: 'writing:e2', href: '/writing/result?essay_id=e2' },
+    { kind: 'writing', title: 'Writing Task 1', returned_at: '2026-11-22T01:00:00Z', key: 'writing:e1', href: '/writing/result?essay_id=e1' },
+  ],
+  new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
+});
+const resultRows = async () => within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+
+it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [first, last] = await resultRows();
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(first);
+  scrollTo(last, 0.3);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last, 0.5);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith('/api/student/today/seen',
     { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' });
+});
+
+it('a browser that cannot watch the viewport marks the results seen at once', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  mount(TWO_RESULTS);
+  await resultRows();
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+});
+
+it('a row of the account that left never marks its results seen, and the next account marks its own', async () => {
+  watchViewport();
+  const view = mount(TWO_RESULTS);
+  const [, oldLast] = await resultRows();
+  get.mockResolvedValue(payload({
+    new_results: [{ kind: 'speaking', title: 'Speaking Part 2', returned_at: '2026-11-23T02:00:00Z', key: 'speaking:s9', href: '/result?id=s9' }],
+    new_results_cursor: { seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' },
+  }));
+  view.rerender(<TodayV2 accountId="learner-2" />);
+  scrollTo(oldLast);
+  await screen.findByText('Speaking Part 2');
+  scrollTo(oldLast);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo((await resultRows())[0]);
+  expect(post.mock.calls.map((call) => call[1])).toEqual([{ seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' }]);
 });
 
 it('no new results: no seen call', async () => {
@@ -604,6 +661,21 @@ it('a failed load shows one notice with a retry that calls the API again', async
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
   expect(get).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['a failed load', Object.assign(new Error('HTTP 500'), { status: 500 }), 'Chưa tải được việc hôm nay'],
+  ['a session open on another device', Object.assign(new Error('HTTP 409'), { status: 409, code: 'session_not_current' }),
+    'Tài khoản đang mở ở một thiết bị khác.'],
+])('%s keeps the page heading "Hôm nay"', async (_name, error, notice) => {
+  get = vi.fn().mockRejectedValue(error);
+  post = vi.fn();
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+  render(<TodayV2 accountId="learner-1" />);
+  // Still loading: the page has no name yet, so nothing is announced too early.
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  expect((await screen.findByRole('alert')).textContent).toContain(notice);
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Hôm nay']);
 });
 
 it('a response outside the contract is an error, not a blank page', async () => {
