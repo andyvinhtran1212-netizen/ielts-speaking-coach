@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildCreateBody,
+  buildPatchBody,
   formFromExam,
   normalizeOrgExam,
   validateSpeakingTopicSelection,
@@ -65,5 +66,20 @@ describe('mock-exam-org-model Speaking paper selection (Mục 847 PR 2)', () => 
     assert.deepEqual(exam.speakingPaper.part1Ids, ['t1', 't2', 't3']);
     assert.equal(exam.speakingPaper.part2Id, 'p2');
     assert.equal(exam.speakingPaper.part3Id, 'p3');
+  });
+
+  test('a saved Speaking paper cannot be silently cleared', () => {
+    const exam = normalizeOrgExam({
+      id: 'ex-1', title: 'Mock Speaking', status: 'draft', active_section: 'not_started', skills: ['speaking'],
+      speaking_topic_set: {
+        part1: [{ topic_id: 't1' }, { topic_id: 't2' }, { topic_id: 't3' }],
+        part2: { topic_id: 'p2' }, part3: { topic_id: 'p3' },
+      },
+    });
+    const form = formFromExam(exam);
+    assert.deepEqual(buildPatchBody(form, exam, null), { ok: true, value: {} });
+    const cleared = buildPatchBody({ ...form, speakingPart1Ids: ['', '', ''], speakingPart2Id: '', speakingPart3Id: '' }, exam, null);
+    assert.equal(cleared.ok, false);
+    assert.match(cleared.error, /Không thể bỏ đề Speaking/);
   });
 });

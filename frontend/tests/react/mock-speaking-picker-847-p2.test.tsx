@@ -69,4 +69,38 @@ describe('MockExamSetup SpeakingPaperPicker (Mục 847 PR 2)', () => {
     const link = screen.getByRole('link', { name: /Mở kho chủ đề Part 3/ });
     expect(link.getAttribute('href')).toBe('/admin/speaking/topics?part=3');
   });
+
+  it('reads every page of the topic bank', async () => {
+    const many = Array.from({ length: 130 }, (_, i) => ({
+      id: `p2-${i}`, title: `Topic ${i}`, part: 2, active_question_count: 1, required_question_count: 1, eligible: true,
+    }));
+    (window as any).api.get = vi.fn(async (url: string) => {
+      const query = new URL(url, 'http://x').searchParams;
+      if (query.get('kind') !== 'speaking-part2') return { items: [], total: 0 };
+      const offset = Number(query.get('offset'));
+      return { items: many.slice(offset, offset + 100), total: many.length };
+    });
+    render(<MockExamSetup examId={null} />);
+    expect(await screen.findByRole('option', { name: 'Topic 129 (1 câu)' })).toBeTruthy();
+  });
+
+  it('keeps a saved topic visible after it is turned off in the bank', async () => {
+    const bank = (window as any).api.get;
+    const exam = {
+      id: 'ex-1', code: 'KT1', title: 'Mock', status: 'draft', active_section: 'not_started', skills: ['speaking'],
+      speaking_topic_set: {
+        part1: [{ topic_id: 'p1-a', title: 'Home' }, { topic_id: 'off-1', title: 'Old hobby' }, { topic_id: 'off-2', title: 'Old food' }],
+        part2: { topic_id: 'p2-off', title: 'Old trip' },
+        part3: { topic_id: 'p3-a', title: 'Memorable trip' },
+      },
+    };
+    (window as any).api.get = vi.fn(async (url: string) => {
+      if (url.includes('/picker?')) return bank(url);
+      if (url.includes('/audience')) return { cohorts: [], students: [] };
+      return url.startsWith('/admin/mock-exams') ? { exams: [exam], items: [exam] } : { items: [] };
+    });
+    render(<MockExamSetup examId="ex-1" />);
+    expect(await screen.findByRole('option', { name: 'Old trip (đang tắt trong kho)' })).toBeTruthy();
+    expect((screen.getByLabelText(/Speaking Part 2/) as HTMLSelectElement).value).toBe('p2-off');
+  });
 });

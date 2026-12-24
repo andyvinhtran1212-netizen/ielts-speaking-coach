@@ -349,8 +349,11 @@ export function buildPatchBody(form, exam, step) {
     const same = Array.isArray(value) ? JSON.stringify(value) === JSON.stringify(stored[key]) : value === stored[key];
     if (!same && value !== null) body[key] = value;
   }
+  const storedSpk = validateSpeakingTopicSelection(formFromExam(exam)).value;
+  if (form.skills.includes('speaking') && storedSpk && !speakingCheck.value) {
+    return { ok: false, error: 'Không thể bỏ đề Speaking đã lưu. Chọn giá trị mới để lưu.' };
+  }
   if (speakingCheck.value) {
-    const storedSpk = validateSpeakingTopicSelection(formFromExam(exam)).value;
     if (JSON.stringify(speakingCheck.value) !== JSON.stringify(storedSpk)) {
       body.speaking_topic_set = speakingCheck.value;
     }

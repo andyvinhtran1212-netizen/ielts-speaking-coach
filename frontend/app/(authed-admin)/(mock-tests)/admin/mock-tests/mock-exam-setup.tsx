@@ -111,33 +111,48 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
   );
 }
 
+const SPEAKING_PICKER_PAGE = 100;
+
+/** Every topic of one Part: the server pages, so read until `total`. */
+async function loadSpeakingTopics(part: 1 | 2 | 3): Promise<SpeakingTopicRow[]> {
+  const rows: SpeakingTopicRow[] = [];
+  for (;;) {
+    const page = await window.api.get<{ items?: SpeakingTopicRow[]; total?: number }>(
+      `/admin/mock-exams/picker?kind=speaking-part${part}&limit=${SPEAKING_PICKER_PAGE}&offset=${rows.length}`,
+    );
+    if (!page || !Array.isArray(page.items)) throw new Error('Kho chủ đề trả về dữ liệu sai định dạng.');
+    rows.push(...page.items);
+    if (page.items.length < SPEAKING_PICKER_PAGE || rows.length >= (page.total ?? rows.length)) return rows;
+  }
+}
+
 function SpeakingPaperPicker({
   form,
+  saved,
   locked,
   onChange,
 }: {
   form: Form;
+  saved: OrgExam['speakingPaper'];
   locked: boolean;
   onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
 }) {
   const [p1Rows, setP1Rows] = useState<SpeakingTopicRow[]>([]);
   const [p2Rows, setP2Rows] = useState<SpeakingTopicRow[]>([]);
   const [p3Rows, setP3Rows] = useState<SpeakingTopicRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let dead = false;
     const load = async () => {
       try {
-        const [r1, r2, r3] = await Promise.all([
-          window.api.get<{ items?: SpeakingTopicRow[] }>('/admin/mock-exams/picker?kind=speaking-part1&limit=100&offset=0'),
-          window.api.get<{ items?: SpeakingTopicRow[] }>('/admin/mock-exams/picker?kind=speaking-part2&limit=100&offset=0'),
-          window.api.get<{ items?: SpeakingTopicRow[] }>('/admin/mock-exams/picker?kind=speaking-part3&limit=100&offset=0'),
-        ]);
+        const [r1, r2, r3] = await Promise.all([loadSpeakingTopics(1), loadSpeakingTopics(2), loadSpeakingTopics(3)]);
         if (dead) return;
-        setP1Rows(Array.isArray(r1?.items) ? r1.items : []);
-        setP2Rows(Array.isArray(r2?.items) ? r2.items : []);
-        setP3Rows(Array.isArray(r3?.items) ? r3.items : []);
+        setP1Rows(r1);
+        setP2Rows(r2);
+        setP3Rows(r3);
+        setLoaded(true);
         setError(null);
       } catch (caught) {
         if (!dead) setError(messageOf(caught));
@@ -164,7 +179,20 @@ function SpeakingPaperPicker({
     })
   );
 
+  // A saved topic may since have been turned off: keep it visible, never as "Chưa chọn".
+  const savedTitles = new Map<string, string>([
+    ...(saved?.part1Ids ?? []).map((id, i): [string, string] => [id, saved?.part1Titles[i] ?? '']),
+    [saved?.part2Id ?? '', saved?.part2Title ?? ''],
+    [saved?.part3Id ?? '', saved?.part3Title ?? ''],
+  ]);
+  const missingOption = (rows: SpeakingTopicRow[], value: string) => (
+    value && !rows.some((row) => row.id === value)
+      ? <option value={value}>{savedTitles.get(value) || 'Chủ đề đã chọn'}{loaded ? ' (đang tắt trong kho)' : ''}</option>
+      : null
+  );
+
   const emptyNotice = (rows: SpeakingTopicRow[], part: 1 | 2 | 3, required: number) => {
+    if (!loaded) return null;
     const hasEnough = rows.some((row) => (row.eligible !== false) && (row.active_question_count ?? 0) >= required);
     if (hasEnough) return null;
     return (
@@ -201,7 +229,7 @@ function SpeakingPaperPicker({
     <div className={styles.section} data-speaking-paper-picker="">
       <p className={styles.help}>
         <strong>Speaking</strong> · Chủ đề lấy từ kho luyện chung, học viên có thể đã luyện câu này.
-        {locked ? ' Đề đã có người thi nên không đổi được.' : ''}
+        {locked ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.' : ''}
       </p>
       {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
       {[0, 1, 2].map((idx) => {
@@ -219,6 +247,7 @@ function SpeakingPaperPicker({
               }}
             >
               <option value="">Chưa chọn</option>
+              {missingOption(p1Rows, p1Ids[idx] || '')}
               {renderOptions(p1Rows, 3, otherSelected)}
             </select>
           </label>
@@ -233,6 +262,7 @@ function SpeakingPaperPicker({
           onChange={(event) => handleP2Change(event.target.value)}
         >
           <option value="">Chưa chọn</option>
+          {missingOption(p2Rows, form.speakingPart2Id)}
           {renderOptions(p2Rows, 1)}
         </select>
       </label>
@@ -245,6 +275,7 @@ function SpeakingPaperPicker({
           onChange={(event) => onChange({ speakingPart3Id: event.target.value })}
         >
           <option value="">Chưa chọn</option>
+          {missingOption(p3Rows, form.speakingPart3Id)}
           {renderOptions(p3Rows, 5)}
         </select>
       </label>
@@ -528,6 +559,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           {skillsOn.includes('speaking') && (
             <SpeakingPaperPicker
               form={form}
+              saved={exam?.speakingPaper}
               locked={Boolean(exam?.hasSittings || (exam && exam.status !== 'draft'))}
               onChange={(patch) => setForm({ ...form, ...patch })}
             />
