@@ -16,6 +16,7 @@ aggregates the 4-skill final decision + release.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -85,20 +86,20 @@ async def queue(
     console always passes it now."""
     await require_admin(authorization)
     statuses = [status] if status else None
-    return {"reviews": wf.get_queue(statuses, mock_exam_id=mock_exam_id)}
+    return {"reviews": await asyncio.to_thread(lambda: wf.get_queue(statuses, mock_exam_id=mock_exam_id))}
 
 
 @router.get("/{review_id}")
 async def get_review(review_id: UUID, authorization: str | None = Header(default=None)):
     await require_admin(authorization)
     review_id = str(review_id)
-    review = wf.get_review(review_id)
+    review = await asyncio.to_thread(lambda: wf.get_review(review_id))
     if not review:
         raise HTTPException(404, "Review không tồn tại.")
-    sitting = svc.get_sitting(review["sitting_id"]) or {}
-    names = wf.resolve_display_names([sitting.get("user_id")])
+    sitting = await asyncio.to_thread(lambda: svc.get_sitting(review["sitting_id"])) or {}
+    names = await asyncio.to_thread(lambda: wf.resolve_display_names([sitting.get("user_id")]))
     sitting["student_name"] = names.get(sitting.get("user_id"), "—")
-    required_skills = wf.required_skills_for_sitting(review["sitting_id"])
+    required_skills = await asyncio.to_thread(lambda: wf.required_skills_for_sitting(review["sitting_id"]))
     speaking_session_ids = [
         str(sid) for sid in (sitting.get("speaking_session_ids") or []) if sid
     ]
@@ -117,7 +118,7 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
         # all-bands-required gate blocked the save before the server's own rule
         # could allow it (Codex review, PR #779).
         "blankable_skills": sorted(
-            wf.blankable_skills_for_sitting(review["sitting_id"]) & set(required_skills)
+            await asyncio.to_thread(lambda: wf.blankable_skills_for_sitting(review["sitting_id"])) & set(required_skills)
         ),
         "speaking_machine_bands": speaking_machine_bands,
     }
@@ -127,7 +128,7 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
 async def claim(review_id: str, authorization: str | None = Header(default=None)):
     admin = await require_admin(authorization)
     try:
-        return wf.claim(review_id, admin["id"])
+        return await asyncio.to_thread(lambda: wf.claim(review_id, admin["id"]))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
 
@@ -136,7 +137,7 @@ async def claim(review_id: str, authorization: str | None = Header(default=None)
 async def release_claim(review_id: str, authorization: str | None = Header(default=None)):
     admin = await require_admin(authorization)
     try:
-        return wf.release(review_id, admin["id"])
+        return await asyncio.to_thread(lambda: wf.release(review_id, admin["id"]))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
 
@@ -148,12 +149,12 @@ async def save_final_bands(
 ):
     admin = await require_admin(authorization)
     try:
-        return wf.save_final_bands(
+        return await asyncio.to_thread(lambda: wf.save_final_bands(
             review_id, admin["id"], body.final_bands,
             examiner_comment_vi=body.examiner_comment_vi,
             per_skill_notes=body.per_skill_notes,
             retest_flags=body.retest_flags,
-        )
+        ))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
 
@@ -166,7 +167,7 @@ async def save_speaking_assessment(
     """Form console nhập bài chấm Speaking trực tiếp (thay đường import docx)."""
     admin = await require_admin(authorization)
     try:
-        return wf.save_speaking_assessment(review_id, admin["id"], body.model_dump())
+        return await asyncio.to_thread(lambda: wf.save_speaking_assessment(review_id, admin["id"], body.model_dump()))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
 
@@ -178,6 +179,6 @@ async def release(
 ):
     admin = await require_admin(authorization)
     try:
-        return wf.release_results(review_id, admin["id"], channel=body.channel)
+        return await asyncio.to_thread(lambda: wf.release_results(review_id, admin["id"], channel=body.channel))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)

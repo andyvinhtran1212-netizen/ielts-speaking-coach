@@ -219,23 +219,8 @@ routers/admin_grammar_diagnostic.py::report::services.grammar_diagnostic_service
 routers/admin_grammar_lesson.py::catalog::routers.admin_class_assignments._require_course_five	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_grammar_lesson.py::catalog::services.grammar_lesson_service.catalog	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_grammar_lesson.py::report::services.grammar_lesson_service.educator_report	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_instructor_queue.py::claim_review::services.instructor_workflow.claim	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_instructor_queue.py::deliver_review::services.instructor_workflow.deliver	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_instructor_queue.py::get_queue::services.instructor_workflow.get_queue	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_instructor_queue.py::release_review::services.instructor_workflow.release	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_instructors.py::list_instructor_metrics::db.execute	5	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_instructors.py::list_instructor_metrics::services.instructor_access.instructor_owned_essay_ids	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_mock_reviews.py::claim::services.mock_review_workflow.claim	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::get_review::services.mock_exam_service.get_sitting	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::get_review::services.mock_review_workflow.blankable_skills_for_sitting	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::get_review::services.mock_review_workflow.get_review	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::get_review::services.mock_review_workflow.required_skills_for_sitting	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::get_review::services.mock_review_workflow.resolve_display_names	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::queue::services.mock_review_workflow.get_queue	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::release::services.mock_review_workflow.release_results	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::release_claim::services.mock_review_workflow.release	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::save_final_bands::services.mock_review_workflow.save_final_bands	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_mock_reviews.py::save_speaking_assessment::services.mock_review_workflow.save_speaking_assessment	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_count	13	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_reading_attempt_window	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_select	8	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -305,38 +290,6 @@ routers/admin_vocab.py::import_vocab_word::services.vocab_import.import_vocab_fi
 routers/admin_vocab.py::list_vocab::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_vocab.py::update_vocab::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_vocab.py::update_vocab::services.topic_service.resolve_topic_id_for_category	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::bulk_mark_delivered::routers.admin_writing._deliver_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::create_essay::services.access_code_permissions.get_student_access_code_permissions	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::create_essay::services.access_code_permissions.student_has_writing_assignment	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::create_essay::services.essay_service.create_essay_with_job	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::delete_essay::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::export_essay_docx::services.essay_service.get_essay_render_context	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::get_essay::services.essay_service.get_essay_with_feedback	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::get_essay_status::services.essay_service.get_essay_status	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::get_student_summary::services.essay_service.get_student_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::get_writing_stats::db.execute	4	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::list_essay_queue::services.essay_service.list_essays_page	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::list_essays::services.essay_service.list_essays	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::mark_delivered::routers.admin_writing._deliver_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::rate_grade::services.essay_service.upsert_grade_rating	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::render_essay_output::services.essay_service.get_essay_render_context	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::revoke_delivery::routers.admin_writing._revoke_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::start_grading::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::start_grading::services.essay_service.claim_pending_for_grading	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::trigger_regrade::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::trigger_regrade::services.essay_service.live_version_count	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::trigger_regrade::services.essay_service.schedule_grading_job	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::update_feedback::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::update_feedback::services.essay_service.upsert_composed_version	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::update_feedback::services.mock_review_workflow.sync_writing_band_for_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::update_instructor_note::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::update_instructor_note::routers.admin_writing._fetch_status_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing_tips.py::create_tip::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing_tips.py::delete_tip::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing_tips.py::get_tip::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing_tips.py::import_content::db.execute	3	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing_tips.py::list_tips::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing_tips.py::update_tip::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/auth.py::activate_account::db.execute	7	G0	Existing inline sync DB execution; offload in G0.
 routers/auth.py::activate_account::routers.auth._audit_enroll_reject	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/auth.py::activate_account::routers.auth._audit_promote_attempt	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
