@@ -34,9 +34,12 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
+import httpx
+from postgrest.exceptions import APIError
+
 from config import settings
 from database import supabase_admin
-from services.db_async import aexecute
+from services.db_async import _RETRY_ERRORS as _ASYNC_DB_RETRY_ERRORS, aexecute
 from services.errors import clip_user_values
 
 logger = logging.getLogger(__name__)
@@ -286,25 +289,27 @@ def _active_code_rows(user_id: UUID | str) -> list[dict]:
     # Compute `now` once — anti-pattern #28 (TOCTOU): don't re-read the clock
     # between the modern and legacy paths.
     now = datetime.now(timezone.utc)
-    assigned_code_ids: set = set()       # every code_id with ANY assignment row
+    revoked_code_ids: set = set()       # inactive-only code_ids (#442, #898)
     rows_by_id: dict[str, dict] = {}
 
     # ── Modern path: assignments → codes ─────────────────────────────
     try:
-        assignments = _assignments_query(user_id_str)(supabase_admin).execute()
-        code_ids = _split_assignments(assignments.data, assigned_code_ids)
+        assignments = _exec_read_sync(_assignments_query(user_id_str))
+        code_ids = _split_assignments(assignments.data, set())
+        revoked_code_ids = _revoked_assignment_ids(assignments.data)
         if code_ids:
-            codes = _codes_by_id_query(code_ids)(supabase_admin).execute()
+            codes = _exec_read_sync(_codes_by_id_query(code_ids))
             _keep_live_codes(codes.data, now, rows_by_id)
     except Exception as e:
         _log_modern_failure(user_id_str, e)
 
     # ── Legacy fallback: access_codes.used_by ────────────────────────
-    # Applies ONLY to codes with no assignment row at all (true legacy). An
-    # inactive row → deliberately revoked → the modern path is authoritative.
+    # Skip only codes that were deliberately removed (inactive row and no
+    # active row). Active codes stay eligible for fallback if the modern
+    # access_codes read failed (#898).
     try:
-        legacy = _legacy_codes_query(user_id_str)(supabase_admin).execute()
-        _add_legacy_codes(legacy.data, assigned_code_ids, now, rows_by_id)
+        legacy = _exec_read_sync(_legacy_codes_query(user_id_str))
+        _add_legacy_codes(legacy.data, revoked_code_ids, now, rows_by_id)
     except Exception as e:
         _log_legacy_failure(user_id_str, e)
 
@@ -316,21 +321,22 @@ async def _aactive_code_rows(user_id: UUID | str) -> list[dict]:
     filtering, failure degradation and logging, step for step."""
     user_id_str = str(user_id)
     now = datetime.now(timezone.utc)
-    assigned_code_ids: set = set()
+    revoked_code_ids: set = set()
     rows_by_id: dict[str, dict] = {}
 
     try:
-        assignments = await aexecute(_assignments_query(user_id_str))
-        code_ids = _split_assignments(assignments.data, assigned_code_ids)
+        assignments = await _aexec_read(_assignments_query(user_id_str))
+        code_ids = _split_assignments(assignments.data, set())
+        revoked_code_ids = _revoked_assignment_ids(assignments.data)
         if code_ids:
-            codes = await aexecute(_codes_by_id_query(code_ids))
+            codes = await _aexec_read(_codes_by_id_query(code_ids))
             _keep_live_codes(codes.data, now, rows_by_id)
     except Exception as e:
         _log_modern_failure(user_id_str, e)
 
     try:
-        legacy = await aexecute(_legacy_codes_query(user_id_str))
-        _add_legacy_codes(legacy.data, assigned_code_ids, now, rows_by_id)
+        legacy = await _aexec_read(_legacy_codes_query(user_id_str))
+        _add_legacy_codes(legacy.data, revoked_code_ids, now, rows_by_id)
     except Exception as e:
         _log_legacy_failure(user_id_str, e)
 
@@ -339,6 +345,59 @@ async def _aactive_code_rows(user_id: UUID | str) -> list[dict]:
 
 # Query builders and merge steps shared by _active_code_rows/_aactive_code_rows.
 _CODE_COLUMNS = "id, permissions, session_limit, is_revoked, is_active, expires_at"
+_CONNECTION_ERRORS = (
+    httpx.ConnectError,
+    httpx.ReadError,
+    httpx.WriteError,
+    httpx.RemoteProtocolError,
+    ConnectionError,
+)
+
+
+def _is_5xx_error(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return 500 <= exc.response.status_code < 600
+    if isinstance(exc, APIError):
+        code = getattr(exc, "code", None)
+        if isinstance(code, int):
+            return 500 <= code < 600
+        if isinstance(code, str) and code.isdigit():
+            return 500 <= int(code) < 600
+    return False
+
+
+def _should_retry_read(exc: BaseException, *, async_db_retried_transport: bool = False) -> bool:
+    """Retry a single idempotent read once on connection errors or 5xx only.
+
+    Timeouts are never retried (sync timeout can reach 120s). When
+    ``USE_ASYNC_DB`` is on, ``db_async.aexecute`` already retried its
+    ``_RETRY_ERRORS`` once, so don't wrap those a second time (#898).
+    """
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return False
+    if _is_5xx_error(exc):
+        return True
+    if async_db_retried_transport and isinstance(exc, _ASYNC_DB_RETRY_ERRORS):
+        return False
+    return isinstance(exc, _CONNECTION_ERRORS)
+
+
+def _exec_read_sync(query_fn):
+    try:
+        return query_fn(supabase_admin).execute()
+    except Exception as exc:
+        if not _should_retry_read(exc, async_db_retried_transport=False):
+            raise
+        return query_fn(supabase_admin).execute()
+
+
+async def _aexec_read(query_fn):
+    try:
+        return await aexecute(query_fn)
+    except Exception as exc:
+        if not _should_retry_read(exc, async_db_retried_transport=bool(settings.USE_ASYNC_DB)):
+            raise
+        return await aexecute(query_fn)
 
 
 def _assignments_query(user_id_str: str):
@@ -368,6 +427,26 @@ def _split_assignments(rows, assigned_code_ids: set) -> list:
         if row.get("is_active"):
             code_ids.append(cid)
     return code_ids
+
+
+def _revoked_assignment_ids(rows) -> set:
+    """Code IDs that only have inactive assignment rows (no active row).
+
+    Used by ``_active_code_rows`` / ``_aactive_code_rows`` so the legacy
+    ``used_by`` fallback suppresses removed codes (#442) without dropping
+    active codes if ``access_codes`` lookup fails (#898).
+    """
+    active: set = set()
+    inactive: set = set()
+    for row in (rows or []):
+        cid = row.get("code_id")
+        if not cid:
+            continue
+        if row.get("is_active"):
+            active.add(cid)
+        else:
+            inactive.add(cid)
+    return inactive - active
 
 
 def _keep_live_codes(rows, now: datetime, rows_by_id: dict) -> None:
