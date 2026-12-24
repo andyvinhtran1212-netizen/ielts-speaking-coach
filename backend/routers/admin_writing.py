@@ -350,9 +350,9 @@ async def create_essay(
     # intent follows the essay owner, not the requester.
     # WF entitlement bridge (c): the student's code grants Writing OR they
     # already have a writing assignment — symmetric with the self-submit gate.
-    student_perms = get_student_access_code_permissions(body.student_id)
+    student_perms = await asyncio.to_thread(lambda: get_student_access_code_permissions(body.student_id))
     if (not has_writing_permission(student_perms)
-            and not student_has_writing_assignment(body.student_id)):
+            and not await asyncio.to_thread(lambda: student_has_writing_assignment(body.student_id))):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -364,7 +364,7 @@ async def create_essay(
     data = body.model_dump()
     data["student_id"] = str(data["student_id"])  # UUID → str for Supabase
 
-    info = essay_service.create_essay_with_job(data=data, admin_id=admin["id"])
+    info = await asyncio.to_thread(lambda: essay_service.create_essay_with_job(data=data, admin_id=admin["id"]))
     background_tasks.add_task(
         essay_service._bg_grade_essay,
         info["essay_id"],
@@ -407,12 +407,12 @@ async def start_grading(
 
     try:
         row = (
-            supabase_admin.table("writing_essays")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .select("id, status, is_self_practice, self_practice_committed")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         if not is_missing_column_error(exc, "is_self_practice") and not is_missing_column_error(exc, "self_practice_committed"):
@@ -444,12 +444,12 @@ async def start_grading(
     # Atomic 'pending'→'grading' claim + job schedule (shared with the mock
     # bulk-grade endpoint). None = a concurrent request already claimed it
     # between the read above and here → 409, no duplicate job.
-    job_info = essay_service.claim_pending_for_grading(
+    job_info = await asyncio.to_thread(lambda: essay_service.claim_pending_for_grading(
         essay_id,
         grading_tier=body.grading_tier,
         analysis_level=body.analysis_level,
         selected_model=body.selected_model,
-    )
+    ))
     if job_info is None:
         raise HTTPException(
             409,
@@ -483,7 +483,7 @@ async def list_essays(
     False → exclude them from the regular tabs; omitted → no filter."""
     await require_admin(authorization)
     extra = {"self_practice": self_practice} if self_practice is not None else {}
-    return essay_service.list_essays(
+    return await asyncio.to_thread(lambda: essay_service.list_essays(
         status=status,
         student_id=str(student_id) if student_id else None,
         cohort_id=str(cohort_id) if cohort_id else None,
@@ -491,7 +491,7 @@ async def list_essays(
         limit=limit,
         offset=offset,
         **extra,
-    )
+    ))
 
 
 @router.get("/essay-queue", response_model=AdminWritingQueuePageOut, response_model_exclude_unset=True)
@@ -513,7 +513,7 @@ async def list_essay_queue(
     """
     await require_admin(authorization)
     extra = {"self_practice": self_practice} if self_practice is not None else {}
-    return essay_service.list_essays_page(
+    return await asyncio.to_thread(lambda: essay_service.list_essays_page(
         status=status,
         cohort_id=str(cohort_id) if cohort_id else None,
         mock=mock,
@@ -522,7 +522,7 @@ async def list_essay_queue(
         limit=limit,
         offset=offset,
         **extra,
-    )
+    ))
 
 
 @router.get("/essays/{essay_id}")
@@ -532,7 +532,7 @@ async def get_essay(
 ):
     """Get essay + feedback (when graded) + student summary."""
     await require_admin(authorization)
-    return essay_service.get_essay_with_feedback(str(essay_id))
+    return await asyncio.to_thread(lambda: essay_service.get_essay_with_feedback(str(essay_id)))
 
 
 @router.get("/essays/{essay_id}/status")
@@ -542,7 +542,7 @@ async def get_essay_status(
 ):
     """Lightweight status payload for polling. Cheaper than full detail."""
     await require_admin(authorization)
-    return essay_service.get_essay_status(str(essay_id))
+    return await asyncio.to_thread(lambda: essay_service.get_essay_status(str(essay_id)))
 
 
 @router.post("/essays/{essay_id}/grade-rating")
@@ -555,10 +555,10 @@ async def rate_grade(
     Snapshots which model graded it (migration 116) for later upgrade analysis.
     Upserts: one current rating per essay."""
     admin = await require_admin(authorization)
-    return essay_service.upsert_grade_rating(
+    return await asyncio.to_thread(lambda: essay_service.upsert_grade_rating(
         essay_id=str(essay_id), rating=body.rating, note=body.note,
         rated_by=admin["id"],
-    )
+    ))
 
 
 @router.get("/grade-ratings/summary")
@@ -742,11 +742,11 @@ async def update_feedback(
     # BL-22 — "Lưu & duyệt" without edits re-sends the current feedback. That is
     # an approval, not an edit: no composed version, no "✏ Đã sửa" badge.
     current = (
-        supabase_admin.table("writing_feedback_current")   # GV-1a: current version
+        (await asyncio.to_thread(lambda: supabase_admin.table("writing_feedback_current")   # GV-1a: current version
         .select("feedback_json, source, provenance")
         .eq("essay_id", str(essay_id))
         .limit(1)
-        .execute()
+        .execute()))
     ).data or [{}]
     current_row = current[0] if isinstance(current[0], dict) else {}
     current_fj = current_row.get("feedback_json")
@@ -809,9 +809,9 @@ async def update_feedback(
             upsert_kwargs["expected_version"] = base_version
         if base_revision is not None:
             upsert_kwargs["expected_revision"] = base_revision
-        new_version = essay_service.upsert_composed_version(
+        new_version = await asyncio.to_thread(lambda: essay_service.upsert_composed_version(
             str(essay_id), validated, **upsert_kwargs
-        )
+        ))
         normalized_new = _normalize_positive_version(new_version)
         if normalized_new is not None:
             resulting_version = normalized_new
@@ -836,10 +836,10 @@ async def update_feedback(
         })
     try:
         r = (
-            supabase_admin.table("writing_essays")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .update(essay_update)
             .eq("id", str(essay_id))
-            .execute()
+            .execute())
         )
     except Exception as exc:
         _logger.error("[admin-writing] feedback update failed: %s", exc, exc_info=True)
@@ -853,7 +853,7 @@ async def update_feedback(
     # for a normal self-submit essay, and it must never fail the review save).
     try:
         from services import mock_review_workflow
-        mock_review_workflow.sync_writing_band_for_essay(str(essay_id))
+        await asyncio.to_thread(lambda: mock_review_workflow.sync_writing_band_for_essay(str(essay_id)))
         if active_seconds is not None:
             await asyncio.to_thread(
                 mock_review_workflow.record_writing_review_timing,
@@ -908,9 +908,9 @@ async def mark_delivered(
     # Reuse the shared transition guard; map its outcome back to the existing
     # HTTP contract (404 missing / 409 not-reviewed / 200 delivered).
     actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
-    outcome = _deliver_essay(
+    outcome = await asyncio.to_thread(lambda: _deliver_essay(
         str(essay_id), body.method, body.hide_subbands, actor_id=actor_id,
-    )
+    ))
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
     if outcome["reason"] == "mock_sealed":
@@ -953,7 +953,7 @@ async def revoke_delivery(
     Re-deliver afterwards via the normal mark-delivered (reviewed→delivered)."""
     await require_admin(authorization)
 
-    outcome = _revoke_essay(str(essay_id))
+    outcome = await asyncio.to_thread(lambda: _revoke_essay(str(essay_id)))
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
     if outcome["reason"] == "not_delivered":
@@ -1004,7 +1004,7 @@ async def bulk_mark_delivered(
             if sid in seen:          # de-dupe a repeated id defensively
                 continue
             seen.add(sid)
-            outcome = _deliver_essay(sid, body.method, actor_id=actor_id)
+            outcome = await asyncio.to_thread(lambda: _deliver_essay(sid, body.method, actor_id=actor_id))
             if outcome["ok"]:
                 delivered.append(sid)
             else:
@@ -1033,11 +1033,11 @@ async def delete_essay(essay_id: UUID, authorization: str | None = Header(None))
     Idempotent + 404 on a missing OR already-deleted essay."""
     await require_admin(authorization)
     r = (
-        supabase_admin.table("writing_essays")
+        await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
         .update({"deleted_at": _now_iso()})
         .eq("id", str(essay_id))
         .is_("deleted_at", "null")          # only act on a live row (no-op on re-delete)
-        .execute()
+        .execute())
     )
     if not r.data:
         # either the id doesn't exist, or it's already soft-deleted
@@ -1056,7 +1056,7 @@ async def render_essay_output(
         {"html": <full HTML doc>, "plain_text": <stripped fallback>}
     """
     await require_admin(authorization)
-    ctx = essay_service.get_essay_render_context(str(essay_id))
+    ctx = await asyncio.to_thread(lambda: essay_service.get_essay_render_context(str(essay_id)))
     html_doc = render_feedback_html(
         feedback=ctx["feedback"],
         essay_text=ctx["essay_text"],
@@ -1076,7 +1076,7 @@ async def export_essay_docx(
     {student_code}_{YYYYMMDD}_T{1|2}.docx
     """
     await require_admin(authorization)
-    ctx = essay_service.get_essay_render_context(str(essay_id))
+    ctx = await asyncio.to_thread(lambda: essay_service.get_essay_render_context(str(essay_id)))
     docx_bytes, filename = render_essay_to_docx(
         feedback=ctx["feedback"],
         essay_text=ctx["essay_text"],
@@ -1129,10 +1129,10 @@ async def get_writing_stats(authorization: str | None = Header(None)):
     # ── live essays (the join base for everything; deleted & uncommitted SP excluded) ──
     try:
         live_res = (
-            supabase_admin.table("writing_essays")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .select("id, status, student_id, created_at, admin_reviewed_at, self_practice_committed")
             .is_("deleted_at", "null")
-            .execute()
+            .execute())
         )
     except Exception as exc:
         if not is_missing_column_error(exc, "self_practice_committed"):
@@ -1155,7 +1155,7 @@ async def get_writing_stats(authorization: str | None = Header(None)):
     students_with_essays = len({e["student_id"] for e in live if e.get("student_id")})
 
     prompts_count = len((
-        supabase_admin.table("writing_prompts").select("id").execute()
+        (await asyncio.to_thread(lambda: supabase_admin.table("writing_prompts").select("id").execute()))
     ).data or [])
 
     # ── per-question feedback (AI time, cost, admin-turnaround base) ──────────
@@ -1164,10 +1164,10 @@ async def get_writing_stats(authorization: str | None = Header(None)):
         fb_rows = (
             # GV-1a SPEND-analytics exception: BASE table = ALL versions (total
             # spend across every grade/regrade); a current-only view undercounts.
-            supabase_admin.table("writing_feedback")
+            (await asyncio.to_thread(lambda: supabase_admin.table("writing_feedback")
             .select("essay_id, grading_duration_ms, created_at, cost_usd, tokens_input, tokens_output")
             .in_("essay_id", live_ids)
-            .execute()
+            .execute()))
         ).data or []
     fb_created_by_essay = {f["essay_id"]: f.get("created_at") for f in fb_rows}
 
@@ -1187,9 +1187,9 @@ async def get_writing_stats(authorization: str | None = Header(None)):
 
     # ── instructor path — wholly separate table; turnaround + pending ────────
     ir_rows = (
-        supabase_admin.table("instructor_reviews")
+        (await asyncio.to_thread(lambda: supabase_admin.table("instructor_reviews")
         .select("essay_id, created_at, delivered_at, status")
-        .execute()
+        .execute()))
     ).data or []
     live_set = set(live_ids)
     instructor_turnaround_s: list[float] = []
@@ -1269,7 +1269,7 @@ async def update_instructor_note(
     """
     admin = await require_admin(authorization)
 
-    current_status = _fetch_status_or_404(str(essay_id))
+    current_status = await asyncio.to_thread(lambda: _fetch_status_or_404(str(essay_id)))
     if current_status in ("pending", "grading", "failed"):
         raise HTTPException(
             status_code=409,
@@ -1282,14 +1282,14 @@ async def update_instructor_note(
     now_iso = _now_iso()
     try:
         r = (
-            supabase_admin.table("writing_essays")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .update({
                 "instructor_note": body.instructor_note,
                 "last_edited_by":  admin["id"],
                 "last_edited_at":  now_iso,
             })
             .eq("id", str(essay_id))
-            .execute()
+            .execute())
         )
     except Exception as exc:
         _logger.error("[admin-writing] instructor note update failed: %s", exc, exc_info=True)
@@ -1356,12 +1356,12 @@ async def trigger_regrade(
     )
     try:
         er = (
-            supabase_admin.table("writing_essays")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .select(f"{_regrade_cols}, self_practice_committed")
             .eq("id", str(essay_id))
             .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade)
             .limit(1)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         if not is_missing_column_error(exc, "self_practice_committed"):
@@ -1405,7 +1405,7 @@ async def trigger_regrade(
     # prior versions are KEPT; the BG grader INSERTs the next version and advances
     # current_version on success. (status flips to 'grading' below, which also
     # serializes a concurrent regrade → the 2nd sees 'grading' → 409, not 500.)
-    n_live = essay_service.live_version_count(str(essay_id))
+    n_live = await asyncio.to_thread(lambda: essay_service.live_version_count(str(essay_id)))
     if n_live >= essay_service.MAX_VERSIONS:
         raise HTTPException(
             status_code=409,
@@ -1441,7 +1441,7 @@ async def trigger_regrade(
     )
     try:
         claimed = (
-            supabase_admin.table("writing_essays")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .update({
                 "status":             "grading",
                 "regrade_count":      new_count,
@@ -1461,7 +1461,7 @@ async def trigger_regrade(
             # này cả hai cùng ghi 'grading' và cùng xếp job ⇒ chấm 2 lần
             # (báo cáo săn lỗi B1-15).
             .eq("status", essay["status"])
-            .execute()
+            .execute())
         )
     except Exception as exc:
         _logger.error("[admin-writing] regrade update failed: %s", exc, exc_info=True)
@@ -1478,7 +1478,7 @@ async def trigger_regrade(
     # submit path use.
     note_writing_mutation(str(essay_id))
     try:
-        job_info = essay_service.schedule_grading_job(
+        job_info = await asyncio.to_thread(lambda: essay_service.schedule_grading_job(
             essay_id       = str(essay_id),
             analysis_level = effective_level,
             selected_model = regrade_model,
@@ -1487,7 +1487,7 @@ async def trigger_regrade(
             # attempts are exhausted (the in-memory restore_status_on_fail below
             # only covers the live BG task, not an out-of-process reaper takeover).
             restore_status = essay.get("status"),
-        )
+        ))
     except Exception:
         # Báo cáo săn lỗi B1-21: không có job ⇒ không reaper nào trả status
         # về, bài kẹt 'grading' và mọi lần chấm lại sau đều 409.
@@ -1577,7 +1577,7 @@ async def get_student_summary(
     """
     await require_admin(authorization)
 
-    return essay_service.get_student_summary(str(student_id))
+    return await asyncio.to_thread(lambda: essay_service.get_student_summary(str(student_id)))
 
 
 # ── Sprint 19.3 — independent-grading file extract ────────────────────
