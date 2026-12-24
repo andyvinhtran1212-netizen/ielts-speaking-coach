@@ -206,6 +206,7 @@ def list_open_exams_context(user_id: str) -> dict:
     live = live_sitting_for_user(user_id)
     out = []
     mine_exam_id = str(live["mock_exam_id"]) if live else None
+    my_cohort_ids: set[str] | None = None
     for e in (resp.data or []):
         # A student's OWN in-progress exam always stays listed, even once it
         # fails the new-entry gates. The admin closing the live toggle to block
@@ -239,8 +240,18 @@ def list_open_exams_context(user_id: str) -> dict:
             # this stops the button from ever being shown.
             if (e.get("active_section") or "not_started") == "done":
                 continue
-            if e.get("cohort_id") and not _user_in_cohort(user_id, e["cohort_id"]):
-                continue
+            if e.get("cohort_id"):
+                # Mục 857 · D-1091: resolve the learner's active cohorts once per call.
+                if my_cohort_ids is None:
+                    from services.class_membership_service import active_cohort_ids_for_student
+                    students = (supabase_admin.table("students").select("id, cohort_id")
+                                .eq("user_id", str(user_id)).limit(1).execute().data) or []
+                    my_cohort_ids = (
+                        set(active_cohort_ids_for_student(supabase_admin, students[0]))
+                        if students else set()
+                    )
+                if str(e["cohort_id"]) not in my_cohort_ids:
+                    continue
         row = {k: v for k, v in e.items()
                if k not in ("cohort_id", "is_open", "active_section")}
         blocked = bool(live and str(live.get("mock_exam_id")) != eid)
