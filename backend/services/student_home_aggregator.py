@@ -243,7 +243,8 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         try:
             groups = full_test_resume_groups(sb, user_id, [attempt_id], now)
             latest_resumable = groups.get(attempt_id) is not None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 — the rest of the Speaking card stays usable
+            logger.warning("[home] Full Test resume lookup failed: %s", type(exc).__name__)
             latest_resumable = False
     latest_completed_viewable = bool(
         latest and _is_viewable_completed_speaking_session(latest)
