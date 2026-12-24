@@ -310,7 +310,17 @@ export class RoomFakeServer {
   quizSnapshot() {
     const rawAttempts = this.progressBodies.flatMap((b) => (Array.isArray(b.attempts) ? b.attempts : []));
     const attempts = this.dropLastWrite && rawAttempts.length > 0 ? rawAttempts.slice(0, -1) : rawAttempts;
-    const wordStats = this.progressBodies.flatMap((b) => (Array.isArray(b.word_stats) ? b.word_stats : []));
+    const rawWordStats = this.progressBodies.flatMap((b) => (Array.isArray(b.word_stats) ? b.word_stats : []));
+    const wordStatsByKey = {};
+    for (const row of rawWordStats) {
+      if (row && typeof row === 'object') {
+        const key = String(row.item_key ?? row.word ?? row.qid ?? JSON.stringify(row));
+        wordStatsByKey[key] = structuredClone(row);
+      }
+    }
+    const writePathSet = [...new Set(
+      this.writes.map((w) => `${w.method} ${String(w.url).replace(/^https?:\/\/[^/]+/, '')}`),
+    )].sort();
     const finalPerQ = {};
     for (const [k, v] of this.canonicalAnswers.entries()) {
       finalPerQ[k] = {
@@ -321,8 +331,10 @@ export class RoomFakeServer {
     return {
       sessionCreates: this.sessionCreates.length,
       attempts,
-      wordStatsCount: wordStats.length,
-      latestWordStats: wordStats.slice(-5),
+      wordStatsCount: rawWordStats.length,
+      wordStatsByKey,
+      latestWordStats: rawWordStats.slice(-5),
+      writePaths: writePathSet,
       finalPerQ,
       endBodies: this.endBodies,
     };
@@ -339,18 +351,42 @@ function canonicalEndBody(body) {
   return rest;
 }
 
+function canonicalWordStatsMap(map) {
+  const out = {};
+  for (const key of Object.keys(map || {}).sort()) {
+    const row = map[key];
+    if (!row || typeof row !== 'object') {
+      out[key] = row;
+      continue;
+    }
+    const { updated_at: _ua, last_seen_at: _ls, ...rest } = row;
+    out[key] = rest;
+  }
+  return out;
+}
+
 export function compareQuizSnapshots(label, oldSnap, newSnap, { oldRendered, newRendered, oldFeedback, newFeedback } = {}) {
   const diffs = [];
-  const oldAtts = oldSnap.attempts.map(canonicalAttempt);
-  const newAtts = newSnap.attempts.map(canonicalAttempt);
+  const oldAtts = (oldSnap.attempts || []).map(canonicalAttempt);
+  const newAtts = (newSnap.attempts || []).map(canonicalAttempt);
   if (JSON.stringify(oldAtts) !== JSON.stringify(newAtts)) {
-    diffs.push({ dim: 'final_attempts', detail: `${label}: old=${oldAtts.length} vs new=${newAtts.length}` });
+    diffs.push({ dim: 'final_attempts', detail: `${label}: old=${JSON.stringify(oldAtts).slice(0, 120)} vs new=${JSON.stringify(newAtts).slice(0, 120)}` });
   }
   if (JSON.stringify(oldSnap.finalPerQ) !== JSON.stringify(newSnap.finalPerQ)) {
     diffs.push({ dim: 'final_state', detail: `${label}: canonical per-question state differs` });
   }
-  const oldEnds = oldSnap.endBodies.map(canonicalEndBody);
-  const newEnds = newSnap.endBodies.map(canonicalEndBody);
+  const oldWs = canonicalWordStatsMap(oldSnap.wordStatsByKey);
+  const newWs = canonicalWordStatsMap(newSnap.wordStatsByKey);
+  if (JSON.stringify(oldWs) !== JSON.stringify(newWs) || (oldSnap.wordStatsCount > 0) !== (newSnap.wordStatsCount > 0)) {
+    diffs.push({ dim: 'word_stats', detail: `${label}: old_count=${oldSnap.wordStatsCount} vs new_count=${newSnap.wordStatsCount}` });
+  }
+  const oldPaths = [...new Set(oldSnap.writePaths || [])].sort();
+  const newPaths = [...new Set(newSnap.writePaths || [])].sort();
+  if (JSON.stringify(oldPaths) !== JSON.stringify(newPaths)) {
+    diffs.push({ dim: 'write_paths', detail: `${label}: old=${oldPaths.join(',')} vs new=${newPaths.join(',')}` });
+  }
+  const oldEnds = (oldSnap.endBodies || []).map(canonicalEndBody);
+  const newEnds = (newSnap.endBodies || []).map(canonicalEndBody);
   if (JSON.stringify(oldEnds) !== JSON.stringify(newEnds)) {
     diffs.push({ dim: 'write_set_end', detail: `${label}: /end payload differs` });
   }
@@ -361,7 +397,7 @@ export function compareQuizSnapshots(label, oldSnap, newSnap, { oldRendered, new
     diffs.push({ dim: 'milestone_feedback', detail: `${label}: per-question grading feedback differs` });
   }
   if (oldRendered && newRendered && JSON.stringify(oldRendered) !== JSON.stringify(newRendered)) {
-    diffs.push({ dim: 'rendered_options', detail: `${label}: rendered question/options/audio differ` });
+    diffs.push({ dim: 'rendered_ui', detail: `${label}: rendered question/options/hint/audio/image differ` });
   }
   return diffs;
 }
@@ -375,6 +411,11 @@ export function compareFlashcardSnapshots(oldServer, newServer) {
   const newRatings = newServer.persistedReviews.map((r) => `${r.cardId}:${r.rating}`);
   if (JSON.stringify(oldRatings) !== JSON.stringify(newRatings)) {
     diffs.push({ dim: 'final_review_ratings', detail: `old=${oldRatings.join(',')} vs new=${newRatings.join(',')}` });
+  }
+  const oldPaths = [...new Set(oldServer.reviewRequests.map((r) => `POST /api/flashcards/${r.cardId}/review`))].sort();
+  const newPaths = [...new Set(newServer.reviewRequests.map((r) => `POST /api/flashcards/${r.cardId}/review`))].sort();
+  if (JSON.stringify(oldPaths) !== JSON.stringify(newPaths)) {
+    diffs.push({ dim: 'write_paths', detail: `old=${oldPaths.join(',')} vs new=${newPaths.join(',')}` });
   }
   return diffs;
 }

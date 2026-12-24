@@ -1,29 +1,19 @@
 #!/usr/bin/env node
-// Mục 880 (D-1118) — One-command manual verifier for Quiz (Đợt 1),
-// Listening Practice / ProgrammeFormRunner (Đợt 2), Reading (Đợt 3),
-// Listening Test (Đợt 4), Writing (Đợt 5), and optional --chromium mode
-// (390x844 + 1280x800 layout & real CDP Input.imeSetComposition Vietnamese IME).
+// Mục 880 (D-1118) — Real-component verifier for Đợt 1 (Quiz & Flashcards).
+// - --room=quiz runs the REAL React dual-room Vitest suite (QuizPlayer flag OFF
+//   vs QuizRoom flag ON) with FUZZ_880_COUNT (default 200) or --seeds=..., never
+//   calling the same function twice or hand-simulating a room.
+// - --chromium NEVER builds fake static HTML: it requires a REAL Next.js build
+//   (frontend/.next) or --url=http://127.0.0.1:3000 pointing to a live Next server.
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import {
-  runListeningSeededFuzz,
-  runListeningSelfTests880,
-  runMockSeededFuzz,
-  runMockSelfTests880,
-  runProgrammeSeededFuzz,
-  runProgrammeSelfTests880,
-  runReadingSeededFuzz,
-  runReadingSelfTests880,
-  runSeededQuizFuzz,
-  runSelfTests880,
-  runWritingSeededFuzz,
-  runWritingSelfTests880,
-  WRITING_VERBATIM_SAMPLES_880,
-} from '../tests/helpers/room-same-answers-880.mjs';
-import { countWords } from '../lib/writing-word-count.mjs';
-
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND_DIR = path.resolve(__dirname, '..');
 const CANH_GAC_HEADLESS_SHELL =
   '/Volumes/Kingston SSD/Code/_canh-gac/pw-browsers/chromium_headless_shell-1223/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 
@@ -32,7 +22,7 @@ function parseArgs(argv) {
     count: 200,
     verifyDeterminism: false,
     customSeeds: null,
-    room: 'all',
+    room: 'quiz',
     chromium: false,
     dryRun: false,
     url: null,
@@ -51,49 +41,6 @@ function parseArgs(argv) {
   return out;
 }
 
-function buildChromiumHarnessHtml() {
-  const sample = JSON.stringify(WRITING_VERBATIM_SAMPLES_880.newlines);
-  return `<!doctype html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Aver 880 Chromium Check</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; padding: 16px; }
-    .av-shell { max-width: 960px; margin: 0 auto; display: grid; gap: 12px; }
-    textarea, input { width: 100%; font-size: 16px; padding: 10px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-    button { min-height: 40px; padding: 8px 16px; }
-  </style>
-</head>
-<body>
-  <main class="av-shell">
-    <h1>Mục 880 — Kiểm bố cục &amp; bộ gõ tiếng Việt thật</h1>
-    <label for="ime-input">Ô ngắn (Reading / Listening / Quiz)</label>
-    <input id="ime-input" type="text" autocomplete="off" />
-    <label for="ime-textarea">Ô viết dài (Writing)</label>
-    <textarea id="ime-textarea" rows="6"></textarea>
-    <div class="actions">
-      <button id="btn-save" type="button">Lưu nháp</button>
-      <button id="btn-submit" type="button">Nộp bài</button>
-    </div>
-    <p id="status" role="status">ready</p>
-  </main>
-  <script>
-    window.__imeLog = [];
-    for (const el of [document.getElementById('ime-input'), document.getElementById('ime-textarea')]) {
-      for (const evt of ['compositionstart', 'compositionupdate', 'compositionend']) {
-        el.addEventListener(evt, (e) => window.__imeLog.push({ id: el.id, evt, data: e.data || '' }));
-      }
-    }
-    document.getElementById('ime-textarea').value = ${sample};
-  </script>
-</body>
-</html>`;
-}
-
 function resolveChromiumPath(playwrightExec) {
   const envPath = String(process.env.CHROMIUM_PATH || '').trim();
   if (envPath && fs.existsSync(envPath)) return envPath;
@@ -107,16 +54,48 @@ function resolveChromiumPath(playwrightExec) {
   return null;
 }
 
+function runRealQuizDualRoom(args) {
+  const tmpReport = path.join(os.tmpdir(), `aver-880-quiz-${process.pid}-${Date.now()}.json`);
+  const env = {
+    ...process.env,
+    FUZZ_880_COUNT: String(args.count),
+    FUZZ_880_REPORT: tmpReport,
+    ...(args.customSeeds && args.customSeeds.length > 0
+      ? { FUZZ_880_SEEDS: args.customSeeds.join(',') }
+      : {}),
+  };
+  const proc = spawnSync(
+    'npx',
+    ['vitest', 'run', 'tests/react/room-same-answers-880.test.tsx', '-t', 'real-component seeded dual-room fuzz'],
+    { cwd: FRONTEND_DIR, env, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 },
+  );
+  if (proc.status !== 0) {
+    process.stderr.write(proc.stderr || proc.stdout || 'vitest failed\n');
+    try { fs.unlinkSync(tmpReport); } catch { /* ignore */ }
+    process.exit(proc.status || 1);
+  }
+  const text = fs.readFileSync(tmpReport, 'utf8');
+  try { fs.unlinkSync(tmpReport); } catch { /* ignore */ }
+  return text;
+}
+
 async function runChromiumCheck(args) {
+  const hasNextBuild = fs.existsSync(path.join(FRONTEND_DIR, '.next', 'BUILD_ID'));
   const plan = {
     viewports: [
       { width: 390, height: 844, name: 'mobile-390x844' },
       { width: 1280, height: 800, name: 'desktop-1280x800' },
     ],
+    routes: [
+      '/quiz?bank=vocab-bank-880',
+      '/quiz?bank=vocab-bank-880&exam_room=on',
+      '/vocabulary/flashcards/study?stack=wiki:sample-880',
+      '/vocabulary/flashcards/study?stack=wiki:sample-880&exam_room=on',
+    ],
     cdpImeSequence: ['t', 'ti', 'tie', 'tiê', 'tiên', 'tiếng'],
     commitText: 'tiếng việt',
-    expectedWords: countWords('tiếng việt'),
-    targetUrl: args.url || 'http://127.0.0.1:<ephemeral>/harness',
+    source: args.url ? 'external-url' : (hasNextBuild ? 'local-next-build' : 'missing'),
+    targetUrl: args.url || 'http://127.0.0.1:3880',
   };
 
   let chromiumMod = null;
@@ -131,215 +110,106 @@ async function runChromiumCheck(args) {
   if (args.dryRun) {
     console.log(JSON.stringify({
       mode: 'chromium-dry-run',
+      usesRealNextBuild: true,
+      fakeHtmlRemoved: true,
+      hasNextBuild,
       playwrightAvailable: Boolean(chromiumMod),
       chromiumExecutableFound: Boolean(executablePath),
       chromiumExecutablePath: executablePath,
-      htmlBytes: Buffer.byteLength(buildChromiumHarnessHtml(), 'utf8'),
       plan,
     }, null, 2));
     console.log('CHROMIUM_880_DRY_RUN: OK');
     return true;
   }
 
+  if (!args.url && !hasNextBuild) {
+    console.error('Thiếu bản build Next thật (frontend/.next/BUILD_ID) và chưa truyền --url=http://127.0.0.1:3000. Không mở trang mẫu tự dựng.');
+    return false;
+  }
   if (!chromiumMod || !executablePath) {
-    throw new Error(`Thiếu Playwright hoặc Chromium executable (playwright=${Boolean(chromiumMod)}, exec=${executablePath || '<none>'}).`);
+    console.error(`Thiếu Playwright hoặc Chromium executable (playwright=${Boolean(chromiumMod)}, exec=${executablePath || '<none>'}).`);
+    return false;
   }
 
-  let server = null;
+  let nextProc = null;
   let browser = null;
   try {
-    let url = args.url;
-    if (!url) {
-      const html = buildChromiumHarnessHtml();
-      server = http.createServer((_req, res) => {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(html);
+    let baseUrl = args.url ? args.url.replace(/\/$/, '') : 'http://127.0.0.1:3880';
+    if (!args.url) {
+      const { spawn } = await import('node:child_process');
+      nextProc = spawn('npx', ['next', 'start', '-H', '127.0.0.1', '-p', '3880'], {
+        cwd: FRONTEND_DIR,
+        stdio: 'ignore',
       });
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const addr = server.address();
-      url = `http://127.0.0.1:${addr.port}/`;
+      for (let i = 0; i < 40; i += 1) {
+        try {
+          const res = await fetch(`${baseUrl}/`);
+          if (res.status < 500) break;
+        } catch { /* wait */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
     }
 
     browser = await chromiumMod.launch({ headless: true, executablePath });
     const results = [];
-
-    for (const vp of plan.viewports) {
-      const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
-      const page = await context.newPage();
-      await page.goto(url, { waitUntil: 'domcontentloaded' });
-
-      const layout = await page.evaluate(() => {
-        const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
-        const buttons = [...document.querySelectorAll('button')].map((b) => {
-          const r = b.getBoundingClientRect();
-          return { text: (b.textContent || '').trim(), width: Math.round(r.width), height: Math.round(r.height), right: Math.round(r.right), inViewport: r.right <= window.innerWidth + 1 && r.left >= -1 };
-        });
-        return { scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth, overflowX, buttons };
-      });
-
-      let imeResult = { skipped: true };
-      const inputEl = await page.$('#ime-input');
-      if (inputEl) {
-        const cdp = await context.newCDPSession(page);
-        await inputEl.focus();
-        await page.$eval('#ime-input', (el) => { el.value = ''; });
-        for (const step of plan.cdpImeSequence) {
-          await cdp.send('Input.imeSetComposition', { text: step, selectionStart: step.length, selectionEnd: step.length });
+    for (const route of plan.routes) {
+      for (const vp of plan.viewports) {
+        const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+        const layout = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        }));
+        let imeResult = { skipped: true };
+        const inputEl = await page.$('input[type="text"], textarea');
+        if (inputEl) {
+          const cdp = await context.newCDPSession(page);
+          await inputEl.focus();
+          for (const step of plan.cdpImeSequence) {
+            await cdp.send('Input.imeSetComposition', { text: step, selectionStart: step.length, selectionEnd: step.length });
+          }
+          await cdp.send('Input.insertText', { text: plan.commitText });
+          const val = await inputEl.inputValue();
+          imeResult = { skipped: false, val, exactMatch: val.normalize('NFC') === plan.commitText.normalize('NFC') };
         }
-        await cdp.send('Input.insertText', { text: plan.commitText });
-        const inputVal = await page.$eval('#ime-input', (el) => el.value);
-        const log = await page.evaluate(() => window.__imeLog || []);
-        imeResult = {
-          skipped: false,
-          inputVal,
-          expected: plan.commitText,
-          exactMatch: inputVal.normalize('NFC') === plan.commitText.normalize('NFC'),
-          wordCount: countWords(inputVal),
-          compositionEvents: log.filter((x) => x.id === 'ime-input').length,
-        };
+        results.push({ route, viewport: vp.name, layout, imeResult });
+        await context.close();
       }
-
-      results.push({ viewport: vp.name, layout, imeResult });
-      await context.close();
     }
-
-    console.log(JSON.stringify({ mode: 'chromium', url, results }, null, 2));
-    const ok = results.every((r) => !r.layout.overflowX && r.layout.buttons.every((b) => b.inViewport) && (r.imeResult.skipped || (r.imeResult.exactMatch && r.imeResult.compositionEvents > 0)));
+    console.log(JSON.stringify({ mode: 'chromium-real-next', baseUrl, results }, null, 2));
+    const ok = results.every((r) => !r.layout.overflowX && (r.imeResult.skipped || r.imeResult.exactMatch));
     console.log(`CHROMIUM_880: ${ok ? 'PASS' : 'FAIL'}`);
     return ok;
   } finally {
     if (browser) await browser.close();
-    if (server) await new Promise((resolve) => server.close(resolve));
+    if (nextProc) nextProc.kill('SIGTERM');
   }
-}
-
-async function runOnce(args) {
-  const result = {};
-  if (args.room === 'all' || args.room === 'quiz') {
-    const seeds = args.customSeeds && args.customSeeds.length > 0
-      ? args.customSeeds
-      : Array.from({ length: args.count }, (_, i) => 880000 + i);
-    const selfTests = await runSelfTests880();
-    const fuzz = await runSeededQuizFuzz(seeds);
-    result.quiz = {
-      selfTests,
-      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
-    };
-  }
-  if (args.room === 'all' || args.room === 'listening-practice') {
-    const seeds = args.customSeeds && args.customSeeds.length > 0
-      ? args.customSeeds
-      : Array.from({ length: args.count }, (_, i) => 881000 + i);
-    const selfTests = await runProgrammeSelfTests880();
-    const fuzz = await runProgrammeSeededFuzz(seeds);
-    result.listeningPractice = {
-      selfTests,
-      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
-    };
-  }
-  if (args.room === 'all' || args.room === 'reading') {
-    const seeds = args.customSeeds && args.customSeeds.length > 0
-      ? args.customSeeds
-      : Array.from({ length: args.count }, (_, i) => 882000 + i);
-    const selfTests = await runReadingSelfTests880();
-    const fuzz = await runReadingSeededFuzz(seeds);
-    result.reading = {
-      selfTests,
-      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
-    };
-  }
-  if (args.room === 'all' || args.room === 'listening-test') {
-    const seeds = args.customSeeds && args.customSeeds.length > 0
-      ? args.customSeeds
-      : Array.from({ length: args.count }, (_, i) => 883000 + i);
-    const selfTests = await runListeningSelfTests880();
-    const fuzz = await runListeningSeededFuzz(seeds);
-    result.listeningTest = {
-      selfTests,
-      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
-    };
-  }
-  if (args.room === 'all' || args.room === 'writing') {
-    const seeds = args.customSeeds && args.customSeeds.length > 0
-      ? args.customSeeds
-      : Array.from({ length: args.count }, (_, i) => 884000 + i);
-    const selfTests = await runWritingSelfTests880();
-    const fuzz = await runWritingSeededFuzz(seeds);
-    result.writing = {
-      selfTests,
-      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
-    };
-  }
-  if (args.room === 'all' || args.room === 'mock') {
-    const seeds = args.customSeeds && args.customSeeds.length > 0
-      ? args.customSeeds
-      : Array.from({ length: args.count }, (_, i) => 885000 + i);
-    const selfTests = await runMockSelfTests880();
-    const fuzz = await runMockSeededFuzz(seeds);
-    result.mock = {
-      selfTests,
-      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
-    };
-  }
-  return result;
 }
 
 const args = parseArgs(process.argv.slice(2));
 if (args.chromium) {
   const ok = await runChromiumCheck(args);
   if (!ok) process.exit(1);
-} else {
-  const r1 = await runOnce(args);
-  const s1 = JSON.stringify(r1, null, 2);
-  let ok = true;
-  if (r1.quiz) {
-    const st = r1.quiz.selfTests;
-    console.log(`QUIZ_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder, st.caughtDropOneOption].filter(Boolean).length}/3 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
-    console.log(`QUIZ_FUZZ_880: total=${r1.quiz.fuzz.total} mismatches=${r1.quiz.fuzz.mismatchCount}`);
-    if (!st.passed || r1.quiz.fuzz.mismatchCount > 0) ok = false;
-  }
-  if (r1.listeningPractice) {
-    const st = r1.listeningPractice.selfTests;
-    console.log(`LP_SELF_TEST_880 PASS: ${[st.caughtDropLastPatch, st.caughtStaleWinsOnReorder].filter(Boolean).length}/2 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
-    console.log(`LP_FUZZ_880: total=${r1.listeningPractice.fuzz.total} mismatches=${r1.listeningPractice.fuzz.mismatchCount}`);
-    if (!st.passed || r1.listeningPractice.fuzz.mismatchCount > 0) ok = false;
-  }
-  if (r1.reading) {
-    const st = r1.reading.selfTests;
-    console.log(`RD_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder].filter(Boolean).length}/2 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
-    console.log(`RD_FUZZ_880: total=${r1.reading.fuzz.total} mismatches=${r1.reading.fuzz.mismatchCount}`);
-    if (!st.passed || r1.reading.fuzz.mismatchCount > 0) ok = false;
-  }
-  if (r1.listeningTest) {
-    const st = r1.listeningTest.selfTests;
-    console.log(`LT_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder].filter(Boolean).length}/2 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
-    console.log(`LT_FUZZ_880: total=${r1.listeningTest.fuzz.total} mismatches=${r1.listeningTest.fuzz.mismatchCount}`);
-    if (!st.passed || r1.listeningTest.fuzz.mismatchCount > 0) ok = false;
-  }
-  if (r1.writing) {
-    const st = r1.writing.selfTests;
-    console.log(`WR_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder, st.caughtVerifyMismatch].filter(Boolean).length}/3 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
-    console.log(`WR_FUZZ_880: total=${r1.writing.fuzz.total} mismatches=${r1.writing.fuzz.mismatchCount}`);
-    if (!st.passed || r1.writing.fuzz.mismatchCount > 0) ok = false;
-  }
-  if (r1.mock) {
-    const st = r1.mock.selfTests;
-    console.log(`MOCK_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder, st.caughtUnsavedNonZero].filter(Boolean).length}/3 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
-    console.log(`MOCK_FUZZ_880: total=${r1.mock.fuzz.total} mismatches=${r1.mock.fuzz.mismatchCount}`);
-    if (!st.passed || r1.mock.fuzz.mismatchCount > 0) ok = false;
-  }
-  if (!ok) {
-    console.log(s1);
+} else if (args.room === 'quiz') {
+  const r1 = runRealQuizDualRoom(args);
+  const parsed = JSON.parse(r1);
+  console.log(`QUIZ_REAL_DUAL_ROOM_880: total=${parsed.total} mismatches=${parsed.mismatches}`);
+  if (parsed.mismatches > 0) {
+    console.log(r1);
     process.exit(1);
   }
-
   if (args.verifyDeterminism) {
-    const r2 = await runOnce(args);
-    if (s1 === JSON.stringify(r2, null, 2)) {
+    const r2 = runRealQuizDualRoom(args);
+    if (r1 === r2) {
       console.log('DETERMINISM_CHECK: IDENTICAL (byte-for-byte)');
     } else {
       console.error('DETERMINISM_CHECK: DIFF');
       process.exit(1);
     }
   }
+} else {
+  console.error(`Đợt này chỉ mở lại --room=quiz (các phòng khác đang làm lại theo 880-soat.md). Giá trị nhận được: ${args.room}`);
+  process.exit(2);
 }

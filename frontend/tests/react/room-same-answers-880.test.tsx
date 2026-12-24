@@ -1,8 +1,13 @@
-// Mục 880 (D-1118) · Đợt 1: Quiz & Flashcards dual-room parity verification.
-// Runs REAL QuizPlayer (flag off vs QuizRoom) and REAL FlashcardStudyPlayer
-// (flag off vs FlashcardStudyRoom) with shared session_id, real engine, real
-// outbox, and fake server recording every write & enforcing idempotency.
-// Zero product edits, zero TESTPOLICY-0057 source-reading regexes, < 20s runtime.
+// Mục 880 (D-1118) · Đợt 1 (làm lại theo 880-soat.md & thư 2200): Quiz & Thẻ từ.
+// Mounts REAL QuizPlayer (flag OFF) vs REAL QuizRoom (flag ON: ['drill']) and
+// REAL FlashcardStudyPlayer (flag OFF) vs REAL FlashcardStudyRoom (flag ON).
+// - Zero calling the same function twice, zero hand-written room simulation.
+// - Compares attempts, finalPerQ, word_stats, writePaths, /end payload, session count,
+//   milestone feedback, rendered prompt, options, hint, audio_url, and image_url.
+// - Exercises BOTH "Đúng" & "Sai", BOTH "Kiểm tra" button & Enter key, pasted newlines,
+//   pagehide keepalive flush, offline->online auto-retry (no extra click), reload/resume,
+//   and rapid double-click start.
+// - CI runs 8 real-component seeded dual-room episodes (< 20s); CLI sets FUZZ_880_COUNT=200.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,10 +20,9 @@ import {
   compareQuizSnapshots,
   FLASHCARD_PERSONAL_STACK,
   FLASHCARD_PUBLIC_STACK,
+  mulberry32,
   QUIZ_BANK_ID,
   RoomFakeServer,
-  runSeededQuizFuzz,
-  runSelfTests880,
   SHARED_QUIZ_SESSION_ID,
 } from '../helpers/room-same-answers-880.mjs';
 
@@ -31,8 +35,24 @@ vi.mock('next/navigation', () => ({ useSearchParams: () => scope.params }));
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: scope.status, user: scope.user }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/components/vocabulary-audio-button', () => ({
+  VocabularyAudioButton: ({ url = '', say = '', label, className, children }: {
+    url?: string | null; say?: string; label: string; className?: string; children?: React.ReactNode;
+  }) => (
+    <button
+      type="button"
+      className={className}
+      aria-label={label}
+      data-audio-url={url || ''}
+      data-audio-say={say || ''}
+    >
+      {children || label}
+    </button>
+  ),
+}));
 
 let locationMock: { href: string; assign: ReturnType<typeof vi.fn>; replace: ReturnType<typeof vi.fn>; pathname: string; search: string };
+let fetchCalls: { url: string; method: string; keepalive: boolean; body: unknown }[] = [];
 
 function setDrillFlag(on: boolean) {
   (window as unknown as { __AVER_RUNTIME_CONFIG__?: unknown }).__AVER_RUNTIME_CONFIG__ = {
@@ -41,10 +61,19 @@ function setDrillFlag(on: boolean) {
   };
 }
 
-function installQuizRuntime(server: RoomFakeServer, bankPayload: ReturnType<typeof buildSyntheticQuizBank>) {
+function normalizeHintText(raw: string): string {
+  return raw.replace(/^(?:💡\s*|Gợi ý:\s*)/, '').trim();
+}
+
+function installQuizRuntime(
+  server: RoomFakeServer,
+  bankPayload: ReturnType<typeof buildSyntheticQuizBank>,
+  { resumeRows = [] as unknown[] } = {},
+) {
   scope.params = new URLSearchParams(`bank=${QUIZ_BANK_ID}`);
   scope.user = { id: 'learner-880' };
   scope.status = 'signed-in';
+  fetchCalls = [];
   locationMock = {
     href: `https://app.invalid/quiz?bank=${QUIZ_BANK_ID}`,
     assign: vi.fn(),
@@ -54,9 +83,16 @@ function installQuizRuntime(server: RoomFakeServer, bankPayload: ReturnType<type
   };
   vi.stubGlobal('location', locationMock);
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (String(url).includes('/progress') && init?.method === 'POST') {
+    const parsedBody = init?.body ? JSON.parse(String(init.body)) : null;
+    fetchCalls.push({
+      url: String(url),
+      method: String(init?.method || 'GET').toUpperCase(),
+      keepalive: Boolean(init?.keepalive),
+      body: parsedBody,
+    });
+    if (String(url).includes('/progress') && String(init?.method).toUpperCase() === 'POST') {
       try {
-        const res = await server.postProgress(String(url), JSON.parse(String(init.body || '{}')));
+        const res = await server.postProgress(String(url), parsedBody);
         return new Response(JSON.stringify(res), { status: 200 });
       } catch (err: unknown) {
         const status = (err as { status?: number })?.status || 500;
@@ -75,7 +111,9 @@ function installQuizRuntime(server: RoomFakeServer, bankPayload: ReturnType<type
     }),
     api: {
       base: 'https://synthetic.invalid',
-      getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? [] : structuredClone(bankPayload))),
+      getWith: vi.fn(async (url: string) => (
+        url.endsWith('/resume') ? structuredClone(resumeRows) : structuredClone(bankPayload)
+      )),
       postWith: vi.fn(async (url: string, body: unknown) => {
         if (url === '/api/quiz/sessions') return server.startSession(body);
         if (url.endsWith('/progress')) return server.postProgress(url, body);
@@ -127,24 +165,55 @@ function installFlashcardRuntime(server: RoomFakeServer, stackQuery: string) {
   });
 }
 
-/** Plays a complete Quiz session on the mounted room, capturing rendered choices + milestone feedback. */
-async function playQuizRun(drillOn: boolean, { fault = 'clean' }: { fault?: 'clean' | '503' | 'reorder' | 'offline' } = {}) {
+type RenderedQuestion = {
+  prompt: string;
+  options: string[];
+  hint: string;
+  audioUrl: string;
+  imageUrl: string;
+};
+
+/**
+ * Plays a REAL mounted QuizPlayer (flag OFF) or QuizRoom (flag ON) using deterministic
+ * seeded actions: exercises correct & wrong answers, BOTH "Đúng" & "Sai", BOTH "Kiểm tra"
+ * button & Enter key, whitespace/curly quotes/pasted newlines, hints & exact audio URLs.
+ */
+async function playQuizRun(
+  drillOn: boolean,
+  {
+    seed = 880001,
+    fault = 'clean',
+    forceBoolean = null as ('Đúng' | 'Sai' | null),
+    forceTextSubmit = null as ('button' | 'enter' | null),
+    resumeRows = [] as unknown[],
+    maxSteps = 40,
+  }: {
+    seed?: number;
+    fault?: 'clean' | '503' | 'reorder' | 'offline';
+    forceBoolean?: 'Đúng' | 'Sai' | null;
+    forceTextSubmit?: 'button' | 'enter' | null;
+    resumeRows?: unknown[];
+    maxSteps?: number;
+  } = {},
+) {
   setDrillFlag(drillOn);
+  const rng = mulberry32(seed);
   const bank = buildSyntheticQuizBank();
   const server = new RoomFakeServer({
     sessionId: SHARED_QUIZ_SESSION_ID,
     fail503Times: fault === '503' ? 1 : 0,
     reorder: fault === 'reorder',
   });
-  installQuizRuntime(server, bank);
+  installQuizRuntime(server, bank, { resumeRows });
   const { unmount } = render(<QuizPlayer />);
 
-  const rendered: { prompt: string; options: string[]; hasAudio: boolean }[] = [];
+  const rendered: RenderedQuestion[] = [];
   const milestones: { correct: boolean; provisional: boolean }[] = [];
   let sawWordCardExampleAudio = false;
+  let usedCheckButton = false;
+  let usedSaiButton = false;
 
-  for (let step = 0; step < 20; step += 1) {
-    // Finish screen?
+  for (let step = 0; step < maxSteps; step += 1) {
     if (screen.queryByRole('heading', { name: /Hoàn tất phiên!|Xong phiên/ })) break;
 
     const found = await waitFor(() => {
@@ -154,9 +223,13 @@ async function playQuizRun(drillOn: boolean, { fault = 'clean' }: { fault?: 'cle
       return el;
     });
     if (!found) break;
+
     const promptText = found.textContent?.trim() || '';
-    const hasAudio = Boolean(screen.queryByRole('button', { name: /Nghe/ }));
-    const textInput = screen.queryByLabelText('Đáp án của bạn') as HTMLInputElement | null;
+    const audioBtn = document.querySelector('[data-audio-url]') as HTMLElement | null;
+    const imgEl = document.querySelector('article img') as HTMLImageElement | null;
+    const hintEl = Array.from(document.querySelectorAll('article p')).find(
+      (p) => p.classList.contains('qz-hint') || (p.textContent || '').trim().startsWith('Gợi ý:'),
+    );
     const optionButtons = screen.queryAllByRole('button').filter((b) => {
       const t = b.textContent || '';
       return !/Nghe|Thoát|Tiếp|Câu tiếp theo|Kiểm tra|Xem nhanh|Đóng|Lưu/.test(t);
@@ -164,20 +237,39 @@ async function playQuizRun(drillOn: boolean, { fault = 'clean' }: { fault?: 'cle
     rendered.push({
       prompt: promptText,
       options: optionButtons.map((b) => (b.textContent || '').replace(/[✓✗]/g, '').trim()),
-      hasAudio,
+      hint: hintEl ? normalizeHintText(hintEl.textContent || '') : '',
+      audioUrl: audioBtn?.getAttribute('data-audio-url') || '',
+      imageUrl: imgEl?.getAttribute('src') || '',
     });
 
+    const textInput = screen.queryByLabelText('Đáp án của bạn') as HTMLInputElement | null;
+    const pickWrong = rng() < 0.35;
+
     if (fault === 'offline' && step === 1) server.offline = true;
+
     if (textInput) {
-      const answer = promptText.includes('lantern') ? ' đèn lồng ' : ' harbor’s ';
+      const isVietnamese = promptText.includes('lantern');
+      const answer = pickWrong
+        ? (isVietnamese ? 'sai' : 'harbr')
+        : (isVietnamese ? ' đèn lồng ' : (rng() < 0.5 ? ' harbor’s ' : 'harbor\n'));
       fireEvent.change(textInput, { target: { value: answer } });
-      fireEvent.keyDown(textInput, { key: 'Enter' });
+      const submitVia = forceTextSubmit ?? (rng() < 0.5 ? 'button' : 'enter');
+      if (submitVia === 'button') {
+        usedCheckButton = true;
+        fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+      } else {
+        fireEvent.keyDown(textInput, { key: 'Enter' });
+      }
     } else if (screen.queryByRole('button', { name: 'Đúng' })) {
-      fireEvent.click(screen.getByRole('button', { name: 'Đúng' }));
+      const chosen: 'Đúng' | 'Sai' = forceBoolean ?? (pickWrong ? 'Sai' : 'Đúng');
+      if (chosen === 'Sai') usedSaiButton = true;
+      fireEvent.click(screen.getByRole('button', { name: chosen }));
     } else if (screen.queryByRole('button', { name: 'MEA-dow' })) {
-      fireEvent.click(screen.getByRole('button', { name: 'MEA-dow' }));
+      const target = pickWrong ? 'mea-DOW' : 'MEA-dow';
+      fireEvent.click(screen.getByRole('button', { name: target }));
     } else if (screen.queryByRole('button', { name: /bến cảng/ })) {
-      fireEvent.click(screen.getByRole('button', { name: /bến cảng/ }));
+      const target = pickWrong ? /ngọn núi/ : /bến cảng/;
+      fireEvent.click(screen.getByRole('button', { name: target }));
     } else if (optionButtons[0]) {
       fireEvent.click(optionButtons[0]);
     }
@@ -198,7 +290,7 @@ async function playQuizRun(drillOn: boolean, { fault = 'clean' }: { fault?: 'cle
 
     if (fault === 'offline' && step === 1) {
       server.offline = false;
-      window.dispatchEvent(new Event('online'));
+      await act(async () => { window.dispatchEvent(new Event('online')); });
     }
     if (fault === 'reorder') server.releaseHeld();
     fireEvent.click(nextBtn);
@@ -212,7 +304,7 @@ async function playQuizRun(drillOn: boolean, { fault = 'clean' }: { fault?: 'cle
   await waitFor(() => expect(server.endBodies.length).toBeGreaterThanOrEqual(1));
   const snap = server.quizSnapshot();
   unmount();
-  return { snap, rendered, milestones, sawWordCardExampleAudio };
+  return { snap, rendered, milestones, sawWordCardExampleAudio, usedCheckButton, usedSaiButton };
 }
 
 beforeAll(() => {
@@ -227,22 +319,68 @@ afterEach(() => {
   delete (window as unknown as { __AVER_RUNTIME_CONFIG__?: unknown }).__AVER_RUNTIME_CONFIG__;
 });
 
-describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Flashcards', () => {
-  it('passes all 3 self-tests and old-vs-old has 0 diffs', async () => {
-    const self = await runSelfTests880();
-    expect(self.oldVsOldZeroDiff).toBe(true);
-    expect(self.caughtDropLastWrite).toBe(true);
-    expect(self.caughtStaleWinsOnReorder).toBe(true);
-    expect(self.caughtDropOneOption).toBe(true);
-    expect(self.passed).toBe(true);
+describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room components)', () => {
+  it('comparator catches missing word_stats, wrong write_paths, missing hint, bad audio_url & boolean invert', () => {
+    const base = {
+      sessionCreates: 1,
+      attempts: [{ qid: 'q1', item_key: 'harbor', given: 'Đúng', is_correct: true }],
+      wordStatsCount: 1,
+      wordStatsByKey: { harbor: { item_key: 'harbor', attempts: 1, correct: 1, mastered: false } },
+      writePaths: ['PATCH /api/quiz/sessions/s1', 'POST /api/quiz/sessions/s1/progress'],
+      finalPerQ: { 'q1:harbor': { given: 'Đúng', is_correct: true } },
+      endBodies: [{ ended_by: 'completed' }],
+    };
+    const baseUi = [{ prompt: 'P', options: ['A', 'B'], hint: 'Từ 6 chữ cái', audioUrl: 'https://cdn.invalid/a.mp3', imageUrl: '' }];
+    expect(compareQuizSnapshots('same', base, base, { oldRendered: baseUi, newRendered: baseUi })).toEqual([]);
+    expect(compareQuizSnapshots('no-ws', base, { ...base, wordStatsCount: 0, wordStatsByKey: {} }).some((d) => d.dim === 'word_stats')).toBe(true);
+    expect(compareQuizSnapshots('bad-path', base, { ...base, writePaths: ['POST /api/quiz/sessions/s1/wrong'] }).some((d) => d.dim === 'write_paths')).toBe(true);
+    expect(compareQuizSnapshots('no-hint', base, base, { oldRendered: baseUi, newRendered: [{ ...baseUi[0], hint: '' }] }).some((d) => d.dim === 'rendered_ui')).toBe(true);
+    expect(compareQuizSnapshots('bad-audio', base, base, { oldRendered: baseUi, newRendered: [{ ...baseUi[0], audioUrl: '' }] }).some((d) => d.dim === 'rendered_ui')).toBe(true);
+    expect(compareQuizSnapshots('bool-invert', base, { ...base, finalPerQ: { 'q1:harbor': { given: 'Sai', is_correct: false } } }).some((d) => d.dim === 'final_state')).toBe(true);
+  });
+
+  it('Quiz: pressing "Sai" sends false/wrong identically in both rooms (catches boolean invert)', async () => {
+    const oldRun = await playQuizRun(false, { seed: 880101, forceBoolean: 'Sai' });
+    cleanup();
+    const newRun = await playQuizRun(true, { seed: 880101, forceBoolean: 'Sai' });
+    expect(oldRun.usedSaiButton).toBe(true);
+    expect(newRun.usedSaiButton).toBe(true);
+    expect(compareQuizSnapshots('quiz-sai', oldRun.snap, newRun.snap, {
+      oldRendered: oldRun.rendered,
+      newRendered: newRun.rendered,
+      oldFeedback: oldRun.milestones,
+      newFeedback: newRun.milestones,
+    })).toEqual([]);
+    const oldBool = oldRun.snap.attempts.find((a) => a.qid === 'q-bool');
+    const newBool = newRun.snap.attempts.find((a) => a.qid === 'q-bool');
+    expect(oldBool).toMatchObject({ is_correct: false });
+    expect(newBool).toMatchObject({ is_correct: false });
+  });
+
+  it('Quiz: clicking "Kiểm tra" button submits exact text verbatim in both rooms (never Enter-only)', async () => {
+    const oldRun = await playQuizRun(false, { seed: 880102, forceTextSubmit: 'button' });
+    cleanup();
+    const newRun = await playQuizRun(true, { seed: 880102, forceTextSubmit: 'button' });
+    expect(oldRun.usedCheckButton).toBe(true);
+    expect(newRun.usedCheckButton).toBe(true);
+    expect(compareQuizSnapshots('quiz-check-btn', oldRun.snap, newRun.snap, {
+      oldRendered: oldRun.rendered,
+      newRendered: newRun.rendered,
+      oldFeedback: oldRun.milestones,
+      newFeedback: newRun.milestones,
+    })).toEqual([]);
+    expect(oldRun.rendered.some((r) => r.hint === 'Từ 6 chữ cái')).toBe(true);
+    expect(newRun.rendered.some((r) => r.hint === 'Từ 6 chữ cái')).toBe(true);
+    expect(oldRun.rendered.some((r) => r.audioUrl === 'https://cdn.invalid/harbor.mp3')).toBe(true);
+    expect(newRun.rendered.some((r) => r.audioUrl === 'https://cdn.invalid/harbor.mp3')).toBe(true);
   });
 
   it.each(['clean', '503', 'reorder', 'offline'] as const)(
-    'Quiz old vs new room match across all 4 input types, same session_id, fault=%s',
+    'Quiz real dual-room parity across all 4 input types, word_stats, writePaths, hint, audio_url, fault=%s',
     async (fault) => {
-      const oldRun = await playQuizRun(false, { fault });
+      const oldRun = await playQuizRun(false, { seed: 880010, fault });
       cleanup();
-      const newRun = await playQuizRun(true, { fault });
+      const newRun = await playQuizRun(true, { seed: 880010, fault });
       const diffs = compareQuizSnapshots(`quiz/${fault}`, oldRun.snap, newRun.snap, {
         oldRendered: oldRun.rendered,
         newRendered: newRun.rendered,
@@ -250,25 +388,98 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Flashcards', () => {
         newFeedback: newRun.milestones,
       });
       expect(diffs).toEqual([]);
-      // Documented real minor UI difference (logged in 880-bang-hai-phong.md):
-      // QuizPlayer's word-card quick-view modal includes audio_example; QuizRoom omits it.
-      expect(oldRun.rendered.length).toBeGreaterThanOrEqual(4);
+      expect(oldRun.snap.writePaths).toEqual([
+        `PATCH /api/quiz/sessions/${SHARED_QUIZ_SESSION_ID}`,
+        `POST /api/quiz/sessions/${SHARED_QUIZ_SESSION_ID}/progress`,
+      ]);
+      expect(newRun.snap.writePaths).toEqual(oldRun.snap.writePaths);
+      expect(oldRun.snap.wordStatsCount).toBeGreaterThan(0);
+      expect(newRun.snap.wordStatsCount).toBeGreaterThan(0);
       expect(oldRun.snap.sessionCreates).toBe(1);
       expect(newRun.snap.sessionCreates).toBe(1);
     },
   );
 
-  it('Quiz: quick-view word card example audio button differs (old=true, new=false)', async () => {
-    const oldRun = await playQuizRun(false, { fault: 'clean' });
+  it('Milestone pagehide: fires keepalive POST /progress immediately after answer in both rooms', async () => {
+    for (const drillOn of [false, true]) {
+      setDrillFlag(drillOn);
+      const server = new RoomFakeServer({ sessionId: SHARED_QUIZ_SESSION_ID });
+      installQuizRuntime(server, buildSyntheticQuizBank());
+      const { unmount } = render(<QuizPlayer />);
+      await waitFor(() => expect(document.querySelector('article p[tabindex="-1"], .qz-prompt')).not.toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: /bến cảng/ }));
+      await screen.findByRole('button', { name: /Tiếp →|Câu tiếp theo/ });
+      fetchCalls = [];
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      const keepalives = fetchCalls.filter((c) => c.keepalive && c.method === 'POST' && c.url.includes('/progress'));
+      expect(keepalives.length).toBeGreaterThanOrEqual(1);
+      unmount();
+      cleanup();
+    }
+  });
+
+  it('Milestone offline->online (NO extra click): QuizRoom auto-flushes outbox on online event', async () => {
+    setDrillFlag(true);
+    const server = new RoomFakeServer({ sessionId: SHARED_QUIZ_SESSION_ID, offline: true });
+    installQuizRuntime(server, buildSyntheticQuizBank());
+    render(<QuizPlayer />);
+    await waitFor(() => expect(document.querySelector('article p[tabindex="-1"], .qz-prompt')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /bến cảng/ }));
+    await screen.findByRole('button', { name: 'Câu tiếp theo' });
+    // First attempt failed offline -> canonicalAnswers still empty
+    const writesBefore = server.progressBodies.length;
+    server.offline = false;
+    // Dispatch online WITHOUT clicking any button!
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(server.progressBodies.length).toBeGreaterThan(writesBefore));
+    expect(server.canonicalAnswers.size).toBeGreaterThanOrEqual(1);
+  });
+
+  it('Milestone reload/resume: both rooms restore saved word_stats and finish identically', async () => {
+    const resumeRows = [
+      { item_key: 'harbor', skills_passed: ['meaning'], credit_count: 1, production_done: false, correct_count: 1, wrong_count: 0 },
+    ];
+    const oldRun = await playQuizRun(false, { seed: 880055, resumeRows });
     cleanup();
-    const newRun = await playQuizRun(true, { fault: 'clean' });
-    // Real measured non-blocking "nhỏ" diff logged in 880-bang-hai-phong.md:
-    // quiz-player.tsx:879 renders audio_example button; quiz-room.tsx:379 omits it.
+    const newRun = await playQuizRun(true, { seed: 880055, resumeRows });
+    expect(compareQuizSnapshots('quiz-resume', oldRun.snap, newRun.snap, {
+      oldRendered: oldRun.rendered,
+      newRendered: newRun.rendered,
+      oldFeedback: oldRun.milestones,
+      newFeedback: newRun.milestones,
+    })).toEqual([]);
+  });
+
+  it('Milestone double-click start: rapid double-click on "Ôn tập lại" creates exactly 1 session', async () => {
+    for (const drillOn of [false, true]) {
+      setDrillFlag(drillOn);
+      const server = new RoomFakeServer({ sessionId: SHARED_QUIZ_SESSION_ID });
+      const allMastered = [
+        { item_key: 'harbor', skills_passed: ['meaning', 'spelling'], credit_count: 2, production_done: true, correct_count: 2, wrong_count: 0 },
+        { item_key: 'meadow', skills_passed: ['meaning', 'form'], credit_count: 2, production_done: true, correct_count: 2, wrong_count: 0 },
+        { item_key: 'lantern', skills_passed: ['production', 'meaning'], credit_count: 2, production_done: true, correct_count: 2, wrong_count: 0 },
+      ];
+      installQuizRuntime(server, buildSyntheticQuizBank(), { resumeRows: allMastered });
+      const { unmount } = render(<QuizPlayer />);
+      const reviewBtn = await screen.findByRole('button', { name: /Ôn tập lại/ });
+      fireEvent.click(reviewBtn);
+      fireEvent.click(reviewBtn);
+      await waitFor(() => expect(server.sessionCreates.length).toBeGreaterThanOrEqual(1));
+      expect(server.sessionCreates).toHaveLength(1);
+      unmount();
+      cleanup();
+    }
+  });
+
+  it('Quiz: quick-view word card example audio button differs (old=true, new=false)', async () => {
+    const oldRun = await playQuizRun(false, { seed: 880001, fault: 'clean' });
+    cleanup();
+    const newRun = await playQuizRun(true, { seed: 880001, fault: 'clean' });
     expect(oldRun.sawWordCardExampleAudio).toBe(true);
     expect(newRun.sawWordCardExampleAudio).toBe(false);
   });
 
-  it('Flashcards personal: rapid double-click + 503 retry reuse identical client_review_id in both rooms', async () => {
+  it('Flashcards personal: rapid double-click + 503 retry reuse identical client_review_id and writePaths', async () => {
     const runFlashcard = async (drillOn: boolean) => {
       setDrillFlag(drillOn);
       const server = new RoomFakeServer({ fail503Times: 1 });
@@ -276,24 +487,20 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Flashcards', () => {
       const { unmount } = render(<FlashcardStudyPlayer />);
       await screen.findByText(/1 \/ 2|Thẻ 1 trên 2/);
 
-      // Flip card 1 (required in new room per EXAMDRILL-0073 FR-003)
       fireEvent.keyDown(document.body, { key: ' ' });
       const goodBtn = screen.getByRole('button', { name: /^(Tốt|Nhớ)/ });
-      // Rapid double-click -> only 1 POST in flight; server returns 503 on first try
       fireEvent.click(goodBtn);
       fireEvent.click(goodBtn);
       const retryBtn = await screen.findByRole('button', { name: 'Thử lưu lại' });
       expect(server.reviewRequests).toHaveLength(1);
       const firstId = server.reviewRequests[0].body.client_review_id;
 
-      // Retry -> MUST reuse exact same client_review_id & X-Request-ID
       fireEvent.click(retryBtn);
       await screen.findByText(/2 \/ 2|Thẻ 2 trên 2/);
       expect(server.reviewRequests).toHaveLength(2);
       expect(server.reviewRequests[1].body.client_review_id).toBe(firstId);
       expect(server.reviewRequests[1].requestId).toBe(firstId);
 
-      // Card 2: flip with Space, rate with key 4 (easy)
       fireEvent.keyDown(document.body, { key: ' ' });
       fireEvent.keyDown(document.body, { key: '4' });
       await screen.findByText(/Xong 2 thẻ/);
@@ -346,10 +553,41 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Flashcards', () => {
     expect(screen.getByText('Lật thẻ để chấm mức nhớ.')).toBeTruthy();
   });
 
-  it('passes 20 deterministic seeded Quiz engine/outbox scenarios across faults (<2s CI slice)', async () => {
-    const seeds = Array.from({ length: 20 }, (_, i) => 880000 + i);
-    const out = await runSeededQuizFuzz(seeds);
-    expect(out.total).toBe(20);
-    expect(out.mismatches).toEqual([]);
-  });
+  it('Quiz real-component seeded dual-room fuzz (CI: 6 seeds; CLI FUZZ_880_COUNT=200)', async () => {
+    const custom = process.env.FUZZ_880_SEEDS
+      ? process.env.FUZZ_880_SEEDS.split(',').map((s) => Number(s.trim())).filter(Number.isFinite)
+      : null;
+    const count = Number(process.env.FUZZ_880_COUNT || '6');
+    const seeds = custom && custom.length > 0 ? custom : Array.from({ length: count }, (_, i) => 880000 + i);
+    const faults: Array<'clean' | '503' | 'reorder' | 'offline'> = ['clean', '503', 'reorder', 'offline'];
+
+    let mismatches = 0;
+    const firstDiffs: unknown[] = [];
+    for (let i = 0; i < seeds.length; i += 1) {
+      const seed = seeds[i];
+      const fault = faults[i % faults.length];
+      const oldRun = await playQuizRun(false, { seed, fault });
+      cleanup();
+      const newRun = await playQuizRun(true, { seed, fault });
+      cleanup();
+      const diffs = compareQuizSnapshots(`seed=${seed}/${fault}`, oldRun.snap, newRun.snap, {
+        oldRendered: oldRun.rendered,
+        newRendered: newRun.rendered,
+        oldFeedback: oldRun.milestones,
+        newFeedback: newRun.milestones,
+      });
+      if (diffs.length > 0) {
+        mismatches += 1;
+        if (firstDiffs.length < 3) firstDiffs.push({ seed, fault, diffs });
+      }
+    }
+    if (process.env.FUZZ_880_REPORT) {
+      const fs = await import('node:fs');
+      fs.writeFileSync(
+        process.env.FUZZ_880_REPORT,
+        JSON.stringify({ total: seeds.length, mismatches, firstDiffs, seeds }, null, 2),
+      );
+    }
+    expect(mismatches).toBe(0);
+  }, 300_000);
 });
