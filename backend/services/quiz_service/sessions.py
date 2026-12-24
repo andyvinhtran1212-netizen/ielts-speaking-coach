@@ -2328,6 +2328,25 @@ def _log_check_http_exc(session_id: str, exc: HTTPException) -> None:
     logger.warning("[quiz] check failed session=%s code=%s", session_id, code)
 
 
+def _check_stored_reply(client_id: str, bank: dict, row: dict) -> dict:
+    """FR-004: replay the verdict of the STORED row, even if the key changed since."""
+    from services.quiz_answer_grader import grade_quiz_answer
+
+    qid = str(row["qid"])
+    question = _check_load_question(str(bank["id"]), qid)
+    answer = "" if row.get("answer_given") is None else str(row["answer_given"])
+    graded = grade_quiz_answer(question, answer, _check_text_match_mode(bank, qid))
+    is_correct = bool(row.get("is_correct"))
+    return _check_response_payload(
+        client_id=client_id,
+        question=question,
+        answer_given=answer,
+        is_correct=is_correct,
+        corrected=graded["corrected"] if is_correct else None,
+        replayed=True,
+    )
+
+
 def check_answer(
     *,
     user_id: str,
@@ -2383,18 +2402,23 @@ def check_answer(
                 supabase_admin.table("class_assignment_items")
                 .select("assignment_id").eq("id", item_id).limit(1).execute()
             ).data or []
-            if items and items[0].get("assignment_id"):
-                assignments = (
-                    supabase_admin.table("class_assignments")
-                    .select("skill").eq("id", items[0]["assignment_id"]).limit(1).execute()
-                ).data or []
-                if assignments and assignments[0].get("skill") == COURSE_AREA:
-                    raise _check_refuse(
-                        session_id,
-                        409,
-                        "check_not_for_course",
-                        "Câu hỏi bài giáo trình không chấm qua endpoint này.",
-                    )
+            # Same answers as `_assert_quiz_progress_writable`: an unprovable scope
+            # must not fall through to a reply that carries the key.
+            if not items:
+                raise HTTPException(404, "Không tìm thấy mục bài giao")
+            assignments = (
+                supabase_admin.table("class_assignments")
+                .select("skill").eq("id", items[0]["assignment_id"]).limit(1).execute()
+            ).data or []
+            if not assignments:
+                raise HTTPException(404, "Không tìm thấy bài giao")
+            if assignments[0].get("skill") == COURSE_AREA:
+                raise _check_refuse(
+                    session_id,
+                    409,
+                    "check_not_for_course",
+                    "Câu hỏi bài giáo trình không chấm qua endpoint này.",
+                )
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -2405,7 +2429,7 @@ def check_answer(
         raise HTTPException(409, "Bài này cần mở bằng trình học Advanced Vocabulary")
 
     is_managed = grammar_quiz_session.is_managed(bank)
-    is_review = bool(review) or (is_managed and session.get("admission_kind") == "review")
+    is_review = bool(review) or (is_managed and session.get("grammar_admission_kind") == "review")
 
     # 3. Replay read-back by client_id (FR-004 — runs before ended-session check)
     cid = str(client_id)
@@ -2429,18 +2453,7 @@ def check_answer(
                     "client_id_conflict",
                     "client_id đã được dùng cho phiên làm bài khác.",
                 )
-            stored_qid = str(existing["qid"])
-            stored_q = _check_load_question(bank_id, stored_qid)
-            stored_ans = "" if existing.get("answer_given") is None else str(existing.get("answer_given"))
-            graded = grade_quiz_answer(stored_q, stored_ans, _check_text_match_mode(bank, stored_qid))
-            return _check_response_payload(
-                client_id=cid,
-                question=stored_q,
-                answer_given=stored_ans,
-                is_correct=graded["is_correct"],
-                corrected=graded["corrected"],
-                replayed=True,
-            )
+            return _check_stored_reply(cid, bank, existing)
 
     # 4. Ended/reset refusal (FR-003; review mode does not hit the RPC so refuse
     # managed reset/ended rows here before qid lookup; non-review managed reset
@@ -2575,16 +2588,4 @@ def check_answer(
             "client_id_conflict",
             "client_id đã được dùng cho phiên làm bài khác.",
         )
-    stored = reread[0]
-    stored_qid = str(stored["qid"])
-    stored_q = _check_load_question(bank_id, stored_qid)
-    stored_ans = "" if stored.get("answer_given") is None else str(stored.get("answer_given"))
-    stored_graded = grade_quiz_answer(stored_q, stored_ans, _check_text_match_mode(bank, stored_qid))
-    return _check_response_payload(
-        client_id=cid,
-        question=stored_q,
-        answer_given=stored_ans,
-        is_correct=stored_graded["is_correct"],
-        corrected=stored_graded["corrected"],
-        replayed=True,
-    )
+    return _check_stored_reply(cid, bank, reread[0])

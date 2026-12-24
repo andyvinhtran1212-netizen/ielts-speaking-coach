@@ -28473,6 +28473,11 @@ export interface components {
              * @default false
              */
             text_match_eligible: boolean;
+            /**
+             * Accepts Vietnamese
+             * @default false
+             */
+            accepts_vietnamese: boolean;
         };
         /** StudentSkillHubResponse */
         StudentSkillHubResponse: {
