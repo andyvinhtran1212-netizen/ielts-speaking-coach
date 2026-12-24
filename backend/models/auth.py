@@ -13,6 +13,9 @@ class AuthMeResponse(BaseModel):
     # ADMINAAL2-0032 FR-018: the account carries the staff suspension marker.
     suspended: bool = False
     permissions: list[str]
+    # Gói J (859 Nhánh 2 B): True when live access-code lookup failed so the UI
+    # avoids showing a locked/purchase card while backend gates stay fail-closed.
+    permissions_unavailable: bool = False
     onboarding_completed: bool
     target_band: float | None
     exam_date: str | None
@@ -56,9 +59,11 @@ class AuthProfileBase(BaseModel):
 
 
 class AuthProfileStats(BaseModel):
-    total_sessions: int
+    total_sessions: int | None
     avg_band: float | None
     joined_at: str | None
+    # Gói J (859 Nhánh 2 D): True when session aggregation failed (total_sessions is None).
+    stats_unavailable: bool = False
 
 
 class AuthProfileResponse(AuthProfileBase):

@@ -99,6 +99,20 @@ function renderSkillCard(
   // signature — ép kiểu ở ĐÚNG hai chỗ tra cứu thay vì làm loãng module.
   const meta = (SKILL_META as Record<string, any>)[skillId] || ({} as any);
 
+  if (skillId === 'writing' && permissions?.permissions_unavailable === true) {
+    card.classList.remove('skeleton');
+    card.classList.add('coming-soon');
+    card.dataset.permissionsUnavailable = 'true';
+    card.innerHTML =
+      '<div class="head">'
+        + '<div class="icon">' + meta.icon + '</div>'
+        + '<span class="lock-tag">Tạm thời chưa tải được</span>'
+      + '</div>'
+      + '<h3>' + meta.name + '</h3>'
+      + '<p class="desc">Chưa đọc được quyền của bạn. Tải lại trang để thử lại.</p>';
+    return;
+  }
+
   if (skillId === 'writing' && isWritingLocked(permissions)) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');

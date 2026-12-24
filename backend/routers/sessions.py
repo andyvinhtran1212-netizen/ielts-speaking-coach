@@ -1444,7 +1444,7 @@ def _apply_history_visibility_filter(q, window, now: Optional[datetime] = None):
     effective_window = window or DEFAULT_WINDOW
     now = now or datetime.now(timezone.utc)
     q = q.is_("content_purged_at", "null")
-    if effective_window.mode == "default":
+    if effective_window.mode in ("default", "unknown"):
         cutoff = content_purge_cutoff(now=now)
         q = q.or_(f"started_at.gte.{cutoff},last_accessed_at.gte.{cutoff}")
     elif retention_policy.window_closed(effective_window, now=now):

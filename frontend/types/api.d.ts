@@ -18030,6 +18030,11 @@ export interface components {
             suspended: boolean;
             /** Permissions */
             permissions: string[];
+            /**
+             * Permissions Unavailable
+             * @default false
+             */
+            permissions_unavailable: boolean;
             /** Onboarding Completed */
             onboarding_completed: boolean;
             /** Target Band */
@@ -18098,11 +18103,16 @@ export interface components {
         /** AuthProfileStats */
         AuthProfileStats: {
             /** Total Sessions */
-            total_sessions: number;
+            total_sessions: number | null;
             /** Avg Band */
             avg_band: number | null;
             /** Joined At */
             joined_at: string | null;
+            /**
+             * Stats Unavailable
+             * @default false
+             */
+            stats_unavailable: boolean;
         };
         /** AuthProfileUpdateResponse */
         AuthProfileUpdateResponse: {

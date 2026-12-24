@@ -3209,7 +3209,7 @@ async function prepareWritingPreview(permissions: Promise<any>, isCurrent: () =>
   try {
     const perms = await permissions;
     if (perms && isCurrent()) {
-      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true);
+      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true || perms.permissions_unavailable === true);
     }
   } catch {
     // Preserve the existing permission-failure behavior; the post-render gate
@@ -3225,6 +3225,7 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
       ? apiOrPromise
       : apiOrPromise.get('/api/student/permissions'));
     if (!perms || !isCurrent()) return false;
+    const permsUnavailable = perms.permissions_unavailable === true;
     const permitted = perms.writing === true;
     const assignmentButtons = document.querySelectorAll<HTMLButtonElement>('.btn-start-assignment');
     const modalSubmit = $('modal-btn-submit') as HTMLButtonElement | null;
@@ -3239,6 +3240,19 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
         modalSubmit.disabled = false;
         modalSubmit.classList.remove('opacity-50', 'cursor-not-allowed');
         modalSubmit.title = '';
+      }
+    } else if (permsUnavailable) {
+      const msg = 'Chưa đọc được quyền của bạn. Tải lại trang để thử lại.';
+      assignmentButtons.forEach((btn) => {
+        btn.disabled = true;
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+        btn.title = msg;
+        btn.textContent = msg;
+      });
+      if (modalSubmit) {
+        modalSubmit.disabled = true;
+        modalSubmit.classList.add('opacity-50', 'cursor-not-allowed');
+        modalSubmit.title = msg;
       }
     } else {
       assignmentButtons.forEach((btn) => {

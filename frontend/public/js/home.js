@@ -157,7 +157,9 @@
       };
     },
     vocabulary(s) {
-      const due = s.flashcards_due || 0;
+      const unavailable = Array.isArray(s.unavailable) ? s.unavailable : [];
+      const dueUnavailable = s.flashcards_due === null || unavailable.includes('flashcards_due');
+      const due = dueUnavailable ? null : (s.flashcards_due || 0);
       // `words_learned` is the UNION of the personal wallet and Quick-Check
       // mastery, so the sub-line must name whichever source the number actually
       // came from — calling it "Wallet từ vựng cá nhân" told a quiz-only learner
@@ -165,7 +167,8 @@
       const wallet = s.wallet_words || 0;
       const quiz = s.quiz_words_mastered || 0;
       let sub;
-      if (due) sub = '<span class="pulse"></span>' + due + ' thẻ đến hạn';
+      if (dueUnavailable) sub = 'Chưa tải được thẻ đến hạn';
+      else if (due) sub = '<span class="pulse"></span>' + due + ' thẻ đến hạn';
       else if (wallet && quiz) sub = 'Wallet cá nhân + Quick-Check';
       else if (quiz) sub = 'Đã thuộc qua Quick-Check';
       else if (wallet) sub = 'Wallet từ vựng cá nhân';
@@ -239,6 +242,20 @@
     // Locked path: skill exists but the user's access code doesn't grant
     // it. Sprint 5.2 only checks Writing — extend to Speaking modes if
     // the same gate becomes desired there.
+    if (skillId === 'writing' && permissions && permissions.permissions_unavailable === true) {
+      card.classList.remove('skeleton');
+      card.classList.add('coming-soon');
+      card.dataset.permissionsUnavailable = 'true';
+      card.innerHTML =
+        '<div class="head">'
+          + '<div class="icon">' + meta.icon + '</div>'
+          + '<span class="lock-tag">Tạm thời chưa tải được</span>'
+        + '</div>'
+        + '<h3>' + meta.name + '</h3>'
+        + '<p class="desc">Chưa đọc được quyền của bạn. Tải lại trang để thử lại.</p>';
+      return;
+    }
+
     if (skillId === 'writing' && permissions && permissions.writing === false) {
       card.classList.remove('skeleton');
       card.classList.add('coming-soon');

@@ -630,7 +630,7 @@ def _session_is_visible(
     effective_window = window or DEFAULT_WINDOW
     if retention_policy.window_closed(effective_window, now=now):
         return False
-    if effective_window.mode == "default":
+    if effective_window.mode in ("default", "unknown"):
         cutoff_dt = _parse_recorded_at(content_purge_cutoff(now=now))
         started_dt = _parse_recorded_at(session.get("started_at"))
         accessed_dt = _parse_recorded_at(session.get("last_accessed_at"))

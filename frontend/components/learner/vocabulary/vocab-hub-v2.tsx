@@ -144,7 +144,7 @@ function Sets({ hub }: { hub: Hub }) {
 
 function Personal({ hub }: { hub: Hub }) {
   const { stats, statsError, flags, retryPersonal } = hub;
-  const value = (count: number | undefined) => (count === undefined ? 'Chưa có' : count);
+  const value = (count: number | null | undefined) => (count === undefined ? 'Chưa có' : count === null ? '—' : count);
   return (
     <VocabSection title="Sổ từ và luyện tập của bạn">
       {statsError ? (

@@ -334,15 +334,15 @@ async def get_me(response: Response, authorization: str | None = Header(default=
     # so the two agree and a revoke is reflected immediately. No snapshot
     # fallback: an empty live list means no access (don't re-grant a default).
     from services.access_code_permissions import (  # local — avoid import cycle
-        aget_user_access_code_permissions_cached,
-        get_user_access_code_permissions_cached,
+        aget_user_access_code_permissions_with_status_cached,
+        get_user_access_code_permissions_with_status_cached,
         has_permission,
     )
     if settings.USE_ASYNC_DB:
-        live_permissions = await aget_user_access_code_permissions_cached(user_id)
+        live_permissions, permissions_unavailable = await aget_user_access_code_permissions_with_status_cached(user_id)
     else:
-        live_permissions = await asyncio.to_thread(
-            get_user_access_code_permissions_cached, user_id,
+        live_permissions, permissions_unavailable = await asyncio.to_thread(
+            get_user_access_code_permissions_with_status_cached, user_id,
         )
     # COURSEACCESS-0055 FR-019 (G04-T07b): while ``credit_metering`` is on, a
     # course entitlement with ``speaking`` admits every Speaking mode
@@ -397,6 +397,7 @@ async def get_me(response: Response, authorization: str | None = Header(default=
         "is_active": user.get("is_active", False),
         "suspended": bool(user.get("suspended_at")),
         "permissions": live_permissions,
+        "permissions_unavailable": permissions_unavailable,
         "onboarding_completed": user.get("onboarding_completed", False),
         "target_band": user.get("target_band"),
         "exam_date": str(user["exam_date"]) if user.get("exam_date") else None,
@@ -485,7 +486,7 @@ async def get_profile(response: Response, authorization: str | None = Header(def
     user = result.data[0]
 
     # Aggregate session stats for the profile page
-    stats = {"total_sessions": 0, "avg_band": None, "joined_at": None}
+    stats = {"total_sessions": 0, "avg_band": None, "joined_at": None, "stats_unavailable": False}
     try:
         def _build_profile_sessions_query():
             return (
@@ -506,7 +507,7 @@ async def get_profile(response: Response, authorization: str | None = Header(def
             from services.band_rounding import ielts_round  # local — avoid cycle
             stats["avg_band"] = ielts_round(sum(bands) / len(bands))
     except Exception:
-        pass  # non-fatal — stats are display-only
+        stats = {"total_sessions": None, "avg_band": None, "joined_at": None, "stats_unavailable": True}
 
     joined = user.get("joined_at") or user.get("created_at")
 

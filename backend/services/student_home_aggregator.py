@@ -585,10 +585,14 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
     # (audit 2026-07-28 — see _vocab_quiz_progress). Union by headword so a word
     # held in both the wallet and a lesson bank is counted once. Best-effort: a
     # quiz-side failure must not blank the wallet number that already worked.
+    unavailable: list[str] = []
     quiz = {"mastered": set(), "missed": set(), "sessions": 0}
+    quiz_failed = False
     try:
         quiz = _vocab_quiz_progress(sb, user_id)
     except Exception as e:
+        quiz_failed = True
+        unavailable.append("quiz_sessions")
         logger.debug("vocab quiz progress failed: %s", _short_error(e))
     # The wallet page cap only matters when a learner exceeds it; past that point
     # fall back to the raw count (the union can only under-report by the overlap,
@@ -599,10 +603,12 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
         else int(wallet_count) + len(quiz["mastered"] - wallet_headwords)
     )
 
-    due_count = 0
+    due_count: int | None = 0
     try:
         due_count = count_due_vocab(sb, user_id)
     except Exception as e:
+        due_count = None
+        unavailable.append("flashcards_due")
         logger.warning("flashcards due-count failed: %s", _short_error(e))
 
     # Both branches point at the canonical Next.js Vocabulary hub. The hash
@@ -622,9 +628,10 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
         # Quick-Check facets — the Vocabulary hub renders these instead of the
         # flashcard-only tiles, which read 0 / "—" for every learner without the
         # (default-deny) flashcard flag.
-        "quiz_words_mastered": len(quiz["mastered"]),
-        "quiz_words_missed": len(quiz["missed"]),
-        "quiz_sessions": int(quiz["sessions"]),
+        "quiz_words_mastered": None if quiz_failed else len(quiz["mastered"]),
+        "quiz_words_missed": None if quiz_failed else len(quiz["missed"]),
+        "quiz_sessions": None if quiz_failed else int(quiz["sessions"]),
+        "unavailable": unavailable,
         "primary_cta": "Ôn flashcard" if due_count else "Xem từ vựng",
         "primary_cta_url": (
             "/vocabulary/hub#flashcards" if due_count

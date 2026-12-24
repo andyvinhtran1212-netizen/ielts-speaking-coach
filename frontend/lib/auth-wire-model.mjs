@@ -75,7 +75,9 @@ export function normalizeAuthProfile(value) {
   if (!Number.isInteger(record.weekly_goal) || record.weekly_goal < 1) return null;
   if (typeof record.notification_email !== 'boolean') return null;
   if (!nullableString(record.joined_at)) return null;
-  if (!Number.isInteger(stats.total_sessions) || stats.total_sessions < 0) return null;
+  const totalSessionsValid = (stats.total_sessions === null && stats.stats_unavailable === true)
+    || (Number.isInteger(stats.total_sessions) && stats.total_sessions >= 0);
+  if (!totalSessionsValid) return null;
   if (!nullableNumber(stats.avg_band) || !nullableString(stats.joined_at)) return null;
   return record;
 }

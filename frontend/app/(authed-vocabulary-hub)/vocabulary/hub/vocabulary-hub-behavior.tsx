@@ -87,7 +87,7 @@ export function useVocabularyHub() {
   const view: 'today' | 'sets' | 'review' | 'lookup' = requested === 'sets' || requested === 'review' || requested === 'lookup' ? requested : 'today';
   const catalog = useVocabularyResource('/api/vocabulary-sets', '/api/vocabulary-sets');
   const [course, setCourse] = useState('');
-  const [stats, setStats] = useState<{ saved: number; recalled: number; quizzes: number } | null>(null);
+  const [stats, setStats] = useState<{ saved: number; recalled: number | null; quizzes: number | null } | null>(null);
   const [statsError, setStatsError] = useState(false);
   const [weakVocab, setWeakVocab] = useState<WeakVocabState>({ status: 'loading' });
   const [flags, setFlags] = useState({ flashcards: false, d1: false, curated: false });
@@ -111,7 +111,7 @@ export function useVocabularyHub() {
       if (dead) return;
       if (!ready) { setDueStatus('error'); return; }
       const profileRead = readCurrentUserShared(controller.signal);
-      const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
+      const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number | null; quiz_sessions?: number | null; unavailable?: string[] } } }>(
         '/api/student/home-summary',
         undefined,
         { signal: controller.signal },
@@ -151,7 +151,13 @@ export function useVocabularyHub() {
             if (dead) return;
             const v = value?.skills?.vocabulary;
             if (v) {
-              setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
+              const unavailable = Array.isArray(v.unavailable) ? v.unavailable : [];
+              const quizUnavailable = v.quiz_sessions === null || unavailable.includes('quiz_sessions');
+              setStats({
+                saved: v.wallet_words || 0,
+                recalled: quizUnavailable || v.quiz_words_mastered === null ? null : (v.quiz_words_mastered || 0),
+                quizzes: quizUnavailable ? null : (v.quiz_sessions || 0),
+              });
             } else {
               setStatsError(true);
             }
