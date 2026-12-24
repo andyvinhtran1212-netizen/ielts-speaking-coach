@@ -24,6 +24,16 @@ _HEADING_RE = re.compile(r"^#\s*=+\s*item_key\s+\d+\s*·\s*(.+?)\s*=*\s*$")
 _FRONTMATTER_SEP_RE = re.compile(r"^---\s*$", flags=re.M)
 
 
+# Mã lỗi nội bộ tác giả ghi kèm ở cuối nhãn: "(wrong_article)",
+# "(lỗi mục tiêu: wrong_tense)", "— mã lỗi: missing_ed". Học viên đọc nhãn này.
+_CODE = r"[a-z0-9]+(?:_[a-z0-9]+)+"
+_CODE_SUFFIX_RE = re.compile(rf"\s*(?:\([^()]*\b{_CODE}\b[^()]*\)|—\s*mã lỗi:\s*{_CODE})\s*$")
+
+
+def _strip_error_code(label: str) -> str:
+    return _CODE_SUFFIX_RE.sub("", label) or label
+
+
 def _strip_headword_prefix(headword: str, raw_label: str) -> str:
     """Strip `<item_key> (<inner label>)` prefixes present in Reading-grammar headings."""
     prefixed = re.match(rf"^{re.escape(headword)}\s*\((.+)\)$", raw_label)
@@ -72,7 +82,7 @@ def inspect_grammar_item_labels(
                                     f"Missing item_key section heading before headword {headword!r} in {path}"
                                 )
                             banks_per_item_key[headword].add(bank_code)
-                            resolved_label = _strip_headword_prefix(headword, current_label)
+                            resolved_label = _strip_error_code(_strip_headword_prefix(headword, current_label))
                             seen_list = labels_seen_per_pair[(bank_code, headword)]
                             if resolved_label not in seen_list:
                                 seen_list.append(resolved_label)
