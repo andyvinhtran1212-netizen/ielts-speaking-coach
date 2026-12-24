@@ -121,6 +121,8 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const [audienceError, setAudienceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const saveInProgress = useRef(false);
+  const [audienceBusy, setAudienceBusy] = useState(false);
+  const audienceInProgress = useRef(false);
   const [saveError, setSaveError] = useState<{ at: string; message: string } | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -261,18 +263,24 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   };
 
   const patchAudience = async (body: AudiencePatch) => {
-    if (!exam) return;
+    if (!exam || audienceInProgress.current) return;
+    audienceInProgress.current = true;
+    setAudienceBusy(true);
     setActionError(null);
     try {
       const response = await patchBrowserJsonAt(AUDIENCE_PATH, `/admin/mock-exams/${encodeURIComponent(exam.id)}/audience`, body);
       const value = normalizeAudience(response);
       if (value?.mirrorFailed) setActionError('Đã lưu danh sách nhưng chưa ghi được lượt giao. Bấm lại thao tác vừa rồi để thử lại.');
       else if (value) setServerMissing(null);
+      // Read the stored list back whatever happened (no optimistic rows).
+      await readAudience(exam.id);
     } catch (caught) {
       setActionError(messageOf(caught));
+      await readAudience(exam.id);
+    } finally {
+      audienceInProgress.current = false;
+      setAudienceBusy(false);
     }
-    // Read the stored list back whatever happened (no optimistic rows).
-    await readAudience(exam.id);
   };
 
   const schedule = async () => {
@@ -395,7 +403,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
                 <Button variant="secondary" disabled={disabled} onClick={() => setDialog('cohorts')}>+ Thêm lớp</Button>
                 <Button variant="secondary" disabled={disabled} onClick={() => setDialog('students')}>+ Thêm học viên</Button>
                 <Button variant="secondary" disabled>Dùng nhóm đã lưu</Button>
-                {audience?.items.some((i) => i.sourceKind === 'cohort') && <Button variant="secondary" disabled={disabled} onClick={() => void patchAudience(audienceAddBody({ refresh_cohorts: true }, form))}>Cập nhật theo lớp</Button>}
+                {audience?.items.some((i) => i.sourceKind === 'cohort') && <Button variant="secondary" disabled={disabled || audienceBusy} onClick={() => void patchAudience(audienceAddBody({ refresh_cohorts: true }, form))}>Cập nhật theo lớp</Button>}
               </div>
               <p className={styles.help}>Nhóm đã lưu chưa có trên hệ thống này. Ba nguồn cộng dồn vào một danh sách; học viên có trong hai nguồn chỉ hiện một dòng, cột Nguồn ghi nguồn đầu tiên.</p>
               {audienceError && <Notice kind="error" title="Chưa đọc được danh sách người thi" action={<Button size="sm" variant="secondary" onClick={() => exam && void readAudience(exam.id)}>Tải lại</Button>}>{audienceError}. Danh sách dưới đây có thể chưa mới; chưa đổi được khoảng mở cho tới khi tải lại được.</Notice>}
@@ -408,7 +416,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
                     <tbody>
                       {audience.items.map((item) => (
                         <tr key={item.studentId}>
-                          <td><input type="checkbox" aria-label={`Chọn ${item.name}`} checked={item.selected} disabled={!item.userId || disabled} onChange={(event) => void patchAudience({ set: [{ student_id: item.studentId, selected: event.target.checked }] })} /></td>
+                          <td><input type="checkbox" aria-label={`Chọn ${item.name}`} checked={item.selected} disabled={!item.userId || disabled || audienceBusy} onChange={(event) => void patchAudience({ set: [{ student_id: item.studentId, selected: event.target.checked }] })} /></td>
                           <td>{item.name}</td>
                           <td>{item.source}</td>
                           <td>
@@ -504,7 +512,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
       </div>
 
       {exam && <CohortDialog open={dialog === 'cohorts'} onClose={() => setDialog(null)} onAdd={async (ids) => { setDialog(null); await patchAudience(audienceAddBody({ add_cohort_ids: ids }, form)); }} />}
-      {exam && <StudentDialog open={dialog === 'students'} onClose={() => setDialog(null)} present={new Set(audience?.items.map((i) => i.studentId))} onAdd={async (id) => { await patchAudience(audienceAddBody({ add_student_ids: [id] }, form)); }} />}
+      {exam && <StudentDialog open={dialog === 'students'} busy={audienceBusy} onClose={() => setDialog(null)} present={new Set(audience?.items.map((i) => i.studentId))} onAdd={async (id) => { await patchAudience(audienceAddBody({ add_student_ids: [id] }, form)); }} />}
     </AdminV2Page>
   );
 }
@@ -574,7 +582,7 @@ function CohortDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => 
   );
 }
 
-function StudentDialog({ open, onClose, onAdd, present }: { open: boolean; onClose: () => void; onAdd: (id: string) => Promise<void>; present: Set<string> }) {
+function StudentDialog({ open, busy = false, onClose, onAdd, present }: { open: boolean; busy?: boolean; onClose: () => void; onAdd: (id: string) => Promise<void>; present: Set<string> }) {
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Student[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -600,7 +608,7 @@ function StudentDialog({ open, onClose, onAdd, present }: { open: boolean; onClo
         {rows.map((s) => (
           <li key={s.id}>
             {s.full_name}{s.student_code ? ` · ${s.student_code}` : ''}{' '}
-            {present.has(s.id) ? <span className={styles.help}>Đã có trong danh sách</span> : <Button size="sm" variant="secondary" onClick={() => void onAdd(s.id)}>Thêm</Button>}
+            {present.has(s.id) ? <span className={styles.help}>Đã có trong danh sách</span> : <Button size="sm" variant="secondary" disabled={busy} onClick={() => void onAdd(s.id)}>Thêm</Button>}
           </li>
         ))}
       </ul>
