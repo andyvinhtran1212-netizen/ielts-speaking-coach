@@ -4919,19 +4919,38 @@ def admin_live_monitor(exam_id: str) -> dict:
     l_ids = [s["listening_attempt_id"] for s in sittings if s.get("listening_attempt_id")]
     r_ids = [s["reading_attempt_id"] for s in sittings if s.get("reading_attempt_id")]
     l_attempts = {}
-    if l_ids:
-        l_attempts = {r["id"]: r for r in (supabase_admin.table(
-            "listening_test_attempts").select("id, status, answers")
-            .in_("id", l_ids).execute().data or [])}
+    for i in range(0, len(l_ids), _ID_CHUNK):
+        chunk = l_ids[i:i + _ID_CHUNK]
+        for r in (supabase_admin.table("listening_test_attempts")
+                  .select("id, status, answers")
+                  .in_("id", chunk).execute().data or []):
+            l_attempts[r["id"]] = r
     r_attempts, r_answers = {}, {}
     if r_ids:
-        r_attempts = {r["id"]: r for r in (supabase_admin.table(
-            "reading_test_attempts").select("id, status")
-            .in_("id", r_ids).execute().data or [])}
-        for row in (supabase_admin.table("reading_attempt_answers")
-                    .select("attempt_id, user_answer, answered_at")
-                    .in_("attempt_id", r_ids).execute().data or []):
-            r_answers.setdefault(str(row["attempt_id"]), []).append(row)
+        for i in range(0, len(r_ids), _ID_CHUNK):
+            chunk = r_ids[i:i + _ID_CHUNK]
+            for r in (supabase_admin.table("reading_test_attempts")
+                      .select("id, status")
+                      .in_("id", chunk).execute().data or []):
+                r_attempts[r["id"]] = r
+        # 20 attempts × up to 40 answers = 800 rows per chunk (fits in one page;
+        # still drained via _paged and deduplicated by (attempt_id, q_num) since
+        # reading_attempt_answers has no `id` column).
+        seen_r_answers: set[tuple[str, object]] = set()
+        for i in range(0, len(r_ids), 20):
+            chunk = r_ids[i:i + 20]
+            for row in _paged(
+                lambda c=chunk: supabase_admin.table("reading_attempt_answers")
+                .select("attempt_id, q_num, user_answer, answered_at")
+                .in_("attempt_id", c)
+                .order("attempt_id")
+                .order("q_num")
+            ):
+                key = (str(row["attempt_id"]), row.get("q_num"))
+                if key in seen_r_answers:
+                    continue
+                seen_r_answers.add(key)
+                r_answers.setdefault(key[0], []).append(row)
 
     totals = {
         "listening": _listening_total_questions(exam.get("listening_test_id")),
