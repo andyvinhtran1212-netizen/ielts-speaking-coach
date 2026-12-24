@@ -1,0 +1,110 @@
+[
+  {
+    "name": "he go rejected inside the government",
+    "essay": "the government",
+    "original": "he go",
+    "expected": []
+  },
+  {
+    "name": "he go matches at end of essay after skipping the government",
+    "essay": "the government said he go",
+    "original": "he go",
+    "expected": [[20, 25]]
+  },
+  {
+    "name": "he go skips he goes and highlights Later he go out",
+    "essay": "he goes home. Later he go out",
+    "original": "he go",
+    "expected": [[20, 25]]
+  },
+  {
+    "name": "art rejected inside start part earth",
+    "essay": "start part earth",
+    "original": "art",
+    "expected": []
+  },
+  {
+    "name": "art matches at end of essay",
+    "essay": "We like art",
+    "original": "art",
+    "expected": [[8, 11]]
+  },
+  {
+    "name": "art matches inside straight edge quotes",
+    "essay": "start of 'art' class",
+    "original": "art",
+    "expected": [[10, 13]]
+  },
+  {
+    "name": "art matches inside curly edge quotes",
+    "essay": "start of ‘art’ class",
+    "original": "art",
+    "expected": [[10, 13]]
+  },
+  {
+    "name": "art matches between hyphens",
+    "essay": "well-art-work",
+    "original": "art",
+    "expected": [[5, 8]]
+  },
+  {
+    "name": "It's matches as whole contraction",
+    "essay": "It's fine.",
+    "original": "It's",
+    "expected": [[0, 4]]
+  },
+  {
+    "name": "student rejected inside student's",
+    "essay": "student's book",
+    "original": "student",
+    "expected": []
+  },
+  {
+    "name": "student's matches as whole possessive",
+    "essay": "student's book",
+    "original": "student's",
+    "expected": [[0, 9]]
+  },
+  {
+    "name": "people rejected inside curly possessive people’s",
+    "essay": "people’s lives",
+    "original": "people",
+    "expected": []
+  },
+  {
+    "name": "people rejected inside plural possessive peoples’",
+    "essay": "peoples’ lives",
+    "original": "people",
+    "expected": []
+  },
+  {
+    "name": "peoples matches before trailing edge curly apostrophe",
+    "essay": "peoples’ lives",
+    "original": "peoples",
+    "expected": [[0, 7]]
+  },
+  {
+    "name": "peoples’ matches whole plural possessive",
+    "essay": "peoples’ lives",
+    "original": "peoples’",
+    "expected": [[0, 8]]
+  },
+  {
+    "name": "truncated quote information rejected inside informations",
+    "essay": "many informations",
+    "original": "information",
+    "expected": []
+  },
+  {
+    "name": "combining mark counts as part of word",
+    "essay": "a cat\u0301 here",
+    "original": "cat",
+    "expected": []
+  },
+  {
+    "name": "multi-word phrase rejected when starting mid-word",
+    "essay": "Iago out",
+    "original": "go out",
+    "expected": []
+  }
+]

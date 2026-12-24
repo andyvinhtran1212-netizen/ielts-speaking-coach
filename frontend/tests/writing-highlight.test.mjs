@@ -193,3 +193,13 @@ describe('writing-highlight — wired into the student view only', () => {
     assert.doesNotMatch(G, /writing-highlight/);
   });
 });
+
+describe('writing-highlight — shared word-boundary fixture parity', () => {
+  const cases = JSON.parse(read('tests', 'fixtures', 'writing-highlight-boundaries.json'));
+  for (const c of cases) {
+    test(c.name, () => {
+      const { spans } = WH.computeSpans(c.essay, [{ original: c.original }]);
+      assert.deepEqual(spans.map((s) => [s.rawStart, s.rawEnd]), c.expected);
+    });
+  }
+});

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -271,6 +272,23 @@ def _build_criteria_grid_rows(criteria: list[dict]) -> list[list[dict]]:
     return rows
 
 
+def _is_word_at(text: str, i: int) -> bool:
+    return 0 <= i < len(text) and (text[i].isalnum() or unicodedata.category(text[i])[0] == "M")
+
+
+def _is_apostrophe_at(text: str, i: int) -> bool:
+    return 0 <= i < len(text) and text[i] in "'\u2019\u2018\u02bc\u2032"
+
+
+def _inside_word(text: str, at: int) -> bool:
+    """True when a word runs across the gap before text[at]; same rule as
+    insideWord() in frontend/public/js/writing-highlight.js."""
+    before = _is_word_at(text, at - 1)
+    if not before and not (_is_apostrophe_at(text, at - 1) and _is_word_at(text, at - 2)):
+        return False
+    return _is_word_at(text, at) or (before and _is_apostrophe_at(text, at) and _is_word_at(text, at + 1))
+
+
 def find_highlight_intervals(essay_text: str, mistakes: list[dict]) -> list[tuple[int, int]]:
     """Return non-overlapping (start, end) intervals for every
     mistake.original substring (≥3 chars) in the essay.
@@ -290,6 +308,9 @@ def find_highlight_intervals(essay_text: str, mistakes: list[dict]) -> list[tupl
             found = essay_text.find(orig, idx)
             if found == -1:
                 break
+            if _inside_word(essay_text, found) or _inside_word(essay_text, found + len(orig)):
+                idx = found + 1
+                continue
             intervals.append((found, found + len(orig)))
             idx = found + len(orig)
     if not intervals:
