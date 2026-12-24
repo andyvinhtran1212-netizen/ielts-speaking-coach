@@ -299,8 +299,8 @@ export interface PracticeListRow {
   facts: Record<string, string | null>;
   status: PracticeStatus | null;
   last?: { title: string; detail?: string | null } | null;
-  /** The one main action; the title links to the same place. */
-  action?: { label: string; href: string } | null;
+  /** The one main action; the title links to the same place. `onClick` instead of `href` starts something: no title link. */
+  action?: { label: string; href: string } | { label: string; href?: undefined; onClick: () => void; busy?: boolean; busyLabel?: string } | null;
   /** In place of `action`, for rows with several equal choices. */
   actions?: ReadonlyArray<{ label: string; href: string }>;
   /** Words shown before `actions`, e.g. why there is nothing to open. */
@@ -332,10 +332,10 @@ export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabe
       {rows.map((row) => (
         <div role="row" key={row.key} data-status={row.status ?? undefined} className={cx(styles.row, row.status === 'doing' && styles.open)}>
           <div role="cell" className={styles.name}>
-            {row.titleHref || row.action
+            {row.titleHref || row.action?.href
               ? <a className={cx(styles.nameLink, row.titleHref && styles.nameOwn)} href={row.titleHref ?? row.action?.href}>{row.title}</a>
               : <span className={styles.nameText}>{row.title}</span>}
-            {row.sub ? <p className={styles.caption}>{row.sub}</p> : null}
+            {row.sub ? <div className={styles.caption}>{row.sub}</div> : null}
             {row.links?.length ? (
               <p className={styles.rowLinks}>
                 {row.links.map((link) => (
@@ -364,7 +364,18 @@ export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabe
             </span>
           ) : null}
           <span role="cell" className={row.action ? styles.action : styles.actionWide}>
-            {row.action ? (
+            {row.action && row.action.href === undefined ? (
+              <Button
+                variant="secondary"
+                aria-label={`${row.action.label}: ${row.title}`}
+                className={styles.actionButton}
+                loading={row.action.busy ?? false}
+                loadingLabel={row.action.busyLabel}
+                onClick={row.action.onClick}
+              >
+                {row.action.label}
+              </Button>
+            ) : row.action ? (
               <Button variant="secondary" href={row.action.href} aria-label={`${row.action.label}: ${row.title}`} className={styles.actionButton}>
                 {row.action.label}
               </Button>

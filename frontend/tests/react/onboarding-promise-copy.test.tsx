@@ -50,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   delete (window as any).api;
+  window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
 });
 
@@ -78,7 +79,8 @@ it('D-103: renders truthful onboarding step 2 & 3 copy without unimplemented AI/
   expect(screen.queryByText(/Bạn sẽ luyện với chủ đề này ngay sau khi hoàn tất/)).toBeNull();
 });
 
-it('D-103: omits the Profile edit promise on step 2 when learner_v2_enabled is true', async () => {
+it('D-103: omits the Profile edit promise on step 2 when learner_v2_enabled is true and ?view=all keeps this page', async () => {
+  window.history.replaceState(null, '', '/onboarding?view=all');
   mockAuthMe({ learner_v2_enabled: true });
   render(<OnboardingBehavior />);
 

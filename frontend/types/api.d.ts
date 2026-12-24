@@ -3864,6 +3864,26 @@ export interface paths {
         patch: operations["patch_learner_starters_admin_settings_learner_starters_patch"];
         trace?: never;
     };
+    "/admin/settings/learner-starters/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Learner Starter Candidates
+         * @description List papers eligible as learner starters for a skill (admin only).
+         */
+        get: operations["get_learner_starter_candidates_admin_settings_learner_starters_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/settings/log": {
         parameters: {
             query?: never;
@@ -17608,7 +17628,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "today" | "7d" | "30d";
+            key: "today" | "7d" | "30d" | "1h";
             /**
              * Start
              * Format: date-time
@@ -28187,6 +28207,20 @@ export interface components {
              */
             size: number;
         };
+        /** StarterCandidateItem */
+        StarterCandidateItem: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** StarterCandidateList */
+        StarterCandidateList: {
+            /** Items */
+            items: components["schemas"]["StarterCandidateItem"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** StarterChange */
         StarterChange: {
             /** Skill */
@@ -36870,6 +36904,40 @@ export interface operations {
             };
         };
     };
+    get_learner_starter_candidates_admin_settings_learner_starters_candidates_get: {
+        parameters: {
+            query: {
+                skill: string;
+                q?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterCandidateList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings_log_admin_settings_log_get: {
         parameters: {
             query?: {
@@ -37952,7 +38020,7 @@ export interface operations {
     get_ai_usage_summary_admin_ai_usage_get: {
         parameters: {
             query?: {
-                window?: "today" | "7d" | "30d";
+                window?: "today" | "7d" | "30d" | "1h";
             };
             header?: {
                 authorization?: string | null;
@@ -37985,7 +38053,7 @@ export interface operations {
     get_ai_failures_admin_ai_failures_get: {
         parameters: {
             query?: {
-                window?: "today" | "7d" | "30d";
+                window?: "today" | "7d" | "30d" | "1h";
             };
             header?: {
                 authorization?: string | null;

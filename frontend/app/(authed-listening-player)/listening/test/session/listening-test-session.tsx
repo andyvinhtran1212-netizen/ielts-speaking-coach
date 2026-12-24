@@ -1,7 +1,7 @@
 'use client';
 
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
@@ -62,7 +62,8 @@ import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted,
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
-import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-room';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import type { ListeningRoomSubmit, ListeningTestRoomProps } from './listening-test-room';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import { focusQuestionControl, questionFocusMode, questionFrame } from '@/lib/focus-question-control.mjs';
 import {
@@ -72,8 +73,28 @@ import {
   useListeningTabGuard,
 } from './listening-tab-guard';
 
+// EXAMROOM-0070: loaded on first use, like the Reading room, so the page with the flag off never
+// downloads the frame or the fonts. LegacyRoomRoot brings av2-root, the font classes and base.css.
+// The room already draws the loading phase, so its code arrives before an attempt can start.
+const LazyListeningTestRoom = lazyLegacyRoom<ListeningTestRoomProps>(
+  () => import('./listening-test-room').then((m) => m.ListeningTestRoom));
+function ListeningTestRoom(props: ListeningTestRoomProps) {
+  return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningTestRoom {...props} /></Suspense>;
+}
+
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
+/** The last Part whose `section_start` cue the recording has passed at `seconds`; 0 before any cue. */
+function partAtTime(cuePoints: any[] | undefined, seconds: number) {
+  let part = 0;
+  for (const cue of cuePoints || []) {
+    if (cue?.type === 'section_start' && Number(cue.timestamp_seconds) <= seconds + 0.5) part = Math.max(part, Number(cue.section_num) || 0);
+  }
+  return part;
+}
+
 type AnswerMap = Map<number, string>;
+/** The A–B points of the practice player, in seconds. */
+type PracticeLoop = { a?: number; b?: number };
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
 type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
 type Divergence = { q: number; stored: string | null; pending: string };
@@ -644,6 +665,9 @@ export function ListeningTestSession() {
   const [audioRetrying, setAudioRetrying] = useState(false);
   const [audioReloadKey, setAudioReloadKey] = useState(0);
   const [resumeOffset, setResumeOffset] = useState<number | null>(null);
+  // The last Part the recording itself opened. A Part the learner opens by hand stays open
+  // until the recording reaches the next Part (LISTENING-PART-SNAPBACK-1).
+  const reachedPartRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Where this attempt's audio got to. A tag that failed before its metadata
   // reports currentTime 0, so a reload cannot read the position from it.
@@ -753,6 +777,12 @@ export function ListeningTestSession() {
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const [textSize, setTextSize] = useState<ListeningTextSize>('medium');
+  // Exam room, practice audio only: the speed and A–B loop buttons of the shared player.
+  const [practiceSpeed, setPracticeSpeed] = useState(1);
+  const practiceSpeedRef = useRef(1);
+  const [practiceLoop, setPracticeLoop] = useState<PracticeLoop>({});
+  const practiceLoopRef = useRef<PracticeLoop>({});
+  const changePracticeLoop = useCallback((next: PracticeLoop) => { practiceLoopRef.current = next; setPracticeLoop(next); }, []);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
     testData?.skill_drill_homework ? attempt?.attempt_id : undefined,
@@ -872,6 +902,8 @@ export function ListeningTestSession() {
     const firstSection = Number(normalizedTest.sections[0]?.section_num || 1);
     const firstQuestion = Number(listeningQuestions(normalizedTest)[0]?.question?.q_num || 0);
     setTestData(normalizedTest);
+    reachedPartRef.current = 0;
+    changePracticeLoop({});
     setActiveSection(firstSection);
     setCurrentQuestion(firstQuestion || null);
     if (params.adminPreview) {
@@ -1415,6 +1447,8 @@ export function ListeningTestSession() {
     setResumeOffset(startOffset);
     const firstQuestion = Number(listeningQuestions(nextTest)[0]?.question?.q_num || 0);
     setCurrentQuestion(firstQuestion || null);
+    reachedPartRef.current = 0;
+    changePracticeLoop({});
     setActiveSection(Number((nextTest?.sections || [])[0]?.section_num || 1));
     // Embedded mock sections still need an explicit user gesture before a
     // browser may start media. Suppressing this prompt leaves full-test audio
@@ -1687,12 +1721,14 @@ export function ListeningTestSession() {
     }
     if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
+    const startsOver = practice && audio.ended; // Play after the end starts from 0:00.
     if (!bufferStatsRef.current.startCaptured) {
       bufferStatsRef.current.startCaptured = true;
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
     }
     try {
       await audio.play();
+      if (startsOver) { reachedPartRef.current = 0; setCurrentTime(audio.currentTime); }
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
       setAudioPromptOpen(false); applyAudioError('');
     }
@@ -1707,6 +1743,13 @@ export function ListeningTestSession() {
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
   }, [audioEnded, playbackStarted, playing, practice, timedByMock]);
+  /** Practice only: after a seek back, the recording opens the Parts it reaches again. */
+  const seekPracticeAudio = useCallback((seconds: number) => {
+    reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData?.cue_points, seconds));
+    if (audioRef.current) audioRef.current.currentTime = seconds;
+    setCurrentTime(seconds);
+  }, [testData?.cue_points]);
+
   const toggleAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -1850,11 +1893,10 @@ export function ListeningTestSession() {
 
   useEffect(() => {
     if (!testData?.cue_points?.length) return;
-    let nextSection = activeSection;
-    for (const cue of testData.cue_points) {
-      if (cue?.type === 'section_start' && Number(cue.timestamp_seconds) <= currentTime + 0.5 && Number(cue.section_num) > nextSection) nextSection = Number(cue.section_num);
-    }
-    if (nextSection !== activeSection) {
+    const nextSection = partAtTime(testData.cue_points, currentTime);
+    if (nextSection <= reachedPartRef.current) return;
+    reachedPartRef.current = nextSection;
+    if (nextSection > activeSection) {
       setActiveSection(nextSection);
       const firstQuestion = allQuestions.find(({ sectionNum }: any) => Number(sectionNum) === nextSection);
       const qNum = Number(firstQuestion?.question?.q_num || 0);
@@ -2174,6 +2216,15 @@ export function ListeningTestSession() {
   useEffect(() => {
     if (divergences.length || leaseLost) saveRoomLocalCopy();
   }, [divergences, leaseLost, saveRoomLocalCopy]);
+
+  // FR-014: leaving the page (reload, closed tab) while an answer is not on the
+  // server yet, e.g. offline, keeps it on this device; "Resume test" sends it again.
+  useEffect(() => {
+    if (!examRoom || phase !== 'inprogress') return undefined;
+    const keepCopy = () => { saveRoomLocalCopy(); };
+    window.addEventListener('pagehide', keepCopy);
+    return () => window.removeEventListener('pagehide', keepCopy);
+  }, [examRoom, phase, saveRoomLocalCopy]);
   const onRoomWriteRight = useCallback((canWrite: boolean) => {
     if (closedElsewhereRef.current) return;
     canWriteRef.current = canWrite;
@@ -2334,8 +2385,14 @@ export function ListeningTestSession() {
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
         audio.volume = Math.min(1, Math.max(0, volume));
+        audio.playbackRate = practiceSpeedRef.current;
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
+        // Practice audio loads again from its start.
+        if (practice) {
+          reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData.cue_points, audio.currentTime));
+          setCurrentTime(audio.currentTime);
+        }
         applyAudioError(''); setAudioRetrying(false);
       }}
       onTimeUpdate={(event) => {
@@ -2345,6 +2402,8 @@ export function ListeningTestSession() {
             ? audio.currentTime
             : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
         }
+        const { a, b } = practiceLoopRef.current;
+        if (a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
         setCurrentTime(audio.currentTime);
       }}
       onWaiting={(event) => {
@@ -2463,7 +2522,23 @@ export function ListeningTestSession() {
         element: audioElement,
         onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current) void startAudio(); },
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
-        onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) { audioRef.current.currentTime = seconds; setCurrentTime(seconds); } },
+        onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) seekPracticeAudio(seconds); },
+        ...(policy === 'practice' ? {
+          speed: practiceSpeed,
+          loop: practiceLoop,
+          onSpeed: (speed: number) => {
+            practiceSpeedRef.current = speed; setPracticeSpeed(speed);
+            if (audioRef.current) audioRef.current.playbackRate = speed;
+          },
+          onSetA: () => changePracticeLoop({ a: audioRef.current?.currentTime ?? 0 }),
+          onSetB: () => {
+            const now = audioRef.current?.currentTime ?? 0;
+            const start = practiceLoopRef.current.a;
+            // A point at or before A gives no stretch to repeat.
+            if (start != null && now > start) changePracticeLoop({ a: start, b: now });
+          },
+          onClearLoop: () => changePracticeLoop({}),
+        } : {}),
         onRetry: () => { void retryAudio(); },
         volume,
         onVolume: setVolume,
@@ -2620,7 +2695,7 @@ export function ListeningTestSession() {
           </> : <div className="listening-next-full-audio-copy"><span className="listening-next-headphones" aria-hidden="true">◉</span><span><strong>{audioEnded ? 'Audio has ended' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused by the browser' : 'Audio ready'}</strong><small>{audioEnded ? 'Continue answering before you submit.' : 'The recording cannot be rewound or restarted.'}</small></span></div>}
           {audioError ? <div className="ft-audio-error" role="alert"><span>{audioError}</span><button className="ft-control-btn ghost" type="button" onClick={() => void retryAudio()} disabled={audioRetrying || nonRoomLocked}>{audioRetrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
           <div className="ft-audio-controls">
-            {practice ? <><button className="ft-control-btn" type="button" disabled={nonRoomLocked} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={nonRoomLocked} value={currentTime} onChange={(event) => { if (nonRoomLocked) return; const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
+            {practice ? <><button className="ft-control-btn" type="button" disabled={nonRoomLocked} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={nonRoomLocked} value={currentTime} onChange={(event) => { if (nonRoomLocked) return; seekPracticeAudio(Number(event.target.value)); }} /></>
               : !audioPromptOpen && !playing && !audioEnded && !closedElsewhere ? <button className="ft-control-btn" type="button" disabled={!nonRoomTabGuard.canEdit} onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
             <label>Volume <input aria-label="Volume" type="range" min="0" max="100" value={Math.round(volume * 100)} onChange={(event) => { const next = Math.min(1, Math.max(0, Number(event.target.value) / 100)); if (audioRef.current) audioRef.current.volume = next; setVolume(next); }} /></label>
             <label className="listening-next-text-size"><span>Text size</span> <select value={textSize} onChange={(event) => changeTextSize(event.target.value)}>

@@ -1894,6 +1894,15 @@ export function ReadingExamSession() {
 
   secureCopyRef.current = secureCopy;
 
+  // FR-014: leaving the page (reload, closed tab) while an answer is not on the server yet,
+  // e.g. offline, keeps it on this device; "Continue" compares it with the server and sends it.
+  useEffect(() => {
+    if (!roomOn || phase === 'results' || phase === 'sealed') return undefined;
+    const keepCopy = () => { secureCopyRef.current?.(); };
+    window.addEventListener('pagehide', keepCopy);
+    return () => window.removeEventListener('pagehide', keepCopy);
+  }, [phase, roomOn]);
+
   // FR-015: answers that failed while this tab was read-only are retried once it is the writer again
   // (the frame reads the attempt from the server first, `reloadFromServer`).
   useEffect(() => {
@@ -2589,7 +2598,7 @@ export function ReadingExamSession() {
           flagsReady={flagReady}
           passage={<div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></div>}
           questionPane={<div ref={setQuestionScopeEl} id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
-            <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
+            <div className="exam-questions__part-heading"><strong>Passage {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
               run={run}
@@ -2627,27 +2636,8 @@ export function ReadingExamSession() {
           onAskChoice={chooseAsk}
           clockRefreshFailed={clockRefreshState === 'failed'}
           onRetryClockRefresh={() => runSlowBootCalibration()}
-          toolbar={<button className="exam-tool" type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>Options</button>}
+          options={{ open: settingsOpen, onOpen: setSettingsOpen, size: displaySize, onSize: setDisplaySize, theme: displayTheme, onTheme: isFullTest ? undefined : setDisplayTheme }}
           notes={<>
-            {params.mockEmbed ? <nav aria-label="Passages and questions" className="reading-next-embed-nav">
-              {passages.map((_: unknown, index: number) => {
-                const first = test.questions.find((question) => Number(question.passage_order || 1) === index + 1);
-                return <button key={index} type="button" aria-current={currentPart === index + 1 ? 'true' : undefined}
-                  onClick={() => (first ? jumpToQuestion(first.q_num) : setCurrentPart(index + 1))}>Passage {index + 1}</button>;
-              })}
-              {roomQuestions.map((question) => <button key={question.q} type="button" aria-label={`Question ${question.q}`}
-                aria-current={currentQuestion === question.q ? 'true' : undefined} onClick={() => jumpToQuestion(question.q)}>{question.q}</button>)}
-            </nav> : null}
-            {settingsOpen ? <aside className="exam-settings" aria-label="Reading display options">
-              <label className="reading-next-setting-field"><span>Text size</span>{' '}
-                <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>
-                  <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
-                </select></label>
-              {isFullTest ? null : <label className="reading-next-setting-field"><span>Colour theme</span>{' '}
-                <select value={displayTheme} onChange={(event) => setDisplayTheme(event.target.value)}>
-                  <option value="default">Default</option><option value="cream">Black on cream</option><option value="dark">White on black</option><option value="yellow-on-blue">Yellow on blue</option>
-                </select></label>}
-            </aside> : null}
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}
