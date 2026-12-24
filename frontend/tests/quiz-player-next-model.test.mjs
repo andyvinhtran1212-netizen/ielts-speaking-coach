@@ -10,6 +10,7 @@ import {
   quizAreaModel,
   quizCorrectedBankHref,
   quizCounterText,
+  quizMasteryRuleText,
   quizCourseLessonId,
   quizEndPayload,
   quizResultModel,
@@ -189,5 +190,12 @@ describe('Quick Check in the practice room: counter and labels', () => {
     assert.equal(quizCounterText(2, { mastered: 0, total: 4 }, true), 'Câu 2 · Đã nắm 0/4');
     assert.equal(quizCounterText(0, { mastered: 0, total: 4 }, false), 'Câu 1 · Đã thuộc 0/4');
     assert.doesNotMatch(quizCounterText(7, { mastered: 1, total: 4 }, false), /trên/);
+  });
+
+  test('the mastery rule in words follows the settings of the bank', () => {
+    assert.equal(quizMasteryRuleText({ bank: {} }, false), 'Trả lời đúng mỗi từ ở nhiều dạng câu (có ít nhất 1 câu tự gõ) để được tính là thuộc. Bài sẽ tự lặp lại từ bạn còn sai.');
+    assert.match(quizMasteryRuleText({ bank: { meta: { require_production_to_master: false } } }, true), /^Trả lời đúng mỗi điểm ngữ pháp ở nhiều dạng câu để được tính là nắm\. Bài sẽ tự lặp lại điểm/);
+    assert.match(quizMasteryRuleText({ meta: { require_distinct_skill: false, require_production_to_master: false } }, false), /^Trả lời đúng mỗi từ nhiều lần để/);
+    assert.match(quizMasteryRuleText({ meta: { correct_to_master: 1, require_production_to_master: false } }, false), /^Trả lời đúng mỗi từ để/);
   });
 });
