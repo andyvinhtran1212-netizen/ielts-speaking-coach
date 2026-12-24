@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assertNotLoginPage,
+  assertRouteStayedPut,
   buildFixtureApiResponse,
   buildFixtureAuthMe,
   buildPageLoadObserverInitScript,
@@ -10,9 +11,12 @@ import {
   buildWaterfallByHolding,
   evaluateRedFlags,
   findDuplicateApiCalls,
+  formatPageLoadMarkdownTable,
   isNextPrefetchRequest,
   isTelemetryRequest,
+  maxValue,
   medianAndRange,
+  medianFloat,
   shouldInterceptApiOrAuth,
   summarizeSurfaceTimeline,
 } from '../tooling/v2-page-load-metrics.mjs';
@@ -101,4 +105,54 @@ test('self-test: open-page /login guard, full /auth/me wire shape, and surface t
   const obs = buildPageLoadObserverInitScript();
   assert.equal(obs.includes('layout-shift'), true);
   assert.equal(obs.includes('buffered:true'), true);
+});
+
+test('self-test (861 A-E + seeded slow bug): settledMs comparison, /sessions intercept, redirect HỎNG, 3-hop chain, median KB & max CLS', () => {
+  // Seeded bug (Fix A): new page looks faster on early .av2-root contentMs (90 vs 540),
+  // but settledMs is ACTUALLY 450ms slower (1200 vs 750) -> MUST flag "chậm hơn 450ms".
+  const seededFlags = evaluateRedFlags({
+    oldRow: { contentMs: medianAndRange([540]), settledMs: medianAndRange([750, 740, 760]), transferKb: medianFloat([400, 410, 420]) },
+    newRow: { contentMs: medianAndRange([90]), settledMs: medianAndRange([1200, 1190, 1210]), transferKb: medianFloat([420, 430, 440]), cls: maxValue([0.02, 0.05]) },
+  });
+  assert.equal(seededFlags.some((f) => f.includes('chậm hơn 450ms')), true);
+
+  // Fix B: /sessions/* intercepted, real fixture paths populated, redirect flagged HỎNG
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/sessions/p1/full-test-summary'), true);
+  assert.equal(shouldInterceptApiOrAuth('http://127.0.0.1:3112/sessions/sp-sample-861'), true);
+  assert.equal(buildFixtureApiResponse('/api/quiz/banks/sample-bank-861').id, 'sample-bank-861');
+  assert.equal(buildFixtureApiResponse('/api/grammar/lessons/items/sample-item-861').id, 'sample-item-861');
+  assert.equal(buildFixtureApiResponse('/sessions/p1-sample-861/full-test-summary').status, 'completed');
+  assert.equal(buildFixtureApiResponse('/api/mock-exams/sittings/sit-sample-861/result').status, 'released');
+  assert.equal(buildFixtureApiResponse('/api/writing/my-essays/essay-sample-861').status, 'delivered');
+  assert.equal(assertRouteStayedPut({ finalUrl: 'http://127.0.0.1:3112/tests/mock', route: '/tests/mock/result?sitting=sit-sample-861' })[0].startsWith('HỎNG:'), true);
+  assert.equal(assertRouteStayedPut({ finalUrl: 'http://127.0.0.1:3112/tests/mock/result?sitting=sit-sample-861', route: '/tests/mock/result?sitting=sit-sample-861' }).length, 0);
+
+  // Fix C: multi-hop causal chain from holding each API one at a time
+  const wf3 = buildWaterfallByHolding([
+    { from: '/auth/me', to: '/auth/check-active' },
+    { from: '/auth/check-active', to: '/api/mock-exams/sittings/sit-sample-861/result' },
+  ]);
+  assert.equal(wf3.length, 3);
+  assert.deepEqual(wf3.chain, ['/auth/me', '/auth/check-active', '/api/mock-exams/sittings/sit-sample-861/result']);
+
+  // Fix D: median KB and max CLS trigger red flags consistently
+  const dFlags = evaluateRedFlags({
+    oldRow: { settledMs: medianAndRange([500]), transferKb: medianFloat([900, 910, 920]) },
+    newRow: { settledMs: medianAndRange([510]), transferKb: medianFloat([960, 980, 990]), cls: maxValue([0.01, 0.1494, 0.02]) },
+  });
+  assert.equal(dFlags.some((f) => f.includes('nặng hơn')), true);
+  assert.equal(dFlags.some((f) => f.includes('CLS 0.149')), true);
+
+  // Table includes Trống (ms) & Chớp cũ (ms)
+  const tbl = formatPageLoadMarkdownTable([{
+    route: '/quiz/progress', viewport: '390px@300ms', lan: 1,
+    blankMs: 120, oldFlashMs: 80,
+    oldSettled: medianAndRange([750]), newSettled: medianAndRange([1200]),
+    deltaMs: 450, apiCount: 3, duplicates: '0', waterfall: '3: a → b → c',
+    transferKb: '910→980', prefetchCount: 0, cls: 0.1494,
+    redFlags: seededFlags, suspect: 'quiz-progress-switch.tsx:13',
+  }]);
+  assert.equal(tbl.includes('Trống (ms)'), true);
+  assert.equal(tbl.includes('Chớp cũ (ms)'), true);
+  assert.equal(tbl.includes('chậm hơn 450ms'), true);
 });

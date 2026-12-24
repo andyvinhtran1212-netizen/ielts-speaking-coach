@@ -1,11 +1,12 @@
 // Gói L (mục 861 · D-xxx · V2-PAGE-LOAD-COUNT-1) — Playwright runner comparing
 // learner_v2_enabled: false vs true (alternating, 2 loads per browser context).
+// Includes all 5 audit fixes A-E from 861-ket-qua-chay-lan-2.md.
 // Usage: BASE_URL=http://127.0.0.1:3112 node frontend/tooling/verify-v2-page-load.mjs
 
 import { chromium } from 'playwright';
 
 import {
-  assertNotLoginPage,
+  assertRouteStayedPut,
   buildFixtureApiResponse,
   buildPageLoadObserverInitScript,
   buildSupabaseSessionInitScript,
@@ -15,43 +16,53 @@ import {
   formatPageLoadMarkdownTable,
   isNextPrefetchRequest,
   isTelemetryRequest,
+  maxValue,
   medianAndRange,
+  medianFloat,
   shouldInterceptApiOrAuth,
   summarizeSurfaceTimeline,
 } from './v2-page-load-metrics.mjs';
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3112';
 
-// Sample query IDs so the 5 result routes and course detail routes render instead of redirecting.
+// Fix B: real query parameter names matching 861-ket-qua-chay-lan-2.md so pages stay put.
 export const SWITCHED_ROUTES = Object.freeze([
-  '/course/exercises?unit=sample-unit-861',
+  '/course/exercises?bank=sample-bank-861',
   '/course/grammar-checkup',
   '/course/grammar-checkup/review/sample-route',
-  '/course/grammar-lesson?lesson=sample-lesson-861',
+  '/course/grammar-lesson?assignment_item=sample-item-861',
   '/tests',
-  '/speaking/full-test/result?id=ft-sample-861',
-  '/tests/mock/result?sitting_id=sit-sample-861',
+  '/speaking/full-test/result?p1=p1-sample-861&p2=p2-sample-861&p3=p3-sample-861',
+  '/tests/mock/result?sitting=sit-sample-861',
   '/quiz/progress',
   '/result?session_id=sp-sample-861',
-  '/tests/mock/speaking-report?sitting_id=sit-sample-861',
+  '/tests/mock/speaking-report?sitting=sit-sample-861',
   '/writing/result?essay_id=essay-sample-861',
-  '/writing?screen=writing-bank',
-  '/speaking?screen=speaking-full-test',
-  '/speaking?screen=speaking-topics',
-  '/speaking?screen=speaking-history',
-  '/writing?screen=writing-essays',
+  '/listening',
+  '/speaking',
+  '/speaking?tab=fulltest',
+  '/speaking?tab=practice',
+  '/speaking?tab=history',
+  '/writing/dashboard',
+  '/writing/dashboard?tab=prompt-bank',
+  '/writing/dashboard?tab=essays',
 ]);
 
-// Known switch/suspense locations from 861-ket-qua-chay.md.
+// Known switch/suspense locations.
 export const ROUTE_SUSPECT_SOURCES = Object.freeze({
-  '/course/exercises?unit=sample-unit-861': 'course-exercises-switch.tsx:11',
-  '/tests': 'tests-tree-switch.tsx:8',
-  '/quiz/progress': 'quiz-progress-switch.tsx:8',
-  '/writing?screen=writing-bank': 'skill-hub-switch.tsx:23',
-  '/writing?screen=writing-essays': 'skill-hub-switch.tsx:23',
-  '/speaking?screen=speaking-full-test': 'skill-hub-switch.tsx:23',
-  '/speaking?screen=speaking-topics': 'skill-hub-switch.tsx:23',
-  '/speaking?screen=speaking-history': 'skill-hub-switch.tsx:23',
+  '/course/exercises?bank=sample-bank-861': 'app/(authed)/course/exercises/course-exercises-switch.tsx:25',
+  '/course/grammar-checkup': 'app/(authed)/course/grammar-checkup/grammar-checkup-switch.tsx:20',
+  '/course/grammar-checkup/review/sample-route': 'app/(authed)/course/grammar-checkup/review/[routeId]/review-route-switch.tsx:13',
+  '/tests': 'app/(authed-full-test)/tests/tests-tree-switch.tsx:13',
+  '/quiz/progress': 'app/(authed-quiz-progress)/quiz/progress/quiz-progress-switch.tsx:13',
+  '/listening': 'components/learner/skill-hub/skill-hub-switch.tsx:79',
+  '/speaking': 'components/learner/skill-hub/skill-hub-switch.tsx:79',
+  '/speaking?tab=fulltest': 'components/learner/skill-hub/skill-hub-switch.tsx:30',
+  '/speaking?tab=practice': 'components/learner/skill-hub/skill-hub-switch.tsx:33',
+  '/speaking?tab=history': 'components/learner/skill-hub/skill-hub-switch.tsx:36',
+  '/writing/dashboard': 'components/learner/skill-hub/skill-hub-switch.tsx:79',
+  '/writing/dashboard?tab=prompt-bank': 'components/learner/skill-hub/skill-hub-switch.tsx:29',
+  '/writing/dashboard?tab=essays': 'components/learner/skill-hub/skill-hub-switch.tsx:39',
 });
 
 async function createMeasuredContext(browser, { v2Enabled, width, height, delayMs }) {
@@ -68,8 +79,8 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
     transferBytes: 0,
     navId: 0,
     kindByReqId: new Map(),
-    holdAuthMe: false,
-    releaseAuthMe: null,
+    holdPath: null,
+    releaseHold: null,
   };
 
   cdp.on('Network.responseReceived', (e) => {
@@ -89,7 +100,8 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
     }
   });
 
-  await page.route(/^https?:\/\/[^/]+\/(api|auth)\//, async (routeReq) => {
+  // Fix B: intercept /api/, /auth/ AND /sessions/
+  await page.route(/^https?:\/\/[^/]+\/(api|auth|sessions)\//, async (routeReq) => {
     const req = routeReq.request();
     const url = req.url();
     if (!shouldInterceptApiOrAuth(url)) return routeReq.continue();
@@ -98,9 +110,9 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
     if (!isPrefetch && !isTelemetryRequest(url)) {
       state.requests.push({ method: req.method(), url: pathname, isPrefetch, navId: state.navId });
     }
-    if (state.holdAuthMe && pathname === '/auth/me') {
+    if (state.holdPath && pathname === state.holdPath) {
       await new Promise((resolve) => {
-        state.releaseAuthMe = resolve;
+        state.releaseHold = resolve;
       });
     } else {
       await new Promise((r) => setTimeout(r, delayMs));
@@ -115,7 +127,25 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
   return { context, page, state };
 }
 
-async function navigateAndMeasure(page, state, route) {
+/** Fix E: wait until page text & aria-busy stay unchanged for `quietMs` (1000 ms). */
+async function waitUntilTextStable(page, { quietMs = 1000, pollMs = 100, maxWaitMs = 12_000 } = {}) {
+  const start = Date.now();
+  let lastKey = null;
+  let stableSince = start;
+  while (Date.now() - start < maxWaitMs) {
+    const cur = await page.evaluate(() => (window.__t ? String(window.__t[0] || '') : '')).catch(() => '');
+    const now = Date.now();
+    if (cur !== lastKey) {
+      lastKey = cur;
+      stableSince = now;
+    } else if (now - stableSince >= quietMs) {
+      return;
+    }
+    await page.waitForTimeout(pollMs);
+  }
+}
+
+async function navigateAndMeasure(page, state, route, delayMs) {
   state.requests = [];
   state.prefetchCount = 0;
   state.transferBytes = 0;
@@ -123,10 +153,11 @@ async function navigateAndMeasure(page, state, route) {
 
   const t0 = Date.now();
   await page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-  await page.waitForTimeout(3500);
+  await waitUntilTextStable(page, { quietMs: 1000, maxWaitMs: Math.max(10_000, delayMs * 10) });
   const finalUrl = page.url();
-  const loginErrors = assertNotLoginPage({ finalUrl, route });
-  if (loginErrors.length > 0) throw new Error(loginErrors[0]);
+  // Fix B: fail loudly (HỎNG) if final pathname differs from opened route pathname.
+  const routeErrors = assertRouteStayedPut({ finalUrl, route });
+  if (routeErrors.length > 0) throw new Error(routeErrors[0]);
 
   const metrics = await page.evaluate(() => ({
     timeline: window.__m || [],
@@ -135,11 +166,9 @@ async function navigateAndMeasure(page, state, route) {
   }));
   const elapsed = Date.now() - t0;
   const surface = summarizeSurfaceTimeline(metrics.timeline, elapsed);
-  const contentMs = surface.firstNewTextMs ?? metrics.settledMs ?? elapsed;
 
   return {
-    contentMs,
-    settledMs: metrics.settledMs,
+    settledMs: metrics.settledMs || elapsed,
     blankMs: surface.blankMs,
     oldFlashMs: surface.oldFlashMs,
     cls: metrics.cls,
@@ -150,28 +179,36 @@ async function navigateAndMeasure(page, state, route) {
   };
 }
 
-/** Causal waterfall probe: hold `/auth/me` and record which API paths wait until release. */
-async function probeWaterfallByHolding(browser, route, { v2Enabled, width, height, delayMs }) {
-  const { context, page, state } = await createMeasuredContext(browser, { v2Enabled, width, height, delayMs });
-  try {
-    state.holdAuthMe = true;
-    const navPromise = page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    await page.waitForTimeout(800);
-    const beforeRelease = new Set(state.requests.map((r) => r.url));
-    state.holdAuthMe = false;
-    if (state.releaseAuthMe) state.releaseAuthMe();
-    await navPromise;
-    await page.waitForTimeout(2000);
-    const edges = [];
-    for (const r of state.requests) {
-      if (r.url !== '/auth/me' && !beforeRelease.has(r.url)) {
-        edges.push({ from: '/auth/me', to: r.url });
+/**
+ * Fix C: causal waterfall probe — hold EACH API path ONE AT A TIME for `delayMs * 3`,
+ * record which other API paths only fire after release, then build longest chain.
+ */
+async function probeWaterfallByHolding(browser, route, apiPaths, { v2Enabled, width, height, delayMs }) {
+  const uniquePaths = [...new Set(apiPaths)].filter((p) => !isTelemetryRequest(p));
+  const holdMs = delayMs * 3;
+  const edges = [];
+
+  for (const target of uniquePaths) {
+    const { context, page, state } = await createMeasuredContext(browser, { v2Enabled, width, height, delayMs });
+    try {
+      state.holdPath = target;
+      const navPromise = page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+      await page.waitForTimeout(holdMs);
+      const beforeRelease = new Set(state.requests.map((r) => r.url));
+      state.holdPath = null;
+      if (state.releaseHold) state.releaseHold();
+      await navPromise;
+      await waitUntilTextStable(page, { quietMs: 1000, maxWaitMs: Math.max(8000, delayMs * 8) });
+      for (const r of state.requests) {
+        if (r.url !== target && !beforeRelease.has(r.url)) {
+          edges.push({ from: target, to: r.url });
+        }
       }
+    } finally {
+      await context.close();
     }
-    return buildWaterfallByHolding(edges);
-  } finally {
-    await context.close();
   }
+  return buildWaterfallByHolding(edges);
 }
 
 async function run() {
@@ -193,7 +230,7 @@ async function run() {
               const { context, page, state } = await createMeasuredContext(browser, { v2Enabled, width: vp.width, height: vp.height, delayMs });
               try {
                 for (const lan of [1, 2]) {
-                  const res = await navigateAndMeasure(page, state, route);
+                  const res = await navigateAndMeasure(page, state, route, delayMs);
                   (v2Enabled ? newByLan : oldByLan)[lan].push(res);
                 }
               } finally {
@@ -201,33 +238,38 @@ async function run() {
               }
             }
           }
-          const wf = await probeWaterfallByHolding(browser, route, { v2Enabled: true, width: vp.width, height: vp.height, delayMs });
+          const observedPaths = newByLan[1][0]?.requests.map((r) => r.url) || [];
+          const wf = await probeWaterfallByHolding(browser, route, observedPaths, { v2Enabled: true, width: vp.width, height: vp.height, delayMs });
           for (const lan of [1, 2]) {
             const oldRuns = oldByLan[lan];
             const newRuns = newByLan[lan];
-            const oldContent = medianAndRange(oldRuns.map((r) => r.contentMs));
-            const newContent = medianAndRange(newRuns.map((r) => r.contentMs));
-            const oldSample = oldRuns[0];
+            // Fix A: compare settledMs vs settledMs
+            const oldSettled = medianAndRange(oldRuns.map((r) => r.settledMs));
+            const newSettled = medianAndRange(newRuns.map((r) => r.settledMs));
+            // Fix D: use median for transferKb and max for CLS in BOTH columns and red flags
+            const oldKb = medianFloat(oldRuns.map((r) => r.transferKb));
+            const newKb = medianFloat(newRuns.map((r) => r.transferKb));
+            const newClsMax = maxValue(newRuns.map((r) => r.cls));
             const newSample = newRuns[0];
             const redFlags = evaluateRedFlags({
-              oldRow: { contentMs: oldContent, transferKb: oldSample.transferKb },
-              newRow: { contentMs: newContent, duplicates: newSample.duplicates, transferKb: newSample.transferKb, cls: newSample.cls },
+              oldRow: { settledMs: oldSettled, transferKb: oldKb },
+              newRow: { settledMs: newSettled, duplicates: newSample.duplicates, transferKb: newKb, cls: newClsMax },
             });
             tableRows.push({
               route,
               viewport: `${vp.id}@${delayMs}ms`,
               lan,
-              waitBeforePaintMs: newContent.median,
-              settledMs: medianAndRange(newRuns.map((r) => r.settledMs)).median,
-              oldFcp: oldContent,
-              newFcp: newContent,
-              deltaMs: newContent.median - oldContent.median,
+              blankMs: medianAndRange(newRuns.map((r) => r.blankMs)).median,
+              oldFlashMs: medianAndRange(newRuns.map((r) => r.oldFlashMs)).median,
+              oldSettled,
+              newSettled,
+              deltaMs: newSettled.median - oldSettled.median,
               apiCount: newSample.requests.length,
               duplicates: newSample.duplicates.map((d) => `${d.key}×${d.count}`).join(', ') || '0',
               waterfall: wf.length ? `${wf.length}: ${wf.chain.join(' → ')}` : '0',
-              transferKb: `${oldSample.transferKb}→${newSample.transferKb}`,
+              transferKb: `${oldKb}→${newKb}`,
               prefetchCount: newSample.prefetchCount,
-              cls: Math.max(...newRuns.map((r) => r.cls)),
+              cls: newClsMax,
               redFlags,
               suspect: ROUTE_SUSPECT_SOURCES[route] || (redFlags.length ? 'cần soát' : '—'),
             });

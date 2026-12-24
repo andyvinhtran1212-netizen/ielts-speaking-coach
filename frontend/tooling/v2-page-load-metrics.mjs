@@ -16,6 +16,21 @@ export function medianAndRange(values = []) {
   return { median: Math.round(median), min: Math.round(nums[0]), max: Math.round(nums[nums.length - 1]) };
 }
 
+/** Float median rounded to 1 decimal place (used consistently for transferKb column and red flag). */
+export function medianFloat(values = []) {
+  const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
+  if (nums.length === 0) return null;
+  const mid = Math.floor(nums.length / 2);
+  const median = nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  return Number(median.toFixed(1));
+}
+
+/** Maximum numeric value (used consistently for CLS column and red flag). */
+export function maxValue(values = []) {
+  const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
+  return nums.length === 0 ? null : Math.max(...nums);
+}
+
 /** Điều kiện 2: keep Next.js viewport prefetches separate from page requests/bytes. */
 export function isNextPrefetchRequest({ headers = {}, url = '' } = {}) {
   const h = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), String(v).toLowerCase()]));
@@ -105,8 +120,9 @@ export function summarizeSurfaceTimeline(timeline = [], endMs = 0) {
 
 export function evaluateRedFlags({ oldRow, newRow } = {}) {
   const flags = [];
-  const oldMs = oldRow?.contentMs?.median ?? oldRow?.fcpMs?.median ?? null;
-  const newMs = newRow?.contentMs?.median ?? newRow?.fcpMs?.median ?? null;
+  // A: compare settledMs vs settledMs so classic and v2 measure the exact same milestone.
+  const oldMs = oldRow?.settledMs?.median ?? oldRow?.contentMs?.median ?? oldRow?.fcpMs?.median ?? null;
+  const newMs = newRow?.settledMs?.median ?? newRow?.contentMs?.median ?? newRow?.fcpMs?.median ?? null;
   if (oldMs != null && newMs != null && newMs - oldMs >= RED_THRESHOLDS.slowerMs) {
     flags.push(`chậm hơn ${newMs - oldMs}ms`);
   }
@@ -142,8 +158,24 @@ export function assertNotLoginPage({ finalUrl = '', route = '' } = {}) {
   return [];
 }
 
+/** B: fail with HỎNG if the final pathname differs from the opened route pathname. */
+export function assertRouteStayedPut({ finalUrl = '', route = '' } = {}) {
+  const loginErrors = assertNotLoginPage({ finalUrl, route });
+  if (loginErrors.length > 0) return loginErrors;
+  try {
+    const expectedPath = new URL(String(route || ''), 'http://127.0.0.1').pathname;
+    const actualPath = new URL(String(finalUrl || ''), 'http://127.0.0.1').pathname;
+    if (expectedPath !== actualPath) {
+      return [`HỎNG: mở "${expectedPath}" nhưng URL cuối chuyển sang "${actualPath}" (${finalUrl}).`];
+    }
+  } catch {
+    return [`HỎNG: không phân tích được địa chỉ cuối "${finalUrl}" khi mở "${route}".`];
+  }
+  return [];
+}
+
 export function shouldInterceptApiOrAuth(url) {
-  return /^https?:\/\/[^/]+\/(api|auth)\//.test(String(url || ''));
+  return /^https?:\/\/[^/]+\/(api|auth|sessions)\//.test(String(url || ''));
 }
 
 /** Full `/auth/me` wire payload accepted by `normalizeAuthMe` (`lib/auth-wire-model.mjs`). */
@@ -170,39 +202,72 @@ export function buildFixtureAuthMe(v2Enabled = true) {
   };
 }
 
-/** Fixture JSON for `/auth/*` and sample learner/result API routes. */
+/** Fixture JSON for `/auth/*`, `/sessions/*` and real learner/result API routes (861 fix B). */
 export function buildFixtureApiResponse(pathname, v2Enabled = true) {
   if (pathname === '/auth/me') return buildFixtureAuthMe(v2Enabled);
   if (pathname === '/auth/check-active') {
     return { is_active: true, active: true, activated: true, status: 'active' };
   }
-  if (/\/api\/speaking\/full-tests\/[^/]+/.test(pathname)) {
+  if (/^\/api\/quiz\/banks\/[^/]+$/.test(pathname)) {
     return {
-      id: 'ft-sample-861',
+      id: 'sample-bank-861',
+      title: 'Sample Quiz Bank',
+      skill_area: 'grammar',
+      questions: [],
+      total_questions: 0,
+    };
+  }
+  if (/^\/api\/grammar\/lessons\/items\/[^/]+$/.test(pathname)) {
+    return {
+      id: 'sample-item-861',
+      title: 'Sample Grammar Lesson',
+      status: 'in_progress',
+      lesson: { id: 'lesson-861', title: 'Sample Grammar Lesson', sections: [] },
+    };
+  }
+  if (/^\/sessions\/[^/]+\/full-test-summary$/.test(pathname)) {
+    return {
+      id: 'p1-sample-861',
       status: 'completed',
       overall_band: 6.5,
-      parts: [],
+      parts: { p1: 'p1-sample-861', p2: 'p2-sample-861', p3: 'p3-sample-861' },
+      scores: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 },
       created_at: '2026-12-20T00:00:00Z',
     };
   }
-  if (/\/api\/mock-exams\/sittings\/[^/]+/.test(pathname)) {
+  if (/^\/sessions\/[^/]+$/.test(pathname)) {
+    return {
+      id: 'sp-sample-861',
+      status: 'completed',
+      overall_band: 6.5,
+      responses: [],
+      feedback: null,
+      created_at: '2026-12-20T00:00:00Z',
+    };
+  }
+  if (/^\/api\/mock-exams\/sittings\/[^/]+\/result$/.test(pathname) || /\/api\/mock-exams\/sittings\/[^/]+/.test(pathname)) {
     return {
       id: 'sit-sample-861',
       mock_exam_id: 'ex-sample-861',
       status: 'released',
       sealed: false,
       overall_band: 6.5,
-      sections: {},
+      sections: { listening: null, reading: null, writing: null, speaking: null },
+      speaking_report: { overall_band: 6.5, summary: 'Sample speaking report' },
     };
   }
-  if (/\/api\/writing\/essays\/[^/]+/.test(pathname)) {
+  if (/^\/api\/writing\/my-essays\/[^/]+$/.test(pathname) || /\/api\/writing\/essays\/[^/]+/.test(pathname)) {
     return {
       id: 'essay-sample-861',
       status: 'delivered',
       overall_band: 6.5,
       prompt: { title: 'Sample Essay', body: 'Sample prompt body.' },
-      feedback: null,
+      essay_text: 'Sample essay text for measurement.',
+      feedback: { summary: 'Sample feedback' },
     };
+  }
+  if (/\/api\/speaking\/full-tests\/[^/]+/.test(pathname)) {
+    return { id: 'ft-sample-861', status: 'completed', overall_band: 6.5, parts: [], created_at: '2026-12-20T00:00:00Z' };
   }
   if (/\/api\/results\/[^/]+/.test(pathname) || /\/api\/speaking\/sessions\/[^/]+/.test(pathname)) {
     return { id: 'sp-sample-861', status: 'completed', overall_band: 6.5, feedback: null, items: [] };
@@ -246,14 +311,16 @@ export function buildPageLoadObserverInitScript() {
 export function formatPageLoadMarkdownTable(rows = []) {
   const sorted = [...rows].sort((a, b) => (b.deltaMs ?? -999999) - (a.deltaMs ?? -999999));
   const lines = [
-    '| Trang | Khổ | Lần | Chữ mới (ms) | Yên (ms) | Cũ / Mới (trung vị min..max) | Số lệnh (Mới) | Gọi trùng | Chuỗi nối đuôi | JS+CSS (KB) | Prefetch | CLS | Cờ đỏ | Tệp:dòng |',
+    '| Trang | Khổ | Lần | Trống (ms) | Chớp cũ (ms) | Cũ / Mới yên (trung vị min..max) | Số lệnh (Mới) | Gọi trùng | Chuỗi nối đuôi | JS+CSS (KB) | Prefetch | CLS (max) | Cờ đỏ | Tệp:dòng |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
   ];
   for (const r of sorted) {
-    const oldFmt = r.oldFcp ? `${r.oldFcp.median} (${r.oldFcp.min}..${r.oldFcp.max})` : '—';
-    const newFmt = r.newFcp ? `${r.newFcp.median} (${r.newFcp.min}..${r.newFcp.max})` : '—';
+    const oldVal = r.oldSettled ?? r.oldFcp;
+    const newVal = r.newSettled ?? r.newFcp;
+    const oldFmt = oldVal ? `${oldVal.median} (${oldVal.min}..${oldVal.max})` : '—';
+    const newFmt = newVal ? `${newVal.median} (${newVal.min}..${newVal.max})` : '—';
     lines.push(
-      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.waitBeforePaintMs ?? '—'} | ${r.settledMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
+      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.blankMs ?? '—'} | ${r.oldFlashMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
     );
   }
   return lines.join('\n');
