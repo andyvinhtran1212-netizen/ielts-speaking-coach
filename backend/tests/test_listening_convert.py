@@ -1177,6 +1177,22 @@ def _qp_blocks_for_range(section_text: str, lo: int, hi: int) -> dict:
     )
 
 
+@pytest.mark.parametrize("body", [
+    "{m}\n\n> Complete the notes.\n\n{b}",
+    "> {m}\n> Complete the notes.\n\n{b}",
+    "> Complete the notes.\n\n{m}\n\n{b}",
+    "> Complete the notes.\n\n{b}{m}\n",
+])
+@pytest.mark.parametrize("marker", ["<!-- qtype: notes_completion -->", "[type: notes_completion]"])
+def test_qtype_marker_picks_the_layout_and_never_reaches_the_learner(body, marker):
+    bullets = "#### Birds\n\n- They eat **31** ________ in winter\n- Nest near **32** ________\n"
+    [block] = lc.parse_question_blocks("### Questions 31-32\n\n" + body.format(m=marker, b=bullets))
+    assert block["template_kind"] == "notes_completion"
+    assert block["instruction"] == "Complete the notes."
+    assert [q["q_num"] for q in block["questions"]] == [31, 32]
+    assert "notes_completion" not in str([block["template"], block["questions"]])
+
+
 def test_classify_instruction_returns_tuple_qtype_and_template_kind():
     """Sprint 13.5.2 — _classify_instruction now returns a (q_type,
     template_kind) tuple so the renderer can pick a fine-grained

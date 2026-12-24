@@ -736,11 +736,12 @@ def _build_block(body: str, lo: int, hi: int) -> dict[str, Any]:
     scoring = _SCORING_MARKER_RE.findall(body)
     if any(value.strip().lower() != "self_check" for value in scoring):
         raise ValueError(f"Questions {lo}–{hi}: unknown scoring marker; expected self_check")
-    # Authoring metadata must not appear in prompts or structural templates.
+    # Authoring metadata (scoring here, qtype below) must not reach the learner.
     body = _SCORING_MARKER_RE.sub("", body)
-    instruction = _first_blockquote(body)
     # P2 — explicit marker wins; regex classify is the fallback.
     marker = _read_qtype_marker(body)
+    body = _QTYPE_MARKER_RE.sub("", body)
+    instruction = _first_blockquote(body)
     q_type, template_kind = marker if marker else _classify_instruction(instruction)
 
     meta: dict[str, Any] = {}
