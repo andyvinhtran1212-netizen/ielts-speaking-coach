@@ -55,8 +55,8 @@ _NUMBERED_POINT = re.compile(
     r"(?!\w|[.,]\d|\s*(?:/|trên\s+9|out\s+of|điểm|band))",
     re.IGNORECASE,
 )
-_SCORE_SUFFIX = r"(?:đ|điểm|band)(?!\w)|½"
-_COUNT_UNIT = r"phút|câu|từ|đoạn|lần(?!\s+(?:này|trước|sau)(?!\w))|ý|ví\s+dụ|lỗi|luận\s+điểm"
+_SCORE_SUFFIX = r"(?:đ|r|điểm|band)(?!\w)|½"
+_COUNT_UNIT = r"phút|câu|từ(?!\s+(?:giám|giáo|thầy|cô|hệ|bài|đầu|người|máy|AI)(?!\w))|đoạn|lần(?!\s+(?:này|trước|sau|đầu|cuối|gần|thi|viết|nữa|thứ)(?!\w))|ý|ví\s+dụ|lỗi|luận\s+điểm"
 _OTHER_SCORE_LIKE = re.compile(
     rf"(?<!\d)(?<!\d[.,])(?:"
     rf"[0-9][.,]\d+(?!(?!{_SCORE_SUFFIX})\w|[.,]\d|\s*%)"

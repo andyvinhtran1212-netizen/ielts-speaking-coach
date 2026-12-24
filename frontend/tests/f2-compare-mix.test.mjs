@@ -217,6 +217,10 @@ describe('Mục 775 (D-967) — numbered argument masking parity with backend _w
       'Luận điểm 1 được 6.5điểm.',
       'Luận điểm 1 được 6điểm.',
       'Luận điểm 1 đạt 6band.',
+      'Luận điểm 1 được 6 từ giám khảo.',
+      'Luận điểm 1 được 6 từ cô.',
+      'Luận điểm 1 đạt 6 lần đầu.',
+      'Luận điểm 1 được 6r.',
     ];
     for (const sentence of mustDrop) {
       const actual = runSummary(sentence);
@@ -225,5 +229,8 @@ describe('Mục 775 (D-967) — numbered argument masking parity with backend _w
     }
     assert.equal(runSummary('Luận điểm 1 có 6đoạn.'), 'Luận điểm 1 có 6đoạn.');
     assert.equal(runSummary('Luận điểm 1 lặp 2 lần.'), 'Luận điểm 1 lặp 2 lần.');
+    assert.equal(runSummary('Luận điểm 1 chỉ có 6 từ nối.'), 'Luận điểm 1 chỉ có 6 từ nối.');
+    assert.equal(runSummary('Luận điểm 1 dùng 5 từ vựng tốt.'), 'Luận điểm 1 dùng 5 từ vựng tốt.');
+    assert.equal(runSummary('Luận điểm 1 lặp 3 lần.'), 'Luận điểm 1 lặp 3 lần.');
   });
 });
