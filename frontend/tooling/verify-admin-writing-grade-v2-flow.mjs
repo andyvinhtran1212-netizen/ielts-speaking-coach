@@ -28,7 +28,7 @@ const fixtureJson = {
     mainCriterion: crit(6),
     coherenceCohesion: crit(6.5),
     lexicalResource: crit(7),
-    grammaticalRange: crit(5),
+    grammaticalRange: crit(4.5),
   },
   mistakeAnalysis: [
     {
