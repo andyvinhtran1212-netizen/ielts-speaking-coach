@@ -86,3 +86,22 @@ def test_crlf_file_line_endings():
     assert _errs('input: choice\noptions: ["Yes", "No"]\nanswer: 0', eol="\r\n") == []
     errors = _errs("input: choice\noptions: [Yes, No]\nanswer: 0", eol="\r\n")
     assert any("bị đọc thành" in m for _, m in errors), errors
+
+
+@pytest.mark.parametrize(
+    "answer_literal,expected_bool",
+    [
+        ("true", True),
+        ("false", False),
+    ],
+)
+def test_boolean_true_false_allowed_unchanged_for_c5_adv(answer_literal: str, expected_bool: bool):
+    """D-1166 (00:10 25/12): C5-ADV ghi Đúng/Sai là true/false (90 câu) — không chặn, không đổi dạng."""
+    from services.quiz_import import _written_scalars, validate_text_values
+
+    chunk = f"---\nid: Q1\nheadword: w\ntype: mcq\nskill: s\nprompt: P\ninput: boolean\nanswer: {answer_literal}\n---\n"
+    res = import_quiz_file(_bank(f"input: boolean\nanswer: {answer_literal}"), dry_run=True)
+    assert res["validation_errors"] == []
+    assert validate_text_values({"input": "boolean", "answer": expected_bool}, _written_scalars(chunk)) == []
+    assert _written_scalars(chunk)["answer"] == answer_literal
+    assert _errs(f'input: text\naccept: ["{answer_literal}"]') == []
