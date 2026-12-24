@@ -496,6 +496,50 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
       expect(screen.queryByRole('button', { name })).toBeNull();
     }, 12000);
 
+    it.each([['the text from the other device', LATER, 'phone'], ['the submitted text', SUBMITTED, 'old']])(
+      'written on another device with no copy left here: asks, and picking %s opens and keeps it', async (_what, button, word) => {
+        const view = await submitLost();
+        view.unmount();
+        localStorage.clear();
+        sessionStorage.removeItem(`aver:writing-local-draft:v1:${ME}:${A}`);
+        draft = { draft_text: essay('phone'), updated_at: '2030-01-01T00:00:00Z' };
+        load();
+        await question();
+        pick(button);
+        await reopened(essay(word));
+        expect(receipts.list(ME)).toEqual([]);
+        await draftSaved(essay(word));
+      }, 12000);
+
+    it('the same text submitted again after other words were saved: nothing was written since', async () => {
+      const view = await submitLost();
+      type(NEW);
+      saveNow();
+      await draftSaved(NEW);
+      (window as any).api.patchWith.mockImplementation(async () => { throw lost(); });
+      replies = [lost()];
+      await submit(OLD);
+      expect(sent[1].request_id).toBe(sent[0].request_id);
+      reopen(view);
+      await reopened(OLD);
+      expect(document.body.textContent).not.toContain(TITLE);
+    }, 12000);
+
+    it('a browser that cannot keep the picked submitted text does not drop its only copy', async () => {
+      const view = await submitLost();
+      type(NEW);
+      saveNow();
+      await draftSaved(NEW);
+      reopen(view);
+      await question();
+      const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+      (window as any).api.patchWith.mockImplementation(async () => { throw lost(); });
+      pick(SUBMITTED);
+      await reopened(OLD);
+      expect(receipts.read(ME, A)?.essayText).toBe(OLD);
+      full.mockRestore();
+    }, 12000);
+
     it('time runs out during the question: nothing is sent until the pick, then that text at once', async () => {
       const view = await submitLost();
       type(NEW);
