@@ -28,9 +28,13 @@ export function RecordSpeakingDialog({
   if (incomplete) {
     const presentParts = [1, 2, 3].filter((p) => !incomplete.missingParts.includes(p));
     const hasInProgress = incomplete.inProgressParts.length > 0;
-    const description = hasInProgress
-      ? `Học viên đang làm ${formatParts(incomplete.inProgressParts)}.${incomplete.missingParts.length ? ` Còn thiếu ${formatParts(incomplete.missingParts)}.` : ''}`
-      : `Mới có ${presentParts.length ? formatParts(presentParts) : 'chưa có Part nào'}. Còn thiếu ${formatParts(incomplete.missingParts)}. Vẫn ghi nhận?`;
+    // A Part being spoken right now is "đang làm", not also "còn thiếu".
+    const absentParts = incomplete.missingParts.filter((p) => !incomplete.inProgressParts.includes(p));
+    const absent = absentParts.length ? ` Còn thiếu ${formatParts(absentParts)}.` : '';
+    const lead = hasInProgress
+      ? `Học viên đang làm ${formatParts(incomplete.inProgressParts)}.`
+      : presentParts.length ? `Mới có ${formatParts(presentParts)}.` : 'Chưa có Part nào.';
+    const description = `${lead}${absent} Vẫn ghi nhận?`;
 
     return (
       <Dialog
@@ -49,9 +53,7 @@ export function RecordSpeakingDialog({
           </button>
         </>}
       >
-        <p className="mlv-field-note">
-          {incomplete.message}
-        </p>
+        <></>
       </Dialog>
     );
   }

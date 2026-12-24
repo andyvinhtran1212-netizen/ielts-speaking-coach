@@ -137,7 +137,9 @@ describe('AdminMockLive — Ghi nhận bài Speaking (Mục 914)', () => {
     const dialog1 = await screen.findByRole('dialog');
     fireEvent.click(within(dialog1).getByRole('button', { name: 'Ghi nhận bài Speaking' }));
 
-    expect((await screen.findAllByText(/Học viên đang làm Part 2\./)).length).toBeGreaterThanOrEqual(1);
+    // One sentence, said once; the Part being spoken is not also listed as missing.
+    expect(await screen.findAllByText(/Học viên đang làm Part 2\./)).toHaveLength(1);
+    expect(screen.getByText('Học viên đang làm Part 2. Còn thiếu Part 3. Vẫn ghi nhận?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Để học viên làm tiếp' }));
     expect(postMock).toHaveBeenCalledTimes(1);
   });

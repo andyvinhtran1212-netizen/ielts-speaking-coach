@@ -16758,6 +16758,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AdminRecordSpeakingBody */
+        AdminRecordSpeakingBody: {
+            /**
+             * Allow Partial
+             * @default false
+             */
+            allow_partial: boolean;
+        };
         /** AdminResponseRegradeResponse */
         AdminResponseRegradeResponse: {
             /**
@@ -56272,7 +56280,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminRecordSpeakingBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
