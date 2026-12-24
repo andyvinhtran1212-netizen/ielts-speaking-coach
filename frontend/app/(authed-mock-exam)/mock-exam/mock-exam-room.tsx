@@ -14,11 +14,11 @@ import { PageState } from '@/components/ui/page-state';
 import { removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import {
-  configuredMockSections, formatMockTime, mockWordCount, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
+  MOCK_OPEN_BLOCK_COPY, configuredMockSections, formatMockTime, mockWordCount, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
 } from '@/lib/mock-exam-model.mjs';
 
 import styles from './mock-exam-room.module.css';
-import type { ConnectionState, MockState, Section } from './mock-exam-runner';
+import type { ConnectionState, MockOpenBlock, MockState, Section } from './mock-exam-runner';
 import { MockWritingRoom } from './mock-writing-room';
 // Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the runner).
 
@@ -43,6 +43,8 @@ export type MockRoomOutcome = {
 export interface MockExamRoomProps {
   loading: boolean;
   fatal: string | null;
+  /** The server did not seat the learner; `fatal` holds the same main sentence. */
+  openBlock?: MockOpenBlock | null;
   /** The link has no code or sitting: the runner is already leaving for Full Test. */
   linkError: boolean;
   onReload(): void;
@@ -349,6 +351,29 @@ export function MockExamRoom(props: MockExamRoomProps) {
   }, [props.ownerKey, sittingId, writingSubmittedAt, serverTask1, serverTask2]);
 
   if (props.loading) return <Screen><PageState kind="loading" label="Loading" title="Loading the test" /></Screen>;
+  if (props.fatal && props.openBlock) {
+    const block = props.openBlock;
+    const other = block.kind === 'other-test';
+    return (
+      <Screen>
+        <PageState
+          kind="error"
+          headingLevel={1}
+          label={other ? 'Not opened' : 'Error'}
+          title={other ? MOCK_OPEN_BLOCK_COPY.otherTitle : MOCK_ROOM_COPY.error.en}
+          body={<>{props.fatal}<Vi>{other ? MOCK_OPEN_BLOCK_COPY.otherVi : block.note || MOCK_ROOM_COPY.error.vi}</Vi></>}
+          action={(
+            <div className={styles.actions}>
+              {other
+                ? <Button href={`/mock-exam?sitting=${encodeURIComponent(block.sittingId)}`}>{MOCK_OPEN_BLOCK_COPY.otherAction}</Button>
+                : <Button onClick={props.onReload}>Retry</Button>}
+              <Button variant="secondary" href={MOCK_OPEN_BLOCK_COPY.backHref}>{MOCK_OPEN_BLOCK_COPY.back}</Button>
+            </div>
+          )}
+        />
+      </Screen>
+    );
+  }
   if (props.fatal) {
     return (
       <Screen>

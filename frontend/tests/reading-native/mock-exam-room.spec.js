@@ -31,7 +31,7 @@ function mockState(section, overrides = {}) {
   };
 }
 
-async function openMock(page, state, [width, height], examRoomSurfaces = ['mock', 'reading'], paperApi = null) {
+async function openMock(page, state, [width, height], examRoomSurfaces = ['mock', 'reading'], paperApi = null, route = `/mock-exam?sitting=${SITTING}`) {
   await page.setViewportSize({ width, height });
   await page.route('http://localhost:3211/js/runtime-config.js', (route) => route.fulfill({
     contentType: 'application/javascript',
@@ -40,7 +40,7 @@ async function openMock(page, state, [width, height], examRoomSurfaces = ['mock'
   return installReadingHarness(page, {
     apiBase: MOCK_API,
     bundle,
-    route: `/mock-exam?sitting=${SITTING}`,
+    route,
     handleApi: async ({ route, url, request }) => {
       if (paperApi && await paperApi({ route, url, request })) return true;
       if (url.pathname === `/api/mock-exams/sittings/${SITTING}`) {
@@ -58,6 +58,23 @@ async function openMock(page, state, [width, height], examRoomSurfaces = ['mock'
       return false;
     },
   });
+}
+
+/** The learner opens another test while `SITTING` is still running (item 869). */
+function blockedByOther(sittings) {
+  const calls = { create: 0 };
+  return { calls, api: async ({ route, url, request }) => {
+    if (url.pathname === '/api/mock-exams/NEW-1/sittings' && request.method() === 'POST') {
+      calls.create += 1;
+      await route.fulfill({ status: 409, headers: cors, json: { detail: 'Bạn đang có một bài thi chưa hoàn thành. Hãy hoàn thành bài đó trước khi bắt đầu kỳ thi khác.' } });
+      return true;
+    }
+    if (url.pathname === '/api/mock-exams/my-sittings') {
+      await route.fulfill({ headers: cors, json: { sittings } });
+      return true;
+    }
+    return false;
+  } };
 }
 
 const pageBox = (page) => page.evaluate(() => ({
@@ -214,5 +231,18 @@ for (const section of ['reading', 'listening']) {
     expect(saved).toEqual(['kept', 'kept']);
     // Up to 8 seconds until a poll learns of it, then the 15 the invigilator waits.
     expect(Date.now() - collectedAt).toBeLessThan(15_000);
+  });
+}
+
+for (const [name, surfaces] of [['old frame', []], ['new frame', ['mock', 'reading']]]) {
+  test(`${name}: another test in progress is named and opens from the page that was refused`, async ({ page }) => {
+    const other = blockedByOther([{ sitting_id: SITTING, mock_exam_id: 'exam-1', code: 'OLD-1', title: 'December Mock', status: 'lrw_in_progress', released: false }]);
+    await openMock(page, mockState('not_started'), [1280, 720], surfaces, other.api, '/mock-exam?code=NEW-1');
+    await expect(page.getByRole('heading', { name: 'You have another test in progress' })).toBeVisible();
+    expect(other.calls.create).toBe(1);
+    await page.getByRole('link', { name: 'Continue that test' }).click();
+    await expect(page.getByText(/Waiting for the invigilator/)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`sitting=${SITTING}$`));
+    expect(other.calls.create).toBe(1);
   });
 }
