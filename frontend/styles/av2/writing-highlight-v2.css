@@ -26,11 +26,11 @@
 
 .wh-mark:hover,
 .wh-mark:focus-visible {
-  background: color-mix(in srgb, var(--wh-accent) 16%, transparent);
+  background: var(--av2-tint);
 }
 
 .wh-mark:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--wh-accent) 60%, transparent);
+  outline: 2px solid var(--wh-accent);
   outline-offset: 1px;
 }
 
@@ -45,7 +45,6 @@
   border: 1px solid var(--av2-control-border);
   border-left: 3px solid var(--wh-accent, var(--av2-muted));
   border-radius: var(--av2-radius);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
   padding: 0.7rem 0.85rem;
   font-size: var(--av2-fs-13);
   line-height: var(--av2-lh-body);
@@ -93,7 +92,6 @@
 .wh-popover__from {
   color: var(--av2-danger);
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--av2-danger) 65%, transparent);
 }
 
 .wh-popover__arrow { color: var(--av2-muted); }
