@@ -2220,7 +2220,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             # for this essay (e.g. admin triggered regrade while this old job
             # stayed open), close this superseded job only — never requeue it,
             # never mutate the essay, and never refund resources.
-            if _has_newer_job_for_essay(essay_id, job_id, job.get("created_at")):
+            if await asyncio.to_thread(_has_newer_job_for_essay, essay_id, job_id, job.get("created_at")):
                 logger.info(
                     "[writing-reaper] closing superseded job=%s for essay=%s",
                     job_id, essay_id,
@@ -2236,7 +2236,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     close_q = close_q.eq("attempt_count", attempt_no)
                 if "started_at" in job:
                     close_q = _apply_started_at_filter(close_q, job.get("started_at"))
-                close_q.execute()
+                await asyncio.to_thread(close_q.execute)
                 summary["skipped"] += 1
                 continue
 
