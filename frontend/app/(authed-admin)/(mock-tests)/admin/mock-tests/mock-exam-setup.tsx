@@ -400,7 +400,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           ) : (
             <>
               <div className={styles.row}>
-                <Button variant="secondary" disabled={disabled} onClick={() => setDialog('cohorts')}>+ Thêm lớp</Button>
+                <Button variant="secondary" disabled={disabled || audienceBusy} onClick={() => setDialog('cohorts')}>+ Thêm lớp</Button>
                 <Button variant="secondary" disabled={disabled} onClick={() => setDialog('students')}>+ Thêm học viên</Button>
                 <Button variant="secondary" disabled>Dùng nhóm đã lưu</Button>
                 {audience?.items.some((i) => i.sourceKind === 'cohort') && <Button variant="secondary" disabled={disabled || audienceBusy} onClick={() => void patchAudience(audienceAddBody({ refresh_cohorts: true }, form))}>Cập nhật theo lớp</Button>}
@@ -511,7 +511,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
         {visibleSavedAt && <span className={styles.saved}>Đã lưu lúc {visibleSavedAt}</span>}
       </div>
 
-      {exam && <CohortDialog open={dialog === 'cohorts'} onClose={() => setDialog(null)} onAdd={async (ids) => { setDialog(null); await patchAudience(audienceAddBody({ add_cohort_ids: ids }, form)); }} />}
+      {exam && <CohortDialog open={dialog === 'cohorts'} busy={audienceBusy} onClose={() => setDialog(null)} onAdd={async (ids) => { setDialog(null); await patchAudience(audienceAddBody({ add_cohort_ids: ids }, form)); }} />}
       {exam && <StudentDialog open={dialog === 'students'} busy={audienceBusy} onClose={() => setDialog(null)} present={new Set(audience?.items.map((i) => i.studentId))} onAdd={async (id) => { await patchAudience(audienceAddBody({ add_student_ids: [id] }, form)); }} />}
     </AdminV2Page>
   );
@@ -550,7 +550,7 @@ async function pushWindow(examId: string, form: Form): Promise<string | null> {
   }
 }
 
-function CohortDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (ids: string[]) => Promise<void> }) {
+function CohortDialog({ open, busy = false, onClose, onAdd }: { open: boolean; busy?: boolean; onClose: () => void; onAdd: (ids: string[]) => Promise<void> }) {
   const [cohorts, setCohorts] = useState<Cohort[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -569,7 +569,7 @@ function CohortDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => 
     return () => { dead = true; };
   }, [open]);
   return (
-    <AdminV2Dialog open={open} onClose={onClose} title="Thêm lớp · chọn được nhiều lớp" actions={<><Button disabled={!picked.length} onClick={() => void onAdd(picked)}>Thêm lớp đã chọn</Button><Button variant="secondary" onClick={onClose}>Đóng</Button></>}>
+    <AdminV2Dialog open={open} onClose={onClose} title="Thêm lớp · chọn được nhiều lớp" actions={<><Button disabled={!picked.length || busy} onClick={() => void onAdd(picked)}>Thêm lớp đã chọn</Button><Button variant="secondary" onClick={onClose}>Đóng</Button></>}>
       {error ? <Notice kind="error">Chưa tải được danh sách lớp: {error}</Notice> : cohorts === null ? <p role="status">Đang tải lớp…</p> : cohorts.length === 0 ? <p>Chưa có lớp nào đang mở.</p> : (
         <ul className={styles.missing}>
           {cohorts.map((c) => (
