@@ -44,6 +44,7 @@ import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
   removeDivergence, renewIntervalMs, resolveDivergence,
 } from '@/lib/listening-write-lease.mjs';
+import { applyListeningSpeed, readListeningSpeed, rememberListeningSpeed } from '@/lib/listening-speed-preference.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
@@ -1699,6 +1700,13 @@ export function ListeningTestSession() {
   }, [leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
+  // 522: only a loaded practice paper in the exam room may play at another speed; anything else is 1×.
+  const speedAllowed = examRoom && !!testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice';
+  useLayoutEffect(() => {
+    const speed = speedAllowed ? readListeningSpeed(user?.id) : 1;
+    practiceSpeedRef.current = speed; setPracticeSpeed(speed);
+    applyListeningSpeed(audioRef.current, speed);
+  }, [speedAllowed, testData?.id, user?.id]);
   bufferContextRef.current = {
     attemptId: attempt?.attempt_id ?? null,
     mode: testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice' ? 'practice' : 'exam',
@@ -1727,6 +1735,7 @@ export function ListeningTestSession() {
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
     }
     try {
+      if (!speedAllowed) applyListeningSpeed(audio, 1);
       await audio.play();
       if (startsOver) { reachedPartRef.current = 0; setCurrentTime(audio.currentTime); }
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
@@ -1742,7 +1751,7 @@ export function ListeningTestSession() {
       // single-shot latch so it can never become a restart-from-zero affordance.
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
-  }, [audioEnded, playbackStarted, playing, practice, timedByMock]);
+  }, [audioEnded, playbackStarted, playing, practice, speedAllowed, timedByMock]);
   /** Practice only: after a seek back, the recording opens the Parts it reaches again. */
   const seekPracticeAudio = useCallback((seconds: number) => {
     reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData?.cue_points, seconds));
@@ -2385,7 +2394,7 @@ export function ListeningTestSession() {
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
         audio.volume = Math.min(1, Math.max(0, volume));
-        audio.playbackRate = practiceSpeedRef.current;
+        applyListeningSpeed(audio, speedAllowed ? practiceSpeedRef.current : 1);
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
         // Practice audio loads again from its start.
@@ -2528,7 +2537,8 @@ export function ListeningTestSession() {
           loop: practiceLoop,
           onSpeed: (speed: number) => {
             practiceSpeedRef.current = speed; setPracticeSpeed(speed);
-            if (audioRef.current) audioRef.current.playbackRate = speed;
+            applyListeningSpeed(audioRef.current, speed);
+            rememberListeningSpeed(user?.id, speed);
           },
           onSetA: () => changePracticeLoop({ a: audioRef.current?.currentTime ?? 0 }),
           onSetB: () => {
