@@ -28,6 +28,7 @@ never a submodule. See specs/0076-backend-module-split/plan.md.
 
 from __future__ import annotations
 
+import asyncio
 import sys as _sys
 import types as _types
 
@@ -968,11 +969,11 @@ async def admin_get_listening_content(
     await require_admin(authorization)
 
     res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("*")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not res.data:
         raise HTTPException(404, "Listening content not found")
@@ -985,9 +986,9 @@ async def admin_get_listening_content(
         return row
 
     try:
-        signed = supabase_admin.storage.from_(
+        signed = await asyncio.to_thread(lambda: supabase_admin.storage.from_(
             settings.LISTENING_AUDIO_BUCKET
-        ).create_signed_url(row["audio_storage_path"], 3600)
+        ).create_signed_url(row["audio_storage_path"], 3600))
         row["audio_signed_url"] = signed.get("signedURL") or signed.get("signed_url")
     except Exception as e:
         logger.error(
@@ -1033,7 +1034,7 @@ async def admin_list_listening_content(
         q = q.eq("status", status)
 
     q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="test_id")
-    res = q.execute()
+    res = await asyncio.to_thread(lambda: q.execute())
     return {
         "items":  res.data or [],
         "total":  getattr(res, "count", None) or 0,
@@ -1066,11 +1067,11 @@ async def admin_patch_listening_content(
     await require_admin(authorization)
 
     existing = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("*")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Listening content not found")
@@ -1188,7 +1189,7 @@ async def admin_patch_listening_content(
                 .update(update).eq("id", content_id))
     if expected_updated_at:
         mutation = mutation.eq("updated_at", expected_updated_at)
-    res = mutation.execute()
+    res = await asyncio.to_thread(lambda: mutation.execute())
     rows = res.data or []
     if not rows:
         if expected_updated_at:
@@ -1223,20 +1224,20 @@ async def admin_patch_listening_content_status(
         )
 
     existing = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,status")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Listening content not found")
 
     res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .update({"status": new_status})
         .eq("id", content_id)
-        .execute()
+        .execute())
     )
     rows = res.data or []
     if rows:
@@ -1288,11 +1289,11 @@ async def admin_upsert_listening_exercise(
 
     # ── Resolve parent content (we need its duration for validation) ─────────
     c = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,audio_duration_seconds,test_id")
         .eq("id", body.content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not c.data:
         raise HTTPException(404, "Listening content not found")
@@ -1357,7 +1358,7 @@ async def admin_upsert_listening_exercise(
             existing_query = existing_query.eq("order_num", body.order_num)
         else:
             existing_query = existing_query.order("order_num")
-    existing = existing_query.limit(1).execute()
+    existing = await asyncio.to_thread(lambda: existing_query.limit(1).execute())
     current_exercise = (existing.data or [None])[0]
     resolved_order = body.order_num
     if current_exercise and not body.exercise_id and not explicit_order:
@@ -1396,11 +1397,11 @@ async def admin_upsert_listening_exercise(
     # backstop when concurrent requests both pass this SELECT.
     current_id = str(current_exercise.get("id")) if current_exercise else None
     if body.status == "published" and body.exercise_type in _SINGLE_PUBLISHED_EXERCISE_TYPES:
-        live_orders = _published_standalone_orders(
+        live_orders = await asyncio.to_thread(lambda: _published_standalone_orders(
             body.content_id,
             body.exercise_type,
             exclude_id=current_id,
-        )
+        ))
         if live_orders:
             raise HTTPException(
                 409,
@@ -1448,15 +1449,15 @@ async def admin_upsert_listening_exercise(
         if body.expected_updated_at:
             mutation = mutation.eq("updated_at", body.expected_updated_at)
         try:
-            result = mutation.execute()
+            result = await asyncio.to_thread(lambda: mutation.execute())
         except Exception as exc:
             if not _is_unique_violation(exc):
                 raise
-            live_orders = _published_standalone_orders(
+            live_orders = await asyncio.to_thread(lambda: _published_standalone_orders(
                 body.content_id,
                 body.exercise_type,
                 exclude_id=str(exercise_id),
-            ) if body.status == "published" else []
+            )) if body.status == "published" else []
             if live_orders:
                 raise HTTPException(
                     409,
@@ -1484,13 +1485,13 @@ async def admin_upsert_listening_exercise(
     exercise_id = str(uuid.uuid4())
     payload["id"] = exercise_id
     try:
-        result = supabase_admin.table("listening_exercises").insert(payload).execute()
+        result = await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").insert(payload).execute())
     except Exception as exc:
         if _is_unique_violation(exc):
-            live_orders = _published_standalone_orders(
+            live_orders = await asyncio.to_thread(lambda: _published_standalone_orders(
                 body.content_id,
                 body.exercise_type,
-            ) if body.status == "published" else []
+            )) if body.status == "published" else []
             if live_orders:
                 raise HTTPException(
                     409,
@@ -1537,7 +1538,7 @@ async def admin_list_listening_exercises(
     )
     if exercise_type:
         q = q.eq("exercise_type", exercise_type)
-    res = q.execute()
+    res = await asyncio.to_thread(lambda: q.execute())
     return {"exercises": res.data or []}
 
 
@@ -1553,22 +1554,22 @@ async def admin_delete_listening_exercise(
     await require_admin(authorization)
 
     res = (
-        supabase_admin.table("listening_exercises")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
         .select("id,status")
         .eq("id", exercise_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not res.data:
         raise HTTPException(404, "Exercise not found")
 
     from datetime import datetime, timezone
-    supabase_admin.table("listening_exercises").update({
+    await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").update({
         "status": "archived",
         # Keep the API truthful even during a rolling deploy before migration
         # 208's trigger is present on every environment.
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", exercise_id).execute()
+    }).eq("id", exercise_id).execute())
 
     return {"ok": True, "exercise_id": exercise_id, "status": "archived"}
 

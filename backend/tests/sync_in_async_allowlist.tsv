@@ -250,34 +250,6 @@ routers/admin_quiz.py::quiz_student_detail::services.quiz_service.analytics.admi
 routers/admin_quiz.py::quiz_students::services.quiz_service.analytics.admin_student_rollup	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::student_answer_report::services.quiz_service.analytics.course_answer_report	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::update_bank::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::_commit_l3_parsed::db.execute	11	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_delete_diagram_image::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_delete_diagram_image::routers.admin_reading._fetch_question_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_delete_diagram_image::storage.remove	1	G6	Existing sync Storage network call; offload in G6.
-routers/admin_reading.py::admin_delete_reading_passage::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_delete_reading_test::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_delete_reading_test::routers.admin_reading._fetch_admin_test_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_delete_reading_test::services.class_assignment_service.active_exam_assignment_references	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_get_reading_test::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_get_reading_test::routers.admin_reading._fetch_admin_test_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_get_reading_test::routers.reading_student._stamp_diagram_image_urls	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_lock_reading_test::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_preview_reading_test::db.execute	4	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_preview_reading_test::routers.reading_student._assemble_reading_review	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_set_reading_exam_only::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_set_reading_exam_only::services.mock_paper_policy.mutate	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_set_reading_visibility::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_set_reading_visibility::services.mock_paper_policy.mutate	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_share_reading_test::db.execute	3	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_upload_diagram_image::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::admin_upload_diagram_image::routers.admin_reading._fetch_question_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_upload_diagram_image::routers.admin_reading._resolve_test_id_for_question	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_upload_diagram_image::routers.admin_reading._sign_diagram_image_url	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::admin_upload_diagram_image::services.reading_image.upload_diagram_image	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::import_reading_content::db.execute	5	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::import_reading_content::routers.admin_reading._check_image_url_reachable	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_reading.py::list_reading_content::db.execute	3	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_reading.py::list_reading_content::routers.admin_reading._l3_test_rows	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_staff_security.py::admin_revoke_staff_sessions::services.staff_security.read_privilege_row	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_staff_security.py::admin_set_staff_active::routers.admin_staff_security._reban_if_still_suspended	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_staff_security.py::admin_set_staff_active::services.staff_security.read_privilege_row	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -550,90 +522,22 @@ routers/instructor.py::student_summary::services.essay_service.get_student_summa
 routers/instructor.py::update_instructor_note::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
 routers/instructor.py::update_instructor_note::services.instructor_access.assert_essay_owned	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/listening/student_fulltest.py::_change_listening_package_status::services.listening_package_import.set_package_status	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::_publish_drill::db.execute	9	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/attempts.py::acknowledge_listening_attempt_playback_started::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/attempts.py::acknowledge_listening_attempt_playback_started::routers.listening._common._fetch_attempt_or_404	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_assemble_test_audio::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_assemble_test_audio::routers.listening.admin_audit._fetch_test_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_assemble_test_audio::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_assemble_test_audio::storage.download	1	G1	Existing sync Storage network call; offload in G1.
-routers/listening/__init__.py::admin_delete_listening_exercise::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_delete_listening_test::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_delete_listening_test::services.class_assignment_service.active_exam_assignment_references	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_delete_map_image::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_delete_map_image::routers.listening.admin_audit._fetch_exercise_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_delete_map_image::storage.remove	1	G1	Existing sync Storage network call; offload in G1.
 routers/listening/dictation.py::admin_dictation_reports_aggregate::routers.listening.dictation._all_dictation_aggregate_rows	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/dictation.py::admin_dictation_reports_aggregate::routers.listening.dictation._all_dictation_user_ids	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_edit_exercise_question::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_edit_exercise_question::routers.listening.admin_audit._fetch_exercise_ctx	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/dictation.py::admin_get_dictation_report::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/dictation.py::admin_get_dictation_report::routers.listening._common._rows_by_id	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::admin_get_listening_attempt::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/attempts.py::admin_get_listening_attempt::routers.listening._common._rows_by_id	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::admin_get_listening_content::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/__init__.py::admin_get_listening_content::storage.create_signed_url	1	G1	Existing sync Storage network call; offload in G1.
-routers/listening/admin_import.py::admin_get_listening_test::db.execute	4	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_get_map_image_signed_url::routers.listening.admin_audit._fetch_exercise_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_get_map_image_signed_url::routers.listening._common._sign_map_image_url	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_get_test_audio_signed_urls::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_get_test_audio_signed_urls::routers.listening.admin_audit._fetch_test_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_get_test_audio_signed_urls::routers.listening.admin_audit.admin_get_test_audio_signed_urls._sign	3	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_get_test_audit::routers.listening.admin_audit._fetch_test_audit_rows	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_get_test_audit::routers.listening.admin_audit._load_audit_row	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_hard_delete_listening_test::db.execute	5	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_hard_delete_listening_test::services.class_assignment_service.active_exam_assignment_references	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_hard_delete_listening_test::storage.remove	1	G1	Existing sync Storage network call; offload in G1.
-routers/listening/admin_import.py::admin_import_drill_commit::db.execute	4	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_import_drill_commit::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_import_drill_commit::routers.listening.admin_import.admin_import_drill_commit._rollback	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_import_drill_dry_run::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_import_fulltest_commit::db.execute	4	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_import_fulltest_commit::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_import_fulltest_commit::routers.listening.admin_import.admin_import_fulltest_commit._rollback	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_import_fulltest_dry_run::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::routers.listening.dictation._all_dictation_user_ids	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::routers.listening.dictation._dictation_list_rows_for_users	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/dictation.py::admin_list_dictation_reports::routers.listening._common._rows_by_id	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::admin_list_listening_attempts::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/attempts.py::admin_list_listening_attempts::routers.listening._common._rows_by_id	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::admin_list_listening_content::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/__init__.py::admin_list_listening_exercises::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_list_listening_tests::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/student_fulltest.py::admin_listening_player_preview::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/student_fulltest.py::admin_listening_player_preview::routers.listening.student_fulltest._assemble_listening_player_payload	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::admin_patch_listening_content::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/__init__.py::admin_patch_listening_content_status::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_patch_listening_test::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_patch_listening_test::services.mock_paper_policy.mutate	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_patch_listening_test_status::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_patch_listening_test_status::services.class_assignment_service.active_exam_assignment_references	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_patch_test_audio_mode::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_patch_test_audio_mode::routers.listening.admin_audit._fetch_test_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_preview_listening_test::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_preview_listening_test::routers.listening._common._assemble_listening_review	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_run_test_audit::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_run_test_audit::routers.listening.admin_audit._fetch_test_audit_rows	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_run_test_audit::routers.listening.admin_audit._load_audit_row	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_sync_drill::db.execute	12	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_import.py::admin_sync_drill::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_import.py::admin_sync_drill::routers.listening.admin_import.admin_sync_drill.release_owner	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_triage_test_audit::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_triage_test_audit::routers.listening.admin_audit._load_audit_row	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_upload_map_image::db.execute	2	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_upload_map_image::routers.listening.admin_audit._fetch_exercise_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_upload_map_image::routers.listening._common._sign_map_image_url	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_upload_map_image::storage.upload	1	G1	Existing sync Storage network call; offload in G1.
-routers/listening/admin_audit.py::admin_upload_test_full_audio::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_upload_test_full_audio::routers.listening.admin_audit._fetch_test_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_upload_test_full_audio::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_upload_test_full_audio::storage.create_signed_url	1	G1	Existing sync Storage network call; offload in G1.
-routers/listening/admin_audit.py::admin_upload_test_section_audio::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/admin_audit.py::admin_upload_test_section_audio::routers.listening.admin_audit._fetch_test_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/admin_audit.py::admin_upload_test_section_audio::routers.listening._common._upload_audio_to_bucket	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::admin_upsert_listening_exercise::db.execute	4	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/__init__.py::admin_upsert_listening_exercise::routers.listening._common._published_standalone_orders	3	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::check_listening_practice_answer::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
 routers/listening/attempts.py::check_listening_practice_answer::routers.listening._common._fetch_attempt_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::check_listening_practice_answer::routers.listening.attempts._practice_exercise_payloads	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.

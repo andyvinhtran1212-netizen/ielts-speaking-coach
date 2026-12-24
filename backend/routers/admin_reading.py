@@ -28,6 +28,7 @@ import asyncio
 import logging
 import secrets
 import string
+import weakref
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
@@ -290,7 +291,7 @@ async def list_reading_content(
             q = q.eq("test_id", identity)
         if status:
             q = q.eq("status", status)
-        res = q.execute()
+        res = await asyncio.to_thread(lambda: q.execute())
         return {
             "items":  [_normalise_l3_test_row(r) for r in (res.data or [])],
             "total":  _exact_count(res, "reading_tests"),
@@ -316,7 +317,7 @@ async def list_reading_content(
             q = q.eq("slug", identity)
         if status:
             q = q.eq("status", status)
-        res = q.execute()
+        res = await asyncio.to_thread(lambda: q.execute())
         return {
             "items":  res.data or [],
             "total":  _exact_count(res, "reading_passages"),
@@ -351,7 +352,7 @@ async def list_reading_content(
         )
         if status:
             pq = pq.eq("status", status)
-        passage_result = pq.execute()
+        passage_result = await asyncio.to_thread(lambda: pq.execute())
         page_total = _exact_count(passage_result, "reading_passages")
         if passage_total is not None and page_total != passage_total:
             raise HTTPException(503, "Thư viện Reading thay đổi trong lúc phân trang; hãy tải lại.")
@@ -361,7 +362,7 @@ async def list_reading_content(
         if len(batch) < min(_LIST_PAGE_SIZE, fetch_count - start):
             break
 
-    test_items, test_total = _l3_test_rows(status, fetch_count - 1)
+    test_items, test_total = await asyncio.to_thread(lambda: _l3_test_rows(status, fetch_count - 1))
     merged = list(passage_items) + test_items
     # Python's stable sort preserves each source's SQL `(updated_at, id)` order
     # within timestamp ties, while source concatenation gives a deterministic
@@ -489,24 +490,26 @@ async def import_reading_content(
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
         # chặn import (fail-soft cả khi mạng lỗi/timeout).
         if dry_run and parsed.image_url:
-            result["warnings"].extend(_check_image_url_reachable(parsed.image_url))
+            result["warnings"].extend(await asyncio.to_thread(lambda: _check_image_url_reachable(parsed.image_url)))
         return result
 
     # ── Commit: upsert by slug ──
     payload = build_reading_passage_payload(parsed, parsed.slug)
+    lock = _import_lock(f"slug:{parsed.slug}")
+    await lock.acquire()
     try:
         existing = (
-            supabase_admin.table("reading_passages")
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
             .select("id, test_id")
             .eq("slug", parsed.slug)
             .limit(1)
-            .execute()
+            .execute())
         )
         if existing.data:
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
             upd = (
-                supabase_admin.table("reading_passages").update(payload)
-                .eq("slug", parsed.slug).is_("test_id", "null").execute()
+                await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").update(payload)
+                .eq("slug", parsed.slug).is_("test_id", "null").execute())
             )
             if not upd.data:
                 # HOLD #2702: passage vừa bị gắn vào một đề giữa lúc đọc và ghi.
@@ -518,7 +521,7 @@ async def import_reading_content(
             result["action"] = "updated"
         else:
             payload["created_by"] = admin["id"]
-            r = supabase_admin.table("reading_passages").insert(payload).execute()
+            r = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
             passage_id = r.data[0]["id"]
@@ -538,10 +541,10 @@ async def import_reading_content(
             if result["action"] == "updated"
             else []
         )
-        supabase_admin.table("reading_questions").delete().eq("passage_id", passage_id).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").delete().eq("passage_id", passage_id).execute())
         if q_rows:
             try:
-                supabase_admin.table("reading_questions").insert(q_rows).execute()
+                await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").insert(q_rows).execute())
             except Exception:
                 await asyncio.to_thread(
                     _restore_passage_questions, None, passage_id, previous_rows
@@ -553,6 +556,8 @@ async def import_reading_content(
     except Exception as exc:
         logger.error("import_reading_content commit failed slug=%s: %s", parsed.slug, exc)
         raise HTTPException(500, "Không lưu được nội dung. Vui lòng thử lại.")
+    finally:
+        lock.release()
 
     return result
 
@@ -681,6 +686,18 @@ def _fetch_passage_question_rows(passage_id: str) -> list[dict]:
         return q.order("id") if hasattr(q, "order") else q
 
     return [dict(r) for r in _paged_select(_build)]
+
+
+_import_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _import_lock(key: str) -> asyncio.Lock:
+    """One import at a time per paper or slug: delete-then-insert of the questions
+    now yields between its steps, so two imports could cross."""
+    lock = _import_locks.get(key)
+    if lock is None:
+        lock = _import_locks[key] = asyncio.Lock()
+    return lock
 
 
 def _restore_passage_questions(
@@ -891,14 +908,16 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 f"Đề đang có {active_count} người làm, hãy nhập lại sau.",
             )
 
+    lock = _import_lock(f"test:{parsed.test_id}")
+    await lock.acquire()
     try:
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
-            supabase_admin.table("reading_tests")
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
             .select("id,time_limit_minutes")
             .eq("test_id", parsed.test_id)
             .limit(1)
-            .execute()
+            .execute())
         )
         if test_existing.data:
             existing_row = test_existing.data[0]
@@ -912,15 +931,15 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     update_payload.pop("time_limit_minutes", None)
                 if isinstance(existing_limit, int) and not isinstance(existing_limit, bool) and existing_limit > 0:
                     result["parsed_data"]["time_limit_minutes"] = existing_limit
-            supabase_admin.table("reading_tests").update(update_payload).eq(
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(update_payload).eq(
                 "test_id", parsed.test_id
-            ).execute()
+            ).execute())
             test_uuid = existing_row["id"]
             result["action"] = "updated"
         else:
             test_payload = dict(plan["test_row"])
             test_payload["created_by"] = admin["id"]
-            r = supabase_admin.table("reading_tests").insert(test_payload).execute()
+            r = await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").insert(test_payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được test.")
             test_uuid = r.data[0]["id"]
@@ -931,9 +950,9 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         # không stamp metadata nữa. test_type=None (YAML import, back-compat)
         # → không đụng: insert mới nhận DEFAULT 'full', re-import giữ nguyên.
         if test_type is not None:
-            supabase_admin.table("reading_tests").update(
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
                 {"test_type": test_type}
-            ).eq("id", test_uuid).execute()
+            ).eq("id", test_uuid).execute())
 
         # 2a) Sprint 20.9 D1 — RECONCILE removed passages. List the passages
         #     currently attached to this test, compare with the incoming slugs,
@@ -945,19 +964,19 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             prow.get("slug") for prow in plan["passage_rows"] if prow.get("slug")
         }
         existing_passages_res = (
-            supabase_admin.table("reading_passages")
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
             .select("id,slug")
             .eq("test_id", test_uuid)
             .eq("library", "l3_test")
-            .execute()
+            .execute())
         )
         removed_slugs: list[str] = []
         for row in (existing_passages_res.data or []):
             slug = row.get("slug")
             if slug and slug not in incoming_slugs:
-                supabase_admin.table("reading_passages").delete().eq(
+                await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").delete().eq(
                     "id", row["id"]
-                ).execute()
+                ).execute())
                 removed_slugs.append(slug)
         if removed_slugs:
             logger.info(
@@ -975,11 +994,11 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             prow["test_id"] = test_uuid
             slug = prow.get("slug")
             existing = (
-                supabase_admin.table("reading_passages")
+                await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
                 .select("id, test_id")
                 .eq("slug", slug)
                 .limit(1)
-                .execute()
+                .execute())
             )
             if existing.data:
                 # HOLD #2702: chốt đúng chủ NGAY tại lệnh ghi (không chỉ dựa
@@ -987,9 +1006,9 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 # passage của đề này.
                 _refuse_foreign_passage_slug(existing.data[0], slug, owner_test_id=test_uuid,
                                              require_owner=True)
-                upd = supabase_admin.table("reading_passages").update(prow).eq(
+                upd = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").update(prow).eq(
                     "slug", slug
-                ).eq("test_id", test_uuid).execute()
+                ).eq("test_id", test_uuid).execute())
                 if not upd.data:
                     raise HTTPException(
                         409,
@@ -998,7 +1017,7 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 slug_to_passage_id[slug] = existing.data[0]["id"]
             else:
                 prow["created_by"] = admin["id"]
-                r = supabase_admin.table("reading_passages").insert(prow).execute()
+                r = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").insert(prow).execute())
                 if not r.data:
                     raise HTTPException(500, f"Không lưu được passage '{slug}'.")
                 slug_to_passage_id[slug] = r.data[0]["id"]
@@ -1014,15 +1033,15 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 continue
             previous_rows = await asyncio.to_thread(_fetch_passage_question_rows, passage_id)
             preserved = _extract_question_images(previous_rows)
-            supabase_admin.table("reading_questions").delete().eq(
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").delete().eq(
                 "passage_id", passage_id
-            ).execute()
+            ).execute())
             if q_rows_partial:
                 q_rows = [dict(r, passage_id=passage_id) for r in q_rows_partial]
                 if preserved:
                     _restore_question_images(q_rows, preserved)
                 try:
-                    supabase_admin.table("reading_questions").insert(q_rows).execute()
+                    await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").insert(q_rows).execute())
                 except Exception:
                     await asyncio.to_thread(
                         _restore_passage_questions, parsed.test_id, passage_id, previous_rows
@@ -1036,6 +1055,8 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         logger.error("import_reading_content L3 commit failed test_id=%s: %s",
                      parsed.test_id, exc)
         raise HTTPException(500, "Không lưu được test. Vui lòng thử lại.")
+    finally:
+        lock.release()
 
     return result
 
@@ -1092,16 +1113,16 @@ async def admin_get_reading_test(
         before students see the test, so a "leak" here IS the feature.
     """
     await require_admin(authorization)
-    test = _fetch_admin_test_or_404(test_id)
+    test = await asyncio.to_thread(lambda: _fetch_admin_test_or_404(test_id))
 
     passages_res = (
-        supabase_admin.table("reading_passages")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
         .select("id,slug,title,body_markdown,passage_order,word_count,"
                 "estimated_minutes,topic_tags,status,metadata")
         .eq("test_id", test["id"])
         .eq("library", "l3_test")
         .order("passage_order")
-        .execute()
+        .execute())
     )
     passages = passages_res.data or []
     # reading-rich Part B — surface the extracted IMG-PROMPT blocks (Part A
@@ -1116,7 +1137,7 @@ async def admin_get_reading_test(
     questions: list[dict] = []
     if passage_ids:
         q_res = (
-            supabase_admin.table("reading_questions")
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
             # Admin projection INCLUDES `answer` + `explanation` — the
             # student endpoint omits these on purpose; admin preview
             # exists precisely to check them.
@@ -1124,7 +1145,7 @@ async def admin_get_reading_test(
                     "explanation,skill_tag,sub_skill,order_num,passage_id")
             .in_("passage_id", passage_ids)
             .order("q_num")
-            .execute()
+            .execute())
         )
         questions = q_res.data or []
 
@@ -1137,7 +1158,7 @@ async def admin_get_reading_test(
     # router (single source of truth for the storage-path → signed-URL
     # transform).
     from routers.reading_student import _stamp_diagram_image_urls
-    _stamp_diagram_image_urls(questions)
+    await asyncio.to_thread(lambda: _stamp_diagram_image_urls(questions))
 
     test["passages"] = passages
     test["questions"] = questions
@@ -1167,12 +1188,12 @@ async def admin_delete_reading_test(
     `archived`.
     """
     await require_admin(authorization)
-    test = _fetch_admin_test_or_404(test_id)
+    test = await asyncio.to_thread(lambda: _fetch_admin_test_or_404(test_id))
     test_uuid = test["id"]
 
-    active_gives = active_exam_assignment_references(
+    active_gives = await asyncio.to_thread(lambda: active_exam_assignment_references(
         supabase_admin, "reading", test_uuid,
-    )
+    ))
     if active_gives:
         names = ", ".join(str(row.get("title") or row["id"]) for row in active_gives[:3])
         raise HTTPException(
@@ -1184,11 +1205,11 @@ async def admin_delete_reading_test(
     # the rows themselves into memory; a single int back from supabase
     # is enough to branch the action.
     attempts_res = (
-        supabase_admin.table("reading_test_attempts")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_test_attempts")
         .select("id", count="exact")
         .eq("test_id", test_uuid)
         .limit(1)
-        .execute()
+        .execute())
     )
     # Báo cáo săn lỗi B1-11: `count` vắng (None) KHÔNG có nghĩa là 0. Coi nó
     # là 0 thì nhánh xoá cứng chạy và FK cascade xoá luôn lượt làm của học
@@ -1205,10 +1226,10 @@ async def admin_delete_reading_test(
 
     # HOLD #2702: chỉ lưu trữ, kể cả khi đếm được 0 — xem docstring.
     (
-        supabase_admin.table("reading_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
         .update({"status": "archived"})
         .eq("id", test_uuid)
-        .execute()
+        .execute())
     )
     logger.info(
         "[admin_reading] soft-delete (archived) test_id=%s attempts=%d count_known=%s",
@@ -1249,12 +1270,12 @@ async def admin_set_reading_exam_only(
     """
     actor = await require_admin(authorization)
     value = bool(body.get("exam_only"))
-    rows = supabase_admin.table("reading_tests").select("id").eq("test_id", test_id).limit(1).execute().data or []
+    rows = (await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").select("id").eq("test_id", test_id).limit(1).execute())).data or []
     if not rows:
         raise HTTPException(404, f"Không tìm thấy đề đọc '{clip_user_value(test_id)}'.")
     from services.mock_paper_policy import mutate
-    row = mutate(supabase_admin, "reading", rows[0]["id"], {"exam_only": value}, actor["id"],
-                 expected_revision=body.get("expected_revision"))
+    row = await asyncio.to_thread(lambda: mutate(supabase_admin, "reading", rows[0]["id"], {"exam_only": value}, actor["id"],
+                 expected_revision=body.get("expected_revision")))
     return {"test_id": test_id, "exam_only": row["exam_only"], "policy_revision": row["policy_revision"]}
 
 
@@ -1269,12 +1290,12 @@ async def admin_set_reading_visibility(
     if "is_public" not in body:
         raise HTTPException(422, "Thiếu is_public.")
     value = bool(body.get("is_public"))
-    rows = supabase_admin.table("reading_tests").select("id").eq("test_id", test_id).limit(1).execute().data or []
+    rows = (await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").select("id").eq("test_id", test_id).limit(1).execute())).data or []
     if not rows:
         raise HTTPException(404, f"Không tìm thấy đề đọc '{clip_user_value(test_id)}'.")
     from services.mock_paper_policy import mutate
-    row = mutate(supabase_admin, "reading", rows[0]["id"], {"is_public": value}, actor["id"],
-                 expected_revision=body.get("expected_revision"), overlap=body.get("overlap"))
+    row = await asyncio.to_thread(lambda: mutate(supabase_admin, "reading", rows[0]["id"], {"is_public": value}, actor["id"],
+                 expected_revision=body.get("expected_revision"), overlap=body.get("overlap")))
     return {"test_id": test_id, "is_public": row["is_public"], "policy_revision": row["policy_revision"]}
 
 
@@ -1297,8 +1318,8 @@ async def admin_lock_reading_test(
     locked = bool((body or {}).get("locked"))
 
     res = (
-        supabase_admin.table("reading_tests")
-        .select("id,metadata").eq("test_id", test_id).limit(1).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
+        .select("id,metadata").eq("test_id", test_id).limit(1).execute())
     )
     if not res.data:
         raise HTTPException(404, f"Reading test {clip_user_value(test_id)!r} not found.")
@@ -1317,9 +1338,9 @@ async def admin_lock_reading_test(
         password = None
         metadata["access"] = {"locked": False}
 
-    supabase_admin.table("reading_tests").update(
+    await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
         {"metadata": metadata}
-    ).eq("id", row["id"]).execute()
+    ).eq("id", row["id"]).execute())
     logger.info("[admin_reading] %s test_id=%s by=%s",
                 "lock" if locked else "unlock", test_id, admin.get("id"))
     return {"test_id": test_id, "locked": locked, "password": password}
@@ -1353,8 +1374,8 @@ async def admin_share_reading_test(
     body = body or {}
 
     res = (
-        supabase_admin.table("reading_tests")
-        .select("id,metadata").eq("test_id", test_id).limit(1).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
+        .select("id,metadata").eq("test_id", test_id).limit(1).execute())
     )
     if not res.data:
         raise HTTPException(404, f"Reading test {clip_user_value(test_id)!r} not found.")
@@ -1363,9 +1384,9 @@ async def admin_share_reading_test(
 
     if body.get("revoke"):
         metadata.pop("share", None)
-        supabase_admin.table("reading_tests").update(
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
             {"metadata": metadata}
-        ).eq("id", row["id"]).execute()
+        ).eq("id", row["id"]).execute())
         logger.info("[admin_reading] share-revoke test_id=%s by=%s",
                     test_id, admin.get("id"))
         return {"test_id": test_id, "share": None}
@@ -1384,9 +1405,9 @@ async def admin_share_reading_test(
         "expires_at": expires_at,
         "created_by": admin.get("id"),
     }
-    supabase_admin.table("reading_tests").update(
+    await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
         {"metadata": metadata}
-    ).eq("id", row["id"]).execute()
+    ).eq("id", row["id"]).execute())
     logger.info("[admin_reading] share-generate test_id=%s days=%s by=%s",
                 test_id, days, admin.get("id"))
     return {
@@ -1422,11 +1443,11 @@ async def admin_delete_reading_passage(
     await require_admin(authorization)
 
     res = (
-        supabase_admin.table("reading_passages")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
         .select("id,library,title")
         .eq("slug", slug)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not res.data:
         raise HTTPException(404, "Reading passage not found")
@@ -1441,10 +1462,10 @@ async def admin_delete_reading_passage(
         )
 
     (
-        supabase_admin.table("reading_passages")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
         .delete()
         .eq("id", passage["id"])
-        .execute()
+        .execute())
     )
     logger.info(
         "[admin_reading] hard-delete passage slug=%s library=%s",
@@ -1575,21 +1596,23 @@ async def admin_upload_diagram_image(
     )
 
     admin_user = await require_admin(authorization)
-    question = _fetch_question_or_404(question_id)
-    test_id = _resolve_test_id_for_question(question["passage_id"])
+    question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
+    test_id = await asyncio.to_thread(lambda: _resolve_test_id_for_question(question["passage_id"]))
 
     contents = await image_file.read()
     try:
-        meta = upload_diagram_image(
+        meta = await asyncio.to_thread(lambda: upload_diagram_image(
             contents=contents,
             question_id=question_id,
             test_id=test_id,
             supabase=supabase_admin,
             uploaded_by=admin_user.get("id"),
-        )
+        ))
     except InvalidImageError as exc:
         raise HTTPException(exc.http_status, exc.detail)
 
+    # The upload took a while: read the payload again so an edit saved meanwhile is kept.
+    question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
     # Merge metadata into payload.template. The existing payload may
     # already carry a template (e.g. summary_text on summary_completion
     # — not applicable here, but defensive). Read-modify-write keeps
@@ -1600,10 +1623,10 @@ async def admin_upload_diagram_image(
     payload["template"] = template
 
     (
-        supabase_admin.table("reading_questions")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
         .update({"payload": payload})
         .eq("id", question_id)
-        .execute()
+        .execute())
     )
 
     logger.info(
@@ -1619,7 +1642,7 @@ async def admin_upload_diagram_image(
         "image_format":       meta["image_format"],
         "image_source":       meta["image_source"],
         "image_uploaded_at":  meta["image_uploaded_at"],
-        "signed_url":         _sign_diagram_image_url(meta["image_storage_path"]),
+        "signed_url":         await asyncio.to_thread(lambda: _sign_diagram_image_url(meta["image_storage_path"])),
     }
 
 
@@ -1640,7 +1663,7 @@ async def admin_delete_diagram_image(
     from config import settings
 
     admin_user = await require_admin(authorization)
-    question = _fetch_question_or_404(question_id)
+    question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
 
     payload = dict(question.get("payload") or {})
     template = dict(payload.get("template") or {})
@@ -1648,9 +1671,9 @@ async def admin_delete_diagram_image(
 
     if storage_path:
         try:
-            supabase_admin.storage.from_(
+            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
                 settings.READING_IMAGES_BUCKET,
-            ).remove([storage_path])
+            ).remove([storage_path]))
         except Exception as exc:                                              # pragma: no cover
             logger.warning(
                 "[reading_image] delete bytes failed q=%s path=%s: %s",
@@ -1670,10 +1693,10 @@ async def admin_delete_diagram_image(
         payload.pop("template", None)
 
     (
-        supabase_admin.table("reading_questions")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
         .update({"payload": payload})
         .eq("id", question_id)
-        .execute()
+        .execute())
     )
 
     logger.info(
@@ -1713,27 +1736,27 @@ async def admin_preview_reading_test(
     # (Codex review, PR #863). A UUID is still accepted so either link works;
     # test_id is TEXT UNIQUE and id is UUID, so the two can never collide.
     test_res = (
-        supabase_admin.table("reading_tests").select("id,module")
-        .eq("test_id", test_uuid).limit(1).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").select("id,module")
+        .eq("test_id", test_uuid).limit(1).execute())
     )
     if not test_res.data:
         test_res = (
-            supabase_admin.table("reading_tests").select("id,module")
-            .eq("id", test_uuid).limit(1).execute()
+            await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").select("id,module")
+            .eq("id", test_uuid).limit(1).execute())
         )
     if not test_res.data:
         raise HTTPException(404, "Không tìm thấy đề đọc này.")
     test_uuid = test_res.data[0]["id"]      # everything below wants the UUID
 
     passages = (
-        supabase_admin.table("reading_passages").select("id,passage_order")
-        .eq("test_id", test_uuid).eq("library", "l3_test").execute().data or []
+        (await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").select("id,passage_order")
+        .eq("test_id", test_uuid).eq("library", "l3_test").execute())).data or []
     )
     order_by_id = {p["id"]: p.get("passage_order") for p in passages}
     q_res = (
-        supabase_admin.table("reading_questions")
+        await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
         .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
-        .in_("passage_id", list(order_by_id.keys())).execute()
+        .in_("passage_id", list(order_by_id.keys())).execute())
     ) if order_by_id else None
     answer_key = grader.collect_answer_key(
         (q_res.data if q_res else []) or [], order_by_id)
@@ -1756,6 +1779,6 @@ async def admin_preview_reading_test(
         "grading_details":  result.get("per_question") or [],
     }
     from routers.reading_student import _assemble_reading_review
-    out = _assemble_reading_review(synthetic, None)
+    out = await asyncio.to_thread(lambda: _assemble_reading_review(synthetic, None))
     out["preview"] = True                  # let the page label itself honestly
     return out
