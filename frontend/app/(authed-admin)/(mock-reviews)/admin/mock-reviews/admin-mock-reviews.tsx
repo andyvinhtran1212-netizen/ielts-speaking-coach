@@ -215,10 +215,21 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       const speaking = speakingRaw && typeof speakingRaw === 'object' && !Array.isArray(speakingRaw) ? speakingRaw as Record<string, unknown> : {};
       const speakingBands = speaking.bands && typeof speaking.bands === 'object' && !Array.isArray(speaking.bands) ? speaking.bands as Record<string, unknown> : {};
       const speakingSections = Array.isArray(speaking.sections) ? speaking.sections : [];
+      const sectionByIndex = new Map<number, Record<string, unknown>>();
+      speakingSections.forEach((raw, pos) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+        const sec = raw as Record<string, unknown>;
+        const title = typeof sec.title === 'string' ? sec.title : '';
+        const match = title.match(/^\s*(\d+)\.\s*/);
+        const idx = match ? Number(match[1]) - 1 : pos;
+        if (idx >= 0 && idx < CRITERIA.length && !sectionByIndex.has(idx)) {
+          sectionByIndex.set(idx, sec);
+        }
+      });
       const nextSpeaking: Record<string, string> = { intro: typeof speaking.intro === 'string' ? speaking.intro : '' };
       CRITERIA.forEach(([key], index) => {
         const value = speakingBands[key];
-        const section = speakingSections[index] && typeof speakingSections[index] === 'object' && !Array.isArray(speakingSections[index]) ? speakingSections[index] as Record<string, unknown> : {};
+        const section = sectionByIndex.get(index) || {};
         nextSpeaking[key] = typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
         nextSpeaking[`body${index}`] = typeof section.body === 'string' ? section.body : '';
         nextSpeaking[`advice${index}`] = typeof section.advice === 'string' ? section.advice : '';
