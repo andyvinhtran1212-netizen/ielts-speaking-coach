@@ -13,7 +13,7 @@ function withoutArrow(label: string): string {
   return label.replace(/^←\s*/, '');
 }
 
-export function ReviewV2Head({ skill, skillHref, page, title, titleLang, score, detail, caption, back }: {
+export function ReviewV2Head({ skill, skillHref, page, title, titleLang, score, detail, caption, note, back }: {
   skill: 'Reading' | 'Listening';
   skillHref: string;
   /** Last breadcrumb step, and the title while there is no data yet. */
@@ -25,6 +25,8 @@ export function ReviewV2Head({ skill, skillHref, page, title, titleLang, score, 
   /** "sai 3 · bỏ trống 1", joined to the score. */
   detail?: string | null;
   caption?: ReactNode;
+  /** A line about this attempt, e.g. handed in after the class deadline. */
+  note?: ReactNode;
   back: { href: string; label: string };
 }) {
   return (
@@ -41,6 +43,7 @@ export function ReviewV2Head({ skill, skillHref, page, title, titleLang, score, 
           <h1 className="rv-head__title" lang={title ? titleLang : undefined}>{title || page}</h1>
           {score || detail ? <p className="rv-head__score">{score ? <strong>{score}</strong> : null}{score && detail ? ' · ' : null}{detail}</p> : null}
           {caption ? <p className="rv-head__caption">{caption}</p> : null}
+          {note}
         </div>
         <a className="rv-head__back" href={back.href}><span aria-hidden="true">‹ </span>{withoutArrow(back.label)}</a>
       </div>

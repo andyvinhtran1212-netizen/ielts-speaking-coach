@@ -4,6 +4,7 @@ import { roomAudioError } from '@/lib/listening-room-audio-error';
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -593,6 +594,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
   return <main className="exam-result-shell listening-next-result">
     <section className="exam-result-page" aria-labelledby="listening-result-title">
       <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · HOÀN THÀNH FULL TEST' : 'LISTENING · HOÀN THÀNH'}</p><h1 id="listening-result-title">Kết quả</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Đã nộp"}</span></header>
+      <ClassLateNote kind="listening" attemptId={attempt?.attempt_id} classWork={!adminPreview && (Boolean(classItem) || from === 'my-class')} />
 
       <section className="exam-result-hero" aria-label="Tổng quan kết quả">
         <div className="exam-result-band"><span>Band ước lượng</span><strong className={textBandLabel ? 'listening-next-band-label' : undefined}>{bandLabel}</strong><small>Kết quả luyện tập</small></div>

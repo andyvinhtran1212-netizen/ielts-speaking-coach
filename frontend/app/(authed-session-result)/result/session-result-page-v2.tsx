@@ -6,6 +6,7 @@
 import { Fragment } from 'react';
 
 import { LearnerPage, PageBlock, RetryNotice } from '@/components/learner/learner-page';
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import page from '@/components/learner/learner-page.module.css';
 import sheet from '@/components/learner/learner-result.module.css';
 import { compareSentence } from '@/components/ui/band-score';
@@ -271,6 +272,7 @@ function Ready({ view, sessionId, requestKey, vocabBankEnabled, learnerV2Enabled
   }
   return (
     <>
+      <ClassLateNote kind="speaking" attemptId={sessionId} classWork={view.isClassTask} />
       <Score view={view} />
       {view.isPractice ? null : <Criteria bands={view.bands} />}
       <TopFixes items={view.topFixes} />

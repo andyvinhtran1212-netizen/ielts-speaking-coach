@@ -1,0 +1,12 @@
+/* Item 929. Doubled: the exam pages reset the margin of every `p`. Drawn in both trees: the av2 tokens where the page has them, else
+ * the older ones, so it follows the page's own light or dark colours. */
+.note.note {
+  max-width: 66ch;
+  margin: 12px 0 16px;
+  padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--av2-mark, var(--exam-warning, var(--av-warning)));
+  color: var(--av2-ink, var(--exam-text-primary, var(--av-text-primary)));
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

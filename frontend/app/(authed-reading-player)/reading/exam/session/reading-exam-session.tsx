@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -824,6 +825,7 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
           </div>
           <span className="exam-result-status">Đã nộp</span>
         </header>
+        <ClassLateNote kind="reading" attemptId={attemptId} classWork={!adminPreview && (Boolean(classItem) || from === 'my-class')} />
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
