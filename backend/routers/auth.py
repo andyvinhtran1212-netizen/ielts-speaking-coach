@@ -470,11 +470,11 @@ async def get_profile(response: Response, authorization: str | None = Header(def
 
     try:
         result = (
-            supabase_admin.table("users")
+            await asyncio.to_thread(lambda: supabase_admin.table("users")
             .select("*")
             .eq("id", user_id)
             .limit(1)
-            .execute()
+            .execute())
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải profile: {e}")
@@ -797,7 +797,7 @@ async def activate_account(
 ):
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
-    _rate_limit_activate(user_id)
+    await asyncio.to_thread(lambda: _rate_limit_activate(user_id))
     email = auth_user.get("email")
     metadata = auth_user.get("user_metadata", {}) or {}
     # Audit 2026-07-03 S5 — anti-enumeration. Distinct messages for
@@ -820,11 +820,11 @@ async def activate_account(
     # ── Step 1: look up the access code ──────────────────────────────────────
     try:
         code_result = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select("*")
             .in_("code", candidates)
             .limit(2)
-            .execute()
+            .execute())
         )
     except Exception as e:
         raise _activation_error(e, context="activation code lookup", ref=request_id) from None
@@ -899,10 +899,10 @@ async def activate_account(
     if (access_code_row.get("grants_role") or "").strip().lower() == "instructor":
         intended = _norm_email(access_code_row.get("intended_email"))
         if not intended or intended != _norm_email(email):
-            _audit_promote_attempt(
+            await asyncio.to_thread(lambda: _audit_promote_attempt(
                 user_id, access_code_row.get("id"),
                 ok=False, intended_email=access_code_row.get("intended_email"),
-            )
+            ))
             raise HTTPException(
                 status_code=403,
                 detail="Email không khớp với instructor-code này. Mã CHƯA được sử "
@@ -917,10 +917,10 @@ async def activate_account(
     # one Step 3b would fold into: the user's linked rows (archived only when
     # every linked row is), else the unlinked/self-linked row of this code.
     try:
-        linked_profiles = (supabase_admin.table("students").select("id, user_id, archived_at")
-                           .eq("user_id", user_id).limit(20).execute().data or [])
-        code_profiles = (supabase_admin.table("students").select("id, user_id, archived_at")
-                         .eq("student_code", code).limit(1).execute().data or [])
+        linked_profiles = ((await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, user_id, archived_at")
+                           .eq("user_id", user_id).limit(20).execute())).data or [])
+        code_profiles = ((await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, user_id, archived_at")
+                         .eq("student_code", code).limit(1).execute())).data or [])
     except Exception as e:
         raise _activation_error(e, context="activation profile pre-check", ref=request_id) from None
     if linked_profiles:
@@ -965,8 +965,8 @@ async def activate_account(
     # select("*"), not the column: before migration 332 there is no marker and
     # nothing can be suspended, so learner activation must not 500 on it.
     try:
-        suspension = (supabase_admin.table("users").select("*")
-                      .eq("id", user_id).limit(1).execute().data or [])
+        suspension = ((await asyncio.to_thread(lambda: supabase_admin.table("users").select("*")
+                      .eq("id", user_id).limit(1).execute())).data or [])
     except Exception as e:
         raise _activation_error(e, context="activation suspension pre-check", ref=request_id) from None
     if suspension and suspension[0].get("suspended_at"):
@@ -982,8 +982,8 @@ async def activate_account(
     owner: str | None = None
     if issued_by:
         try:
-            ir = (supabase_admin.table("users").select("role")
-                  .eq("id", issued_by).limit(1).execute().data or [None])[0]
+            ir = ((await asyncio.to_thread(lambda: supabase_admin.table("users").select("role")
+                  .eq("id", issued_by).limit(1).execute())).data or [None])[0]
         except Exception as e:
             raise _activation_error(e, message=unused_message, context="activation issuer lookup",
                                     ref=request_id) from None
@@ -991,14 +991,14 @@ async def activate_account(
             owner = str(issued_by)
 
     try:
-        linked_rows = (supabase_admin.table("students")
+        linked_rows = ((await asyncio.to_thread(lambda: supabase_admin.table("students")
                        .select("id, user_id, instructor_id, cohort_id, archived_at")
-                       .eq("user_id", user_id).limit(20).execute().data or [])
+                       .eq("user_id", user_id).limit(20).execute())).data or [])
         # Fold into an active profile only; an archived one stays archived.
         by_user = [row for row in linked_rows if not row.get("archived_at")][:1]
-        by_code = (supabase_admin.table("students")
+        by_code = ((await asyncio.to_thread(lambda: supabase_admin.table("students")
                    .select("id, user_id, instructor_id, cohort_id, archived_at")
-                   .eq("student_code", code).limit(1).execute().data or [])
+                   .eq("student_code", code).limit(1).execute())).data or [])
     except Exception as e:
         raise _activation_error(e, message=unused_message, context="activation enrollment lookup",
                                 ref=request_id) from None
@@ -1024,8 +1024,8 @@ async def activate_account(
     if target:
         cur_owner = target.get("instructor_id")
         if cur_owner and owner and str(cur_owner) != owner:
-            _audit_enroll_reject(user_id, access_code_row.get("id"),
-                                 current_owner=cur_owner, attempted_owner=owner)
+            await asyncio.to_thread(lambda: _audit_enroll_reject(user_id, access_code_row.get("id"),
+                                 current_owner=cur_owner, attempted_owner=owner))
             raise HTTPException(
                 status_code=403,
                 detail="Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
@@ -1271,10 +1271,10 @@ async def update_profile(
 
     try:
         result = (
-            supabase_admin.table("users")
+            await asyncio.to_thread(lambda: supabase_admin.table("users")
             .update(updates)
             .eq("id", user_id)
-            .execute()
+            .execute())
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi khi cập nhật profile: {e}")

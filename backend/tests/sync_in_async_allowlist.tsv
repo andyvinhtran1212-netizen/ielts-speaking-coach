@@ -337,12 +337,6 @@ routers/admin_writing_tips.py::get_tip::db.execute	1	G6	Existing inline sync DB 
 routers/admin_writing_tips.py::import_content::db.execute	3	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_writing_tips.py::list_tips::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_writing_tips.py::update_tip::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
-routers/auth.py::activate_account::db.execute	7	G0	Existing inline sync DB execution; offload in G0.
-routers/auth.py::activate_account::routers.auth._audit_enroll_reject	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/auth.py::activate_account::routers.auth._audit_promote_attempt	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/auth.py::activate_account::routers.auth._rate_limit_activate	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/auth.py::get_profile::db.execute	1	G0	Existing inline sync DB execution; offload in G0.
-routers/auth.py::update_profile::db.execute	1	G0	Existing inline sync DB execution; offload in G0.
 routers/class_student.py::my_assignments::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::my_assignments::routers.class_student._visible_assignments	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::my_assignments::services.class_membership_service.active_cohort_ids_for_student	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
@@ -386,7 +380,6 @@ routers/error_logs.py::gate_f_legacy_active_session_drain::routers.error_logs._g
 routers/error_logs.py::gate_f_legacy_active_session_drain::routers.error_logs._gate_f_exact_affinity_count	4	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 routers/error_logs.py::generate_test_error::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
 routers/error_logs.py::list_error_logs::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
-routers/error_logs.py::report_frontend_error::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
 routers/error_logs.py::undismiss_error_log::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
 routers/exercises.py::admin_bulk_action::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
 routers/exercises.py::admin_bulk_action::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
@@ -423,10 +416,6 @@ routers/exercises.py::submit_d1_attempt::services.rate_limit.enforce_exercise_ra
 routers/export.py::export_session_pdf::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::admin_list_feedback::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::admin_patch_feedback_status::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/feedback.py::submit_feedback::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/feedback.py::submit_feedback::routers.feedback._fetch_owned_attempt	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/feedback.py::submit_feedback::routers.feedback._resolve_practice_ref	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/feedback.py::submit_feedback::routers.feedback._resolve_test_id	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/flashcards.py::add_card_to_stack::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
 routers/flashcards.py::add_card_to_stack::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::create_stack::db.execute	3	G3	Existing inline sync DB execution; offload in G3.
@@ -480,13 +469,6 @@ routers/grading.py::grade_response_endpoint::services.rate_limit.record_grading_
 routers/grading.py::grade_response_endpoint::services.speaking_submission.load_response	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::services.vocab_speaking_recommendations.load_signal_catalog	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::services.vocab_speaking_recommendations.persist_recommendations	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/grammar.py::get_article_exercise::routers.grammar._published_grammar_banks	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/grammar.py::get_dashboard_data::db.execute	3	G3	Existing inline sync DB execution; offload in G3.
-routers/grammar.py::list_exercises::routers.grammar._published_grammar_banks	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/grammar.py::mark_recommendation_clicked::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/grammar.py::save_article::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/grammar.py::track_article_view::db.execute	3	G3	Existing inline sync DB execution; offload in G3.
-routers/grammar.py::unsave_article::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
 routers/instructor.py::_me::routers.instructor._audit_impersonate	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/instructor.py::_me::routers.instructor._role_of	2	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/instructor.py::claim_review::services.instructor_workflow.claim	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.

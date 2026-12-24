@@ -166,7 +166,7 @@ async def report_frontend_error(
                        url="/listening/[private]", extra=None, user_agent=None)
 
     try:
-        supabase_admin.table("error_logs").insert(payload).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("error_logs").insert(payload).execute())
     except Exception as exc:
         logger.error("[error_logs] frontend INSERT failed: %s", exc)
         raise HTTPException(503, "Logging temporarily unavailable")
