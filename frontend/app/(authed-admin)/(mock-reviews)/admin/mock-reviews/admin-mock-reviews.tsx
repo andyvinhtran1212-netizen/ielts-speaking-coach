@@ -111,7 +111,7 @@ const SITTING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
  * malformed id, a sitting not in the roster, one without a review yet, or an
  * unreadable roster only shows a notice. Without it the page is unchanged.
  */
-export function AdminMockReviews({ examId, embedded, sittingId = '', hideBulkRelease = false }: { examId: string; embedded: boolean; sittingId?: string; hideBulkRelease?: boolean }) {
+export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = '', hideBulkRelease = false }: { examId: string; embedded: boolean; sittingId?: string; reviewId?: string; hideBulkRelease?: boolean }) {
   const profile = useAdminProfile();
   const [rows, setRows] = useState<RosterRow[]>([]);
   const [summary, setSummary] = useState<RetestSummary | null>(null);
@@ -221,13 +221,15 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', hideBulkRel
     return () => { dead = true; requestRef.current += 1; detailRequestRef.current += 1; };
   }, [examId, loadRoster, loadSummary, profile.id]);
 
-  // Deep link: decided once per exam + sitting, on the first roster read of that
+  // Deep link by sitting, or by review when the link carries only `review_id`
+  // (mục 841 nhánh 2): decided once per exam + target, on the first roster read of that
   // exam (for the current account) only.
   const deepLinkRef = useRef('');
   useEffect(() => {
-    const key = `${examId}:${sittingId}`;
-    if (!sittingId || !examId || deepLinkRef.current === key) return;
-    if (!SITTING_ID_RE.test(sittingId)) {
+    const target = sittingId || reviewId;
+    const key = `${examId}:${target}`;
+    if (!target || !examId || deepLinkRef.current === key) return;
+    if (!SITTING_ID_RE.test(target)) {
       deepLinkRef.current = key;
       setNotice({ kind: 'warning', message: 'Đường dẫn có mã lượt thi không hợp lệ; chọn học viên trong bảng bên dưới.' });
       return;
@@ -240,12 +242,12 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', hideBulkRel
     }
     if (!rosterLoaded) return;
     deepLinkRef.current = key;
-    const row = rowsRef.current.find((item) => item.sittingId.toLowerCase() === sittingId.toLowerCase());
+    const row = rowsRef.current.find((item) => (sittingId ? item.sittingId : item.reviewId || '').toLowerCase() === target.toLowerCase());
     if (!row) { setNotice({ kind: 'warning', message: 'Không tìm thấy lượt thi này trong kỳ thi; chọn học viên trong bảng bên dưới.' }); return; }
     if (!row.reviewId) { setNotice({ kind: 'warning', message: `Lượt thi của ${row.studentName} chưa có hồ sơ duyệt.` }); return; }
     void openDetail(row.reviewId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on roster state; openDetail is recreated each render
-  }, [examId, sittingId, rosterLoaded, rosterError, rosterScope, profile.id]);
+  }, [examId, sittingId, reviewId, rosterLoaded, rosterError, rosterScope, profile.id]);
 
   const makeBaseline = (normalized: Detail) => ({
     bands: initialBandDraft(normalized) as Record<string, string>,
@@ -627,7 +629,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', hideBulkRel
       <section className="mrr-band-card"><div><p className={adminV2Styles.eyebrow}>Quyết định của giám khảo</p><h3>Chốt band & trả kết quả</h3><p>Band gợi ý chỉ là bản nháp có căn cứ; Overall chính thức luôn do hệ thống tính lại.</p></div><div className="mrr-band-grid">{bandSkills.map((skill) => <label key={skill}><span>{LABEL[skill]}</span><input type="number" min="0" max="9" step="0.5" value={bandDraft[skill] || ''} disabled={detail.review.status === 'released'} onChange={(event) => setBandDraft({ ...bandDraft, [skill]: event.target.value })}/>{bandCaption(detail, skill) && <small>{bandCaption(detail, skill)}</small>}<em><input type="checkbox" checked={flagDraft[skill] === true} disabled={detail.review.status === 'released'} onChange={(event) => setFlagDraft({ ...flagDraft, [skill]: event.target.checked })}/> Cần test lại</em></label>)}</div><p className="mrr-overall">Overall xem trước <strong>{preview == null ? '—' : preview.toFixed(1)}</strong></p><label className="mrr-comment"><span>Nhận xét tổng cho học viên</span><textarea ref={overallCommentRef} rows={4} value={comment} disabled={detail.review.status === 'released'} onChange={(event) => setComment(event.target.value)}/></label><CommentBank accountId={profile.id} scope="mock-overall" value={comment} disabled={detail.review.status === 'released' || Boolean(busy)} textareaRef={overallCommentRef} onInsert={setComment} /><div className="mrr-publish-row"><Button variant="secondary" disabled={Boolean(busy) || detail.review.status === 'released'} onClick={() => void saveBands()}>{busy === 'save' ? 'Đang đối chiếu…' : 'Lưu & chốt band'}</Button><select aria-label="Kênh công bố" value={channel} disabled={Boolean(busy) || detail.review.status === 'released'} onChange={(event) => setChannel(event.target.value)}><option value="in_app">In-app</option><option value="email">Email</option><option value="manual">Thủ công</option></select><Button disabled={Boolean(busy) || detail.review.status !== 'reviewed' || releaseBlockedByDraft} title={releaseBlockedByDraft ? 'Còn thay đổi chưa lưu' : undefined} onClick={() => setReleaseTarget({ kind: 'one', id: detail.review.id, name: detail.sitting.studentName })}>Trả kết quả</Button>{releaseBlockedByDraft && <span>Còn thay đổi chưa lưu</span>}{['reviewed', 'released'].includes(detail.review.status) && <Button variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(detail.review.id)}&mock_exam_id=${encodeURIComponent(examId)}`}>Xem phiếu điểm ↗</Button>}</div><p className="mrr-caveat">Trả kết quả chỉ mở sau khi hồ sơ ở trạng thái “Đã duyệt”. Hệ thống tiếp tục kiểm tra Writing đã duyệt và quyền nhận trước khi mở khoá kết quả.</p></section>
     </section>}
     <AdminV2Dialog size="md" open={Boolean(naTarget)} title={`Chốt L/R cho ${naTarget?.name || 'học viên'}?`} busy={busy === 'writing-na'} onClose={() => { setNaTarget(null); setNaError(''); }} actions={<><Button variant="secondary" disabled={busy === 'writing-na'} onClick={() => { setNaTarget(null); setNaError(''); }}>Huỷ</Button><Button disabled={busy === 'writing-na' || !naReason.trim()} onClick={() => void confirmWritingNa()}>{busy === 'writing-na' ? 'Đang đối chiếu…' : 'Xác nhận chốt L/R'}</Button></>}><div className={styles.dialogBody}><p>Chỉ lượt thi này được coi là không có Writing. Hồ sơ duyệt sẽ được tạo cho Listening và Reading đã nộp; kết quả vẫn chỉ được trả khi bạn bấm Trả kết quả.</p><TextArea label="Lý do (bắt buộc)" rows={3} maxLength={500} value={naReason} disabled={busy === 'writing-na'} onChange={(value) => setNaReason(value)} />{naError && <Notice kind="error">{naError}</Notice>}</div></AdminV2Dialog>
-    <AdminV2Dialog size="md" open={Boolean(releaseTarget)} title={releaseTarget?.kind === 'bulk' ? `Công bố ${releaseTarget.ids.length} kết quả?` : `Công bố kết quả của ${releaseTarget?.name || 'học viên'}?`} busy={busy === 'release'} onClose={() => setReleaseTarget(null)} actions={<><Button variant="secondary" disabled={busy === 'release'} onClick={() => setReleaseTarget(null)}>Rà lại</Button><Button disabled={busy === 'release'} onClick={() => void confirmRelease()}>{busy === 'release' ? 'Đang đối chiếu…' : 'Xác nhận công bố'}</Button></>}><div className={styles.dialogBody}><p>Học viên sẽ thấy band và phần chữa bài ngay. Sau khi công bố, bạn vẫn có thể điều chỉnh qua nút “Sửa điểm sau khi trả…”. Hãy xem lại band trước khi bấm.</p><p>Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p></div></AdminV2Dialog>
+    <AdminV2Dialog size="md" open={Boolean(releaseTarget)} title={releaseTarget?.kind === 'bulk' ? `Công bố ${releaseTarget.ids.length} kết quả?` : `Công bố kết quả của ${releaseTarget?.name || 'học viên'}?`} busy={busy === 'release'} onClose={() => setReleaseTarget(null)} actions={<><Button variant="secondary" disabled={busy === 'release'} onClick={() => setReleaseTarget(null)}>Rà lại</Button><Button disabled={busy === 'release'} onClick={() => void confirmRelease()}>{busy === 'release' ? 'Đang đối chiếu…' : 'Xác nhận công bố'}</Button></>}><div className={styles.dialogBody}><p>Học viên sẽ thấy band và phần chữa bài ngay. {hideBulkRelease ? 'Sau khi công bố, muốn đổi band thì dùng nút “Sửa điểm sau khi trả…” ở thẻ Trả kết quả.' : 'Sau khi công bố, màn này không có chỗ sửa điểm.'} Hãy xem lại band trước khi bấm.</p><p>Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p></div></AdminV2Dialog>
   </AdminV2Page>;
 }
 

@@ -5,6 +5,7 @@
 // follow FR-145…FR-151 directly.
 
 import { normalizeLiveSnapshot } from './admin-mock-live-model.mjs';
+import { normalizeReviewRoster } from './admin-mock-reviews-model.mjs';
 import { normalizeAudience } from './mock-exam-org-model.mjs';
 
 export const DETAIL_TABS = Object.freeze([
@@ -339,7 +340,6 @@ export function isConflictError(err) {
 
 export const INSUFFICIENT_ANALYTICS_COPY = 'Chưa đủ bài để tính';
 export const SCORE_EDIT_FEEDBACK_WARNING = 'Điểm trong bài chữa đã trả không đổi theo.';
-export const MIN_ANALYTICS_SAMPLE = 5;
 
 const EDITABLE_SCORE_SKILLS = new Set(['listening', 'reading', 'writing', 'speaking']);
 
@@ -371,91 +371,153 @@ export function makeReleaseRequestKey() {
   return `rel-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** The backend's machine code (`detail.code`), or '' when the error carries none. */
+export function apiErrorCode(err) {
+  const detail = err && typeof err === 'object' ? err.detail : null;
+  return detail && typeof detail === 'object' ? text(detail.code) : '';
+}
+
+/**
+ * Only `release_in_progress` ("đang chạy hoặc đã dừng giữa chừng") asks for a
+ * new key. Any other failure, a lost response included, keeps the key so a
+ * retry replays the first result instead of releasing again.
+ */
 export function shouldRotateReleaseRequestKey(err) {
-  if (!isConflictError(err)) return false;
-  const msg = String(err?.message || err?.detail?.message || err?.detail || '').toLowerCase();
-  return (
-    msg.includes('đang chạy') ||
-    msg.includes('đã dừng') ||
-    msg.includes('running') ||
-    msg.includes('stopped') ||
-    msg.includes('in_progress') ||
-    msg.includes('aborted')
-  );
+  return isConflictError(err) && apiErrorCode(err) === 'release_in_progress';
 }
 
-export function normalizeReviewRosterSummary(raw) {
-  const rows = Array.isArray(raw?.items)
-    ? raw.items
-    : Array.isArray(raw?.rows)
-      ? raw.rows
-      : Array.isArray(raw)
-        ? raw
-        : [];
-  return rows
-    .filter((r) => r && typeof r === 'object')
-    .map((r, index) => {
-      const reviewStatus = text(r.review_status) || text(r.status) || 'queued';
-      const bands = r.final_bands && typeof r.final_bands === 'object' ? r.final_bands : {};
-      const listening = Number(bands.listening ?? r.listening_band ?? r.listening?.band);
-      const reading = Number(bands.reading ?? r.reading_band ?? r.reading?.band);
-      const writing = Number(bands.writing ?? r.writing_band ?? r.writing?.band);
-      const speaking = Number(bands.speaking ?? r.speaking_band ?? r.speaking?.band);
-      const overall = Number(bands.overall ?? r.overall_band);
-      const completeSkills = ['listening', 'reading', 'writing', 'speaking'].filter((k) => {
-        const val = k === 'listening' ? listening : k === 'reading' ? reading : k === 'writing' ? writing : speaking;
-        return Number.isFinite(val);
-      });
-      return {
-        sittingId: text(r.sitting_id) || text(r.sittingId) || `s-${index}`,
-        reviewId: text(r.review_id) || text(r.id) || '',
-        studentName: text(r.student_name) || text(r.full_name) || 'Học viên',
-        reviewStatus,
-        isReady: reviewStatus === 'reviewed',
-        isReleased: reviewStatus === 'released',
-        bands: {
-          listening: Number.isFinite(listening) ? listening : null,
-          reading: Number.isFinite(reading) ? reading : null,
-          writing: Number.isFinite(writing) ? writing : null,
-          speaking: Number.isFinite(speaking) ? speaking : null,
-          overall: Number.isFinite(overall) ? overall : null,
-        },
-        completeSkills,
-        isPartial: completeSkills.length > 0 && completeSkills.length < 4,
-      };
-    });
+/**
+ * True when this environment cannot run the release route at all (flag
+ * `mock_exam_audiences` off, migration 447/448 not applied, older backend).
+ * The page then points at the existing marking console.
+ */
+export function releaseRouteUnavailable(err) {
+  if (['audiences_disabled', 'release_unavailable'].includes(apiErrorCode(err))) return true;
+  return Number(err?.status) === 404;
 }
 
-export function computeAnalysisSummary(rosterRows, minSample = MIN_ANALYTICS_SAMPLE) {
-  const rows = Array.isArray(rosterRows) ? rosterRows : [];
-  const counted = rows.filter((r) => r && (r.isReady || r.isReleased));
-  const skillKeys = ['listening', 'reading', 'writing', 'speaking'];
-  const skills = skillKeys.map((key) => {
-    const vals = counted
-      .map((r) => r.bands?.[key])
-      .filter((v) => typeof v === 'number' && Number.isFinite(v));
-    if (vals.length < minSample) {
-      return { key, label: SECTION_LABELS[key] || key, count: vals.length, sufficient: false, average: null };
-    }
-    const avg = vals.reduce((acc, v) => acc + v, 0) / vals.length;
-    return { key, label: SECTION_LABELS[key] || key, count: vals.length, sufficient: true, average: Math.round(avg * 10) / 10 };
-  });
-  const overallVals = counted
-    .map((r) => r.bands?.overall)
-    .filter((v) => typeof v === 'number' && Number.isFinite(v));
-  const overall = overallVals.length < minSample
-    ? { count: overallVals.length, sufficient: false, average: null }
-    : {
-        count: overallVals.length,
-        sufficient: true,
-        average: Math.round((overallVals.reduce((acc, v) => acc + v, 0) / overallVals.length) * 10) / 10,
-      };
+/** `GET /admin/mock-exams/{id}/roster`; null when the shape is not the contract. */
+export function normalizeReleaseRoster(raw) {
+  const roster = normalizeReviewRoster(raw);
+  if (!roster) return null;
   return {
-    totalRows: rows.length,
-    countedRows: counted.length,
-    minSample,
-    overall,
-    skills,
+    malformedCount: roster.malformedCount,
+    rows: roster.rows.map((row) => ({
+      sittingId: row.sittingId,
+      reviewId: row.reviewId || '',
+      studentName: row.studentName,
+      isReady: row.reviewStatus === 'reviewed',
+      isReleased: row.reviewStatus === 'released',
+    })),
+  };
+}
+
+/** `POST /admin/mock-exams/{id}/release`; null when the counts are missing. */
+export function normalizeReleaseOutcome(raw, rows = []) {
+  if (!raw || typeof raw !== 'object') return null;
+  const counts = [raw.released, raw.partial, raw.skipped];
+  if (!counts.every((n) => Number.isInteger(n) && n >= 0)) return null;
+  const names = new Map(rows.map((row) => [row.sittingId, row.studentName]));
+  const items = Array.isArray(raw.skipped_items) ? raw.skipped_items : [];
+  return {
+    released: raw.released,
+    partial: raw.partial,
+    skipped: raw.skipped,
+    skippedItems: items
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => ({
+        sittingId: text(item.sitting_id),
+        studentName: names.get(text(item.sitting_id)) || 'Thí sinh',
+        reason: text(item.reason) || 'Chưa trả được.',
+      })),
+  };
+}
+
+const SCORE_SKILLS = ['listening', 'reading', 'writing', 'speaking'];
+
+/** The stored final bands of `GET /admin/mock-reviews/{id}`; null when unreadable. */
+export function normalizeFinalBands(raw) {
+  const review = raw && typeof raw === 'object' ? raw.review : null;
+  if (!review || typeof review !== 'object') return null;
+  const stored = review.final_bands && typeof review.final_bands === 'object' ? review.final_bands : {};
+  const bands = {};
+  for (const skill of SCORE_SKILLS) {
+    if (stored[skill] == null || stored[skill] === '') continue;
+    const value = Number(stored[skill]);
+    if (Number.isFinite(value)) bands[skill] = value;
+  }
+  return bands;
+}
+
+function finiteOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function listOrNull(value) {
+  return Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : null;
+}
+
+const CRITERION_LABELS = {
+  main_criterion: 'TA/TR',
+  coherence_cohesion: 'CC',
+  lexical_resource: 'LR',
+  grammatical_range: 'GRA',
+};
+
+/**
+ * `GET /admin/mock-exams/{id}/analysis` (FR-147). A figure under the minimum
+ * sample arrives as null and stays null: the page prints "Chưa đủ bài để tính",
+ * never 0. `sourcesFailed` names the parts the backend could not read, which is
+ * not the same as "not enough papers". No overall band here.
+ */
+export function normalizeAnalysis(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.band_distribution || typeof raw.band_distribution !== 'object') return null;
+  const medians = raw.band_median && typeof raw.band_median === 'object' ? raw.band_median : {};
+  const criteria = raw.writing_criteria_median && typeof raw.writing_criteria_median === 'object' ? raw.writing_criteria_median : {};
+  const previous = raw.vs_previous && typeof raw.vs_previous === 'object' ? raw.vs_previous : null;
+  return {
+    minSample: finiteOrNull(raw.band_dist_min_papers),
+    sourcesFailed: Array.isArray(raw.sources_failed) ? raw.sources_failed.map(text).filter(Boolean) : [],
+    skills: SCORE_SKILLS.map((key) => ({
+      key,
+      label: SECTION_LABELS[key],
+      median: finiteOrNull(medians[key]),
+      distribution: listOrNull(raw.band_distribution[key])?.map((d) => ({ band: Number(d.band), count: Number(d.count) })) ?? null,
+    })),
+    questions: ['listening', 'reading'].map((key) => ({
+      key,
+      label: SECTION_LABELS[key],
+      topWrong: listOrNull(raw.top_wrong?.[key])?.map((q) => ({
+        number: q.q_num == null ? '—' : String(q.q_num),
+        wrong: Number(q.wrong) || 0,
+        attempted: Number(q.attempted) || 0,
+        commonAnswer: text(q.top_wrong_answer?.answer),
+      })) ?? null,
+      byType: listOrNull(raw.by_question_type?.[key])?.map((t) => ({
+        type: text(t.question_type) === 'unknown' ? 'Chưa rõ dạng' : text(t.question_type).replaceAll('_', ' '),
+        correct: Number(t.correct) || 0,
+        total: Number(t.total) || 0,
+      })) ?? null,
+    })),
+    writing: ['task1', 'task2']
+      .filter((task) => criteria[task] && typeof criteria[task] === 'object')
+      .map((task) => ({
+        label: task === 'task1' ? 'Task 1' : 'Task 2',
+        essays: Number(criteria[task].essays) || 0,
+        criteria: Object.entries(CRITERION_LABELS).map(([key, label]) => ({ key, label, median: finiteOrNull(criteria[task][key]) })),
+      })),
+    previous: previous && previous.skills && typeof previous.skills === 'object'
+      ? {
+          title: text(previous.title) || 'Kỳ trước',
+          skills: SCORE_SKILLS.filter((key) => previous.skills[key]).map((key) => ({
+            key,
+            label: SECTION_LABELS[key],
+            learners: Number(previous.skills[key].learners) || 0,
+            before: finiteOrNull(previous.skills[key].previous_median),
+            now: finiteOrNull(previous.skills[key].median),
+          })),
+        }
+      : null,
   };
 }
 

@@ -344,3 +344,8 @@
     font-size: var(--av2-fs-13);
   }
 }
+
+.analysisList {
+  margin: 0;
+  padding-left: 1.25rem;
+}

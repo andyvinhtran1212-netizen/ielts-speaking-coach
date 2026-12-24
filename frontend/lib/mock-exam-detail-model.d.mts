@@ -41,32 +41,35 @@ export function isConflictError(err: unknown): boolean;
 
 export const INSUFFICIENT_ANALYTICS_COPY: string;
 export const SCORE_EDIT_FEEDBACK_WARNING: string;
-export const MIN_ANALYTICS_SAMPLE: number;
-
-export type ReviewRosterSummaryRow = {
+export type ReleaseRosterRow = {
   sittingId: string;
   reviewId: string;
   studentName: string;
-  reviewStatus: string;
   isReady: boolean;
   isReleased: boolean;
-  bands: {
-    listening: number | null;
-    reading: number | null;
-    writing: number | null;
-    speaking: number | null;
-    overall: number | null;
-  };
-  completeSkills: string[];
-  isPartial: boolean;
 };
 
-export type AnalysisSummary = {
-  totalRows: number;
-  countedRows: number;
-  minSample: number;
-  overall: { count: number; sufficient: boolean; average: number | null };
-  skills: { key: string; label: string; count: number; sufficient: boolean; average: number | null }[];
+export type ReleaseOutcome = {
+  released: number;
+  partial: number;
+  skipped: number;
+  skippedItems: { sittingId: string; studentName: string; reason: string }[];
+};
+
+export type ScoreSkill = 'listening' | 'reading' | 'writing' | 'speaking';
+
+export type ExamAnalysis = {
+  minSample: number | null;
+  sourcesFailed: string[];
+  skills: { key: ScoreSkill; label: string; median: number | null; distribution: { band: number; count: number }[] | null }[];
+  questions: {
+    key: string;
+    label: string;
+    topWrong: { number: string; wrong: number; attempted: number; commonAnswer: string }[] | null;
+    byType: { type: string; correct: number; total: number }[] | null;
+  }[];
+  writing: { label: string; essays: number; criteria: { key: string; label: string; median: number | null }[] }[];
+  previous: { title: string; skills: { key: string; label: string; learners: number; before: number | null; now: number | null }[] } | null;
 };
 
 export function scoreEditNeedsFeedbackWarning(skill: string): boolean;
@@ -77,8 +80,12 @@ export function validateScoreEdit(input?: {
 }): { ok: true; skill: string; band: number; reason: string } | { ok: false; error: string };
 export function makeReleaseRequestKey(): string;
 export function shouldRotateReleaseRequestKey(err: unknown): boolean;
-export function normalizeReviewRosterSummary(raw: unknown): ReviewRosterSummaryRow[];
-export function computeAnalysisSummary(rosterRows: ReviewRosterSummaryRow[], minSample?: number): AnalysisSummary;
+export function apiErrorCode(err: unknown): string;
+export function releaseRouteUnavailable(err: unknown): boolean;
+export function normalizeReleaseRoster(raw: unknown): { rows: ReleaseRosterRow[]; malformedCount: number } | null;
+export function normalizeReleaseOutcome(raw: unknown, rows?: ReleaseRosterRow[]): ReleaseOutcome | null;
+export function normalizeFinalBands(raw: unknown): Partial<Record<ScoreSkill, number>> | null;
+export function normalizeAnalysis(raw: unknown): ExamAnalysis | null;
 export function buildLegacyMockRedirectTarget(
   kind: 'mock-exams' | 'mock-live' | 'mock-reviews',
   rawParams?: Record<string, string | string[] | undefined>,

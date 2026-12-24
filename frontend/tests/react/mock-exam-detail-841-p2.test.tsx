@@ -32,12 +32,45 @@ const EXAM_FIXTURE = {
   ],
 };
 
+// Real contracts: `GET /{exam}/roster` (staging) and mục 840's release, score-edit and analysis routes.
+const rosterRow = (sittingId: string, reviewId: string, name: string, status: string) => ({
+  sitting_id: sittingId, review_id: reviewId, student_name: name, sitting_status: 'all_submitted',
+  listening: { score: 30, max: 40, band: 7 }, reading: { score: 28, max: 40, band: 6.5 },
+  writing: { task1_wc: 160, task2_wc: 260, band: 6, band_is_final: true },
+  speaking: { count: 1, band: 6, band_is_final: true },
+  review_status: status, claimed: true, needs_retest: false, retest_flags: {}, retest_skills: [],
+});
 const ROSTER_FIXTURE = {
-  items: [
-    { sitting_id: 's-1', review_id: 'rev-1', student_name: 'Nguyễn An', status: 'reviewed', final_bands: { listening: 7.0, reading: 7.0, writing: 6.5, speaking: 6.5, overall: 7.0 } },
-    { sitting_id: 's-2', review_id: 'rev-2', student_name: 'Trần Bình', status: 'released', final_bands: { listening: 6.5, reading: 6.5, writing: 6.0, speaking: 6.0, overall: 6.5 } },
-  ],
+  roster: [rosterRow('s-1', 'rev-1', 'Nguyễn An', 'reviewed'), rosterRow('s-2', 'rev-2', 'Trần Bình', 'released')],
 };
+const REVIEW_FIXTURE = { review: { id: 'rev-2', status: 'released', final_bands: { listening: 6.5, reading: 6.5, writing: 6.0, overall: 6.5 } } };
+const ANALYSIS_FIXTURE = {
+  band_dist_min_papers: 5,
+  band_distribution: { listening: null, reading: null, writing: null, speaking: null },
+  band_median: { listening: null, reading: null, writing: null, speaking: null },
+  top_wrong: { listening: null, reading: null },
+  by_question_type: { listening: null, reading: null },
+  pacing: [], vs_previous: null, writing_criteria_median: null, sources_failed: [],
+};
+
+/** Answers only routes the backend has; anything else is a 404, as on the server. */
+function backendGet(url: string, flags: { key: string; enabled: boolean }[] = []) {
+  if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
+  if (url === '/admin/mock-exams/ex-1/roster') return Promise.resolve(ROSTER_FIXTURE);
+  if (url === '/admin/mock-exams/ex-1/analysis') return Promise.resolve(ANALYSIS_FIXTURE);
+  if (url === '/admin/mock-reviews/rev-2') return Promise.resolve(REVIEW_FIXTURE);
+  if (url === '/admin/runtime-flags') return Promise.resolve({ flags });
+  return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
+}
+const apiError = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, detail: { code, message } });
+
+async function openRelease() {
+  const openBtn = await screen.findByRole('button', { name: 'Trả kết quả…' });
+  await waitFor(() => expect((openBtn as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(openBtn);
+  fireEvent.change(screen.getByLabelText(/Gõ đúng tên kỳ thi/), { target: { value: 'IELTS Mock Tháng 12' } });
+  return screen.getByRole('button', { name: 'Xác nhận trả kết quả' });
+}
 
 describe('MockExamDetail Nhánh 2 (841 P2)', () => {
   const getMock = vi.fn();
@@ -68,83 +101,106 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
     expect(reused.getAttribute('data-hide-bulk')).toBe('true');
   });
 
-  it('shows insufficient analytics copy instead of 0 on phan-tich tab', async () => {
-    getMock.mockImplementation((url: string) => {
-      if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
-      if (url.endsWith('/reviews')) return Promise.resolve(ROSTER_FIXTURE);
-      return Promise.resolve({ items: [] });
-    });
+  it('shows insufficient analytics copy instead of 0, and no overall band, on phan-tich tab', async () => {
+    getMock.mockImplementation((url: string) => backendGet(url));
     render(<MockExamDetail examId="ex-1" initialTab="phan-tich" />);
     const cells = await screen.findAllByText('Chưa đủ bài để tính');
     expect(cells.length).toBeGreaterThanOrEqual(5);
+    expect(screen.queryByText('Overall')).toBeNull();
   });
 
-  it('hides partial release when flag off, sends 1 request on double-click, and rotates key only on 409 running', async () => {
-    let releaseCalls = 0;
-    const seenKeys: string[] = [];
-    getMock.mockImplementation((url: string) => {
-      if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
-      if (url.endsWith('/reviews')) return Promise.resolve(ROSTER_FIXTURE);
-      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [{ key: 'mock_exam_partial_release', enabled: false }] });
-      return Promise.resolve({});
-    });
-    postMock.mockImplementation((url: string, body: { request_key: string }) => {
-      if (url.endsWith('/release')) {
-        releaseCalls += 1;
-        seenKeys.push(body.request_key);
-        return Promise.reject(Object.assign(new Error('Đợt trả đang chạy'), { status: 409 }));
-      }
-      return Promise.resolve({});
-    });
+  it('says an analysis source could not be read instead of "not enough papers"', async () => {
+    getMock.mockImplementation((url: string) => (url.endsWith('/analysis')
+      ? Promise.resolve({ ...ANALYSIS_FIXTURE, sources_failed: ['question_stats'] })
+      : backendGet(url)));
+    render(<MockExamDetail examId="ex-1" initialTab="phan-tich" />);
+    expect(await screen.findByText(/Chưa đọc được phần này/)).toBeTruthy();
+  });
 
+  it('sends one full release request on double-click and rotates the key only on 409 release_in_progress', async () => {
+    getMock.mockImplementation((url: string) => backendGet(url));
+    postMock.mockRejectedValue(apiError(409, 'release_in_progress', 'Lần trả này đang chạy hoặc đã dừng giữa chừng.'));
     render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
-    const openBtn = await screen.findByRole('button', { name: 'Trả kết quả…' });
-    await waitFor(() => expect((openBtn as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(openBtn);
+    const confirmBtn = await openRelease();
     expect(screen.queryByText(/Trả cho người còn thiếu kỹ năng/)).toBeNull();
-
-    const confirmInput = screen.getByLabelText(/Gõ đúng tên kỳ thi/);
-    fireEvent.change(confirmInput, { target: { value: 'IELTS Mock Tháng 12' } });
-    const confirmBtn = screen.getByRole('button', { name: 'Xác nhận trả kết quả' });
     fireEvent.click(confirmBtn);
     fireEvent.click(confirmBtn);
-    await waitFor(() => expect(releaseCalls).toBe(1));
-    expect(seenKeys[0]).toMatch(/^rel-/);
-
-    // Next attempt after 409 "đang chạy" uses a rotated request key.
     await screen.findByText(/Đã tạo mã yêu cầu mới/);
+    expect(postMock).toHaveBeenCalledTimes(1);
+    const [url, body] = postMock.mock.calls[0];
+    expect(url).toBe('/admin/mock-exams/ex-1/release');
+    expect(body).toEqual({ mode: 'complete_only', confirm_title: 'IELTS Mock Tháng 12', request_key: expect.stringMatching(/^rel-/) });
+
+    postMock.mockRejectedValue(new TypeError('Failed to fetch'));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận trả kết quả' }));
-    await waitFor(() => expect(releaseCalls).toBe(2));
-    expect(seenKeys[1]).not.toBe(seenKeys[0]);
+    await screen.findByText('Failed to fetch');
+    expect(postMock.mock.calls[1][1].request_key).not.toBe(body.request_key);
+    // A lost response keeps the key: the retry must replay, not release again.
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận trả kết quả' }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(3));
+    expect(postMock.mock.calls[2][1].request_key).toBe(postMock.mock.calls[1][1].request_key);
   });
 
-  it('shows Writing/Speaking warning, guards double-click, and preserves typed text on 409', async () => {
-    getMock.mockImplementation((url: string) => {
-      if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
-      if (url.endsWith('/reviews')) return Promise.resolve(ROSTER_FIXTURE);
-      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
-      return Promise.resolve({});
-    });
-    postMock.mockRejectedValue(Object.assign(new Error('Xung đột phiên bản'), { status: 409 }));
+  it('names who was skipped and does not claim success when nobody was released', async () => {
+    getMock.mockImplementation((url: string) => backendGet(url));
+    postMock.mockResolvedValue({ released: 0, partial: 0, skipped: 1, skipped_items: [{ sitting_id: 's-1', reason: 'Chưa nhận bài.', reason_code: 'release_gate' }], replayed: false });
+    render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    fireEvent.click(await openRelease());
+    expect(await screen.findByText('Trả kết quả: đã trả đủ cho 0 thí sinh, chưa trả cho 1.')).toBeTruthy();
+    expect(screen.getByText('Nguyễn An').closest('li')?.textContent).toBe('Nguyễn An: Chưa nhận bài.');
+  });
+
+  it('offers the existing console when the release route is not available', async () => {
+    getMock.mockImplementation((url: string) => backendGet(url));
+    postMock.mockRejectedValue(apiError(409, 'audiences_disabled', 'Danh sách người thi mới chưa bật.'));
+    render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    fireEvent.click(await openRelease());
+    const link = await screen.findByRole('link', { name: 'Mở bàn chấm hiện có để trả' });
+    expect(link.getAttribute('href')).toBe('/admin/mock-tests?view=console&tab=review&exam_id=ex-1');
+  });
+
+  it('shows the partial option only when mock_partial_release is on', async () => {
+    getMock.mockImplementation((url: string) => backendGet(url, [{ key: 'mock_partial_release', enabled: true }]));
+    render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    await openRelease();
+    expect(await screen.findByLabelText(/Trả cho người còn thiếu kỹ năng/)).toBeTruthy();
+  });
+
+  it('edits a stored band by sitting, once per double-click, and keeps typed text through 409 and reload', async () => {
+    let stored = 6.0;
+    getMock.mockImplementation((url: string) => (url === '/admin/mock-reviews/rev-2'
+      ? Promise.resolve({ review: { ...REVIEW_FIXTURE.review, final_bands: { ...REVIEW_FIXTURE.review.final_bands, writing: stored } } })
+      : backendGet(url)));
+    postMock.mockRejectedValue(apiError(409, 'score_edit_conflict', 'Điểm vừa được sửa ở nơi khác.'));
 
     render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Sửa điểm sau khi trả…' }));
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByText('6.5');
+    // Speaking has no stored band, so it is not offered.
+    expect(within(dialog).getAllByRole('option').map((o) => o.textContent)).toEqual(['Listening', 'Reading', 'Writing']);
 
     fireEvent.change(screen.getByLabelText('Kỹ năng cần sửa điểm'), { target: { value: 'writing' } });
     expect(await screen.findByText('Điểm trong bài chữa đã trả không đổi theo.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Lý do sửa điểm/), { target: { value: 'Phúc khảo chấm lại' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận sửa điểm' }));
+    expect(await screen.findByText('Band mới đang trùng với band đang lưu.')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/Band mới/), { target: { value: '7.5' } });
-    fireEvent.change(screen.getByLabelText(/Lý do sửa điểm/), { target: { value: 'Phúc khảo chấm lại' } });
-
     const submitBtn = screen.getByRole('button', { name: 'Xác nhận sửa điểm' });
     fireEvent.click(submitBtn);
     fireEvent.click(submitBtn);
-    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-
     await screen.findByText(/Chữ bạn đã gõ vẫn được giữ nguyên/);
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock).toHaveBeenCalledWith('/admin/mock-exams/sittings/s-2/score-edit', { skill: 'writing', new_band: 7.5, reason: 'Phúc khảo chấm lại' });
+
+    stored = 7.0;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tải lại' }));
+    expect(await within(dialog).findByText('7.0')).toBeTruthy();
+    expect((screen.getByLabelText(/Band mới/) as HTMLInputElement).value).toBe('7.5');
     expect((screen.getByLabelText(/Lý do sửa điểm/) as HTMLTextAreaElement).value).toBe('Phúc khảo chấm lại');
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Tải lại' })).toBeTruthy();
+    expect((screen.getByLabelText('Kỹ năng cần sửa điểm') as HTMLSelectElement).value).toBe('writing');
   });
 
   it('FR-151: shows per-student remaining time & current section columns when present on self_paced /live', async () => {

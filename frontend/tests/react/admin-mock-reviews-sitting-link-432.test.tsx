@@ -64,6 +64,19 @@ describe('mock-reviews sitting_id deep link', () => {
     expect(detailReads()).toEqual(['/admin/mock-reviews/rev-minh']);
   });
 
+  it('opens the right review from a link that carries only review_id', async () => {
+    const review = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/roster')) return { roster: [rosterRow(LAN, 'rev-lan', 'Lan'), rosterRow(MINH, review, 'Minh')] };
+      if (path === `/admin/mock-reviews/${review}`) return detail(review, MINH, 'Minh');
+      return base(path);
+    });
+    render(<AdminMockReviews examId={EXAM} embedded={false} reviewId={review} />);
+    expect(await screen.findByRole('heading', { name: 'Minh', level: 2 })).toBeTruthy();
+    expect(detailReads()).toEqual([`/admin/mock-reviews/${review}`]);
+  });
+
   it('a sitting without a review file yet shows a notice and opens nothing', async () => {
     render(<AdminMockReviews examId={EXAM} embedded={false} sittingId={HOA} />);
     expect(await screen.findByText('Lượt thi của Hoa chưa có hồ sơ duyệt.')).toBeTruthy();
