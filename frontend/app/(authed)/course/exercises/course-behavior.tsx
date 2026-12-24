@@ -1305,7 +1305,11 @@ export function CourseBehavior() {
       function applyWritingOutcome(outcome: any, kind: 'submit' | 'revise') {
         const syncBar = kind === 'revise' ? syncReviseBar : syncWritingNote;
         const noteId = kind === 'revise' ? 'cw-revise-note' : 'cw-note';
-        if (outcome?.stale) { autoRechecked = false; return true; }
+        if (outcome?.stale) {
+          autoRechecked = false;
+          syncBar();
+          return true;
+        }
         if (outcome?.unsure) {
           syncBar();
           ($('cw-recheck') as HTMLButtonElement | null)?.focus();
@@ -1342,7 +1346,7 @@ export function CourseBehavior() {
         const said = reason === 'submitted'
           ? 'Phần tự luận này đã được nộp ở nơi khác.'
           : 'Bài này đã chuyển sang lượt làm mới ở nơi khác.';
-        const onScreen = () => Boolean($('cw-bar'));
+        const onScreen = () => Boolean($('cw-bar') || $('cw-revise-bar'));
         const tell = (text: string) => {
           $('cw-stale')?.remove();
           const box = $('cx-done');
@@ -1354,7 +1358,11 @@ export function CourseBehavior() {
         try {
           await writing.load(bankId, sectionAssignmentItem);
         } catch {
-          if (!disposed && onScreen()) tell(`${said} Hãy tải lại trang để xem.`);
+          if (!disposed && onScreen()) {
+            if ($('cw-revise-bar')) syncReviseBar();
+            else syncWritingNote();
+            tell(`${said} Hãy tải lại trang để xem.`);
+          }
           return;
         }
         if (disposed || !onScreen()) return;

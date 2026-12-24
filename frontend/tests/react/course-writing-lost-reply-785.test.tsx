@@ -355,4 +355,62 @@ describe('COURSE-WRITING-LOST-REPLY-1 (Mục 785) page behavior', () => {
     await waitFor(() => expect(document.getElementById('cw-revise-bar')).toBeNull());
     expect(revisePostCount).toBe(2);
   });
+
+  it('reloads and alerts when revision submit encounters stale attempt with only #cw-revise-bar on screen', async () => {
+    let phase: 'attempt1' | 'attempt2' = 'attempt1';
+    const attempt1Submitted = () => baseWriting({
+      attempt_no: 1,
+      submitted: true,
+      submission: {
+        total: 1,
+        clean: 0,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: false,
+          score: 5,
+          feedback: { status: 'revise', errors: [] },
+        }],
+      },
+      sentence_lab: {
+        kind: 'sentence_lab_v1',
+        revision_done: false,
+        revision_open: true,
+        max_revision_items: 6,
+      },
+    });
+    const attempt2Fresh = () => baseWriting({
+      attempt_no: 2,
+      submitted: false,
+      submission: null,
+      sentence_lab: {
+        kind: 'sentence_lab_v1',
+        revision_done: false,
+        revision_open: true,
+        max_revision_items: 6,
+      },
+    });
+
+    mountCourse({
+      getWriting: () => (phase === 'attempt1' ? attempt1Submitted() : attempt2Fresh()),
+      postRevise: () => {
+        phase = 'attempt2';
+        throw netErr();
+      },
+    });
+
+    await waitFor(() => expect(document.getElementById('cw-revise-bar')).not.toBeNull());
+    expect(document.getElementById('cw-bar')).toBeNull();
+    fireEvent.input(document.querySelector('textarea.cw-revise')!, { target: { value: 'Old attempt edit' } });
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+
+    await waitFor(() => {
+      expect(document.getElementById('cw-stale')?.textContent).toContain(
+        'Bài này đã chuyển sang lượt làm mới ở nơi khác.',
+      );
+    });
+    expect(document.querySelector('textarea.cw-write')).not.toBeNull();
+    expect(document.getElementById('cw-bar')).not.toBeNull();
+    expect(document.activeElement?.id).toBe('cw-stale');
+  });
 });
