@@ -93,6 +93,7 @@ Quy tắc bắt buộc:
 - Dịch đúng nghĩa, văn phong giáo viên, ngắn gọn; không thêm ý, không bớt ý, không giải thích thêm.
 - GIỮ NGUYÊN, không dịch, mọi cụm trong ngoặc kép ("..." hoặc “...”): đó là trích dẫn từ bài đọc.
 - GIỮ NGUYÊN đáp án và nhãn phương án (TRUE, FALSE, NOT GIVEN, YES, NO, A, B, C, i, ii, ...), số đoạn, số câu và mọi con số.
+- Với câu điền từ và câu trả lời ngắn: từ hoặc cụm từ là đáp án đúng mà có trong lời giải thì GIỮ NGUYÊN tiếng Anh, đặt trong ngoặc kép, và ghi nghĩa tiếng Việt trong ngoặc đơn ngay sau nếu là từ có nghĩa. Đây là ngoại lệ duy nhất của quy tắc không thêm ý.
 - Không viết nhãn nội bộ như (out-of-scope), (lexical-overlap), (half-correct); không dùng cặp nháy ''.
 Trả về DUY NHẤT một đối tượng JSON: {"explanation_vi": "<bản dịch>"}"""
 
@@ -192,6 +193,21 @@ def answer_tokens(answer: Any) -> list[str]:
     return tokens
 
 
+def answer_phrases(answer: Any) -> list[str]:
+    """Word answers of completion and short-answer questions ("the Himalayas")."""
+    if isinstance(answer, dict):
+        answer = answer.get("answer")
+    values = answer if isinstance(answer, list) else [answer]
+    phrases = []
+    for value in values:
+        if not isinstance(value, str) or _ANSWER_TOKEN.match(value.strip()):
+            continue
+        phrase = re.sub(r"^(?:the|an?)\s+", "", value.strip(), flags=re.IGNORECASE)
+        if re.search(r"[A-Za-z]", phrase):
+            phrases.append(phrase)
+    return phrases
+
+
 def _standalone(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z]){re.escape(token)}(?![A-Za-z])", text))
 
@@ -228,6 +244,10 @@ def check_translation(source: str, draft: str, answer: Any = None) -> list[str]:
     for token in answer_tokens(answer):
         if _answer_named_in(source, token) and not _standalone(draft, token):
             failures.append(f"answer_missing:{token}")
+    for phrase in answer_phrases(answer):
+        # The learner has to type this English word, so it must stay readable.
+        if _standalone(source.lower(), phrase.lower()) and not _standalone(draft.lower(), phrase.lower()):
+            failures.append(f"answer_missing:{phrase}")
     for tag in find_internal_markup(draft):
         failures.append(f"internal_markup:{tag}")
     if not has_vietnamese(draft):

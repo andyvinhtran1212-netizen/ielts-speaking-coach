@@ -177,6 +177,20 @@ def test_one_letter_answer_is_required_only_when_named_as_an_option():
     ) == ["answer_missing:D"]
 
 
+@pytest.mark.parametrize("answer", ["the Red Hills", {"answer": "red hills"}, ["Red Hills"]])
+def test_a_word_answer_must_stay_in_english(answer):
+    source = "The passage says the invented fox lives in the Red Hills."
+    lost = "Bài đọc nói rằng con cáo tưởng tượng sống ở vùng Đồi Đỏ."
+    kept = 'Bài đọc nói rằng con cáo tưởng tượng sống ở "Red Hills" (vùng Đồi Đỏ).'
+    assert [f.lower() for f in script.check_translation(source, lost, answer)] == ["answer_missing:red hills"]
+    assert script.check_translation(source, kept, answer) == []
+
+
+def test_a_word_answer_absent_from_the_explanation_is_not_required():
+    source = "The passage says the invented fox lives in the hills."
+    assert script.check_translation(source, "Bài đọc nói rằng con cáo tưởng tượng sống trên đồi.", "hill") == []
+
+
 def test_dry_run_makes_no_call_and_writes_nothing(tmp_path, db, capsys):
     out = tmp_path / "out.jsonl"
     client = _FakeClaude([])
