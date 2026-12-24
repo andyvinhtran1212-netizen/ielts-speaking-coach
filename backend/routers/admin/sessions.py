@@ -726,7 +726,7 @@ def _assert_session_unpurged_in_db(session_id: str) -> None:
         .execute()
     )
     rows = res.data or []
-    if rows and rows[0].get("content_purged_at"):
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("content_purged_at"):
         raise HTTPException(409, _CONTENT_PURGED_DETAIL)
 
 
