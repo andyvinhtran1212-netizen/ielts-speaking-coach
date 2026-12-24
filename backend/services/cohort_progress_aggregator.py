@@ -222,10 +222,16 @@ def _homework_punctuality(db, cohort_id: str, student_ids: List[str],
 
     now_dt = _at(now) or datetime.now(timezone.utc)
 
-    assignments = _paged(
-        db, "class_assignments", "id, due_at, status, skill, cohort_id, content_config",
+    all_assignments = _paged(
+        db, "class_assignments", "id, due_at, publish_at, status, skill, cohort_id, content_config",
         lambda q: q.eq("cohort_id", cohort_id).eq("status", "published"),
     )
+    # Scheduled assignments that have not opened yet (publish_at > now) must not
+    # count as assigned ("đã giao") or missing ("chưa nộp").
+    assignments = [
+        a for a in all_assignments
+        if not ((pub := _at(a.get("publish_at"))) and pub > now_dt)
+    ]
     due_by_id = {a["id"]: _at(a.get("due_at")) for a in assignments}
     if not due_by_id:
         # Báo cáo săn lỗi #66: lớp chưa có bài tập là "0 bài", không phải

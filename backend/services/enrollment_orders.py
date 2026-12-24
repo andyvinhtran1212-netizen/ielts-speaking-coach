@@ -150,16 +150,38 @@ _MEMO_CODE_RE = re.compile(
     r"(?<![A-Z0-9])" + re.escape(ORDER_CODE_PREFIX.rstrip("-")) + r"-?([" + re.escape(ALPHABET) + r"]{"
     + str(ORDER_CODE_LEN) + r"})(?![A-Z0-9])"
 )
+# Loose-separator fallback (space, dot, or underscore after "AVER").
+# Kept strictly separate from _MEMO_CODE_RE so a memo like
+# "HOC PHI AVER THANKS AVER-7K2QXM" uses the tight/hyphenated match and ignores
+# the loose phrase.
+_MEMO_CODE_LOOSE_RE = re.compile(
+    r"(?<![A-Z0-9])" + re.escape(ORDER_CODE_PREFIX.rstrip("-")) + r"[\s._]+([" + re.escape(ALPHABET) + r"]{"
+    + str(ORDER_CODE_LEN) + r"})(?![A-Z0-9])"
+)
 
 
 def extract_order_code(content: Optional[str]) -> Optional[str]:
     """``AVER-7K2QXM`` when the memo holds exactly one distinct order code,
-    else None (no code, or two different codes: never guess)."""
+    else None (no code, or two different codes in the same tier: never guess).
+
+    Matches tight/hyphenated forms (``AVER7K2QXM``, ``AVER-7K2QXM``) first; if
+    any match exists in that tier, loose-separator forms are ignored. Only when
+    no tight/hyphenated match is found does it fall back to space/dot/underscore
+    separators (e.g. ``AVER 7K2QXM``, ``AVER.7K2QXM``, ``AVER_7K2QXM``).
+
+    IMPORTANT: A loose-separator match is ONLY a hint — ordinary phrases such
+    as ``"HOC PHI AVER THANKS"`` can also match. Callers MUST verify that a
+    real order with the returned code exists in the database before trusting it."""
     if not content or not isinstance(content, str):
         return None
-    found = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_RE.finditer(content.upper())}
-    found.discard(None)
-    return found.pop() if len(found) == 1 else None
+    upper = content.upper()
+    tight = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_RE.finditer(upper)}
+    tight.discard(None)
+    if tight:
+        return tight.pop() if len(tight) == 1 else None
+    loose = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_LOOSE_RE.finditer(upper)}
+    loose.discard(None)
+    return loose.pop() if len(loose) == 1 else None
 
 
 # ── RPC ──────────────────────────────────────────────────────────────────────
