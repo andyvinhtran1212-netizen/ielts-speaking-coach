@@ -349,8 +349,8 @@ def released_scores(sitting: Dict[str, Any], final_bands: Optional[Dict[str, Any
 
 def mock_results(sb, user_id: str, before) -> List[Dict[str, Any]]:
     sittings = (sb.table("mock_exam_sittings")
-                .select("id, mock_exam_id, status, created_at, assigned_skills, listening_submitted_at, "
-                        "reading_submitted_at, writing_submitted_at, speaking_completed_at")
+                .select("id, mock_exam_id, status, created_at, assigned_skills, writing_not_applicable_at, "
+                        "listening_submitted_at, reading_submitted_at, writing_submitted_at, speaking_completed_at")
                 .eq("user_id", user_id).in_("status", list(_SITTING_STATE))
                 .order("created_at", desc=True).limit(_MOCK_SCAN).execute().data or [])
     exams = _tests_by_id(sb, "mock_exams", "id, title",
@@ -399,16 +399,37 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
     exams of their own submitted or released sittings. `mode` stays null and
     there is no `upcoming` / `closed_missed` until the roster exists."""
     ms = _mock()
-    open_rows = ms.list_open_exams(user_id)
-    sittings = ms.list_my_sittings(user_id)
+    ctx = ms.list_open_exams_context(user_id)
+    open_rows = ctx["open_rows"]
+    assignments_by_exam = ctx["assignments_by_exam"]
+    audience_enabled = ctx["audience_enabled"]
+    audience_exams = ctx["audience_exams"]
+    audience_by_exam = ctx["audience_by_exam"]
+    sittings = ms.list_my_sittings_context(user_id)
+    by_sitting_id: Dict[str, Dict[str, Any]] = {}
     done: Dict[str, Dict[str, Any]] = {}
     for s in sittings:  # newest first: keep each exam's newest finished sitting
+        if s.get("sitting_id") is not None:
+            by_sitting_id[str(s["sitting_id"])] = s
         if s.get("status") in _LIVE_SITTING or s.get("status") not in _SITTING_STATE:
             continue
         done.setdefault(str(s.get("mock_exam_id")), s)
     exam_ids = sorted({str(e["id"]) for e in open_rows} | set(done))
-    meta = _tests_by_id(sb, "mock_exams", "id, cohort_id, total_minutes", exam_ids)
-    retake = {str(x) for x in ms._retake_assigned_exam_ids(user_id)}
+    meta = _tests_by_id(sb, "mock_exams", "id, cohort_id, total_minutes, exam_mode", exam_ids)
+
+    def _open_skills(exam_id: str, exam_row: Dict[str, Any], in_audience: bool) -> Optional[List[str]]:
+        if in_audience:
+            aud = audience_by_exam.get(exam_id)
+            if not aud or not aud.get("skills"):
+                return None
+            return ms.sitting_skills({"mock_exam_id": exam_id, "assigned_skills": aud["skills"]})
+        if ms.is_retake(meta.get(exam_id) or exam_row):
+            assignment = assignments_by_exam.get(exam_id)
+            if assignment is not None:
+                if not assignment.get("skills"):
+                    return None
+                return ms.sitting_skills({"mock_exam_id": exam_id, "assigned_skills": assignment["skills"]})
+        return ms.sitting_skills({"mock_exam_id": exam_id})
 
     out: List[Dict[str, Any]] = []
     for e in open_rows:
@@ -416,8 +437,12 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         mine = e.get("my_sitting_id")
         if exam_id in done and not mine:
             continue  # already sat: the finished sitting row below stands for it
+        in_audience = audience_enabled and exam_id in audience_exams
+        # Assigned by name: match create_sitting's precedence — audience list
+        # only when flag on and the exam has audience rows, else old assignments.
+        is_named = exam_id in audience_by_exam if in_audience else exam_id in assignments_by_exam
         cohort_id = (meta.get(exam_id) or {}).get("cohort_id")
-        if not (mine or exam_id in retake or (cohort_id and ms._user_in_cohort(user_id, cohort_id))):
+        if not (mine or is_named or (not in_audience and cohort_id and ms._user_in_cohort(user_id, cohort_id))):
             continue  # open to everyone is not "assigned"
         href = (f"/mock-exam?{urlencode({'sitting': str(mine)})}" if mine
                 else f"/mock-exam?{urlencode({'code': str(e.get('code') or '')})}")
@@ -425,10 +450,12 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
             continue
         # A live sitting supersedes the previous finished sitting in this list.
         done.pop(exam_id, None)
+        skills = (ms.sitting_skills(by_sitting_id.get(str(mine)) or {"mock_exam_id": exam_id})
+                  if mine else _open_skills(exam_id, e, in_audience))
         out.append({
             "exam_id": exam_id, "title": e.get("title") or "Mock test", "mode": None, "state": "open",
             "opens_at": None, "closes_at": None,
-            "skills": ms.sitting_skills({"mock_exam_id": exam_id}),
+            "skills": skills,
             "total_minutes": _int(e.get("total_minutes")),
             "has_sitting_in_progress": bool(mine),
             "href": href,
@@ -439,7 +466,7 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
             "exam_id": exam_id, "title": s.get("title") or "Mock test", "mode": None,
             "state": "released" if released else "submitted",
             "opens_at": None, "closes_at": None,
-            "skills": ms.sitting_skills({"mock_exam_id": exam_id}),
+            "skills": ms.sitting_skills(s),
             "total_minutes": _int((meta.get(exam_id) or {}).get("total_minutes")),
             "has_sitting_in_progress": False,
             "href": f"/mock/result?{urlencode({'sitting': str(s['sitting_id'])})}",
