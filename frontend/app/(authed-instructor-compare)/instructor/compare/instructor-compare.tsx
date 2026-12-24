@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+import { Button } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
@@ -27,6 +31,7 @@ import {
   useInstructorInactiveGuard,
 } from '@/app/(authed-instructor)/instructor/instructor-inactive';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import styles from './instructor-compare.module.css';
 
 type Phase = 'loading' | 'ready' | 'insufficient' | 'denied' | 'error';
 type Banner = { tone: 'success' | 'danger' | 'warning'; message: string } | null;
@@ -99,11 +104,11 @@ function Preview({ feedback }: { feedback: any }) {
     });
   }, [feedback]);
 
-  if (!sections.length) return <p className="ic-muted">Không có nội dung để xem trước.</p>;
+  if (!sections.length) return <p className={styles.muted}>Không có nội dung để xem trước.</p>;
   return (
-    <div className="ic-preview-stack">
+    <div className={cx('ic-preview-stack', styles.previewStack)}>
       {sections.map((section) => (
-        <section className="ic-preview-section" key={section.key}>
+        <section className={styles.previewSection} key={section.key}>
           <h3>{section.title}</h3>
           <div dangerouslySetInnerHTML={{ __html: section.html }} />
         </section>
@@ -298,64 +303,64 @@ export function InstructorCompare() {
 
   if (inactive) {
     return (
-      <div className="ic-shell">
-        <main className="ic-main">
-          <InstructorInactiveState className="ic-state is-error" />
+      <div className={cx('av2-root', styles.shell)}>
+        <main className={styles.main}>
+          <InstructorInactiveState className={cx(styles.state, styles.stateError)} />
         </main>
       </div>
     );
   }
 
   return (
-    <div className="ic-shell">
-      <header className="ic-topbar">
-        <a href={backHref} className="ic-back"><ChevronLeft />Quay lại bài chấm</a>
-        <div className="ic-top-title">So sánh và ghép phiên bản</div>
-        <div className="ic-top-actions">
-          <div className="ic-overall" aria-label="Điểm tổng hợp xem trước">{overall == null ? 'Band —' : `Band ${overall}`}</div>
+    <div className={cx('av2-root', styles.shell)}>
+      <header className={styles.topbar}>
+        <a href={backHref} className={styles.back}><ChevronLeft />Quay lại bài chấm</a>
+        <div className={styles.topTitle}>So sánh và ghép phiên bản</div>
+        <div className={styles.topActions}>
+          <div className={styles.overall} aria-label="Điểm tổng hợp xem trước">{overall == null ? 'Band —' : `Band ${overall}`}</div>
           <QuickSearchButton />
           <ThemeToggleButton />
         </div>
       </header>
 
-      <main className="ic-main">
+      <main className={styles.main}>
         {asInstructor ? (
-          <div className="ic-banner is-warning" role="status">
+          <div className={cx(styles.banner, styles.bannerWarning)} role="status">
             Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động được hệ thống ghi nhận kiểm tra.
           </div>
         ) : null}
-        {banner ? <div className={`ic-banner is-${banner.tone}`} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : null}
+        {banner ? <div className={cx(styles.banner, banner.tone === 'success' ? styles.bannerSuccess : banner.tone === 'danger' ? styles.bannerDanger : styles.bannerWarning)} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : null}
 
-        {phase === 'loading' ? <div className="ic-state" role="status"><span className="ic-spinner" />Đang tải các phiên bản…</div> : null}
-        {phase === 'denied' ? <div className="ic-state is-error" role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p></div> : null}
-        {phase === 'error' ? <div className="ic-state is-error" role="alert"><h1>Không tải được phiên bản</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
-        {phase === 'insufficient' ? <div className="ic-state is-error" role="alert"><h1>Chưa đủ phiên bản để so sánh</h1><p>Bài này chỉ có một phiên bản. Hãy quay lại màn hình chấm bài.</p><a href={backHref}>Quay lại bài chấm</a></div> : null}
+        {phase === 'loading' ? <div className={styles.state} role="status"><span className={styles.spinner} />Đang tải các phiên bản…</div> : null}
+        {phase === 'denied' ? <div className={cx(styles.state, styles.stateError)} role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p></div> : null}
+        {phase === 'error' ? <div className={cx(styles.state, styles.stateError)} role="alert"><h1>Không tải được phiên bản</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
+        {phase === 'insufficient' ? <div className={cx(styles.state, styles.stateError)} role="alert"><h1>Chưa đủ phiên bản để so sánh</h1><p>Bài này chỉ có một phiên bản. Hãy quay lại màn hình chấm bài.</p><a href={backHref}>Quay lại bài chấm</a></div> : null}
 
         {phase === 'ready' && snapshot ? (
           <>
-            <section className="ic-card ic-intro" aria-labelledby="ic-title">
+            <section className={cx(styles.card, styles.intro)} aria-labelledby="ic-title">
               <div>
-                <p className="ic-eyebrow">Writing review workspace</p>
+                <p className={styles.eyebrow}>Writing review workspace</p>
                 <h1 id="ic-title">Chọn phiên bản tốt nhất cho từng tiêu chí</h1>
-                <p>Mỗi lựa chọn lấy nguyên điểm và nhận xét từ cùng một phiên bản. Điểm Overall được tính lại từ bốn tiêu chí.</p>
+                <p className={styles.introCopy}>Mỗi lựa chọn lấy nguyên điểm và nhận xét từ cùng một phiên bản. Điểm Overall được tính lại từ bốn tiêu chí.</p>
               </div>
-              <div className="ic-budget" aria-label="Ngân sách phiên bản">
+              <div className={styles.budget} aria-label="Ngân sách phiên bản">
                 <strong>{snapshot.budget.liveCount}/{snapshot.budget.max}</strong>
                 <span>phiên bản đang dùng</span>
               </div>
             </section>
 
             {!snapshot.budget.canCompose ? (
-              <div className="ic-banner is-danger" role="alert">Đã đạt tối đa {snapshot.budget.max} phiên bản và bản hiện hành không phải bản ghép. Không thể tạo thêm phiên bản.</div>
+              <div className={cx(styles.banner, styles.bannerDanger)} role="alert">Đã đạt tối đa {snapshot.budget.max} phiên bản và bản hiện hành không phải bản ghép. Không thể tạo thêm phiên bản.</div>
             ) : null}
 
-            <section className="ic-card" aria-labelledby="ic-picker-title">
-              <div className="ic-section-heading">
-                <div><p className="ic-step">Bước 1</p><h2 id="ic-picker-title">So sánh theo tiêu chí</h2></div>
+            <section className={styles.card} aria-labelledby="ic-picker-title">
+              <div className={styles.sectionHeading}>
+                <div><p className={styles.step}>Bước 1</p><h2 id="ic-picker-title">So sánh theo tiêu chí</h2></div>
                 <p>Chọn một ô trên mỗi hàng.</p>
               </div>
-              <div className="ic-table-wrap">
-                <table className="ic-table">
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
                   <thead><tr><th scope="col">Tiêu chí</th>{snapshot.versions.map((version: any) => <th scope="col" key={version.version}>{instructorVersionLabel(version)}</th>)}</tr></thead>
                   <tbody>
                     {MIX_CRITERIA.map((criterion: string) => (
@@ -363,18 +368,19 @@ export function InstructorCompare() {
                         <th scope="row">{(INSTRUCTOR_CRITERION_LABELS as Record<string, string>)[criterion]}</th>
                         {snapshot.versions.map((version: any) => {
                           const detail = version.feedbackJson.criteriaFeedback[criterion];
+                          const isSelected = picks[criterion] === version.version;
                           return (
                             <td key={version.version}>
-                              <label className={`ic-choice${picks[criterion] === version.version ? ' is-selected' : ''}`}>
+                              <label className={cx(styles.choice, isSelected && styles.choiceSelected)}>
                                 <input
                                   type="radio"
                                   name={`pick-${criterion}`}
                                   value={version.version}
-                                  checked={picks[criterion] === version.version}
+                                  checked={isSelected}
                                   onChange={() => setPicks((current) => ({ ...current, [criterion]: version.version }))}
                                 />
-                                <span className="ic-band">Band {detail.bandScore}</span>
-                                <span className="ic-feedback">{detail.feedback || detail.explanation || 'Không có nhận xét.'}</span>
+                                <span className={styles.choiceBand}>Band {detail.bandScore}</span>
+                                <span className={styles.choiceFeedback}>{detail.feedback || detail.explanation || 'Không có nhận xét.'}</span>
                               </label>
                             </td>
                           );
@@ -385,7 +391,7 @@ export function InstructorCompare() {
                 </table>
               </div>
 
-              <div className="ic-base-row">
+              <div className={styles.baseRow}>
                 <label htmlFor="ic-base">Nội dung còn lại lấy từ phiên bản</label>
                 <select id="ic-base" value={baseVersion ?? ''} onChange={(event) => setBaseVersion(Number(event.target.value))}>
                   {snapshot.versions.map((version: any) => <option value={version.version} key={version.version}>{instructorVersionLabel(version)}</option>)}
@@ -394,23 +400,22 @@ export function InstructorCompare() {
               </div>
             </section>
 
-            <section className="ic-card" aria-labelledby="ic-preview-title">
-              <div className="ic-section-heading">
-                <div><p className="ic-step">Bước 2</p><h2 id="ic-preview-title">Xem trước như học viên</h2></div>
-                <div className="ic-preview-band">{overall == null ? 'Band —' : `Band ${overall}`}</div>
+            <section className={styles.card} aria-labelledby="ic-preview-title">
+              <div className={styles.sectionHeading}>
+                <div><p className={styles.step}>Bước 2</p><h2 id="ic-preview-title">Xem trước như học viên</h2></div>
+                <div className={styles.previewBand}>{overall == null ? 'Band —' : `Band ${overall}`}</div>
               </div>
-              {preview ? <Preview feedback={preview} /> : <p className="ic-muted">Lựa chọn hiện tại không hợp lệ.</p>}
+              {preview ? <Preview feedback={preview} /> : <p className={styles.muted}>Lựa chọn hiện tại không hợp lệ.</p>}
             </section>
 
-            <div className="ic-commit-bar">
-              <div><strong>Sẵn sàng tạo bản ghép?</strong><span>Backend sẽ kiểm lại quyền sở hữu, version budget và tính lại Overall.</span></div>
-              <button
-                type="button"
+            <div className={styles.commitBar}>
+              <div className={styles.commitCopy}><strong>Sẵn sàng tạo bản ghép?</strong><span>Backend sẽ kiểm lại quyền sở hữu, version budget và tính lại Overall.</span></div>
+              <Button
                 onClick={() => void (needsReconcile ? reconcile() : commit())}
                 disabled={pending || (!needsReconcile && (!snapshot.budget.canCompose || !preview))}
               >
                 {pending ? 'Đang xác nhận…' : needsReconcile ? 'Đọc lại trạng thái' : 'Tạo bản ghép và đặt hiện hành'}
-              </button>
+              </Button>
             </div>
           </>
         ) : null}

@@ -63,8 +63,14 @@ it('shows Vietnamese impersonation audit copy and reconcile success copy while p
     },
   });
 
-  render(<InstructorCompare />);
+  const { container } = render(<InstructorCompare />);
   const banner = await screen.findByText(/Đang xem như giảng viên/);
+  expect(container.querySelector('.av2-root')).not.toBeNull();
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { level: 2 }).map((el) => el.textContent?.trim())).toEqual([
+    'So sánh theo tiêu chí',
+    'Xem trước như học viên',
+  ]);
   expect(banner.textContent).toContain('Mọi hành động được hệ thống ghi nhận kiểm tra.');
   expect(banner.textContent).not.toContain('backend ghi audit');
 

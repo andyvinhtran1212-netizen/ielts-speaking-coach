@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function InstructorComparePage() {
   return (
-    <Suspense fallback={<main className="ic-main"><div className="ic-state" role="status"><span className="ic-spinner" />Đang mở workspace so sánh…</div></main>}>
+    <Suspense fallback={<main className="av2-root ic-main"><div className="ic-state" role="status"><span className="ic-spinner" />Đang mở workspace so sánh…</div></main>}>
       <InstructorCompare />
     </Suspense>
   );
