@@ -1,0 +1,99 @@
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/components/admin-access-gate', () => ({
+  useAdminProfile: () => ({ id: 'admin-1', email: 'admin@test.local', role: 'admin' }),
+}));
+
+import { AdminClassHomework } from '@/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-homework';
+
+const ASSIGNMENT = {
+  id: 'asg-1',
+  cohort_id: 'coh-1',
+  title: 'Bài tập Listening 1',
+  skill: 'listening',
+  kind: 'daily',
+  status: 'published',
+  due_at: '2026-12-30T12:00:00Z',
+  recipient_scope: 'class',
+  progress: { assigned: 10, submitted: 0, late: 0, missing: 0, no_account: 0, left: 0 },
+  timed_started_at: null,
+};
+
+describe('AdminClassHomework — đóng bài & xoá 409 (Mục 918)', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens close confirmation dialog when DELETE returns 409 and allows closing', async () => {
+    const deleteMock = vi.fn().mockRejectedValueOnce({
+      status: 409,
+      detail: 'Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.',
+    });
+    const patchMock = vi.fn()
+      .mockRejectedValueOnce({
+        status: 409,
+        detail: {
+          needs_confirm: true,
+          opened_unsubmitted: 2,
+          message: '2 em đã mở bài mà chưa nộp. Đóng bài thì bài không còn trong Lớp của tôi. Em đang làm vẫn nộp được.',
+        },
+      })
+      .mockResolvedValueOnce({ ...ASSIGNMENT, status: 'archived' });
+    const getMock = vi.fn(async (url: string) => {
+      if (url.includes('/assignments')) return { assignments: [ASSIGNMENT] };
+      if (url.includes('/members')) return { members: [] };
+      return {};
+    });
+    (window as any).api = { get: getMock, delete: deleteMock, patch: patchMock, post: vi.fn() };
+
+    render(<AdminClassHomework cohortId="coh-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+
+    expect(await screen.findByText(/2 em đã mở bài mà chưa nộp\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Vẫn đóng bài' }));
+
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledTimes(2);
+    });
+    expect(patchMock).toHaveBeenLastCalledWith('/admin/cohorts/coh-1/assignments/asg-1', {
+      status: 'archived',
+      confirm_close: true,
+      confirmed_opened_unsubmitted: 2,
+      confirmed_count_failed: false,
+    });
+  });
+
+  it('cancels close dialog when clicking Để sau without re-PATCHing', async () => {
+    const deleteMock = vi.fn().mockRejectedValueOnce({ status: 409, detail: 'Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.' });
+    const patchMock = vi.fn().mockRejectedValueOnce({
+      status: 409,
+      detail: {
+        needs_confirm: true,
+        opened_unsubmitted: null,
+        count_failed: true,
+        message: 'Không đếm được số em đang làm dở. Đóng bài thì bài không còn trong Lớp của tôi. Em đang làm vẫn nộp được.',
+      },
+    });
+    const getMock = vi.fn(async (url: string) => {
+      if (url.includes('/assignments')) return { assignments: [ASSIGNMENT] };
+      if (url.includes('/members')) return { members: [] };
+      return {};
+    });
+    (window as any).api = { get: getMock, delete: deleteMock, patch: patchMock, post: vi.fn() };
+
+    render(<AdminClassHomework cohortId="coh-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+
+    expect(await screen.findByText(/Không đếm được số em đang làm dở\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Để sau' }));
+    expect(patchMock).toHaveBeenCalledTimes(1);
+  });
+});

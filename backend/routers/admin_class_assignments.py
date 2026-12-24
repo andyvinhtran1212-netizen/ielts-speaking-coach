@@ -63,6 +63,7 @@ from services.class_assignment_service import (
     backfill_assignment_items,
     change_assignment_due_at,
     compose_due_at,
+    count_opened_unsubmitted,
     log_class_action,
     read_class_actions,
     create_class_assignment,
@@ -3149,9 +3150,104 @@ async def backfill_assignment(
 
 
 class AssignmentPatch(BaseModel):
-    """Only `status` for now. Deadline/instruction edits would change what was
-    asked of students who have already answered, which needs its own thinking."""
+    """Archive (close) or re-publish a give.
+
+    Mục 918 (D-1190): closing an active assignment that still accepts work
+    checks the shared opened-unsubmitted count from Mục 900 before archiving.
+    """
     status: Literal["published", "archived"]
+    confirm_close: bool = False
+    confirmed_opened_unsubmitted: Optional[int] = None
+    confirmed_count_failed: bool = False
+
+
+def _close_warning_message(skill: str | None, opened_unsubmitted: Optional[int]) -> str:
+    keeps_submit = (skill or "").lower() in ("speaking", "reading", "listening")
+    if opened_unsubmitted is None:
+        if keeps_submit:
+            return "Không đếm được số em đang làm dở. Đóng bài thì bài không còn trong Lớp của tôi. Em đang làm vẫn nộp được."
+        return "Không đếm được số em đang làm dở. Đóng bài thì các em không nộp được nữa."
+    if keeps_submit:
+        return f"{opened_unsubmitted} em đã mở bài mà chưa nộp. Đóng bài thì bài không còn trong Lớp của tôi. Em đang làm vẫn nộp được."
+    return f"{opened_unsubmitted} em đã mở bài mà chưa nộp. Đóng bài thì các em không nộp được nữa."
+
+
+def _update_assignment_sync(
+    cohort_id: str,
+    assignment_id: str,
+    body: AssignmentPatch,
+):
+    try:
+        cur_rows = (
+            supabase_admin.table("class_assignments")
+            .select("id, cohort_id, status, skill, due_at")
+            .eq("id", assignment_id).eq("cohort_id", cohort_id)
+            .limit(1).execute().data
+        ) or []
+    except Exception as exc:
+        logger.error("[class] read assignment before update failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi khi cập nhật bài giao. Vui lòng thử lại.") from None
+
+    if not cur_rows:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    current = cur_rows[0]
+
+    # Condition 4: only warn when transitioning published -> archived and still accepting.
+    due_at = _at(current.get("due_at"))
+    still_accepting = due_at is None or due_at > datetime.now(timezone.utc)
+    if current.get("status") != "archived" and body.status == "archived" and still_accepting:
+        try:
+            opened_unsubmitted: Optional[int] = count_opened_unsubmitted(
+                supabase_admin, cohort_id, assignment_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[class] close opened_unsubmitted count failed asg=%s: %s", assignment_id, exc)
+            opened_unsubmitted = None
+
+        skill = current.get("skill")
+        if opened_unsubmitted is None:
+            if not (body.confirm_close and body.confirmed_count_failed):
+                raise HTTPException(409, {
+                    "needs_confirm": True,
+                    "opened_unsubmitted": None,
+                    "count_failed": True,
+                    "message": _close_warning_message(skill, None),
+                })
+        elif opened_unsubmitted > 0:
+            missing_confirm = (
+                not body.confirm_close
+                or body.confirmed_opened_unsubmitted is None
+            )
+            grew = (
+                body.confirmed_opened_unsubmitted is not None
+                and opened_unsubmitted > body.confirmed_opened_unsubmitted
+            )
+            if missing_confirm or grew:
+                stale = bool(
+                    body.confirm_close
+                    and (body.confirmed_opened_unsubmitted is not None or body.confirmed_count_failed)
+                )
+                raise HTTPException(409, {
+                    "needs_confirm": True,
+                    "opened_unsubmitted": opened_unsubmitted,
+                    "stale_confirmation": stale,
+                    "message": _close_warning_message(skill, opened_unsubmitted),
+                })
+
+    try:
+        r = (
+            supabase_admin.table("class_assignments")
+            .update({"status": body.status})
+            .eq("id", assignment_id).eq("cohort_id", cohort_id)
+            .execute()
+        )
+    except Exception as exc:
+        logger.error("[class] update assignment failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi khi cập nhật bài giao. Vui lòng thử lại.") from None
+
+    if not r.data:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    return r.data[0]
 
 
 @router.patch("/{cohort_id}/assignments/{assignment_id}")
@@ -3173,21 +3269,7 @@ async def update_assignment(
     that now belongs to another class.
     """
     await require_admin(authorization)
-
-    try:
-        r = (
-            supabase_admin.table("class_assignments")
-            .update({"status": body.status})
-            .eq("id", assignment_id).eq("cohort_id", cohort_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[class] update assignment failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi cập nhật bài giao. Vui lòng thử lại.") from None
-
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
-    return r.data[0]
+    return await run_in_threadpool(_update_assignment_sync, cohort_id, assignment_id, body)
 
 
 @router.get("/{cohort_id}/action-log")
@@ -3369,7 +3451,7 @@ async def delete_assignment(
         if "cannot delete assignment item with advanced vocabulary evidence" in str(exc):
             raise HTTPException(
                 409,
-                "Đã có học viên bắt đầu bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá.",
+                "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.",
             ) from exc
         logger.error("[class] delete assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi xoá bài giao. Vui lòng thử lại.") from None
@@ -3379,7 +3461,7 @@ async def delete_assignment(
     if deleted is False:
         raise HTTPException(
             409,
-            "Đã có học viên nộp bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá.",
+            "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.",
         )
 
 

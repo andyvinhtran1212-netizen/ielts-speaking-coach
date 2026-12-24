@@ -175,6 +175,12 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const [dueEditor, setDueEditor] = useState<DueDraft | null>(null);
   const [backfill, setBackfill] = useState<BackfillState>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [closeConfirm, setCloseConfirm] = useState<{
+    assignment: ClassAssignment;
+    message: string;
+    openedUnsubmitted: number | null;
+    countFailed: boolean;
+  } | null>(null);
   const [actionLog, setActionLog] = useState<ActionLogPayload | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
@@ -556,13 +562,38 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     finally { setBusy(false); }
   };
 
-  const setAssignmentStatus = async (assignment: ClassAssignment, next: 'published' | 'archived') => {
-    if (busy) return;
+  const setAssignmentStatus = async (
+    assignment: ClassAssignment,
+    next: 'published' | 'archived',
+    confirmOpts?: { openedUnsubmitted: number | null; countFailed: boolean },
+  ) => {
+    if (busy && !confirmOpts) return;
     setBusy(true); setBanner(null);
     try {
-      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`, { status: next });
+      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`, {
+        status: next,
+        ...(confirmOpts ? {
+          confirm_close: true,
+          confirmed_opened_unsubmitted: confirmOpts.openedUnsubmitted,
+          confirmed_count_failed: confirmOpts.countFailed,
+        } : {}),
+      });
+      setCloseConfirm(null);
       await canonicalMutation(next === 'archived' ? 'Đã đóng bài. Học viên không còn thấy bài này.' : 'Đã mở lại bài giao.');
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) {
+      const detail = errorDetail(caught) as { needs_confirm?: boolean; opened_unsubmitted?: number | null; count_failed?: boolean; message?: string } | null;
+      if (next === 'archived' && detail?.needs_confirm) {
+        setCloseConfirm({
+          assignment,
+          message: typeof detail.message === 'string' && detail.message ? detail.message : 'Đóng bài này?',
+          openedUnsubmitted: typeof detail.opened_unsubmitted === 'number' ? detail.opened_unsubmitted : null,
+          countFailed: Boolean(detail.count_failed),
+        });
+      } else {
+        setCloseConfirm(null);
+        setBanner({ kind: 'error', text: detail?.message || messageOf(caught) });
+      }
+    }
     finally { setBusy(false); }
   };
 
@@ -582,11 +613,22 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     if (!confirm || busy) return;
     const assignment = confirm.assignment;
     setConfirm(null); setBusy(true); setBanner(null);
+    let openClose = false;
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`);
       await canonicalMutation('Đã xóa bài giao chưa có bài nộp.');
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) {
+      const statusCode = caught && typeof caught === 'object' ? Number((caught as { status?: unknown }).status) : 0;
+      if (statusCode === 409) {
+        openClose = true;
+      } else {
+        setBanner({ kind: 'error', text: messageOf(caught) });
+      }
+    }
     finally { setBusy(false); }
+    if (openClose) {
+      await setAssignmentStatus(assignment, 'archived');
+    }
   };
 
   const openDue = (assignment: ClassAssignment) => {
@@ -952,6 +994,25 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
         busy={busy}
         onClose={() => setConfirm(null)}
         actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button>{confirm?.kind === 'release-explanations' ? <button className="adm-btn-primary" type="button" onClick={() => void releaseClassExplanations()} disabled={busy}>Duyệt explanation</button> : <button className="adm-btn-primary" type="button" onClick={() => void deleteAssignment()} disabled={busy}>Xóa bài giao</button>}</>}
+      />
+
+      <Dialog
+        open={Boolean(closeConfirm)}
+        title="Đóng bài giao?"
+        description={closeConfirm?.message || ''}
+        busy={busy}
+        onClose={() => setCloseConfirm(null)}
+        actions={<>
+          <button className="adm-btn-secondary" type="button" onClick={() => setCloseConfirm(null)} disabled={busy}>Để sau</button>
+          <button
+            className="adm-btn-primary"
+            type="button"
+            onClick={() => closeConfirm && void setAssignmentStatus(closeConfirm.assignment, 'archived', { openedUnsubmitted: closeConfirm.openedUnsubmitted, countFailed: closeConfirm.countFailed })}
+            disabled={busy}
+          >
+            Vẫn đóng bài
+          </button>
+        </>}
       />
     </section>
   );

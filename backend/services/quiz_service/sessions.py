@@ -1350,6 +1350,8 @@ def _assert_course_session_accepting(session: dict, ended_by: str = "completed")
         # duration.  Refusing it because the assignment is no longer accepting
         # would leave the item permanently open.
         return
+    if assignment.get("status") == "archived":
+        raise HTTPException(409, "Bài này đã đóng nên không nhận nộp nữa.")
     if not is_accepting_submissions(assignment):
         raise HTTPException(409, "Đã quá hạn nộp — chặng này chưa được chốt.")
     if timer.get("is_expired"):
