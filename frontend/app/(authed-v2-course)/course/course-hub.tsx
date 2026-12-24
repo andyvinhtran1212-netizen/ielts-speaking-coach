@@ -219,9 +219,35 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
   course: Course; current: string | null; collapsed: boolean | null;
   onToggle: () => void; onSelect: (code: string) => void;
 }) {
+  // Granted courses come with the learner's own grants (the `online` part), not
+  // with the class: they are listed, or said to have failed, in every branch.
+  const failed = course.degraded.has('online');
+  const granted = failed ? (
+    <p className={styles.empty}>Chưa tải được danh sách khoá.</p>
+  ) : course.granted.length ? (
+    <ul className={styles.list}>
+      {course.granted.map((row) => (
+        <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
+          <span className={styles.itemTitle}>{row.title}</span>
+          {row.code === current ? <span className={styles.meta}>Đang xem</span> : (
+            <Button variant="secondary" onClick={() => onSelect(row.code)}>Xem bài học</Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  ) : null;
   let body: React.ReactNode;
   if (course.degraded.has('class')) {
-    body = <BlockError title="Khoá của lớp" />;
+    body = <><BlockError title="Khoá của lớp" />{granted}</>;
+  } else if (!course.klass && granted) {
+    body = (
+      <>
+        <p className={styles.empty}>
+          {failed ? 'Bạn chưa vào lớp nào.' : 'Bạn chưa vào lớp nào. Đây là các khoá bạn được cấp quyền học.'}
+        </p>
+        {granted}
+      </>
+    );
   } else if (!course.klass) {
     const classActions = ACTIVATE_HREF
       ? [{ href: ACTIVATE_HREF, label: 'Nhập mã kích hoạt' }]
@@ -253,18 +279,7 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
     body = (
       <>
         {meta ? <p className={styles.itemTitle}>{meta}</p> : null}
-        {course.klass.repractice.length ? (
-          <ul className={styles.list}>
-            {course.klass.repractice.map((row) => (
-              <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
-                <span className={styles.itemTitle}>{row.title}</span>
-                {row.code === current ? <span className={styles.meta}>Đang xem</span> : (
-                  <Button variant="secondary" onClick={() => onSelect(row.code)}>Xem bài học</Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {granted}
       </>
     );
   }
@@ -338,6 +353,10 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   const [lessons, setLessons] = useState<LessonsPhase>({ kind: 'idle' });
   const [openOnline, setOpenOnline] = useState(false);
   const [openClass, setOpenClass] = useState(false);
+  // Read when an answer arrives, never a dependency of `load`: picking another
+  // course on the page must not load the page again.
+  const requestedRef = useRef(requested);
+  requestedRef.current = requested;
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const loadRef = useRef<AbortController | null>(null);
@@ -359,7 +378,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
       if (stale()) return;
       const course = normalizeCourse(raw);
       if (!course) { setPhase({ kind: 'error' }); return; }
-      if (shouldRedirectToAssigned(course)) {
+      if (shouldRedirectToAssigned(course, requestedRef.current)) {
         // FR-035: replace, before any group is drawn. `/course/assigned` is in the
         // legacy tree (v1), so this is a full document replacement (FR-015).
         replaceAcrossTrees(router, ASSIGNED_HREF);
@@ -398,7 +417,9 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     }
   }, [accountId]);
 
-  const expiredSelected = owned?.online.find((row) => row.code === current)?.expired ?? false;
+  // An expired online grant does not close a course that is also granted another way.
+  const expiredSelected = (owned?.online.find((row) => row.code === current)?.expired ?? false)
+    && !owned?.granted.some((row) => row.code === current);
   useEffect(() => {
     // A new selection drops any lessons request of the previous one, so a late
     // answer cannot overwrite the empty or expired state (FR-037).
@@ -421,12 +442,14 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     body = <PageState kind="loading" title="Đang tải Lộ trình" />;
   } else {
     const hasOnline = owned.online.length > 0 || owned.degraded.has('online');
-    const hasClass = owned.hasClass || owned.degraded.has('class');
+    // Granted courses (or a failed read of them) keep the class group open (D-681).
+    const hasClass = owned.hasClass || owned.degraded.has('class')
+      || owned.granted.length > 0 || owned.degraded.has('online');
     // FR-033: with only one kind, the other group folds to one line.
     const onlineCollapsed = !hasOnline && hasClass ? !openOnline : null;
     const classCollapsed = hasOnline && !hasClass ? !openClass : null;
     const title = owned.online.find((row) => row.code === current)?.title
-      ?? owned.klass?.repractice.find((row) => row.code === current)?.title ?? null;
+      ?? owned.granted.find((row) => row.code === current)?.title ?? null;
     body = (
       <>
         <nav className={styles.cards} aria-label="Lộ trình">

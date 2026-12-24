@@ -237,7 +237,7 @@ describe('collection during leave (FR-009, HOLD on #2714)', () => {
     const exit = RUNNER.slice(RUNNER.indexOf('const flushForExit = useCallback'), RUNNER.indexOf('const submitOutcome = useMemo'));
     const checks = [...exit.matchAll(/if \(awaitingCollectionRef\.current\) throw/g)].map((m) => m.index ?? -1);
     expect(checks).toHaveLength(2);
-    const lastAwait = Math.max(exit.lastIndexOf('await bridge.flush()'), exit.lastIndexOf('await requestEmbedFlush(section)'));
+    const lastAwait = Math.max(exit.lastIndexOf('await bridge.flush()'), exit.lastIndexOf('await requestEmbedFlush(section, true)'));
     expect(checks[1]).toBeGreaterThan(lastAwait);
   });
 
