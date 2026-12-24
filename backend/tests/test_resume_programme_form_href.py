@@ -24,13 +24,13 @@ def _tables(listening, dictation=()):
         "sessions": [], "reading_test_attempts": [], "reading_tests": [],
         "listening_test_attempts": list(listening), "dictation_attempts": list(dictation),
         "listening_tests": [
-            {"id": "form-1", "title": "Day 1 — Part 1", "programme_id": "ielts-80-days-listening"},
-            {"id": "form-2", "title": "Lesson 2", "programme_id": "general-listening-practice"},
-            {"id": "form-3", "title": "Lesson 3", "programme_id": "ielts-listening-practice"},
-            {"id": "full-1", "title": "Test 2", "programme_id": "ielts"},
-            {"id": "blackeye-1", "title": "Unit 1", "programme_id": "blackeye-v5-upper-listening"},
-            {"id": "unknown-1", "title": "New", "programme_id": "some-new-programme"},
-            {"id": "unclassified-1", "title": "Paper"},
+            {"id": "form-1", "title": "Day 1 — Part 1", "programme_id": "ielts-80-days-listening", "status": "published"},
+            {"id": "form-2", "title": "Lesson 2", "programme_id": "general-listening-practice", "status": "published"},
+            {"id": "form-3", "title": "Lesson 3", "programme_id": "ielts-listening-practice", "status": "published"},
+            {"id": "full-1", "title": "Test 2", "programme_id": "ielts", "status": "published"},
+            {"id": "blackeye-1", "title": "Unit 1", "programme_id": "blackeye-v5-upper-listening", "status": "published"},
+            {"id": "unknown-1", "title": "New", "programme_id": "some-new-programme", "status": "published"},
+            {"id": "unclassified-1", "title": "Paper", "status": "published"},
         ],
     }
 
@@ -79,13 +79,17 @@ def test_href_by_scoring_policy_and_class_scope(resume, extra, href):
     ("blackeye-1", False),  # `report_only` too, but not on the form page
     ("full-1", False), ("unknown-1", False),
     ("unclassified-1", False),  # no programme_id
-    ("deleted-1", False),  # no such test row
 ])
 def test_report_only_attempt_opens_the_form_only_for_a_listening_programme(resume, test_id, is_form):
     items = resume(_tables([_attempt("a1", test_id, 1, **PROGRAMME)]))
     assert [i["href"] for i in items] == [
         f"/listening/programmes/form/{test_id}" if is_form
         else f"/core-player/launch?surface=listening_test&id={test_id}"]
+
+
+def test_deleted_listening_test_is_dropped_from_resume(resume):
+    # Mục 710 · D-839: a missing test row is never advertised as a 404 link.
+    assert resume(_tables([_attempt("a1", "deleted-1", 1, **PROGRAMME)])) == []
 
 
 def test_form_programmes_are_the_ones_the_listening_library_lists():

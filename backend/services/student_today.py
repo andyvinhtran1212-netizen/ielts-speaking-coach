@@ -190,29 +190,12 @@ def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
     return {str(r["id"]): r.get("title") or "" for r in rows}
 
 
-def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
-    if not ids:
-        return {}
-    rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
-    return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
-
-
 # Programmes whose forms run on /listening/programmes/form/<id>: the ones the
 # Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
 # a test keeps the two equal).
 _FORM_PROGRAMMES = frozenset({
     "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
 })
-
-
-def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
-    """Titles, plus which of these tests are programme forms, in one read."""
-    if not ids:
-        return {}, frozenset()
-    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
-            .execute()).data or []
-    return ({str(r["id"]): r.get("title") or "" for r in rows},
-            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
 
 
 def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
@@ -224,6 +207,27 @@ def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, s
     if row.get("scoring_policy") == "report_only" and not scope and test_id in form_ids:
         return f"/listening/programmes/form/{test_id}"
     return _launch("listening_test", id=test_id, **scope)
+
+
+def _load_resume_tests(sb, kind: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Fetch title, status and resume metadata in a single table read per kind.
+
+    Errors propagate so callers mark ``resume`` degraded instead of pretending
+    there are no in-progress attempts (Mục 710 · D-839).
+    """
+    if not ids:
+        return {}
+    if kind == "reading":
+        table = "reading_tests"
+        cols = "id, title, test_id, status, time_limit_minutes"
+    elif kind == "listening":
+        table = "listening_tests"
+        cols = "id, title, programme_id, status"
+    else:
+        table = "listening_tests"
+        cols = "id, title, status"
+    rows = sb.table(table).select(cols).in_("id", ids).execute().data or []
+    return {str(r["id"]): r for r in rows if r.get("id")}
 
 
 def _student_ids(sb, user_id: str) -> List[str]:
@@ -266,7 +270,7 @@ def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
-    from services.reading_deadline import drop_expired_reading
+    from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
@@ -279,16 +283,14 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra Reading candidates before dropping past-deadline attempts so
-        # newer expired rows do not crowd out an older still-open attempt (#433).
-        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired or unpublished attempts
+        # so newer unusable rows do not crowd out an older open attempt (#433, 710).
+        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
-        if kind == "reading":
-            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
@@ -296,14 +298,28 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                 items.append(_resume_item(kind, title, r,
                                           _launch("speaking", session_id=str(r["id"]))))
             continue
-        tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
-                            else (_titles(sb, tests_table, test_ids), frozenset()))
+        tests_by_id = _load_resume_tests(sb, kind, test_ids)
+        rows = keep_published_attempts(rows, tests_by_id)
+        if kind == "reading":
+            rows = [
+                r for r in rows
+                if not submit_deadline_passed(
+                    r, tests_by_id.get(str(r.get("test_id") or "")) or {}, now=now,
+                )
+            ]
+        titles = {tid: t.get("title") or "" for tid, t in tests_by_id.items()}
+        form_ids = (
+            frozenset(tid for tid, t in tests_by_id.items() if t.get("programme_id") in _FORM_PROGRAMMES)
+            if kind == "listening" else frozenset()
+        )
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
-        codes = _reading_codes(sb, test_ids) if kind == "reading" else {}
+        codes = (
+            {tid: str(t["test_id"]) for tid, t in tests_by_id.items() if t.get("test_id")}
+            if kind == "reading" else {}
+        )
         for r in rows:
             test_id = str(r.get("test_id") or "")
             if not test_id:
