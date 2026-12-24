@@ -72,16 +72,27 @@ describe('Tabs', () => {
       const { rerender } = render(<Tabs label="Kỳ thi" items={tabsItems} active="t5" onChange={() => {}} />);
       const list = screen.getByRole('tablist', { name: 'Kỳ thi' });
       const tabs = within(list).getAllByRole('tab');
+      const rect = (left: number, width: number) => ({
+        left,
+        right: left + width,
+        top: 0,
+        bottom: 44,
+        width,
+        height: 44,
+        x: left,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      // Non-zero container left (240px sidebar) proves getBoundingClientRect() does not depend on offsetParent.
       Object.defineProperty(list, 'clientWidth', { configurable: true, value: 300 });
       Object.defineProperty(list, 'scrollWidth', { configurable: true, value: 800 });
-      Object.defineProperty(tabs[0], 'offsetLeft', { configurable: true, value: 0 });
-      Object.defineProperty(tabs[0], 'offsetWidth', { configurable: true, value: 120 });
-      Object.defineProperty(tabs[4], 'offsetLeft', { configurable: true, value: 640 });
-      Object.defineProperty(tabs[4], 'offsetWidth', { configurable: true, value: 160 });
+      vi.spyOn(list, 'getBoundingClientRect').mockImplementation(() => rect(240, 300));
+      vi.spyOn(tabs[0], 'getBoundingClientRect').mockImplementation(() => rect(240 - list.scrollLeft, 120));
+      vi.spyOn(tabs[3], 'getBoundingClientRect').mockImplementation(() => rect(240 + 480 - list.scrollLeft, 160));
+      vi.spyOn(tabs[4], 'getBoundingClientRect').mockImplementation(() => rect(240 + 640 - list.scrollLeft, 160));
 
       rerender(<Tabs label="Kỳ thi" items={tabsItems} active="t4" onChange={() => {}} />);
-      Object.defineProperty(tabs[3], 'offsetLeft', { configurable: true, value: 480 });
-      Object.defineProperty(tabs[3], 'offsetWidth', { configurable: true, value: 160 });
+      expect(list.scrollLeft).toBe(340);
       rerender(<Tabs label="Kỳ thi" items={tabsItems} active="t5" onChange={() => {}} />);
       expect(list.scrollLeft).toBe(500);
 

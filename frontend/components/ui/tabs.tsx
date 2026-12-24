@@ -48,8 +48,10 @@ export function Tabs({ items, active, label, onChange, children, className }: Ta
     const activeEl = isLinkMode ? linkRefs.current[index] : refs.current[index];
     if (!container || !activeEl || container.scrollWidth <= container.clientWidth) return;
     // Scroll only the horizontal tab strip so the document never jumps vertically.
-    const itemLeft = activeEl.offsetLeft;
-    const itemRight = itemLeft + activeEl.offsetWidth;
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = activeEl.getBoundingClientRect();
+    const itemLeft = activeRect.left - containerRect.left + container.scrollLeft;
+    const itemRight = itemLeft + activeRect.width;
     const viewLeft = container.scrollLeft;
     const viewRight = viewLeft + container.clientWidth;
     if (itemLeft < viewLeft) {
