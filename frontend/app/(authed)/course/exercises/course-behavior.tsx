@@ -1450,6 +1450,11 @@ export function CourseBehavior() {
           const outcome = await writing.submitRevision();
           if (disposed) return;
           if (applyWritingOutcome(outcome, 'revise')) return;
+          if (outcome?.closed) {
+            renderWriting();
+            (($('cw-stale') || $('cw-revise-submit')) as HTMLElement | null)?.focus();
+            return;
+          }
         } catch (err: any) {
           if (disposed) return;
           syncReviseBar();

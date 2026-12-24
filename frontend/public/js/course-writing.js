@@ -111,6 +111,14 @@ const refused = (e) => {
   return status >= 400 && status < 500 && status !== 408 && status !== 409;
 };
 
+const isClosed404 = (e) => Number(e?.status) === 404
+  && String((e?.detail && typeof e.detail === 'object' ? e.detail.message : e?.detail) || e?.message || '')
+    .includes('Bấm Chốt để xem đáp án');
+
+const isChanged409 = (e) => Number(e?.status) === 409
+  && Boolean(e?.detail && typeof e.detail === 'object'
+    && (Array.isArray(e.detail.changed) ? e.detail.changed.length > 0 : e.detail.changed));
+
 /** Khoá bản nháp — theo BANK, để hai bài khác nhau không đè nhau. */
 /**
  * Khoá bản nháp — theo BANK **và** NGƯỜI DÙNG.
@@ -155,6 +163,8 @@ export function createWriting({
   let lab = null;
   // Lượt TỰ VIẾT LẠI sau khi chấm — chỉ sống trong trang; gửi một lần.
   let revision = {};
+  // 'closed' | 'changed' khi máy chủ từ chối viết lại; chuyển sang chỉ chốt.
+  let closeOnlyReason = null;
   // Đẩy nháp lên máy chủ SAU khi ngừng gõ, không phải mỗi phím: một câu 600 ký
   // tự là 600 request.
   let pushTimer = null;
@@ -482,12 +492,18 @@ export function createWriting({
       .map(([qid, text]) => ({ qid, index: qids().indexOf(qid) + 1, text: String(text), revised: true }));
   };
 
-  /** Cất chữ viết lại chưa được chấm, giữ phần cất từ lượt nộp nếu học viên chưa bấm "Đã xem". */
-  function closeRevision(items) {
+  /** Cất chữ viết lại chưa được chấm, giữ nguyên `revision` để retry khi đọc lại lỗi. */
+  function keepUnsentRevision(items) {
     const late = collectUnsentRevision(items);
-    revision = {};
     const kept = (unsentState || loadUnsentState())?.items || [];
     return late.length ? persistUnsent([...kept.filter((it) => !it.revised), ...late], 'revise') : false;
+  }
+
+  /** Cất chữ viết lại chưa được chấm, giữ phần cất từ lượt nộp nếu học viên chưa bấm "Đã xem". */
+  function closeRevision(items) {
+    const saved = keepUnsentRevision(items);
+    revision = {};
+    return saved;
   }
 
   function persistUnsent(items, source) {
@@ -588,7 +604,7 @@ export function createWriting({
   }
 
   /** POST rồi, nếu lỗi không nói rõ là bị từ chối, hỏi lại máy chủ trước khi kết luận. */
-  async function send(kind, path, payload) {
+  async function send(kind, path, payload, { isRefused = refused } = {}) {
     let error;
     try {
       const r = await api.post(path, payload);
@@ -596,7 +612,7 @@ export function createWriting({
       error = new Error('Phiên đăng nhập đã hết.'); // api.js trả null sau 401
       error.status = 401;
     } catch (e) { error = e; }
-    if (refused(error)) throw error;
+    if (isRefused(error)) throw error;
     const is409InFlight = Number(error?.status) === 409 && error?.detail?.in_flight === true;
     const found = await settle(kind, { again: !error.status, initialSawGrading: is409InFlight });
     if (!found) throw error;
@@ -615,9 +631,9 @@ export function createWriting({
     .filter((v) => String(v || '').trim()).length;
   const maxRevision = () => Number(lab && lab.max_revision_items) || 6;
 
-  // Quá hạn / lớp đã lưu trữ: máy chủ không nhận viết lại (tốn lượt gọi AI),
-  // nhưng vẫn cho chốt để mở đáp án. Trường thiếu = máy chủ cũ, coi là còn mở.
-  const rewriteOpen = () => !lab || lab.revision_open !== false;
+  // Quá hạn / lớp đã lưu trữ / đề đã đổi: máy chủ không nhận viết lại (tốn lượt
+  // gọi AI), nhưng vẫn cho chốt để mở đáp án. Trường thiếu = máy chủ cũ, coi là còn mở.
+  const rewriteOpen = () => !closeOnlyReason && (!lab || lab.revision_open !== false);
 
   const reviseBar = () => {
     if (unsure) return unsureBar();
@@ -626,7 +642,10 @@ export function createWriting({
       <button class="av-button av-button-primary" id="cw-revise-submit" type="button" disabled>Đang chấm…</button>`;
     }
     if (!rewriteOpen()) {
-      return `<span class="cw-bar__note" id="cw-revise-note">Bài giao đã hết hạn nộp — không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.</span>
+      const msg = closeOnlyReason === 'changed'
+        ? 'Đề của bài này đã thay đổi nên không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.'
+        : 'Bài giao đã hết hạn nộp — không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.';
+      return `<span class="cw-bar__note" id="cw-revise-note">${msg}</span>
       <button class="av-button av-button-primary" id="cw-revise-submit" type="button">Chốt và xem đáp án</button>`;
     }
     const n = revisionCount();
@@ -861,6 +880,7 @@ export function createWriting({
       bankId = id;
       armed = false;
       revision = {};
+      closeOnlyReason = null;
       const askedAt = now();
       const r = await api.get(statePath(assignmentItemId));
       // Lượt cũ còn đang bay không được đánh dấu gì cho lượt vừa nạp.
@@ -1044,7 +1064,9 @@ export function createWriting({
       const heading = unsentState.source === 'reload'
         ? 'Chữ còn lưu trên máy này khác bản đã nộp và không được chấm.'
         : unsentState.items.some((it) => it.revised)
-          ? 'Lượt viết lại đã chốt. Chữ dưới đây không nằm trong bản đã gửi nên không được chấm.'
+          ? (lab && !lab.revision_done
+            ? 'Chữ viết lại của bạn đã được lưu tạm trên máy này và sẽ không được chấm. Hãy sao chép nếu cần trước khi chốt.'
+            : 'Lượt viết lại đã chốt. Chữ dưới đây không nằm trong bản đã gửi nên không được chấm.')
         : 'Đây là bản đã chấm. Chữ bạn viết thêm sau khi bấm nộp không nằm trong bản này.';
       const rows = unsentState.items.map((it) => (
         `<li data-qid="${esc(it.qid)}"><strong>Câu ${it.index || ''}${it.revised ? ' (viết lại)' : ''}:</strong> <span>${esc(it.text)}</span></li>`
@@ -1075,7 +1097,7 @@ export function createWriting({
 
     /** Ghi một câu viết lại (sau khi chấm). Trả số câu đang viết lại. */
     writeRevision(qid, text) {
-      if (!lab || !submitted || lab.revision_done || lab.read_only_fallback) return revisionCount();
+      if (!lab || !submitted || lab.revision_done || lab.read_only_fallback || !rewriteOpen()) return revisionCount();
       revision[qid] = text;
       return revisionCount();
     },
@@ -1102,7 +1124,28 @@ export function createWriting({
       try {
         sent = await send('revise', '/api/quiz/course/writing/revise', {
           bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo,
-        });
+        }, { isRefused: (e) => refused(e) || isChanged409(e) });
+      } catch (err) {
+        const changed = isChanged409(err);
+        if (!changed && !isClosed404(err)) throw err;
+        const savedBefore = keepUnsentRevision(submission?.items);
+        let refreshed = false;
+        try {
+          await refreshState();
+          refreshed = true;
+        } catch (e) {
+          if (!changed) throw err;
+        }
+        if (lab?.revision_done) {
+          const unsent = closeRevision(submission?.items) || savedBefore;
+          return { revised: true, recovered: true, ...(unsent ? { unsent } : {}) };
+        }
+        if (changed || (refreshed && lab?.revision_open === false)) {
+          const unsent = closeRevision(submission?.items) || savedBefore;
+          closeOnlyReason = changed ? 'changed' : 'closed';
+          return { closed: true, reason: closeOnlyReason, ...(unsent ? { unsent } : {}) };
+        }
+        throw err;
       } finally { submitting = false; }
       if (sent.found) return sent.found;
       const r = sent.r;

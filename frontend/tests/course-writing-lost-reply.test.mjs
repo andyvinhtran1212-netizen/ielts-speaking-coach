@@ -519,3 +519,128 @@ test('ledger never closes: the graded paper is still shown', async () => {
   assert.deepEqual(x.waits, [3000, 3000]);
   x.w.dispose();
 });
+
+test('814: 404 closed refreshes state, saves revision, switches to close-only, sends empty answers next', async () => {
+  const posted = [];
+  let closed = false;
+  const x = await make({
+    post: (s, b, n) => {
+      posted.push(b);
+      if (n === 1) {
+        closed = true;
+        s.lab = { ...s.lab, revision_open: false };
+        throw http(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+      }
+      return revise(s, b);
+    },
+    get: (s) => (closed ? {
+      item_id: 'it',
+      attempt_no: 1,
+      questions: QS.map((q) => ({ ...q, explain: 'Ref' })),
+      submitted: true,
+      submission: s.sub,
+      in_flight: false,
+      sentence_lab: s.lab,
+    } : null),
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.srv.gets = 0;
+
+  x.w.writeRevision('E1', 'my late rewrite');
+  const first = await x.w.submitRevision();
+  assert.deepEqual(first, { closed: true, reason: 'closed', unsent: true });
+  assert.equal(x.srv.gets, 1);
+  assert.match(x.w.renderReviseBar(), /Chốt và xem đáp án/);
+  assert.match(x.w.renderReviseBar(), /hết hạn nộp/);
+  assert.equal(x.w.unsentItems[0].text, 'my late rewrite');
+  assert.match(x.w.renderUnsentNotice(), /lưu tạm/);
+
+  // Reload before closing: saved revision survives.
+  await x.w.load('b');
+  assert.equal(x.w.unsentItems[0].text, 'my late rewrite');
+
+  // Second submit sends empty answers and keeps unsent text readable after closing.
+  const second = await x.w.submitRevision();
+  assert.equal(second.revised, true);
+  assert.deepEqual(posted[1].answers, {});
+  assert.equal(x.w.unsentItems[0].text, 'my late rewrite');
+  assert.match(x.w.renderUnsentNotice(), /Lượt viết lại đã chốt/);
+  x.w.dispose();
+});
+
+test('814: 409 changed forces close-only even when refreshState still says revision_open=true', async () => {
+  const posted = [];
+  const x = await make({
+    post: (s, b, n) => {
+      posted.push(b);
+      if (n === 1) {
+        throw http(409, {
+          message: 'Đề của bài này đã thay đổi — không chấm lại được. Bấm Chốt để xem đáp án.',
+          changed: ['E1'],
+        });
+      }
+      return revise(s, b);
+    },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.srv.gets = 0;
+
+  x.w.writeRevision('E1', 'rewrite before prompt changed');
+  const first = await x.w.submitRevision();
+  assert.deepEqual(first, { closed: true, reason: 'changed', unsent: true });
+  assert.equal(x.srv.gets, 1);
+  assert.equal(x.waits.length, 0);
+  const bar = x.w.renderReviseBar();
+  assert.match(bar, /Đề của bài này đã thay đổi nên không viết lại được nữa\. Bấm chốt để xem đáp án tham khảo\./);
+  assert.doesNotMatch(bar, /hết hạn nộp/);
+  assert.match(bar, /Chốt và xem đáp án/);
+  assert.equal(x.w.unsentItems[0].text, 'rewrite before prompt changed');
+  assert.ok(!x.w.renderResult().includes('cw-revise"'));
+
+  const second = await x.w.submitRevision();
+  assert.equal(second.revised, true);
+  assert.deepEqual(posted[1].answers, {});
+  assert.equal(x.w.unsentItems[0].text, 'rewrite before prompt changed');
+  x.w.dispose();
+});
+
+test('814: 404 closed with failed refreshState keeps text in boxes and persists for reload', async () => {
+  let failGet = false;
+  const x = await make({
+    post: () => {
+      failGet = true;
+      throw http(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+    },
+    get: () => { if (failGet) throw net(); },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+
+  x.w.writeRevision('E1', 'keep me in textarea');
+  await assert.rejects(() => x.w.submitRevision(), (err) => err?.status === 404);
+  assert.match(x.w.renderResult(), /keep me in textarea/);
+  assert.match(x.w.renderReviseBar(), /Gửi bài viết lại/);
+  assert.equal(x.w.unsentItems[0].text, 'keep me in textarea');
+  x.w.dispose();
+});
+
+test('814: unrelated 404 does not call refreshState or enter close-only mode', async () => {
+  const x = await make({
+    post: () => { throw http(404, 'Không tìm thấy bài đã nộp'); },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.srv.gets = 0;
+
+  x.w.writeRevision('E1', 'still editable');
+  await assert.rejects(() => x.w.submitRevision(), (err) => err?.status === 404);
+  assert.equal(x.srv.gets, 0);
+  assert.match(x.w.renderReviseBar(), /Gửi bài viết lại/);
+  x.w.dispose();
+});
