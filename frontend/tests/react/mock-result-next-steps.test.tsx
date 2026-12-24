@@ -161,7 +161,7 @@ describe('MOCK-RESULT-NEXT-1', () => {
     expect(compare.textContent).toBe('Lần trước (Đề 1, 04/12): Band 6.5 · Lần này: Band 6.0');
   });
 
-  it('v2 falls back to MOCK_NEXT_EXITS when assigned_skills leaves < 2 skills and survives my-sittings error', async () => {
+  it('v2 with one assigned band practises that skill, not called the lowest, and survives a my-sittings error', async () => {
     learnerV2State = 'on';
     sittingsShouldReject = true;
     resultPayload = {
@@ -175,9 +175,22 @@ describe('MOCK-RESULT-NEXT-1', () => {
 
     render(<MockResultBehavior />);
 
-    const fallback = await screen.findByRole('link', { name: 'Bài tiếp' });
-    expect(fallback.getAttribute('href')).toBe('/tests');
+    const practise = await screen.findByRole('link', { name: 'Luyện Reading →' });
+    expect(practise.getAttribute('href')).toBe('/reading?hub=1');
+    expect(screen.getByRole('link', { name: 'Danh sách thi thử' }).getAttribute('href')).toBe('/tests');
+    expect(screen.queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
     expect(screen.queryByTestId('mock-prior-comparison')).toBeNull();
     expect(screen.queryByText(/kỹ năng thấp nhất/i)).toBeNull();
+  });
+
+  it('v2 without any band offers the exam list alone, as a secondary exit (RESULTSHEET-0065 FR-050)', async () => {
+    learnerV2State = 'on';
+    resultPayload = { final_bands: {}, overall_min_skills: 4, banded_skill_count: 0, released_at: '2026-12-10T09:00:00Z' };
+
+    render(<MockResultBehavior />);
+
+    const list = await screen.findByRole('link', { name: 'Danh sách thi thử' });
+    expect(list.closest('[data-exit]')?.getAttribute('data-exit')).toBe('review');
+    expect(document.querySelectorAll('[data-exit]')).toHaveLength(1);
   });
 });

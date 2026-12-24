@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { getAdminCohorts, getPendingLegacyClassConversions } from '@/lib/admin-cohorts-api';
+import { getAdminCohorts, getCohortArchivePreview, getPendingLegacyClassConversions } from '@/lib/admin-cohorts-api';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
@@ -22,7 +22,56 @@ import {
 
 import type { Banner, Cohort, CohortDraft, CohortPayload, Course } from './admin-class-types';
 
+type ArchiveCounts = {
+  active_members: number;
+  open_writing_gives: number;
+  open_class_items: number;
+  unused_class_codes: number;
+};
+type ArchivePreviewState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; counts: ArchiveCounts }
+  | { status: 'unavailable'; message: string }
+  | { status: 'not_found' }
+  | { status: 'auth_error'; message: string }
+  | { status: 'blocked'; message: string };
 type ConfirmState = null | { cohort: Cohort; nextActive: boolean };
+const MAX_ARCHIVE_REASON = 500;
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
+
+function normalizeArchiveCounts(payload: unknown): ArchiveCounts | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const counts = (payload as { counts?: unknown }).counts;
+  if (!counts || typeof counts !== 'object') return null;
+  const record = counts as Record<string, unknown>;
+  if (
+    !isNonNegativeInt(record.active_members)
+    || !isNonNegativeInt(record.open_writing_gives)
+    || !isNonNegativeInt(record.open_class_items)
+    || !isNonNegativeInt(record.unused_class_codes)
+  ) {
+    return null;
+  }
+  return {
+    active_members: record.active_members,
+    open_writing_gives: record.open_writing_gives,
+    open_class_items: record.open_class_items,
+    unused_class_codes: record.unused_class_codes,
+  };
+}
+
+function errorStatus(caught: unknown): number | null {
+  const status = (caught as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && Number.isFinite(status) ? status : null;
+}
+
+function isAbortError(caught: unknown): boolean {
+  return (caught as { name?: unknown } | null)?.name === 'AbortError';
+}
 type MeteringFilter = 'all' | 'legacy';
 type LegacyState = {
   status: 'idle' | 'loading' | 'ready' | 'error';
@@ -77,9 +126,15 @@ export function AdminClassesDirectory() {
   });
   const [draft, setDraft] = useState<CohortDraft | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [archivePreview, setArchivePreview] = useState<ArchivePreviewState>({ status: 'idle' });
+  const [reasonDraft, setReasonDraft] = useState('');
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [mutationBusy, setMutationBusy] = useState(false);
   const sequence = useRef(0);
   const legacySequence = useRef(0);
+  const previewSeqRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const meteringRef = useRef<MeteringFilter>('all');
   const searchParams = useSearchParams();
   const hasRouterSearch = searchParams !== null;
@@ -257,14 +312,108 @@ export function AdminClassesDirectory() {
     }
   };
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      previewSeqRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+    };
+  }, []);
+
+  const cancelArchivePreview = useCallback(() => {
+    previewSeqRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+  }, []);
+
+  const loadArchivePreview = useCallback(async (cohortId: string) => {
+    cancelArchivePreview();
+    const requestId = previewSeqRef.current;
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    setArchivePreview({ status: 'loading' });
+    try {
+      const response = await getCohortArchivePreview(cohortId, controller.signal);
+      if (!mountedRef.current || requestId !== previewSeqRef.current || controller.signal.aborted) return;
+      const counts = normalizeArchiveCounts(response);
+      if (!counts) {
+        setArchivePreview({ status: 'unavailable', message: 'Dữ liệu số đếm chưa đầy đủ.' });
+        return;
+      }
+      setArchivePreview({ status: 'ready', counts });
+    } catch (caught) {
+      if (!mountedRef.current || requestId !== previewSeqRef.current || controller.signal.aborted || isAbortError(caught)) return;
+      const httpStatus = errorStatus(caught);
+      if (httpStatus === 404) {
+        setArchivePreview({ status: 'not_found' });
+      } else if (httpStatus === 401 || httpStatus === 403) {
+        setArchivePreview({ status: 'auth_error', message: messageOf(caught) });
+      } else if (httpStatus == null || httpStatus >= 500) {
+        setArchivePreview({ status: 'unavailable', message: messageOf(caught) });
+      } else {
+        setArchivePreview({ status: 'blocked', message: messageOf(caught) });
+      }
+    } finally {
+      if (previewAbortRef.current === controller) previewAbortRef.current = null;
+    }
+  }, [cancelArchivePreview]);
+
+  const openConfirm = (cohort: Cohort, nextActive: boolean) => {
+    setConfirmError(null);
+    setReasonDraft('');
+    setConfirm({ cohort, nextActive });
+    if (nextActive) {
+      cancelArchivePreview();
+      setArchivePreview({ status: 'idle' });
+    } else {
+      void loadArchivePreview(cohort.id);
+    }
+  };
+
+  const closeConfirm = () => {
+    cancelArchivePreview();
+    setConfirm(null);
+    setConfirmError(null);
+    setReasonDraft('');
+    setArchivePreview({ status: 'idle' });
+  };
+
+  const trimmedReason = reasonDraft.trim();
+  const reasonLength = trimmedReason.length;
+  const reasonTooLong = reasonLength > MAX_ARCHIVE_REASON;
+
   const runConfirm = async () => {
     if (!confirm || mutationBusy) return;
+    const isArchiving = !confirm.nextActive;
+    if (isArchiving && archivePreview.status !== 'ready' && archivePreview.status !== 'unavailable') return;
+    if (reasonTooLong) {
+      setConfirmError('Lý do lưu trữ tối đa 500 ký tự.');
+      return;
+    }
     const current = confirm;
-    setConfirm(null);
-    await mutate(
-      () => window.api.patch(`/admin/cohorts/${encodeURIComponent(current.cohort.id)}`, { is_active: current.nextActive }),
-      current.nextActive ? 'Đã khôi phục lớp.' : 'Đã lưu trữ lớp.',
-    );
+    const reason = trimmedReason ? trimmedReason : null;
+    const success = current.nextActive ? 'Đã khôi phục lớp.' : 'Đã lưu trữ lớp.';
+    setMutationBusy(true);
+    setBanner(null);
+    setConfirmError(null);
+    try {
+      await window.api.patch(`/admin/cohorts/${encodeURIComponent(current.cohort.id)}`, {
+        is_active: current.nextActive,
+        archive_reason: reason,
+      });
+      const reloaded = await loadDirectory(true);
+      closeConfirm();
+      setBanner(reloaded
+        ? { kind: 'success', text: success }
+        : { kind: 'error', text: `${success} Tuy nhiên chưa tải lại được toàn bộ dữ liệu chuẩn; hãy bấm Tải lại.` });
+    } catch (caught) {
+      if (!mountedRef.current) return;
+      setConfirmError(messageOf(caught));
+    } finally {
+      if (mountedRef.current) setMutationBusy(false);
+    }
   };
 
   const changeMetering = (next: MeteringFilter) => {
@@ -368,7 +517,7 @@ export function AdminClassesDirectory() {
                 <td><div className="acd-actions">
                   <Link className="adm-btn-secondary adm-btn-sm" href={`/admin/classes/${encodeURIComponent(cohort.id)}`}>Mở lớp</Link>
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setDraft(cohortDraft(cohort) as CohortDraft)} disabled={mutationBusy}>Sửa</button>
-                  <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ cohort, nextActive: !cohort.is_active })} disabled={mutationBusy}>{cohort.is_active ? 'Lưu trữ' : 'Khôi phục'}</button>
+                  <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openConfirm(cohort, !cohort.is_active)} disabled={mutationBusy}>{cohort.is_active ? 'Lưu trữ' : 'Khôi phục'}</button>
                 </div></td>
               </tr>;
               })}</tbody>
@@ -407,15 +556,78 @@ export function AdminClassesDirectory() {
         open={Boolean(confirm)}
         title={confirm?.nextActive ? 'Khôi phục lớp?' : 'Lưu trữ lớp?'}
         description={confirm?.nextActive
-          ? <>Lớp <strong>{confirm.cohort.name}</strong> sẽ xuất hiện lại trong danh sách đang hoạt động.</>
-          : <>Lớp <strong>{confirm?.cohort.name}</strong> được lưu trữ mềm; sĩ số và lịch sử không bị xóa.</>}
+          ? <>Lớp <strong>{confirm.cohort.name}</strong> sẽ hiển thị lại với học viên và các bài đang mở sẽ mở lại theo hạn cũ.</>
+          : <>Lớp <strong>{confirm?.cohort.name}</strong> sẽ bị ẩn khỏi học viên, không thể tham gia thêm, và các bài đang mở sẽ ngừng nhận bài nộp (bài viết tính giờ đang làm dở vẫn nộp được). Sĩ số và lịch sử không bị xóa.</>}
         busy={mutationBusy}
-        onClose={() => setConfirm(null)}
-        actions={<>
-          <button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={mutationBusy}>Hủy</button>
-          <button className="adm-btn-primary" type="button" onClick={() => void runConfirm()} disabled={mutationBusy}>{mutationBusy ? 'Đang lưu…' : confirm?.nextActive ? 'Khôi phục' : 'Lưu trữ'}</button>
+        onClose={closeConfirm}
+        actions={confirm?.nextActive ? <>
+          <button className="adm-btn-secondary" type="button" onClick={closeConfirm} disabled={mutationBusy}>Hủy</button>
+          <button className="adm-btn-primary" type="button" onClick={() => void runConfirm()} disabled={mutationBusy || reasonTooLong}>{mutationBusy ? 'Đang lưu…' : 'Khôi phục'}</button>
+        </> : archivePreview.status === 'not_found' || archivePreview.status === 'auth_error' ? (
+          <button className="adm-btn-secondary" type="button" onClick={closeConfirm} disabled={mutationBusy}>Đóng</button>
+        ) : archivePreview.status === 'blocked' ? <>
+          <button className="adm-btn-secondary" type="button" onClick={closeConfirm} disabled={mutationBusy}>Hủy</button>
+          <button className="adm-btn-secondary" type="button" onClick={() => confirm && void loadArchivePreview(confirm.cohort.id)} disabled={mutationBusy}>Thử lại</button>
+        </> : <>
+          <button className="adm-btn-secondary" type="button" onClick={closeConfirm} disabled={mutationBusy}>Hủy</button>
+          {archivePreview.status === 'unavailable' && (
+            <button className="adm-btn-secondary" type="button" onClick={() => confirm && void loadArchivePreview(confirm.cohort.id)} disabled={mutationBusy}>Thử lại</button>
+          )}
+          <button
+            className="adm-btn-primary"
+            type="button"
+            onClick={() => void runConfirm()}
+            disabled={mutationBusy || reasonTooLong || archivePreview.status === 'loading' || archivePreview.status === 'idle'}
+          >
+            {mutationBusy ? 'Đang lưu…' : archivePreview.status === 'unavailable' ? 'Vẫn lưu trữ' : 'Lưu trữ'}
+          </button>
         </>}
-      />
+      >
+        {confirm && !confirm.nextActive && archivePreview.status === 'loading' && (
+          <div className="acd-state" role="status"><span className="acd-spinner" aria-hidden="true" />Đang đếm…</div>
+        )}
+        {confirm && !confirm.nextActive && archivePreview.status === 'ready' && (() => {
+          const { active_members, open_writing_gives, open_class_items, unused_class_codes } = archivePreview.counts;
+          const items: string[] = [];
+          if (active_members > 0) items.push(`${active_members.toLocaleString('vi-VN')} học viên đang học sẽ không thấy lớp.`);
+          if (open_writing_gives > 0) items.push(`${open_writing_gives.toLocaleString('vi-VN')} bài Writing đang mở sẽ ngừng nhận bài (bài viết tính giờ đang làm dở vẫn nộp được).`);
+          if (open_class_items > 0) items.push(`${open_class_items.toLocaleString('vi-VN')} bài lớp đang mở sẽ ngừng nhận bài.`);
+          if (unused_class_codes > 0) items.push(`${unused_class_codes.toLocaleString('vi-VN')} mã lớp chưa dùng sẽ tạm không kích hoạt được (người nhập chỉ thấy báo mã không hợp lệ); khôi phục lớp thì dùng lại được.`);
+          return items.length > 0
+            ? <ul className="acd-archive-impact">{items.map((line) => <li key={line}>{line}</li>)}</ul>
+            : <p className="acd-muted">Lớp không còn học viên hay bài đang mở.</p>;
+        })()}
+        {confirm && !confirm.nextActive && archivePreview.status === 'not_found' && (
+          <div className="acd-inline-error" role="alert">Không tìm thấy lớp.</div>
+        )}
+        {confirm && !confirm.nextActive && archivePreview.status === 'auth_error' && (
+          <div className="acd-inline-error" role="alert">{archivePreview.message}</div>
+        )}
+        {confirm && !confirm.nextActive && archivePreview.status === 'blocked' && (
+          <div className="acd-inline-error" role="alert">{archivePreview.message}</div>
+        )}
+        {confirm && (confirm.nextActive || archivePreview.status === 'ready' || archivePreview.status === 'unavailable' || archivePreview.status === 'loading') && (
+          <div className="acd-form">
+            <Field label="Lý do (tùy chọn)" hint={`${reasonLength}/${MAX_ARCHIVE_REASON} ký tự (tính sau khi bỏ khoảng trắng đầu/cuối).`}>
+              <textarea
+                rows={3}
+                value={reasonDraft}
+                disabled={mutationBusy}
+                onChange={(event) => {
+                  setReasonDraft(event.target.value);
+                  if (confirmError) setConfirmError(null);
+                }}
+                placeholder={confirm.nextActive ? 'Ghi chú lý do khôi phục…' : 'Ví dụ: Kết thúc khóa học…'}
+              />
+            </Field>
+            {reasonTooLong && <div className="acd-inline-error" role="alert">Lý do lưu trữ tối đa 500 ký tự.</div>}
+            {confirmError && <div className="acd-inline-error" role="alert">{confirmError}</div>}
+          </div>
+        )}
+        {confirm && !confirm.nextActive && archivePreview.status === 'unavailable' && (
+          <div className="acd-warning" role="alert">Chưa đếm được số học viên và bài đang mở. Bạn có thể thử lại hoặc vẫn lưu trữ — hệ thống sẽ tự đếm lại khi lưu.</div>
+        )}
+      </Dialog>
     </main>
   );
 }

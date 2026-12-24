@@ -823,7 +823,7 @@ async def create_session(
 ):
     """
     Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
-    Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
+    Không giới hạn số session mỗi ngày, trừ khi MAX_SESSIONS_PER_USER_PER_DAY > 0.
     """
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
@@ -922,8 +922,10 @@ async def create_session(
     # Create session — L7: the daily-cap count-then-insert is done atomically in
     # fn_create_session_daily_capped (migration 126) under a per-user advisory
     # lock, so concurrent POST /sessions can't both slip under the daily cap.
-    # Admins bypass the cap via an effectively-unlimited ceiling.
-    max_daily = 2_000_000_000 if is_admin else settings.MAX_SESSIONS_PER_USER_PER_DAY
+    # The RPC needs a ceiling, so "no cap" (setting <= 0, the default) and the
+    # admin bypass both pass an effectively-unlimited one.
+    daily_cap = settings.MAX_SESSIONS_PER_USER_PER_DAY
+    max_daily = 2_000_000_000 if is_admin or daily_cap <= 0 else daily_cap
     affinity_aware = body.renderer_affinity_protocol == "claim-v1"
     new_session_affinity = None if affinity_aware else "legacy"
     rpc_name = (

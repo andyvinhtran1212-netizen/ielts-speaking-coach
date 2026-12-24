@@ -41,7 +41,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
-from services.srs import due_cutoff
+from services.flashcard_due import count_due_vocab
 from urllib.parse import urlencode
 
 from config import settings
@@ -386,7 +386,7 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
             lambda extra, flt: (
                 apply_committed_essay_filter(
                     sb.table("writing_essays")
-                    .select(f"id{extra}")
+                    .select(f"id, hide_subbands{extra}")
                     .eq("student_id", student_id)
                     .eq("status", "delivered")
                     .is_("deleted_at", "null"),          # exclude soft-deleted
@@ -398,7 +398,9 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
             )
         )
         delivered_rows = filter_committed_essays(delivered_res.data or [])
-        if delivered_rows:
+        # Fail-closed (#526): if the latest delivered essay hides scores (or the
+        # flag is missing/null), return last_band=None without falling back to an older essay.
+        if delivered_rows and delivered_rows[0].get("hide_subbands") is False:
             essay_id = delivered_rows[0]["id"]
             fb_res = (
                 sb.table("writing_feedback_current")   # GV-1a: current version
@@ -599,18 +601,9 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
 
     due_count = 0
     try:
-        cutoff_iso = due_cutoff().isoformat()
-        due_res = (
-            sb.table("flashcard_reviews")
-            .select("id", count="exact")
-            .eq("user_id", user_id)
-            .lte("next_review_at", cutoff_iso)
-            .limit(1)
-            .execute()
-        )
-        due_count = int(due_res.count or 0)
+        due_count = count_due_vocab(sb, user_id)
     except Exception as e:
-        logger.debug("flashcards due-count failed: %s", _short_error(e))
+        logger.warning("flashcards due-count failed: %s", _short_error(e))
 
     # Both branches point at the canonical Next.js Vocabulary hub. The hash
     # deep-links into the right tab: due cards open Flashcards, otherwise the
