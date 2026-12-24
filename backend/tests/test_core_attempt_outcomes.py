@@ -538,6 +538,7 @@ def test_actual_reaper_snapshot_reads_committed_state_not_reaper_counter(monkeyp
     db = _FakeSupabase(responses=responses)
     monkeypatch.setattr(essay_service, "supabase_admin", db)
     monkeypatch.setattr(essay_service, "_schedule_requeue", lambda *args, **kwargs: None)
+    monkeypatch.setattr(essay_service.credits, "release_for_resource_verified", lambda *_: "no_hold")
 
     class SnapshotQuery:
         def table(self, name):
