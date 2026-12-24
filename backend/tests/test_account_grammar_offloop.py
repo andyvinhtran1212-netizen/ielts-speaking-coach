@@ -76,3 +76,87 @@ def test_frontend_error_report(monkeypatch):
     out, calls = run_route(monkeypatch, error_logs, FakeDB(), lambda: error_logs.report_frontend_error(body, "x"),
                            auth="_get_user_optional")
     assert out == {"received": True} and calls == [("insert", "error_logs")]
+
+
+def test_track_article_view_concurrent_first_view_returns_ok_and_single_row(monkeypatch):
+    """Mục 813 (kho 194): two concurrent first views on an unseen article both succeed with one row."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    rows: list[dict] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(2, timeout=5)
+
+    class _Result:
+        def __init__(self, data):
+            self.data = data
+
+    class _UniqueArticleViewsQuery:
+        def __init__(self):
+            self._op = "select"
+            self._payload = None
+            self._on_conflict = None
+            self._ignore_duplicates = False
+            self._filters: dict[str, object] = {}
+
+        def select(self, *_a, **_k):
+            self._op = "select"
+            return self
+
+        def eq(self, col, val):
+            self._filters[col] = val
+            return self
+
+        def insert(self, payload):
+            self._op = "insert"
+            self._payload = dict(payload)
+            return self
+
+        def upsert(self, payload, *, on_conflict=None, ignore_duplicates=False):
+            self._op = "upsert"
+            self._payload = dict(payload)
+            self._on_conflict = on_conflict
+            self._ignore_duplicates = ignore_duplicates
+            return self
+
+        def execute(self):
+            if self._op == "select":
+                with lock:
+                    found = [dict(r) for r in rows if all(r.get(k) == v for k, v in self._filters.items())]
+                # Force both requests to observe "no existing row" before either writes.
+                barrier.wait()
+                return _Result(found)
+            with lock:
+                key = (self._payload["user_id"], self._payload["article_slug"])
+                dup = any((r["user_id"], r["article_slug"]) == key for r in rows)
+                if dup:
+                    if self._op == "upsert" and self._on_conflict == "user_id,article_slug":
+                        if self._ignore_duplicates:
+                            return _Result([])
+                        for r in rows:
+                            if (r["user_id"], r["article_slug"]) == key:
+                                r.update(self._payload)
+                                return _Result([dict(r)])
+                    raise RuntimeError("duplicate key value violates unique constraint article_views_user_id_article_slug_key")
+                row = {"id": f"av-{len(rows) + 1}", **self._payload}
+                rows.append(row)
+                return _Result([dict(row)])
+
+    class _UniqueArticleViewsDB:
+        def table(self, name: str):
+            assert name == "article_views"
+            return _UniqueArticleViewsQuery()
+
+    monkeypatch.setattr(grammar, "get_supabase_user", AsyncMock(return_value=USER))
+    monkeypatch.setattr(grammar, "supabase_admin", _UniqueArticleViewsDB())
+
+    async def _run():
+        return await asyncio.gather(
+            grammar.track_article_view(SLUG, grammar.ViewBody(viewed_from="wiki"), "Bearer x"),
+            grammar.track_article_view(SLUG, grammar.ViewBody(viewed_from="wiki"), "Bearer x"),
+        )
+
+    r1, r2 = asyncio.run(_run())
+    assert r1 == {"ok": True}
+    assert r2 == {"ok": True}
+    assert len(rows) == 1
