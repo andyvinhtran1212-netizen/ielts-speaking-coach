@@ -321,7 +321,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   if (loadState === 'loading') return <AdminV2Page className={styles.v2}><PageState kind="loading" title="Đang mở kỳ thi…" /></AdminV2Page>;
   if (loadState === 'error') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Chưa mở được kỳ thi" body={loadError} action={<Button variant="secondary" onClick={() => examId.current && void reload(examId.current, true)}>Thử lại</Button>} /></AdminV2Page>;
   if (loadState === 'missing') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Không tìm thấy kỳ thi" body="Kỳ thi này không còn trong danh sách." action={<Button href="/admin/mock-tests">Về danh sách kỳ thi</Button>} /></AdminV2Page>;
-  if (loadState === 'not-draft') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="locked" label="Không còn ở Nháp" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests?view=console&tab=live&exam_id=${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></AdminV2Page>;
+  if (loadState === 'not-draft') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="locked" label="Không còn ở Nháp" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests/${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></AdminV2Page>;
 
   const skillsOn = form.skills;
   // The Listening seat clock: the saved paper's from the server, a newly picked

@@ -523,8 +523,14 @@ export function MockExamDetail({
       setExtraReason('');
     } catch (caught) {
       const msg = messageOf(caught);
-      setExtraError(`${msg} Đã tải lại số liệu để đối chiếu trước khi thao tác tiếp.`);
-      await loadLive();
+      const status = Number((caught as { status?: unknown } | null)?.status);
+      const refused = status >= 400 && status < 500;
+      const fresh = await loadLive();
+      // /live does not carry the added seconds, so only the timeline can settle
+      // a lost answer; pressing again could add the time twice.
+      setExtraError(refused
+        ? `${msg}${fresh ? ' Bảng đã được đọc lại.' : ''}`
+        : `${msg} Chưa biết giờ đã được cộng hay chưa. Xem thẻ Nhật ký trước khi bấm lại.`);
     } finally {
       busyRef.current = false;
       setBusyKey('');
@@ -655,8 +661,8 @@ export function MockExamDetail({
       setVoidTarget(null);
       setVoidReason('');
     } catch (caught) {
-      setVoidError(`${messageOf(caught)} Đã tải lại số liệu để đối chiếu trước khi thao tác tiếp.`);
-      await loadLive();
+      const fresh = await loadLive();
+      setVoidError(`${messageOf(caught)} ${fresh ? 'Bảng đã được đọc lại, hãy đối chiếu trước khi bấm lại.' : 'Chưa đọc lại được bảng để đối chiếu.'}`);
     } finally {
       busyRef.current = false;
       setBusyKey('');
@@ -684,6 +690,10 @@ export function MockExamDetail({
   const clockLeft = paused ? null : clockSeconds(clockAnchorRef.current, clockNow);
   const problems = snapshot ? snapshot.students.filter(liveStudentNeedsAttention).length : 0;
   const paperLocked = Boolean(exam && !['draft', 'scheduled'].includes(exam.state || ''));
+  // The setup page only edits a draft; a scheduled exam would land on its locked notice.
+  const editable = exam?.status === 'draft';
+  const speakingShown = snapshot?.students.some((student) => student.speaking.required) || false;
+  const ended = Boolean(snapshot && snapshot.exam.activeSection === 'done' && !snapshot.exam.isOpen);
 
   if (examLoading) {
     return (
@@ -720,7 +730,7 @@ export function MockExamDetail({
             <span>{whenCopy(exam)}</span>
           </div>
         </div>
-        {!paperLocked && (
+        {editable && (
           <Button variant="secondary" href={`/admin/mock-tests/${encodeURIComponent(exam.id)}/setup`}>
             Sửa đề & lịch
           </Button>
@@ -747,7 +757,7 @@ export function MockExamDetail({
             <p className={styles.legend}>
               Chế độ: {MODE_LABELS[exam.mode]} · {whenCopy(exam)}
             </p>
-            {!paperLocked && (
+            {editable && (
               <div>
                 <Button variant="secondary" href={`/admin/mock-tests/${encodeURIComponent(exam.id)}/setup?step=papers`}>
                   Chỉnh đề thi
@@ -765,7 +775,7 @@ export function MockExamDetail({
                 <Button variant="secondary" onClick={() => void loadAudience()} disabled={audienceLoading}>
                   Tải lại
                 </Button>
-                {!paperLocked && (
+                {editable && (
                   <Button variant="secondary" href={`/admin/mock-tests/${encodeURIComponent(exam.id)}/setup?step=audience`}>
                     Sửa danh sách
                   </Button>
@@ -799,8 +809,8 @@ export function MockExamDetail({
                           <strong>{item.name}</strong>
                           {item.excludedReason && <span className={styles.sub}>{item.excludedReason}</span>}
                         </td>
-                        <td>{item.source}</td>
-                        <td>
+                        <td data-label="Nguồn">{item.source}</td>
+                        <td data-label="Kỹ năng">
                           {item.skills.length
                             ? item.skills.map((s) => SKILL_NAMES[s as keyof typeof SKILL_NAMES] || s).join(', ')
                             : 'Theo đề'}
@@ -850,6 +860,9 @@ export function MockExamDetail({
                 {snapshot
                   ? `Số liệu cuối lúc ${formatVnDateTime(lastUpdatedAt)}. Bảng đã làm mờ và mọi điều khiển đang khoá cho tới khi cập nhật lại thành công. (${staleError})`
                   : staleError}
+                {!isSelfPaced && snapshot?.exam.isOpen && (
+                  <> Cần đóng phòng gấp thì dùng <a href={legacyConsoleHref(exam.id)}>bảng điều khiển cũ</a>.</>
+                )}
               </Notice>
             )}
 
@@ -872,13 +885,15 @@ export function MockExamDetail({
                       <strong className={styles.clock}>{formatClock(clockLeft)}</strong>
                     </div>
                     <div className={styles.toolbarGroup}>
-                      <Button
-                        variant="secondary"
-                        disabled={Boolean(busyKey) || isStale}
-                        onClick={() => setConfirmAction({ kind: 'open', next: !snapshot.exam.isOpen })}
-                      >
-                        {snapshot.exam.isOpen ? 'Đóng phòng' : 'Mở phòng'}
-                      </Button>
+                      {ended ? <span className={styles.badge}>Kỳ thi đã kết thúc</span> : (
+                        <Button
+                          variant="secondary"
+                          disabled={Boolean(busyKey) || isStale}
+                          onClick={() => setConfirmAction({ kind: 'open', next: !snapshot.exam.isOpen })}
+                        >
+                          {snapshot.exam.isOpen ? 'Đóng phòng' : 'Mở phòng'}
+                        </Button>
+                      )}
                       {snapshot.exam.activeSection !== 'done'
                         && snapshot.exam.activeSection !== 'not_started'
                         && !paused && (
@@ -979,6 +994,7 @@ export function MockExamDetail({
                         {snapshot.exam.configuredSections.map((section) => (
                           <th key={section} scope="col">{SECTION_LABELS[section] || section}</th>
                         ))}
+                        {speakingShown && <th scope="col">Speaking</th>}
                         <th scope="col">Trạng thái</th>
                         <th scope="col">Thao tác</th>
                       </tr>
@@ -986,7 +1002,7 @@ export function MockExamDetail({
                     <tbody>
                       {visibleStudents.length === 0 ? (
                         <tr>
-                          <td colSpan={snapshot.exam.configuredSections.length + 3} className={styles.empty}>
+                          <td colSpan={snapshot.exam.configuredSections.length + (speakingShown ? 4 : 3)} className={styles.empty}>
                             Không có thí sinh nào khớp bộ lọc.
                           </td>
                         </tr>
@@ -1004,12 +1020,22 @@ export function MockExamDetail({
                             <td>
                               <strong>{student.studentName}</strong>
                               {!student.inRoster && <span className={styles.flag}>ngoài DS</span>}
+                              {student.needsRetest && <span className={styles.flag}>cần test lại</span>}
                               {flags && <span className={styles.sub}>{flags}</span>}
                             </td>
                             {snapshot.exam.configuredSections.map((section) => (
-                              <td key={section}>{renderSectionProgress(student.sections[section])}</td>
+                              <td key={section} data-label={SECTION_LABELS[section] || section}>{renderSectionProgress(student.sections[section])}</td>
                             ))}
-                            <td>
+                            {speakingShown && (
+                              <td data-label="Speaking">
+                                {!student.speaking.required
+                                  ? '—'
+                                  : student.speaking.completedAt
+                                    ? `Đã nộp · ${formatVnTime(student.speaking.completedAt)}`
+                                    : `${student.speaking.count} phần`}
+                              </td>
+                            )}
+                            <td data-label="Trạng thái">
                               {isSelfPaced && spStatus ? (
                                 <>
                                   <span className={styles.badge}>{SELF_PACED_STATUS_LABELS[spStatus]}</span>
@@ -1026,6 +1052,9 @@ export function MockExamDetail({
                             <td>
                               {student.sittingId && (
                                 <div className={styles.rowActions}>
+                                  <Button size="sm" variant="secondary" href={`/admin/mock-pacing?sitting=${encodeURIComponent(student.sittingId)}`}>
+                                    Nhịp làm bài
+                                  </Button>
                                   {allowExtra && activeSec && (
                                     <Button
                                       size="sm"

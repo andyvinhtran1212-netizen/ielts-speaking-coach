@@ -1,6 +1,7 @@
 /* MOCKORG-0086 T034 Nhánh 1 (mục 841 · D-1067). Tokens only (--av2-*). */
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--av2-space-5);
   padding: var(--av2-space-6);
   font-family: var(--av2-font-sans);
@@ -67,6 +68,7 @@
 
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--av2-space-4);
   padding: var(--av2-space-5);
   border: var(--av2-rule-w) solid var(--av2-rule);
@@ -333,5 +335,12 @@
   .table td {
     padding: var(--av2-space-1) 0;
     border: 0;
+  }
+
+  /* The header row is hidden here, so each cell names its own column. */
+  .table td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--av2-muted);
+    font-size: var(--av2-fs-13);
   }
 }
