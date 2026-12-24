@@ -42,18 +42,29 @@ class _Response:
         self.data = data
 
 
+class _NotProxy:
+    def __init__(self, query):
+        self._query = query
+
+    def is_(self, field, value):
+        self._query.filters.append((field, "not_is_", value))
+        return self._query
+
+
 class _Query:
     """Builder that records filters and resolves on .execute()."""
 
-    def __init__(self, fake, table_name):
+    def __init__(self, fake, table_name, raw_table_name=None):
         self.fake = fake
         self.table_name = table_name
+        self.raw_table_name = raw_table_name or table_name
         self.op = None              # 'select' | 'insert' | 'update'
         self.payload = None
         self.filters = []           # list of (field, op, value)
         self.in_filters = []        # list of (field, [values])
         self.limit_n = None
         self.order_by = None
+        self.not_ = _NotProxy(self)
 
     # Builder methods —— each returns self for chaining.
     def select(self, *_args, **_kw):
@@ -97,6 +108,10 @@ class _Query:
                 if value == "null" and row.get(field) is not None:
                     return False
                 continue
+            if op == "not_is_":
+                if value == "null" and row.get(field) is None:
+                    return False
+                continue
             if row.get(field) != value:
                 return False
         for field, values in self.in_filters:
@@ -132,6 +147,9 @@ class _Query:
                 return _Response([row])
 
         if self.op == "select":
+            sel_fail = self.fake.fail_next_select.pop(self.raw_table_name, None)
+            if sel_fail is not None:
+                raise sel_fail
             matched = [r for r in rows if self._matches(r)]
             if self.order_by:
                 field, desc = self.order_by
@@ -141,6 +159,9 @@ class _Query:
             return _Response(matched)
 
         if self.op == "update":
+            hook = self.fake.before_update_hook.pop(self.table_name, None)
+            if hook is not None:
+                hook(self, rows)
             failure = self.fake.fail_next_update.pop(self.table_name, None)
             if failure is not None:
                 raise failure
@@ -163,11 +184,14 @@ class FakeSupabase:
         self.tables: dict[str, list[dict]] = {}
         self.lock = threading.Lock()
         self.fail_next_update: dict[str, Exception] = {}
+        self.fail_next_select: dict[str, Exception] = {}
+        self.before_update_hook: dict[str, object] = {}
 
     def table(self, name: str) -> _Query:
+        raw_name = name
         if name == "writing_feedback_current":   # GV-1a: view == base for single-version test data
             name = "writing_feedback"
-        return _Query(self, name)
+        return _Query(self, name, raw_table_name=raw_name)
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────
@@ -648,3 +672,193 @@ def test_get_queue_select_columns_match_writing_essays_migration():
     assert "level" not in columns or "analysis_level" in columns, (
         "writing_essays must define `analysis_level`, not bare `level`"
     )
+
+
+# ── D-1177 (Mục 905): Bấm trả lần hai giữ giờ trả đầu khi nhận xét không đổi ──
+
+
+def _seed_redeliver(
+    fake_db,
+    workflow,
+    *,
+    essay_status="delivered",
+    essay_delivered_at="2026-12-25T10:00:00+00:00",
+    essay_note="old note",
+    feedback_created_at="2026-12-25T09:30:00+00:00",
+):
+    essay_id = uuid4()
+    fake_db.tables["writing_essays"] = [{
+        "id": str(essay_id),
+        "status": essay_status,
+        "delivered_at": essay_delivered_at,
+        "instructor_note": essay_note,
+        "sitting_id": None,
+    }]
+    fake_db.tables["writing_feedback"] = [{
+        "essay_id": str(essay_id),
+        "version": 1,
+        "prompt_version": "v2.1",
+        "created_at": feedback_created_at,
+    }]
+    review = workflow.create_review(essay_id)
+    instructor = uuid4()
+    workflow.claim(review.id, instructor)
+    return essay_id, review, instructor
+
+
+def test_redeliver_with_note_keeps_original_essay_delivered_at(fake_db, workflow):
+    old_ts = "2026-12-25T10:00:00+00:00"
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_delivered_at=old_ts,
+        feedback_created_at="2026-12-25T09:30:00+00:00",
+    )
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note="new note",
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] == old_ts
+    assert essay["instructor_note"] == "new note"
+
+
+def test_redeliver_without_note_keeps_original_essay_delivered_at_and_note(fake_db, workflow):
+    old_ts = "2026-12-25T10:00:00+00:00"
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_delivered_at=old_ts,
+        essay_note="keep this note",
+        feedback_created_at="2026-12-25T10:00:00+00:00",
+    )
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note=None,
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] == old_ts
+    assert essay["instructor_note"] == "keep this note"
+
+
+def test_revoke_then_redeliver_writes_fresh_essay_delivered_at(fake_db, workflow):
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_status="graded",
+        essay_delivered_at=None,
+        essay_note=None,
+    )
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note="re-delivered",
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] is not None
+    assert essay["instructor_note"] == "re-delivered"
+
+
+def test_retry_after_step2_failure_writes_essay_delivered_at(fake_db, workflow):
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_status="graded",
+        essay_delivered_at=None,
+        essay_note=None,
+    )
+    fake_db.fail_next_update["writing_essays"] = RuntimeError("timeout")
+    with pytest.raises(RuntimeError, match="timeout"):
+        workflow.deliver(
+            review.id,
+            instructor,
+            instructor_note="retry note",
+            expected_essay_id=essay_id,
+        )
+    assert fake_db.tables["writing_essays"][0]["delivered_at"] is None
+
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note="retry note",
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] is not None
+    assert essay["instructor_note"] == "retry note"
+
+
+def test_redeliver_when_revoke_races_between_read_and_write_writes_fresh_delivered_at(fake_db, workflow):
+    old_ts = "2026-12-25T10:00:00+00:00"
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_delivered_at=old_ts,
+        feedback_created_at="2026-12-25T09:30:00+00:00",
+    )
+
+    def _simulate_concurrent_revoke(query, rows):
+        # Verify the guarded UPDATE checks status='delivered' AND delivered_at IS NOT NULL.
+        assert ("status", "eq", "delivered") in query.filters
+        assert ("delivered_at", "not_is_", "null") in query.filters
+        assert "delivered_at" not in query.payload
+        rows[0]["status"] = "graded"
+        rows[0]["delivered_at"] = None
+
+    fake_db.before_update_hook["writing_essays"] = _simulate_concurrent_revoke
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note="after race",
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] is not None
+    assert essay["delivered_at"] != old_ts
+    assert essay["instructor_note"] == "after race"
+
+
+def test_redeliver_after_feedback_edit_refreshes_essay_delivered_at(fake_db, workflow):
+    old_ts = "2026-12-25T10:00:00+00:00"
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_delivered_at=old_ts,
+        feedback_created_at="2026-12-25T11:00:00+00:00",
+    )
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note="updated feedback",
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] is not None
+    assert essay["delivered_at"] != old_ts
+    assert essay["instructor_note"] == "updated feedback"
+
+
+def test_redeliver_feedback_read_error_refreshes_essay_delivered_at(fake_db, workflow):
+    old_ts = "2026-12-25T10:00:00+00:00"
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_delivered_at=old_ts,
+        feedback_created_at="2026-12-25T09:30:00+00:00",
+    )
+    fake_db.fail_next_select["writing_feedback_current"] = RuntimeError("db read boom")
+    workflow.deliver(
+        review.id,
+        instructor,
+        instructor_note="safe fallback",
+        expected_essay_id=essay_id,
+    )
+    essay = fake_db.tables["writing_essays"][0]
+    assert essay["status"] == "delivered"
+    assert essay["delivered_at"] is not None
+    assert essay["delivered_at"] != old_ts
+    assert essay["instructor_note"] == "safe fallback"

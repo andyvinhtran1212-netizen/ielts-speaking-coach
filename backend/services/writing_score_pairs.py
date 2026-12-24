@@ -488,8 +488,9 @@ def reconstruct_for_essay(
 
         # Resolve delivery_key from the actual active delivery source without
         # timestamp thresholds: revoke clears instructor_reviews.status='delivered',
-        # whereas late retries on instructor_workflow.deliver preserve
-        # instructor_reviews.delivered_at while refreshing essay.delivered_at.
+        # whereas redelivering an already-delivered essay preserves
+        # instructor_reviews.delivered_at (and keeps essay.delivered_at too when
+        # writing_feedback_current.created_at is not newer — D-1177).
         use_review = (
             max(active_reviews, key=lambda r: canonical_delivered_at(r["delivered_at"]))
             if active_reviews

@@ -78,6 +78,23 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_iso_utc(raw: object) -> Optional[datetime]:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _row_to_review(row: dict) -> InstructorReview:
     """Coerce a DB row into the Pydantic model. Pydantic handles
     UUID + datetime parsing from the strings Supabase returns."""
@@ -288,18 +305,24 @@ def deliver(
         raise ConflictError("Review không khớp với bài viết đang mở.")
 
     target_essay_id = str(pre_current.get("essay_id") or "")
+    pre_essay_status: Optional[str] = None
+    pre_essay_delivered_at: Optional[str] = None
     if target_essay_id:
         from services import mock_exam_service
 
         essay_lookup = (
             supabase_admin.table("writing_essays")
-            .select("id, sitting_id")
+            .select("id, sitting_id, status, delivered_at")
             .eq("id", target_essay_id)
             .limit(1)
             .execute()
         )
         essay_rows = essay_lookup.data if isinstance(getattr(essay_lookup, "data", None), list) else []
         if essay_rows and isinstance(essay_rows[0], dict):
+            pre_essay_status = essay_rows[0].get("status")
+            raw_delivered_at = essay_rows[0].get("delivered_at")
+            if isinstance(raw_delivered_at, str) and raw_delivered_at.strip():
+                pre_essay_delivered_at = raw_delivered_at.strip()
             sitting_id = essay_rows[0].get("sitting_id")
             if sitting_id is not None and str(sitting_id).strip():
                 if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
@@ -377,15 +400,64 @@ def deliver(
     # mirrored only when explicitly provided — None means "no note",
     # don't clobber any existing writing_essays.instructor_note set
     # via the legacy PATCH /instructor-note path.
-    essay_update: dict = {
-        "status":       "delivered",
-        "delivered_at": _now_iso(),
-    }
+    #
+    # D-1177: When the essay is already 'delivered' with a non-empty
+    # delivered_at AND the current feedback row is not newer than that
+    # timestamp, preserve the original delivered_at (a new note alone does
+    # not change delivery time). Guard the UPDATE on status='delivered' and
+    # delivered_at IS NOT NULL so a concurrent revoke falls back to writing
+    # a fresh timestamp instead of leaving a delivered essay with NULL time.
+    keep_delivered_at = (
+        str(delivered.essay_id) == target_essay_id
+        and pre_essay_status == "delivered"
+        and pre_essay_delivered_at is not None
+    )
+    if keep_delivered_at:
+        try:
+            fb_check = (
+                supabase_admin.table("writing_feedback_current")
+                .select("created_at")
+                .eq("essay_id", str(delivered.essay_id))
+                .limit(1)
+                .execute()
+            )
+            fb_rows = fb_check.data if isinstance(getattr(fb_check, "data", None), list) else []
+            if fb_rows and isinstance(fb_rows[0], dict):
+                raw_fb_created = fb_rows[0].get("created_at")
+                if raw_fb_created is not None:
+                    fb_dt = _parse_iso_utc(raw_fb_created)
+                    old_dt = _parse_iso_utc(pre_essay_delivered_at)
+                    if fb_dt is None or old_dt is None or fb_dt > old_dt:
+                        keep_delivered_at = False
+        except Exception as exc:  # noqa: BLE001 — fail safe to fresh delivered_at
+            logger.warning(
+                "[instructor-review] feedback created_at check failed essay=%s: %s",
+                delivered.essay_id, exc,
+            )
+            keep_delivered_at = False
+
+    essay_update: dict = {"status": "delivered"}
     if instructor_note is not None:
         essay_update["instructor_note"] = instructor_note
-    supabase_admin.table("writing_essays").update(
-        essay_update,
-    ).eq("id", str(delivered.essay_id)).execute()
+    if keep_delivered_at:
+        essay_res = (
+            supabase_admin.table("writing_essays")
+            .update(essay_update)
+            .eq("id", str(delivered.essay_id))
+            .eq("status", "delivered")
+            .not_.is_("delivered_at", "null")
+            .execute()
+        )
+        if not (getattr(essay_res, "data", None) or []):
+            essay_update["delivered_at"] = _now_iso()
+            supabase_admin.table("writing_essays").update(
+                essay_update,
+            ).eq("id", str(delivered.essay_id)).execute()
+    else:
+        essay_update["delivered_at"] = _now_iso()
+        supabase_admin.table("writing_essays").update(
+            essay_update,
+        ).eq("id", str(delivered.essay_id)).execute()
 
     # W-ASSIGN-STATUS — the linked assignment follows the essay to
     # 'delivered' (+ delivered_at, graded_at back-filled). Best-effort and
