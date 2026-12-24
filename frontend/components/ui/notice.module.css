@@ -6,8 +6,10 @@
   color: var(--av2-ink);
 }
 
-.body { margin: 0; }
+/* A long email or link wraps inside the notice; the action keeps whole words. */
+.body { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .title { font-weight: var(--av2-fw-strong); }
+.action { overflow-wrap: break-word; }
 .action a { color: var(--av2-link); }
 .icon { flex-shrink: 0; margin-top: var(--av2-space-1); }
 
