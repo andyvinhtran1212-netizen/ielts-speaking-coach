@@ -99,7 +99,12 @@ function renderSkillCard(
   // signature — ép kiểu ở ĐÚNG hai chỗ tra cứu thay vì làm loãng module.
   const meta = (SKILL_META as Record<string, any>)[skillId] || ({} as any);
 
-  if (skillId === 'writing' && permissions?.permissions_unavailable === true) {
+  if (
+    skillId === 'writing'
+    && permissions?.permissions_unavailable === true
+    && permissions?.writing !== true
+    && permissions?.is_admin_override !== true
+  ) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');
     card.dataset.permissionsUnavailable = 'true';

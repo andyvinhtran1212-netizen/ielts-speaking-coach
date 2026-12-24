@@ -577,6 +577,8 @@ class MyEssayDetailOut(BaseModel):
     ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
+    feedback_unavailable: bool = False
+    instructor_note_unavailable: bool = False
 
 
 def _is_ai_source(source) -> bool:

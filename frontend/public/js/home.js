@@ -242,7 +242,13 @@
     // Locked path: skill exists but the user's access code doesn't grant
     // it. Sprint 5.2 only checks Writing — extend to Speaking modes if
     // the same gate becomes desired there.
-    if (skillId === 'writing' && permissions && permissions.permissions_unavailable === true) {
+    if (
+      skillId === 'writing'
+      && permissions
+      && permissions.permissions_unavailable === true
+      && permissions.writing !== true
+      && permissions.is_admin_override !== true
+    ) {
       card.classList.remove('skeleton');
       card.classList.add('coming-soon');
       card.dataset.permissionsUnavailable = 'true';

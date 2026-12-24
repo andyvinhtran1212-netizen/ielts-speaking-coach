@@ -24331,6 +24331,16 @@ export interface components {
             feedback: components["schemas"]["MyEssayFeedbackOut"] | null;
             /** Instructor Note */
             instructor_note: string | null;
+            /**
+             * Feedback Unavailable
+             * @default false
+             */
+            feedback_unavailable: boolean;
+            /**
+             * Instructor Note Unavailable
+             * @default false
+             */
+            instructor_note_unavailable: boolean;
         } & {
             [key: string]: unknown;
         };
