@@ -85,6 +85,7 @@ interface Feedback {
 }
 
 const CHECK_TIMEOUT_MS = 15_000;
+const RELOAD_SAVE_MS = 5_000;
 const REFRESH_REQUIRED_COPY = 'Bài luyện tập đã cập nhật. Hãy tải lại trang để tiếp tục.';
 const CHECK_RETRY_COPY = 'Chưa chấm được câu này. Kiểm tra mạng rồi bấm Thử lại.';
 const CHECK_ENDED_COPY = 'Phiên này đã kết thúc ở tab khác.';
@@ -244,6 +245,7 @@ export function QuizPlayer() {
   const answerLockRef = useRef(false);
   const advanceLockRef = useRef(false);
   const enterSubmitRef = useRef(false);
+  const reloadLockRef = useRef(false);
   const startLockRef = useRef(false);
   const resetLockRef = useRef(false);
   const finishLockRef = useRef(false);
@@ -776,11 +778,18 @@ export function QuizPlayer() {
         unavailable(scope, code === 'check_not_for_course' ? 'Bài học này không dùng chấm từng câu. Hãy mở lại từ lớp học.' : 'Lượt trả lời không còn khớp. Hãy mở lại bài để tiếp tục.', true);
         return;
       }
-      if (statusCode === 409 && (code === 'session_ended' || !code)) {
+      if (statusCode === 409 && (code === 'session_ended' || code === 'grammar_session_closed' || !code)) {
         engineRef.current?.discardPending?.(pending.client_id);
         pendingCheckRef.current = null;
         setCheckState('ended');
         setCheckError(CHECK_ENDED_COPY);
+        return;
+      }
+      if (statusCode === 409) {
+        // Any other refusal is final for this answer: sending it again cannot succeed.
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        unavailable(scope, 'Lượt trả lời không còn khớp. Hãy mở lại bài để tiếp tục.', true);
         return;
       }
       if (statusCode === 422) {
@@ -822,6 +831,21 @@ export function QuizPlayer() {
       value,
       ...recorded,
     });
+  };
+
+  // Reopening reads the saved progress again, so send what is still waiting first.
+  const reloadAfterCheck = async () => {
+    const scope = scopeRef.current;
+    if (!scope || reloadLockRef.current) return;
+    reloadLockRef.current = true;
+    try {
+      if (scope.outbox && !scope.outbox.blockedReason) {
+        await Promise.race([scope.outbox.flush(true), new Promise((resolve) => { window.setTimeout(resolve, RELOAD_SAVE_MS); })]);
+      }
+    } finally { reloadLockRef.current = false; }
+    if (!isCurrentScope(scope)) return;
+    scope.outbox?.dispose();
+    setReopen((value) => value + 1);
   };
 
   const retryCheck = () => {
@@ -968,6 +992,7 @@ export function QuizPlayer() {
         onTextEnter={() => { enterSubmitRef.current = true; submitAnswer(textAnswer); }}
         onRetryCheck={retryCheck}
         onSkipUnanswered={skipUnansweredReview}
+        onReloadAfterCheck={() => void reloadAfterCheck()}
         onReloadPage={() => window.location.reload()}
         onNext={() => scopeRef.current && showNext(scopeRef.current)}
         onReopen={() => { scopeRef.current?.outbox?.dispose(); setReopen((value) => value + 1); }}
@@ -1069,7 +1094,7 @@ export function QuizPlayer() {
                 {checkState === 'ended' || checkState === 'unknown_q' ? (
                   <div className="qz-feedback" role="alert">
                     <p>{checkError}</p>
-                    <div className="qz-actions"><button type="button" className="av-button av-button-primary" onClick={() => { scopeRef.current?.outbox?.dispose(); setReopen((value) => value + 1); }}>Tải lại</button></div>
+                    <div className="qz-actions"><button type="button" className="av-button av-button-primary" onClick={() => void reloadAfterCheck()}>Tải lại</button></div>
                   </div>
                 ) : null}
                 {checkState === 'review_needs_attempt' ? (

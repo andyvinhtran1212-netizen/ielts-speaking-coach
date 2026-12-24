@@ -93,6 +93,7 @@ export interface QuizRoomProps {
   onTextEnter(): void;
   onRetryCheck?: () => void;
   onSkipUnanswered?: () => void;
+  onReloadAfterCheck?: () => void;
   onReloadPage?: () => void;
   onNext(): void;
   onReopen(): void;
@@ -254,7 +255,7 @@ export function QuizRoom(props: QuizRoomProps) {
               </Notice>
             ) : null}
             {checkState === 'ended' || checkState === 'unknown_q' ? (
-              <Notice kind="error" action={<Button variant="primary" onClick={props.onReopen}>Tải lại</Button>}>
+              <Notice kind="error" action={<Button variant="primary" onClick={() => props.onReloadAfterCheck?.()}>Tải lại</Button>}>
                 {props.checkError}
               </Notice>
             ) : null}

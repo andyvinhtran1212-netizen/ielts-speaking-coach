@@ -286,6 +286,8 @@ describe('QuizPlayer server-check mode (T005 / SERVERCHECK-0108)', () => {
 
   it.each([
     ['client_id_conflict', 'Mở lại bài'],
+    ['grammar_attempt_identity_conflict', 'Mở lại bài'],
+    ['grammar_session_closed', 'Tải lại'],
     ['check_not_for_course', 'Mở lại bài'],
     ['grammar_revision_mismatch', 'Tải lại trang'],
     ['grammar_text_match_policy_required', 'Tải lại trang'],
@@ -303,6 +305,35 @@ describe('QuizPlayer server-check mode (T005 / SERVERCHECK-0108)', () => {
 
     expect(await screen.findByRole('button', { name: actionLabel })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+  });
+
+  it('saves word progress before reloading a changed question', async () => {
+    const order: string[] = [];
+    let checks = 0;
+    getWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/resume')) { order.push('resume'); return []; }
+      return keyFreeBankPayload();
+    });
+    postWith.mockImplementation(async (url: string, body: any) => {
+      if (url === '/api/quiz/sessions') return { session_id: SESSION_ID, resume: [] };
+      if (url.endsWith('/check')) {
+        checks += 1;
+        if (checks > 1) throw { status: 422, detail: 'unknown qid' };
+        return { client_id: body.client_id, qid: body.qid, is_correct: true, corrected: null, answer: null, accept: ['ok'], explain: '', why_wrong: null, replayed: false };
+      }
+      if (url.endsWith('/progress')) order.push(`progress:${body.word_stats.length}`);
+      return { ok: true };
+    });
+
+    render(<QuizPlayer />);
+    fireEvent.change(await screen.findByLabelText('Đáp án của bạn'), { target: { value: 'ok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp →' }));
+    fireEvent.change(await screen.findByLabelText('Đáp án của bạn'), { target: { value: 'ok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tải lại' }));
+
+    await waitFor(() => expect(order).toEqual(['resume', 'progress:1', 'resume']));
   });
 
   it('exits pending state cleanly on 409 grammar_reset_stale (never stuck on Đang chấm…)', async () => {

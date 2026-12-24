@@ -22,6 +22,7 @@ export class QuizProgressOutbox {
   #batchSize;
   #attempts = [];
   #wordStats = new Map();
+  #answersSinceSend = 0;
   #chain = Promise.resolve();
   #validateAck;
   #isActive;
@@ -60,6 +61,9 @@ export class QuizProgressOutbox {
     if (!this.#active()) return;
     const batch = this.#engine.drainBatch() || {};
     if (this.#review) return;
+    // With server checks the attempts are already stored, so a drain carries word
+    // stats only: either kind of row counts as one more answer waiting to be saved.
+    this.#answersSinceSend += Math.max(batch.attempts?.length || 0, batch.word_stats?.length || 0);
     if (Array.isArray(batch.attempts)) this.#attempts.push(...batch.attempts);
     if (Array.isArray(batch.word_stats)) {
       for (const row of batch.word_stats) {
@@ -74,7 +78,8 @@ export class QuizProgressOutbox {
     const attempts = this.#attempts.slice(0, this.#batchSize);
     const keys = [...this.#wordStats.keys()].slice(0, this.#batchSize);
     if (!attempts.length && !keys.length) return true;
-    if (!force && attempts.length < 5) return true;
+    if (!force && this.#answersSinceSend < 5) return true;
+    const answersInSend = this.#answersSinceSend;
     const rows = keys.map((key) => this.#wordStats.get(key));
     try {
       const acknowledged = await this.#api.post(`/api/quiz/sessions/${encodeURIComponent(this.#sessionId)}/progress`, {
@@ -87,6 +92,7 @@ export class QuizProgressOutbox {
       this.observeFailure(error);
       return false;
     }
+    this.#answersSinceSend = Math.max(0, this.#answersSinceSend - answersInSend);
     this.#attempts.splice(0, attempts.length);
     keys.forEach((key, index) => {
       if (this.#wordStats.get(key) === rows[index]) this.#wordStats.delete(key);

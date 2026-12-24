@@ -103,6 +103,7 @@
 .qz-opt:hover:not(:disabled) { border-color: var(--av-primary-border); background: var(--av-primary-soft); transform: translateY(-1px); }
 .qz-opt:focus-visible, .qz-input:focus-visible, .qz-cardlink:focus-visible, .qz-dialog-close:focus-visible, .qz-inline-audio:focus-visible { outline: none; box-shadow: var(--av-shadow-focus); }
 .qz-opt:disabled { cursor: default; }
+.qz-opt[aria-pressed='true'] { border-color: var(--av-primary); background: var(--av-primary-soft); }
 .qz-opt.is-correct { border-color: var(--av-success); background: var(--av-success-soft); }
 .qz-opt.is-wrong { border-color: var(--av-error); background: var(--av-error-soft); }
 .qz-opt__mark { margin-left: auto; font-weight: var(--av-fw-bold); }
