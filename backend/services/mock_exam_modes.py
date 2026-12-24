@@ -47,8 +47,8 @@ def legacy_name(mode: Optional[str]) -> Optional[str]:
 
 def with_both_names(row):
     """A copy of an exam row that answers ``exam_mode`` with the legacy name and
-    ``exam_mode_v2`` with the new one, whichever name is stored (before or
-    after migration 446). Rows without ``exam_mode`` pass through unchanged."""
+    ``exam_mode_v2`` with the new one, whichever name is stored. Rows without
+    ``exam_mode`` pass through unchanged."""
     if not isinstance(row, dict) or "exam_mode" not in row:
         return row
     stored = row.get("exam_mode") or "sequential"
