@@ -29,6 +29,7 @@ type D1Row = {
   lastUsedAt: string;
   createdAt: string;
   headword: string;
+  headwordLookupFailed: boolean;
 };
 type Filters = { source: string; active: string; userId: string };
 type EditDraft = { contextSentence: string; targetAnswer: string; hint: string };
@@ -239,7 +240,7 @@ export function AdminVocabD1Curation() {
               const editing = editingId === row.id && editDraft;
               return <Fragment key={row.id}>
                 <tr>
-                  <td data-label="Từ / ngữ cảnh"><strong>{row.headword || '—'}</strong><p className="avv-mono-copy">{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
+                  <td data-label="Từ / ngữ cảnh"><strong>{row.headword || (row.headwordLookupFailed ? 'Chưa đọc được tên từ' : '—')}</strong><p className="avv-mono-copy">{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
                   <td data-label="Đáp án"><strong className="avv-target">{row.targetAnswer}</strong>{row.hint ? <small>Gợi ý: {row.hint}</small> : null}</td>
                   <td data-label="Nguồn"><span className={`avv-chip is-${row.generatedBy === 'fallback_evidence' ? 'warning' : 'teal'}`}>{row.generatedBy === 'fallback_evidence' ? 'dự phòng' : row.generatedBy}</span></td>
                   <td data-label="Số lượt làm">{row.attemptCount}</td>

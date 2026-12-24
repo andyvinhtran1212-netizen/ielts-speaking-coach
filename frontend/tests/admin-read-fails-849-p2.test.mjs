@@ -58,5 +58,14 @@ describe('mục 849 Nhánh 2 (F-4): admin models preserve null instead of fabric
     assert.equal(emptyReal.fp_rate_percent, 0);
     assert.equal(emptyReal.users_with_vocab_enabled, 0);
     assert.deepEqual(emptyReal.failures, []);
+
+    assert.equal(normalizeVocabStatsPayload({}), null);
+
+    const allFailedWithReasons = normalizeVocabStatsPayload({
+      failures: ['fp_reports_total'],
+    });
+    assert.ok(allFailedWithReasons);
+    assert.equal(allFailedWithReasons.vocab_bank_total, null);
+    assert.deepEqual(allFailedWithReasons.failures, ['fp_reports_total']);
   });
 });
