@@ -242,7 +242,7 @@ function Catalog({ hub, retry }: { hub: Hub; retry: Retry }) {
           ))}
         </ul>
       ) : null}
-      {hub.catalogHref ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
+      {hub.catalogHref && (hub.skill !== 'writing' || hub.catalog.length) ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
       {hub.skill === 'writing' ? WRITING_READING.map((link) => (
         <a key={link.href} href={link.href} className={styles.link}>{link.label} ›</a>
       )) : null}

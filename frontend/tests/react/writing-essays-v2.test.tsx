@@ -143,7 +143,9 @@ it('a long list is shown whole', async () => {
 it('an empty list claims nothing about what was handed in', async () => {
   open([]);
   expect(await screen.findByRole('heading', { name: 'Chưa có bài viết nào để xem.' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Mở Kho đề' }).getAttribute('href')).toBe('/writing/dashboard?tab=prompt-bank');
+  // The prompt bank can be switched off, so the way on is the Writing page.
+  expect(screen.getByRole('link', { name: 'Về trang Writing' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(screen.queryByRole('link', { name: 'Mở Kho đề' })).toBeNull();
 });
 
 it('a failed read is an error, not an empty list; "Thử lại" reads again and the title takes focus', async () => {

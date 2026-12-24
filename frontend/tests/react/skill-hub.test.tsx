@@ -273,6 +273,22 @@ it('the Writing catalogue also leads to the guides and the outlines; other skill
   expect(screen.queryByRole('link', { name: /Dàn bài/ })).toBeNull();
 });
 
+it('an empty Writing catalogue has no "Tất cả đề" link; the reading links, the other skills and the retry stay', async () => {
+  const empty = { ...FULL, catalog: [] };
+  const writing = mount('writing', payload('writing', empty));
+  const block = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(block).queryByRole('link', { name: /Tất cả đề/ })).toBeNull();
+  expect(within(block).getAllByRole('link').map((link) => link.getAttribute('href')))
+    .toEqual(['/library/writing-guides', '/writing/dashboard?tab=tips']);
+  writing.unmount();
+  const listening = mount('listening', payload('listening'));
+  expect((await screen.findByRole('link', { name: 'Tất cả đề Listening ›' })).getAttribute('href')).toBe('/listening/tests');
+  listening.unmount();
+  mount('writing', payload('writing', { ...empty, degraded: ['catalog'] }));
+  const failed = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(failed).getByRole('button', { name: /Thử lại/ })).toBeTruthy();
+});
+
 it('Listening and Reading never show a credit line', async () => {
   mount('reading', payload('reading', { credits: { total: 0, metering: 'metered' } }));
   await screen.findByRole('region', { name: 'Kho bài luyện' });
