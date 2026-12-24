@@ -283,4 +283,86 @@ describe('QuizPlayer server-check mode (T005 / SERVERCHECK-0108)', () => {
     expect(seenSignal?.aborted).toBe(true);
     expect(screen.getByText('Chưa chấm được câu này. Kiểm tra mạng rồi bấm Thử lại.')).toBeTruthy();
   });
+
+  it.each([
+    ['client_id_conflict', 'Mở lại bài'],
+    ['check_not_for_course', 'Mở lại bài'],
+    ['grammar_revision_mismatch', 'Tải lại trang'],
+    ['grammar_text_match_policy_required', 'Tải lại trang'],
+  ])('does not offer retry loop for non-retryable 409 %s', async (code, actionLabel) => {
+    postWith.mockImplementation((url: string) => {
+      if (url === '/api/quiz/sessions') return Promise.resolve({ session_id: SESSION_ID, resume: [] });
+      if (url.endsWith('/check')) return Promise.reject({ status: 409, detail: { code } });
+      return Promise.resolve({ ok: true });
+    });
+
+    render(<QuizPlayer />);
+    const input = await screen.findByLabelText('Đáp án của bạn');
+    fireEvent.change(input, { target: { value: 'hello world' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+
+    expect(await screen.findByRole('button', { name: actionLabel })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+  });
+
+  it('exits pending state cleanly on 409 grammar_reset_stale (never stuck on Đang chấm…)', async () => {
+    postWith.mockImplementation((url: string) => {
+      if (url === '/api/quiz/sessions') return Promise.resolve({ session_id: SESSION_ID, resume: [] });
+      if (url.endsWith('/check')) return Promise.reject({ status: 409, detail: { error_code: 'grammar_reset_stale' } });
+      return Promise.resolve({ ok: true });
+    });
+
+    render(<QuizPlayer />);
+    const input = await screen.findByLabelText('Đáp án của bạn');
+    fireEvent.change(input, { target: { value: 'hello world' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+
+    expect(await screen.findByText('Tiến độ của lượt này đã được làm lại. Hãy mở lại bài trước khi tiếp tục.')).toBeTruthy();
+    expect(screen.queryByText('Đang chấm')).toBeNull();
+  });
+
+  it('clears unsaved count when two answers for the same item_key deduplicate into one word_stats row', async () => {
+    (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: ['drill'] };
+    const progressCalls: any[] = [];
+    getWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/resume')) return [];
+      return {
+        bank: {
+          id: BANK_ID,
+          title: 'Dedupe bank',
+          skill_area: 'vocab',
+          meta: { correct_to_master: 2, require_distinct_skill: false, require_production_to_master: false },
+        },
+        questions: [
+          { qid: 'q1', item_key: 'alpha', input: 'text', type: 'gap_text', skill: 'production', prompt: 'P1', text_match_eligible: true, answer_word_count: 1 },
+          { qid: 'q2', item_key: 'alpha', input: 'text', type: 'gap_text', skill: 'production', prompt: 'P2', text_match_eligible: true, answer_word_count: 1 },
+        ],
+        word_cards: {},
+      };
+    });
+    postWith.mockImplementation(async (url: string, body: any) => {
+      if (url === '/api/quiz/sessions') return { session_id: SESSION_ID, resume: [] };
+      if (url.endsWith('/check')) {
+        return { client_id: body.client_id, qid: body.qid, is_correct: true, corrected: null, answer: null, accept: ['ok'], explain: '', why_wrong: null, replayed: false };
+      }
+      if (url.endsWith('/progress')) {
+        progressCalls.push(body);
+        return { ok: true, attempts: 0, word_stats: body.word_stats.length };
+      }
+      return {};
+    });
+
+    render(<QuizPlayer />);
+    fireEvent.change(await screen.findByLabelText('Đáp án của bạn'), { target: { value: 'ok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Câu tiếp theo' }));
+
+    fireEvent.change(await screen.findByLabelText('Đáp án của bạn'), { target: { value: 'ok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Câu tiếp theo' }));
+
+    await waitFor(() => expect(progressCalls.length).toBeGreaterThanOrEqual(1));
+    expect(progressCalls[0].word_stats).toHaveLength(1);
+    expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull();
+  });
 });

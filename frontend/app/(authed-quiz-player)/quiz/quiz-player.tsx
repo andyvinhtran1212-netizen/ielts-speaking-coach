@@ -186,6 +186,8 @@ export function QuizPlayer() {
   const answeredRef = useRef(0);
   const ackedRef = useRef(0);
   const sentRef = useRef(0);
+  const dirtySeqRef = useRef<Map<string, number>>(new Map());
+  const flushingSeqRef = useRef<Array<[string, number]>>([]);
   const [ownerKey, setOwnerKey] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [message, setMessage] = useState('');
@@ -261,7 +263,7 @@ export function QuizPlayer() {
   // Grammar points read as the bank names them, never the raw key (EXAMDRILL-0073 FR-011); vocab keys are the word.
   const pointLabel = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   if (status !== 'signed-out') heldKeyRef.current = drill && (phase === 'play' || phase === 'finishing') ? requestKey : null;
-  const syncUnsaved = useCallback(() => { setUnsaved(Math.max(0, answeredRef.current - ackedRef.current)); }, []);
+  const syncUnsaved = useCallback(() => { setUnsaved(Math.max(dirtySeqRef.current.size, Math.max(0, answeredRef.current - ackedRef.current))); }, []);
   const fresh = ownerKey === requestKey;
   const isCurrentScope = useCallback((scope: RunScope) => !scope.disposed
     && scopeRef.current === scope && requestKeyRef.current === scope.key, []);
@@ -438,7 +440,16 @@ export function QuizPlayer() {
       const engine = createEngine(quizEngineBank(selectedBank), { resume: startResume, seed: sessionId, serverCheck: true });
       const admitted = { scope, bank: selectedBank, review, sessionId };
       const outbox = new QuizProgressOutbox({
-        api: { post: (_path: string, body: any) => { sentRef.current = Array.isArray(body?.attempts) && body.attempts.length ? body.attempts.length : (Array.isArray(body?.word_stats) ? body.word_stats.length : 0); return scope.api.progress(sessionId, body); } },
+        api: {
+          post: (_path: string, body: any) => {
+            const stats = Array.isArray(body?.word_stats) ? body.word_stats : [];
+            sentRef.current = Array.isArray(body?.attempts) && body.attempts.length ? body.attempts.length : stats.length;
+            flushingSeqRef.current = stats
+              .map((row: any) => [String(row?.item_key || ''), dirtySeqRef.current.get(String(row?.item_key || '')) ?? 0] as [string, number])
+              .filter(([key]: [string, number]) => Boolean(key));
+            return scope.api.progress(sessionId, body);
+          },
+        },
         engine, sessionId, review,
         isActive: () => isCurrentScope(scope) && admissionRef.current === admitted,
         validateAck: selectedBank.managed ? (value: unknown, payload: any) => validQuizProgress(value, selectedBank.managed, payload) : null,
@@ -446,14 +457,21 @@ export function QuizPlayer() {
         onAcknowledged: (value: any) => {
           if (!isCurrentScope(scope)) return;
           setSaveUnconfirmed(false);
-          ackedRef.current = Math.min(answeredRef.current, ackedRef.current + sentRef.current); sentRef.current = 0; syncUnsaved(); setLastSavedAt(new Date());
+          for (const [key, seq] of flushingSeqRef.current) {
+            if ((dirtySeqRef.current.get(key) ?? 0) <= seq) dirtySeqRef.current.delete(key);
+          }
+          flushingSeqRef.current = [];
+          ackedRef.current = dirtySeqRef.current.size === 0
+            ? answeredRef.current
+            : Math.min(answeredRef.current, ackedRef.current + sentRef.current);
+          sentRef.current = 0; syncUnsaved(); setLastSavedAt(new Date());
           if (selectedBank.managed && value?.grammar?.mastery_retained === true) setMasteryRetained(true);
         },
       });
       admissionRef.current = admitted; scope.outbox = outbox;
       engineRef.current = engine; startResumeRef.current = Array.isArray(startResume) ? startResume : []; sessionIdRef.current = sessionId; outboxRef.current = outbox; authTokenRef.current = token;
       startedAtRef.current = Date.now(); logRef.current = [];
-      answeredRef.current = 0; ackedRef.current = 0; sentRef.current = 0; setUnsaved(0); setQuestionNo(0);
+      answeredRef.current = 0; ackedRef.current = 0; sentRef.current = 0; dirtySeqRef.current.clear(); flushingSeqRef.current = []; setUnsaved(0); setQuestionNo(0);
       finishLockRef.current = false; answerLockRef.current = false; advanceLockRef.current = false; enterSubmitRef.current = false;
       setPhase('play'); setFeedback(null); setTextAnswer(''); setProgress(engine.progress());
       const item = engine.next();
@@ -474,7 +492,7 @@ export function QuizPlayer() {
     } : undefined;
     const scope: RunScope = { key: requestKey, accountId: user!.id, epoch: ++epochRef.current, disposed: false, controller, api: quizPlayerApi(controller.signal, () => isCurrentScope(scope), auth) };
     scopeRef.current = scope;
-    setSession('active'); answeredRef.current = 0; ackedRef.current = 0; sentRef.current = 0; setUnsaved(0); setLastSavedAt(undefined);
+    setSession('active'); answeredRef.current = 0; ackedRef.current = 0; sentRef.current = 0; dirtySeqRef.current.clear(); flushingSeqRef.current = []; setUnsaved(0); setLastSavedAt(undefined);
     setOwnerKey(requestKey); setPhase('loading'); setMessage(''); setRefreshRequired(false); setCheckState('idle'); setCheckError(''); setPendingValue(undefined); setBank(null); setCurrent(null); setFeedback(null); setMasteryRetained(false); setSaveUnconfirmed(false); setCanRetryEnd(false); setRetryingEnd(false);
     cardReturnFocusRef.current = null;
     setCardKey(null); setResult(null); setReviewRows([]); setWrongOnly(true);
@@ -563,7 +581,7 @@ export function QuizPlayer() {
   const flushForExit = useCallback(async () => {
     const scope = scopeRef.current;
     if (scope && isCurrentScope(scope) && admissionRef.current?.scope === scope && scope.outbox) await scope.outbox.flush(true);
-    const left = Math.max(0, answeredRef.current - ackedRef.current);
+    const left = Math.max(dirtySeqRef.current.size, Math.max(0, answeredRef.current - ackedRef.current));
     setUnsaved(left);
     return { unsaved: left };
   }, [isCurrentScope]);
@@ -676,7 +694,11 @@ export function QuizPlayer() {
       advanceLockRef.current = false;
       // /check stores quiz_attempts, while dirty word_stats remain unsaved in the
       // outbox until /progress acknowledges them (preserves Codex P2 on #2597).
-      if (!pending.review) { answeredRef.current += 1; syncUnsaved(); }
+      if (!pending.review) {
+        answeredRef.current += 1;
+        dirtySeqRef.current.set(pending.item_key, answeredRef.current);
+        syncUnsaved();
+      }
       const { question, value } = pending;
       const correctText = correctAnswerText(question, verdict);
       const articleUrl = safeQuizLink(question.article_url);
@@ -733,7 +755,25 @@ export function QuizPlayer() {
         return;
       }
       if (statusCode === 409 && code === 'grammar_reset_stale') {
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        setCheckState('idle');
+        setCheckError('');
+        setPendingValue(undefined);
         scope.outbox?.observeFailure(error);
+        unavailable(scope, 'Tiến độ của lượt này đã được làm lại. Hãy mở lại bài trước khi tiếp tục.');
+        return;
+      }
+      if (statusCode === 409 && (code === 'grammar_revision_mismatch' || code === 'grammar_text_match_policy_required')) {
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        unavailable(scope, REFRESH_REQUIRED_COPY, false, true);
+        return;
+      }
+      if (statusCode === 409 && (code === 'client_id_conflict' || code === 'check_not_for_course')) {
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        unavailable(scope, code === 'check_not_for_course' ? 'Bài học này không dùng chấm từng câu. Hãy mở lại từ lớp học.' : 'Lượt trả lời không còn khớp. Hãy mở lại bài để tiếp tục.', true);
         return;
       }
       if (statusCode === 409 && (code === 'session_ended' || !code)) {

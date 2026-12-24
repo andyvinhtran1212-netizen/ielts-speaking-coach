@@ -216,7 +216,7 @@ export function QuizRoom(props: QuizRoomProps) {
           {choice ? (
             <div className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
               {props.answerOrder.map((index) => {
-                const isCorrect = Boolean(feedback && index === (feedback.answer !== undefined ? feedback.answer : question.answer));
+                const isCorrect = Boolean(feedback && index === feedback.answer);
                 const isWrong = Boolean(feedback && feedback.value === index && !feedback.correct);
                 const isSelected = !feedback && checkBlocked && props.pendingValue === index;
                 return (
@@ -230,9 +230,9 @@ export function QuizRoom(props: QuizRoomProps) {
           {question.input === 'boolean' ? (
             <div className="qz-bool">
               {([['Đúng', true], ['Sai', false]] as const).map(([word, value]) => {
-                const expectedAnswer = feedback && feedback.answer !== undefined ? feedback.answer : question.answer;
-                const correctValue = expectedAnswer === 1 || expectedAnswer === true;
-                const isCorrect = Boolean(feedback && value === correctValue);
+                const hasAnswer = Boolean(feedback && feedback.answer !== undefined && feedback.answer !== null);
+                const correctValue = hasAnswer ? (feedback!.answer === 1 || feedback!.answer === true) : null;
+                const isCorrect = Boolean(hasAnswer && value === correctValue);
                 const isWrong = Boolean(feedback && feedback.value === value && !feedback.correct);
                 const isSelected = !feedback && checkBlocked && props.pendingValue === value;
                 return <button key={word} type="button" className={`qz-opt${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} aria-pressed={isSelected || undefined} disabled={isDisabledOption} onClick={() => props.onAnswer(value)}><span>{word}</span><span className="qz-opt__mark" aria-hidden="true">{isCorrect ? '✓' : isWrong ? '✗' : ''}</span></button>;
