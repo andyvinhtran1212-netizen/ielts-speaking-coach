@@ -1611,29 +1611,38 @@ _WRITING_PROMOTE_MAX_PROMOTED = 50
 def _adoptable_orphan_essay_id(
     sitting_id: str,
     task_type: str,
+    expected_text: str,
     *,
     excluded_ids: set[str],
-    older_than: datetime,
+    older_than: Optional[datetime],
 ) -> Optional[str]:
-    """Find an existing unlinked writing_essays row for (sitting_id, task_type)
-    created at least 5 minutes ago so crash recovery re-links instead of
-    creating a duplicate second row (Mục 856 Điều kiện 5)."""
+    """Find an existing unlinked pending writing_essays row for (sitting_id,
+    task_type) whose text matches the current submission so crash recovery
+    re-links instead of creating a duplicate second row (Mục 856 Điều kiện 5)."""
     rows = (
         supabase_admin.table("writing_essays")
-        .select("id, created_at")
+        .select("id, status, essay_text, created_at")
         .eq("sitting_id", str(sitting_id))
         .eq("task_type", task_type)
         .is_("deleted_at", "null")
         .execute()
     ).data or []
+    wanted_text = (expected_text or "").strip()
     candidates: list[tuple[str, str]] = []
     for row in rows:
         eid = row.get("id")
         if not eid or str(eid) in excluded_ids:
             continue
+        if row.get("status") != "pending":
+            continue
+        if (row.get("essay_text") or "").strip() != wanted_text:
+            continue
         created_ts = _parse_ts(row.get("created_at"))
-        if created_ts is not None and created_ts <= older_than:
-            candidates.append((created_ts.isoformat(), str(eid)))
+        if older_than is not None:
+            if created_ts is None or created_ts > older_than:
+                continue
+        sort_key = created_ts.isoformat() if created_ts is not None else ""
+        candidates.append((sort_key, str(eid)))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0])
@@ -1644,6 +1653,7 @@ def _promote_writing_essays(
     sitting_id: str,
     *,
     now: Optional[datetime] = None,
+    adopt_any_age: bool = False,
 ) -> None:
     """Turn a submitted Writing section's raw JSON (writing_submission) into
     real writing_essays rows — the SAME rows grade.html/queue.html already
@@ -1713,8 +1723,9 @@ def _promote_writing_essays(
             adopted_id = _adoptable_orphan_essay_id(
                 sitting_id,
                 prompt["task_type"],
+                d["text"],
                 excluded_ids=excluded_ids,
-                older_than=orphan_cutoff,
+                older_than=None if adopt_any_age else orphan_cutoff,
             )
             if adopted_id is not None:
                 essay_id = adopted_id
@@ -4392,6 +4403,7 @@ def reap_unpromoted_writing_sittings(
         return bool(((sub.get(task) or {}).get("text") or "").strip())
 
     candidates: list[tuple[dict, list[str]]] = []
+    old_candidates: list[str] = []
     for row in rows:
         if row.get("status") in ("void", "released"):
             continue
@@ -4405,23 +4417,24 @@ def reap_unpromoted_writing_sittings(
             continue
         if submitted_ts > grace_cutoff:
             continue
-        if submitted_ts < lookback_cutoff:
-            summary["skipped_old"] += 1
-            continue
         sub = row.get("writing_submission") or {}
         needs = [
             task for task, col in (("task1", "essay_task1_id"), ("task2", "essay_task2_id"))
             if _has_text(sub, task) and not row.get(col)
         ]
-        if needs:
-            candidates.append((row, needs))
+        if not needs:
+            continue
+        if submitted_ts < lookback_cutoff:
+            old_candidates.append(str(row["id"]))
+            continue
+        candidates.append((row, needs))
 
-    if candidates:
-        cand_ids = [str(r["id"]) for r, _ in candidates]
-        manual_writing: set[str] = set()
+    review_check_ids = [str(r["id"]) for r, _ in candidates] + old_candidates
+    manual_writing: set[str] = set()
+    if review_check_ids:
         try:
-            for i in range(0, len(cand_ids), _ID_CHUNK):
-                chunk = cand_ids[i:i + _ID_CHUNK]
+            for i in range(0, len(review_check_ids), _ID_CHUNK):
+                chunk = review_check_ids[i:i + _ID_CHUNK]
                 for rvw in _paged(
                     lambda c=chunk: supabase_admin.table("mock_exam_reviews")
                     .select("sitting_id, final_bands")
@@ -4435,6 +4448,9 @@ def reap_unpromoted_writing_sittings(
             logger.exception("[retake-reaper] unpromoted writing review lookup failed")
             return {**summary, "read_failed": True}
 
+    summary["skipped_old"] = sum(1 for sid in old_candidates if sid not in manual_writing)
+
+    if candidates:
         failed_ids: list[str] = []
         for row, needs in candidates:
             if summary["promoted"] >= limit:
@@ -4442,7 +4458,7 @@ def reap_unpromoted_writing_sittings(
             sid = str(row["id"])
             if sid in manual_writing:
                 continue
-            _promote_writing_essays(sid, now=current)
+            _promote_writing_essays(sid, now=current, adopt_any_age=True)
             after = get_sitting(sid) or {}
             still_missing = [
                 task for task in needs

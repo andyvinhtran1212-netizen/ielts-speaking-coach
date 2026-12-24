@@ -311,12 +311,28 @@ def test_exclusions_14d_lookback_and_failed_does_not_starve_limit(monkeypatch, c
             "writing_submission": {"task1": {"text": "PRIVATE_ESSAY_SHOULD_NOT_LOG"}},
             "essay_task1_id": None, "essay_task2_id": None,
         },
-        # 2) Older than 14 days — counted and logged, NOT promoted.
+        # 2) Older than 14 days & still missing essay — counted and logged, NOT promoted.
         {
             "id": "s-old", "mock_exam_id": "ex1", "user_id": "u1", "status": "lrw_submitted",
             "assigned_skills": ["writing"], "writing_submitted_at": (t0 - timedelta(days=15)).isoformat(),
             "writing_not_applicable_at": None,
             "writing_submission": {"task1": {"text": "Old essay"}},
+            "essay_task1_id": None, "essay_task2_id": None,
+        },
+        # 2b) Older than 14 days & already promoted — must NOT be counted in skipped_old (M3).
+        {
+            "id": "s-old-done", "mock_exam_id": "ex1", "user_id": "u1", "status": "lrw_submitted",
+            "assigned_skills": ["writing"], "writing_submitted_at": (t0 - timedelta(days=20)).isoformat(),
+            "writing_not_applicable_at": None,
+            "writing_submission": {"task1": {"text": "Old essay done"}},
+            "essay_task1_id": "e-old-done", "essay_task2_id": None,
+        },
+        # 2c) Older than 14 days & manual Writing band entered — must NOT be counted in skipped_old (M3).
+        {
+            "id": "s-old-manual", "mock_exam_id": "ex1", "user_id": "u1", "status": "lrw_submitted",
+            "assigned_skills": ["writing"], "writing_submitted_at": (t0 - timedelta(days=21)).isoformat(),
+            "writing_not_applicable_at": None,
+            "writing_submission": {"task1": {"text": "Old manual essay"}},
             "essay_task1_id": None, "essay_task2_id": None,
         },
         # 3) Too recent (<5m) — skipped.
@@ -360,7 +376,10 @@ def test_exclusions_14d_lookback_and_failed_does_not_starve_limit(monkeypatch, c
             "essay_task1_id": None, "essay_task2_id": None,
         },
     ]
-    tables["mock_exam_reviews"] = [{"sitting_id": "s-manual", "final_bands": {"writing": 6.5}}]
+    tables["mock_exam_reviews"] = [
+        {"sitting_id": "s-manual", "final_bands": {"writing": 6.5}},
+        {"sitting_id": "s-old-manual", "final_bands": {"writing": 7.0}},
+    ]
     db = _FakeDB(tables, now_iso=t0.isoformat())
     _wire(monkeypatch, db, exams)
 
@@ -401,3 +420,93 @@ def test_read_failure_and_retake_reaper_isolation(monkeypatch):
     out = svc.reap_expired_retake_sittings()
     assert ran == ["reconcile", "retire"]
     assert out["read_failed"] is True
+
+
+def test_m1_m2_orphan_age_status_and_content_guards(monkeypatch):
+    t0 = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+    # M1: writing_submitted_at is 6m old, orphan created only 1s ago -> sweep adopts it!
+    tables, exams = _base_tables(t0)
+    tables["writing_essays"] = [
+        {
+            "id": "e-recent-orphan", "sitting_id": "s1", "task_type": "task1_academic",
+            "status": "pending", "essay_text": "Secret essay text for student Alice.",
+            "deleted_at": None, "created_at": (t0 - timedelta(seconds=1)).isoformat(),
+        }
+    ]
+    db = _FakeDB(tables, now_iso=t0.isoformat())
+    _wire(monkeypatch, db, exams)
+    res = svc.reap_unpromoted_writing_sittings(now=t0)
+    assert res == {"promoted": 1, "failed": 0, "skipped_old": 0}
+    assert len(db.tables["writing_essays"]) == 1
+    assert db.tables["mock_exam_sittings"][0]["essay_task1_id"] == "e-recent-orphan"
+
+    # M2: unlinked essay that is NOT pending or has mismatched essay_text must NOT be adopted.
+    tables2, exams2 = _base_tables(t0)
+    tables2["writing_essays"] = [
+        {
+            "id": "e-graded-old", "sitting_id": "s1", "task_type": "task1_academic",
+            "status": "graded", "essay_text": "Secret essay text for student Alice.",
+            "deleted_at": None, "created_at": (t0 - timedelta(minutes=10)).isoformat(),
+        },
+        {
+            "id": "e-diff-text", "sitting_id": "s1", "task_type": "task1_academic",
+            "status": "pending", "essay_text": "Different earlier draft.",
+            "deleted_at": None, "created_at": (t0 - timedelta(minutes=10)).isoformat(),
+        },
+    ]
+    db2 = _FakeDB(tables2, now_iso=t0.isoformat())
+    _wire(monkeypatch, db2, exams2)
+    res2 = svc.reap_unpromoted_writing_sittings(now=t0)
+    assert res2 == {"promoted": 1, "failed": 0, "skipped_old": 0}
+    linked_id = db2.tables["mock_exam_sittings"][0]["essay_task1_id"]
+    assert linked_id not in ("e-graded-old", "e-diff-text")
+
+
+def test_m4_midflight_void_concurrent_loser_and_read_failed_dict(monkeypatch):
+    t0 = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+
+    # M4(a): sitting flips to 'void' AFTER initial read and right BEFORE link UPDATE.
+    tables_v, exams_v = _base_tables(t0)
+    db_v = _FakeDB(tables_v, now_iso=t0.isoformat())
+    _wire(monkeypatch, db_v, exams_v)
+    orig_create = essay_service.create_essay_row_only
+
+    def _create_then_void(data, admin_id):
+        out = orig_create(data=data, admin_id=admin_id)
+        db_v.tables["mock_exam_sittings"][0]["status"] = "void"
+        return out
+
+    monkeypatch.setattr(essay_service, "create_essay_row_only", _create_then_void)
+    svc._promote_writing_essays("s1", now=t0)
+    assert db_v.tables["mock_exam_sittings"][0]["essay_task1_id"] is None
+    assert db_v.tables["writing_essays"] == []
+
+    # M4(b): concurrent winner links 'e-winner' right BEFORE our link UPDATE -> loser deletes only its own row.
+    tables_r, exams_r = _base_tables(t0)
+    tables_r["writing_essays"] = [
+        {"id": "e-winner", "sitting_id": "s1", "task_type": "task1_academic", "status": "pending", "essay_text": "w", "deleted_at": None}
+    ]
+    db_r = _FakeDB(tables_r, now_iso=t0.isoformat())
+    _wire(monkeypatch, db_r, exams_r)
+    orig_create_r = essay_service.create_essay_row_only
+
+    def _create_then_other_wins(data, admin_id):
+        out = orig_create_r(data=data, admin_id=admin_id)
+        db_r.tables["mock_exam_sittings"][0]["essay_task1_id"] = "e-winner"
+        return out
+
+    monkeypatch.setattr(essay_service, "create_essay_row_only", _create_then_other_wins)
+    svc._promote_writing_essays("s1", now=t0)
+    assert db_r.tables["mock_exam_sittings"][0]["essay_task1_id"] == "e-winner"
+    assert [r["id"] for r in db_r.tables["writing_essays"]] == ["e-winner"]
+
+    # M4(c): reap_unpromoted_writing_sittings returning read_failed=True dict (no exception) propagates via _done.
+    monkeypatch.setattr(svc, "reconcile_stalled_sittings", lambda: None)
+    monkeypatch.setattr(svc, "retire_abandoned_sittings", lambda: None)
+    monkeypatch.setattr(
+        svc,
+        "reap_unpromoted_writing_sittings",
+        lambda: {"promoted": 0, "failed": 0, "skipped_old": 0, "read_failed": True},
+    )
+    monkeypatch.setattr(svc, "_paged", lambda _fn: [])
+    assert svc.reap_expired_retake_sittings().get("read_failed") is True
