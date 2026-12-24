@@ -107,7 +107,7 @@ export default {
       body: { renderer_affinity: 'next' },
     },
     { method: 'POST', path: `/api/writing/my-assignments/${ASSIGNMENT}/start` },
-    { method: 'PATCH', path: `/api/writing/my-assignments/${ASSIGNMENT}/draft`, body: { draft_text: ESSAY } },
+    { method: 'PATCH', path: `/api/writing/my-assignments/${ASSIGNMENT}/draft`, body: { draft_text: ESSAY, base_updated_at: null } },
     // `char_count` là trường BẮT BUỘC của backend (`PasteLog`, `Field(..., ge=0)`),
     // nên bản port quên nó sẽ ăn 422 — nhưng cổng chỉ kiểm `blocked` thì vẫn
     // xanh. Ghim cả hai: `blocked: false` khoá đúng NHÁNH GIỮA (ghi nhật ký mà

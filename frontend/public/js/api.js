@@ -119,11 +119,15 @@
   // Token của lần lấy gần nhất. Giữ lại CHỈ để phục vụ đường `keepalive` —
   // xem ghi chú ở `_apiRequest`.
   var _lastToken = null;
+  // Chủ của `_lastToken`: lượt `keepalive` có nêu tài khoản được so với chủ của
+  // đúng token nó sắp mang, không phải chờ (LESSON-FLUSH-ACCOUNT-1).
+  var _lastTokenOwner = null;
 
   async function _getAuthToken() {
     if (!_sb) return null;
     var result = await _sb.auth.getSession();
     _lastToken = result.data.session ? result.data.session.access_token : null;
+    _lastTokenOwner = _sessionOwnerFromResult(result);
     return _lastToken;
   }
 
@@ -272,13 +276,18 @@
     }
 
     var token;
-    if (opts && opts.assertSessionOwner) {
+    if (opts && opts.assertSessionOwner && !(opts.keepalive && _lastToken !== null)) {
       // Bind owner and credential to one snapshot, immediately before dispatch.
       var sessionResult = _sb ? await _sb.auth.getSession() : null;
       var session = sessionResult && sessionResult.data && sessionResult.data.session;
-      opts.assertSessionOwner(session && session.access_token && session.user ? session.user.id : null);
+      var owner = _sessionOwnerFromResult(sessionResult);
+      opts.assertSessionOwner(owner);
       token = session.access_token;
+      // Lượt `keepalive` sau đó phải mang token mới này, không phải token lúc mở trang.
+      _lastToken = token;
+      _lastTokenOwner = owner;
     } else {
+      if (opts && opts.assertSessionOwner) opts.assertSessionOwner(_lastTokenOwner);
       token = (opts && opts.keepalive && _lastToken !== null)
         ? _lastToken
         : await _getAuthToken();
@@ -496,7 +505,7 @@
     /** @template T @param {string} path @param {*} [body] @param {Record<string,string>} [hdrs] @param {*} [opts] @returns {Promise<T>} */
     deleteWith: function (path, body, hdrs, opts) { return _apiRequest('DELETE', path, body, false, hdrs, opts); },
     // U-07: sign-out drops the keepalive token so no later request reuses it.
-    clearAuthCache: function () { _lastToken = null; },
+    clearAuthCache: function () { _lastToken = null; _lastTokenOwner = null; },
   };
 
   // Expose only what the page scripts need

@@ -4,10 +4,13 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { anonymousReadingScope, createCoreOperationTransport, coreOperationHeaders, clearCoreOperationIntents } from '../lib/core-operation-intent.mjs';
+import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../lib/learner-tab-drafts.mjs';
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
+import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
+import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -28,6 +31,8 @@ function actualHandler(file, name, scope) {
     examRoomRef: { current: false },
     nonRoomCanSubmitRef: { current: () => true },
     nonRoomSubmittingRef: { current: false },
+    submitOwnerRef: { current: null },
+    readAttemptStatus: async () => ({ status: 'unknown' }),
     ...scope,
   };
   const source = readFileSync(new URL(files[file], import.meta.url), 'utf8');
@@ -149,6 +154,8 @@ test('actual Writing draft uses the exact textarea snapshot and preserves retry 
     hideDraftSaveError: () => { saveError.shown = false; saveError.text = ''; },
     // R119: the tab-local copy is covered in tests/react/writing-local-draft.test.tsx.
     settleModalLocalDraft() {},
+    // Item 703: ordering is covered in tests/react/writing-draft-serial.test.tsx.
+    writingDraftQueue: createDraftQueue(), saveDraftRevision, DRAFT_SAVE_TIMEOUT_MS: 30_000, clearTimeout() {},
     window: { api: { patchWith: async (path, body, headers) => {
       calls.push({ path, body, headers });
       if (calls.length === 1) throw new Error('offline');
@@ -157,14 +164,14 @@ test('actual Writing draft uses the exact textarea snapshot and preserves retry 
   };
   // These transport contracts run after the workspace has loaded, not while
   // the shared modal is still waiting for another assignment's admission.
-  const ms = { assignmentId: h.attempt.attempt_id, accountId: h.user.id, workspaceReady: true, openGeneration: 1, dead: false };
+  const ms = { assignmentId: h.attempt.attempt_id, accountId: h.user.id, workspaceReady: true, openGeneration: 1, dead: false, draftBase: '2026-12-23T10:00:00.123456+00:00' };
   await actualHandler('writing', 'saveDraft', scope)(ms);
   assert.deepEqual(saveError, { shown: true, text: 'Không lưu được bản nháp: offline' });
   assert.equal(textarea.value, 'My exact essay text', 'a failed save must not touch the learner text');
   await actualHandler('writing', 'saveDraft', { ...scope, coreOperationRequest: harnessTransport(h) })(ms);
   assert.deepEqual(saveError, { shown: false, text: '' }, 'a successful retry clears the save error');
   assert.deepEqual(calls[0], calls[1]);
-  assert.deepEqual(calls[0].body, { draft_text: textarea.value });
+  assert.deepEqual(calls[0].body, { draft_text: textarea.value, base_updated_at: ms.draftBase });
   assert.ok(!JSON.stringify([...h.rows]).includes(textarea.value));
 });
 
@@ -197,7 +204,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   try {
     const submit = actualHandler('writing', 'submitFromModal', {
       $: id => id === 'modal-essay-textarea' ? { value: 'Unsaved new editor text' } : null,
-      hideSpellPanel() {}, showSubmissionNotice() {}, coreOperationHeaders,
+      hideSpellPanel() {}, showSubmissionNotice() {}, coreOperationHeaders, writingDraftQueue: createDraftQueue(),
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
@@ -262,6 +269,8 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     // EXAMROOM-0066 FR-035 (R162): the exam-room copy sweep runs on window.localStorage, absent here.
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
     clearForeignLearnerV2Hints, clearLearnerV2Hints,
+    clearUnsentGrammarAnswers, // no window here: it clears nothing (tests/react/auth-grammar-lesson-unsent.test.tsx)
+    clearGrammarDrafts, // the same
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
     setUser() {}, setStatus: value => states.push(value) });
