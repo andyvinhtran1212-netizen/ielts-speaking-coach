@@ -1,0 +1,1087 @@
+'use client';
+
+// MOCKORG-0086 T034 — Nhánh 1 (mục 841 · D-1067): `/admin/mock-tests/[examId]`.
+// Covers Đề, Thí sinh, Theo dõi (live & self_paced), and Nhật ký.
+// Tabs belonging to Nhánh 2 (Chấm, Phân tích, Trả kết quả) link to existing
+// legacy screens so no tab is ever blank. Note: no `AdminKyThiChiTiet` design
+// sheet exists yet; behavior follows FR-145…FR-151.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { messageOf } from '@/components/admin-directory-ui';
+import { Button, ConfirmDialog, Dialog, Notice, PageState, Tabs, TextArea, TextField } from '@/components/ui';
+import {
+  clockSeconds,
+  filterLiveStudents,
+  liveStudentNeedsAttention,
+  nextConfiguredSection,
+} from '@/lib/admin-mock-live-model.mjs';
+import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
+import {
+  activeSelfPacedSection,
+  canAddExtraTime,
+  DETAIL_TABS,
+  formatClock,
+  formatVnDateTime,
+  formatVnTime,
+  isConflictError,
+  legacyConsoleHref,
+  normalizeAudienceItems,
+  normalizeDetailLiveSnapshot,
+  normalizeEvents,
+  resolveDetailTab,
+  SECTION_LABELS,
+  SELF_PACED_STATUS_LABELS,
+  selfPacedStudentStatus,
+  type AudienceItem,
+  type DetailTabId,
+  type HumanizedEvent,
+} from '@/lib/mock-exam-detail-model.mjs';
+import {
+  MODE_LABELS,
+  normalizeOrgExamList,
+  SKILL_NAMES,
+  stateLabel,
+  whenCopy,
+  type OrgExam,
+} from '@/lib/mock-exam-org-model.mjs';
+
+import styles from './mock-exam-detail.module.css';
+
+type LiveSectionCell = {
+  state: string;
+  answered: number | null;
+  total: number | null;
+  submittedAt: string | null;
+  lastActivityAt: string | null;
+  live: boolean;
+  stalled: boolean;
+};
+
+type LiveStudent = {
+  userId: string | null;
+  studentName: string;
+  sittingId: string | null;
+  status: string;
+  started: boolean;
+  inRoster: boolean;
+  needsRetest: boolean;
+  assignedSkills: string[] | null;
+  sections: Record<string, LiveSectionCell>;
+  speaking: { required: boolean; count: number; completedAt: string | null };
+  integrity: { blurCount: number; blurSeconds: number; offlineEvents: number; resumes: number };
+};
+
+type LiveSnapshot = {
+  exam: {
+    id: string;
+    code: string;
+    title: string;
+    examMode: string;
+    mode: 'live' | 'self_paced';
+    status: string;
+    isOpen: boolean;
+    activeSection: string;
+    collectedSection: string | null;
+    collectionSweepCompletedSection: string | null;
+    sectionTimeLeftSeconds: number | null;
+    configuredSections: string[];
+  };
+  roster: { expected: number | null; started: number; notStarted: string[]; offRoster: string[] };
+  sections: Record<string, { submitted: number; working: number; absent: number; missed: number; expected: number }>;
+  students: LiveStudent[];
+  serverTime: string | null;
+};
+
+type ConfirmAction =
+  | { kind: 'open'; next: boolean }
+  | { kind: 'collect'; section: string; pending: number }
+  | { kind: 'advance'; next: string; pending: number }
+  | { kind: 'recollect'; section: string };
+
+type NoticeState = { kind: 'success' | 'warning' | 'error'; text: string };
+type ExtraTimeTarget = { sittingId: string; studentName: string; section: string };
+type VoidTarget = { sittingId: string; studentName: string };
+
+const LIVE_FILTERS = [
+  ['all', 'Tất cả'],
+  ['working', 'Đang làm'],
+  ['problem', 'Cần chú ý'],
+  ['absent', 'Chưa vào'],
+] as const;
+
+function integritySummary(student: LiveStudent): string {
+  const bits: string[] = [];
+  if (student.integrity.blurCount) bits.push(`rời tab ${student.integrity.blurCount}×`);
+  if (student.integrity.offlineEvents) bits.push(`mất kết nối ${student.integrity.offlineEvents}×`);
+  if (student.integrity.resumes) bits.push(`vào lại ${student.integrity.resumes}×`);
+  return bits.join(' · ');
+}
+
+function renderSectionProgress(cell: LiveSectionCell | undefined) {
+  if (!cell) return <span className={styles.sub}>—</span>;
+  if (cell.state === 'absent') return <span className={styles.sub}>Chưa vào</span>;
+  if (cell.state === 'waiting') return <span className={styles.sub}>Chờ mở</span>;
+  if (cell.state === 'missed') return <span className={styles.flag}>Chưa thu</span>;
+  if (cell.state === 'submitted') return <span>Đã nộp · {formatVnTime(cell.submittedAt)}</span>;
+  if (!cell.live) return <span>Đang làm · chưa có tín hiệu</span>;
+  return (
+    <span>
+      {cell.answered == null ? '—' : cell.answered}
+      {cell.total ? `/${cell.total}` : ''}
+      {cell.answered === 0 && <b className={styles.flag}>trắng</b>}
+      {cell.answered !== 0 && cell.stalled && <b className={styles.flag}>đứng yên</b>}
+      {cell.lastActivityAt && <span className={styles.sub}>Lưu gần nhất: {formatVnTime(cell.lastActivityAt)}</span>}
+    </span>
+  );
+}
+
+function examPaperSummary(exam: OrgExam) {
+  return ([
+    { id: 'listening', label: 'Listening', present: Boolean(exam.listeningTestId) },
+    { id: 'reading', label: 'Reading', present: Boolean(exam.readingTestId) },
+    { id: 'writing', label: 'Writing', present: Boolean(exam.writingTask1PromptId || exam.writingTask2PromptId) },
+    { id: 'speaking', label: 'Speaking', present: exam.hasSpeakingPaper },
+  ] as const).filter((item) => exam.skills.includes(item.id));
+}
+
+export function MockExamDetail({ examId, initialTab }: { examId: string; initialTab?: string }) {
+  const [exam, setExam] = useState<OrgExam | null>(null);
+  const [examError, setExamError] = useState('');
+  const [examLoading, setExamLoading] = useState(true);
+  const [tab, setTab] = useState<DetailTabId>(() => resolveDetailTab(initialTab, null));
+  const tabPinnedRef = useRef(Boolean(initialTab && DETAIL_TABS.some((t) => t.id === initialTab)));
+
+  const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [staleError, setStaleError] = useState('');
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [filter, setFilter] = useState('all');
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const clockAnchorRef = useRef<{ seconds: number | null; at: number } | null>(null);
+
+  const [audience, setAudience] = useState<AudienceItem[] | null>(null);
+  const [audienceError, setAudienceError] = useState('');
+  const [audienceLoading, setAudienceLoading] = useState(false);
+
+  const [events, setEvents] = useState<HumanizedEvent[] | null>(null);
+  const [eventsError, setEventsError] = useState('');
+  const [eventsLoading, setEventsLoading] = useState(false);
+
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [busyKey, setBusyKey] = useState('');
+  const busyRef = useRef(false);
+  const liveRequestRef = useRef(0);
+  const snapshotRef = useRef<LiveSnapshot | null>(null);
+  snapshotRef.current = snapshot;
+
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [extraTarget, setExtraTarget] = useState<ExtraTimeTarget | null>(null);
+  const [extraSeconds, setExtraSeconds] = useState('300');
+  const [extraReason, setExtraReason] = useState('');
+  const [extraError, setExtraError] = useState('');
+  const [voidTarget, setVoidTarget] = useState<VoidTarget | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidError, setVoidError] = useState('');
+
+  const loadExam = useCallback(async () => {
+    setExamLoading(true);
+    setExamError('');
+    try {
+      const response = await window.api.get<unknown>('/admin/mock-exams');
+      const list = normalizeOrgExamList(response);
+      if (!list) throw new Error('Danh sách kỳ thi sai định dạng.');
+      const found = list.rows.find((row) => row.id === examId) || null;
+      if (!found) {
+        setExam(null);
+        setExamError('Không tìm thấy kỳ thi này.');
+        return;
+      }
+      setExam(found);
+      if (!tabPinnedRef.current) {
+        setTab(resolveDetailTab(initialTab, found.state));
+      }
+    } catch (caught) {
+      setExamError(messageOf(caught));
+    } finally {
+      setExamLoading(false);
+    }
+  }, [examId, initialTab]);
+
+  const loadLive = useCallback(async (silent = false): Promise<LiveSnapshot | null> => {
+    const req = ++liveRequestRef.current;
+    if (!silent) setLiveLoading(true);
+    try {
+      const raw = await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/live`);
+      const normalized = normalizeDetailLiveSnapshot(raw) as LiveSnapshot | null;
+      if (req !== liveRequestRef.current) return null;
+      if (!normalized || normalized.exam.id !== examId) {
+        throw new Error('Số liệu phòng thi sai định dạng hoặc không khớp kỳ thi.');
+      }
+      snapshotRef.current = normalized;
+      setSnapshot(normalized);
+      setStaleError('');
+      setLastUpdatedAt(normalized.serverTime || new Date().toISOString());
+      clockAnchorRef.current = { seconds: normalized.exam.sectionTimeLeftSeconds, at: Date.now() };
+      setClockNow(Date.now());
+      return normalized;
+    } catch (caught) {
+      if (req === liveRequestRef.current) {
+        setStaleError(messageOf(caught));
+      }
+      return null;
+    } finally {
+      if (req === liveRequestRef.current) setLiveLoading(false);
+    }
+  }, [examId]);
+
+  const loadAudience = useCallback(async () => {
+    setAudienceLoading(true);
+    setAudienceError('');
+    try {
+      const raw = await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/audience`);
+      const items = normalizeAudienceItems(raw);
+      if (!items) throw new Error('Danh sách thí sinh chưa đúng định dạng.');
+      setAudience(items);
+    } catch (caught) {
+      setAudienceError(messageOf(caught));
+    } finally {
+      setAudienceLoading(false);
+    }
+  }, [examId]);
+
+  const loadEvents = useCallback(async () => {
+    setEventsLoading(true);
+    setEventsError('');
+    try {
+      const raw = await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/events`);
+      const items = normalizeEvents(raw);
+      if (!items) throw new Error('Nhật ký kỳ thi chưa đúng định dạng.');
+      setEvents(items);
+    } catch (caught) {
+      setEventsError(messageOf(caught));
+    } finally {
+      setEventsLoading(false);
+    }
+  }, [examId]);
+
+  useEffect(() => {
+    void loadExam();
+  }, [loadExam]);
+
+  useEffect(() => {
+    if (!exam) return;
+    if (tab === 'theo-doi') void loadLive();
+    if (tab === 'thi-sinh') void loadAudience();
+    if (tab === 'nhat-ky') void loadEvents();
+  }, [exam, tab, loadLive, loadAudience, loadEvents]);
+
+  useEffect(() => {
+    if (!exam || tab !== 'theo-doi' || !autoRefresh) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !busyRef.current) void loadLive(true);
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, exam, loadLive, tab]);
+
+  useEffect(() => {
+    if (!snapshot || staleError || snapshot.exam.mode === 'self_paced'
+      || snapshot.exam.collectedSection === snapshot.exam.activeSection
+      || snapshot.exam.sectionTimeLeftSeconds == null) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [snapshot, staleError]);
+
+  const selectTab = (next: string) => {
+    const resolved = resolveDetailTab(next, exam?.state);
+    tabPinnedRef.current = true;
+    setTab(resolved);
+    setNotice(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', resolved);
+      window.history.replaceState(null, '', url.pathname + url.search);
+    }
+  };
+
+  const runLiveMutation = async (
+    key: string,
+    operation: () => Promise<unknown>,
+    postcondition: (next: LiveSnapshot) => boolean,
+    successText: string,
+  ): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusyKey(key);
+    setNotice(null);
+    let opError: unknown = null;
+    try {
+      try {
+        await operation();
+      } catch (caught) {
+        opError = caught;
+      }
+      const canonical = await loadLive();
+      if (!canonical) {
+        setNotice({
+          kind: 'error',
+          text: opError
+            ? `${messageOf(opError)} Chưa tải lại được số liệu để đối chiếu; không bấm lại cho tới khi cập nhật thành công.`
+            : 'Chưa xác nhận được trạng thái mới từ máy chủ. Hãy bấm “Cập nhật lại” trước khi thao tác tiếp.',
+        });
+        return false;
+      }
+      if (!opError && postcondition(canonical)) {
+        setNotice({ kind: 'success', text: successText });
+        return true;
+      }
+      if (opError && isConflictError(opError)) {
+        setNotice({
+          kind: 'warning',
+          text: `Trạng thái vừa thay đổi ở nơi khác (${messageOf(opError)}). Bảng đã được đọc lại theo dữ liệu thật trên máy chủ.`,
+        });
+        return false;
+      }
+      if (postcondition(canonical)) {
+        setNotice({ kind: 'success', text: `${successText} Máy chủ đã xác nhận dù phản hồi ban đầu bị gián đoạn.` });
+        return true;
+      }
+      setNotice({
+        kind: 'error',
+        text: opError ? messageOf(opError) : 'Máy chủ chưa xác nhận thay đổi vừa yêu cầu.',
+      });
+      return false;
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const executeConfirm = async () => {
+    const action = confirmAction;
+    if (!action || !snapshot || busyRef.current) return;
+    if (action.kind === 'open') {
+      const ok = await runLiveMutation(
+        'open',
+        () => window.api.post(`/admin/mock-exams/${encodeURIComponent(examId)}/open`, { is_open: action.next }),
+        (next) => next.exam.isOpen === action.next,
+        action.next ? 'Đã mở phòng thi.' : 'Đã đóng phòng thi.',
+      );
+      if (ok || !busyRef.current) setConfirmAction(null);
+      return;
+    }
+    if (action.kind === 'collect') {
+      const ok = await runLiveMutation(
+        'collect',
+        () => window.api.post(
+          `/admin/mock-exams/${encodeURIComponent(examId)}/collect?from_section=${encodeURIComponent(action.section)}`,
+          {},
+        ),
+        (next) => next.exam.activeSection === action.section && next.exam.collectedSection === action.section,
+        `Đã đóng phần ${SECTION_LABELS[action.section] || action.section} và xếp hàng thu bài.`,
+      );
+      if (ok || !busyRef.current) setConfirmAction(null);
+      return;
+    }
+    if (action.kind === 'advance') {
+      const ok = await runLiveMutation(
+        'advance',
+        () => window.api.post(`/admin/mock-exams/${encodeURIComponent(examId)}/advance`, {
+          from_section: snapshot.exam.activeSection,
+        }),
+        (next) => next.exam.activeSection === action.next,
+        `Đã bắt đầu phần ${SECTION_LABELS[action.next] || action.next}.`,
+      );
+      if (ok || !busyRef.current) setConfirmAction(null);
+      return;
+    }
+    const ok = await runLiveMutation(
+      `recollect:${action.section}`,
+      () => window.api.post(
+        `/admin/mock-exams/${encodeURIComponent(examId)}/collect?section=${encodeURIComponent(action.section)}&from_section=${encodeURIComponent(snapshot.exam.activeSection)}`,
+        {},
+      ),
+      () => true,
+      `Đã xếp hàng thu lại phần ${SECTION_LABELS[action.section] || action.section}.`,
+    );
+    if (ok || !busyRef.current) setConfirmAction(null);
+  };
+
+  const submitExtraTime = async () => {
+    if (!extraTarget || busyRef.current) return;
+    const trimmed = extraReason.trim();
+    const secs = Number(extraSeconds);
+    if (trimmed.length < 3) {
+      setExtraError('Cần ghi lý do cộng giờ (tối thiểu 3 ký tự).');
+      return;
+    }
+    if (!Number.isInteger(secs) || secs < 1 || secs > 3600) {
+      setExtraError('Số giây cộng thêm phải từ 1 đến 3600.');
+      return;
+    }
+    busyRef.current = true;
+    setBusyKey('extra-time');
+    setExtraError('');
+    setNotice(null);
+    try {
+      await window.api.post(`/admin/mock-exams/${encodeURIComponent(examId)}/extra-time`, {
+        sitting_id: extraTarget.sittingId,
+        section: extraTarget.section,
+        seconds: secs,
+        reason: trimmed,
+      });
+      await loadLive();
+      setNotice({
+        kind: 'success',
+        text: `Đã cộng ${Math.max(1, Math.round(secs / 60))} phút cho ${extraTarget.studentName}.`,
+      });
+      setExtraTarget(null);
+      setExtraReason('');
+    } catch (caught) {
+      const msg = messageOf(caught);
+      setExtraError(msg);
+      if (isConflictError(caught)) {
+        await loadLive();
+      }
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const submitVoid = async () => {
+    if (!voidTarget || busyRef.current) return;
+    const trimmed = voidReason.trim();
+    if (trimmed.length < 3) {
+      setVoidError('Cần ghi lý do huỷ lượt thi.');
+      return;
+    }
+    busyRef.current = true;
+    setBusyKey('void');
+    setVoidError('');
+    setNotice(null);
+    try {
+      await window.api.post(`/admin/mock-exams/sittings/${encodeURIComponent(voidTarget.sittingId)}/void`, {
+        reason: trimmed,
+      });
+      await loadLive();
+      setNotice({ kind: 'success', text: `Đã huỷ lượt thi của ${voidTarget.studentName}.` });
+      setVoidTarget(null);
+      setVoidReason('');
+    } catch (caught) {
+      setVoidError(messageOf(caught));
+      if (isConflictError(caught)) {
+        await loadLive();
+      }
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const isStale = Boolean(staleError);
+  const mode = snapshot?.exam.mode || exam?.mode || 'live';
+  const isSelfPaced = mode === 'self_paced';
+  const visibleStudents = useMemo(
+    () => (snapshot ? (filterLiveStudents(snapshot.students, filter) as LiveStudent[]) : []),
+    [snapshot, filter],
+  );
+  const filterCounts = useMemo(
+    () => Object.fromEntries(LIVE_FILTERS.map(([key]) => [key, snapshot ? filterLiveStudents(snapshot.students, key).length : 0])),
+    [snapshot],
+  );
+  const paused = Boolean(snapshot && !isSelfPaced && snapshot.exam.collectedSection === snapshot.exam.activeSection);
+  const collecting = Boolean(paused && snapshot?.exam.collectionSweepCompletedSection !== snapshot?.exam.activeSection);
+  const readyToAdvance = Boolean(snapshot && (
+    snapshot.exam.activeSection === 'not_started'
+    || (paused && snapshot.exam.collectionSweepCompletedSection === snapshot.exam.activeSection)
+  ));
+  const nextSection = snapshot ? nextConfiguredSection(snapshot.exam) : null;
+  const clockLeft = paused ? null : clockSeconds(clockAnchorRef.current, clockNow);
+  const problems = snapshot ? snapshot.students.filter(liveStudentNeedsAttention).length : 0;
+  const paperLocked = Boolean(exam && !['draft', 'scheduled'].includes(exam.state || ''));
+
+  if (examLoading) {
+    return (
+      <main className={styles.page}>
+        <PageState kind="loading" title="Đang tải kỳ thi…" />
+      </main>
+    );
+  }
+
+  if (examError || !exam) {
+    return (
+      <main className={styles.page}>
+        <a className={styles.backLink} href="/admin/mock-tests">← Danh sách kỳ thi</a>
+        <PageState
+          kind="error"
+          title="Chưa mở được kỳ thi"
+          body={examError || 'Không tìm thấy kỳ thi.'}
+          action={<Button variant="secondary" onClick={() => void loadExam()}>Thử lại</Button>}
+        />
+      </main>
+    );
+  }
+
+  return (
+    <main className={styles.page}>
+      <a className={styles.backLink} href="/admin/mock-tests">← Danh sách kỳ thi</a>
+
+      <header className={styles.head}>
+        <div>
+          <h1>{exam.title}</h1>
+          <div className={styles.meta}>
+            <span className={styles.badge}>{stateLabel(exam.state)}</span>
+            <span className={styles.badge}>{MODE_LABELS[exam.mode]}</span>
+            <span>{whenCopy(exam)}</span>
+          </div>
+        </div>
+        {!paperLocked && (
+          <Button variant="secondary" href={`/admin/mock-tests/${encodeURIComponent(exam.id)}/setup`}>
+            Sửa đề & lịch
+          </Button>
+        )}
+      </header>
+
+      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
+
+      <Tabs items={DETAIL_TABS} active={tab} label="Các phần của kỳ thi" onChange={selectTab}>
+        {tab === 'de' && (
+          <section className={styles.card}>
+            <h2>Đề thi</h2>
+            {paperLocked && (
+              <Notice kind="info">Đề đã khoá vì kỳ thi đã mở hoặc đã hoàn tất.</Notice>
+            )}
+            <ul className={styles.paperList}>
+              {examPaperSummary(exam).map((item) => (
+                <li key={item.id} className={styles.paperItem}>
+                  <strong>{item.label}</strong>
+                  <span className={styles.badge}>{item.present ? 'Đã gắn đề' : 'Chưa gắn đề'}</span>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.legend}>
+              Chế độ: {MODE_LABELS[exam.mode]} · {whenCopy(exam)}
+            </p>
+            {!paperLocked && (
+              <div>
+                <Button variant="secondary" href={`/admin/mock-tests/${encodeURIComponent(exam.id)}/setup?step=papers`}>
+                  Chỉnh đề thi
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'thi-sinh' && (
+          <section className={styles.card}>
+            <div className={styles.toolbar}>
+              <h2>Thí sinh</h2>
+              <div className={styles.toolbarGroup}>
+                <Button variant="secondary" onClick={() => void loadAudience()} disabled={audienceLoading}>
+                  Tải lại
+                </Button>
+                {!paperLocked && (
+                  <Button variant="secondary" href={`/admin/mock-tests/${encodeURIComponent(exam.id)}/setup?step=audience`}>
+                    Sửa danh sách
+                  </Button>
+                )}
+              </div>
+            </div>
+            {audienceLoading && <PageState kind="loading" title="Đang tải danh sách thí sinh…" />}
+            {audienceError && (
+              <Notice kind="warning" title="Chưa đọc được danh sách thí sinh">
+                {audienceError}
+              </Notice>
+            )}
+            {!audienceLoading && !audienceError && audience && audience.length === 0 && (
+              <p className={styles.empty}>Chưa có thí sinh nào trong danh sách của kỳ thi này.</p>
+            )}
+            {!audienceLoading && !audienceError && audience && audience.length > 0 && (
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Học viên</th>
+                      <th scope="col">Nguồn</th>
+                      <th scope="col">Kỹ năng</th>
+                      <th scope="col">Trạng thái chọn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {audience.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <strong>{item.name}</strong>
+                          {item.excludedReason && <span className={styles.sub}>{item.excludedReason}</span>}
+                        </td>
+                        <td>{item.source}</td>
+                        <td>
+                          {item.skills.length
+                            ? item.skills.map((s) => SKILL_NAMES[s as keyof typeof SKILL_NAMES] || s).join(', ')
+                            : 'Theo đề'}
+                        </td>
+                        <td>{item.selected ? 'Được chọn' : 'Đã bỏ chọn'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'theo-doi' && (
+          <section className={styles.card}>
+            <div className={styles.toolbar}>
+              <div className={styles.toolbarGroup}>
+                <h2>Theo dõi</h2>
+                {lastUpdatedAt && (
+                  <span className={styles.legend}>
+                    Số liệu cuối lúc {formatVnDateTime(lastUpdatedAt)}
+                  </span>
+                )}
+              </div>
+              <div className={styles.toolbarGroup}>
+                <label className={styles.checkLabel}>
+                  <input
+                    type="checkbox"
+                    checked={autoRefresh}
+                    onChange={(event) => setAutoRefresh(event.target.checked)}
+                  />
+                  Tự cập nhật (5s)
+                </label>
+                <Button
+                  variant="secondary"
+                  onClick={() => void loadLive()}
+                  disabled={liveLoading || Boolean(busyKey)}
+                >
+                  Cập nhật lại
+                </Button>
+              </div>
+            </div>
+
+            {isStale && (
+              <Notice kind="error" title="Mất kết nối số liệu phòng thi">
+                {snapshot
+                  ? `Số liệu cuối lúc ${formatVnDateTime(lastUpdatedAt)}. Bảng đã làm mờ và mọi điều khiển đang khoá cho tới khi cập nhật lại thành công. (${staleError})`
+                  : staleError}
+              </Notice>
+            )}
+
+            {liveLoading && !snapshot && <PageState kind="loading" title="Đang tải phòng thi…" />}
+
+            {snapshot && (
+              <>
+                {!isSelfPaced && (
+                  <div className={styles.controlBar} aria-label="Điều khiển giám thị">
+                    <div className={styles.clockBlock}>
+                      <span className={styles.clockLabel}>
+                        {isStale
+                          ? 'Mất kết nối · đồng hồ tạm dừng hiển thị'
+                          : collecting
+                            ? `Đang thu ${SECTION_LABELS[snapshot.exam.activeSection] || snapshot.exam.activeSection}…`
+                            : paused
+                              ? `Đã thu ${SECTION_LABELS[snapshot.exam.activeSection] || snapshot.exam.activeSection}`
+                              : `Còn lại · ${SECTION_LABELS[snapshot.exam.activeSection] || snapshot.exam.activeSection}`}
+                      </span>
+                      <strong className={styles.clock}>{formatClock(clockLeft)}</strong>
+                    </div>
+                    <div className={styles.toolbarGroup}>
+                      <Button
+                        variant="secondary"
+                        disabled={Boolean(busyKey) || isStale}
+                        onClick={() => setConfirmAction({ kind: 'open', next: !snapshot.exam.isOpen })}
+                      >
+                        {snapshot.exam.isOpen ? 'Đóng phòng' : 'Mở phòng'}
+                      </Button>
+                      {snapshot.exam.activeSection !== 'done'
+                        && snapshot.exam.activeSection !== 'not_started'
+                        && !paused && (
+                          <Button
+                            disabled={Boolean(busyKey) || isStale}
+                            onClick={() => setConfirmAction({
+                              kind: 'collect',
+                              section: snapshot.exam.activeSection,
+                              pending: snapshot.sections[snapshot.exam.activeSection]?.working || 0,
+                            })}
+                          >
+                            Thu bài ({snapshot.sections[snapshot.exam.activeSection]?.working || 0} đang làm)
+                          </Button>
+                        )}
+                      {nextSection && (
+                        <Button
+                          variant="secondary"
+                          disabled={Boolean(busyKey) || isStale || !readyToAdvance}
+                          onClick={() => setConfirmAction({
+                            kind: 'advance',
+                            next: nextSection,
+                            pending: snapshot.sections[snapshot.exam.activeSection]?.working || 0,
+                          })}
+                        >
+                          {collecting
+                            ? 'Đang thu bài…'
+                            : !readyToAdvance
+                              ? 'Thu bài trước'
+                              : `Bắt đầu ${SECTION_LABELS[nextSection] || nextSection}`}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {!isSelfPaced && snapshot.exam.configuredSections
+                  .filter((section) => (snapshot.sections[section]?.missed || 0) > 0)
+                  .map((section) => (
+                    <Notice key={section} kind="warning" title={`Còn ${snapshot.sections[section].missed} bài ${SECTION_LABELS[section] || section} chưa thu`}>
+                      <Button
+                        variant="danger"
+                        disabled={Boolean(busyKey) || isStale}
+                        onClick={() => setConfirmAction({ kind: 'recollect', section })}
+                      >
+                        Thu lại {SECTION_LABELS[section] || section}
+                      </Button>
+                    </Notice>
+                  ))}
+
+                <dl className={styles.summaryGrid}>
+                  <div>
+                    <dt>Danh sách</dt>
+                    <dd>{snapshot.roster.expected == null ? snapshot.students.length : snapshot.roster.expected}</dd>
+                  </div>
+                  <div>
+                    <dt>Đã vào thi</dt>
+                    <dd>{snapshot.roster.started}</dd>
+                  </div>
+                  <div>
+                    <dt>Cần chú ý</dt>
+                    <dd>{problems}</dd>
+                  </div>
+                  {snapshot.exam.configuredSections.map((section) => (
+                    <div key={section}>
+                      <dt>{SECTION_LABELS[section] || section}</dt>
+                      <dd>
+                        {snapshot.sections[section]?.submitted ?? 0}/{snapshot.sections[section]?.expected ?? 0}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+
+                <div className={styles.filters} role="group" aria-label="Lọc thí sinh">
+                  {LIVE_FILTERS.map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={styles.chip}
+                      aria-pressed={filter === key}
+                      disabled={isStale}
+                      onClick={() => setFilter(key)}
+                    >
+                      {label}
+                      <span>{filterCounts[key]}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  className={isStale ? `${styles.tableWrap} ${styles.staleWrap}` : styles.tableWrap}
+                  data-stale={isStale ? 'true' : 'false'}
+                  aria-disabled={isStale || undefined}
+                >
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th scope="col">Thí sinh</th>
+                        {snapshot.exam.configuredSections.map((section) => (
+                          <th key={section} scope="col">{SECTION_LABELS[section] || section}</th>
+                        ))}
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleStudents.length === 0 ? (
+                        <tr>
+                          <td colSpan={snapshot.exam.configuredSections.length + 3} className={styles.empty}>
+                            Không có thí sinh nào khớp bộ lọc.
+                          </td>
+                        </tr>
+                      ) : visibleStudents.map((student) => {
+                        const spStatus = isSelfPaced
+                          ? selfPacedStudentStatus(student, exam)
+                          : null;
+                        const activeSec = isSelfPaced
+                          ? activeSelfPacedSection(student, snapshot.exam.configuredSections)
+                          : null;
+                        const allowExtra = canAddExtraTime(mode, student, exam);
+                        const flags = integritySummary(student);
+                        return (
+                          <tr key={student.sittingId || student.userId || student.studentName}>
+                            <td>
+                              <strong>{student.studentName}</strong>
+                              {!student.inRoster && <span className={styles.flag}>ngoài DS</span>}
+                              {flags && <span className={styles.sub}>{flags}</span>}
+                            </td>
+                            {snapshot.exam.configuredSections.map((section) => (
+                              <td key={section}>{renderSectionProgress(student.sections[section])}</td>
+                            ))}
+                            <td>
+                              {isSelfPaced && spStatus ? (
+                                <>
+                                  <span className={styles.badge}>{SELF_PACED_STATUS_LABELS[spStatus]}</span>
+                                  {spStatus === 'in_progress' && activeSec && (
+                                    <span className={styles.sub}>
+                                      Đang làm {SECTION_LABELS[activeSec] || activeSec}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span>{mockSittingStatusLabel(student.status)}</span>
+                              )}
+                            </td>
+                            <td>
+                              {student.sittingId && (
+                                <div className={styles.rowActions}>
+                                  {allowExtra && activeSec && (
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={Boolean(busyKey) || isStale}
+                                      onClick={() => {
+                                        setExtraTarget({
+                                          sittingId: student.sittingId!,
+                                          studentName: student.studentName,
+                                          section: activeSec,
+                                        });
+                                        setExtraSeconds('300');
+                                        setExtraReason('');
+                                        setExtraError('');
+                                      }}
+                                    >
+                                      Cộng giờ…
+                                    </Button>
+                                  )}
+                                  {student.status !== 'released' && (
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={Boolean(busyKey) || isStale}
+                                      onClick={() => {
+                                        setVoidTarget({
+                                          sittingId: student.sittingId!,
+                                          studentName: student.studentName,
+                                        });
+                                        setVoidReason('');
+                                        setVoidError('');
+                                      }}
+                                    >
+                                      Huỷ lượt
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
+        {tab === 'cham' && (
+          <section className={styles.card}>
+            <h2>Chấm bài</h2>
+            <p className={styles.legend}>
+              Thẻ Chấm trong trang kỳ thi sẽ chuyển sang ở Nhánh 2 (dùng lại màn duyệt đã cập nhật). Hiện bạn mở bàn chấm hiện có tại đây.
+            </p>
+            <div>
+              <Button href={legacyConsoleHref(exam.id, 'review')}>Mở bàn chấm hiện có</Button>
+            </div>
+          </section>
+        )}
+
+        {tab === 'phan-tich' && (
+          <section className={styles.card}>
+            <h2>Phân tích sau thi</h2>
+            <p className={styles.legend}>
+              Thẻ Phân tích chi tiết sẽ được hoàn thiện ở Nhánh 2. Hiện bạn xem nhịp làm bài và bảng chấm trên màn cũ.
+            </p>
+            <div className={styles.toolbarGroup}>
+              <Button href="/admin/mock-pacing">Xem nhịp làm bài</Button>
+              <Button variant="secondary" href={legacyConsoleHref(exam.id, 'review')}>
+                Mở bảng kết quả cũ
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {tab === 'tra-ket-qua' && (
+          <section className={styles.card}>
+            <h2>Trả kết quả</h2>
+            <p className={styles.legend}>
+              Thẻ Trả kết quả tập trung sẽ có ở Nhánh 2. Hiện bạn dùng màn duyệt bài hiện có để công bố.
+            </p>
+            <div>
+              <Button href={legacyConsoleHref(exam.id, 'review')}>Mở màn duyệt & trả kết quả</Button>
+            </div>
+          </section>
+        )}
+
+        {tab === 'nhat-ky' && (
+          <section className={styles.card}>
+            <div className={styles.toolbar}>
+              <h2>Nhật ký kỳ thi</h2>
+              <Button variant="secondary" onClick={() => void loadEvents()} disabled={eventsLoading}>
+                Tải lại
+              </Button>
+            </div>
+            {eventsLoading && <PageState kind="loading" title="Đang tải nhật ký…" />}
+            {eventsError && (
+              <Notice kind="warning" title="Chưa đọc được nhật ký">
+                {eventsError}
+              </Notice>
+            )}
+            {!eventsLoading && !eventsError && events && events.length === 0 && (
+              <p className={styles.empty}>Chưa có hoạt động nào được ghi nhận.</p>
+            )}
+            {!eventsLoading && !eventsError && events && events.length > 0 && (
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Thời gian (giờ Việt Nam)</th>
+                      <th scope="col">Người thực hiện</th>
+                      <th scope="col">Nội dung</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {events.map((ev) => (
+                      <tr key={ev.id}>
+                        <td>{ev.time}</td>
+                        <td>{ev.actor}</td>
+                        <td>{ev.summary}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+      </Tabs>
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        tone={confirmAction?.kind === 'collect' || confirmAction?.kind === 'recollect' ? 'warning' : 'default'}
+        title={
+          confirmAction?.kind === 'open'
+            ? (confirmAction.next ? 'Mở phòng thi?' : 'Đóng phòng thi?')
+            : confirmAction?.kind === 'collect'
+              ? `Thu bài phần ${SECTION_LABELS[confirmAction.section] || confirmAction.section}?`
+              : confirmAction?.kind === 'advance'
+                ? `Bắt đầu phần ${SECTION_LABELS[confirmAction.next] || confirmAction.next}?`
+                : confirmAction?.kind === 'recollect'
+                  ? `Thu lại phần ${SECTION_LABELS[confirmAction.section] || confirmAction.section}?`
+                  : ''
+        }
+        body={
+          confirmAction?.kind === 'collect'
+            ? `Còn ${confirmAction.pending} thí sinh đang làm sẽ được thu tự động. Hành động này không hoàn tác được.`
+            : confirmAction?.kind === 'advance'
+              ? (confirmAction.pending ? `${confirmAction.pending} thí sinh chưa nộp phần hiện tại sẽ được thu tự động.` : 'Cả phòng sẽ chuyển sang phần tiếp theo.')
+              : undefined
+        }
+        confirmLabel={
+          confirmAction?.kind === 'open'
+            ? (confirmAction.next ? 'Xác nhận mở phòng' : 'Xác nhận đóng phòng')
+            : confirmAction?.kind === 'collect'
+              ? 'Xác nhận thu bài'
+              : confirmAction?.kind === 'advance'
+                ? 'Xác nhận bắt đầu'
+                : 'Xác nhận thu lại'
+        }
+        cancelLabel="Quay lại"
+        busy={Boolean(busyKey)}
+        onCancel={() => { if (!busyRef.current) setConfirmAction(null); }}
+        onConfirm={() => void executeConfirm()}
+      />
+
+      <Dialog
+        open={Boolean(extraTarget)}
+        size="md"
+        title={extraTarget ? `Cộng giờ cho ${extraTarget.studentName}` : 'Cộng giờ'}
+        busy={busyKey === 'extra-time'}
+        onClose={() => { if (!busyRef.current) setExtraTarget(null); }}
+        actions={(
+          <>
+            <Button variant="secondary" disabled={busyKey === 'extra-time'} onClick={() => setExtraTarget(null)}>
+              Huỷ
+            </Button>
+            <Button disabled={busyKey === 'extra-time'} onClick={() => void submitExtraTime()}>
+              {busyKey === 'extra-time' ? 'Đang gửi…' : 'Xác nhận cộng giờ'}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.dialogBody}>
+          <p className={styles.legend}>
+            Phần đang làm: <strong>{SECTION_LABELS[extraTarget?.section || ''] || extraTarget?.section}</strong>
+          </p>
+          <TextField
+            label="Số giây cộng thêm (1–3600)"
+            type="number"
+            min={1}
+            max={3600}
+            value={extraSeconds}
+            disabled={busyKey === 'extra-time'}
+            onChange={(value) => setExtraSeconds(value)}
+          />
+          <TextArea
+            label="Lý do (bắt buộc)"
+            rows={3}
+            maxLength={500}
+            value={extraReason}
+            disabled={busyKey === 'extra-time'}
+            onChange={(value) => setExtraReason(value)}
+          />
+          {extraError && <Notice kind="error">{extraError}</Notice>}
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(voidTarget)}
+        size="md"
+        title={voidTarget ? `Huỷ lượt thi của ${voidTarget.studentName}?` : 'Huỷ lượt thi'}
+        busy={busyKey === 'void'}
+        onClose={() => { if (!busyRef.current) setVoidTarget(null); }}
+        actions={(
+          <>
+            <Button variant="secondary" disabled={busyKey === 'void'} onClick={() => setVoidTarget(null)}>
+              Quay lại
+            </Button>
+            <Button variant="danger" disabled={busyKey === 'void'} onClick={() => void submitVoid()}>
+              {busyKey === 'void' ? 'Đang huỷ…' : 'Xác nhận huỷ lượt'}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.dialogBody}>
+          <TextArea
+            label="Lý do huỷ lượt (bắt buộc)"
+            rows={3}
+            maxLength={500}
+            value={voidReason}
+            disabled={busyKey === 'void'}
+            onChange={(value) => setVoidReason(value)}
+          />
+          {voidError && <Notice kind="error">{voidError}</Notice>}
+        </div>
+      </Dialog>
+    </main>
+  );
+}
