@@ -2821,7 +2821,7 @@ def _existing_grammar_give(cohort_id: str, request_id: str, fingerprint: str,
         return None
     assignment = rows[0]
     cfg = assignment.get("content_config") or {}
-    same_kind = (assignment.get("skill") == "course" if skill == "course" else (
+    same_kind = (assignment.get("skill") == skill if skill != "grammar" else (
         assignment.get("skill") == "grammar"
         and cfg.get("assignment_type") == "grammar_lesson"))
     if not same_kind or cfg.get("give_fingerprint") != fingerprint:
@@ -2895,19 +2895,19 @@ async def create_assignment(
     cohort = _require_cohort(cohort_id)
 
     course_give = body.skill == "course" and body.kind == "daily"
-    give_id = (str(body.give_request_id)
-               if body.grammar_lesson_id or (course_give and body.give_request_id)
-               else None)
+    # Bài khoá, ngữ pháp lẻ (có chỉ mục duy nhất) và mọi bài Speaking, Reading,
+    # Listening: bấm lại cùng thao tác mang cùng mã thì nhận lại biên nhận cũ.
+    give_id = str(body.give_request_id) if body.give_request_id else None
     fingerprint = None
     if give_id:
-        if course_give:
+        if not body.grammar_lesson_id:
             fingerprint = _course_give_fingerprint(body)
         else:
             _require_course_five(cohort_id)
             fingerprint = _grammar_give_fingerprint(body)
-        if course_give:
+        if not body.grammar_lesson_id:
             replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, "course")
+                _existing_grammar_give, cohort_id, give_id, fingerprint, body.skill)
         else:
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
         if replay:
@@ -2931,9 +2931,6 @@ async def create_assignment(
         due_date = _due_date_from_days(body.due_days)
     elif body.skill == "course":
         content_id, content_config = _resolve_course_bank(cohort_id, body)
-        if give_id:
-            content_config.update({"give_request_id": give_id,
-                                   "give_fingerprint": fingerprint})
     elif body.skill == "speaking":
         content_id, content_config = _resolve_speaking_topic(cohort_id, body)
     elif body.skill == "grammar":
@@ -3041,6 +3038,9 @@ async def create_assignment(
                 "content_version": body.web_explanation_content_version,
             },
         }
+
+    if give_id and not body.grammar_lesson_id:
+        content_config.update({"give_request_id": give_id, "give_fingerprint": fingerprint})
 
     if body.listening_skill_drill:
         content_config["skill_drill"] = await run_in_threadpool(
