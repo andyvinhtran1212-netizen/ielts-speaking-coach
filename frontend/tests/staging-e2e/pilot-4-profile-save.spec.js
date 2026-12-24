@@ -19,6 +19,7 @@ const { test, expect } = require('./fixtures');
 const {
   primeBypassCookie, signIn, identityEmail, STAGING_API, STAGING_SUPABASE, STAGING_ANON,
 } = require('./helpers');
+const { profilePage, usesLearnerV2 } = require('./learner-tree');
 
 const STORAGE_KEY = `sb-${new URL(STAGING_SUPABASE).hostname.split('.')[0]}-auth-token`;
 const FLAG_URL = `${STAGING_API}/admin/runtime-flags/profile_update`;
@@ -102,39 +103,39 @@ test.describe.serial('pilot 4 — /profile mutation', () => {
       [STORAGE_KEY, JSON.stringify(session)],
     );
     const page = await context.newPage();
+    const profile = profilePage(page, await usesLearnerV2(request, session.access_token));
     await page.goto('/profile');
-    await expect(page.locator('#profile-email')).toHaveText(identityEmail('student'), { timeout: 20_000 });
+    await profile.expectEmail(identityEmail('student'));
 
-    const nameInput = page.locator('#inp-display-name');
-    const original = await nameInput.inputValue();
+    const original = await profile.name.inputValue();
     const marker = `E2E Pilot4 ${Date.now()}`;
 
-    await nameInput.fill(marker);
-    await page.locator('#inp-weekly-goal').fill('9');
+    await profile.name.fill(marker);
+    await profile.setGoal(9);
     const patchDone = page.waitForResponse(
       (r) => r.url().endsWith('/auth/profile') && r.request().method() === 'PATCH',
     );
-    await page.locator('#btn-save').click();
+    await profile.save.click();
     const patchRes = await patchDone;
     expect(patchRes.status(), await patchRes.text()).toBe(200);
     expect(patchRes.headers()['cache-control']).toBe('private, no-store');
-    await expect(page.locator('#toast')).toHaveText('✓ Đã lưu thành công', { timeout: 20_000 });
+    await profile.expectSaved();
     // Canonical reload evidence: identity card re-rendered from the GET.
-    await expect(page.locator('#profile-display-name')).toHaveText(marker);
+    await profile.expectShownName(marker);
 
     // Persistence: a fresh document render shows the committed values.
     await page.reload();
-    await expect(page.locator('#inp-display-name')).toHaveValue(marker, { timeout: 20_000 });
-    await expect(page.locator('#goal-display')).toHaveText('9');
+    await expect(profile.name).toHaveValue(marker, { timeout: 20_000 });
+    await profile.expectGoal(9);
 
     // Reversible: put both mutated fields back through the UI (afterAll
     // re-asserts the same restore request-level as a safety net). A blank
     // original falls back to the seed sentinel — the PATCH endpoint strips
     // empty/null display_name, so "restore to empty" is unreachable by design.
-    await page.locator('#inp-display-name').fill(original || SEED_DISPLAY_NAME);
-    await page.locator('#inp-weekly-goal').fill(String(originalProfile?.weekly_goal || 5));
-    await page.locator('#btn-save').click();
-    await expect(page.locator('#toast')).toHaveText('✓ Đã lưu thành công', { timeout: 20_000 });
+    await profile.name.fill(original || SEED_DISPLAY_NAME);
+    await profile.setGoal(originalProfile?.weekly_goal || 5);
+    await profile.save.click();
+    await profile.expectSaved();
     await context.close();
   });
 
@@ -153,6 +154,7 @@ test.describe.serial('pilot 4 — /profile mutation', () => {
       [STORAGE_KEY, JSON.stringify(session)],
     );
     const page = await context.newPage();
+    const profile = profilePage(page, await usesLearnerV2(request, session.access_token));
 
     let patchCount = 0;
     await page.route('**/auth/profile', async (route) => {
@@ -163,13 +165,13 @@ test.describe.serial('pilot 4 — /profile mutation', () => {
     });
 
     await page.goto('/profile');
-    await expect(page.locator('#profile-email')).toHaveText(identityEmail('student'), { timeout: 20_000 });
+    await profile.expectEmail(identityEmail('student'));
 
-    const saveBtn = page.locator('#btn-save');
+    const saveBtn = profile.save;
     await saveBtn.click();
     await expect(saveBtn).toBeDisabled(); // UI half of the double-submit guard
     await saveBtn.click({ force: true }).catch(() => {}); // second click mid-flight
-    await expect(page.locator('#toast')).toHaveText('✓ Đã lưu thành công', { timeout: 20_000 });
+    await profile.expectSaved();
     expect(patchCount).toBe(1);
     await context.close();
   });

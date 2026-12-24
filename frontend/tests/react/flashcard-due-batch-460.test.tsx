@@ -220,6 +220,61 @@ describe.each([false, true])('auto:due batch of 20 (drill=%s)', (drillOn) => {
     }
   });
 
+  if (drillOn) {
+    it.each(['focus', 'online'] as const)('401 on batch reload recovers via %s event and loads the next batch', async (eventName) => {
+      setFlag(true);
+      openStack('auto:due');
+      const cards2 = Array.from({ length: 2 }, (_, i) => makeCard(i));
+      const nextCard = { ...makeCard(9), headword: 'recovered-word', definition_vi: 'da-tai-lai' };
+      stackResponder = (n) => {
+        if (n === 1) return new Response(JSON.stringify({ stack_id: 'auto:due', cards: cards2 }), { status: 200 });
+        if (n === 2) return new Response('{}', { status: 401 });
+        return new Response(JSON.stringify({ stack_id: 'auto:due', cards: [nextCard] }), { status: 200 });
+      };
+
+      render(<FlashcardStudyPlayer />);
+      await screen.findByText(/Thẻ 1 trên 2/);
+
+      await rateAll(2, true, 1);
+      fireEvent.click(await screen.findByRole('button', { name: 'Ôn 1 thẻ còn lại' }));
+      await screen.findByText('Phiên đăng nhập đã hết hạn');
+      expect(stackCalls).toBe(2);
+
+      // Auth is restored for the same account; focus/online triggers batch reload.
+      fireEvent(window, new Event(eventName));
+      await screen.findByText(/Thẻ 1 trên 1/);
+      expect(screen.getByText('recovered-word')).toBeTruthy();
+      expect(screen.queryByText('Phiên đăng nhập đã hết hạn')).toBeNull();
+      expect(screen.queryByText('Chưa mở được bộ thẻ.')).toBeNull();
+      expect(stackCalls).toBe(3);
+    });
+
+    it('repeated 401 on recovered batch reload stays expired without looping', async () => {
+      setFlag(true);
+      openStack('auto:due');
+      const cards2 = Array.from({ length: 2 }, (_, i) => makeCard(i));
+      stackResponder = (n) => {
+        if (n === 1) return new Response(JSON.stringify({ stack_id: 'auto:due', cards: cards2 }), { status: 200 });
+        return new Response('{}', { status: 401 });
+      };
+
+      render(<FlashcardStudyPlayer />);
+      await screen.findByText(/Thẻ 1 trên 2/);
+
+      await rateAll(2, true, 1);
+      fireEvent.click(await screen.findByRole('button', { name: 'Ôn 1 thẻ còn lại' }));
+      await screen.findByText('Phiên đăng nhập đã hết hạn');
+      expect(stackCalls).toBe(2);
+
+      fireEvent(window, new Event('focus'));
+      await waitFor(() => expect(stackCalls).toBe(3));
+      await screen.findByText('Phiên đăng nhập đã hết hạn');
+      // Give microtasks/effects a chance to settle; must NOT loop automatically.
+      await act(async () => { await Promise.resolve(); });
+      expect(stackCalls).toBe(3);
+    });
+  }
+
   it('non-auto:due stack (auto:all_vocab) keeps existing summary and Học lại', async () => {
     setFlag(drillOn);
     openStack('auto:all_vocab');

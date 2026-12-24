@@ -215,6 +215,7 @@ export function FlashcardStudyPlayer() {
   const [totalDue, setTotalDue] = useState<number | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const reloadingRef = useRef(false);
+  const pendingReloadRef = useRef(false);
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -263,6 +264,7 @@ export function FlashcardStudyPlayer() {
     }
 
     const generation = ++generationRef.current;
+    pendingReloadRef.current = false;
     setRenderOwner(accountKey);
     let disposed = false;
     const controller = new AbortController();
@@ -311,7 +313,15 @@ export function FlashcardStudyPlayer() {
             ownsLoad,
             { signal: controller.signal },
             drill && reloadTick > 0
-              ? { noRedirect: ownsLoad, onUnauthorized: () => { if (ownsLoad()) setSession('expired'); } }
+              ? {
+                noRedirect: ownsLoad,
+                onUnauthorized: () => {
+                  if (ownsLoad()) {
+                    pendingReloadRef.current = true;
+                    setSession('expired');
+                  }
+                },
+              }
               : undefined,
           );
           normalized = normalizePersonalStack(payload, stack.raw);
@@ -509,12 +519,17 @@ export function FlashcardStudyPlayer() {
     if (!rest.length) setPhase('empty');
     else if (index >= rest.length) setPhase('summary');
   };
-  // Stays "expired" until the server accepts the pending rating (submitRating
-  // sets "active" on success); with nothing pending the session is simply back.
+  // Stays "expired" until the server accepts the pending rating or reload
+  // (submitRating / load effect sets "active"); with nothing pending the
+  // session is simply back.
   recoverRef.current = () => {
-    if (busy) return;
+    if (busy || reloadingRef.current) return;
     if (pendingRating) void submitRating(pendingRating.rating, pendingRating);
-    else setSession('active');
+    else if (pendingReloadRef.current) {
+      pendingReloadRef.current = false;
+      reloadingRef.current = true;
+      setReloadTick((tick) => tick + 1);
+    } else setSession('active');
   };
 
   const markPublic = useCallback((mark: PublicMark) => {
