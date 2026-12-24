@@ -236,9 +236,11 @@ export function removeWritingCopy(storage, scope) {
  * used without asking; otherwise its base is unknown, so the learner chooses
  * (FR-009). When both exist the newer one is used and the other text stays in
  * the tab slot. The tab copy is cleared only after the new one was read back.
- * @param {{ storage: Storage | null | undefined, tabStorage: Storage | null | undefined, scope: WritingCopyScope, serverText: string, serverUpdatedAt: unknown, now?: number }} args
+ * `peek` answers the same without moving or clearing either copy: the learner may
+ * still be asked which text goes on (FR-009 step 1).
+ * @param {{ storage: Storage | null | undefined, tabStorage: Storage | null | undefined, scope: WritingCopyScope, serverText: string, serverUpdatedAt: unknown, now?: number, peek?: boolean }} args
  */
-export function recoverableWritingCopy({ storage, tabStorage, scope, serverText, serverUpdatedAt, now = Date.now() }) {
+export function recoverableWritingCopy({ storage, tabStorage, scope, serverText, serverUpdatedAt, now = Date.now(), peek = false }) {
   const { ownerKey, assignmentId } = scope;
   const own = readWritingCopy(storage, scope);
   const tab = readLocalDraft(tabStorage, ownerKey, assignmentId, now);
@@ -246,11 +248,12 @@ export function recoverableWritingCopy({ storage, tabStorage, scope, serverText,
   const ownUsable = isUsableCopy(own, { ownerKey, assignmentId, now });
   if (ownUsable && Number(own.savedAt) >= tab.savedAt) return own;
   if (!ownUsable && tab.text === serverText) {
+    if (peek) return null;
     clearLocalDraft(tabStorage, ownerKey, assignmentId);
     return null;
   }
   const baseText = tab.base !== null && tab.base === serverUpdatedAt ? serverText : null;
-  if (!writeWritingCopy(storage, { ownerKey, assignmentId, text: tab.text, baseText, now: tab.savedAt })) {
+  if (peek || !writeWritingCopy(storage, { ownerKey, assignmentId, text: tab.text, baseText, now: tab.savedAt })) {
     // Not kept in the new place: the tab copy stays and is still offered now.
     return { ownerKey, attemptKey: assignmentId, text: tab.text, baseText, savedAt: tab.savedAt, expiresAt: now + UNTIMED_TTL_MS };
   }

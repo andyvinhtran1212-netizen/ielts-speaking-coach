@@ -1507,3 +1507,10 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | Retired source check | Replacement (`frontend/tests/react/listening-part-snapback.test.tsx`, renders `ListeningTestSession`) |
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
+## Read-only Writing give shows the stored draft — 2026-12-25 (WRITING-REOPEN-CHOOSE-1 / D-1157)
+
+The old editor now keeps the server draft in `ms.serverText`, so the line the regex pinned has moved. Per `TESTPOLICY-0057` it was retired; the behaviour was already executed elsewhere:
+
+| Retired source check | Replacement (`frontend/tests/react/writing-local-draft.test.tsx`, renders the editor) |
+|---|---|
+| `frontend/tests/writing-archived-draft-readonly.test.mjs` `draft\.draft_text \|\| ''` in `renderModal` | "a pending submit receipt wins over an older copy, and a read-only open ignores the copy without deleting it": the read-only editor shows the server draft, not the copy of this tab |

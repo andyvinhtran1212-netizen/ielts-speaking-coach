@@ -320,6 +320,199 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
     expect(tabCopy()).toBeNull();
   }, 10000);
 
+  // WRITING-REOPEN-CHOOSE-1 (D-1157, FR-009 step 1): opened again after a submission that never arrived.
+  const TITLE = 'Chọn bản để viết tiếp';
+  const LATER = 'Dùng bản viết sau';
+  const SUBMITTED = 'Dùng bản lúc bấm nộp';
+  const patches = () => (window as any).api.patchWith.mock.calls.map((call: any[]) => call[1].draft_text);
+  const type = (text: string) => fireEvent.input(box(), { target: { value: text } });
+  const saveNow = () => fireEvent.click(document.getElementById('modal-btn-save')!);
+  const question = () => screen.findByRole('button', { name: LATER });
+  const pick = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const reopen = (view: { unmount: () => void }) => reload(view, `?assignment_id=${A}`);
+  async function reopened(text: string) {
+    await waitFor(() => expect(box()?.value).toBe(text));
+    await waitFor(() => expect(box().readOnly).toBe(false));
+  }
+  async function submitLost(text = OLD) {
+    replies = [lost()];
+    const view = await openEditor();
+    await submit(text);
+    return view;
+  }
+
+  describe('opened again after a submission that never arrived', () => {
+    it('nothing written since: the submitted text opens without a question', async () => {
+      reopen(await submitLost());
+      await reopened(OLD);
+      expect(document.body.textContent).not.toContain(TITLE);
+      expect(receipts.read(ME, A)?.essayText).toBe(OLD);
+    });
+
+    it.each([['the later text', LATER, NEW], ['the submitted text', SUBMITTED, OLD]])(
+      'words written since are on the server: asks, and picking %s opens and submits it', async (_what, button, text) => {
+        const view = await submitLost();
+        type(NEW);
+        saveNow();
+        await draftSaved(NEW);
+        reopen(view);
+        await question();
+        // On screen first: the question has the focus, not the box under it.
+        await waitFor(() => expect(document.activeElement?.textContent).toBe(LATER));
+        const said = document.body.textContent!;
+        expect(said).toContain(TITLE);
+        expect(said).toContain('Lần nộp trước chưa tới máy chủ, và sau đó bạn có viết thêm.');
+        expect(said).toMatch(/Bản viết sau: 260 từ, lúc \d\d:\d\d\./);
+        expect(said).toMatch(/Bản lúc bấm nộp: 260 từ, lúc \d\d:\d\d\./);
+        expect(said).toContain('Chọn xong, bản còn lại không được giữ.');
+        expect(patches().at(-1)).toBe(NEW); // nothing is written over the server's text before the pick
+        pick(button);
+        await reopened(text);
+        expect(receipts.list(ME)).toEqual([]);
+        expect(document.body.textContent).not.toContain(TITLE);
+        await draftSaved(text);
+        if (button === LATER) expect(patches()).not.toContain(OLD);
+        await submit(text);
+        expect(sent.at(-1)!.essay_text).toBe(text);
+        await waitFor(() => expect(receipts.list(ME)).toEqual([]));
+        expect(retained()).toBeNull();
+      }, 12000);
+
+    it.each([['the later text', LATER, NEW], ['the submitted text', SUBMITTED, OLD]])(
+      'words written since without a network: asks, and after picking %s another reload opens it without asking', async (_what, button, text) => {
+        const patch = (window as any).api.patchWith.getMockImplementation();
+        const view = await submitLost();
+        (window as any).api.patchWith.mockImplementation(async () => { throw lost(); });
+        await new Promise((done) => setTimeout(done, 5));
+        type(NEW);
+        const again = reopen(view);
+        await question();
+        pick(button);
+        await reopened(text);
+        (window as any).api.patchWith.mockImplementation(patch);
+        reopen(again);
+        await reopened(text);
+        expect(document.body.textContent).not.toContain(TITLE);
+      }, 12000);
+
+    it('left without picking: both texts are still there and the question comes back', async () => {
+      const view = await submitLost();
+      type(NEW);
+      saveNow();
+      await draftSaved(NEW);
+      const again = reopen(view);
+      await question();
+      reopen(again);
+      await question();
+      expect(receipts.read(ME, A)?.essayText).toBe(OLD);
+      expect(draft?.draft_text).toBe(NEW);
+    }, 12000);
+
+    it('the server had it after all: says so and asks nothing', async () => {
+      const view = await submitLost();
+      type(NEW);
+      accept(sent[0].request_id);
+      reopen(view);
+      await waitFor(() => expect(pageNotice()).toContain('Đã đối chiếu'));
+      expect(document.body.textContent).not.toContain(TITLE);
+      await waitFor(() => expect(retained()).toBe(NEW));
+    });
+
+    it('no network while checking: nothing opens and neither text is lost', async () => {
+      const view = await submitLost();
+      type(NEW);
+      const read = (window as any).api.getWith;
+      const offline = async (path: string) => { if (path.includes('/submission')) throw lost(); return read(path); };
+      (window as any).api.get = offline;
+      (window as any).api.getWith = offline;
+      const again = reopen(view);
+      await waitFor(() => expect(said()).toContain('Không tải được bài'));
+      expect(receipts.read(ME, A)?.essayText).toBe(OLD);
+      expect(tabCopy()).toBe(NEW);
+      (window as any).api.get = read;
+      (window as any).api.getWith = read;
+      reopen(again);
+      await question();
+    });
+
+    it.each([['different words', NEW, true], ['the same words', OLD, false]])(
+      'a receipt from before this change, with %s on the server', async (_what, text, asks) => {
+        receipts.write({ ...receipts.begin(ME, A, OLD), baseText: undefined });
+        draft = { draft_text: text, updated_at: '2026-12-23T08:00:00Z' };
+        load();
+        if (asks) await question();
+        else await reopened(OLD);
+        expect(document.body.textContent!.includes(TITLE)).toBe(asks);
+      });
+
+    it('a save that left before the submit and landed after it is not something written since', async () => {
+      const patch = (window as any).api.patchWith.getMockImplementation();
+      let land!: () => void;
+      (window as any).api.patchWith.mockImplementationOnce((path: string, body: any) => new Promise((resolve) => {
+        land = () => resolve(patch(path, body));
+      }));
+      replies = [lost()];
+      const view = await openEditor();
+      type(NEW);
+      saveNow();
+      await waitFor(() => expect(land).toBeTruthy());
+      await submit(OLD);
+      land();
+      await draftSaved(NEW);
+      await waitFor(() => expect(receipts.read(ME, A)?.baseText).toBe(NEW));
+      (window as any).api.patchWith.mockImplementation(async () => { throw lost(); });
+      reopen(view);
+      await reopened(OLD);
+      expect(document.body.textContent).not.toContain(TITLE);
+    }, 12000);
+
+    it('a paste that only moved the time of the server draft does not count as writing', async () => {
+      const view = await submitLost();
+      draft = { ...draft!, updated_at: '2030-01-01T00:00:00Z' };
+      reopen(view);
+      await reopened(OLD);
+      expect(document.body.textContent).not.toMatch(/Chọn bản|nơi khác|trên máy này\?/);
+    });
+
+    it('the server text also changed elsewhere: one question only, and the receipt goes with the pick', async () => {
+      const view = await submitLost();
+      await new Promise((done) => setTimeout(done, 5));
+      type(NEW);
+      draft = { draft_text: essay('phone'), updated_at: '2030-01-01T00:00:00Z' };
+      const again = reopen(view);
+      const name = isRoom ? 'Dùng bản trên máy này' : 'Dùng bản viết dở trên máy này';
+      await screen.findByRole('button', { name });
+      expect(document.body.textContent).not.toContain(TITLE);
+      pick(name);
+      await reopened(NEW);
+      expect(document.body.textContent).not.toContain(TITLE);
+      expect(receipts.list(ME)).toEqual([]);
+      const more = `${NEW} thêm`;
+      type(more);
+      saveNow();
+      await draftSaved(more);
+      reopen(again);
+      await reopened(more);
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }, 12000);
+
+    it('time runs out during the question: nothing is sent until the pick, then that text at once', async () => {
+      const view = await submitLost();
+      type(NEW);
+      saveNow();
+      await draftSaved(NEW);
+      timer = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true };
+      reopen(view);
+      await question();
+      await waitFor(() => expect(document.body.textContent).toContain('Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.'));
+      expect(sent).toHaveLength(1);
+      pick(LATER);
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1].essay_text).toBe(NEW);
+      expect(sent[1].request_id).not.toBe(sent[0].request_id);
+    }, 12000);
+  });
+
   it('a second 402 offers the way to more credits again, and still remembers the first submission', async () => {
     await resubmitEdited(outOfCredits());
     replies = [outOfCredits()];

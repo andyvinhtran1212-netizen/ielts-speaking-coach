@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { countWords } from '@/lib/writing-draft-recovery.mjs';
+import { choiceLine, REOPEN_CHOICE } from '@/lib/writing-submit-conflict.mjs';
 import { clockLabel, wordCounterModel } from '@/lib/writing-exam-room-model.mjs';
 import { writingSelfCheckPrompts } from '@/lib/writing-structure-hints.mjs';
 
@@ -308,7 +309,21 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         {timed ? <p>Đồng hồ vẫn chạy khi bạn đóng bài.</p> : null}
       </Dialog>
       <Dialog
-        open={Boolean(s.recovery)} onClose={() => {}} dismissible={false} title="Viết tiếp bản nháp còn trên máy này?"
+        open={Boolean(s.recovery?.afterSubmit)} onClose={() => {}} dismissible={false} title={REOPEN_CHOICE.title}
+        actions={<><Button onClick={() => controller.chooseRecovery('local')}>{REOPEN_CHOICE.useLater}</Button><Button variant="secondary" onClick={() => controller.chooseRecovery('server')}>{REOPEN_CHOICE.useSubmitted}</Button></>}
+      >
+        {s.recovery && s.locked ? <p>{REOPEN_CHOICE.timeUp}</p> : null}
+        {s.recovery ? (
+          <>
+            <p>{REOPEN_CHOICE.intro}</p>
+            <p>{choiceLine(REOPEN_CHOICE.later, s.recovery.local.wordCount, clockLabel(s.recovery.local.savedAt))}</p>
+            <p>{choiceLine(REOPEN_CHOICE.submitted, s.recovery.server.wordCount, clockLabel(s.recovery.server.savedAt))}</p>
+            <p>{REOPEN_CHOICE.warning}</p>
+          </>
+        ) : null}
+      </Dialog>
+      <Dialog
+        open={Boolean(s.recovery) && !s.recovery?.afterSubmit} onClose={() => {}} dismissible={false} title="Viết tiếp bản nháp còn trên máy này?"
         actions={<><Button onClick={() => controller.chooseRecovery('local')}>Dùng bản trên máy này</Button><Button variant="secondary" onClick={() => controller.chooseRecovery('server')}>{`Dùng bản đã lưu lúc ${clockLabel(s.recovery?.server.savedAt) ?? '—'}`}</Button></>}
       >
         {s.recovery && s.locked ? <p>Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.</p> : null}

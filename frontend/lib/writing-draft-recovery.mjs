@@ -20,7 +20,7 @@
  * @typedef {{ text: string, ownerKey: string, attemptKey: string, expiresAt: number, savedAt?: number | string | null, baseText?: string | null, baseSavedAt?: string | null, wordCount?: number }} WritingLocalCopy
  * @typedef {{ ownerKey: string, assignmentId: string, now: number }} CopyScope the signed-in account, the open assignment and the current time (passed in, so the module stays pure)
  * @typedef {{ text: string, wordCount: number, savedAt: number | string | null }} DraftSide
- * @typedef {{ action: 'receipt' } | { action: 'use-server', text: string, clearCopy: boolean, reason: string } | { action: 'use-local', text: string, upload: true, clearCopy: false, reason: string } | { action: 'ask', local: DraftSide, server: DraftSide }} RecoveryDecision
+ * @typedef {{ action: 'receipt' } | { action: 'use-server', text: string, clearCopy: boolean, reason: string } | { action: 'use-local', text: string, upload: true, clearCopy: false, reason: string } | { action: 'ask', local: DraftSide, server: DraftSide, afterSubmit?: boolean }} RecoveryDecision
  */
 
 import { countWords } from './writing-word-count.mjs';
@@ -64,6 +64,20 @@ export function verifyLocalCopy({ inputText, readBack = null, ackedText = null, 
   if (typeof ackedText === 'string' && ackedText === inputText) return { kept: true, via: 'server' };
   if (isUsableCopy(readBack, scope) && readBack.text === inputText) return { kept: true, via: 'local' };
   return { kept: false, via: 'none' };
+}
+
+/**
+ * FR-009 step 1: `local` is the text written after the submit, `server` the
+ * text of that submit (the receipt), whichever place each was found in.
+ * @param {{ found: string, savedAt: number | string | null, submitted: string, submittedAt: string | null }} args
+ * @returns {RecoveryDecision}
+ */
+export function askAfterSubmit({ found, savedAt, submitted, submittedAt }) {
+  return {
+    action: 'ask', afterSubmit: true,
+    local: { text: found, wordCount: countWords(found), savedAt },
+    server: { text: submitted, wordCount: countWords(submitted), savedAt: submittedAt },
+  };
 }
 
 /**

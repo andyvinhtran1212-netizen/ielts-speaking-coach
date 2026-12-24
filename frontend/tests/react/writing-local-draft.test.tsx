@@ -196,7 +196,7 @@ it('an expired timer submits the displayed server text and leaves an unchosen co
   expect(localChoice.disabled).toBe(true);
   fireEvent.click(localChoice);
   expect(await saveAllDrafts()).toBe(0);
-  expect(helper.begin).toHaveBeenCalledWith(ACCOUNT, ASSIGNMENT, server);
+  expect(helper.begin).toHaveBeenCalledWith(ACCOUNT, ASSIGNMENT, server, server);
   expect(api.postWith).toHaveBeenCalledWith(
     '/api/writing/my-assignments/a-1/submit',
     { essay_text: server, request_id: 'automatic-submit' },
@@ -235,11 +235,12 @@ it('typing keeps a copy; a save of that exact text drops it, a keystroke during 
   expect(readLocalDraft(window.sessionStorage, ACCOUNT, ASSIGNMENT)).toBeNull();
 });
 
-it('a pending submit receipt wins, and a read-only open ignores the copy without deleting it', async () => {
+it('a pending submit receipt wins over an older copy, and a read-only open ignores the copy without deleting it', async () => {
   const { ms, api } = setup();
   keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Local.', base: BASE });
   const original = readLocalDraft(window.sessionStorage, ACCOUNT, ASSIGNMENT);
-  (window as any).WritingSubmitReceipt = { read: () => ({ essayText: 'Receipt text.' }) };
+  // Submitted after that copy, over the draft the server still has.
+  (window as any).WritingSubmitReceipt = { read: () => ({ essayText: 'Receipt text.', baseText: 'Server.', createdAt: new Date(Date.now() + 1000).toISOString() }) };
   open(ms, { draft_text: 'Server.', updated_at: BASE });
   expect(textarea().value).toBe('Receipt text.');
   expect(notice().textContent).toContain('Đang chờ xác nhận lần nộp trước');
