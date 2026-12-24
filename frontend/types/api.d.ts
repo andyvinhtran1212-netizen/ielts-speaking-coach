@@ -28574,7 +28574,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning" | "mock_exams")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {

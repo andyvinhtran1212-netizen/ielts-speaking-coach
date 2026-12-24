@@ -28,8 +28,10 @@ class _Query:
         self._order_col: str | None = None
         self._order_desc = False
         self._limit: int | None = None
+        self._cols: list[str] = []
 
-    def select(self, *_a, **_k):
+    def select(self, cols: str = "*", **_k):
+        self._cols = [c.strip() for c in cols.split(",")]
         return self
 
     def eq(self, col: str, val):
@@ -78,6 +80,9 @@ class _Query:
             rows.sort(key=lambda r: str(r.get(self._order_col) or ""), reverse=self._order_desc)
         if self._limit is not None:
             rows = rows[: self._limit]
+        if "*" not in self._cols:
+            # Like PostgREST: a column the code did not ask for is not in the row.
+            rows = [{k: v for k, v in r.items() if k in self._cols} for r in rows]
         return SimpleNamespace(data=rows)
 
 
