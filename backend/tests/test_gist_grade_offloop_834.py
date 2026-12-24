@@ -129,6 +129,9 @@ def test_slow_fake_claude_does_not_block_health_and_separates_threads(monkeypatc
         loop_tid = threading.get_ident()
         transport = httpx.ASGITransport(app=main.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # The first request builds FastAPI's middleware stack (about 1s cold);
+            # warm it so the timing below only sees the gist request.
+            assert (await client.get("/health")).status_code == 200
             gist_task = asyncio.create_task(
                 listening.post_listening_attempt(_body(), authorization="Bearer t")
             )
@@ -255,11 +258,17 @@ def test_concurrent_requests_same_exercise_mark_only_one_first_attempt(monkeypat
     """(d) Two concurrent requests on the same exercise -> exact 1 is_first_attempt=True."""
     _setup_listening(monkeypatch)
     saved: list[dict] = []
+    both_checking = threading.Barrier(2)
 
     def _check_first(**_kw):
-        # Deliberate delay widens the race window if the per-user lock is absent.
-        time.sleep(0.08)
-        return len(saved) == 0
+        # Without the per-user lock both requests meet here before either saves.
+        # With the lock the first one waits alone until the barrier times out.
+        seen_empty = len(saved) == 0
+        try:
+            both_checking.wait(timeout=1.0)
+        except threading.BrokenBarrierError:
+            pass
+        return seen_empty
 
     def _insert(**kw):
         saved.append(kw)
