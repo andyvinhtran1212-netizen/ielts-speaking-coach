@@ -56,6 +56,48 @@ function stubAssign() {
   return assign;
 }
 
+describe('EXAM-ROOM-SPLIT-SCROLL-1: one screen, each column scrolls on its own', () => {
+  const held = (over: Partial<ExamRoomShellProps> = {}) => {
+    const { container, unmount } = render(<ExamRoomShell {...base(over)} />);
+    const fit = container.querySelector('[data-exam-room]')!.hasAttribute('data-fit');
+    unmount();
+    return fit;
+  };
+
+  it('holds the page while the two columns are the whole room, also embedded and on a phone', () => {
+    expect(held()).toBe(true);
+    expect(held({ viewportWidth: 390 })).toBe(true);
+    expect(held({ embedded: true })).toBe(true);
+  });
+
+  it('lets the page scroll when a result or a time-up choice sits above the columns', () => {
+    const submit = { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()) };
+    for (const outcome of ['submitting', 'unconfirmed', 'confirmed'] as const) expect(held({ submit: { ...submit, outcome } })).toBe(false);
+    const over = { kind: 'countdown' as const, remainingSeconds: 0, onExpire: vi.fn() };
+    expect(held({ timer: over })).toBe(false);
+    expect(held({ timer: over, timeUpChoice: { onSend: vi.fn(() => Promise.resolve()), onDiscard: vi.fn(() => Promise.resolve()) } })).toBe(false);
+  });
+
+  it('leaves rooms with one column and rooms inside another page as they were', () => {
+    expect(held({ layout: { kind: 'single', body: <p>Quiz</p> } })).toBe(false);
+    expect(held({ bare: true })).toBe(false);
+  });
+
+  it.each([1280, 390])('both columns take focus, and a new passage starts at its top (%ipx)', (viewportWidth) => {
+    const layout = (leftKey: string) => ({ kind: 'split' as const, left: <p>Passage text</p>, right: <p>Questions here</p>, leftLabel: 'Passage', rightLabel: 'Questions', leftKey });
+    const view = render(<ExamRoomShell {...base({ viewportWidth, layout: layout('one') })} />);
+    const pane = (text: string) => screen.getByText(text).closest('section')!;
+    expect([pane('Passage text').tabIndex, pane('Questions here').tabIndex]).toEqual([0, 0]);
+    pane('Passage text').scrollTop = 300;
+    pane('Questions here').scrollTop = 200;
+    view.rerender(<ExamRoomShell {...base({ viewportWidth, currentQ: 3, layout: layout('one') })} />);
+    expect(pane('Passage text').scrollTop).toBe(300);
+    view.rerender(<ExamRoomShell {...base({ viewportWidth, layout: layout('two') })} />);
+    expect(pane('Passage text').scrollTop).toBe(0);
+    expect(pane('Questions here').scrollTop).toBe(200);
+  });
+});
+
 describe('helpers', () => {
   it('formats the clock and never shows a negative time', () => {
     expect(formatClock(1200)).toBe('20:00');

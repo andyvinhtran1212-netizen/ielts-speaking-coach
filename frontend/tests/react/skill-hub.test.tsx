@@ -169,6 +169,27 @@ it('first visit (màn 3): no resume, no suggestion block, a sentence instead of 
   expect(document.body.textContent).not.toMatch(/đã làm|Band|0\/0/);
 });
 
+it('LEARNER-V2-LOST-ENTRIES-1: before any attempt, Listening links to its lessons, the IELTS programme and the drill store', async () => {
+  mount('listening', payload('listening', {
+    catalog: [
+      { group: 'full', label: 'Full test', count: 8, done: null, href: '/listening/tests' },
+      { group: 'mini', label: 'Mini test', count: 3, done: null, href: '/listening/mini-test' },
+      { group: 'lessons', label: 'Luyện nghe theo bài học', count: null, done: null, href: '/listening/general' },
+      { group: 'ielts', label: 'IELTS theo dạng và chương trình 80 ngày', count: null, done: null, href: '/listening/ielts' },
+      { group: 'browse', label: 'Kho bài nghe và chép chính tả', count: null, done: null, href: '/listening/browse' },
+    ],
+  }));
+  const catalog = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  const links = within(within(catalog).getByRole('list')).getAllByRole('link');
+  expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Full test8 đề', '/listening/tests'],
+    ['Mini test3 đề', '/listening/mini-test'],
+    ['Luyện nghe theo bài học', '/listening/general'],
+    ['IELTS theo dạng và chương trình 80 ngày', '/listening/ielts'],
+    ['Kho bài nghe và chép chính tả', '/listening/browse'],
+  ]);
+});
+
 it('a starter shows only when the server sends one, with the credit sentence', async () => {
   mount('speaking', payload('speaking', {
     starter: { title: 'Part 1 · Hometown', meta: '4 câu', uses_credit: true, href: '/speaking?view=all' },
@@ -352,10 +373,16 @@ it('a Writing assignment deep link keeps the editor with the flag on', async () 
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard when learner_v2 is on', async () => {
+it('a Writing ?tab=essays&filter=pending deep link opens the v2 essay list, and the old page with the flag off', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  const view = render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  // The stand-in for a lazy screen: only the hub is given a skill.
+  expect(screen.getByText('hub for learner-1')).toBeTruthy();
+  expect(screen.queryByText('old writing')).toBeNull();
+  view.unmount();
+  profile.current = { id: 'learner-1', learner_v2_enabled: false };
   render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
   expect(screen.getByText('old writing')).toBeTruthy();
   expect(screen.queryByText(/^hub /)).toBeNull();
@@ -692,7 +719,7 @@ const SPEAKING_CARD_FIXTURES = {
   },
 };
 
-it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" between Suggestions and Catalog with all 3 cards in page-shell order', async () => {
+it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" last, below History, with all 3 cards in page-shell order', async () => {
   pathname.current = '/speaking';
   profile.current = fullProfile('learner-1', true);
   get = vi.fn(async () => payload('speaking', FULL));
@@ -711,15 +738,15 @@ it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" between 
   const paceCard = await screen.findByTestId('speaking-progress-4w-card');
   const shortCard = await screen.findByTestId('speaking-short-answers-card');
 
-  // Top-level blocks inside .main appear in exact order: Resume -> Suggestions -> Theo dõi bài nói -> Catalog -> History.
+  // Top-level blocks inside .main appear in exact order: Resume -> Suggestions -> Catalog -> History -> Theo dõi bài nói.
   const topRegions = Array.from(view.container.querySelectorAll('[data-skill-hub="speaking"] section[aria-label]'))
     .map((el) => el.getAttribute('aria-label'));
   expect(topRegions).toEqual([
     'Làm tiếp',
     'Gợi ý cho bạn',
-    'Theo dõi bài nói',
     'Kho bài luyện',
     'Lịch sử và kết quả gần đây',
+    'Theo dõi bài nói',
   ]);
 
   const trackingRegion = screen.getByRole('region', { name: 'Theo dõi bài nói' });
@@ -807,4 +834,138 @@ it('SPEAKING-CARDS-HUB-V2-1: when one Speaking card API fails, only that card sh
   expect(await screen.findByTestId('speaking-short-answers-card')).toBeTruthy();
   expect(screen.getByRole('region', { name: 'Kho bài luyện' })).toBeTruthy();
   expect(screen.getByRole('region', { name: 'Lịch sử và kết quả gần đây' })).toBeTruthy();
+});
+
+// HUB-NETWORK-ERROR-1 (558): a shaky network keeps the page and says so in Vietnamese.
+type Settle = { resolve: (body: unknown) => void; reject: (error: unknown) => void };
+
+/** Mounts with a ready first answer; each later request waits for the test to settle it. */
+async function mountThenHold(first: Body) {
+  const view = mount('writing', first);
+  await screen.findByRole('region', { name: 'Kho bài luyện' });
+  const calls: Settle[] = [];
+  get.mockImplementation(() => new Promise((resolve, reject) => { calls.push({ resolve, reject }); }));
+  return { view, calls };
+}
+const settle = (run: () => void) => act(async () => { run(); });
+const pressRetry = (block: string) => {
+  const button = within(screen.getByRole('region', { name: block })).getByRole('button', { name: 'Thử lại' });
+  button.focus();
+  fireEvent.click(button);
+};
+
+it('558: retrying a broken block keeps the page, shows the button busy and moves focus to that block', async () => {
+  const { calls } = await mountThenHold(payload('writing', { ...FULL, history: [], degraded: ['history'] }));
+  pressRetry('Lịch sử và kết quả gần đây');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(screen.queryByText('Đang tải Writing')).toBeNull();
+  expect(screen.getByText('Cities')).toBeTruthy();
+  const busy = screen.getByRole('button', { name: 'Đang tải' });
+  expect(document.activeElement).toBe(busy);
+  fireEvent.click(busy);
+  expect(calls).toHaveLength(1);
+  await settle(() => calls[0].resolve(payload('writing', FULL)));
+  expect(screen.getByText('Writing Task 2')).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Lịch sử và kết quả gần đây' }));
+});
+
+it('558: a retry that fails keeps the other blocks, the broken block and the focused button', async () => {
+  const { calls } = await mountThenHold(payload('writing', { ...FULL, history: [], degraded: ['history'] }));
+  pressRetry('Lịch sử và kết quả gần đây');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  await settle(() => calls[0].reject(new TypeError('Failed to fetch')));
+  for (const text of ['Cities', 'Task 2 lớp', 'Task 1']) expect(screen.getByText(text)).toBeTruthy();
+  const history = screen.getByRole('region', { name: 'Lịch sử và kết quả gần đây' });
+  expect(within(history).getByText('Chưa tải được phần này.')).toBeTruthy();
+  expect(document.activeElement).toBe(within(history).getByRole('button', { name: 'Thử lại' }));
+  expect(screen.queryByText('Chưa tải được trang Writing.')).toBeNull();
+});
+
+it('558: when the retried block has nothing to show, focus goes to the page title', async () => {
+  const { calls } = await mountThenHold(payload('writing', { ...FULL, suggestions: [], degraded: ['suggestions'] }));
+  pressRetry('Gợi ý cho bạn');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  await settle(() => calls[0].resolve(payload('writing', { ...FULL, suggestions: [] })));
+  expect(screen.queryByRole('region', { name: 'Gợi ý cho bạn' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Writing' }));
+});
+
+it('558: a learner who moved on while it reloads keeps their place', async () => {
+  const { calls } = await mountThenHold(payload('writing', { ...FULL, history: [], degraded: ['history'] }));
+  pressRetry('Lịch sử và kết quả gần đây');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  const elsewhere = screen.getByRole('link', { name: 'Tất cả đề Writing ›' });
+  elsewhere.focus();
+  await settle(() => calls[0].resolve(payload('writing', FULL)));
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+it('558: with nothing loaded yet, retrying shows the loading page, then the title takes focus', async () => {
+  mount('writing', null);
+  const retry = await screen.findByRole('button', { name: 'Thử lại' });
+  let resolveNext!: (body: unknown) => void;
+  get.mockImplementation(() => new Promise((resolve) => { resolveNext = resolve; }));
+  retry.focus();
+  fireEvent.click(retry);
+  expect(screen.getByText('Đang tải Writing')).toBeTruthy();
+  await waitFor(() => expect(resolveNext).toBeTruthy());
+  await settle(() => resolveNext(payload('writing', FULL)));
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Writing' }));
+});
+
+it('558: another account or skill never shows the previous data, and a late answer for it is dropped', async () => {
+  const { view, calls } = await mountThenHold(payload('writing', { ...FULL, history: [], degraded: ['history'] }));
+  pressRetry('Lịch sử và kết quả gần đây');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  view.rerender(<SkillHub skill="writing" accountId="learner-2" />);
+  // Straight after the render, before any effect or request has settled.
+  expect(screen.queryByText('Cities')).toBeNull();
+  expect(screen.getByText('Đang tải Writing')).toBeTruthy();
+  await waitFor(() => expect(calls).toHaveLength(2));
+  // Answers arrive in reverse order: the newer one stays.
+  await settle(() => calls[1].resolve(payload('writing', { ...FULL, resume: [{ ...FULL.resume[0], title: 'Bài của người sau' }] })));
+  await settle(() => calls[0].resolve(payload('writing', FULL)));
+  expect(screen.getByText('Bài của người sau')).toBeTruthy();
+  expect(screen.queryByText('Cities')).toBeNull();
+  view.rerender(<SkillHub skill="listening" accountId="learner-2" />);
+  expect(screen.queryByText('Bài của người sau')).toBeNull();
+});
+
+it('558: two loads for the same account: the older answer never replaces the newer one', async () => {
+  pathname.current = '/writing/dashboard';
+  profile.current = fullProfile('learner-1', true);
+  const calls: Settle[] = [];
+  get = vi.fn(() => new Promise((resolve, reject) => { calls.push({ resolve, reject }); }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: vi.fn(async () => fullProfile()), post: vi.fn() } });
+  const view = render(<SkillHub skill="writing" accountId="learner-1" />);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  view.rerender(<SkillHub skill="writing" accountId="learner-2" />);
+  await waitFor(() => expect(calls).toHaveLength(2));
+  view.rerender(<SkillHub skill="writing" accountId="learner-1" />);
+  await waitFor(() => expect(calls).toHaveLength(3));
+  await settle(() => calls[2].resolve(payload('writing', { ...FULL, resume: [{ ...FULL.resume[0], title: 'Bản mới' }] })));
+  await settle(() => calls[0].resolve(payload('writing', FULL)));
+  await settle(() => calls[1].reject(new Error('500')));
+  expect(screen.getByText('Bản mới')).toBeTruthy();
+  expect(screen.queryByText('Cities')).toBeNull();
+});
+
+it('558: a Speaking starter that meets a dead network answers in Vietnamese; a cancelled one stays quiet; both can be pressed again', async () => {
+  const showToast = vi.fn();
+  Object.assign(window, { showToast });
+  mount('speaking', payload('speaking', {
+    starter: { title: 'Part 1', meta: '', href: '/speaking', session_params: { mode: 'practice', part: 1, topic: 'Work' }, uses_credit: false },
+  }));
+  const start = await screen.findByRole('button', { name: 'Bắt đầu' });
+  post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  fireEvent.click(start);
+  await waitFor(() => expect(showToast).toHaveBeenCalledTimes(1));
+  expect(showToast.mock.calls[0][0]).toBe('Không mở được bài: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.');
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement).disabled).toBe(false));
+  post.mockRejectedValueOnce(new DOMException('gone', 'AbortError'));
+  fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(showToast).toHaveBeenCalledTimes(1);
+  delete (window as { showToast?: unknown }).showToast;
 });

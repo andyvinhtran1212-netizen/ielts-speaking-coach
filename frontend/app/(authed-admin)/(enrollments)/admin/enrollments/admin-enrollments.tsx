@@ -70,6 +70,11 @@ type PendingAmbiguousTarget = {
   successText: string;
 };
 
+type ListOutcome = { key: string; seq: number; ok: boolean };
+
+/** A search waiting for its result, so the detail panel can follow it. */
+type PendingPick = { key: string; term: string; afterSeq: number };
+
 type ConfirmDraft = {
   receivedVndRaw: string;
   note: string;
@@ -119,6 +124,15 @@ function queryKeyFor(filterKey: string, search: string, confirmedDate: string | 
   return `${filterKey}::${search}::${confirmedDate ?? ''}`;
 }
 
+/** The order a search asked for: the exact code, or the only result. */
+function findSearchedOrder(orders: AdminOrderView[], term: string): AdminOrderView | null {
+  const normalize = (code: string) => code.replace(/[\s-]+/g, '').toUpperCase();
+  return (
+    orders.find((o) => normalize(o.order_code) === normalize(term)) ??
+    (orders.length === 1 ? orders[0] : null)
+  );
+}
+
 function hasUnplacedFocus(): boolean {
   if (typeof document === 'undefined') return false;
   const active = document.activeElement;
@@ -155,6 +169,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadedQueryKey, setLoadedQueryKey] = useState<string>('');
   const [listLoading, setListLoading] = useState<boolean>(true);
+  /** How the latest list load ended; an empty list says "not found" only after a load that worked. */
+  const [listOutcome, setListOutcome] = useState<ListOutcome | null>(null);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [configStatus, setConfigStatus] = useState<AdminOrderConfigStatus | null>(null);
 
@@ -219,7 +235,9 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const csvAbortRef = useRef<AbortController | null>(null);
   const selectedIdRef = useRef(selectedId);
   const selectionRevisionRef = useRef(0);
-  const initialAutoSelectDoneRef = useRef(!initialSeed);
+  const pendingPickRef = useRef<PendingPick | null>(
+    initialSeed ? { key: queryKeyFor('all', initialSeed), term: initialSeed, afterSeq: 0 } : null,
+  );
   const loadedQueryRef = useRef(loadedQueryKey);
   const loadedPageCountRef = useRef(1);
   const displayedPagesRef = useRef(1);
@@ -271,21 +289,25 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
     }
   }, [orders]);
 
+  // ORDER-SEARCH-ALL-STATUS-1: after a search (or a deep link) the detail panel
+  // follows the result: open the order searched for, close one that is not in it.
   useEffect(() => {
-    if (initialAutoSelectDoneRef.current) return;
-    if (listLoading || loadedQueryKey !== queryKeyFor('all', initialSeed)) return;
-    initialAutoSelectDoneRef.current = true;
-    if (selectedIdRef.current || orders.length === 0) return;
-    const normalizedSeed = initialSeed.replace(/[\s-]+/g, '').toUpperCase();
-    const matched =
-      orders.find((o) => o.order_code.replace(/[\s-]+/g, '').toUpperCase() === normalizedSeed) ??
-      (orders.length === 1 ? orders[0] : null);
-    if (matched) {
-      selectionRevisionRef.current += 1;
-      selectedIdRef.current = matched.id;
-      setSelectedId(matched.id);
+    const pending = pendingPickRef.current;
+    if (!pending || !listOutcome || listOutcome.key !== pending.key || listOutcome.seq <= pending.afterSeq) return;
+    if (!listOutcome.ok) {
+      // Nothing to follow yet. With an order still open, a later refresh must not swap it.
+      if (selectedIdRef.current) pendingPickRef.current = null;
+      return;
     }
-  }, [initialSeed, listLoading, loadedQueryKey, orders]);
+    pendingPickRef.current = null;
+    if (dialogOpenRef.current) return;
+    const matched = findSearchedOrder(orders, pending.term);
+    if (matched) {
+      if (matched.id !== selectedIdRef.current) selectOrder(matched.id);
+    } else if (selectedIdRef.current && !orders.some((o) => o.id === selectedIdRef.current)) {
+      clearSelection();
+    }
+  }, [listOutcome, orders]);
 
   useEffect(() => {
     if (!profile) return;
@@ -420,6 +442,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
         setNextCursor(cursor);
         setLoadedQueryKey(key);
         loadedQueryRef.current = key;
+        setListOutcome({ key, seq, ok: true });
         setListLoading(false);
         return true;
       } catch (caught) {
@@ -453,6 +476,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
           loadedQueryRef.current = '';
         }
         writePageBanner({ kind: 'error', text });
+        setListOutcome({ key, seq, ok: false });
         setListLoading(false);
         return false;
       }
@@ -751,14 +775,42 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
       return;
     }
     setSearchError(null);
+    if (trimmed) {
+      searchAllOrders(trimmed);
+      return;
+    }
     if (trimmed === appliedSearch) {
       void refreshWorkspace(selectedIdRef.current);
       return;
     }
+    pendingPickRef.current = null;
     setAppliedSearch(trimmed);
   }
 
+  /** Looks in every status and on every day: a paid order may still be "Chờ chuyển khoản" or "Hết hạn". */
+  function searchAllOrders(term: string) {
+    const key = queryKeyFor('all', term);
+    pendingPickRef.current = { key, term, afterSeq: listSeqRef.current };
+    if (key === currentQueryKey) {
+      void refreshWorkspace(selectedIdRef.current);
+      return;
+    }
+    // Close the open order now: its confirm button must not stay next to another order's search.
+    clearSelection();
+    setFilterKey('all');
+    setAppliedConfirmedDate(null);
+    setAppliedSearch(term);
+  }
+
+  function clearSelection() {
+    selectionRevisionRef.current += 1;
+    selectedIdRef.current = null;
+    committedDetailReqRef.current = null;
+    setSelectedId(null);
+  }
+
   function selectOrder(id: string) {
+    pendingPickRef.current = null;
     if (selectedIdRef.current !== id) {
       committedDetailReqRef.current = null;
     }
@@ -768,12 +820,14 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   }
 
   function handleClearSearch() {
+    pendingPickRef.current = null;
     setSearchInput('');
     setSearchError(null);
     setAppliedSearch('');
   }
 
   function handleSelectFilterTab(nextKey: string) {
+    pendingPickRef.current = null;
     if (appliedConfirmedDate !== null && nextKey !== 'confirmed') {
       setAppliedConfirmedDate(null);
     }
@@ -787,6 +841,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
       return;
     }
     setReconcileError(null);
+    pendingPickRef.current = null;
     if (filterKey === 'confirmed' && appliedConfirmedDate === check.from) {
       void refreshWorkspace(selectedIdRef.current);
       return;
@@ -796,6 +851,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   }
 
   function handleClearConfirmedDate() {
+    pendingPickRef.current = null;
     setReconcileError(null);
     setAppliedConfirmedDate(null);
   }
@@ -1451,7 +1507,26 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               Đang tải danh sách đơn đăng ký…
             </p>
           ) : orders.length === 0 ? (
-            <p className="eo-muted">Chưa có đơn đăng ký phù hợp.</p>
+            !listOutcome?.ok ? null : !appliedSearch ? (
+              <p className="eo-muted">Chưa có đơn đăng ký phù hợp.</p>
+            ) : filterKey === 'all' ? (
+              <p className="eo-muted" style={{ overflowWrap: 'anywhere' }}>
+                Không tìm thấy đơn nào với “{appliedSearch}”. Cần nhập đủ email, hoặc mã đơn dạng AVER-7K2QXM.
+              </p>
+            ) : (
+              <>
+                <p className="eo-muted">
+                  Không có trong mục “{ORDER_FILTER_TABS.find((tab) => tab.key === filterKey)?.label}”.
+                </p>
+                <button
+                  type="button"
+                  className="adm-btn-secondary eo-compact-action"
+                  onClick={() => searchAllOrders(appliedSearch)}
+                >
+                  Tìm trong tất cả
+                </button>
+              </>
+            )
           ) : (
             <div className="eo-table-scroll">
               <table className="eo-table">
