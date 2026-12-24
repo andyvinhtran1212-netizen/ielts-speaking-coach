@@ -4,14 +4,16 @@
 // (LEARNERCORE-0063 FR-111). Flag off, still unknown without a remembered v2
 // hint, or an address no v2 screen serves yet: the page as it is today,
 // unchanged. `skillScreen` reads the address. When a signed-in
-// learner has a local hint `'on'`, holds a v2 loading shell while `/auth/me`
-// resolves through `sharedAuthMe` so the old page never flashes after hydrate.
+// learner has a local hint `'on'`, the v2 screen opens while `/auth/me` is still
+// being read; before the account is known a v2 loading shell is held, so the old
+// page never flashes after hydrate.
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import dynamic from 'next/dynamic';
 import { useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 
+import { EarlyTreeBoundary } from '@/components/learner/early-tree-boundary';
 import { PageState } from '@/components/ui/page-state';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -83,12 +85,28 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
   const search = useOpenedSearch(owner);
   const screen = skillScreen(skill, search, BUILT);
   const forceClassic = screen === 'classic';
-  const { state, accountId, waiting } = useLearnerV2HintWait(forceClassic);
+  const { state, accountId, waiting, early } = useLearnerV2HintWait(forceClassic, { mountEarly: true });
+  const email = user?.email ?? '';
+  const waitingFrame = (
+    <div className={`av2-root ${av2FontClass}`}>
+      <LearnerShell
+        user={{ name: email, email, initials: '' }}
+        canSwitchToAdmin={false}
+      >
+        <PageState kind="loading" title={`Đang mở ${SKILL_LABELS[skill]}`} />
+      </LearnerShell>
+    </div>
+  );
 
-  if (state === 'on' && accountId && !forceClassic) {
-    if (screen === 'hub') return <SkillHub skill={skill} accountId={accountId} />;
-    const SubScreen = SUB_SCREENS[screen];
-    if (SubScreen) return <SubScreen key={accountId} accountId={accountId} />;
+  if ((state === 'on' || early) && accountId && !forceClassic) {
+    const SubScreen = screen === 'hub' ? null : SUB_SCREENS[screen];
+    if (screen === 'hub' || SubScreen) {
+      return (
+        <EarlyTreeBoundary key={accountId} settled={state === 'on'} fallback={waiting ? waitingFrame : children}>
+          {SubScreen ? <SubScreen key={screen} accountId={accountId} /> : <SkillHub skill={skill} accountId={accountId} />}
+        </EarlyTreeBoundary>
+      );
+    }
   }
   // Withhold classic children during SSR and the initial hydration pass while auth is
   // `initial-loading`, so browser-only hint / `?view=all` checks never paint or mount classic first.
@@ -101,18 +119,6 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
       </div>
     );
   }
-  if (waiting) {
-    const email = user?.email ?? '';
-    return (
-      <div className={`av2-root ${av2FontClass}`}>
-        <LearnerShell
-          user={{ name: email, email, initials: '' }}
-          canSwitchToAdmin={false}
-        >
-          <PageState kind="loading" title={`Đang mở ${SKILL_LABELS[skill]}`} />
-        </LearnerShell>
-      </div>
-    );
-  }
+  if (waiting) return waitingFrame;
   return <>{children}</>;
 }

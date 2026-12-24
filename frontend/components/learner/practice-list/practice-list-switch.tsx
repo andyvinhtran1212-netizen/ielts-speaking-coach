@@ -3,12 +3,13 @@
 // Chooses the tree of a practice list (sheet DanhSachDe). Flag off, still
 // unknown without a remembered v2 hint, or `?view=all`: the page as it is
 // today, unchanged. `learner_v2` on: the v2 list, loaded lazily so its CSS and
-// requests never reach the old tree. A remembered 'on' hint shows the v2
-// loading frame while `/auth/me` answers, so the old list never flashes and
-// never sends a request that is thrown away (same rule as /home).
+// requests never reach the old tree. A remembered 'on' hint opens the v2
+// list while `/auth/me` is still being read, so the old list never flashes and
+// the list's own request does not wait for the profile.
 import dynamic from 'next/dynamic';
 import type { ComponentType, ReactNode } from 'react';
 
+import { EarlyTreeBoundary } from '@/components/learner/early-tree-boundary';
 import { useLearnerV2HintWait, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
 import { wantsClassicView } from '@/lib/skill-hub-model.mjs';
 
@@ -73,10 +74,20 @@ export type PracticeListPage = keyof typeof PAGES;
 
 export function PracticeListSwitch({ page, children }: { page: PracticeListPage; children: ReactNode }) {
   const forceClassic = wantsClassicView(useLocationSearch());
-  const { state, accountId, waiting } = useLearnerV2HintWait(forceClassic);
+  const { state, accountId, waiting, early } = useLearnerV2HintWait(forceClassic, { mountEarly: true });
   const { title, View } = PAGES[page];
 
-  if (state === 'on' && accountId && !forceClassic) return <View key={accountId} accountId={accountId} />;
+  if ((state === 'on' || early) && accountId && !forceClassic) {
+    return (
+      <EarlyTreeBoundary
+        key={accountId}
+        settled={state === 'on'}
+        fallback={waiting ? <WaitingFrame title={title} /> : children}
+      >
+        <View accountId={accountId} />
+      </EarlyTreeBoundary>
+    );
+  }
   if (waiting) return <WaitingFrame title={title} />;
   return <>{children}</>;
 }
