@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import json
 import asyncio
+import re
 from uuid import UUID
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
@@ -299,12 +300,138 @@ async def update_bank(
     return res.data[0]
 
 
-@router.delete("/banks/{bank_id}")
-async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
-    await require_admin(authorization)
+_BANK_DELETE_CONFLICT_DETAIL = (
+    "Bank đã có học viên làm hoặc đang được dùng trong khoá/lớp; không thể xoá. "
+    "Dùng nút Ẩn để ngừng hiển thị."
+)
+_BANK_DELETE_CONCURRENT_RETRY_DETAIL = (
+    "Thao tác xoá bank xung đột với cập nhật đồng thời; chưa xoá bank. Vui lòng thử lại."
+)
+_BANK_DELETE_CHECK_ERROR_DETAIL = "Không kiểm được dữ liệu liên quan; chưa xoá bank."
+_BANK_DELETE_USAGE_CHECKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("quiz_sessions", (("bank_id", "{bank_id}"),)),
+    ("quiz_attempts", (("bank_id", "{bank_id}"),)),
+    ("quiz_word_stats", (("bank_id", "{bank_id}"),)),
+    ("course_section_submissions", (("bank_id", "{bank_id}"),)),
+    ("course_writing_submissions", (("bank_id", "{bank_id}"),)),
+    ("course_pronunciation_submissions", (("bank_id", "{bank_id}"),)),
+    ("course_writing_drafts", (("bank_id", "{bank_id}"),)),
+    ("course_lessons", (("practice_bank_id", "{bank_id}"),)),
+    ("class_assignments", (("skill", "course"), ("content_id", "{bank_id}"))),
+)
+# Migration 506 (`course_lessons`, pending_feature `course_lessons`) is not yet
+# applied on Production (`04-DB-AND-FLAGS.md`); tolerate missing-relation errors
+# ONLY for `course_lessons` while still failing closed (503) on any other error
+# or on missing-relation errors for the 8 baseline tables.
+_OPTIONAL_BANK_DELETE_USAGE_TABLES: frozenset[str] = frozenset({"course_lessons"})
+_MISSING_OPTIONAL_TABLE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    tbl: (
+        re.compile(
+            rf"could not find the table ['\"](?:[a-z0-9_]+\.)?{re.escape(tbl)}['\"]",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            rf"relation ['\"](?:[a-z0-9_]+\.)?{re.escape(tbl)}['\"] does not exist",
+            re.IGNORECASE,
+        ),
+    )
+    for tbl in _OPTIONAL_BANK_DELETE_USAGE_TABLES
+}
+_BANK_DELETE_FK_MARKERS = (
+    "quiz_bank_in_use",
+    "class_assignment_content_locks_quiz_bank_id_fkey",
+    "quiz_sessions_bank_id_fkey",
+    "quiz_attempts_bank_id_fkey",
+    "quiz_word_stats_bank_id_fkey",
+    "course_section_submissions_bank_id_fkey",
+    "course_writing_submissions_bank_id_fkey",
+    "course_pronunciation_submissions_bank_id_fkey",
+    "course_writing_drafts_bank_id_fkey",
+    "course_lessons_practice_bank_id_fkey",
+)
+
+
+def _is_bank_concurrent_tx_conflict(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    if code in {"40001", "40P01"}:
+        return True
+    return "could not serialize access" in text or "deadlock detected" in text
+
+
+def _is_bank_in_use_db_error(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    if code == "23503":
+        return True
+    if any(marker in text for marker in _BANK_DELETE_FK_MARKERS):
+        return True
+    return "23503" in text and "violates foreign key constraint" in text
+
+
+def _primary_quiz_db_error_code_and_message(exc: Exception) -> tuple[str, str]:
+    code = str(getattr(exc, "code", "") or "").strip().upper()
+    msg_attr = getattr(exc, "message", None)
+    first_arg = exc.args[0] if getattr(exc, "args", None) else None
+    if isinstance(first_arg, dict):
+        if not code:
+            code = str(first_arg.get("code") or "").strip().upper()
+        raw_msg = str(first_arg.get("message") or "")
+    elif isinstance(msg_attr, str) and msg_attr.strip():
+        raw_msg = msg_attr
+    else:
+        raw_msg = str(first_arg if first_arg is not None else exc)
+    primary_lines: list[str] = []
+    for line in raw_msg.splitlines():
+        if line.lstrip().upper().startswith(("DETAIL:", "HINT:", "CONTEXT:")):
+            break
+        primary_lines.append(line)
+    return code, " ".join(primary_lines).strip()
+
+
+def _is_missing_optional_table_error(exc: Exception, table: str) -> bool:
+    if table not in _OPTIONAL_BANK_DELETE_USAGE_TABLES:
+        return False
+    code, primary = _primary_quiz_db_error_code_and_message(exc)
+    lowered = primary.lower()
+    if (
+        code in {"42703", "PGRST204"}
+        or "column" in lowered
+        or "42703" in lowered
+        or "pgrst204" in lowered
+    ):
+        return False
+    if code and code not in {"42P01", "PGRST205"}:
+        return False
+    return any(p.search(primary) for p in _MISSING_OPTIONAL_TABLE_PATTERNS.get(table, ()))
+
+
+def _check_bank_unused(bank_id_str: str) -> None:
+    """Fail closed with 409 if any learner/course/class table still references the bank,
+    or 503 if any check query fails (N-1 precheck; migration 517 closes the concurrent race)."""
+    for table, filters in _BANK_DELETE_USAGE_CHECKS:
+        try:
+            query = supabase_admin.table(table).select("id")
+            for col, val in filters:
+                query = query.eq(col, bank_id_str if val == "{bank_id}" else val)
+            used = (query.limit(1).execute().data) or []
+        except Exception as exc:  # noqa: BLE001
+            if _is_missing_optional_table_error(exc, table):
+                continue
+            logger.error(
+                "[admin-quiz] delete bank usage check failed on %s for %s: %s",
+                table, bank_id_str, exc, exc_info=True,
+            )
+            raise HTTPException(503, _BANK_DELETE_CHECK_ERROR_DETAIL) from None
+        if used:
+            raise HTTPException(409, _BANK_DELETE_CONFLICT_DETAIL)
+
+
+def _delete_bank_sync(bank_id: UUID) -> dict[str, object]:
+    bank_id_str = str(bank_id)
     try:
         rows = (supabase_admin.table("quiz_banks").select("id,meta,grammar_canonical_code")
-                .eq("id", str(bank_id)).limit(1).execute().data) or []
+                .eq("id", bank_id_str).limit(1).execute().data) or []
         if not rows:
             raise HTTPException(404, "Không tìm thấy bank")
         if rows[0].get('grammar_canonical_code') is not None:
@@ -316,7 +443,8 @@ async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
                 "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
                 "để ngăn giao bài mới.",
             )
-        supabase_admin.table("quiz_banks").delete().eq("id", str(bank_id)).execute()
+        _check_bank_unused(bank_id_str)
+        supabase_admin.table("quiz_banks").delete().eq("id", bank_id_str).execute()
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -328,6 +456,16 @@ async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
                 "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
                 "để ngăn giao bài mới.",
             ) from exc
+        if _is_bank_concurrent_tx_conflict(exc):
+            raise HTTPException(409, _BANK_DELETE_CONCURRENT_RETRY_DETAIL) from exc
+        if _is_bank_in_use_db_error(exc):
+            raise HTTPException(409, _BANK_DELETE_CONFLICT_DETAIL) from exc
         logger.error("[admin-quiz] delete bank failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi xoá bank. Vui lòng thử lại.") from None
-    return {"id": str(bank_id), "deleted": True}
+    return {"id": bank_id_str, "deleted": True}
+
+
+@router.delete("/banks/{bank_id}")
+async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
+    await require_admin(authorization)
+    return await asyncio.to_thread(_delete_bank_sync, bank_id)

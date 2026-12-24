@@ -10506,26 +10506,14 @@ export interface paths {
         post?: never;
         /**
          * Admin Hard Delete Listening Test
-         * @description Sprint 13.5.4 — permanently delete a Cambridge test bundle.
+         * @description Sprint 13.5.4 — permanently delete an unused standalone test bundle.
          *
-         *     Cascades through FK ON DELETE CASCADE chains:
-         *       * listening_tests (the row itself)
-         *       * listening_content (FK test_id → tests.id ON DELETE CASCADE)
-         *       * listening_exercises (FK content_id → content.id ON DELETE CASCADE)
-         *       * listening_test_attempts (FK test_id → tests.id ON DELETE CASCADE)
-         *
-         *     Also performs best-effort cleanup of storage objects so audio files
-         *     don't orphan in the bucket:
-         *       * tests.full_audio_storage_path
-         *       * tests.assembled_audio_storage_path
-         *       * each section's content.audio_storage_path
-         *
-         *     Storage failures are logged but never block the DB delete — orphans
-         *     are a low-impact issue compared to leaving the row.
-         *
-         *     Distinct from the soft-delete (PATCH status='archived') endpoint
-         *     which preserves attempt history for analytics/compliance. Use the
-         *     hard delete only when historical retention is no longer needed.
+         *     Guards against deleting learner attempt history (listening_test_attempts,
+         *     dictation_attempts, listening_attempts), active or scheduled published
+         *     class assignments, or package-owned bundles (content_package_id != null) in
+         *     both prechecks and atomic DB constraints (migration 517 / 306), and deletes
+         *     DB rows BEFORE best-effort storage cleanup so a blocked or failed DB delete
+         *     never orphans the test without audio.
          */
         delete: operations["admin_hard_delete_listening_test_admin_listening_tests__test_id__hard_delete"];
         options?: never;
