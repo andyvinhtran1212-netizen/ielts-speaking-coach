@@ -392,6 +392,7 @@ try {
   const TAP_CASES = [
     ['classic link beside the breadcrumb', '/listening/ielts/80-days', (page) => page.getByRole('link', { name: 'Giao diện cũ' }), (page) => page.locator('a[aria-label^="Quay lại"]:visible, nav[aria-label="Vị trí trang"] a:visible').last()],
     ['redirect notice, new page', '/listening?notice=lien-ket-thieu', notice, null, 0],
+    ['redirect notice, public page', '/grammar?notice=lien-ket-thieu', notice, null],
     ['redirect notice, old page', '/listening?view=all&notice=lien-ket-thieu', notice, null, 1],
     ['first tip above the second', '/writing/result?essay_id=e1', (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t1' }), (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t2' })],
   ];
