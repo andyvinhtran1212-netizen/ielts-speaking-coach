@@ -182,7 +182,7 @@ describe('drills by question type', () => {
     const table = await screen.findByRole('table', { name: 'Bài luyện: Điền vào form' });
     expect(within(table).getByText('Cao nhất 7 điểm')).toBeTruthy();
     expect(within(table).getByRole('link', { name: 'Làm lại: Form 1' })).toBeTruthy();
-    expect(within(table).getByRole('link', { name: 'Xem chữa bài: Form 1' }).getAttribute('href')).toBe('/listening/review?attempt_id=a9');
+    expect(within(table).getByRole('link', { name: 'Xem chữa bài: Form 1' }).getAttribute('href')).toBe('/listening/review?attempt_id=a9&from=drill');
     expect(within(table).getByRole('link', { name: 'Làm tiếp: Form 2' })).toBeTruthy();
     const types = screen.getByRole('combobox', { name: 'Dạng câu hỏi' });
     expect(within(types).getAllByRole('option').map((o) => o.textContent)).toEqual(['Điền vào form · 2', 'Bản đồ / sơ đồ · 1']);
