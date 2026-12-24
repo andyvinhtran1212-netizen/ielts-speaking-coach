@@ -5,7 +5,7 @@
 // The save request belongs to the runner (`saveWriting`); this file keeps the
 // boxes, the save rhythm of the old workspace (15 s after typing, at once
 // after 400 characters, 5 s retries up to 6) and the copy.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ import {
 } from '@/lib/mock-exam-model.mjs';
 
 import type { MockState } from './mock-exam-runner';
+import styles from './mock-writing-room.module.css';
 
 export type WritingTask = 'task1' | 'task2';
 type Texts = Record<WritingTask, string>;
@@ -349,63 +350,74 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
 
   const prompt = task === 'task1' ? state.exam.writingTask1 : state.exam.writingTask2;
   const disabled = locked || readOnly;
+  const moveTab = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const next = { ArrowRight: 'task2', End: 'task2', ArrowLeft: 'task1', Home: 'task1' }[event.key] as WritingTask | undefined;
+    if (!next) return;
+    event.preventDefault();
+    setTask(next);
+    document.getElementById(`mock-writing-tab-${next}`)?.focus();
+  };
   return (
-    // Not `.me-writing`: that old class is `position: absolute; inset: 0` and
-    // would lay the tabs over the frame header (Leave test) inside the shell.
-    <div className="mw-room" data-mock-writing-room="" style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
-      {asks.map((row) => (
-        <Notice
-          key={row.task}
-          kind="warning"
-          lang="en"
-          action={(
-            <>
-              <Button size="sm" onClick={() => choose(row, true)} disabled={disabled}>{MOCK_WRITING_COPY.useDevice}</Button>
-              {' '}
-              <Button size="sm" variant="secondary" onClick={() => choose(row, false)} disabled={disabled}>{MOCK_WRITING_COPY.keepSaved}</Button>
-            </>
-          )}
-        >
-          {MOCK_WRITING_COPY.ask(row.task)}
-          <span lang="vi" style={{ display: 'block' }}>{MOCK_WRITING_COPY.askVi}</span>
-        </Notice>
-      ))}
-      <div className="me-wtabs" role="tablist" aria-label="Select task">
+    <div className={styles.room} data-mock-writing-room="">
+      {asks.length ? (
+        <div className={styles.asks}>
+          {asks.map((row) => (
+            <Notice
+              key={row.task}
+              kind="warning"
+              lang="en"
+              action={(
+                <span className={styles.askActions}>
+                  <Button onClick={() => choose(row, true)} disabled={disabled}>{MOCK_WRITING_COPY.useDevice}</Button>
+                  <Button variant="secondary" onClick={() => choose(row, false)} disabled={disabled}>{MOCK_WRITING_COPY.keepSaved}</Button>
+                </span>
+              )}
+            >
+              {MOCK_WRITING_COPY.ask(row.task)}
+              <span lang="vi" className={styles.askVi}>{MOCK_WRITING_COPY.askVi}</span>
+            </Notice>
+          ))}
+        </div>
+      ) : null}
+      <div className={styles.tabs} role="tablist" aria-label="Select task">
         {TASKS.map((name) => (
           <button
             aria-selected={task === name}
-            aria-controls={`mock-writing-panel-${name}`}
-            className={`me-tab${task === name ? ' active' : ''}`}
+            aria-controls={task === name ? `mock-writing-panel-${name}` : undefined}
+            className={styles.tab}
             id={`mock-writing-tab-${name}`}
             key={name}
             role="tab"
+            tabIndex={task === name ? 0 : -1}
             type="button"
             onClick={() => setTask(name)}
+            onKeyDown={moveTab}
           >
-            <span className="me-tab__label">{MOCK_WRITING_COPY.task(name)}</span>
-            <span className="me-tab__status">{MOCK_WRITING_COPY.words(mockWordCount(texts[name]), MOCK_WRITING_GUIDANCE[name].minWords)}</span>
+            <span className={styles.tabName}>{MOCK_WRITING_COPY.task(name)}</span>
+            <span className={styles.tabCount}>{MOCK_WRITING_COPY.words(mockWordCount(texts[name]), MOCK_WRITING_GUIDANCE[name].minWords)}</span>
           </button>
         ))}
       </div>
-      <div className="mw-split" role="tabpanel" id={`mock-writing-panel-${task}`} aria-labelledby={`mock-writing-tab-${task}`}>
-        <section className="mw-pane mw-pane--prompt" aria-label="Question">
-          <h2 className="me-h1">{prompt?.title || MOCK_WRITING_COPY.task(task)}</h2>
-          <div className="me-prompt-text">{prompt?.promptText || MOCK_WRITING_COPY.noPrompt(task)}</div>
-          {task === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
-          {task === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">{MOCK_WRITING_COPY.imageFailed}</p> : null}
+      {/* Keyed by task: each question opens at its top, never at the other one's scroll position. */}
+      <div className={styles.split} key={task} role="tabpanel" id={`mock-writing-panel-${task}`} aria-labelledby={`mock-writing-tab-${task}`}>
+        <section className={`${styles.pane} ${styles.prompt}`} aria-label="Question" tabIndex={0}>
+          <h2 className={styles.promptTitle}>{prompt?.title || MOCK_WRITING_COPY.task(task)}</h2>
+          <div className={styles.promptText}>{prompt?.promptText || MOCK_WRITING_COPY.noPrompt(task)}</div>
+          {task === 'task1' && prompt?.promptImageUrl ? <img className={styles.chart} src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {task === 'task1' && prompt?.promptImageLookupFailed ? <Notice className={styles.chartFailed} kind="warning" lang="en">{MOCK_WRITING_COPY.imageFailed}</Notice> : null}
         </section>
-        <section className="mw-pane mw-pane--editor" aria-label="Your answer">
+        <section className={`${styles.pane} ${styles.editor}`} aria-label="Your answer">
           <textarea
             aria-label={MOCK_WRITING_COPY.answer(task)}
             aria-describedby={`mock-writing-count-${task}`}
             autoCorrect="off"
-            className="me-essay"
+            className={styles.essay}
             readOnly={disabled}
             spellCheck={false}
             value={texts[task]}
             onChange={(event) => edit(task, event.target.value)}
           />
-          <p className="mw-count-row" id={`mock-writing-count-${task}`}>
+          <p className={styles.count} id={`mock-writing-count-${task}`}>
             {MOCK_WRITING_COPY.words(mockWordCount(texts[task]), MOCK_WRITING_GUIDANCE[task].minWords)}
           </p>
         </section>
