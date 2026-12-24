@@ -635,14 +635,18 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
             )
         if not job_exists:
             try:
-                supabase_admin.table("writing_essays").update({
-                    "status": essay["status"],
-                    "analysis_level": essay.get("analysis_level"),
-                    "regrade_count": essay.get("regrade_count"),
-                    "last_regraded_at": essay.get("last_regraded_at"),
-                    "last_regraded_by": essay.get("last_regraded_by"),
-                    "is_manually_edited": bool(essay.get("is_manually_edited")),
-                }).eq("id", str(essay_id)).eq("status", "grading").eq("last_regraded_at", now_iso).execute()
+                await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays").update({
+                            "status": essay["status"],
+                            "analysis_level": essay.get("analysis_level"),
+                            "regrade_count": essay.get("regrade_count"),
+                            "last_regraded_at": essay.get("last_regraded_at"),
+                            "last_regraded_by": essay.get("last_regraded_by"),
+                            "is_manually_edited": bool(essay.get("is_manually_edited")),
+                        }).eq("id", str(essay_id)).eq("status", "grading").eq("last_regraded_at", now_iso).execute()
+                    )
+                )
                 note_writing_mutation(str(essay_id))
             except Exception as restore_exc:  # noqa: BLE001
                 logger.error(
