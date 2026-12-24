@@ -195,7 +195,7 @@ def test_reconciles_proven_job_in_order_and_second_sweep_is_noop():
          patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded",
                       lambda *_: db.events.append("mark_assignment_graded")), \
          patch.object(essay_service, "_settle_writing_credit_after_grade",
-                      lambda *_, **__: db.events.append("settle_credit")), \
+                      lambda *_, **__: db.events.append("settle_credit") or True), \
          patch("services.instructor_workflow.create_review", fake_iw.create_review), \
          patch.object(essay_service, "observe_writing_batch", lambda *_: None):
         s1 = asyncio.run(essay_service.reap_stuck_grading_jobs(now=now))
@@ -223,7 +223,7 @@ def test_delivered_essay_does_not_create_review_or_clobber_newer_version():
          patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded",
                       lambda *_: db.events.append("mark_assignment_graded")), \
          patch.object(essay_service, "_settle_writing_credit_after_grade",
-                      lambda *_, **__: db.events.append("settle_credit")), \
+                      lambda *_, **__: db.events.append("settle_credit") or True), \
          patch("services.instructor_workflow.create_review", fake_iw.create_review), \
          patch.object(essay_service, "observe_writing_batch", lambda *_: None):
         s = asyncio.run(essay_service.reap_stuck_grading_jobs(now=now))
@@ -278,7 +278,7 @@ def test_mid_crash_and_cas_conflict_keep_job_safe():
     now = datetime.now(timezone.utc)
     with patch.object(essay_service, "supabase_admin", db), \
          patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", lambda *_: None), \
-         patch.object(essay_service, "_settle_writing_credit_after_grade", lambda *_, **__: None), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", lambda *_, **__: True), \
          patch.object(essay_service, "observe_writing_batch", lambda *_: None):
         s1 = asyncio.run(essay_service.reap_stuck_grading_jobs(now=now))
         assert s1["skipped"] == 1
@@ -291,11 +291,53 @@ def test_mid_crash_and_cas_conflict_keep_job_safe():
 
     # CAS mismatch: attempt_count changed while reconciling
     job = dict(_base_tables()["writing_jobs"][0], attempt_count=1)
-    tables2 = _base_tables()
+    tables2 = _base_tables(grading_tier="standard")
     tables2["writing_jobs"][0]["attempt_count"] = 2
     db2 = _FakeDB(tables2)
     with patch.object(essay_service, "supabase_admin", db2), \
          patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", lambda *_: None), \
-         patch.object(essay_service, "_settle_writing_credit_after_grade", lambda *_, **__: None):
+         patch.object(essay_service, "_settle_writing_credit_after_grade", lambda *_, **__: True):
         assert essay_service._reconcile_completed_job_sync(job, tables2["writing_essays"][0]) is False
     assert db2.tables["writing_jobs"][0]["status"] == "running"
+
+
+def test_failed_follow_up_step_keeps_the_job_open_and_the_next_sweep_finishes_it():
+    eid = "00000000-0000-0000-0000-000000000001"
+    now = datetime.now(timezone.utc)
+    for settle, review in (([False, True], [None, None]), ([True, True], [RuntimeError("db"), None])):
+        tables = _base_tables(current_version=1)
+        tables["writing_essays"][0]["id"] = eid
+        tables["writing_jobs"][0]["essay_id"] = eid
+        tables["writing_feedback"][0]["essay_id"] = eid
+        db = _FakeDB(tables)
+        with patch.object(essay_service, "supabase_admin", db), \
+             patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", lambda *_: None), \
+             patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=settle), \
+             patch("services.instructor_workflow.create_review", side_effect=review), \
+             patch.object(essay_service, "observe_writing_batch", lambda *_: None):
+            asyncio.run(essay_service.reap_stuck_grading_jobs(now=now))
+            assert db.tables["writing_jobs"][0]["status"] == "running"
+            asyncio.run(essay_service.reap_stuck_grading_jobs(now=now))
+            assert db.tables["writing_jobs"][0]["status"] == "completed"
+
+
+def test_settle_reports_an_error_instead_of_hiding_it():
+    with patch.object(essay_service.credits, "_metering_on_or_unknown", side_effect=RuntimeError("db")):
+        assert essay_service._settle_writing_credit_after_grade("e1") is False
+
+
+def test_sweep_does_not_need_the_self_practice_column():
+    db = _FakeDB(_base_tables(grading_tier="standard"))
+    seen: list[str] = []
+    real_select = _FakeQuery.select
+
+    def select(self, *a, **kw):
+        seen.append(f"{self.table}:{a[0] if a else ''}")
+        return real_select(self, *a, **kw)
+
+    with patch.object(_FakeQuery, "select", select), patch.object(essay_service, "supabase_admin", db), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", lambda *_, **__: True), \
+         patch.object(essay_service, "observe_writing_batch", lambda *_: None):
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc)))
+    assert db.tables["writing_jobs"][0]["status"] == "completed"
+    assert not [c for c in seen if "grading_tier, selected_model" in c and "is_self_practice" in c]

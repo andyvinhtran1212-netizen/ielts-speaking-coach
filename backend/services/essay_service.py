@@ -702,17 +702,18 @@ def _settle_writing_credit_after_grade(
     essay_id: str,
     *,
     is_self_practice_hint: Optional[bool] = None,
-) -> None:
+) -> bool:
     """After every grade write: commit the essay's open hold, then deliver an
     ``ai_instant`` essay at once. Already-submitted self-practice ``ai_instant``
     essays still auto-deliver even when credit metering or the self-practice
     intake flag is off (WRITINGSELF-0106).
-    Never raises: the grade is already saved and a settle error must not fail it."""
+    Never raises: the grade is already saved and a settle error must not fail it.
+    Returns False when it stopped on an error, so the reaper can try again."""
     try:
         metering_on = credits._metering_on_or_unknown()
         if not metering_on:
             if is_self_practice_hint is False:
-                return
+                return True
             if is_self_practice_hint is None:
                 try:
                     sp_rows = (
@@ -722,10 +723,10 @@ def _settle_writing_credit_after_grade(
                 except Exception as exc:
                     from services.writing_self_practice import is_missing_column_error
                     if is_missing_column_error(exc, "is_self_practice"):
-                        return
+                        return True
                     raise
                 if not sp_rows or not sp_rows[0].get("is_self_practice"):
-                    return
+                    return True
         else:
             credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
 
@@ -744,11 +745,13 @@ def _settle_writing_credit_after_grade(
                         essay_id,
                         sitting_id,
                     )
-                    return
+                    return True
             if credits.deliver_writing_essay_instant(essay_id) == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
+        return False
+    return True
 
 
 # ── GV-1b: grading-version budget + orphan helpers ───────────────────
@@ -2080,6 +2083,7 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
     essay_id = str(job["essay_id"])
     essay_status = essay.get("status")
 
+    # version-management: base table (the view hides a version not yet current).
     fb_rows = (
         supabase_admin.table("writing_feedback")
         .select("version, parent_version")
@@ -2114,22 +2118,18 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
 
     # Idempotent post-grade steps BEFORE closing the job.
     writing_assignment_status_sync.mark_assignment_graded(essay_id)
-    _settle_writing_credit_after_grade(
-        essay_id,
-        is_self_practice_hint=bool(essay.get("is_self_practice")),
-    )
+    # No hint: the settle reads ``is_self_practice`` itself and copes with an
+    # environment that has not applied migration 515.
+    if not _settle_writing_credit_after_grade(essay_id):
+        return False                              # job stays open for the next sweep
     # Create instructor review ONLY while the essay is still 'graded'
     # (never re-queue a 'reviewed' or 'delivered' essay).
     if essay.get("grading_tier") == GradingTier.INSTRUCTOR.value and essay_status == "graded":
-        try:
-            from services import instructor_workflow
-            from uuid import UUID
-            instructor_workflow.create_review(UUID(essay_id))
-        except Exception:  # noqa: BLE001 — never block job completion on this
-            logger.exception(
-                "[writing-reaper] failed to create instructor review row essay=%s job=%s",
-                essay_id, job_id,
-            )
+        # A failure propagates to the sweep's per-job handler: the job stays open
+        # and is retried. Closing it here would lose the review row for good.
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.create_review(UUID(essay_id))
 
     # Close writing_jobs LAST under CAS matching the snapshot read by the reaper.
     attempt_no = int(job.get("attempt_count") or 0)
@@ -2194,7 +2194,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         try:
             er = (
                 supabase_admin.table("writing_essays")
-                .select("status, grading_tier, selected_model, deleted_at, error_message, is_self_practice")
+                .select("status, grading_tier, selected_model, deleted_at, error_message")
                 .eq("id", essay_id).limit(1).execute()
             ).data
             essay = er[0] if er else {}
