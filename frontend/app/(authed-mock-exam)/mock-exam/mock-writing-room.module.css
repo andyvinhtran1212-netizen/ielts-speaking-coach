@@ -1,0 +1,61 @@
+/* EXAMMOCK-0071 FR-006: Writing section of a mock test. Only var(--av2-*), no hex. */
+.room { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.asks { display: flex; flex-direction: column; gap: var(--av2-space-3); padding: var(--av2-space-4) var(--av2-space-7) 0; }
+.askVi { display: block; }
+.askActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-4); }
+
+.tabs { display: flex; flex: 0 0 auto; gap: var(--av2-space-8); padding: 0 var(--av2-space-7); border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.tab {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--av2-space-5);
+  min-height: var(--av2-control-lg);
+  padding: var(--av2-space-4) 0;
+  border: 0;
+  border-bottom: var(--av2-rule-strong-w) solid transparent;
+  background: transparent;
+  color: var(--av2-muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tab[aria-selected='true'] { border-bottom-color: var(--av2-ink); color: var(--av2-ink); }
+.tab:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.tabName { font-weight: var(--av2-fw-strong); }
+.tabCount { font-size: var(--av2-fs-13); font-variant-numeric: tabular-nums; }
+
+/* Two columns, each scrolling on its own: the question stays in view while writing. */
+.split { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 9fr) minmax(0, 11fr); flex: 1 1 auto; min-height: 0; }
+.pane { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--av2-space-7); }
+.pane:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.prompt { border-inline-end: var(--av2-rule-w) solid var(--av2-rule); }
+.promptTitle.promptTitle { margin-bottom: var(--av2-space-5); font-size: var(--av2-fs-20); line-height: 1.3; overflow-wrap: anywhere; }
+.promptText { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chart { display: block; max-width: 100%; height: auto; margin-top: var(--av2-space-7); background: var(--av2-qr-bg); }
+.chartFailed { margin-top: var(--av2-space-7); }
+.editor { display: flex; flex-direction: column; gap: var(--av2-space-4); }
+.essay {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 12rem;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+  resize: none;
+}
+.essay[readonly] { background: var(--av2-tint); }
+.count.count { margin: 0; font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; }
+
+/* Narrow, or too low for two columns: one column, the room scrolls. */
+@media (max-width: 899px), (max-height: 480px) {
+  .split { display: block; flex: 0 0 auto; }
+  .pane { overflow: visible; }
+  .prompt { border-inline-end: 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+  .essay { min-height: max(12rem, 45vh); }
+}
