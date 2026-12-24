@@ -132,7 +132,7 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
       await routeReq.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(buildFixtureApiResponse(pathname, v2Enabled)),
+        body: JSON.stringify(buildFixtureApiResponse(pathname, v2Enabled, search)),
       }).catch(() => {});
     } finally {
       if (counted) {

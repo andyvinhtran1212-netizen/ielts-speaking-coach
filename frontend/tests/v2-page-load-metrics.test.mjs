@@ -175,3 +175,37 @@ test('self-test: an error page is reported as CHƯA ĐO, never OK', () => {
   assert.equal(formatPageLoadMarkdownTable([{ ...row, unmeasured: 'Chưa tải được' }]).includes('CHƯA ĐO'), true);
   assert.equal(formatPageLoadMarkdownTable([row]).includes('| OK |'), true);
 });
+
+test('self-test (thư 2245 §3): enriched fixtures satisfy all 19 switched routes without empty/non-iterable traps', () => {
+  // skill-hub for listening, writing, speaking
+  for (const skill of ['listening', 'writing', 'speaking']) {
+    const hub = buildFixtureApiResponse('/api/student/skill-hub', true, `?skill=${skill}`);
+    assert.equal(hub.skill, skill);
+    assert.equal(Array.isArray(hub.resume), true);
+    assert.equal(Array.isArray(hub.catalog), true);
+    assert.equal(Array.isArray(hub.history), true);
+    assert.equal(Array.isArray(hub.degraded), true);
+  }
+  // /tests
+  const testsHub = buildFixtureApiResponse('/api/student/tests', true);
+  assert.equal(Array.isArray(testsHub.assigned) && testsHub.assigned.length >= 1, true);
+  assert.equal(Array.isArray(testsHub.results) && testsHub.results.length >= 1, true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/api/mock-exams/my-sittings', true).sittings), true);
+  // /course/exercises non-empty questions
+  const bank = buildFixtureApiResponse('/api/quiz/banks/sample-bank-861', true);
+  assert.equal(Array.isArray(bank.questions) && bank.questions.length >= 2, true);
+  // /course/grammar-lesson iterable arrays
+  const gl = buildFixtureApiResponse('/api/grammar/lessons/items/sample-item-861', true);
+  assert.equal(Array.isArray(gl.sections) && gl.sections.length >= 1, true);
+  assert.equal(Array.isArray(gl.items), true);
+  assert.equal(Array.isArray(gl.exercises), true);
+  assert.equal(Array.isArray(gl.lesson.sections), true);
+  // /course/grammar-checkup/review, /speaking/full-test/result, /result, /speaking, /topics, /writing/prompts
+  assert.equal(Array.isArray(buildFixtureApiResponse('/api/grammar/diagnostics/review-routes/sample-route', true).items), true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/sessions/p1-sample-861/full-test-summary', true).parts), true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/sessions/sp-sample-861', true).responses), true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/sessions', true).sessions), true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/topics', true).topics), true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/api/writing/prompts', true).prompts), true);
+  assert.equal(Array.isArray(buildFixtureApiResponse('/api/mock-exams/sittings/sit-sample-861/result', true).speaking_report.parts), true);
+});

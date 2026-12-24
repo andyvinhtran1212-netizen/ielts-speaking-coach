@@ -214,45 +214,148 @@ export function buildFixtureAuthMe(v2Enabled = true) {
   };
 }
 
-/** Fixture JSON for `/auth/*`, `/sessions/*` and real learner/result API routes (861 fix B). */
-export function buildFixtureApiResponse(pathname, v2Enabled = true) {
+/** Fixture JSON for `/auth/*`, `/sessions/*` and real learner/result API routes (861 fix B + thư 2245 §3). */
+export function buildFixtureApiResponse(pathname, v2Enabled = true, search = '') {
   if (pathname === '/auth/me') return buildFixtureAuthMe(v2Enabled);
   if (pathname === '/auth/check-active') {
     return { is_active: true, active: true, activated: true, status: 'active' };
   }
+  if (pathname === '/api/student/skill-hub') {
+    const params = new URLSearchParams(String(search || '').replace(/^\?/, ''));
+    const skill = params.get('skill') || 'speaking';
+    const label = skill === 'writing' ? 'Writing' : skill === 'listening' ? 'Listening' : skill === 'reading' ? 'Reading' : 'Speaking';
+    return {
+      skill,
+      credits: { total: 5, skill_total: 5, metering: 'not_metered' },
+      resume: [],
+      starter: { title: `Luyện ${label}`, meta: 'Mẫu 861', uses_credit: false, href: `/${skill}` },
+      suggestions: [],
+      catalog: [{ group: 'main', label, count: 2, done: 1, href: `/${skill}` }],
+      catalog_href: `/${skill}`,
+      history: [{ submitted_at: '2026-12-20T00:00:00Z', title: `Bài ${label} mẫu`, kind: skill, source: 'auto', result: { band: 6.5, correct: 1, total: 2, pending: false }, href: null }],
+      history_href: `/${skill}`,
+      access: { blocked: false },
+      degraded: [],
+    };
+  }
+  if (pathname === '/api/student/tests') {
+    return {
+      assigned: [{ id: 'ex-1', key: 'ex-1', title: 'Mock Test 1', mode: 'self_paced', state: 'open', opens_at: null, closes_at: null, skills: ['reading', 'listening'], total_minutes: 60, in_progress: false, href: '/tests' }],
+      results: [{ id: 'res-1', key: 'res-1', kind: 'reading_full', title: 'Reading Full 1', submitted_at: '2026-12-20T00:00:00Z', state: 'released', band: 6.5, correct: 28, total: 40, pending_skills: null, overall: 6.5, href: null }],
+      next_cursor: null,
+      credits: { total: 5, metering: 'not_metered' },
+      degraded: [],
+    };
+  }
+  if (pathname === '/api/mock-exams/my-sittings') {
+    return { sittings: [], items: [], total: 0 };
+  }
   if (/^\/api\/quiz\/banks\/[^/]+$/.test(pathname)) {
+    const sampleQuestions = [
+      { id: 'q1-861', question_text: 'Choose the correct verb form.', options: ['go', 'goes', 'went', 'gone'], correct_answer: 'goes', explanation: 'Sample explanation 1.', question_type: 'mcq', order_num: 1 },
+      { id: 'q2-861', question_text: 'Choose the correct preposition.', options: ['in', 'on', 'at', 'by'], correct_answer: 'in', explanation: 'Sample explanation 2.', question_type: 'mcq', order_num: 2 },
+    ];
     return {
       id: 'sample-bank-861',
       title: 'Sample Quiz Bank',
       skill_area: 'grammar',
-      questions: [],
-      total_questions: 0,
+      questions: sampleQuestions,
+      items: sampleQuestions,
+      total_questions: sampleQuestions.length,
+      question_count: sampleQuestions.length,
     };
   }
   if (/^\/api\/grammar\/lessons\/items\/[^/]+$/.test(pathname)) {
+    const sampleSections = [
+      { id: 'sec-1', title: 'Tổng quan', kind: 'theory', body: 'Sample grammar section.', items: [], examples: ['She goes to school.'] },
+    ];
     return {
       id: 'sample-item-861',
       title: 'Sample Grammar Lesson',
       status: 'in_progress',
-      lesson: { id: 'lesson-861', title: 'Sample Grammar Lesson', sections: [] },
+      items: [],
+      sections: sampleSections,
+      blocks: sampleSections,
+      examples: ['She goes to school.'],
+      exercises: [],
+      practice_items: [],
+      rules: [],
+      tips: [],
+      points: [],
+      content: sampleSections,
+      lesson: {
+        id: 'lesson-861',
+        title: 'Sample Grammar Lesson',
+        sections: sampleSections,
+        blocks: sampleSections,
+        examples: ['She goes to school.'],
+        exercises: [],
+        items: [],
+      },
     };
   }
+  if (/^\/api\/grammar\/diagnostics\//.test(pathname)) {
+    return {
+      id: 'sample-route',
+      route_id: 'sample-route',
+      title: 'Sample Review Route',
+      status: 'ready',
+      items: [],
+      lessons: [],
+      weak_points: [],
+      priority_items: [],
+      recommendations: [],
+    };
+  }
+  if (/^\/api\/writing\/(prompts|self-practice\/prompts)/.test(pathname)) {
+    const prompts = [
+      { id: 'pr-861-1', title: 'Sample Writing Task 2', task_type: 'task2', prompt_text: 'Discuss both views and give your own opinion.', topic: 'Education', is_active: true },
+    ];
+    return { prompts, items: prompts, total: prompts.length };
+  }
+  if (pathname === '/topics') {
+    const topics = [
+      { id: 't-861-1', title: 'Daily Routine', part: 1, category: 'Everyday', is_active: true, question_count: 3 },
+    ];
+    return { topics, items: topics, total: topics.length };
+  }
+  if (pathname === '/sessions') {
+    const sessions = [
+      { id: 'sp-sample-861', mode: 'practice', part: 1, status: 'completed', overall_band: 6.5, created_at: '2026-12-20T00:00:00Z', started_at: '2026-12-20T00:00:00Z', topic: 'Daily Routine' },
+    ];
+    return { sessions, items: sessions, total: sessions.length };
+  }
   if (/^\/sessions\/[^/]+\/full-test-summary$/.test(pathname)) {
+    const parts = [
+      { part: 1, session_id: 'p1-sample-861', overall_band: 6.5, responses: [], questions: [] },
+      { part: 2, session_id: 'p2-sample-861', overall_band: 6.5, responses: [], questions: [] },
+      { part: 3, session_id: 'p3-sample-861', overall_band: 6.5, responses: [], questions: [] },
+    ];
     return {
       id: 'p1-sample-861',
+      session_id: 'p1-sample-861',
       status: 'completed',
       overall_band: 6.5,
-      parts: { p1: 'p1-sample-861', p2: 'p2-sample-861', p3: 'p3-sample-861' },
+      parts,
       scores: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 },
+      band_fc: 6.5,
+      band_lr: 6.5,
+      band_gra: 6.5,
+      band_p: 6.5,
       created_at: '2026-12-20T00:00:00Z',
     };
   }
   if (/^\/sessions\/[^/]+$/.test(pathname)) {
     return {
       id: 'sp-sample-861',
+      session_id: 'sp-sample-861',
+      mode: 'practice',
+      part: 1,
       status: 'completed',
       overall_band: 6.5,
-      responses: [],
+      responses: [{ id: 'r-861', question_id: 'q-861', question_text: 'Do you like reading?', transcript: 'Yes, I enjoy reading every evening.', overall_band: 6.5, feedback: {} }],
+      questions: [],
+      scores: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 },
       feedback: null,
       created_at: '2026-12-20T00:00:00Z',
     };
@@ -261,11 +364,12 @@ export function buildFixtureApiResponse(pathname, v2Enabled = true) {
     return {
       id: 'sit-sample-861',
       mock_exam_id: 'ex-sample-861',
+      title: 'Mock Exam Sample',
       status: 'released',
       sealed: false,
       overall_band: 6.5,
-      sections: { listening: null, reading: null, writing: null, speaking: null },
-      speaking_report: { overall_band: 6.5, summary: 'Sample speaking report' },
+      sections: { listening: null, reading: null, writing: null, speaking: { overall_band: 6.5, parts: [], status: 'released' } },
+      speaking_report: { overall_band: 6.5, summary: 'Sample speaking report', parts: [], criteria: { fc: 6.5, lr: 6.5, gra: 6.5, p: 6.5 } },
     };
   }
   if (/^\/api\/writing\/my-essays\/[^/]+$/.test(pathname) || /\/api\/writing\/essays\/[^/]+/.test(pathname)) {
