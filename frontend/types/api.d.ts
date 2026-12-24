@@ -17761,6 +17761,13 @@ export interface components {
             /** Href */
             href: string;
         };
+        /** AssignedRepractice */
+        AssignedRepractice: {
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+        };
         /**
          * AssignmentPatch
          * @description Only `status` for now. Deadline/instruction edits would change what was
@@ -23819,6 +23826,11 @@ export interface components {
             /** Correct */
             correct?: boolean | null;
             /**
+             * Accepted Form
+             * @default false
+             */
+            accepted_form: boolean;
+            /**
              * User Answer
              * @default
              */
@@ -28354,9 +28366,7 @@ export interface components {
             /** Items */
             items?: components["schemas"]["StudentAssignedItem"][];
             /** Repractice */
-            repractice?: {
-                [key: string]: unknown;
-            }[];
+            repractice?: components["schemas"]["AssignedRepractice"][];
             /**
              * Homework Stale
              * @default false
@@ -28372,6 +28382,8 @@ export interface components {
             /** Other Products */
             other_products?: components["schemas"]["CourseOtherProduct"][];
             class?: components["schemas"]["CourseClass"] | null;
+            /** Repractice */
+            repractice?: components["schemas"]["CourseRepractice"][];
             /**
              * Assigned Open
              * @default 0

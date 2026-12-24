@@ -183,27 +183,31 @@ export function SpeakingProgress4wCard() {
               );
             })}
           </ul>
-          <table className={styles.srOnly}>
-            <caption>Tiến bộ Speaking 4 tuần qua</caption>
-            <thead>
-              <tr>
-                <th scope="col">Tuần</th>
-                {PROGRESS_METRICS.map((metric) => <th scope="col" key={metric.key}>{metric.label}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {weeks.map((week) => (
-                <tr key={week.start}>
-                  <th scope="row">{week.label}</th>
-                  {PROGRESS_METRICS.map((metric) => (
-                    <td key={metric.key}>
-                      {formatMetricValue(metric.kind, typeof week[metric.key] === 'number' ? week[metric.key] as number : null)}
-                    </td>
-                  ))}
+          {/* The wrapper is hidden, not the table: a table ignores width: 1px
+              and would widen the page on phones. */}
+          <div className={styles.srOnly}>
+            <table>
+              <caption>Tiến bộ Speaking 4 tuần qua</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Tuần</th>
+                  {PROGRESS_METRICS.map((metric) => <th scope="col" key={metric.key}>{metric.label}</th>)}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {weeks.map((week) => (
+                  <tr key={week.start}>
+                    <th scope="row">{week.label}</th>
+                    {PROGRESS_METRICS.map((metric) => (
+                      <td key={metric.key}>
+                        {formatMetricValue(metric.kind, typeof week[metric.key] === 'number' ? week[metric.key] as number : null)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : (
         <div className={styles.empty}>
