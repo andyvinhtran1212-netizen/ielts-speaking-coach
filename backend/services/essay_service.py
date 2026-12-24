@@ -2305,21 +2305,13 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                 summary["skipped"] += 1          # claimed recently — not stuck yet
                 continue
 
-            if is_restorable_done:
-                reconciled = await asyncio.to_thread(_reconcile_completed_job_sync, job, essay)
-                if not reconciled:
-                    summary["skipped"] += 1
-                    continue
-                observed_essays.add(essay_id)
-                summary["completed_reconciled"] = summary.get("completed_reconciled", 0) + 1
-                continue
-
             attempt_no = int(job.get("attempt_count") or 0)
-            max_attempts = int(job.get("max_attempts") or settings.WRITING_GRADING_MAX_ATTEMPTS)
-            # Mục 874 · Nhánh 3 (stale-job trap): if a newer job already exists
+            # Mục 874 · Nhánh 3 (stale-job trap): MUST run BEFORE the 856
+            # completed-job reconciliation below. If a newer job already exists
             # for this essay (e.g. admin triggered regrade while this old job
-            # stayed open), close this superseded job only — never requeue it,
-            # never mutate the essay, and never refund resources.
+            # stayed open), close this superseded job only — never reconcile it,
+            # never commit/settle credit, never requeue it, never mutate the
+            # essay, and never refund resources.
             if await asyncio.to_thread(_has_newer_job_for_essay, essay_id, job_id, job.get("created_at")):
                 logger.info(
                     "[writing-reaper] closing superseded job=%s for essay=%s",
@@ -2339,6 +2331,17 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                 await asyncio.to_thread(close_q.execute)
                 summary["skipped"] += 1
                 continue
+
+            if is_restorable_done:
+                reconciled = await asyncio.to_thread(_reconcile_completed_job_sync, job, essay)
+                if not reconciled:
+                    summary["skipped"] += 1
+                    continue
+                observed_essays.add(essay_id)
+                summary["completed_reconciled"] = summary.get("completed_reconciled", 0) + 1
+                continue
+
+            max_attempts = int(job.get("max_attempts") or settings.WRITING_GRADING_MAX_ATTEMPTS)
 
             if is_interrupted_terminal:
                 stuck_exc = RuntimeError(

@@ -341,3 +341,60 @@ def test_sweep_does_not_need_the_self_practice_column():
         asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc)))
     assert db.tables["writing_jobs"][0]["status"] == "completed"
     assert not [c for c in seen if "grading_tier, selected_model" in c and "is_self_practice" in c]
+
+
+def test_superseded_job_on_graded_essay_does_not_settle_credit_or_reconcile():
+    """Cluster rule (821 + 874 + 856): _has_newer_job_for_essay (874) runs BEFORE
+    _reconcile_completed_job_sync (856), so a superseded old job on an already-
+    graded essay never commits/settles credit, marks assignment, creates review,
+    or advances current_version — it is only closed as failed."""
+    now = datetime.now(timezone.utc)
+    old_ts = (now - timedelta(hours=2)).isoformat()
+    newer_ts = (now - timedelta(minutes=2)).isoformat()
+    tables = _base_tables(essay_status="graded", grading_tier="instructor", current_version=1)
+    tables["writing_jobs"][0]["id"] = "j-old"
+    tables["writing_jobs"][0]["created_at"] = old_ts
+    tables["writing_jobs"][0]["started_at"] = old_ts
+    tables["writing_jobs"].append({
+        "id": "j-new",
+        "essay_id": "e1",
+        "status": "running",
+        "created_at": newer_ts,
+        "started_at": newer_ts,
+        "attempt_count": 1,
+        "max_attempts": 3,
+        "job_payload": {},
+    })
+    tables["writing_feedback"][0]["provenance"] = {"job_id": "j-old"}
+    db = _FakeDB(tables)
+
+    settle_calls: list[str] = []
+    mark_calls: list[str] = []
+    review_calls: list[object] = []
+    commit_calls: list[tuple] = []
+
+    with patch.object(essay_service, "supabase_admin", db), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded",
+                      side_effect=lambda eid: mark_calls.append(eid)), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade",
+                      side_effect=lambda eid, **__: settle_calls.append(eid) or True), \
+         patch.object(essay_service.credits, "commit_for_resource",
+                      side_effect=lambda *a, **k: commit_calls.append(a)), \
+         patch("services.instructor_workflow.create_review",
+               side_effect=lambda eid: review_calls.append(eid)), \
+         patch.object(essay_service, "observe_writing_batch", lambda *_: None):
+        summary = asyncio.run(essay_service.reap_stuck_grading_jobs(now=now))
+
+    assert summary["skipped"] == 1
+    assert summary.get("completed_reconciled", 0) == 0
+    assert settle_calls == []
+    assert commit_calls == []
+    assert mark_calls == []
+    assert review_calls == []
+    assert "advance_pointer" not in db.events
+    assert "job_completed" not in db.events
+    by_id = {j["id"]: j for j in db.tables["writing_jobs"]}
+    assert by_id["j-old"]["status"] == "failed"
+    assert by_id["j-new"]["status"] == "running"
+    assert db.tables["writing_essays"][0]["current_version"] == 1
+    assert db.tables["writing_essays"][0]["status"] == "graded"
