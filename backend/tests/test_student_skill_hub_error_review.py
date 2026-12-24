@@ -5,7 +5,7 @@ import pytest
 
 from services import student_skill_hub as hub
 from services import student_today as st
-from services.grammar_content import grammar_service
+from services import grammar_content
 from tests.test_student_skill_hub import _DB, NOW, UID, _base_tables, _run, wire  # noqa: F401
 
 ERROR = {"label": "Mạo từ", "count": 2, "of": 5, "review_href": "/grammar/nouns/articles", "total_errors": 1}
@@ -17,7 +17,7 @@ def _reviews(out):
 
 def test_same_article_and_numbers_as_today(wire, monkeypatch):
     slug = "articles"
-    monkeypatch.setattr(grammar_service, "get_article_by_slug",
+    monkeypatch.setattr(grammar_content.grammar_service, "get_article_by_slug",
                         lambda s: {"title": "Mạo từ", "category": "nouns"} if s == slug else None)
     tables = _base_tables()
     tables["grammar_recommendations"] = [
