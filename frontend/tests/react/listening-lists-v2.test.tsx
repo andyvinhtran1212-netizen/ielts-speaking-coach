@@ -488,7 +488,39 @@ it('analytics: figures, weakest kind with its link, and review links only for su
   expect(screen.getByText('2 lượt làm trong 1 ngày có luyện')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Xem chữa bài: Mini 4' }).getAttribute('href')).toBe('/listening/review?attempt_id=r1');
   expect(screen.queryByRole('link', { name: 'Xem chữa bài: Mini 5' })).toBeNull();
-  expect(document.getElementById('recent-list')?.scrollIntoView).toHaveBeenCalled();
+  // The jump runs in an effect, which a busy machine can leave for after the heading is on the page.
+  await waitFor(() => expect(document.getElementById('recent-list')?.scrollIntoView).toHaveBeenCalled());
+});
+
+const TYPES = { window_days: 90, tentative_questions: 0, degraded: false, items: [
+  { type: 'map_labelling', questions: 24, tests: 4, accuracy: 0.41, enough_data: true, weak: true, practice_skill: 'map' },
+  { type: 'matching', questions: 5, tests: 1, accuracy: null, enough_data: false },
+] };
+
+it.each([['phone', true], ['wide screen', false]] as const)('analytics on a %s: every figure of both tables can be read', async (_name, phone) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: phone && query === '(max-width: 767px)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  try {
+    replies['/api/listening/analytics'] = { ...ANALYTICS, by_question_type: TYPES };
+    open(ListeningAnalyticsPage, '/listening/analytics');
+    const modes = await screen.findByRole('region', { name: 'Theo loại bài' });
+    const types = screen.getByRole('region', { name: 'Theo dạng câu' });
+    for (const region of [modes, types]) expect(within(region).queryAllByRole('table')).toHaveLength(phone ? 0 : 1);
+    const row = (region: HTMLElement, name: string) => within(region).getAllByRole(phone ? 'listitem' : 'row')
+      .find((item) => item.textContent?.includes(name))!;
+    const mini = row(modes, 'Mini').textContent!;
+    for (const figure of ['3', '40%', '67%']) expect(mini).toContain(figure);
+    const links = within(types).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    const weak = links[0].closest(phone ? 'li' : 'tr')!.textContent!;
+    for (const figure of ['24', '41%', 'Hay sai']) expect(weak).toContain(figure);
+    const few = within(types).getByText('Chưa đủ bài').closest(phone ? 'li' : 'tr')!.textContent!;
+    expect(few).toContain('5');
+    expect(few).toContain('chưa có');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('analytics: the range is on the URL and reads that range', async () => {

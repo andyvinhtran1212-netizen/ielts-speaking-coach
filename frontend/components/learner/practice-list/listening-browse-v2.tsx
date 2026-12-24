@@ -10,8 +10,8 @@ import {
   ACCENT_LABELS, MODE_LINKS, listeningAccentLabel, normalizeItems, type ListeningContent,
 } from '@/app/(authed-listening)/listening/browse/listening-browse-behavior';
 import { PageState } from '@/components/ui/page-state';
+import { getBrowserJson } from '@/lib/browser-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
-import type { ListeningContentListWire } from '@/lib/listening-programmes-api';
 import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
 
 import {
@@ -38,7 +38,7 @@ async function readPageOf(filters: ServerFilters, limit: number, offset: number,
   if (filters.section) query.set('ielts_section', filters.section);
   query.set('limit', String(limit));
   query.set('offset', String(offset));
-  const payload = await window.api.getWith<ListeningContentListWire>(`/api/listening/content?${query}`, undefined, { signal });
+  const payload = await getBrowserJson('/api/listening/content', query, signal);
   const raw: unknown[] = Array.isArray(payload?.items) ? payload.items : [];
   const seen = raw.length ? offset + raw.length : 0;
   const total = Number(payload?.total);

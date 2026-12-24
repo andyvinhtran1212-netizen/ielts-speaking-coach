@@ -22,7 +22,7 @@ type ReceiptStore = {
   list: (accountId: string) => Receipt[];
   read: (accountId: string, assignmentId: string) => Receipt | null;
   remove: (accountId: string, assignmentId: string) => void;
-  normalizeAck: (raw: unknown, assignmentId: string) => unknown;
+  normalizeAck: (raw: unknown, assignmentId: string) => { isFlagged: boolean; message: string } | null;
 };
 
 export type EssaysPhase =
@@ -34,6 +34,8 @@ export type EssaysPhase =
 export interface Reconciled {
   /** What the server said about the submissions this tab was unsure of. */
   outcome: 'confirmed' | 'superseded' | null;
+  /** Why the server will not grade some of the confirmed ones, each reason once. */
+  notGraded: string[];
   /** Still unanswered: the learner opens each one again to check or resend. */
   unanswered: string[];
 }
@@ -65,6 +67,7 @@ function failure(error: unknown): EssaysPhase {
 /** Asks about each unanswered submission in turn; stops as soon as the page has gone. */
 async function reconcile(accountId: string, store: ReceiptStore, alive: () => boolean): Promise<Reconciled> {
   let outcome: Reconciled['outcome'] = null;
+  const notGraded = new Set<string>();
   const unanswered: string[] = [];
   for (const receipt of store.list(accountId)) {
     if (!alive()) break;
@@ -75,10 +78,12 @@ async function reconcile(accountId: string, store: ReceiptStore, alive: () => bo
         `/api/writing/my-assignments/${encodeURIComponent(assignmentId)}/submission?request_id=${encodeURIComponent(requestId)}`,
       );
       if (!alive()) break;
-      if (!store.normalizeAck(raw, assignmentId)) throw new Error('Biên nhận nộp bài không khớp bài được giao.');
+      const ack = store.normalizeAck(raw, assignmentId);
+      if (!ack) throw new Error('Biên nhận nộp bài không khớp bài được giao.');
       settleSubmittedLocalDraft(tabStorage(), accountId, assignmentId, essayText);
       store.remove(accountId, assignmentId);
       outcome = 'confirmed';
+      if (ack.isFlagged) notGraded.add(ack.message || 'Bài đã nộp nhưng không được chấm.');
     } catch (error) {
       if (!alive()) break;
       if (statusOf(error) === 409) {
@@ -90,7 +95,7 @@ async function reconcile(accountId: string, store: ReceiptStore, alive: () => bo
       }
     }
   }
-  return { outcome, unanswered };
+  return { outcome, notGraded: [...notGraded], unanswered };
 }
 
 export function useWritingEssays(accountId: string) {
@@ -129,7 +134,7 @@ export function useWritingEssays(accountId: string) {
     await whenGlobalReady(() => receiptStore() !== null, 'WritingSubmitReceipt (bài viết của tôi)');
     const store = receiptStore();
     if (!alive()) return;
-    const result = store ? await reconcile(accountId, store, alive) : { outcome: null, unanswered: [] };
+    const result = store ? await reconcile(accountId, store, alive) : { outcome: null, notGraded: [], unanswered: [] };
     if (!alive()) return;
     // The lists on screen were read before the server settled these.
     if (result.outcome) await readLists();

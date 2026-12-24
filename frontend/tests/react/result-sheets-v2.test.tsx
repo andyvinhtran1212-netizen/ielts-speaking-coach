@@ -88,6 +88,26 @@ it('mock result: four bands, the Overall, correct counts and every detailed shee
   expect(calls).toEqual(['/api/mock-exams/sittings/sit-1/result', '/api/mock-exams/my-sittings']);
 });
 
+it('mock result: the band is read right after the skill name, before the count and the links', async () => {
+  render(<MockResultPageV2 />);
+  await screen.findByTestId('overall');
+  expect(row('listening').textContent).toMatch(/^ListeningBand 6\.5Đúng 29 trên 40 câu/);
+});
+
+it.each([
+  ['2026-12-15T20:00:00Z', 'Công bố lúc 03:00 16/12/2026'],
+  ['not a date', ''],
+])('mock result: released %s reads "%s", Vietnam time on any device', async (released_at, line) => {
+  vi.stubEnv('TZ', 'America/New_York');
+  answers['/api/mock-exams/sittings/sit-1/result'] = { ...MOCK, released_at };
+  render(<MockResultPageV2 />);
+  await screen.findByTestId('overall');
+  await main().findByText(/Đề thi thử số 2/);
+  if (line) expect(main().getByText(`Đề thi thử số 2 · ${line}`)).toBeTruthy();
+  else expect(main().queryByText(/Công bố lúc/)).toBeNull();
+  vi.unstubAllEnvs();
+});
+
 it('mock result: the paper copy is the old TRF with the same numbers', async () => {
   const print = vi.fn();
   vi.stubGlobal('print', print);
