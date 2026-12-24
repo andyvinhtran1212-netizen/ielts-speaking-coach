@@ -367,18 +367,66 @@ def test_pagination_across_boundary_and_sealed_only_last_page(monkeypatch):
 
 
 def test_filters_apply_to_both_partitions(monkeypatch):
+    date_from = (_NOW - timedelta(days=5)).date().isoformat()
+    date_to = (_NOW - timedelta(days=1)).date().isoformat()
     rows = [
         _sess("s-match-n", band=5.5, days_ago=2, part=2, topic="Travel Plans"),
         _sess("s-other-part", band=8.0, days_ago=2, part=1, topic="Travel Plans"),
+        _sess("s-too-old-n", band=9.0, days_ago=10, part=2, topic="Travel Old"),
+        _sess("s-too-new-n", band=9.5, days_ago=0, part=2, topic="Travel New"),
         _sess("s-match-sealed", band=7.5, days_ago=3, part=2, topic="Travel Abroad", sitting_id="sit-s"),
         _sess("s-other-topic", band=6.5, days_ago=3, part=2, topic="Work", sitting_id="sit-w"),
+        _sess("s-too-old-sealed", band=8.5, days_ago=10, part=2, topic="Travel Old Sealed", sitting_id="sit-old"),
+        _sess("s-too-new-sealed", band=8.5, days_ago=0, part=2, topic="Travel New Sealed", sitting_id="sit-new"),
     ]
-    db = _FakeDB(rows, [{"id": "sit-s", "sealed": True}, {"id": "sit-w", "sealed": True}])
+    db = _FakeDB(
+        rows,
+        [
+            {"id": "sit-s", "sealed": True},
+            {"id": "sit-w", "sealed": True},
+            {"id": "sit-old", "sealed": True},
+            {"id": "sit-new", "sealed": True},
+        ],
+    )
     _setup(monkeypatch, db)
 
-    out = _call(sort="score_desc", part=2, search="travel")
+    out = _call(sort="score_desc", part=2, search="travel", date_from=date_from, date_to=date_to)
     assert [r["id"] for r in out["sessions"]] == ["s-match-n", "s-match-sealed"]
     assert out["total"] == 2
+
+
+def test_score_sort_with_include_hidden_false_keeps_both_or_filters(monkeypatch):
+    # M2: when include_hidden=False (production default), _apply_history_visibility_filter
+    # calls .or_(started_at.gte...,last_accessed_at.gte...) and the normal partition also
+    # calls .or_(sitting_id.is.null,sitting_id.not.in.(...)). postgrest-py 2.28.3 uses
+    # params.add("or", ...) so both OR params are AND'd together by PostgREST.
+    cutoff = (_NOW - timedelta(days=30)).isoformat()
+    monkeypatch.setattr(sessions_mod, "content_purge_cutoff", lambda now=None: cutoff)
+
+    old_normal = _sess("n-old", band=9.0, days_ago=45)
+    purged_normal = _sess("n-purged", band=8.5, days_ago=2)
+    purged_normal["content_purged_at"] = (_NOW - timedelta(days=1)).isoformat()
+    old_sealed = _sess("z-old", band=8.0, days_ago=45, sitting_id="sit-old")
+    rows = [
+        _sess("n-80", band=8.0, days_ago=1),
+        _sess("n-50", band=5.0, days_ago=2),
+        old_normal,
+        purged_normal,
+        _sess("z-visible", band=6.5, days_ago=3, sitting_id="sit-vis"),
+        old_sealed,
+    ]
+    db = _FakeDB(rows, [{"id": "sit-vis", "sealed": True}, {"id": "sit-old", "sealed": True}])
+    _setup(monkeypatch, db)
+
+    desc = _call(sort="score_desc", include_hidden=False)
+    assert [r["id"] for r in desc["sessions"]] == ["n-80", "n-50", "z-visible"]
+    assert desc["sessions"][-1]["overall_band"] is None
+    assert desc["total"] == 3
+
+    asc = _call(sort="score_asc", include_hidden=False)
+    assert [r["id"] for r in asc["sessions"]] == ["n-50", "n-80", "z-visible"]
+    assert asc["sessions"][-1]["overall_band"] is None
+    assert asc["total"] == 3
 
 
 def test_date_sort_adds_zero_extra_queries(monkeypatch):
