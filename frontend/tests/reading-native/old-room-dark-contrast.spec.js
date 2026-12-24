@@ -81,6 +81,36 @@ for (const [name, theme] of THEMES) {
     await expectReadable(page.getByRole('button', { name: /^Part 2/ }), 'Part 2 label');
   });
 
+  test(`Listening, ${name}: the sound check before the test reaches AA`, async ({ page }) => {
+    await useTheme(page, theme);
+    await installReadingHarness(page, {
+      route: '/listening/test/session?id=LS-UI',
+      handleApi: async ({ route, url }) => {
+        const root = '/api/listening/tests/LS-UI';
+        if (url.pathname === root) { await route.fulfill({ json: { ...paper, test_type: 'full' }, headers: cors }); return true; }
+        if (url.pathname === `${root}/attempts/in-progress`) { await route.fulfill({ json: { attempt: null }, headers: cors }); return true; }
+        return false;
+      },
+    });
+    await expectReadable(page.getByText(/^Put on your headphones/), 'sound check instructions');
+    await expectReadable(page.getByText(/^The sample is not part of the test/), 'sound check note');
+  });
+
+  for (const room of ['', '&exam_room=on']) test(`Listening${room ? ' (new room)' : ''}, ${name}: the message shown when a test cannot load reaches AA`, async ({ page }) => {
+    await useTheme(page, theme);
+    await installReadingHarness(page, {
+      route: `/listening/test/session?id=LS-UI${room}`,
+      handleApi: async ({ route, url }) => {
+        if (!url.pathname.startsWith('/api/listening/tests/LS-UI')) return false;
+        await route.fulfill({ status: 500, json: { detail: 'fixture' }, headers: cors });
+        return true;
+      },
+    });
+    const banner = page.locator('.error-banner[role="alert"]');
+    await expectReadable(banner.locator('p'), 'error message');
+    await expectReadable(banner.getByRole('link'), 'link back to the tests');
+  });
+
   test(`Reading, ${name}: the clock reaches AA in the last five minutes`, async ({ page }) => {
     await useTheme(page, theme);
     await installReadingHarness(page, {

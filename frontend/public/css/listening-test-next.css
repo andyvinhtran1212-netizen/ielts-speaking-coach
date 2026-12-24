@@ -22,6 +22,10 @@
 .listening-next-shell .ft-prestart h1 { margin: 6px 0 4px; font-size: clamp(24px, 4vw, 36px); }
 .listening-next-shell .ft-prestart > p { color: var(--exam-text-secondary); }
 .listening-next-shell .ft-rules { margin: 24px 0; padding: 16px 20px; border: 1px solid var(--exam-border-default); background: var(--exam-surface-sunken); }
+/* The paper stays light when the app is dark, so its text must not follow the app theme.
+   The new exam room (.av2-root) turns dark with the app and keeps the theme's own error colour. */
+.listening-next-shell .ft-rules p:not(.ft-audio-error) { color: var(--exam-text-primary); }
+.listening-next-shell .error-banner:not(.av2-root *) { border-color: var(--exam-critical-on-paper); color: var(--exam-critical-on-paper); }
 .listening-next-shell .ft-rules ul { margin: 0; padding-left: 22px; }
 .listening-next-shell .ft-rules li { min-height: 0; margin: 8px 0; padding: 0; }
 .listening-next-shell .ft-rules li::before { content: none; }
