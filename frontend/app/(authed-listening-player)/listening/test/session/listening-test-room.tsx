@@ -46,6 +46,8 @@ export type ListeningRoomAudio = {
   /** Practice policy only: speed and A–B loop. A test recording never gets them. */
   speed?: number;
   loop?: AudioPlayerProps['loop'];
+  /** Whether the learner can see the loop buttons at this window size. */
+  onLoopControls?(shown: boolean): void;
   onSpeed?(speed: number): void;
   onSetA?(): void;
   onSetB?(): void;
@@ -189,6 +191,11 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
   const { width, height } = useWindowSize();
+  const layout = listeningPlayerLayout(practice, width, height);
+  // The compact player has no loop buttons, so a loop waits until they are back: the learner could not stop it.
+  const onLoopControls = useRef(audio.onLoopControls);
+  onLoopControls.current = audio.onLoopControls;
+  useEffect(() => { onLoopControls.current?.(layout === 'phone'); }, [layout]);
   const divergenceCount = closedElsewhere ? 0 : lease?.divergences.length ?? 0;
   const chooserRef = useRef<HTMLElement>(null);
   // The chooser stands at the top of the paper, which may be scrolled away from it.
@@ -253,7 +260,6 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
-  const layout = listeningPlayerLayout(practice, width, height);
   // The compact player has no skip buttons; only a practice recording may have them.
   const skips = practice && layout === 'compact' && !audio.error;
   const textSizeInPaper = skips && width < 768;

@@ -782,6 +782,7 @@ export function ListeningTestSession() {
   const practiceSpeedRef = useRef(1);
   const [practiceLoop, setPracticeLoop] = useState<PracticeLoop>({});
   const practiceLoopRef = useRef<PracticeLoop>({});
+  const loopControlsRef = useRef(true);
   const changePracticeLoop = useCallback((next: PracticeLoop) => { practiceLoopRef.current = next; setPracticeLoop(next); }, []);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
@@ -2403,7 +2404,7 @@ export function ListeningTestSession() {
             : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
         }
         const { a, b } = practiceLoopRef.current;
-        if (a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
+        if (loopControlsRef.current && a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
         setCurrentTime(audio.currentTime);
       }}
       onWaiting={(event) => {
@@ -2538,6 +2539,7 @@ export function ListeningTestSession() {
             if (start != null && now > start) changePracticeLoop({ a: start, b: now });
           },
           onClearLoop: () => changePracticeLoop({}),
+          onLoopControls: (shown: boolean) => { loopControlsRef.current = shown; },
         } : {}),
         onRetry: () => { void retryAudio(); },
         volume,
