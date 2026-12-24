@@ -437,7 +437,9 @@ def _voided_exam_ids(sb, user_id: str, exam_ids: List[str]) -> set[str]:
     ``list_my_sittings_context`` intentionally excludes ``void`` rows, so
     without this check a cancelled attempt would fall into ``named_not_open``
     and read as ``closed_missed`` ("bạn chưa thi"). Errors propagate so a
-    failed lookup never mislabels a cancelled sitting as missed.
+    failed lookup never mislabels a cancelled sitting as missed. A seat the
+    system retired unused (``_retire_abandoned_sitting``) is not one of these:
+    that learner did miss the exam.
     """
     ids = list(dict.fromkeys(str(eid) for eid in exam_ids if eid))
     out: set[str] = set()
@@ -445,7 +447,7 @@ def _voided_exam_ids(sb, user_id: str, exam_ids: List[str]) -> set[str]:
         chunk = ids[start:start + 100]
         rows = (
             sb.table("mock_exam_sittings")
-            .select("mock_exam_id")
+            .select("mock_exam_id, integrity")
             .eq("user_id", str(user_id))
             .eq("status", "void")
             .in_("mock_exam_id", chunk)
@@ -453,7 +455,7 @@ def _voided_exam_ids(sb, user_id: str, exam_ids: List[str]) -> set[str]:
             .data or []
         )
         for r in rows:
-            if r.get("mock_exam_id"):
+            if r.get("mock_exam_id") and (r.get("integrity") or {}).get("voided_by") != "system":
                 out.add(str(r["mock_exam_id"]))
     return out
 
@@ -481,10 +483,8 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         done.setdefault(str(s.get("mock_exam_id")), s)
     sat = {str(s.get("mock_exam_id")) for s in sittings}
     waiting = [e for e in ctx.get("named_not_open") or () if str(e["id"]) not in sat]
-    if waiting:
-        voided = _voided_exam_ids(sb, user_id, [str(e["id"]) for e in waiting])
-        if voided:
-            waiting = [e for e in waiting if str(e["id"]) not in voided]
+    # Only silences closed_missed below: a cancelled sitting may be sat again.
+    voided = _voided_exam_ids(sb, user_id, [str(e["id"]) for e in waiting]) if waiting else set()
     exam_ids = sorted({str(e["id"]) for e in [*open_rows, *waiting]} | set(done))
     # `starts_at` comes with migration 445, as the list does: never named with the flag off.
     cols = "id, cohort_id, total_minutes, exam_mode" + (
@@ -565,7 +565,7 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         exam_id = str(e["id"])
         found = _not_open_state({**e, **(meta.get(exam_id) or {})}, audience_by_exam[exam_id],
                                 ms.is_retake(e), now)
-        if found is None:
+        if found is None or (found["state"] == "closed_missed" and exam_id in voided):
             continue
         skills = _open_skills(exam_id, e, True)
         announced[found["state"]].append({

@@ -106,6 +106,32 @@ def test_voided_attempt_is_hidden_while_never_started_peer_still_sees_closed_mis
     assert [r["state"] for r in rows(fake_db, never_started_user)] == ["closed_missed"]
 
 
+def _void(db, exam, user, **integrity):
+    db.seed("mock_exam_sittings", {"id": str(uuid4()), "mock_exam_id": exam["id"], "user_id": str(user),
+                                   "status": "void", "integrity": integrity, "created_at": at(hours=-4)})
+
+
+def test_a_seat_the_system_retired_unsat_still_reads_as_missed(fake_db, svc, flag_on):
+    """_retire_abandoned_sitting voids a rostered seat nobody ever used: that learner did miss it."""
+    user = uuid4()
+    e = live(fake_db, user, starts_at=at(hours=-4), active_section="done")
+    _void(fake_db, e, user, voided_by="system")
+    assert [r["state"] for r in rows(fake_db, user)] == ["closed_missed"]
+    _void(fake_db, e, user, voided_by=str(uuid4()))
+    assert rows(fake_db, user) == []
+
+
+@pytest.mark.parametrize("make", [
+    lambda db, user: live(db, user, starts_at=at(days=1)),
+    lambda db, user: self_paced(db, user, open_from=at(days=1), open_until=at(days=2)),
+])
+def test_a_cancelled_attempt_does_not_hide_the_next_opening(fake_db, svc, flag_on, make):
+    """An admin voids a sitting to grant another go: the new date must still be announced."""
+    user = uuid4()
+    _void(fake_db, make(fake_db, user), user, voided_by=str(uuid4()))
+    assert [r["state"] for r in rows(fake_db, user)] == ["upcoming"]
+
+
 def test_voided_attempt_check_propagates_db_error(fake_db, svc, flag_on, monkeypatch):
     user = uuid4()
     live(fake_db, user, starts_at=at(hours=-4), active_section="done")
