@@ -374,6 +374,67 @@ def _require_active(user_id: str) -> None:
         raise HTTPException(status_code=403, detail="Tài khoản chưa được kích hoạt")
 
 
+def _prepare_mock_speaking_create_sync(
+    user_id: str,
+    sitting_id: str,
+    part: int,
+) -> dict:
+    """Validate mock sitting admission, resolve topic, and check active Part 1 off-loop."""
+    from services import mock_exam_service
+
+    mock_sitting = mock_exam_service.validate_sitting_for_speaking(sitting_id, user_id)
+    mock_exam = mock_exam_service.get_published_exam_by_id(mock_sitting["mock_exam_id"])
+    server_topic = mock_exam_service.resolve_mock_speaking_topic(mock_exam, part)
+    active_p1 = None
+    mock_session_id = None
+    if part == 1:
+        p1_state = mock_exam_service.find_mock_speaking_part1_state(sitting_id, user_id)
+        if p1_state["active_part1"]:
+            active_p1 = p1_state["active_part1"]
+        else:
+            mock_session_id = mock_exam_service.deterministic_mock_speaking_session_id(
+                sitting_id, user_id, p1_state["expired_count"]
+            )
+    return {
+        "server_topic": server_topic,
+        "active_part1": active_p1,
+        "mock_session_id": mock_session_id,
+    }
+
+
+def _check_mock_preseed_safe_sync(session_id: str) -> bool:
+    """Return True iff the orphan session has persisted responses (must reject)."""
+    existing_resp = (
+        supabase_admin.table("responses")
+        .select("id")
+        .eq("session_id", session_id)
+        .limit(1)
+        .execute()
+    )
+    return bool(existing_resp.data)
+
+
+def _mock_sitting_entitles_speaking(
+    user_id: str,
+    sitting_id: str | None,
+    mode: str | None,
+) -> bool:
+    """True only when a verified mock sitting exempts test_full permission/quota."""
+    if not sitting_id or mode != "test_full":
+        return False
+    from services import mock_exam_service
+
+    try:
+        mock_exam_service.validate_sitting_for_speaking(str(sitting_id), str(user_id))
+        return True
+    except (
+        mock_exam_service.NotFoundError,
+        PermissionError,
+        mock_exam_service.SittingConflictError,
+    ):
+        return False
+
+
 def require_speaking_entitlement(user_id: str, session: dict | None) -> None:
     """Re-check create_session's admission on every paid Speaking step.
 
@@ -400,6 +461,10 @@ def require_speaking_entitlement(user_id: str, session: dict | None) -> None:
             )
         return
     if session.get("class_assignment_item_id"):
+        return
+    if _mock_sitting_entitles_speaking(
+        user_id, session.get("sitting_id"), session.get("mode")
+    ):
         return
     _require_permission(user_id, session.get("mode") or "practice")
 
@@ -628,7 +693,35 @@ async def create_session(
         except (ItemNotFoundError, TaskMismatchError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-    if not entitled_by_assignment:
+    entitled_by_mock = False
+    mock_session_id: str | None = None
+    effective_topic = body.topic
+    if body.sitting_id and body.mode == "test_full":
+        from services import mock_exam_service
+
+        try:
+            mock_prep = await asyncio.to_thread(
+                _prepare_mock_speaking_create_sync,
+                user_id,
+                body.sitting_id,
+                body.part,
+            )
+        except mock_exam_service.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except mock_exam_service.SittingConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        entitled_by_mock = True
+        if mock_prep["server_topic"]:
+            effective_topic = mock_prep["server_topic"]
+        if mock_prep["active_part1"]:
+            active_p1 = mock_prep["active_part1"]
+            bind_owned_attempt(active_p1)
+            return _session_create_payload(active_p1)
+        mock_session_id = mock_prep["mock_session_id"]
+
+    if not entitled_by_assignment and not entitled_by_mock:
         _require_permission(user_id, body.mode)
 
     # Resolve this before consuming a daily slot. Part 2/3 membership comes
@@ -674,7 +767,7 @@ async def create_session(
     # do NOT consume a lượt (counting them locked students out unfairly).
     # SEPARATE from the daily cap below — both must pass. Kept in Python because
     # it counts completed sessions, so it is NOT raceable at creation time.
-    if not is_admin:
+    if not is_admin and not entitled_by_mock:
         try:
             quota = get_user_session_quota(user_id)
         except Exception as e:
@@ -754,9 +847,12 @@ async def create_session(
     max_daily = 2_000_000_000 if is_admin or daily_cap <= 0 else daily_cap
     affinity_aware = body.renderer_affinity_protocol == "claim-v1"
     new_session_affinity = None if affinity_aware else "legacy"
+    # Mục 847: mock Part 1 MUST always use v3 or v4 (never v1) so p_session_id
+    # deduplicates concurrent clicks and heals failed sitting_id binds.
+    force_v3_for_mock = bool(mock_session_id)
     rpc_name = (
         "fn_create_session_daily_capped_v3"
-        if affinity_aware
+        if (affinity_aware or force_v3_for_mock)
         else (
             "fn_create_session_daily_capped_v2"
             if body.client_session_id
@@ -767,15 +863,13 @@ async def create_session(
         "p_user_id":   user_id,
         "p_mode":      body.mode,
         "p_part":      body.part,
-        "p_topic":     body.topic,
+        "p_topic":     effective_topic,
         "p_day_start": today_start,
         "p_max_daily": max_daily,
     }
-    if affinity_aware:
-        # v3 explicitly inserts NULL. Migration 216 gives every legacy/v1/v2
-        # insert a database default of Legacy, including requests handled by an
-        # N-1 backend instance during a rolling deployment.
-        rpc_params["p_session_id"] = str(body.client_session_id or uuid4())
+    if affinity_aware or force_v3_for_mock:
+        # v3 explicitly inserts NULL (or "legacy" for non-claim-v1 mock starts).
+        rpc_params["p_session_id"] = str(mock_session_id or body.client_session_id or uuid4())
         rpc_params["p_renderer_affinity"] = new_session_affinity
     elif body.client_session_id:
         rpc_params["p_session_id"] = str(body.client_session_id)
@@ -788,7 +882,7 @@ async def create_session(
         # atomic created-vs-replay fact. Legacy and first-claim affinities keep
         # exactly the same values as the flag-off v1/v2/v3 paths above.
         rpc_name = "fn_create_session_daily_capped_v4"
-        rpc_params.setdefault("p_session_id", str(body.client_session_id or uuid4()))
+        rpc_params.setdefault("p_session_id", str(mock_session_id or body.client_session_id or uuid4()))
         rpc_params.setdefault("p_renderer_affinity", new_session_affinity)
 
     admit_start(attempt_kind="speaking_full_test" if body.mode == "test_full" else "speaking_session")
@@ -830,6 +924,27 @@ async def create_session(
             logger.error("[create_session] invalid atomic creation receipt")
             raise HTTPException(status_code=503, detail="Không thể xác nhận lượt làm bài. Vui lòng thử lại.")
         created, s = s["created"], s["session_data"]
+
+    # Mục 847 (anti-preseed & orphan self-heal): if a deterministic mock Part 1
+    # session ID matched an existing row that was NOT bound to this sitting,
+    # reject it when it already holds responses (pre-seeded practice exploit).
+    # If it has 0 responses, it is an orphan from a failed bind_session_to_sitting
+    # and we safely proceed to re-bind it below.
+    if mock_session_id and body.sitting_id:
+        existing_sitting = s.get("sitting_id")
+        if existing_sitting and str(existing_sitting) != str(body.sitting_id):
+            raise HTTPException(status_code=409, detail="Phiên đã thuộc về một kỳ thi khác.")
+        if not existing_sitting:
+            try:
+                has_responses = await asyncio.to_thread(_check_mock_preseed_safe_sync, s["id"])
+            except Exception as exc:
+                logger.error("[create_session] mock preseed check failed session=%s: %s", s["id"], exc)
+                raise HTTPException(status_code=500, detail="Không thể kiểm tra phiên thi. Vui lòng thử lại.") from None
+            if has_responses:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Phiên Speaking đã có câu trả lời và không thể gắn vào kỳ thi.",
+                )
 
     # Migration 200's trigger creates Part 1's canonical id atomically with the
     # row. Later parts inherit the id resolved above. The partial unique index on

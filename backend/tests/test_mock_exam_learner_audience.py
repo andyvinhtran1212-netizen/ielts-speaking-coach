@@ -641,7 +641,8 @@ def test_speaking_only_self_paced_goes_straight_to_speaking_and_review(fake_db, 
     assert sitting["status"] == "speaking_pending"
     state = mock_router._sitting_state_sync(sitting["id"], str(user))
     assert state["assigned_skills"] == ["speaking"]
-    assert state["exam"]["speaking_topic_set"] == exam["speaking_topic_set"]
+    assert state["exam"]["speaking_topic_set"] == {}
+    assert state["exam"]["has_speaking"] is True
     assert state["exam"]["reading_test_code"] is None
     _set(fake_db, sitting["id"], status="registered")
     assert svc.create_sitting(user, exam["code"])["status"] == "speaking_pending"

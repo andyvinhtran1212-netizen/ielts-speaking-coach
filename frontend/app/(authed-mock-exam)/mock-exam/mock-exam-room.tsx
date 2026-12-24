@@ -437,7 +437,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
           <p className="me-muted">{body.en}<Vi>{body.vi}</Vi></p>
           {speakingPending ? (
             <div className="me-submitted-extra">
-              <p className="me-muted">{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
+              <p className="me-muted">
+                {state.speakingResume?.expiredRestart
+                  ? <>Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.<Vi>Phần Speaking trước đã hết hạn sau 24 giờ. Bấm lại sẽ bắt đầu lượt mới từ đầu.</Vi></>
+                  : <>{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></>}
+              </p>
               <MicCheck copy={MOCK_ROOM_COPY.micCheck} cancelRef={micCancelRef} cancelSignal={micCancelSignal} />
               <Button
                 disabled={props.openingSpeaking}
@@ -449,7 +453,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
                   props.onSpeaking();
                 }}
               >
-                Start Speaking →
+                {state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →'}
               </Button>
             </div>
           ) : <p className="me-muted me-submitted-extra">{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}

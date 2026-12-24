@@ -5591,10 +5591,12 @@
       }
       var nextTopic;
       if (part === 2) {
-        if (_ftP2Topic) {
+        if (_sittingId) {
+          // Mục 847: never let a stale tab ielts_ft_p2topic leak into a mock exam;
+          // the server overrides topic canonically from speaking_topic_set.
+          nextTopic = 'General';
+        } else if (_ftP2Topic) {
           nextTopic = _ftP2Topic;
-        } else if (_sittingId) {
-          nextTopic = _sessionData.topic || 'General';
         } else if (existingNextPart) {
           nextTopic = 'General';
         } else {

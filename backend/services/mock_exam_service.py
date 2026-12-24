@@ -386,7 +386,10 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "reading_test_code": None,
         "writing_task1": None,
         "writing_task2": None,
-        "speaking_topic_set": (exam.get("speaking_topic_set") or {}) if "speaking" in available else {},
+        # Mục 847 (D-1075): NEVER leak speaking_topic_set (topics or snapshotted
+        # questions) to learners before Speaking starts.
+        "speaking_topic_set": {},
+        "has_speaking": "speaking" in available,
         "total_minutes": exam.get("total_minutes") or 150,
         "active_section": exam.get("active_section") or "not_started",
         "reading_minutes": exam.get("reading_minutes") or 60,
@@ -2418,12 +2421,170 @@ def record_integrity(sitting_id: str, user_id: str, signals: dict) -> dict:
     return res.data or {}
 
 
-def bind_session_to_sitting(session_id: str, user_id: str, sitting_id: str) -> None:
-    """Link a speaking session to a sitting AT CREATION (before any response is
-    graded), so per-response grading is sealed from the first answer.
+def _topic_entry_title(entry: Any) -> str:
+    if isinstance(entry, str):
+        return entry.strip()
+    if isinstance(entry, dict):
+        return str(entry.get("title") or entry.get("topic") or "").strip()
+    return ""
 
-    Validated: the sitting must exist, belong to the caller, and be sealed
-    (not released/void). Called by POST /sessions when sitting_id is supplied."""
+
+def _topic_entry_id(entry: Any) -> Optional[str]:
+    if isinstance(entry, dict):
+        raw = entry.get("topic_id") or entry.get("id")
+        return str(raw).strip() if raw else None
+    return None
+
+
+def _normalize_topic_set(exam: Optional[dict]) -> dict:
+    raw = (exam or {}).get("speaking_topic_set")
+    return raw if isinstance(raw, dict) else {}
+
+
+def resolve_mock_speaking_topic(exam: Optional[dict], part: int) -> Optional[str]:
+    """Resolve the canonical Speaking topic string for a mock exam Part.
+
+    - Part 1: up to 3 topic titles joined by ``|||`` (padded to 3 if 1–2 given).
+    - Part 2: Part 2 topic title, or ``None`` if absent.
+    - Part 3: explicit Part 3 topic title if set, else Part 2 topic title.
+    """
+    ts = _normalize_topic_set(exam)
+    if part == 1:
+        raw_p1 = ts.get("part1")
+        entries = raw_p1 if isinstance(raw_p1, list) else ([raw_p1] if raw_p1 else [])
+        titles = [t for t in (_topic_entry_title(e) for e in entries) if t]
+        if not titles:
+            return None
+        if len(titles) < 3:
+            titles = (titles + [titles[0]] * 3)[:3]
+        return "|||".join(titles[:3])
+    if part == 2:
+        title = _topic_entry_title(ts.get("part2"))
+        return title or None
+    if part == 3:
+        title = _topic_entry_title(ts.get("part3")) or _topic_entry_title(ts.get("part2"))
+        return title or None
+    return None
+
+
+def resolve_mock_speaking_topic_specs(exam: Optional[dict], part: int) -> list[dict]:
+    """Return deterministic ``[{"topic_id": str|None, "title": str}]`` specs for a Part."""
+    ts = _normalize_topic_set(exam)
+    if part == 1:
+        raw_p1 = ts.get("part1")
+        entries = raw_p1 if isinstance(raw_p1, list) else ([raw_p1] if raw_p1 else [])
+        specs = []
+        for entry in entries:
+            title = _topic_entry_title(entry)
+            if title:
+                specs.append({"topic_id": _topic_entry_id(entry), "title": title})
+        if not specs:
+            return []
+        if len(specs) < 3:
+            specs = (specs + [specs[0]] * 3)[:3]
+        return specs[:3]
+    if part == 2:
+        entry = ts.get("part2")
+        title = _topic_entry_title(entry)
+        return [{"topic_id": _topic_entry_id(entry), "title": title}] if title else []
+    if part == 3:
+        entry = ts.get("part3") if _topic_entry_title(ts.get("part3")) else ts.get("part2")
+        title = _topic_entry_title(entry)
+        return [{"topic_id": _topic_entry_id(entry), "title": title}] if title else []
+    return []
+
+
+def extract_mock_snapshot_questions(
+    exam: Optional[dict],
+    part: int,
+    session_id: str,
+) -> Optional[list[dict]]:
+    """Read snapshotted Speaking questions from ``speaking_topic_set`` (written by PR 2).
+
+    Returns exact-count rows (9 for Part 1 with ``subtopic``, 1 for Part 2, 5 for Part 3)
+    when a complete snapshot exists, else ``None`` so callers fall back to library lookup.
+    """
+    ts = _normalize_topic_set(exam)
+    if part == 1:
+        raw_p1 = ts.get("part1")
+        if not isinstance(raw_p1, list) or len(raw_p1) < 3:
+            return None
+        rows: list[dict] = []
+        order = 1
+        for entry in raw_p1[:3]:
+            if not isinstance(entry, dict):
+                return None
+            qs = entry.get("questions")
+            subtopic = _topic_entry_title(entry)
+            if not isinstance(qs, list) or len(qs) < 3 or not subtopic:
+                return None
+            for q in qs[:3]:
+                q_text = str((q or {}).get("question_text") or "").strip() if isinstance(q, dict) else ""
+                if not q_text:
+                    return None
+                rows.append({
+                    "session_id": session_id,
+                    "part": 1,
+                    "order_num": order,
+                    "question_text": q_text,
+                    "question_type": (q.get("question_type") or "personal"),
+                    "cue_card_bullets": None,
+                    "cue_card_reflection": None,
+                    "subtopic": subtopic,
+                })
+                order += 1
+        return rows if len(rows) == 9 else None
+    if part == 2:
+        entry = ts.get("part2")
+        if not isinstance(entry, dict):
+            return None
+        qs = entry.get("questions")
+        card = qs[0] if isinstance(qs, list) and qs and isinstance(qs[0], dict) else (
+            entry.get("cue_card") if isinstance(entry.get("cue_card"), dict) else entry
+        )
+        q_text = str(card.get("question_text") or "").strip() if isinstance(card, dict) else ""
+        if not q_text:
+            return None
+        return [{
+            "session_id": session_id,
+            "part": 2,
+            "order_num": 1,
+            "question_text": q_text,
+            "question_type": card.get("question_type") or "cuecard",
+            "cue_card_bullets": card.get("cue_card_bullets"),
+            "cue_card_reflection": card.get("cue_card_reflection"),
+        }]
+    if part == 3:
+        entry = ts.get("part3") if isinstance(ts.get("part3"), dict) and isinstance(ts["part3"].get("questions"), list) else ts.get("part2")
+        if not isinstance(entry, dict):
+            return None
+        qs = entry.get("questions")
+        if not isinstance(qs, list) or len(qs) < 5:
+            return None
+        rows = []
+        for idx, q in enumerate(qs[:5], start=1):
+            q_text = str((q or {}).get("question_text") or "").strip() if isinstance(q, dict) else ""
+            if not q_text:
+                return None
+            rows.append({
+                "session_id": session_id,
+                "part": 3,
+                "order_num": idx,
+                "question_text": q_text,
+                "question_type": q.get("question_type") or "discussion",
+                "cue_card_bullets": None,
+                "cue_card_reflection": None,
+            })
+        return rows if len(rows) == 5 else None
+    return None
+
+
+def validate_sitting_for_speaking(sitting_id: str, user_id: str) -> dict:
+    """Canonical admission check for mock-exam Speaking (Mục 847).
+
+    Verifies: sitting exists, belongs to ``user_id``, assigns ``speaking``,
+    is sealed (not released/void), and has not yet recorded Speaking completion.
+    """
     sitting = get_sitting(sitting_id)
     if not sitting:
         raise NotFoundError(f"Sitting {sitting_id} không tồn tại.")
@@ -2431,6 +2592,110 @@ def bind_session_to_sitting(session_id: str, user_id: str, sitting_id: str) -> N
     _require_assigned_skill(sitting, "speaking")
     if sitting["status"] in ("released", "void") or not sitting.get("sealed"):
         raise SittingConflictError("Kỳ thi không nhận thêm bài Speaking.")
+    if sitting.get("speaking_completed_at"):
+        raise SittingConflictError("Bài Speaking của kỳ thi đã được ghi nhận.")
+    return sitting
+
+
+def deterministic_mock_speaking_session_id(
+    sitting_id: str,
+    user_id: str,
+    attempt_no: int,
+) -> str:
+    """Derive a server-secret-keyed deterministic UUID for mock Speaking Part 1."""
+    import hashlib
+    import hmac
+    from config import settings
+
+    secret = str(settings.SUPABASE_SERVICE_KEY or "").encode("utf-8")
+    msg = f"mock-speaking-p1:{sitting_id}:{user_id}:{int(attempt_no)}".encode("utf-8")
+    digest = bytearray(hmac.new(secret, msg, hashlib.sha256).digest()[:16])
+    digest[6] = (digest[6] & 0x0F) | 0x50
+    digest[8] = (digest[8] & 0x3F) | 0x80
+    return str(UUID(bytes=bytes(digest)))
+
+
+def find_mock_speaking_part1_state(
+    sitting_id: str,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+) -> dict:
+    """Inspect every Part 1 session for (user_id, sitting_id) without expiry/status filter."""
+    from services.active_player_lifecycle import is_resume_active
+
+    rows = (
+        supabase_admin.table("sessions")
+        .select(
+            "id, mode, part, topic, started_at, status, sitting_id, "
+            "class_assignment_item_id, full_test_attempt_id, resume_expires_at"
+        )
+        .eq("user_id", str(user_id))
+        .eq("sitting_id", str(sitting_id))
+        .eq("mode", "test_full")
+        .eq("part", 1)
+        .execute()
+    ).data or []
+    rows.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
+    active_part1 = None
+    expired_count = 0
+    for row in rows:
+        if is_resume_active(row, now=now):
+            if active_part1 is None:
+                active_part1 = row
+        else:
+            expired_count += 1
+    return {
+        "active_part1": active_part1,
+        "expired_count": expired_count,
+        "had_expired_speaking": expired_count > 0 and active_part1 is None,
+    }
+
+
+def sitting_speaking_resume_summary(
+    sitting_id: str,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+) -> dict:
+    """Return UI state for Start vs Continue Speaking and 24h expiry notice."""
+    from services.active_player_lifecycle import is_resume_active
+
+    state = find_mock_speaking_part1_state(sitting_id, user_id, now=now)
+    active_p1 = state["active_part1"]
+    if active_p1:
+        attempt_id = active_p1.get("full_test_attempt_id")
+        if attempt_id:
+            parts = (
+                supabase_admin.table("sessions")
+                .select("id, part, status, resume_expires_at")
+                .eq("user_id", str(user_id))
+                .eq("sitting_id", str(sitting_id))
+                .eq("mode", "test_full")
+                .eq("full_test_attempt_id", str(attempt_id))
+                .execute()
+            ).data or []
+            if parts and any(not is_resume_active(p, now=now) for p in parts):
+                return {"has_in_progress": False, "expired_restart": True, "session_id": None}
+        return {
+            "has_in_progress": True,
+            "expired_restart": False,
+            "session_id": str(active_p1["id"]),
+        }
+    return {
+        "has_in_progress": False,
+        "expired_restart": bool(state["had_expired_speaking"]),
+        "session_id": None,
+    }
+
+
+def bind_session_to_sitting(session_id: str, user_id: str, sitting_id: str) -> None:
+    """Link a speaking session to a sitting AT CREATION (before any response is
+    graded), so per-response grading is sealed from the first answer.
+
+    Validated: the sitting must exist, belong to the caller, assign speaking,
+    be sealed (not released/void), and not already have Speaking recorded."""
+    validate_sitting_for_speaking(sitting_id, user_id)
     supabase_admin.table("sessions").update({
         "sitting_id": str(sitting_id),
     }).eq("id", str(session_id)).eq("user_id", str(user_id)).execute()
@@ -2522,16 +2787,47 @@ def admin_record_speaking(sitting_id: str, admin_id: str) -> dict:
         # (Codex review, PR #847).
         return _reconcile_terminal(sitting_id) or sitting
 
-    rows = supabase_admin.table("sessions").select("id, status").eq(
+    rows = supabase_admin.table("sessions").select(
+        "id, status, part, started_at, resume_expires_at, full_test_attempt_id",
+    ).eq(
         "sitting_id", str(sitting_id),
     ).execute().data or []
-    ids = [r["id"] for r in rows if r.get("status") != "in_progress"]
-    if ids:
+    # Mục 847: if a learner restarted after a 24h expiry, never mix an old
+    # Part 1 attempt with the newer Full Test attempt.
+    completed_rows = [r for r in rows if r.get("status") != "in_progress"]
+    by_attempt: dict[str, list[dict]] = {}
+    for r in completed_rows:
+        aid = r.get("full_test_attempt_id")
+        if aid:
+            by_attempt.setdefault(str(aid), []).append(r)
+    if by_attempt:
+        def _attempt_sort_key(item: tuple[str, list[dict]]) -> str:
+            part_rows = item[1]
+            p1 = [r for r in part_rows if r.get("part") == 1]
+            anchor = p1 if p1 else part_rows
+            return max((str(r.get("started_at") or "") for r in anchor), default="")
+
+        # Prefer the newest attempt that actually has responses.
+        all_ids = [r["id"] for r in completed_rows]
         resp = supabase_admin.table("responses").select("session_id").in_(
-            "session_id", ids,
+            "session_id", all_ids,
         ).execute().data or []
         have = {r["session_id"] for r in resp}
-        ids = [i for i in ids if i in have]
+        chosen_ids: list[str] = []
+        for _aid, part_rows in sorted(by_attempt.items(), key=_attempt_sort_key, reverse=True):
+            cand = [r["id"] for r in part_rows if r["id"] in have]
+            if cand:
+                chosen_ids = cand
+                break
+        ids = chosen_ids
+    else:
+        ids = [r["id"] for r in completed_rows]
+        if ids:
+            resp = supabase_admin.table("responses").select("session_id").in_(
+                "session_id", ids,
+            ).execute().data or []
+            have = {r["session_id"] for r in resp}
+            ids = [i for i in ids if i in have]
     if not ids:
         raise SittingConflictError(
             "Kỳ thi này chưa có bài Speaking nào hoàn thành để ghi nhận."

@@ -533,7 +533,7 @@ describe('practice.js new-tab Full Test resume (Mục 843)', () => {
     assert.equal(h.apiGets.includes('/topics?part=2'), false);
     const createCall = h.apiPosts.find(([url]) => url === '/sessions');
     assert.equal(createCall[1].sitting_id, 'mock-1');
-    assert.equal(createCall[1].topic, 'Home');
+    assert.equal(createCall[1].topic, 'General');
   });
 
   test('Mục 452 in a fresh tab: missing Part 1 answer blocks finalize and invites re-record', async () => {

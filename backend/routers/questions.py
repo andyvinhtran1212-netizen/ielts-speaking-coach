@@ -6,6 +6,7 @@ It stores the per-question subtopic label for Full Test Part 1
 (3 subtopics × 3 questions = 9 per full-test session).
 """
 
+import asyncio
 import logging
 from typing import Literal, Union
 
@@ -173,6 +174,199 @@ def _normalize_full_test_rows(
 
 # ── Library helper ────────────────────────────────────────────────────────────
 
+def _escape_ilike(value: str) -> str:
+    """Escape SQL LIKE wildcards so topic titles match literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _load_single_mock_topic_questions(
+    topic_spec: dict,
+    part: int,
+    required_count: int,
+) -> list[dict]:
+    """Deterministically load active library questions for one mock topic spec.
+
+    Raises RuntimeError on database lookup failure so the caller returns 503
+    instead of falling back to AI. Returns [] only when the library genuinely
+    lacks enough active questions.
+    """
+    topic_id = topic_spec.get("topic_id")
+    title = str(topic_spec.get("title") or "").strip()
+    if not topic_id:
+        if not title:
+            return []
+        t_res = (
+            supabase_admin.table("topics")
+            .select("id")
+            .eq("part", part)
+            .ilike("title", _escape_ilike(title))
+            .eq("is_active", True)
+            .order("id")
+            .limit(1)
+            .execute()
+        )
+        if not t_res.data:
+            return []
+        topic_id = t_res.data[0]["id"]
+
+    q_res = (
+        supabase_admin.table("topic_questions")
+        .select("*")
+        .eq("topic_id", topic_id)
+        .eq("part", part)
+        .eq("is_active", True)
+        .order("order_num")
+        .order("id")
+        .execute()
+    )
+    lib_qs = q_res.data or []
+    if len(lib_qs) < required_count:
+        return []
+    return lib_qs[:required_count]
+
+
+def _load_mock_from_library(
+    exam: dict | None,
+    fallback_topic: str,
+    part: int,
+    session_id: str,
+) -> list[dict]:
+    """Deterministic library lookup for legacy mock exams without snapshots.
+
+    - Raises HTTP 503 if any library DB read fails (never falls back to AI).
+    - Returns [] only when the library genuinely lacks the required questions.
+    """
+    from services import mock_exam_service
+
+    specs = mock_exam_service.resolve_mock_speaking_topic_specs(exam, part)
+    if not specs and fallback_topic:
+        if part == 1:
+            parts = [t.strip() for t in fallback_topic.split("|||") if t.strip()]
+            if parts:
+                if len(parts) < 3:
+                    parts = (parts + [parts[0]] * 3)[:3]
+                specs = [{"topic_id": None, "title": t} for t in parts[:3]]
+        else:
+            specs = [{"topic_id": None, "title": fallback_topic.strip()}]
+    if not specs:
+        return []
+
+    try:
+        if part == 1:
+            rows: list[dict] = []
+            order = 1
+            for spec in specs[:3]:
+                picked = _load_single_mock_topic_questions(spec, 1, 3)
+                if len(picked) < 3:
+                    return []
+                for q in picked:
+                    rows.append({
+                        "session_id": session_id,
+                        "part": 1,
+                        "order_num": order,
+                        "question_text": q["question_text"],
+                        "question_type": q.get("question_type") or "personal",
+                        "cue_card_bullets": None,
+                        "cue_card_reflection": None,
+                        "subtopic": spec["title"],
+                    })
+                    order += 1
+            return rows
+        if part == 2:
+            picked = _load_single_mock_topic_questions(specs[0], 2, 1)
+            if not picked:
+                return []
+            q = picked[0]
+            return [{
+                "session_id": session_id,
+                "part": 2,
+                "order_num": 1,
+                "question_text": q["question_text"],
+                "question_type": q.get("question_type") or "cuecard",
+                "cue_card_bullets": q.get("cue_card_bullets"),
+                "cue_card_reflection": q.get("cue_card_reflection"),
+            }]
+        if part == 3:
+            picked = _load_single_mock_topic_questions(specs[0], 3, _FULL_TEST_PART3_COUNT)
+            if len(picked) < _FULL_TEST_PART3_COUNT:
+                return []
+            return [
+                {
+                    "session_id": session_id,
+                    "part": 3,
+                    "order_num": i + 1,
+                    "question_text": q["question_text"],
+                    "question_type": q.get("question_type") or "discussion",
+                    "cue_card_bullets": None,
+                    "cue_card_reflection": None,
+                }
+                for i, q in enumerate(picked)
+            ]
+        return []
+    except Exception as exc:
+        logger.error(
+            "[mock-exam] library lookup failed session=%s part=%s: %s",
+            session_id,
+            part,
+            exc,
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Không đọc được kho câu hỏi lúc này. Vui lòng thử lại.",
+        ) from None
+
+
+def _resolve_and_insert_mock_questions_sync(
+    sitting_id: str,
+    topic: str,
+    part: int,
+    session_id: str,
+) -> list[dict] | None:
+    """Resolve snapshot or deterministic library questions for a mock sitting off-loop.
+
+    Returns inserted question rows, or ``None`` when a legacy exam genuinely lacks
+    enough library questions (caller logs and falls back to AI).
+    """
+    from services import mock_exam_service
+
+    try:
+        sitting = mock_exam_service.get_sitting(sitting_id)
+        mock_exam = (
+            mock_exam_service.get_published_exam_by_id(sitting["mock_exam_id"])
+            if sitting and sitting.get("mock_exam_id")
+            else None
+        )
+    except Exception as exc:
+        logger.error(
+            "[mock-exam] failed loading exam for questions session=%s sitting=%s: %s",
+            session_id, sitting_id, exc, exc_info=True,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Không tải được đề thi thử lúc này. Vui lòng thử lại.",
+        ) from None
+
+    snapshot_rows = mock_exam_service.extract_mock_snapshot_questions(
+        mock_exam, part, session_id
+    )
+    mock_rows = snapshot_rows or _load_mock_from_library(mock_exam, topic, part, session_id)
+    if not mock_rows:
+        return None
+    try:
+        result = supabase_admin.table("questions").insert(mock_rows).execute()
+        return sorted(result.data, key=lambda q: q["order_num"])
+    except Exception as e:
+        if is_active_player_expired_error(e):
+            raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e
+        if _is_unique_violation(e):
+            winner = _load_existing_questions(session_id)
+            if winner:
+                return sorted(winner, key=lambda q: q["order_num"])
+        logger.error("[mock-exam] question insert failed session=%s: %s", session_id, e, exc_info=True)
+        raise HTTPException(500, "Không dựng được bộ câu hỏi thi thử. Vui lòng thử lại.") from None
+
+
 def _load_from_library(
     topic: str,
     part: int,
@@ -258,7 +452,7 @@ async def generate_questions(
             supabase_admin.table("sessions")
             .select(
                 "id, part, topic, mode, status, class_assignment_item_id, "
-                "resume_expires_at"
+                "sitting_id, resume_expires_at"
             )
             .eq("id", session_id)
             .eq("user_id", user_id)
@@ -331,6 +525,22 @@ async def generate_questions(
             # một đề không ai giao.
             logger.error("[questions] pinned insert failed session=%s: %s", session_id, e, exc_info=True)
             raise HTTPException(500, "Không dựng được đề đã giao. Vui lòng thử lại.") from None
+
+    # ── Mock exam Speaking (Mục 847): snapshot first, then deterministic library ──
+    if is_full_test and session.get("sitting_id") and part in (1, 2, 3):
+        inserted_mock = await asyncio.to_thread(
+            _resolve_and_insert_mock_questions_sync,
+            str(session["sitting_id"]),
+            topic,
+            part,
+            session_id,
+        )
+        if inserted_mock:
+            return redact_questions(inserted_mock)
+        logger.warning(
+            "[mock-exam] legacy library shortfall session=%s sitting=%s part=%s topic=%r — falling back to AI",
+            session_id, session.get("sitting_id"), part, topic,
+        )
 
     # ── Check topic library first ──────────────────────────────────────────────
     # If the topic exists in the admin-managed library and has pre-generated
@@ -528,7 +738,7 @@ async def save_custom_questions(
         s_result = (
             supabase_admin.table("sessions")
             .select(
-                "id, part, mode, status, class_assignment_item_id, resume_expires_at"
+                "id, part, mode, status, class_assignment_item_id, sitting_id, resume_expires_at"
             )
             .eq("id", session_id)
             .eq("user_id", user_id)
