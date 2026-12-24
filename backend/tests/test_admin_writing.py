@@ -684,7 +684,7 @@ def _fake_supabase(*, status: str | None, update_data: list | None = None) -> Ma
 
     SELECT chain: table().select(...).eq(...).limit(1).execute() →
         data=[{"status": <status>}]   (or [] if status is None → 404)
-    UPDATE chain: table().update(...).eq(...).execute() →
+    UPDATE chain: table().update(...).eq(...)[.eq(...)].execute() →
         data=update_data              (default [{"id": _ESSAY_ID}])
     """
     fake = MagicMock()
@@ -698,7 +698,9 @@ def _fake_supabase(*, status: str | None, update_data: list | None = None) -> Ma
 
     if update_data is None:
         update_data = [{"id": _ESSAY_ID}]
-    table.update.return_value.eq.return_value.execute.return_value = (
+    by_id = table.update.return_value.eq.return_value
+    by_id.eq.return_value = by_id   # .eq(id).eq(status)
+    by_id.execute.return_value = (
         MagicMock(data=update_data)
     )
     fake.rpc.return_value.execute.return_value = MagicMock(data={

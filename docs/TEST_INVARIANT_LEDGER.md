@@ -1478,3 +1478,11 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | Retired assertion | Replacement (`backend/tests/test_mock_speaking_assessment_release_race.py`) |
 |---|---|
 | `assert save_threads == [threading.get_ident()]` | `assert len(save_threads) == 1 and save_threads[0] != threading.get_ident()` ("The save no longer runs on the event loop (ADMIN-WRITING-OFFLOOP-1)") |
+
+## Instructor regrade job-enqueue failure rollback — 2026-12-24 (mục 821 / D-1042 / `WRITING-STATUS-RACES-1`)
+
+Instructor regrade now restores the essay's previous status (and count) when inserting the grading job fails, matching admin regrade instead of leaving the essay stuck in `grading`.
+
+| Retired assertion | Replacement (`backend/tests/test_core_writing_regrade_observation.py`) |
+|---|---|
+| `elif stage == "job_error" and route == "admin_regrade":` (instructor regrade fell into the stuck-`grading` `else` branch) | `elif stage == "job_error" and route != "start":` (both admin and instructor regrade restore `old_status` with zero `writing_jobs` rows) |

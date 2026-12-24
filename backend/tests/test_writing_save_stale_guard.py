@@ -67,7 +67,8 @@ def _fake_db(
             def _update(payload: dict):
                 essay_updates.append(payload)
                 chain = MagicMock()
-                chain.eq.return_value.execute.return_value = MagicMock(
+                chain.eq.return_value = chain
+                chain.execute.return_value = MagicMock(
                     data=[{"id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": is_manually_edited}]
                 )
                 return chain

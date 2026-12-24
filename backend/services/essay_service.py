@@ -528,6 +528,19 @@ def schedule_grading_job(
     return {"job_id": job["id"], "eta_seconds": eta}
 
 
+def active_writing_job_exists(essay_id: str) -> bool:
+    """Có job chấm đang chờ/chạy cho bài này không (đọc lại sau lỗi xếp job)."""
+    rows = (
+        supabase_admin.table("writing_jobs")
+        .select("id")
+        .eq("essay_id", essay_id)
+        .in_("status", ["queued", "running"])
+        .limit(1)
+        .execute()
+    ).data
+    return bool(rows)
+
+
 def claim_pending_for_grading(
     essay_id: str,
     *,

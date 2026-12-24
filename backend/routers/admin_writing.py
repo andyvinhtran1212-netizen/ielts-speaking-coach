@@ -839,6 +839,8 @@ async def update_feedback(
             await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
             .update(essay_update)
             .eq("id", str(essay_id))
+            # A regrade may have claimed the essay since the check above.
+            .eq("status", current_status)
             .execute())
         )
     except Exception as exc:
@@ -846,7 +848,7 @@ async def update_feedback(
         raise HTTPException(500, "Không cập nhật được dữ liệu bài viết. Vui lòng thử lại.") from None
 
     if not r.data:
-        raise HTTPException(404, "Essay not found")
+        raise HTTPException(409, "Bài vừa đổi trạng thái. Vui lòng tải lại trang rồi kiểm tra bản nhận xét.")
 
     # If this is a mock Writing essay, roll the sitting's computed Writing band
     # back into its mock review as a pre-fill suggestion (best-effort — a no-op
@@ -1303,17 +1305,7 @@ async def update_instructor_note(
     }
 
 
-def _active_writing_job_exists(essay_id: str) -> bool:
-    """Có job chấm đang chờ/chạy cho bài này không (đọc lại sau lỗi xếp job)."""
-    rows = (
-        supabase_admin.table("writing_jobs")
-        .select("id")
-        .eq("essay_id", essay_id)
-        .in_("status", ["queued", "running"])
-        .limit(1)
-        .execute()
-    ).data
-    return bool(rows)
+_active_writing_job_exists = essay_service.active_writing_job_exists
 
 
 @router.post("/essays/{essay_id}/regrade", status_code=status.HTTP_202_ACCEPTED)
