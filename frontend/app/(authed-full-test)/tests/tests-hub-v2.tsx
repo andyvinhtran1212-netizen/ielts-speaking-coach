@@ -22,6 +22,7 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { formatFullTestCreditNotice } from '@/lib/full-test-credits';
 import type { PendingMockSitting } from '@/lib/mock-pending-sittings-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
+import { DESKTOP_ZOOM_NOTE_VI, useFinePointer } from '@/lib/use-fine-pointer';
 import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate, useReportFullTestPhoneBlocked, type FullTestGateDecision } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -88,11 +89,12 @@ function useRead<T>(path: HubPath, parse: (raw: unknown) => T | null) {
 }
 
 function PhoneNotice({ minViewportPx }: { minViewportPx: number }) {
+  const finePointer = useFinePointer();
   return (
     <Notice kind="warning" title="Không thể làm full test trên điện thoại." live="none"
       action={PRACTICE ? <a href={PRACTICE}>Luyện từng phần</a> : undefined}>
       Cần màn hình rộng từ {minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện
-      từng phần vẫn làm được trên điện thoại.
+      từng phần vẫn làm được trên điện thoại.{finePointer ? ` ${DESKTOP_ZOOM_NOTE_VI}` : null}
     </Notice>
   );
 }
