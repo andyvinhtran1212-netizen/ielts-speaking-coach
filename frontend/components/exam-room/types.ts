@@ -36,6 +36,8 @@ export type ExamRoomLayout =
   }
   | {
     kind: 'single'; body: ReactNode;
+    /** The body lays itself out in exactly the space left by the bars, edge to edge (an embedded paper, a mock test section). */
+    fill?: boolean;
     /**
      * Stays in view above the body while the body scrolls (Listening's player). It is locked
      * together with the body. Pass it for as long as the room is open: the room is then held

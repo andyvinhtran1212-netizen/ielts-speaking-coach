@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Icon } from '@/components/ui/icon/icon';
 import { Notice } from '@/components/ui/notice';
+import { PageState } from '@/components/ui/page-state';
 import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import styles from './listening-test-room.module.css';
@@ -203,17 +204,22 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   }))), [answers, questionsBySection, reviewQuestions, saveStates, sectionNums]);
   const total = questions.length;
 
-  if (phase === 'loading') return <main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>;
+  const screen = `listening-next-shell ${styles.screen}`;
+  if (phase === 'loading') return <main className={screen} data-exam-room-pending><PageState kind="loading" title="Đang tải bài Listening…" /></main>;
   if (phase === 'error') {
-    return <main className="listening-next-shell"><section className="error-banner" role="alert"><p>{error}</p>
-      <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onReload}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div>
-    </section></main>;
+    return <main className={screen}><div role="alert">
+      <PageState
+        kind="error"
+        title={error}
+        action={<div className={styles.stateActions}><Button onClick={onReload}>Thử lại</Button><Button variant="secondary" href={backHref}>← Về danh sách đề</Button></div>}
+      />
+    </div></main>;
   }
-  if (phase === 'sealed') return <main className="listening-next-shell"><section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section></main>;
+  if (phase === 'sealed') return <main className={screen}><section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section></main>;
 
   if (phase === 'prestart') {
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
-    return <main className="listening-next-shell" data-exam-room-prestart>
+    return <main className={screen} data-exam-room-prestart>
       {admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
         {soundCheck}
         <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onStartFresh}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div>

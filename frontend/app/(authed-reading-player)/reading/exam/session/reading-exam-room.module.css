@@ -39,3 +39,31 @@
   font: inherit;
 }
 .option select:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+/* EXAM-ROOM-STATE-CONTRAST-1: screens outside the room fill the window, so the old
+   page colour of <body> never shows under them. In a mock test the window is the frame.
+   Doubled to beat `.reading-next-state`. */
+.screen.screen {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.stateActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-7); }
+
+/* The password card is `.exam-card`: its paper follows the colour theme the learner
+   chose for the test, not the site theme, so the words on it do too. */
+.password { color: var(--exam-text-primary); }
+.passwordField { display: grid; justify-items: start; gap: var(--av2-space-3); font-weight: var(--av2-fw-strong); }
+.passwordField input {
+  box-sizing: border-box;
+  width: min(360px, 100%);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--exam-text-primary);
+  border-radius: var(--av2-radius);
+  background: var(--exam-surface-card);
+  color: var(--exam-text-primary);
+  font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans);
+}
+.passwordField input:focus-visible { outline: 2px solid var(--exam-text-primary); outline-offset: 2px; }
+.passwordWrong { margin: var(--av2-space-4) 0 0; font-weight: var(--av2-fw-strong); }
