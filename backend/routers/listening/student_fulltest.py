@@ -1626,15 +1626,18 @@ async def get_published_listening_test(
         payload.update(attempt_receipt(attempt))
         payload.update(review_flag_state(supabase_admin, "listening", attempt))
     if class_item:
+        from services.class_assignment_service import is_accepting_submissions
         from services.listening_drill_homework import drill_config
+        resuming = (attempt is not None and attempt.get("status") == "in_progress"
+                    and str(attempt.get("class_assignment_item_id") or "") == class_item)
         try:
             assignment = await run_in_threadpool(
                 validate_class_item_for_test, supabase_admin, _user["id"], class_item,
-                skill="listening", test_id=test_id)
+                skill="listening", test_id=test_id, past_due_ok=resuming)
         except (ItemNotFoundError, TaskMismatchError) as exc:
             raise HTTPException(404, str(exc)) from exc
         except DeadlinePassedError as exc:
             raise HTTPException(409, str(exc)) from exc
-        if config := drill_config(assignment):
+        if (config := drill_config(assignment)) and is_accepting_submissions(assignment):
             payload["skill_drill_homework"] = config
     return payload
