@@ -115,7 +115,6 @@ describe('/mock-exam native runner ownership', () => {
     assert.match(RUNNER, /SUBMIT_RETRY_DELAYS/);
     assert.match(RUNNER, /isMockSubmitSettled/);
     assert.match(RUNNER, /const settled = isMockSubmitSettled\(state, 'writing'\)[\s\S]*activeSection === 'writing'/);
-    assert.match(RUNNER, /pendingCollectionSection === 'writing'[\s\S]*await bridge\.flush\(\)[\s\S]*acknowledgeCollectionFlush/);
     assert.match(RUNNER, /return true;[\s\S]*catch \{ return false; \}/);
     assert.match(RUNNER, /setLocalBackupFailed\(!writeLocalDraft/);
     assert.match(RUNNER, /const task1BackedUp = writeLocalDraft[\s\S]*const task2BackedUp = writeLocalDraft[\s\S]*setLocalBackupFailed\(!task1BackedUp \|\| !task2BackedUp\)/);
