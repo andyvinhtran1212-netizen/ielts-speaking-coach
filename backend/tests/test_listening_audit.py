@@ -446,6 +446,7 @@ def test_edit_keep_change_rejects_contradictory_keys_without_write(monkeypatch, 
     assert ex["payload"] == original
 
 
+
 @pytest.mark.parametrize("patch", [{"prompt": "Repaired printed value"}, {"alternatives": ["Westfield"]}])
 def test_edit_keep_change_validates_and_repairs_entire_key(monkeypatch, patch):
     ex, c, t = _keep_change_edit_ctx()
@@ -1072,3 +1073,77 @@ def test_patch_accepts_parenthesized_multi_select_answer_and_rejects_bad_letter(
     assert err.value.status_code == 422
     assert stub.last_update is None
     assert ex["payload"] == original
+
+
+# ── Mục 899 (D-1171): LIS-AUDIT-SAVE-OVERWRITES-WHY-1 ───────────────────────
+
+def test_patch_answer_only_keeps_notes_and_why_correct_and_syncs_solution_answer(monkeypatch):
+    ex, c, t = _edit_ctx("MCQ")
+    ex["payload"]["answers"][0]["notes"] = "admin note"
+    ex["payload"]["solutions"] = {"1": {"answer": "A", "why_correct": "learner sees this"}}
+    stub = _EditStub(ex, c, t)
+
+    out = _patch(monkeypatch, ex["id"], 1, {"answer": "B"}, stub)
+    assert out["changed"] == ["answer"]
+    saved_ans = stub.updated_payload["answers"][0]
+    saved_sol = stub.updated_payload["solutions"]["1"]
+    assert saved_ans["answer"] == "B"
+    assert saved_ans["notes"] == "admin note"
+    assert saved_sol["answer"] == "B"
+    assert saved_sol["why_correct"] == "learner sees this"
+
+
+def test_patch_answer_only_does_not_create_missing_solution_entry(monkeypatch):
+    ex, c, t = _edit_ctx("MCQ")
+    ex["payload"].pop("solutions", None)
+    stub = _EditStub(ex, c, t)
+
+    _patch(monkeypatch, ex["id"], 1, {"answer": "B"}, stub)
+    assert "solutions" not in stub.updated_payload
+
+
+def test_patch_solution_only_updates_notes_and_why_correct(monkeypatch):
+    ex, c, t = _edit_ctx("MCQ")
+    ex["payload"]["answers"][0]["notes"] = "old note"
+    ex["payload"]["solutions"] = {"1": {"answer": "A", "why_correct": "old why"}}
+    stub = _EditStub(ex, c, t)
+
+    out = _patch(monkeypatch, ex["id"], 1, {"solution": "new explanation"}, stub)
+    assert out["changed"] == ["solution"]
+    assert stub.updated_payload["answers"][0]["notes"] == "new explanation"
+    assert stub.updated_payload["solutions"]["1"]["why_correct"] == "new explanation"
+    assert stub.updated_payload["solutions"]["1"]["answer"] == "A"
+
+
+def test_patch_matching_answer_only_does_not_rewrite_shared_option_bank(monkeypatch):
+    ex, c, t = _edit_ctx("MATCH")
+    orig_bank = copy.deepcopy(ex["payload"]["metadata"]["match_options"])
+    stub = _EditStub(ex, c, t)
+
+    out = _patch(monkeypatch, ex["id"], 1, {"answer": "B"}, stub)
+    assert "answer" in out["changed"]
+    assert "options" not in out["changed"]
+    assert stub.updated_payload["metadata"]["match_options"] == orig_bank
+
+
+def test_get_audit_includes_why_correct_only_when_nonempty_and_different_from_notes(monkeypatch):
+    t, c, e = _rows("MCQ")
+    e[0]["payload"]["answers"][0]["notes"] = "note 1"
+    e[0]["payload"]["solutions"] = {"1": {"answer": "A", "why_correct": "different why"}}
+    # Q2: equal -> omitted
+    e[0]["payload"]["answers"][1]["notes"] = "same text"
+    e[0]["payload"]["solutions"]["2"] = {"answer": "B", "why_correct": "same text"}
+    # Q3: blank -> omitted
+    e[0]["payload"]["answers"][2]["notes"] = "note 3"
+    e[0]["payload"]["solutions"]["3"] = {"answer": "C", "why_correct": "   "}
+
+    async def _admin(_auth): return {"id": "admin"}
+    monkeypatch.setattr(listening_module, "require_admin", _admin)
+    monkeypatch.setattr(listening_module, "_fetch_test_audit_rows", lambda _tid: (t, c, e))
+    monkeypatch.setattr(listening_module, "_load_audit_row", lambda _tid: None)
+
+    out = _run(listening_module.admin_get_test_audit(t["id"], authorization="Bearer t"))
+    qs = {q["q_num"]: q for q in out["sections"][0]["questions"]}
+    assert qs[1]["why_correct"] == "different why"
+    assert "why_correct" not in qs[2]
+    assert "why_correct" not in qs[3]

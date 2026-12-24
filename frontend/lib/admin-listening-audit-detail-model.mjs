@@ -78,11 +78,14 @@ function normalizeQuestion(raw) {
   if (alternatives == null) { warnings.push('Alternatives canonical sai shape; cần nhập lại trước khi lưu.'); requiredRepairs.push('alternatives'); }
   if (traps == null) { warnings.push('Trap mechanisms canonical sai shape; cần nhập lại trước khi lưu.'); requiredRepairs.push('traps'); }
   if (options.unreadable) requiredRepairs.push('options');
+  const solutionText = exactText(value.solution) ?? '';
+  const rawWhyCorrect = exactText(value.why_correct);
+  const whyCorrect = rawWhyCorrect && rawWhyCorrect.trim() && rawWhyCorrect !== solutionText ? rawWhyCorrect : null;
   if (exactText(value.solution) == null) warnings.push('Giải thích canonical không phải chuỗi; editor dùng bản rỗng để sửa.');
   return { qNum, rawQNum: String(value.q_num ?? 'không có'), exerciseId: textOf(value.exercise_id), exerciseUpdatedAt: textOf(value.exercise_updated_at),
     templateKind: textOf(value.template_kind), prompt: exactText(value.prompt) ?? '', answer: exactText(value.answer) ?? '',
     alternatives: alternatives || [], trapMechanisms: traps || [], options: options.value,
-    solution: exactText(value.solution) ?? '', audioWindow: audioWindow.value,
+    solution: solutionText, whyCorrect, audioWindow: audioWindow.value,
     repairWarnings: [...new Set(warnings)], requiredRepairs, editable: qNum != null, identityWarning: qNum == null ? 'q_num canonical không hợp lệ; không thể PATCH an toàn theo vị trí này.' : null };
 }
 
@@ -210,7 +213,30 @@ export const formatListeningAuditOptions = (options) => (options || []).map((opt
 }).join('\n');
 export const parseListeningAuditList = (input) => String(input ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
 
-export function buildListeningAuditQuestionPatch(draft, version) {
+function parseListeningAuditWindow(startInput, endInput) {
+  const startText = String(startInput ?? '').trim();
+  const endText = String(endInput ?? '').trim();
+  if (!startText && !endText) return { ok: true, empty: true, value: null };
+  const start = Number(startText);
+  const end = Number(endText);
+  if (!startText || !endText || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+    return { ok: false, error: 'Audio window cần điền đủ start/end, với start ≥ 0 và end > start.' };
+  }
+  return { ok: true, empty: false, value: { start, end } };
+}
+
+function sameAudioWindow(left, right) {
+  if (left == null && right == null) return true;
+  if (left == null || right == null) return false;
+  return left.start === right.start && left.end === right.end;
+}
+
+/**
+ * @param {any} draft
+ * @param {string} version
+ * @param {any} [baseline]
+ */
+export function buildListeningAuditQuestionPatch(draft, version, baseline = null) {
   if (Array.isArray(draft.requiredRepairs) && draft.requiredRepairs.length) return {
     ok: false,
     error: `Cần nhập lại field canonical không đọc được trước khi lưu: ${draft.requiredRepairs.join(', ')}.`,
@@ -218,25 +244,65 @@ export function buildListeningAuditQuestionPatch(draft, version) {
   const options = parseListeningAuditOptions(draft.options);
   if (!options.ok) return options;
   if (!textOf(version)) return { ok: false, error: 'Thiếu version token; tải lại dữ liệu trước khi lưu.' };
-  const value = { prompt: String(draft.prompt ?? ''), answer: String(draft.answer ?? ''),
-    alternatives: parseListeningAuditList(draft.alternatives), trap_mechanisms: parseListeningAuditList(draft.traps),
-    options: options.value, solution: String(draft.solution ?? ''), expected_updated_at: version };
-  const startText = String(draft.windowStart ?? '').trim(); const endText = String(draft.windowEnd ?? '').trim();
-  if (startText || endText) {
-    const start = Number(startText); const end = Number(endText);
-    if (!startText || !endText || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return { ok: false, error: 'Audio window cần điền đủ start/end, với start ≥ 0 và end > start.' };
-    value.audio_window = { start, end };
-  } else if (draft.hadAudioWindow) value.audio_window = null;
+  const alternatives = parseListeningAuditList(draft.alternatives);
+  const traps = parseListeningAuditList(draft.traps);
+  const parsedWindow = parseListeningAuditWindow(draft.windowStart, draft.windowEnd);
+  if (!parsedWindow.ok) return parsedWindow;
+
+  if (!baseline) {
+    const value = { prompt: String(draft.prompt ?? ''), answer: String(draft.answer ?? ''),
+      alternatives, trap_mechanisms: traps,
+      options: options.value, solution: String(draft.solution ?? ''), expected_updated_at: version };
+    if (!parsedWindow.empty) value.audio_window = parsedWindow.value;
+    else if (draft.hadAudioWindow) value.audio_window = null;
+    return { ok: true, value };
+  }
+
+  const forcedRepairs = new Set(Array.isArray(baseline.requiredRepairs) ? baseline.requiredRepairs : []);
+  const value = { expected_updated_at: version };
+  if (String(draft.prompt ?? '') !== String(baseline.prompt ?? '')) value.prompt = String(draft.prompt ?? '');
+  if (String(draft.answer ?? '') !== String(baseline.answer ?? '')) value.answer = String(draft.answer ?? '');
+  const baseAlternatives = parseListeningAuditList(baseline.alternatives);
+  if (forcedRepairs.has('alternatives') || JSON.stringify(alternatives) !== JSON.stringify(baseAlternatives)) {
+    value.alternatives = alternatives;
+  }
+  const baseTraps = parseListeningAuditList(baseline.traps);
+  if (forcedRepairs.has('traps') || JSON.stringify(traps) !== JSON.stringify(baseTraps)) {
+    value.trap_mechanisms = traps;
+  }
+  const baseOptions = parseListeningAuditOptions(baseline.options);
+  if (forcedRepairs.has('options') || !baseOptions.ok || JSON.stringify(options.value) !== JSON.stringify(baseOptions.value)) {
+    value.options = options.value;
+  }
+  if (String(draft.solution ?? '') !== String(baseline.solution ?? '')) value.solution = String(draft.solution ?? '');
+  const baseWindow = parseListeningAuditWindow(baseline.windowStart, baseline.windowEnd);
+  const baseWinVal = baseWindow.ok ? baseWindow.value : null;
+  if (!parsedWindow.empty) {
+    if (!baseWindow.ok || !sameAudioWindow(parsedWindow.value, baseWinVal)) value.audio_window = parsedWindow.value;
+  } else if (draft.hadAudioWindow && (!baseWindow.ok || baseWinVal != null || baseline.hadAudioWindow)) {
+    value.audio_window = null;
+  }
+
+  const templateKind = textOf(baseline.templateKind || draft.templateKind);
+  if (templateKind === 'keep_change' && (Object.hasOwn(value, 'answer') || Object.hasOwn(value, 'alternatives'))) {
+    value.answer = String(draft.answer ?? '');
+    value.alternatives = alternatives;
+  }
+
+  if (Object.keys(value).length === 1) {
+    return { ok: false, noChanges: true, error: 'Chưa có thay đổi nào để lưu.' };
+  }
   return { ok: true, value };
 }
 
 export function questionMatchesListeningAuditPatch(question, patch, previousVersion) {
   return Boolean(question && question.exerciseUpdatedAt && question.exerciseUpdatedAt !== previousVersion
-    && question.prompt === patch.prompt && question.answer === patch.answer
-    && JSON.stringify(question.alternatives) === JSON.stringify(patch.alternatives)
-    && JSON.stringify(question.trapMechanisms) === JSON.stringify(patch.trap_mechanisms)
-    && JSON.stringify(question.options) === JSON.stringify(patch.options)
-    && question.solution === patch.solution
+    && (!Object.hasOwn(patch, 'prompt') || question.prompt === patch.prompt)
+    && (!Object.hasOwn(patch, 'answer') || question.answer === patch.answer)
+    && (!Object.hasOwn(patch, 'alternatives') || JSON.stringify(question.alternatives) === JSON.stringify(patch.alternatives))
+    && (!Object.hasOwn(patch, 'trap_mechanisms') || JSON.stringify(question.trapMechanisms) === JSON.stringify(patch.trap_mechanisms))
+    && (!Object.hasOwn(patch, 'options') || JSON.stringify(question.options) === JSON.stringify(patch.options))
+    && (!Object.hasOwn(patch, 'solution') || question.solution === patch.solution)
     && (!Object.hasOwn(patch, 'audio_window') || (patch.audio_window == null
       ? question.audioWindow == null
       : question.audioWindow?.start === patch.audio_window.start && question.audioWindow?.end === patch.audio_window.end)));

@@ -177,6 +177,13 @@ async def admin_get_test_audit(
     if saved:
         saved = {**saved, "issues": listening_audit_svc.with_issue_sources(saved.get("issues"))}
     # Editor view — the fields the audit-detail page renders + edits inline.
+    def _divergent_why_correct(q: dict) -> str | None:
+        sol = q.get("solution")
+        why = sol.get("why_correct") if isinstance(sol, dict) else None
+        if isinstance(why, str) and why.strip() and why != (q.get("notes") or ""):
+            return why
+        return None
+
     editor_sections = [{
         "section_num": s["section_num"],
         "content_id":  s["content_id"],
@@ -195,6 +202,7 @@ async def admin_get_test_audit(
             "trap_mechanisms": q["trap_mechanisms"],
             "solution":      q["notes"],
             "audio_window":  q["audio_window"],
+            **({"why_correct": wc} if (wc := _divergent_why_correct(q)) is not None else {}),
         } for q in s["questions"]],
     } for s in h["sections"]]
     return {
@@ -629,6 +637,14 @@ async def admin_edit_exercise_question(
             cur["answer"] = body.answer
         sols[str(q_num)] = cur
         payload["solutions"] = sols
+    elif body.answer is not None:
+        sols_raw = payload.get("solutions")
+        if isinstance(sols_raw, dict) and isinstance(sols_raw.get(str(q_num)), dict):
+            sols = dict(sols_raw)
+            cur = dict(sols[str(q_num)])
+            cur["answer"] = body.answer
+            sols[str(q_num)] = cur
+            payload["solutions"] = sols
 
     if "audio_window" in body.model_fields_set:
         wins = dict(payload.get("audio_windows") or {})
