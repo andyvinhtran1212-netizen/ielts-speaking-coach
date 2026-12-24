@@ -731,17 +731,6 @@ routers/pronunciation.py::assess_full_test_pronunciation::db.execute	6	G2	Existi
 routers/pronunciation.py::assess_full_test_pronunciation::routers.pronunciation._upsert_pronunciation	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/pronunciation.py::assess_full_test_pronunciation::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/pronunciation.py::assess_full_test_pronunciation::routers.sessions.update_session_bands	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::generate_cuecard_endpoint::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::generate_questions::db.execute	5	G2	Existing inline sync DB execution; offload in G2.
-routers/questions.py::generate_questions::routers.questions._assert_pinned_set_intact	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::generate_questions::routers.questions._load_existing_questions	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::generate_questions::routers.questions._load_from_library	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::generate_questions::routers.questions._load_pinned_class_questions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::generate_questions::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::list_questions::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/questions.py::save_custom_questions::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/questions.py::save_custom_questions::routers.questions._load_existing_questions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/questions.py::save_custom_questions::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::boot_shared_reading_test::routers.reading_student._assemble_test_detail	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::boot_shared_reading_test::routers.reading_student._assert_exam_content_allowed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::boot_shared_reading_test::routers.reading_student._fetch_in_progress_payload	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
@@ -772,23 +761,8 @@ routers/reading_student.py::start_shared_reading_test_attempt::routers.reading_s
 routers/reading_student.py::start_shared_reading_test_attempt::routers.reading_student._resolve_share	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::start_shared_reading_test_attempt::services.mock_attempt_flags.review_flag_state	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::unlock_reading_test::routers.reading_student._fetch_published_test	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::claim_renderer_affinity::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::complete_session::db.execute	5	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::complete_session::routers.sessions._compute_session_bands	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::complete_session::routers.sessions._record_class_submission	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::finalize_full_test::db.execute	3	G2	Existing inline sync DB execution; offload in G2.
 routers/sessions.py::get_full_test_summary::db.execute	6	G2	Existing inline sync DB execution; offload in G2.
 routers/sessions.py::get_full_test_summary::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::get_session::db.execute	3	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::get_session::routers.sessions._class_task_state	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::get_session::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/sessions.py::get_session_audio_urls::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::get_session_stats::db.execute	3	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::list_sessions::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/tts.py::text_to_speech::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/tts.py::text_to_speech::routers.tts._enforce_daily_quota	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/tts.py::text_to_speech::routers.tts._load_owned_session	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/tts.py::text_to_speech::services.activation_gate.ensure_account_active	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/vocabulary_bank.py::accept_suggestion::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
 routers/vocabulary_bank.py::accept_suggestion::routers.vocabulary_bank._add_card_if_absent	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::accept_suggestion::routers.vocabulary_bank._ensure_default_accept_stack	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
