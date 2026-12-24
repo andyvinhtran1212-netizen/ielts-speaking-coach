@@ -3267,6 +3267,11 @@ def _snapshot_one_speaking_topic(spec: Any, part: int, required: int) -> dict:
     title = _topic_entry_title(spec)
     if not topic_id and not title:
         raise ValueError(f"Thiếu chủ đề Speaking Part {part}.")
+    if topic_id:
+        try:
+            topic_id = str(UUID(topic_id))
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError(f"topic_id của Speaking Part {part} không hợp lệ.") from None
 
     try:
         q = supabase_admin.table("topics").select("id, title, part, is_active").eq("part", part).eq("is_active", True)
@@ -3301,16 +3306,15 @@ def _snapshot_one_speaking_topic(spec: Any, part: int, required: int) -> dict:
         logger.error("[mock-exam] speaking questions lookup failed topic=%s part=%s: %s", resolved_id, part, exc, exc_info=True)
         raise SpeakingLibraryUnavailableError("Không đọc được kho câu hỏi Speaking lúc này. Vui lòng thử lại.") from exc
 
-    if len(lib_rows) < required:
+    non_blank_rows = [r for r in lib_rows if str(r.get("question_text") or "").strip()]
+    if len(non_blank_rows) < required:
         raise ValueError(
-            f"Chủ đề Part {part} \"{resolved_title}\" chỉ có {len(lib_rows)} trên {required} câu hỏi đang bật."
+            f"Chủ đề Part {part} \"{resolved_title}\" chỉ có {len(non_blank_rows)} trên {required} câu hỏi đang bật."
         )
 
     snapped = []
-    for row in lib_rows[:required]:
+    for row in non_blank_rows[:required]:
         q_text = str(row.get("question_text") or "").strip()
-        if not q_text:
-            raise ValueError(f"Chủ đề Part {part} \"{resolved_title}\" có câu hỏi trống.")
         snapped.append({
             "id": str(row["id"]),
             "question_text": q_text,
@@ -3339,6 +3343,9 @@ def snapshot_speaking_topic_set(raw_topic_set: Any) -> dict:
     p2_raw = raw_topic_set.get("part2")
     if not p2_raw:
         raise ValueError("Cần chọn 1 chủ đề cho Speaking Part 2 (1 câu).")
+    p3_raw = raw_topic_set.get("part3")
+    if not p3_raw:
+        raise ValueError("Cần chọn 1 chủ đề cho Speaking Part 3 (5 câu).")
 
     p1_snaps = [_snapshot_one_speaking_topic(spec, 1, 3) for spec in raw_p1]
     p1_ids = [s["topic_id"] for s in p1_snaps]
@@ -3346,7 +3353,6 @@ def snapshot_speaking_topic_set(raw_topic_set: Any) -> dict:
         raise ValueError("Ba chủ đề Speaking Part 1 phải khác nhau.")
 
     p2_snap = _snapshot_one_speaking_topic(p2_raw, 2, 1)
-    p3_raw = raw_topic_set.get("part3") or {"title": p2_snap["title"]}
     p3_snap = _snapshot_one_speaking_topic(p3_raw, 3, 5)
 
     return {
@@ -3357,14 +3363,52 @@ def snapshot_speaking_topic_set(raw_topic_set: Any) -> dict:
     }
 
 
-def _exam_has_sittings(exam_id: str) -> bool:
-    resp = (
-        supabase_admin.table("mock_exam_sittings")
-        .select("id")
-        .eq("mock_exam_id", str(exam_id))
-        .limit(1)
-        .execute()
+def _speaking_selection_signature(raw: Any) -> tuple | None:
+    """Normalize selected topic ids/titles so unchanged PATCHes never trip the lock."""
+    if not raw or not isinstance(raw, dict):
+        return None
+    def _part_key(entry: Any) -> tuple[str, str]:
+        return (_topic_entry_id(entry) or "", _topic_entry_title(entry).lower())
+    raw_p1 = raw.get("part1")
+    p1_keys = tuple(_part_key(e) for e in raw_p1) if isinstance(raw_p1, list) else ()
+    return (p1_keys, _part_key(raw.get("part2")), _part_key(raw.get("part3")))
+
+
+def _speaking_topic_set_unchanged(existing: Any, incoming: Any) -> bool:
+    if existing == incoming:
+        return True
+    if not isinstance(existing, dict) or not isinstance(incoming, dict):
+        return False
+    ex_sig = _speaking_selection_signature(existing)
+    in_sig = _speaking_selection_signature(incoming)
+    if ex_sig is None or in_sig is None:
+        return False
+    ex_p1, ex_p2, ex_p3 = ex_sig
+    in_p1, in_p2, in_p3 = in_sig
+    def _same(a: tuple[str, str], b: tuple[str, str]) -> bool:
+        if a[0] and b[0]:
+            return a[0] == b[0]
+        return a == b
+    return (
+        len(ex_p1) == len(in_p1)
+        and all(_same(a, b) for a, b in zip(ex_p1, in_p1))
+        and _same(ex_p2, in_p2)
+        and _same(ex_p3, in_p3)
     )
+
+
+def _exam_has_sittings(exam_id: str) -> bool:
+    try:
+        resp = (
+            supabase_admin.table("mock_exam_sittings")
+            .select("id")
+            .eq("mock_exam_id", str(exam_id))
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.error("[mock-exam] sitting lock check failed exam=%s: %s", exam_id, exc, exc_info=True)
+        raise SpeakingLibraryUnavailableError("Không kiểm tra được trạng thái lượt thi lúc này. Vui lòng thử lại.") from exc
     return bool(resp.data)
 
 
@@ -3416,10 +3460,18 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     if not upd:
         raise ValueError("Không có trường hợp lệ để cập nhật.")
     if "speaking_topic_set" in upd:
-        if _exam_has_sittings(exam_id):
-            raise ValueError("Đề đã có người thi, không thể đổi đề Speaking.")
-        if upd["speaking_topic_set"]:
-            upd["speaking_topic_set"] = snapshot_speaking_topic_set(upd["speaking_topic_set"])
+        current = get_published_exam_by_id(exam_id)
+        if not current:
+            raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
+        if _speaking_topic_set_unchanged(current.get("speaking_topic_set"), upd["speaking_topic_set"]):
+            upd.pop("speaking_topic_set", None)
+            if not upd:
+                return current
+        else:
+            if _exam_has_sittings(exam_id):
+                raise ValueError("Đề đã có người thi, không thể đổi đề Speaking.")
+            if upd["speaking_topic_set"]:
+                upd["speaking_topic_set"] = snapshot_speaking_topic_set(upd["speaking_topic_set"])
     current: Optional[dict] = None
     readiness_fields = {
         "status", "listening_test_id", "reading_test_id",
@@ -5988,31 +6040,49 @@ def admin_available_reading_tests() -> list[dict]:
     return res.data or []
 
 
+def _fetch_all_ranges(build_query, page_size: int = 500) -> list[dict]:
+    """Read every row past PostgREST's 1000-row cap via explicit .range() pages."""
+    out: list[dict] = []
+    offset = 0
+    while True:
+        batch = (build_query().range(offset, offset + page_size - 1).execute()).data or []
+        out.extend(batch)
+        if len(batch) < page_size:
+            break
+        offset += page_size
+    return out
+
+
 def _admin_speaking_picker_page(part: int, required: int, search: str, limit: int, offset: int) -> dict:
     """List ALL active Speaking topics for a Part with question counts (never hides short ones)."""
-    q = (
-        supabase_admin.table("topics")
-        .select("id, title, part, is_active")
-        .eq("part", part)
-        .eq("is_active", True)
-    )
-    if search:
-        q = q.ilike("title", f"%{_escape_ilike_literal(search)}%")
-    topic_rows = (q.order("title").order("id").execute()).data or []
+    def _topics_query():
+        q = (
+            supabase_admin.table("topics")
+            .select("id, title, part, is_active")
+            .eq("part", part)
+            .eq("is_active", True)
+        )
+        if search:
+            q = q.ilike("title", f"%{_escape_ilike_literal(search)}%")
+        return q.order("title").order("id")
+
+    topic_rows = _fetch_all_ranges(_topics_query)
     topic_ids = [str(r["id"]) for r in topic_rows if r.get("id")]
     counts: dict[str, int] = {}
     if topic_ids:
         for i in range(0, len(topic_ids), 200):
             chunk = topic_ids[i:i + 200]
-            q_rows = (
-                supabase_admin.table("topic_questions")
-                .select("topic_id")
+            q_rows = _fetch_all_ranges(
+                lambda c=chunk: supabase_admin.table("topic_questions")
+                .select("topic_id, question_text")
                 .eq("part", part)
                 .eq("is_active", True)
-                .in_("topic_id", chunk)
-                .execute()
-            ).data or []
+                .in_("topic_id", c)
+                .order("id")
+            )
             for qr in q_rows:
+                if not str(qr.get("question_text") or "").strip():
+                    continue
                 tid = str(qr.get("topic_id") or "")
                 if tid:
                     counts[tid] = counts.get(tid, 0) + 1
