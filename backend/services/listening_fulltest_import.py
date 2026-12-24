@@ -37,6 +37,7 @@ from urllib.parse import parse_qs, urlparse
 
 from services import listening_convert as lc
 from services.listening_grader import build_turn_segments
+from services.listening_test_grader import _optional_paren_variants
 from services.mock_response_policy import authored_response_policies
 
 # Tolerance for the audio:// ↔ timings cross-check (seconds). Generous enough
@@ -182,7 +183,12 @@ def _expand_answer_forms(parts: list[str]) -> list[str]:
             with_opt = re.sub(r"\s+", " ", with_opt).strip()
             without_opt = re.sub(r"\s*\([^)]*\)\s*", " ", p)
             without_opt = re.sub(r"\s+", " ", without_opt).strip()
-            for f in (without_opt, with_opt):
+            combos = [without_opt, with_opt]
+            if without_opt and p.count("(") > 1:
+                # "(the) 24(th) (of) March": each optional word stands or falls
+                # alone, so "24th of March" is right too. Same expansion as the grader.
+                combos += [" ".join(v.split()) for v in _optional_paren_variants(p)]
+            for f in combos:
                 if f and f not in forms:
                     forms.append(f)
         elif p not in forms:
