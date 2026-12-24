@@ -305,7 +305,7 @@ async function run() {
               deltaMs: newSettled.median - oldSettled.median,
               apiCount: newSample.requests.length,
               duplicates: newSample.duplicates.map((d) => `${d.key}×${d.count}`).join(', ') || '0',
-              waterfall: wf.length ? `${wf.length}: ${wf.chain.join(' → ')}` : '0',
+              waterfall: lan === 1 ? (wf.length ? `${wf.length}: ${wf.chain.join(' → ')}` : '0') : 'không đo',
               transferKb: `${oldKb}→${newKb}`,
               prefetchCount: newSample.prefetchCount,
               cls: newClsMax,

@@ -430,8 +430,9 @@ export function formatPageLoadMarkdownTable(rows = []) {
     const newVal = r.newSettled ?? r.newFcp;
     const oldFmt = oldVal ? `${oldVal.median} (${oldVal.min}..${oldVal.max})` : '—';
     const newFmt = newVal ? `${newVal.median} (${newVal.min}..${newVal.max})` : '—';
+    const waterfallCell = (r.lan ?? 1) === 1 ? (r.waterfall || '—') : 'không đo';
     lines.push(
-      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.blankMs ?? '—'} | ${r.oldFlashMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.unmeasured ? 'CHƯA ĐO' : r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
+      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.blankMs ?? '—'} | ${r.oldFlashMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${waterfallCell} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.unmeasured ? 'CHƯA ĐO' : r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
     );
   }
   return lines.join('\n');

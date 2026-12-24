@@ -200,3 +200,24 @@ test('self-test: a locked or empty page is CHƯA ĐO', () => {
   assert.ok(detectUnmeasuredPage('CẦN KHOÁ HỌC\nThi thử Speaking 3 Part chưa mở cho bạn'));
   assert.ok(detectUnmeasuredPage('Lượt thi này không có nhận xét Speaking.'));
 });
+
+test('self-test (861): waterfall column prints only on first load (lan 1) and "không đo" on second load (lan 2)', () => {
+  const base = {
+    route: '/tests', viewport: '390px@300ms',
+    blankMs: 10, oldFlashMs: 0,
+    oldSettled: medianAndRange([500]), newSettled: medianAndRange([520]),
+    deltaMs: 20, apiCount: 2, duplicates: '0',
+    waterfall: '2: /auth/me → /api/tests',
+    transferKb: '100→105', prefetchCount: 0, cls: 0,
+    redFlags: [], suspect: '—',
+  };
+  const lines = formatPageLoadMarkdownTable([
+    { ...base, lan: 1 },
+    { ...base, lan: 2 },
+  ]).split('\n');
+  const dataLines = lines.slice(2);
+  const lan1Line = dataLines.find((l) => l.split('|')[3]?.trim() === '1');
+  const lan2Line = dataLines.find((l) => l.split('|')[3]?.trim() === '2');
+  assert.ok(lan1Line && lan1Line.split('|')[9]?.trim() === '2: /auth/me → /api/tests');
+  assert.ok(lan2Line && lan2Line.split('|')[9]?.trim() === 'không đo');
+});
