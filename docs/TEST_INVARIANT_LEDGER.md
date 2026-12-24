@@ -1517,6 +1517,16 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
 
+## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
+
+`openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/writing-archived-draft-readonly.test.mjs` (reads the opening function) | Same assertions, pointed at `openAssignmentEditor`; "archived class never asks and writes nothing" is also executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tests/writing-admission-integration.test.mjs` (runs the opening function in a VM) | Same assertions; the fixture lists its assignment as untimed so the editor opens at once. The question itself is executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tooling/verify-writing-admission-flow.mjs` (timed fixture) | Presses "Bắt đầu làm bài" where the clock has not started; a bare link now asks instead of showing "Bấm Bắt đầu" |
+
 ## READING-REVIEW-RETRY-FIRST-1 (D-751, item 630) — Reading review gate checked by behaviour
 
 The gate of `review_reading_test_attempt` moved, unchanged, into `_require_reading_review_open`, shared with the new recheck route. Per `TESTPOLICY-0057`, the source check that read the route's text was retired:

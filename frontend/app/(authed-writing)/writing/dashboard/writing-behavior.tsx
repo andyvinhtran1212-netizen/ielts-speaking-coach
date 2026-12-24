@@ -112,6 +112,7 @@ import {
   type SelfPracticeModalSession,
   type SelfPracticeUiHooks,
 } from './writing-self-practice-behavior';
+import { loadTimedStartQuestion, timedStartQuestion } from './writing-timed-start';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
 type ModalState = {
@@ -128,6 +129,8 @@ type ModalState = {
   admission: ReturnType<typeof createWritingAdmissionController> | null;
   /** EXAMWRITE-0068: the exam-room editor while one is open (flag on); null otherwise. */
   room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
+  /** The question before a timed assignment starts: being prepared (no dialog yet) or on screen. */
+  timedStart: { dialog: { close: () => void } | null; showReady: () => void } | null;
   /** `updated_at` of the server draft the textarea text is based on (R119). */
   draftBase: string | null;
   /** An unchosen tab copy must survive while the editor displays different text. */
@@ -139,6 +142,8 @@ type ModalState = {
 
 type PageState = {
   allEssays: any[];
+  /** Assignments the loaded list says have no time limit; they open without the timed-start question. */
+  untimedAssignmentIds: Set<string>;
   currentFilter: string;
   allTips: any[];
   tipsLoaded: boolean;
@@ -171,7 +176,7 @@ type ListenerRegistrar = (el: Element | Document | null, ev: string, fn: any) =>
 // this factory result while all helpers still receive the same object.
 function createPageState(): PageState {
   return {
-    allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
+    allEssays: [], untimedAssignmentIds: new Set<string>(), currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
     pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
@@ -183,7 +188,7 @@ function createModalState(page: PageState): ModalState {
     page,
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
-    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
+    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null, timedStart: null,
     draftBase: null, draftRecovery: null, selfPractice: null, composeScratchpad: false, elapsedInterval: null,
   };
 }
@@ -2357,6 +2362,7 @@ function showPendingReceiptWithLocalDraft() {
 }
 
 function closeModal(ms: ModalState) {
+  closeTimedStart(ms);
   if (ms.room) { closeExamRoom(ms); }
   ms.openGeneration = (ms.openGeneration || 0) + 1;
   ms.workspaceReady = false;
@@ -2915,12 +2921,109 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   controller.start();
 }
 
+function closeTimedStart(ms: ModalState) {
+  const asking = ms.timedStart;
+  ms.timedStart = null;
+  asking?.showReady();
+  asking?.dialog?.close();
+}
+
+function assignmentStartButton(assignmentId: string): HTMLElement | null {
+  const card = Array.from(document.querySelectorAll<HTMLElement>('.assignment-card'))
+    .find((el) => el.getAttribute('data-assignment-id') === assignmentId);
+  return card?.querySelector<HTMLElement>('.btn-start-assignment') ?? null;
+}
+
+/** "Đang mở bài…" on the card while the assignment is read, so a slow network does not look like a dead button. */
+function showAssignmentOpening(assignmentId: string): () => void {
+  const button = assignmentStartButton(assignmentId);
+  if (!button) return () => {};
+  const label = button.textContent;
+  button.textContent = 'Đang mở bài…';
+  button.setAttribute('aria-busy', 'true');
+  let busy = true;
+  return () => {
+    if (!busy) return;
+    busy = false;
+    button.textContent = label;
+    button.removeAttribute('aria-busy');
+  };
+}
+
+/** "Để sau": a reload must not ask again. Everything else in the address and the history entry stays. */
+function forgetRequestedAssignment(assignmentId: string) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('assignment_id') === assignmentId) {
+    url.searchParams.delete('assignment_id');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+  assignmentStartButton(assignmentId)?.focus();
+}
+
+/** The one way into an assignment: a timed one that has not started asks first (FR-001), then the editor opens. */
 async function openSubmitModal(
   assignmentId: string,
   win: any,
   api: any,
   ms: ModalState,
   allowCreateAdmission = true,
+) {
+  closeTimedStart(ms);
+  const accountId = ms.accountId;
+  // Straight in, with the same requests as before: no time limit, a submit still to reconcile,
+  // or a room already open (it answers itself).
+  if (!accountId || ms.room || ms.page.untimedAssignmentIds.has(assignmentId)
+    || (window as any).WritingSubmitReceipt?.read(accountId, assignmentId)) {
+    return openAssignmentEditor(assignmentId, win, api, ms, allowCreateAdmission);
+  }
+
+  const asking: NonNullable<ModalState['timedStart']> = { dialog: null, showReady: showAssignmentOpening(assignmentId) };
+  ms.timedStart = asking;
+  const { openGeneration } = ms;
+  const isCurrent = () => ms.timedStart === asking && ms.accountId === accountId && ms.openGeneration === openGeneration;
+  let question;
+  let show;
+  try {
+    // The list can be old: only the assignment itself tells whether the clock already runs.
+    const detail: any = await getWithTimeout(api, '/api/writing/my-assignments/' + encodeURIComponent(assignmentId));
+    if (!isCurrent()) return;
+    if (!detail?.assignment) throw new Error('không có dữ liệu bài');
+    question = timedStartQuestion(detail);
+    show = question ? await loadTimedStartQuestion() : null;
+    if (!isCurrent()) return;
+  } catch (err: any) {
+    if (!isCurrent()) return;
+    ms.timedStart = null;
+    showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
+    return;
+  } finally {
+    asking.showReady();
+  }
+  if (!question || !show) {
+    ms.timedStart = null;
+    return openAssignmentEditor(assignmentId, win, api, ms, allowCreateAdmission);
+  }
+  asking.dialog = show(question, {
+    onStart: () => {
+      if (!isCurrent()) return;
+      ms.timedStart = null;
+      // The press is the learner's own action, so it may create the admission a bare URL may not.
+      void openAssignmentEditor(assignmentId, win, api, ms, true);
+    },
+    onLater: () => {
+      if (!isCurrent()) return;
+      ms.timedStart = null;
+      forgetRequestedAssignment(assignmentId);
+    },
+  });
+}
+
+async function openAssignmentEditor(
+  assignmentId: string,
+  win: any,
+  api: any,
+  ms: ModalState,
+  allowCreateAdmission: boolean,
 ) {
   // EXAMWRITE-0068 FR-001: the single fork. Flag off → everything below, unchanged.
   if (examRoomEnabled('writing')) return openExamRoom(assignmentId, win, api, ms, allowCreateAdmission);
@@ -3077,6 +3180,7 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
     if (data.student) renderStudent(data.student);
 
     const all = data.assignments || [];
+    ps.untimedAssignmentIds = new Set(all.filter((a: any) => !a.is_timed).map((a: any) => String(a.id)));
     const active = all.filter((a: any) => ACTIVE_ASSIGNMENT_STATES.includes(a.status));
 
     const countEl = $('assignments-count');
@@ -3361,6 +3465,7 @@ export function WritingBehavior() {
     ps.generation = generation;
     ps.dead = false;
     ps.allEssays = [];
+    ps.untimedAssignmentIds = new Set();
     ps.allTips = [];
     ps.tipsLoaded = false;
     ps.allPrompts = [];
@@ -3800,6 +3905,7 @@ export function WritingBehavior() {
       ps.contentNavigation?.dispose(); ps.contentNavigation = null;
       if (ps.generation === generation) ps.dead = true;
       ms.dead = true;
+      closeTimedStart(ms);
       if (ms.accountId === user.id) {
         closeModal(ms);
         ms.accountId = null;
