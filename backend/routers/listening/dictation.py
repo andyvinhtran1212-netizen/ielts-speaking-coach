@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from fastapi import (
-    APIRouter, File, Header, HTTPException, Query,
+    APIRouter, File, Header, HTTPException, Query, Response,
     UploadFile,
 )
 from postgrest.exceptions import APIError
@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from config import settings
 from models.dictation_grading import (
     DictationAttemptStartResponse, DictationCapabilities, DictationGrade,
-    DictationPolicyErrorResponse, DictationResumeResponse, DictationSentenceGrade,
+    DictationPolicyErrorResponse, DictationPracticeContextResponse, DictationResumeResponse, DictationSentenceGrade,
     DictationSessionResponse, DictationStoredSessionResponse,
 )
 from services.dictation_lexical_policy import tokenize_lexical
@@ -163,6 +163,42 @@ def _section_cue_start(cue_points: list, section_num) -> float | None:
     return best
 
 
+def _dictation_boot_sections(test_id: str, cue_points: list, only: list | None = None) -> list[dict]:
+    """The sections a learner can choose from when dictation opens."""
+    sec_res = (
+        supabase_admin.table("listening_content")
+        .select("id,section_num,title,transcript,metadata")
+        .eq("test_id", test_id)
+        .order("section_num")
+        .execute()
+    )
+    sections_out: list[dict] = []
+    for s in (sec_res.data or []):
+        if only is not None and s["section_num"] not in only:
+            continue
+        units = _dictation_units_for_content(s)
+        sentences = [u["text"] for u in units]
+        # Per-sentence audio windows (turn timing) when available → the
+        # player auto-clips each sentence. null when the section has no
+        # timing (→ free scrub of the whole section).
+        timings = [
+            {"start": u["start"], "end": u["end"]} if u["start"] is not None else None
+            for u in units
+        ]
+        # Light proper-noun spelling hints per sentence (null when none) so
+        # the learner isn't stuck spelling unfamiliar names from audio.
+        hints = [proper_noun_hints(txt) or None for txt in sentences]
+        sections_out.append({
+            "section_num": s.get("section_num"),
+            "title":       s.get("title"),
+            "cue_start":   _section_cue_start(cue_points, s.get("section_num")),
+            "sentences":   sentences,
+            "timings":     timings if any(timings) else None,
+            "hints":       hints if any(hints) else None,
+        })
+    return sections_out
+
+
 @user_router.get("/tests/{test_id}/dictation")
 async def get_listening_test_dictation(
     test_id: uuid.UUID,
@@ -213,38 +249,9 @@ async def get_listening_test_dictation(
             422, "Test chưa có audio sẵn sàng — vui lòng quay lại sau.",
         )
 
-    sec_res = (
-        supabase_admin.table("listening_content")
-        .select("id,section_num,title,transcript,metadata")
-        .eq("test_id", test_id)
-        .order("section_num")
-        .execute()
-    )
     cue_points = test.get("cue_points") or []
-    sections_out: list[dict] = []
-    for s in (sec_res.data or []):
-        if config is not None and s["section_num"] not in config["sections"]:
-            continue
-        units = await run_in_threadpool(_dictation_units_for_content, s)
-        sentences = [u["text"] for u in units]
-        # Per-sentence audio windows (turn timing) when available → the
-        # player auto-clips each sentence. null when the section has no
-        # timing (→ free scrub of the whole section).
-        timings = [
-            {"start": u["start"], "end": u["end"]} if u["start"] is not None else None
-            for u in units
-        ]
-        # Light proper-noun spelling hints per sentence (null when none) so
-        # the learner isn't stuck spelling unfamiliar names from audio.
-        hints = [proper_noun_hints(txt) or None for txt in sentences]
-        sections_out.append({
-            "section_num": s.get("section_num"),
-            "title":       s.get("title"),
-            "cue_start":   _section_cue_start(cue_points, s.get("section_num")),
-            "sentences":   sentences,
-            "timings":     timings if any(timings) else None,
-            "hints":       hints if any(hints) else None,
-        })
+    sections_out = await run_in_threadpool(
+        _dictation_boot_sections, test_id, cue_points, config["sections"] if config is not None else None)
 
     return {
         "id":                     test["id"],
@@ -1186,6 +1193,100 @@ async def get_listening_dictation_session(
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
     title = await run_in_threadpool(_stored_dictation_test_title, row)
     return {**row, **_dictation_policy(session_contract, row), "test_title": title}
+
+
+def _dictation_practice_attempt(session: dict, attempt: dict | None) -> dict | None:
+    """The completed attempt behind a report, or None when it cannot be practised."""
+    if not attempt or attempt.get("status") != "completed" or not attempt.get("units_snapshot"):
+        return None
+    if any(attempt.get(key) != session.get(key)
+           for key in ("test_id", "section_num", "class_assignment_item_id")):
+        return None
+    return {
+        **_dictation_policy(frozen_contract, attempt),
+        "attempt_id": attempt["id"],
+        "test_id": attempt["test_id"],
+        "section_num": attempt["section_num"],
+        "units": attempt["units_snapshot"],
+    }
+
+
+def _dictation_practice_context(session_id: str, user_id: str) -> dict:
+    """Read-only. Ownership first, then the same gates as ``…/practice``."""
+    session = (
+        supabase_admin.table("dictation_sessions").select("*")
+        .eq("id", session_id).eq("user_id", user_id).limit(1).execute()
+    ).data
+    if not session:
+        raise HTTPException(404, "Không tìm thấy phiên chép chính tả.")
+    session = session[0]
+    test_id, section_num = session.get("test_id"), session.get("section_num")
+    if not test_id or section_num is None:
+        raise HTTPException(404, "Phiên này không còn gắn với đề nào.")
+    row = (
+        supabase_admin.table("dictation_attempts").select("*")
+        .eq("id", session["attempt_id"]).eq("user_id", user_id).limit(1).execute()
+    ).data if session.get("attempt_id") else None
+    attempt = row[0] if row else None
+
+    # Either side may carry the homework item; a one-sided one is gated too.
+    class_items = {item for item in (session.get("class_assignment_item_id"),
+                                     (attempt or {}).get("class_assignment_item_id")) if item}
+    for class_item in class_items:
+        _validate_class_dictation_section(user_id, class_item, test_id, section_num)
+    for class_item in class_items or {None}:
+        _published_test_for_dictation(test_id, user_id, class_item)
+
+    practice = _dictation_practice_attempt(session, attempt)
+    audio = (
+        supabase_admin.table("listening_tests")
+        .select("id,assembled_audio_storage_path,full_audio_storage_path,full_audio_duration_seconds")
+        .eq("id", test_id).limit(1).execute()
+    ).data
+    audio = audio[0] if audio else {}
+    # Sign audio only for an attempt that can be practised.
+    audio_url, _path, duration = _student_audio_url_for_test(audio) if practice else (None, None, None)
+    # The opening route refuses a test without audio, so it has no list to offer.
+    has_audio = bool(audio.get("assembled_audio_storage_path") or audio.get("full_audio_storage_path"))
+    section_count = None
+    if not class_items:
+        section_count = sum(1 for section in _dictation_boot_sections(test_id, [])
+                            if section["sentences"]) if has_audio else 0
+    return {
+        "session_id": session["id"],
+        "attempt": practice,
+        "audio_url": audio_url,
+        "audio_duration_seconds": duration if audio_url else None,
+        "section_count": section_count,
+    }
+
+
+@user_router.get("/tests/dictation/session/{session_id}/practice-context",
+                 response_model=DictationPracticeContextResponse, responses=_DICTATION_POLICY_ERRORS)
+async def get_listening_dictation_practice_context(
+    session_id: uuid.UUID,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """What a reopened report needs to practise its wrong sentences again.
+
+    Only this report's own sentences are returned. The opening route
+    (``GET /tests/{id}/dictation``) sends every section's transcript, so the
+    page must not use it for a section the learner has not done.
+    """
+    user = await _require_auth(authorization)
+    no_store = {"Cache-Control": "private, no-store"}
+    response.headers.update(no_store)
+    try:
+        return await run_in_threadpool(_dictation_practice_context, str(session_id), user["id"])
+    except HTTPException as exc:
+        if exc.status_code >= 500:
+            logger.error("[dictation] practice context refused session=%s status=%s", session_id, exc.status_code)
+        exc.headers = {**(exc.headers or {}), **no_store}
+        raise
+    except Exception as exc:
+        logger.error("[dictation] practice context failed session=%s: %s", session_id, type(exc).__name__)
+        raise HTTPException(500, "Chưa mở được phần luyện lại.", headers=no_store) from exc
 
 
 class DictationFlagRequest(BaseModel):

@@ -276,6 +276,7 @@ GET /api/listening/source-collections/80-days/days/{day_number}
 GET /api/listening/source-collections/80-days/days/{day_number}/audio
 GET /api/listening/tests/dictation/session/by-request/{client_request_id}
 GET /api/listening/tests/dictation/session/{session_id}
+GET /api/listening/tests/dictation/session/{session_id}/practice-context
 POST /admin/listening/drills/{drill_id}/publish
 POST /admin/listening/drills/{drill_id}/sync
 POST /admin/listening/packages/{package_id}/archive

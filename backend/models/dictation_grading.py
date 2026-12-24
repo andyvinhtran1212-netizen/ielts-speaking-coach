@@ -196,6 +196,24 @@ class DictationStoredSessionResponse(BaseModel):
     reference_sha256: Sha256 | None
 
 
+class DictationPracticeAttempt(BaseModel):
+    attempt_id: str
+    test_id: str
+    section_num: int
+    units: list[DictationUnit]
+    grading_version: PolicyVersion
+    reference_sha256: Sha256 | None = None
+
+
+class DictationPracticeContextResponse(BaseModel):
+    """What a reopened report needs to offer practice again; never a write."""
+    session_id: str
+    attempt: DictationPracticeAttempt | None
+    audio_url: str | None
+    audio_duration_seconds: int | None
+    section_count: int | None
+
+
 class DictationPolicyDetail(BaseModel):
     error_code: str
     message: str

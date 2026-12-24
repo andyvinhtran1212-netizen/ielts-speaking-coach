@@ -51,9 +51,11 @@ const wordsRight = (result: any) => (result.correct_words == null || result.tota
   : `Đúng ${result.correct_words} trên ${result.total_words} từ`);
 
 /** One sentence to hear, type and compare: the first run and the retry run look the same. */
-function Sentence({ session, player, title, count, note, progress, text, locked, graded, error, onType, onKeyDown, reference, extra, actions }: {
+function Sentence({ session, player, audio, title, count, note, progress, text, locked, graded, error, onType, onKeyDown, reference, extra, actions }: {
   session: Session;
   player: { index: number; timing: any; hints: readonly string[] };
+  /** The retry run of a reopened report has its own recording address; otherwise the test's. */
+  audio?: { audio_url: string; audio_duration_seconds: number };
   title: string;
   count?: string;
   note?: string;
@@ -69,7 +71,8 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
   extra?: ReactNode;
   actions: ReactNode;
 }) {
-  const { bundle, section, isMac, attachAudio, params, classItem } = session;
+  const { bundle, section, isMac, attachAudio, params, classItem, retryAudioRefetchUrl } = session;
+  const recording = audio ?? bundle;
   const field = useRef<HTMLDivElement>(null);
   // The next sentence, or the same one again: go on typing at once.
   const step = `${player.index}:${Boolean(graded)}`;
@@ -90,9 +93,9 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
     <>
       <SessionPlayer
         attach={attachAudio as (element: HTMLElement | null) => void}
-        src={bundle.audio_url}
-        refetchUrl={`/api/listening/tests/${encodeURIComponent(params?.testId || bundle.id)}/dictation${classItem ? `?class_item=${encodeURIComponent(classItem)}` : ''}`}
-        durationHint={bundle.audio_duration_seconds}
+        src={recording.audio_url}
+        refetchUrl={(audio && retryAudioRefetchUrl) || `/api/listening/tests/${encodeURIComponent(params?.testId || bundle.id)}/dictation${classItem ? `?class_item=${encodeURIComponent(classItem)}` : ''}`}
+        durationHint={recording.audio_duration_seconds}
         segment={player.timing}
         loop={Boolean(player.timing)}
         label={`Câu ${player.index + 1}`}
@@ -184,7 +187,7 @@ function Work({ session, accountId }: { session: Session; accountId: string }) {
 function Retry({ session }: { session: Session }) {
   const {
     section, retryWrong, setRetryWrong, retryActiveIdx, retryTiming, retryHints, retryResult, retryAttemptsExhausted, retryShowResult,
-    handleTextareaKeyDown, gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, exitRetryWrong,
+    handleTextareaKeyDown, gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, exitRetryWrong, retryAudio,
   } = session;
   if (!retryWrong || retryActiveIdx == null) return null;
   const total = retryWrong.queue.length;
@@ -195,6 +198,7 @@ function Retry({ session }: { session: Session }) {
       <Sentence
         session={session}
         player={{ index: retryActiveIdx, timing: retryTiming, hints: retryHints }}
+        audio={retryAudio}
         title={`Luyện lại câu ${retryActiveIdx + 1}`}
         count={`${retryWrong.cursor + 1} trên ${total} câu sai`}
         note="Điểm đã nộp giữ nguyên."
@@ -285,7 +289,7 @@ function SaveState({ session }: { session: Session }) {
 function Summary({ session }: { session: Session }) {
   const {
     section, results, report, visibleReport, opCounts, params, bundle, classItem, assignedDictationPath, saveState,
-    canRestartSection, restartSection, openPicker, canRetryWrong, wrongSentenceIndices, startRetryWrong, flagContext, flagged, openFlag,
+    canRestartSection, restartSection, openPicker, canRetryWrong, wrongSentenceIndices, startRetryWrong, flagContext, flagged, openFlag, otherSectionsHref,
   } = session;
   const of = (total: unknown) => (total == null ? undefined : `trên ${total}`);
   const missed = topDictationWords(visibleReport?.error_trends?.missed);
@@ -310,7 +314,8 @@ function Summary({ session }: { session: Session }) {
           {classItem ? null : (
             <>
               <Button variant="secondary" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại phần này</Button>
-              {bundle.sections.length > 1 ? <Button variant="secondary" onClick={openPicker}>Chọn phần khác</Button> : null}
+              {bundle.sections.length > 1 ? <Button variant="secondary" onClick={openPicker}>Chọn phần khác</Button>
+                : otherSectionsHref ? <Button variant="secondary" href={otherSectionsHref}>Chọn phần khác</Button> : null}
               <Button variant="secondary" href={LISTENING.href}>Về Listening</Button>
             </>
           )}

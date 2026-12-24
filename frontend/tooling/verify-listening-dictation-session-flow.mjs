@@ -103,6 +103,16 @@ await page.route('**/*', async (route) => {
     ownedReads.push(parsed.pathname);
     return json({ ...canonical, id: canonical.session_id });
   }
+  if (parsed.pathname === `/api/listening/tests/dictation/session/${reportId}/practice-context` && method === 'GET') return json({
+    session_id: reportId, audio_url: 'https://audio.test/reopened.mp3', audio_duration_seconds: 90, section_count: 2,
+    attempt: {
+      attempt_id: attemptId, test_id: testId, section_num: 1, grading_version: 'legacy-whitespace-v1', reference_sha256: null,
+      units: [
+        { text: 'Hello there.', start: 0, end: 3, hints: [] },
+        { text: 'The address is Brighton.', start: 3, end: 7, hints: ['Brighton'] },
+      ],
+    },
+  });
   if (parsed.pathname === '/api/listening/tests/dictation/flag' && method === 'POST') {
     flagPosts.push(JSON.parse(request.postData() || '{}'));
     return json({ id: 'flag-1', status: 'new' });
@@ -170,9 +180,18 @@ const reloadedReport = page.waitForResponse((response) => response.request().met
 await Promise.all([reloadedReport, page.reload()]);
 await page.locator('.dict-next-stats').getByText('90%', { exact: true }).waitFor();
 await page.getByText('✓ Đã lưu & xác nhận', { exact: true }).waitFor();
-check('reload báo cáo chỉ GET owned evidence, không start/chấm/hoàn tất/báo lỗi', businessCalls.slice(beforeReload).length === 1
-  && businessCalls[beforeReload].method === 'GET' && businessCalls[beforeReload].path === `/api/listening/tests/dictation/session/${reportId}`
-  && flagPosts.length === 1 && ownedReads.length === 2);
+// D-1016: a reopened report offers its wrong sentences and the section list again.
+await page.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }).waitFor();
+check('reload báo cáo chỉ GET owned evidence, không start/chấm/hoàn tất/báo lỗi',
+  JSON.stringify(businessCalls.slice(beforeReload)) === JSON.stringify(['', '/practice-context'].map((suffix) => ({ method: 'GET', path: `/api/listening/tests/dictation/session/${reportId}${suffix}` })))
+  && flagPosts.length === 1 && ownedReads.length === 2, JSON.stringify(businessCalls.slice(beforeReload)));
+await page.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }).click();
+await page.getByLabel('Câu trả lời câu 2').waitFor();
+check('mở lại báo cáo luyện được câu sai với đúng đoạn nghe', await page.locator('audio-player').getAttribute('src') === 'https://audio.test/reopened.mp3'
+  && await page.locator('audio-player').getAttribute('segment-start') === '3');
+await page.getByRole('button', { name: 'Về tổng kết' }).first().click();
+check('mở phần luyện lại không phát lệnh ghi nào', businessCalls.slice(beforeReload).every((call) => call.method === 'GET'));
+check('mở lại báo cáo có đường sang danh sách section', await page.getByRole('link', { name: 'Chọn section khác' }).getAttribute('href') === `/listening/dictation/session?test_id=${testId}`);
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));

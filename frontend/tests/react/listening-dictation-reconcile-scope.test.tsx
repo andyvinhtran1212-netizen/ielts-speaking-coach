@@ -127,7 +127,10 @@ async function navigateToB(view: ReturnType<typeof render>, switchAccount = fals
   view.rerender(<ListeningDictationSession />);
   await screen.findByText('✓ Đã lưu & xác nhận');
   await waitFor(() => expect(view.container.querySelector('[data-dictation-side="reference"]')?.textContent).toBe(gradeB.reference));
-  expect(calls.at(-1)?.path).toBe(`/api/listening/tests/dictation/session/${reportB}`);
+  expect(calls.slice(-2).map((call) => `${call.method} ${call.path}`)).toEqual([
+    `GET /api/listening/tests/dictation/session/${reportB}`,
+    `GET /api/listening/tests/dictation/session/${reportB}/practice-context`,
+  ]);
 }
 
 function assertNoNewDispatchOrBMutation(view: ReturnType<typeof render>, priorCalls: number, originalAReceipt: string | null) {

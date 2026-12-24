@@ -124,7 +124,9 @@ async function openHistory(value = history()) {
   route.params = new URLSearchParams(`session_id=${sessionId}&test_id=conflicting-url-test&section=1`);
   const view = render(<ListeningDictationSession />);
   await screen.findByText('✓ Đã lưu & xác nhận');
-  expect(calls).toEqual([{ method: 'GET', path: `/api/listening/tests/dictation/session/${sessionId}` }]);
+  // A report still tied to a test also reads what it may offer again.
+  expect(calls).toEqual(['', ...(value.test_id && value.section_num ? ['/practice-context'] : [])]
+    .map((suffix) => ({ method: 'GET', path: `/api/listening/tests/dictation/session/${sessionId}${suffix}` })));
   return view;
 }
 
