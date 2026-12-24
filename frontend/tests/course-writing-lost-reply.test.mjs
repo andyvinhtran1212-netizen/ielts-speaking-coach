@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createWriting } from '../public/js/course-writing.js';
+import {
+  CHECK_DELAYS_MS,
+  createWriting,
+  draftKey,
+  unsentKey,
+} from '../public/js/course-writing.js';
 
 const QS = [{ qid: 'E1', prompt: 'p' }, { qid: 'E2', prompt: 'q' }];
 
@@ -15,37 +20,84 @@ const store = () => {
   };
 };
 
-async function make({ post, lab = null }) {
-  const srv = { sub: null, attempt: 1, lab };
+const net = () => new TypeError('Failed to fetch');
+const http = (status, detail) => Object.assign(new Error(`HTTP ${status}`), { status, detail });
+
+async function make({ post, get = null, lab = null, onChecking = null } = {}) {
+  const srv = { sub: null, attempt: 1, in_flight: false, posts: 0, gets: 0, lab, onWait: null };
+  const stale = [];
+  const checking = [];
+  const state = () => ({
+    item_id: 'it',
+    attempt_no: srv.attempt,
+    questions: QS,
+    submitted: !!srv.sub,
+    submission: srv.sub,
+    in_flight: srv.in_flight,
+    draft: null,
+    ...(srv.lab ? { sentence_lab: srv.lab } : {}),
+  });
+  let live = false;
   const api = {
-    get: async () => ({
-      item_id: 'it',
-      attempt_no: srv.attempt,
-      questions: QS,
-      submitted: !!srv.sub,
-      submission: srv.sub,
-      draft: null,
-      ...(srv.lab ? { sentence_lab: srv.lab } : {}),
-    }),
+    get: async () => {
+      srv.gets += 1;
+      if (live && get) {
+        const r = await get(srv);
+        if (r) return r;
+      }
+      return state();
+    },
     post: async (p, b) => {
       if (p.endsWith('/draft')) return { saved: 1 };
-      return post(srv, b);
+      srv.posts += 1;
+      return post(srv, b, srv.posts);
     },
   };
   const storage = store();
-  const w = createWriting({ api, storage, userId: 'u' });
+  const waits = [];
+  const w = createWriting({
+    api,
+    storage,
+    userId: 'u',
+    onStale: (r) => stale.push(r),
+    onChecking: (info) => {
+      checking.push(info);
+      if (onChecking) onChecking(info);
+    },
+    wait: async (ms) => {
+      waits.push(ms);
+      if (srv.onWait) srv.onWait(waits.length);
+    },
+  });
   await w.load('b');
-  return { w, srv, storage };
+  live = true;
+  srv.gets = 0;
+  return { w, srv, stale, checking, waits, storage, api };
 }
 
-test('401 null from submit() is treated as not submitted and keeps the draft', async () => {
-  const { w, storage } = await make({ post: () => null });
+const save = (srv, b) => {
+  srv.sub = {
+    items: Object.entries(b.answers).map(([qid, answer]) => ({ qid, answer, ok: true })),
+    total: 2,
+    clean: 2,
+    graded_at: 't',
+  };
+  return srv.sub;
+};
+
+const fill = (w) => {
   w.write('E1', 'She goes.');
   w.write('E2', 'I am.');
   w.arm();
+};
+
+test('401 null from submit() is treated as not submitted and keeps the draft', async () => {
+  const { w, storage, srv } = await make({ post: () => null });
+  fill(w);
 
   await assert.rejects(() => w.submit(), (err) => err?.status === 401);
   assert.equal(w.submitted, false);
+  assert.equal(srv.gets, 0);
   assert.ok(storage.m.size > 0);
   w.dispose();
 });
@@ -53,11 +105,310 @@ test('401 null from submit() is treated as not submitted and keeps the draft', a
 test('401 null from submitRevision() is treated as not revised and keeps revision text', async () => {
   const { w, srv } = await make({ post: () => null });
   srv.lab = { revision_done: false, max_revision_items: 6 };
-  srv.sub = { items: [{ qid: 'E1', answer: 'a', ok: false }, { qid: 'E2', answer: 'b', ok: true }], total: 2, clean: 1 };
+  save(srv, { answers: { E1: 'a', E2: 'b' } });
   await w.load('b');
+  srv.gets = 0;
   w.writeRevision('E1', 'revised sentence');
 
   await assert.rejects(() => w.submitRevision(), (err) => err?.status === 401);
   assert.equal(w.lab.revision_done, false);
+  assert.equal(srv.gets, 0);
   w.dispose();
+});
+
+test('saved then dropped: result shown, one POST', async () => {
+  const { w, srv, storage } = await make({
+    post: (s, b) => { save(s, b); throw net(); },
+  });
+  fill(w);
+  const o = await w.submit();
+  assert.equal(o.recovered, true);
+  assert.equal(o.unsent, false);
+  assert.equal(w.submitted, true);
+  assert.equal(srv.posts, 1);
+  assert.equal(storage.m.size, 0);
+  w.dispose();
+});
+
+test('typed during grading (dropped reply): unsent items persisted and rendered', async () => {
+  let W;
+  const { w, storage } = await make({
+    post: (s, b) => {
+      save(s, b);
+      W.write('E1', 'She goes to <school>.');
+      throw net();
+    },
+  });
+  W = w;
+  fill(w);
+  const o = await w.submit();
+  assert.equal(o.unsent, true);
+  assert.equal(o.unsentItems.length, 1);
+  assert.equal(o.unsentItems[0].qid, 'E1');
+  assert.equal(o.unsentItems[0].text, 'She goes to <school>.');
+  const savedKey = unsentKey(draftKey('b', 'u', 'it', 1));
+  assert.ok(storage.m.has(savedKey));
+  const notice = w.renderUnsentNotice();
+  assert.match(notice, /Đây là bản đã chấm/);
+  assert.match(notice, /Chữ bạn viết thêm \(1 câu\)/);
+  assert.match(notice, /She goes to &lt;school&gt;\./);
+  assert.match(notice, /id="cw-unsent-copy"/);
+  assert.match(notice, /id="cw-unsent-dismiss"/);
+  w.dispose();
+});
+
+test('typed during a normal grading: unsent items persisted too', async () => {
+  let W;
+  const { w } = await make({
+    post: (s, b) => {
+      const r = save(s, b);
+      W.write('E1', 'longer text');
+      return r;
+    },
+  });
+  W = w;
+  fill(w);
+  const o = await w.submit();
+  assert.equal(o.unsent, true);
+  assert.equal(w.unsentItems[0].text, 'longer text');
+  assert.equal(w.unsentSource, 'submit');
+  w.dispose();
+});
+
+test('not received: error, newest text resubmits', async () => {
+  const { w, srv } = await make({
+    post: (s, b, n) => { if (n === 1) throw net(); return save(s, b); },
+  });
+  fill(w);
+  await assert.rejects(w.submit(), /Failed/);
+  w.write('E1', 'new');
+  w.arm();
+  await w.submit();
+  assert.equal(srv.sub.items[0].answer, 'new');
+  w.dispose();
+});
+
+test('still grading then done', async () => {
+  const x = await make({
+    post: (s, b) => {
+      s.in_flight = true;
+      s.onWait = (n) => {
+        if (n === 3) { s.in_flight = false; save(s, b); }
+      };
+      throw net();
+    },
+  });
+  fill(x.w);
+  assert.equal((await x.w.submit()).recovered, true);
+  assert.deepEqual(x.waits, [3000, 5000, 8000]);
+  assert.ok(x.checking.every((c) => c.grading === true));
+  assert.equal(x.srv.posts, 1);
+  x.w.dispose();
+});
+
+test('grading seen in poll then grader failed: returns notReceived with gradingFailed', async () => {
+  const x = await make({
+    post: (s) => {
+      s.in_flight = true;
+      s.onWait = () => { s.in_flight = false; };
+      throw net();
+    },
+  });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.deepEqual(o, { notReceived: true, gradingFailed: true });
+  assert.equal(x.w.unsure, false);
+  assert.match(x.w.renderBar(), /cw-submit/);
+  x.w.dispose();
+});
+
+test('409 in_flight then server absent: returns notReceived with gradingFailed', async () => {
+  const x = await make({
+    post: () => { throw http(409, { in_flight: true, message: 'Đang chấm' }); },
+  });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.deepEqual(o, { notReceived: true, gradingFailed: true });
+  assert.equal(x.w.unsure, false);
+  x.w.dispose();
+});
+
+test('GET dead too: unsure, no submit button, recheck recovers', async () => {
+  let dead = true;
+  const x = await make({
+    post: (s, b) => { save(s, b); throw net(); },
+    get: () => { if (dead) throw net(); },
+  });
+  fill(x.w);
+  assert.deepEqual(await x.w.submit(), { unsure: true });
+  assert.match(x.w.renderBar(), /cw-recheck/);
+  assert.doesNotMatch(x.w.renderBar(), /cw-submit|cw-confirm/);
+  assert.equal(x.w.arm(), true);
+  assert.deepEqual(await x.w.submit(), { unsure: true });
+  assert.equal(x.srv.posts, 1);
+  assert.equal(x.checking[0].grading, false);
+  dead = false;
+  assert.equal((await x.w.recheck()).recovered, true);
+  x.w.dispose();
+});
+
+test('recheck says not received when never saw grading', async () => {
+  let dead = true;
+  const x = await make({
+    post: () => { throw net(); },
+    get: () => { if (dead) throw net(); },
+  });
+  fill(x.w);
+  await x.w.submit();
+  dead = false;
+  assert.deepEqual(await x.w.recheck(), { notReceived: true });
+  assert.match(x.w.renderBar(), /cw-submit/);
+  x.w.dispose();
+});
+
+test('grading forever stops after CHECK_DELAYS_MS and keeps unsure grading copy', async () => {
+  const x = await make({
+    post: (s) => { s.in_flight = true; throw net(); },
+  });
+  fill(x.w);
+  assert.deepEqual(await x.w.submit(), { unsure: true });
+  assert.equal(x.waits.length, CHECK_DELAYS_MS.length);
+  assert.match(x.w.renderBar(), /Bài đã tới máy chủ, đang chấm…/);
+  assert.match(x.w.renderBar(), /cw-recheck/);
+  x.w.dispose();
+});
+
+test('409 already submitted: adopts and preserves unsent text', async () => {
+  const x = await make({
+    post: (s) => {
+      save(s, { answers: { E1: 'old', E2: 'I am.' } });
+      throw http(409, 'một lần');
+    },
+  });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.equal(o.recovered, true);
+  assert.equal(o.unsent, true);
+  assert.equal(x.w.unsentItems[0].text, 'She goes.');
+  x.w.dispose();
+});
+
+test('refusals do not ask GET state', async () => {
+  for (const e of [http(422, { message: 'm' }), http(403, 'x'), http(503, { grader_down: true })]) {
+    const x = await make({ post: () => { throw e; } });
+    fill(x.w);
+    await assert.rejects(x.w.submit());
+    assert.equal(x.srv.gets, 0);
+    x.w.dispose();
+  }
+});
+
+test('new attempt is not taken as submitted', async () => {
+  const x = await make({
+    post: (s, b) => { save(s, b); s.attempt = 2; throw net(); },
+  });
+  fill(x.w);
+  assert.deepEqual(await x.w.submit(), { stale: true });
+  assert.deepEqual(x.stale, ['attempt']);
+  assert.equal(x.w.submitted, false);
+  x.w.dispose();
+});
+
+test('reload after: unsent survives two reloads and clears only on dismissUnsent()', async () => {
+  const x = await make({ post: () => { throw net(); } });
+  fill(x.w);
+  save(x.srv, { answers: { E1: 'old', E2: 'I am.' } });
+
+  const first = await x.w.load('b');
+  assert.equal(first.unsent, true);
+  assert.equal(x.w.unsentSource, 'reload');
+  assert.match(x.w.renderUnsentNotice(), /Chữ còn lưu trên máy này khác bản đã nộp/);
+
+  const second = await x.w.load('b');
+  assert.equal(second.unsent, true);
+  assert.equal(x.w.unsentItems[0].text, 'She goes.');
+
+  x.w.dismissUnsent();
+  assert.equal(x.w.renderUnsentNotice(), '');
+  const third = await x.w.load('b');
+  assert.equal(third.unsent, false);
+  x.w.dispose();
+});
+
+test('revision saved then dropped recovers', async () => {
+  const x = await make({
+    post: (s) => { s.lab = { ...s.lab, revision_done: true }; throw net(); },
+  });
+  x.srv.lab = { revision_done: false, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'aa');
+  const o = await x.w.submitRevision();
+  assert.equal(o.recovered, true);
+  assert.equal(o.revised, true);
+  assert.equal(x.w.lab.revision_done, true);
+  x.w.dispose();
+});
+
+test('the server had only just received it', async () => {
+  const x = await make({
+    post: (s, b) => {
+      s.onWait = (n) => {
+        if (n === 1) s.in_flight = true;
+        if (n === 2) { s.in_flight = false; save(s, b); }
+      };
+      throw net();
+    },
+  });
+  fill(x.w);
+  assert.equal((await x.w.submit()).recovered, true);
+  assert.equal(x.srv.posts, 1);
+  x.w.dispose();
+});
+
+test('submit() called twice concurrently sends only one POST and stays disabled when typing', async () => {
+  let resolvePost;
+  const x = await make({
+    post: (s, b) => new Promise((resolve) => {
+      resolvePost = () => resolve(save(s, b));
+    }),
+  });
+  fill(x.w);
+  const p1 = x.w.submit();
+  const p2 = await x.w.submit();
+  assert.deepEqual(p2, { already: true });
+  assert.equal(x.srv.posts, 1);
+  x.w.write('E1', 'typed while grading');
+  assert.match(x.w.renderBar(), /disabled[^>]*>Đang chấm…/);
+  resolvePost();
+  const o1 = await p1;
+  assert.equal(o1.unsent, true);
+  assert.equal(x.srv.posts, 1);
+  x.w.dispose();
+});
+
+test('submitRevision() called twice concurrently sends only one POST and stays disabled when typing', async () => {
+  let resolvePost;
+  const x = await make({
+    post: (s) => new Promise((resolve) => {
+      resolvePost = () => {
+        s.lab = { ...s.lab, revision_done: true };
+        resolve({ sentence_lab: s.lab, submission: s.sub });
+      };
+    }),
+  });
+  x.srv.lab = { revision_done: false, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'first');
+  const p1 = x.w.submitRevision();
+  const p2 = await x.w.submitRevision();
+  assert.deepEqual(p2, { already: true });
+  assert.equal(x.srv.posts, 1);
+  x.w.writeRevision('E1', 'second');
+  assert.match(x.w.renderReviseBar(), /disabled[^>]*>Đang chấm…/);
+  resolvePost();
+  await p1;
+  assert.equal(x.srv.posts, 1);
+  x.w.dispose();
 });

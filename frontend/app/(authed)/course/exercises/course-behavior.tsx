@@ -372,7 +372,18 @@ export function CourseBehavior() {
         onStale: (reason: string, { unsent }: { unsent: boolean }) => {
           if (!disposed) void reloadStaleWriting(reason, unsent);
         },
+        onChecking: ({ grading }: { grading: boolean }) => {
+          if (disposed) return;
+          const note = $('cw-revise-note') || $('cw-note');
+          if (!note) return;
+          note.setAttribute('role', 'status');
+          note.textContent = grading
+            ? 'Bài đã tới máy chủ, đang chấm…'
+            : 'Mất kết nối. Đang kiểm tra bài đã tới máy chủ chưa…';
+        },
       });
+      // Chỉ tự kiểm tra lại một lần cho mỗi lượt rơi vào trạng thái "chưa rõ".
+      let autoRechecked = false;
       let writingReady = false;
       // Giữ LỜI HỨA, không chỉ một cờ. Màn kết luận có thể vẽ TRƯỚC khi lượt
       // nạp này xong (khôi phục từ localStorage, hoặc mạng chậm) — lúc ấy một
@@ -1016,7 +1027,8 @@ export function CourseBehavior() {
         const retryNote = canRetryWritingOnly && retryPrimary
           ? '<p class="cw-unknown">Chưa đạt ngưỡng — bạn có thể bắt đầu lượt làm lại mới để nộp lại từ đầu.</p>'
           : '';
-        done.innerHTML = (writing.submitted ? writing.renderResult() : writing.renderForm())
+        done.innerHTML = (writing.submitted ? writing.renderUnsentNotice() : '')
+          + (writing.submitted ? writing.renderResult() : writing.renderForm())
           + (writing.submitted
             ? runner.reviewOnly
               ? '<div class="cx-next cx-next--inline"><button class="av-button av-button-secondary" id="cx-review-home" type="button">Quay lại tổng kết</button></div>'
@@ -1279,6 +1291,40 @@ export function CourseBehavior() {
         if (bar) bar.innerHTML = writing.renderBar();
       }
 
+      function syncReviseBar() {
+        const bar = $('cw-revise-bar');
+        if (bar) bar.innerHTML = writing.renderReviseBar();
+      }
+
+      const writingNotReceivedCopy = (outcome: any) => (
+        outcome?.gradingFailed
+          ? 'Bài chưa được chấm xong. Bấm Nộp lại nhé.'
+          : 'Bài chưa tới máy chủ. Bấm Nộp lại nhé.'
+      );
+
+      function applyWritingOutcome(outcome: any, kind: 'submit' | 'revise') {
+        const syncBar = kind === 'revise' ? syncReviseBar : syncWritingNote;
+        const noteId = kind === 'revise' ? 'cw-revise-note' : 'cw-note';
+        if (outcome?.stale) { autoRechecked = false; return true; }
+        if (outcome?.unsure) {
+          syncBar();
+          ($('cw-recheck') as HTMLButtonElement | null)?.focus();
+          return true;
+        }
+        if (outcome?.notReceived) {
+          autoRechecked = false;
+          syncBar();
+          const note = $(noteId) || $('cw-note');
+          if (note) {
+            note.setAttribute('role', 'status');
+            note.textContent = writingNotReceivedCopy(outcome);
+          }
+          return true;
+        }
+        if (outcome?.already && (kind === 'revise' || !writing.submitted)) return true;
+        return false;
+      }
+
       /** Vẽ lại vài thẻ câu, lời báo hai bản và thanh nộp; câu khác giữ nguyên. */
       function redrawWritingCards(changed: string[]) {
         if (writing.submitted) return;
@@ -1349,11 +1395,11 @@ export function CourseBehavior() {
         const btn = $('cw-confirm') as HTMLButtonElement | null;
         if (!writing.armed) return onWritingArm();
         if (btn) { btn.disabled = true; btn.textContent = 'Đang chấm…'; }
+        autoRechecked = false;
         try {
           const outcome = await writing.submit();
           if (disposed) return;
-          if (outcome?.stale) return;                 // `onStale` đang báo và tải lại
-          if (outcome?.already && !writing.submitted) return;
+          if (applyWritingOutcome(outcome, 'submit')) return;
           if (outcome?.changed || outcome?.conflicts || outcome?.needsConfirm) {
             // Máy khác vừa viết tiếp: thẻ câu đã vẽ lại, trả thanh nộp về bước một.
             syncWritingNote();
@@ -1365,7 +1411,7 @@ export function CourseBehavior() {
           }
         } catch (err: any) {
           if (disposed) return;
-          if (btn) { btn.disabled = false; btn.textContent = 'Nộp luôn'; }
+          syncWritingNote();
           const note = $('cw-note');
           if (note) {
             // 422 của server mang `message` nói rõ chuyện gì (thiếu câu / câu
@@ -1376,6 +1422,7 @@ export function CourseBehavior() {
           return;
         }
         if (disposed) return;
+        autoRechecked = false;
         const nextAction = writing.course?.next_action;
         if (nextAction && runner.mastery) {
           runner.mastery.course_action = nextAction === 'passed' ? 'review' : nextAction;
@@ -1387,12 +1434,14 @@ export function CourseBehavior() {
       async function onRevisionSubmit() {
         const btn = $('cw-revise-submit') as HTMLButtonElement | null;
         if (btn) { btn.disabled = true; btn.textContent = 'Đang chấm…'; }
+        autoRechecked = false;
         try {
-          await writing.submitRevision();
+          const outcome = await writing.submitRevision();
+          if (disposed) return;
+          if (applyWritingOutcome(outcome, 'revise')) return;
         } catch (err: any) {
           if (disposed) return;
-          const bar = $('cw-revise-bar');
-          if (bar) bar.innerHTML = writing.renderReviseBar();
+          syncReviseBar();
           const note = $('cw-revise-note');
           if (note) {
             note.textContent = revisionSubmitError(err);
@@ -1400,11 +1449,61 @@ export function CourseBehavior() {
           return;
         }
         if (disposed) return;
+        autoRechecked = false;
         const nextAction = writing.course?.next_action;
         if (nextAction && runner.mastery) {
           runner.mastery.course_action = nextAction === 'passed' ? 'review' : nextAction;
         }
         renderWriting();
+      }
+
+      /** Kiểm tra lại lượt nộp / viết lại khi trước đó bị "chưa rõ". */
+      async function onWritingRecheck() {
+        if (!writing?.unsure || writing.submitting) return;
+        const kind: 'submit' | 'revise' = writing.unsureKind === 'revise' ? 'revise' : 'submit';
+        const syncBar = kind === 'revise' ? syncReviseBar : syncWritingNote;
+        const promise = writing.recheck();
+        syncBar();
+        try {
+          const outcome = await promise;
+          if (disposed) return;
+          if (applyWritingOutcome(outcome, kind)) return;
+        } catch (err: any) {
+          if (disposed) return;
+          syncBar();
+          const note = $(kind === 'revise' ? 'cw-revise-note' : 'cw-note') || $('cw-note');
+          if (note) {
+            note.textContent = kind === 'revise' ? revisionSubmitError(err) : writingSubmitError(err);
+          }
+          return;
+        }
+        if (disposed) return;
+        autoRechecked = false;
+        const nextAction = writing.course?.next_action;
+        if (nextAction && runner.mastery) {
+          runner.mastery.course_action = nextAction === 'passed' ? 'review' : nextAction;
+        }
+        renderWriting();
+      }
+
+      function maybeAutoRecheck() {
+        if (!writing?.unsure || writing.submitting || autoRechecked) return;
+        autoRechecked = true;
+        void onWritingRecheck();
+      }
+
+      function onCopyUnsent(btn: HTMLElement) {
+        const text = (writing?.unsentItems || []).map((it: any) => String(it.text || '')).join('\n');
+        const mark = (label: string) => { btn.textContent = label; };
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(text).then(() => {
+            if (!disposed) mark('Đã sao chép');
+          }).catch(() => {
+            if (!disposed) mark('Không sao chép được');
+          });
+        } else {
+          mark('Không sao chép được');
+        }
       }
 
       // Nút nằm lại trên màn hình trong lúc runner đang hỏi server chặng kế
@@ -1718,6 +1817,13 @@ export function CourseBehavior() {
         if (t.id === 'cw-cancel') { writing.disarm(); return syncWritingNote(); }
         if (t.id === 'cw-confirm') return void onWritingSubmit();
         if (t.id === 'cw-revise-submit') return void onRevisionSubmit();
+        if (t.id === 'cw-recheck') return void onWritingRecheck();
+        if (t.id === 'cw-unsent-copy') return onCopyUnsent(t);
+        if (t.id === 'cw-unsent-dismiss') {
+          writing.dismissUnsent();
+          $('cw-unsent-wrap')?.remove();
+          return;
+        }
       };
       document.addEventListener('click', onClick);
 
@@ -1774,10 +1880,12 @@ export function CourseBehavior() {
       onHide = () => {
         syncSectionTimers();
         if (document.visibilityState === 'hidden') { runner.leave(); writing.flushDraft(); }
+        else if (document.visibilityState === 'visible') { maybeAutoRecheck(); }
       };
       window.addEventListener('pagehide', onLeave);
       document.addEventListener('visibilitychange', onHide);
       onOnline = () => {
+        maybeAutoRecheck();
         if (runner.reviewOnly || runner.isTimedOut()) return;
         runner.sync().then(() => {
           if (!disposed) setSaveState('saved');
