@@ -337,7 +337,7 @@ Mỗi câu kèm đề xuất; mặc định tạm là đề xuất cho tới khi
    chỉ làm trình soạn bài giao. Mặc định tạm: như đề xuất.
 2. **Ngưỡng cảnh báo thiếu từ.** Đề xuất: đúng mức tối thiểu của Task (150/250) như
    FR-08-032, bỏ số 100. Mặc định tạm: như đề xuất.
-   Sửa đổi 23/12/2026 (mục 587, D-695), chờ anh Andy duyệt: thêm hộp riêng dưới 100 từ ở
+   Sửa đổi 23/12/2026 (mục 587, D-695), đã được anh Andy duyệt ngày 23/12/2026 (D-911): thêm hộp riêng dưới 100 từ ở
    FR-005 bước 2, vì máy chủ không chấm bài dưới 100 từ (`spam_detector.py`) và nộp rồi thì
    không sửa được.
 3. **Bản sao tại máy cho bài không giờ.** Đề xuất: có, giống bài có giờ, vì mất mạng
