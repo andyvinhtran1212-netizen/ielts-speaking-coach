@@ -35,6 +35,7 @@ from database import supabase_admin
 from routers.admin import require_admin
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
+from services.topic_service import run_content_write
 from services.vocab_import import import_vocab_file
 
 logger = logging.getLogger(__name__)
@@ -151,7 +152,7 @@ async def import_vocab_word(
     # Category-runtime (Slice-A): no whitelist — the importer normalizes the
     # frontmatter category to a slug and accepts any topic; a new category
     # auto-surfaces via DISTINCT-from-DB after the reload() below.
-    result = await asyncio.to_thread(import_vocab_file, text, dry_run=dry_run)
+    result = await asyncio.to_thread(run_content_write, import_vocab_file, text, dry_run=dry_run)
 
     # G1 — after a real commit, rebuild the in-memory index so the words are live
     # immediately (no restart). reload() re-reads vocab_cards (the source of truth).
@@ -230,7 +231,10 @@ async def update_vocab(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Không có trường nào để cập nhật.")
+
     def _update():
+        # Keep topic_id in sync when the category changes (the topic spine relies on
+        # topic_id; a category edit must re-point the card to the matching topic).
         if "category" in patch:
             from services.topic_service import resolve_topic_id_for_category
             patch["topic_id"] = resolve_topic_id_for_category(patch["category"])
@@ -243,7 +247,7 @@ async def update_vocab(
             raise HTTPException(404, "Không tìm thấy từ vựng.")
         return res.data[0]
 
-    row = await asyncio.to_thread(_update)
+    row = await asyncio.to_thread(run_content_write, _update)
     await _reload_and_invalidate(background_tasks)
     return row
 

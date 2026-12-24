@@ -226,7 +226,8 @@ async def set_public_visibility(
 ):
     actor = await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    def _mutate():
+
+    def _set_public_visibility_sync():
         try:
             row = svc.set_public_visibility(kind, content_id, body.is_public,
                 actor_id=actor["id"], expected_revision=body.expected_revision,
@@ -238,7 +239,7 @@ async def set_public_visibility(
         return {"id": row.get("id"), "is_public": bool(row.get("is_public")),
                 "policy_revision": row.get("policy_revision")}
 
-    return await asyncio.to_thread(_mutate)
+    return await asyncio.to_thread(_set_public_visibility_sync)
 
 
 @router.patch("/{kind}/{content_id}/status", response_model=PaperPolicyReceipt)
@@ -249,7 +250,8 @@ async def set_status(
     """Publish/archive from the one admin catalog used to assign papers."""
     actor = await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    def _mutate():
+
+    def _set_status_sync():
         try:
             row = svc.set_status(kind, content_id, body.status,
                                  actor_id=actor["id"], expected_revision=body.expected_revision)
@@ -269,7 +271,7 @@ async def set_status(
             raise HTTPException(404, str(e))
         return {"id": row.get("id"), "status": row.get("status"), "policy_revision": row.get("policy_revision")}
 
-    return await asyncio.to_thread(_mutate)
+    return await asyncio.to_thread(_set_status_sync)
 
 
 @router.get("/{kind}/{content_id}/policy", response_model=PaperPolicyInspection)
@@ -303,7 +305,8 @@ async def set_course_level(
 ):
     await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    def _mutate():
+
+    def _set_course_level_sync():
         try:
             row = svc.set_course_level(kind, content_id, body.course_level)
         except svc.UnknownKindError as e:
@@ -312,7 +315,7 @@ async def set_course_level(
             raise HTTPException(404, str(e))
         return {"id": row.get("id"), "course_level": row.get("course_level")}
 
-    return await asyncio.to_thread(_mutate)
+    return await asyncio.to_thread(_set_course_level_sync)
 
 
 @router.patch("/{kind}/{content_id}/cohorts")
@@ -330,7 +333,8 @@ async def set_cohorts(
     """
     admin = await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    def _mutate():
+
+    def _set_cohorts_sync():
         try:
             return svc.set_cohorts(kind, content_id, body.cohort_ids,
                                    created_by=admin.get("id"))
@@ -339,4 +343,4 @@ async def set_cohorts(
         except LookupError as e:
             raise HTTPException(404, str(e))
 
-    return await asyncio.to_thread(_mutate)
+    return await asyncio.to_thread(_set_cohorts_sync)

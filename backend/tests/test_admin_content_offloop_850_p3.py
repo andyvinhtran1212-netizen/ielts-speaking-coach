@@ -462,3 +462,107 @@ async def test_admin_content_write_endpoints_do_not_block_health(monkeypatch):
             assert health.status_code == 200
             assert resp.status_code in (200, 201), (method, url, resp.status_code, resp.text)
             assert elapsed_ms < 150.0, f"{method} {url} blocked /health for {elapsed_ms:.1f} ms"
+
+
+@pytest.mark.asyncio
+async def test_bank_import_cannot_land_inside_a_topic_delete(monkeypatch):
+    """quiz_banks cascades with its topic: the count and the delete must not be split by an import."""
+    import routers.admin_quiz as mod_quiz
+    import routers.admin_topics as mod_topics
+    from services import topic_service
+
+    async def _fake_admin(_auth=None):
+        return {"id": "admin-1", "role": "admin"}
+
+    monkeypatch.setattr(mod_quiz, "require_admin", _fake_admin)
+    monkeypatch.setattr(mod_topics, "require_admin", _fake_admin)
+    steps: list[str] = []
+
+    def _delete(_topic_id):
+        steps.append("count")
+        time.sleep(0.15)
+        steps.append("delete")
+        return {"deleted": True}
+
+    def _import(_text, **_kw):
+        steps.append("import")
+        return {"ok": True}
+
+    monkeypatch.setattr(topic_service, "delete_topic", _delete)
+    monkeypatch.setattr(mod_quiz, "import_quiz_file", _import)
+
+    class _Upload:
+        async def read(self):
+            return b"---"
+
+    topic_id = "11111111-1111-1111-1111-111111111111"
+    deleting = asyncio.create_task(mod_topics.delete_topic(topic_id, authorization="Bearer t"))
+    await asyncio.sleep(0.05)
+    await mod_quiz.import_bank(
+        file=_Upload(), topic_id=topic_id, dry_run=False, publish_state="preserve", authorization="Bearer t",
+    )
+    await deleting
+    assert steps == ["count", "delete", "import"]
+
+
+@pytest.mark.asyncio
+async def test_importing_the_same_word_file_twice_updates_instead_of_failing(monkeypatch):
+    """(category, slug) is unique: a second upload must see the first one's row, not race its insert."""
+    import routers.admin_vocab as mod
+    from services import vocab_import
+
+    async def _fake_admin(_auth=None):
+        return {"id": "admin-1", "role": "admin"}
+
+    async def _noop(_tasks):
+        return None
+
+    monkeypatch.setattr(mod, "require_admin", _fake_admin)
+    monkeypatch.setattr(mod, "_reload_and_invalidate", _noop)
+    stored: list[dict] = []
+
+    class _Query:
+        op = None
+        payload = None
+
+        def __getattr__(self, _name):
+            return lambda *_a, **_kw: self
+
+        def insert(self, payload):
+            self.op, self.payload = "insert", payload
+            return self
+
+        def update(self, payload):
+            self.op, self.payload = "update", payload
+            return self
+
+        def execute(self):
+            rows = list(stored)
+            time.sleep(0.05)
+            if self.op == "insert":
+                if stored:
+                    raise RuntimeError("duplicate key value violates vocab_cards_category_slug_key")
+                stored.append(self.payload)
+            return SimpleNamespace(data=rows)
+
+    monkeypatch.setattr(vocab_import, "supabase_admin", SimpleNamespace(table=lambda _n: _Query()))
+
+    def _import(_text, *, dry_run):
+        done = vocab_import.upsert_vocab_card({"slug": "travel", "category": "trips", "topic_id": "t"})
+        return {"action": done["action"], "committed_ids": [], "dry_run": dry_run}
+
+    monkeypatch.setattr(mod, "import_vocab_file", _import)
+
+    class _Upload:
+        async def read(self):
+            return b"---"
+
+    from fastapi import BackgroundTasks
+
+    async def _go():
+        return await mod.import_vocab_word(
+            background_tasks=BackgroundTasks(), file=_Upload(), dry_run=False, authorization="Bearer t",
+        )
+
+    results = await asyncio.gather(_go(), _go())
+    assert sorted(r["action"] for r in results) == ["created", "updated"]

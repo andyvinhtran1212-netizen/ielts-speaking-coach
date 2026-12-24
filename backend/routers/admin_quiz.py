@@ -29,6 +29,7 @@ from database import supabase_admin
 from routers.admin import require_admin
 from services.async_pg_engine import create_asyncpg_engine
 from services.quiz_import import PublishState, import_quiz_file
+from services.topic_service import run_content_write
 from models.grammar_quiz_revisions import (
     MAX_SOURCE_BYTES, AdminQuizBankDetailResponse, GrammarRevisionCommitRequest,
     GrammarRevisionCommitResult,
@@ -155,7 +156,7 @@ async def import_bank(
     await require_admin(authorization)
     text = (await file.read()).decode("utf-8", errors="replace")
     return await asyncio.to_thread(
-        import_quiz_file,
+        run_content_write, import_quiz_file,
         text, topic_id=topic_id, dry_run=dry_run,
         publish_state=publish_state,
     )
@@ -311,7 +312,7 @@ async def update_bank(
             raise HTTPException(404, "Không tìm thấy bank")
         return res.data[0]
 
-    return await asyncio.to_thread(_update)
+    return await asyncio.to_thread(run_content_write, _update)
 
 
 @router.delete("/banks/{bank_id}")

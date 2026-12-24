@@ -441,9 +441,19 @@ async def update_topic_question(
             if not question_text:
                 raise HTTPException(400, "Câu hỏi không được để trống")
             update["question_text"] = question_text
+            # ĐỔI LỜI CÂU HỎI THÌ BẢN ĐỌC CŨ HẾT GIÁ TRỊ. Không xoá thì audio vẫn đọc
+            # đề CŨ trong khi bộ chấm đọc đề MỚI: học viên trả lời cái mình nghe rồi
+            # bị chấm theo một câu khác — nhận xét sai mà không ai truy ra được vì
+            # hai bên đều "có dữ liệu".
+            #
+            # Xoá chứ không render lại tại đây: render mất vài giây và endpoint này
+            # là một lần bấm Lưu của admin. Xoá làm câu đó lập tức KHÔNG giao được
+            # (backend chặn), và mẻ render sau sẽ dựng lại.
             if question_text != (current.get("question_text") or "").strip():
                 update["audio_url"] = None
                 update["audio_path"] = None
+        # Part là một phần của script TTS (lời dẫn/cấu trúc cue-card khác nhau), nên
+        # giữ audio cũ sau khi chuyển Part cũng nguy hiểm như giữ audio của lời cũ.
         if part_changed:
             update["audio_url"] = None
             update["audio_path"] = None

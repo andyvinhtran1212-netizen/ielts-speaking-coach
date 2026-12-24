@@ -95,7 +95,7 @@ async def update_topic(
 @router.delete("/{topic_id}")
 async def delete_topic(topic_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return await asyncio.to_thread(topic_service.delete_topic, str(topic_id))
+    return await asyncio.to_thread(topic_service.run_content_write, topic_service.delete_topic, str(topic_id))
 
 
 @router.get("/{topic_id}/bundle")
