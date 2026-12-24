@@ -48,6 +48,16 @@ def _parse_ts(raw: str | None) -> datetime | None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
+
+def _same_revision(stored: str | None, expected: str) -> bool:
+    """Compare revision tokens as instants: Postgres drops trailing zeros of the
+    fraction (``.123400`` comes back as ``.1234``), so equal tokens can differ as text."""
+    if stored == expected:
+        return True
+    parsed = _parse_ts(stored)
+    return parsed is not None and parsed == _parse_ts(expected)
+
+
 _SYSTEM_PROMPT = (
     "You are an IELTS Academic Writing Task 1 examiner. Read the prompt IMAGE and "
     "extract the answer key: the OBJECTIVE facts a band-9 response must report. "
@@ -248,7 +258,7 @@ async def run_and_store_analysis(
             return
         if (
             expected_pending_at is not None
-            and p.get("prompt_image_analysis_at") != expected_pending_at
+            and not _same_revision(p.get("prompt_image_analysis_at"), expected_pending_at)
         ):
             logger.info("[prompt-analysis] stale request skipped prompt=%s", prompt_id)
             return

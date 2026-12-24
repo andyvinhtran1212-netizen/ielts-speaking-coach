@@ -307,6 +307,57 @@ def test_phan_bien_order2_late_ai_finishes_first_then_sweep_leaves_ready(monkeyp
     assert db.tables["writing_prompts"][0]["prompt_image_analysis"]["overview"] == "AI finished on time"
 
 
+@pytest.mark.parametrize("late_error", [False, True])
+def test_sweep_and_manual_save_while_the_old_run_waits_for_ai(monkeypatch, late_error):
+    """The old run already passed its first token check, so only the conditional
+    write at the end can protect the manual key."""
+    t0 = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+    old_token = t0.isoformat()
+    db = _FakeDB([_base_prompt(prompt_image_analysis_status="pending", prompt_image_analysis_at=old_token)])
+    monkeypatch.setattr(database, "supabase_admin", db)
+    row = db.tables["writing_prompts"][0]
+    manual_key = {"overview": "Manual", "key_features": ["Fact"], "chart_type": "bar"}
+
+    async def _slow_ai(**_kw):
+        assert wpa.reap_stuck_prompt_analyses(now=t0 + timedelta(minutes=16))["failed"] == 1
+        row.update(prompt_image_analysis=manual_key, prompt_image_analysis_status="ready",
+                   prompt_image_analysis_reviewed=True, prompt_image_analysis_error=None)
+        if late_error:
+            raise RuntimeError("late timeout")
+        return PromptImageAnalysis(overview="Stale", key_features=["Old"], chart_type="line"), "m"
+
+    monkeypatch.setattr(wpa, "analyze_prompt_image", _slow_ai)
+    asyncio.run(wpa.run_and_store_analysis("p1", old_token, trigger="reanalyze"))
+    assert row["prompt_image_analysis"] == manual_key
+    assert row["prompt_image_analysis_status"] == "ready"
+    assert row["prompt_image_analysis_reviewed"] is True
+
+
+def test_token_read_back_without_trailing_zeros_is_the_same_request(monkeypatch):
+    """Postgres returns ``.1234`` for ``.123400``; the run must not skip itself
+    and leave the prompt pending."""
+    sent = "2026-12-24T10:00:00.123400+00:00"
+    db = _FakeDB([_base_prompt(prompt_image_analysis_status="pending",
+                              prompt_image_analysis_at="2026-12-24T10:00:00.1234+00:00")])
+    monkeypatch.setattr(database, "supabase_admin", db)
+    calls = []
+
+    async def _ai(**_kw):
+        calls.append(1)
+        # The filter compares timestamptz values in Postgres; mirror that here.
+        db.tables["writing_prompts"][0]["prompt_image_analysis_at"] = sent
+        return PromptImageAnalysis(overview="Done", key_features=["Fact"], chart_type="bar"), "m"
+
+    monkeypatch.setattr(wpa, "analyze_prompt_image", _ai)
+    asyncio.run(wpa.run_and_store_analysis("p1", sent, trigger="reanalyze"))
+    assert calls == [1]
+    assert db.tables["writing_prompts"][0]["prompt_image_analysis_status"] == "ready"
+
+    # A different instant is still a stale request.
+    asyncio.run(wpa.run_and_store_analysis("p1", "2026-12-24T10:00:00.123500+00:00", trigger="reanalyze"))
+    assert calls == [1]
+
+
 def test_missing_and_invalid_timestamp_untouched_and_logged(monkeypatch, caplog):
     db = _FakeDB(
         [
