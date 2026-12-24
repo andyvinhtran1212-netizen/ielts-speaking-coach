@@ -54,6 +54,8 @@ class _Q:
     def __init__(self, db, table):
         self.db, self.table, self.filters, self.op, self.payload = db, table, [], "select", None
         self._limit = None
+        self._range = None
+        self._order_col = None
 
     def select(self, *_a, **_k): self.op = "select"; return self
     def insert(self, payload): self.op, self.payload = "insert", payload; return self
@@ -61,10 +63,13 @@ class _Q:
     def eq(self, col, val): self.filters.append(lambda r: _match(r, col, val)); return self
     def neq(self, col, val): self.filters.append(lambda r: not _match(r, col, val)); return self
     def in_(self, col, vals):
-        vals = {str(v) for v in vals}
-        self.filters.append(lambda r: str(r.get(col)) in vals); return self
-    def order(self, *_a, **_k): return self
+        vals_list = list(vals)
+        self.db.in_sizes.append((self.table, col, len(vals_list)))
+        vals_set = {str(v) for v in vals_list}
+        self.filters.append(lambda r: str(r.get(col)) in vals_set); return self
+    def order(self, col=None, *_a, **_k): self._order_col = col; return self
     def limit(self, n): self._limit = n; return self
+    def range(self, start, end): self._range = (start, end); return self
 
     def execute(self):
         if self.table in self.db.down:
@@ -91,7 +96,17 @@ class _Q:
             self.db.writes.append((self.table, "update", len(match)))
             data = match
         else:
-            data = match[: self._limit] if self._limit else match
+            ordered = match
+            if self._order_col:
+                ordered = sorted(ordered, key=lambda r: str(r.get(self._order_col) or ""))
+            if self._range is not None:
+                start, end = self._range
+                data = ordered[start:end + 1]
+            elif self._limit:
+                data = ordered[: self._limit]
+            else:
+                # Mirror PostgREST's 1,000-row cap when no range is requested.
+                data = ordered[:1000]
         return type("R", (), {"data": copy.deepcopy(data)})()
 
 
@@ -102,6 +117,7 @@ class FakeDB:
         self.rpcs: list = []
         self.down: set = set()
         self.rpc_error = None
+        self.in_sizes: list = []
 
     def table(self, name):
         return _Q(self, name)
@@ -214,13 +230,41 @@ def test_flag_off_refuses_every_entry_point_and_writes_no_timeline(db):
         lambda: room.add_extra_time(EXAM, S_DONE, "reading", 60, "mất điện", ADMIN),
         lambda: room.send_room_message(EXAM, "xin chào", ADMIN),
         lambda: room.release(EXAM, "complete_only", "Thi thử tháng 12", "k" * 12, ADMIN),
-        lambda: room.score_edit(S_DONE, "writing", 6.5, "chấm lại", ADMIN),
         lambda: room.analysis(EXAM),
     ):
         e = _err(call)
         assert e.code == "audiences_disabled" and e.status == 409
     assert room.record_event_quietly(EXAM, "room_opened") is False
     assert db.writes == []
+
+
+def test_score_edit_runs_with_audiences_flag_off(db):
+    db.flags["mock_exam_audiences"] = False
+    _review(db, S_DONE)["status"] = "released"
+    out = room.score_edit(S_DONE, "writing", 7.5, "chấm lại Task 2", ADMIN)
+    assert out["new_band"] == 7.5
+    assert out["final_bands"]["overall"] == 7.0
+    assert db.rpcs and db.rpcs[0][0] == "fn_mock_exam_score_edit"
+
+
+@pytest.mark.parametrize("err", [
+    "PGRST202 Could not find the function public.fn_mock_exam_score_edit",
+    "42883 function public.fn_mock_exam_score_edit does not exist",
+])
+def test_score_edit_missing_rpc_returns_503(db, err):
+    _review(db, S_DONE)["status"] = "released"
+    db.rpc_error = err
+    e = _err(lambda: room.score_edit(S_DONE, "writing", 6.5, "chấm lại", ADMIN))
+    assert e.code == "score_edit_unavailable" and e.status == 503
+
+
+def test_score_edit_skill_not_banded_returns_409(db):
+    rv = _review(db, S_DONE)
+    rv["status"] = "released"
+    rv["final_bands"]["speaking"] = None
+    e = _err(lambda: room.score_edit(S_DONE, "speaking", 6.5, "bổ sung band", ADMIN))
+    assert e.code == "skill_not_banded" and e.status == 409
+    assert db.rpcs == []
 
 
 def test_quiet_event_never_raises_when_the_timeline_is_down(db):
@@ -746,3 +790,67 @@ def test_collect_event_says_queued(admin, db, monkeypatch):
                                   section=None, authorization="x"))
     ev = db.events("section_collected")[0]
     assert ev["payload"] == {"section": "reading", "from_section": "reading", "queued": True}
+
+
+def test_release_mid_flight_retry_old_key_409_new_key_finishes_without_double_release(db, monkeypatch):
+    def half_fail(ids, admin_id):
+        first = ids[0]
+        _review(db, first)["status"] = "released"
+        db.bulk_calls.append([first])
+        raise RuntimeError("boom mid-flight")
+
+    monkeypatch.setattr(wf, "bulk_release_sittings", half_fail)
+    with pytest.raises(RuntimeError, match="boom mid-flight"):
+        room.release(EXAM, "complete_only", "Thi thử tháng 12", "req-mid-0001", ADMIN)
+
+    # Old key has claimed event without summary → 409.
+    e = _err(lambda: room.release(EXAM, "complete_only", "Thi thử tháng 12", "req-mid-0001", ADMIN))
+    assert e.code == "release_in_progress" and e.status == 409
+
+    # New key releases only the remaining sitting; already-released sitting is NOT sent again.
+    def finish_rest(ids, admin_id):
+        released = []
+        for sid in ids:
+            _review(db, sid)["status"] = "released"
+            released.append(sid)
+        db.bulk_calls.append(list(ids))
+        return {"released": released, "skipped": []}
+
+    monkeypatch.setattr(wf, "bulk_release_sittings", finish_rest)
+    out = room.release(EXAM, "complete_only", "Thi thử tháng 12", "req-mid-0002", ADMIN)
+    assert out["released"] == 1
+    assert db.bulk_calls == [[S_DONE], [S_TIMED_OUT]]
+
+
+def test_release_and_analysis_paginate_and_batch_reviews_no_n_plus_1(db, monkeypatch):
+    # Seed 1,005 submitted sittings (exceeds PostgREST 1,000-row cap) with reviews.
+    sittings = []
+    reviews = []
+    for i in range(1005):
+        sid = U(10000 + i)
+        sittings.append({
+            "id": sid, "mock_exam_id": EXAM, "user_id": U(20000 + i),
+            "status": "submitted", "released_skills": [], "extra_seconds": {},
+        })
+        reviews.append({
+            "id": U(30000 + i), "sitting_id": sid, "status": "reviewed",
+            "final_bands": _bands(overall=6.5),
+        })
+    db.tables["mock_exam_sittings"] = sittings
+    db.tables["mock_exam_reviews"] = reviews
+    single_calls = []
+    real_single = wf.get_review_for_sitting
+    monkeypatch.setattr(wf, "get_review_for_sitting",
+                        lambda sid: (single_calls.append(sid), real_single(sid))[1])
+    monkeypatch.setattr(exam_svc, "sitting_pacing", lambda _sid: None)
+
+    out = room.release(EXAM, "complete_only", "Thi thử tháng 12", "req-big-0001", ADMIN)
+    assert out["released"] == 1005
+    assert single_calls == [], "release must batch reviews, never N+1"
+    assert all(size <= 200 for _t, _c, size in db.in_sizes), db.in_sizes
+
+    db.in_sizes.clear()
+    card = room.analysis(EXAM)
+    assert sum(b["count"] for b in card["band_distribution"]["listening"]) == 1005
+    assert single_calls == [], "analysis must batch reviews, never N+1"
+    assert all(size <= 200 for _t, _c, size in db.in_sizes), db.in_sizes

@@ -3,12 +3,12 @@ messages, release and score edits, analysis.
 
 Tables come from migrations 447 (``mock_exam_events``, ``extra_seconds``,
 ``mock_exam_room_messages``) and 448 (``released_skills``,
-``mock_exam_score_edits``, ``fn_mock_exam_score_edit``). Neither is applied
-anywhere yet, so every entry point sits behind the same runtime flag as the
-rest of the 0086 admin backend, ``mock_exam_audiences`` (default off): turning
-it on requires 445–448 on that database. ``include_partial`` has its own flag,
-``mock_partial_release`` (rollout.md), because the learner pages do not read a
-partial release yet.
+``mock_exam_score_edits``, ``fn_mock_exam_score_edit``). Every entry point
+except ``score_edit`` sits behind the runtime flag ``mock_exam_audiences``
+(default off): turning it on requires 445–448 on that database. ``score_edit``
+runs independently of that flag and returns 503 if migration 448 has not been
+applied yet. ``include_partial`` has its own flag, ``mock_partial_release``
+(rollout.md), because the learner pages do not read a partial release yet.
 
 Notifications (GOI-11) are never sent from here: the sweep reads
 ``mock_exam_events`` after the writer's transaction (FR-11-002).
@@ -298,12 +298,12 @@ def release(exam_id: str, mode: str, confirm_title: str, request_key: str,
             return replay
         raise unavailable from None
 
-    sittings = (supabase_admin.table("mock_exam_sittings")
-                .select("*").eq("mock_exam_id", exam["id"])
-                .neq("status", "void").execute()).data or []
-    reviews = {}
-    for s in sittings:
-        reviews[s["id"]] = wf.get_review_for_sitting(s["id"])
+    sittings = exam_svc._paged(
+        lambda: (supabase_admin.table("mock_exam_sittings")
+                 .select("*").eq("mock_exam_id", exam["id"])
+                 .neq("status", "void").order("id"))
+    )
+    reviews = _reviews_for([s["id"] for s in sittings])
     ready = [s["id"] for s in sittings
              if (reviews.get(s["id"]) or {}).get("status") == "reviewed"]
     already = {s["id"] for s in sittings if (reviews.get(s["id"]) or {}).get("status") == "released"}
@@ -351,8 +351,19 @@ def release(exam_id: str, mode: str, confirm_title: str, request_key: str,
 
 # --- score edit after release (FR-148) ----------------------------------------
 
+def _is_missing_score_edit_rpc(exc: Exception) -> bool:
+    msg = str(exc)
+    low = msg.lower()
+    if "pgrst202" in low or "42883" in low:
+        return "fn_mock_exam_score_edit" in low or "could not find the function" in low
+    return "fn_mock_exam_score_edit" in low and (
+        "does not exist" in low or "could not find the function" in low
+    )
+
+
 def score_edit(sitting_id: str, skill: str, new_band: Any, reason: str, actor_id: str) -> dict:
-    _require_enabled()
+    # Runs independently of mock_exam_audiences (mục 840 · D-1066); returns
+    # 503 if migration 448's RPC is not yet present.
     reason = (reason or "").strip()
     if len(reason) < 3:
         raise AudienceError("reason_required", "Cần ghi lý do sửa điểm.")
@@ -389,6 +400,12 @@ def score_edit(sitting_id: str, skill: str, new_band: Any, reason: str, actor_id
         if "mock_score_edit_conflict" in str(e):
             raise AudienceError("score_edit_conflict",
                                 "Điểm vừa được sửa ở nơi khác; tải lại rồi thử lại.", status=409) from None
+        if _is_missing_score_edit_rpc(e):
+            raise AudienceError(
+                "score_edit_unavailable",
+                "Chức năng sửa điểm sau công bố chưa sẵn sàng (chưa áp migration 448).",
+                status=503,
+            ) from None
         raise
     return {"sitting_id": sitting_id, "skill": skill, "old_band": old.get(skill),
             "new_band": band, "final_bands": (res.data or {}).get("final_bands", new)}
@@ -596,10 +613,13 @@ def _vs_previous(exam: dict, sittings: list[dict], reviews: dict,
     other = []
     ulist = sorted(mine)
     for i in range(0, len(ulist), 100):
-        other += (supabase_admin.table("mock_exam_sittings")
-                  .select("id, mock_exam_id, user_id, status, created_at")
-                  .in_("user_id", ulist[i:i + 100]).neq("mock_exam_id", exam["id"])
-                  .neq("status", "void").execute().data or [])
+        chunk = ulist[i:i + 100]
+        other += exam_svc._paged(
+            lambda c=chunk: (supabase_admin.table("mock_exam_sittings")
+                             .select("id, mock_exam_id, user_id, status, created_at")
+                             .in_("user_id", c).neq("mock_exam_id", exam["id"])
+                             .neq("status", "void").order("id"))
+        )
     if not other:
         return None
     exam_ids = sorted({o["mock_exam_id"] for o in other})
@@ -645,11 +665,13 @@ def analysis(exam_id: str) -> dict:
     ``sources_failed``, so the page never shows a gap as "nothing wrong"."""
     _require_enabled()
     exam = _load_exam(exam_id)
-    sittings = (supabase_admin.table("mock_exam_sittings")
-                .select("id, user_id, status, created_at, listening_attempt_id, "
-                        "reading_attempt_id, essay_task1_id, essay_task2_id")
-                .eq("mock_exam_id", exam["id"]).neq("status", "void").execute()).data or []
-    by_sitting = {s["id"]: wf.get_review_for_sitting(s["id"]) for s in sittings}
+    sittings = exam_svc._paged(
+        lambda: (supabase_admin.table("mock_exam_sittings")
+                 .select("id, user_id, status, created_at, listening_attempt_id, "
+                         "reading_attempt_id, essay_task1_id, essay_task2_id")
+                 .eq("mock_exam_id", exam["id"]).neq("status", "void").order("id"))
+    )
+    by_sitting = _reviews_for([s["id"] for s in sittings])
     reviews = list(by_sitting.values())
     threshold = _min_papers()
     dist: dict[str, Optional[list]] = {}

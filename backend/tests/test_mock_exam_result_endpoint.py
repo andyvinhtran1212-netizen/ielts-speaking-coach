@@ -616,3 +616,74 @@ def test_result_is_assigned_unknown_when_the_sitting_skills_cannot_be_read():
         body = _get_result(exam={**_FULL_EXAM, "cohort_id": "c"}).json()
     assert body["assigned_skills"] is None
     assert body["is_assigned"] is None
+
+
+# ── Post-release score edits (MOCKORG-0086 FR-148 / mục 840) ────────────────
+
+
+def _fake_score_edits_client(rows=None, error=None):
+    captured = {"select": None}
+
+    class _Q:
+        def select(self, cols):
+            captured["select"] = cols
+            return self
+        def eq(self, *_a): return self
+        def order(self, *_a, **_k): return self
+        def execute(self):
+            if error is not None:
+                raise error
+            return type("R", (), {"data": rows or []})()
+
+    class _SB:
+        def table(self, name):
+            assert name == "mock_exam_score_edits"
+            return _Q()
+
+    return _SB(), captured
+
+
+def test_result_exposes_only_skill_and_edited_at_and_flags_stale_feedback():
+    rows = [
+        {"skill": "writing", "created_at": "2026-12-24T10:00:00Z", "reason": "SECRET", "actor_id": "staff-1"},
+        {"skill": "writing", "created_at": "2026-12-24T08:00:00Z", "reason": "OLD", "actor_id": "staff-2"},
+        {"skill": "reading", "created_at": "2026-12-24T09:00:00Z", "reason": "FIX", "actor_id": "staff-1"},
+    ]
+    fake_sb, captured = _fake_score_edits_client(rows=rows)
+    with patch("database.supabase_admin", fake_sb):
+        body = _get_result(bands={"listening": 6.5, "reading": 6.5, "writing": 6.5, "speaking": 6.5}).json()
+    assert captured["select"] == "skill, created_at"
+    assert body["score_edits"] == [
+        {"skill": "writing", "edited_at": "2026-12-24T10:00:00Z"},
+        {"skill": "reading", "edited_at": "2026-12-24T09:00:00Z"},
+    ]
+    assert body["stale_feedback_skills"] == ["writing"]
+    assert body["feedback_predates_score_edit"] is True
+    assert "SECRET" not in str(body) and "staff-1" not in str(body)
+
+
+def test_result_listening_reading_edit_does_not_flag_stale_feedback():
+    rows = [{"skill": "listening", "created_at": "2026-12-24T10:00:00Z"}]
+    fake_sb, _ = _fake_score_edits_client(rows=rows)
+    with patch("database.supabase_admin", fake_sb):
+        body = _get_result(bands={"listening": 7.0}).json()
+    assert body["stale_feedback_skills"] == []
+    assert body["feedback_predates_score_edit"] is False
+
+
+def test_result_score_edits_missing_table_returns_empty_and_error_returns_none():
+    fake_missing, _ = _fake_score_edits_client(
+        error=RuntimeError("PGRST205 could not find the table public.mock_exam_score_edits")
+    )
+    with patch("database.supabase_admin", fake_missing):
+        body = _get_result(bands={"reading": 6.5}).json()
+    assert body["score_edits"] == []
+    assert body["stale_feedback_skills"] == []
+    assert body["feedback_predates_score_edit"] is False
+
+    fake_err, _ = _fake_score_edits_client(error=RuntimeError("db timeout"))
+    with patch("database.supabase_admin", fake_err):
+        body = _get_result(bands={"reading": 6.5}).json()
+    assert body["score_edits"] is None
+    assert body["stale_feedback_skills"] is None
+    assert body["feedback_predates_score_edit"] is None

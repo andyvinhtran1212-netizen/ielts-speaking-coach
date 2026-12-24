@@ -116,7 +116,9 @@ BEGIN
                     WHERE s.id = p_sitting_id AND s.mock_exam_id = p_exam_id)
     RETURNING r.id INTO v_review;
     IF v_review IS NULL THEN
-        RAISE EXCEPTION 'mock_score_edit_conflict' USING ERRCODE = '40001';
+        -- P0001 (not 40001): PostgREST 14 treats 40001 as a transient
+        -- serialization failure and retries it indefinitely.
+        RAISE EXCEPTION 'mock_score_edit_conflict' USING ERRCODE = 'P0001';
     END IF;
     INSERT INTO mock_exam_score_edits (sitting_id, skill, old_band, new_band, reason, actor_id)
     VALUES (p_sitting_id, p_skill, (p_expected->>p_skill)::numeric,

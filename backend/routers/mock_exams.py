@@ -479,6 +479,61 @@ def _assignment_fields(sitting: dict, sitting_skills, user_id) -> dict:
     }
 
 
+def _is_missing_score_edits_table(exc: Exception) -> bool:
+    low = str(exc).lower()
+    if "pgrst205" in low or "42p01" in low:
+        return "mock_exam_score_edits" in low or "could not find the table" in low
+    return "mock_exam_score_edits" in low and (
+        "does not exist" in low or "could not find the table" in low
+    )
+
+
+def _score_edit_metadata(sitting_id: str) -> dict:
+    """Learner-safe metadata for post-release band edits (MOCKORG-0086 FR-148).
+
+    Returns ONLY ``skill`` and ``edited_at`` (latest edit per skill, newest
+    first) — NEVER ``reason``, ``actor_id``, or staff names — plus a flag when
+    a Writing/Speaking band was edited so the UI can warn that the linked
+    essay/speaking feedback still shows the previous band.
+    """
+    try:
+        from database import supabase_admin
+        rows = (supabase_admin.table("mock_exam_score_edits")
+                .select("skill, created_at")
+                .eq("sitting_id", str(sitting_id))
+                .order("created_at", desc=True)
+                .execute()).data or []
+    except Exception as exc:
+        if _is_missing_score_edits_table(exc):
+            return {
+                "score_edits": [],
+                "stale_feedback_skills": [],
+                "feedback_predates_score_edit": False,
+            }
+        logger.warning("[mock-result] score edit lookup failed sitting=%s",
+                       sitting_id, exc_info=True)
+        return {
+            "score_edits": None,
+            "stale_feedback_skills": None,
+            "feedback_predates_score_edit": None,
+        }
+    latest_by_skill: dict[str, dict] = {}
+    for row in sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True):
+        skill = row.get("skill")
+        if skill and skill not in latest_by_skill:
+            latest_by_skill[skill] = {
+                "skill": skill,
+                "edited_at": row.get("created_at"),
+            }
+    edits = list(latest_by_skill.values())
+    stale = [e["skill"] for e in edits if e["skill"] in ("writing", "speaking")]
+    return {
+        "score_edits": edits,
+        "stale_feedback_skills": stale,
+        "feedback_predates_score_edit": bool(stale),
+    }
+
+
 def _result_sync(sitting_id: str, user_id) -> dict:
     """Sync body of GET /sittings/{id}/result after auth, run in ONE worker
     thread (PC-J423) so the reads never hold the event loop."""
@@ -544,4 +599,6 @@ def _result_sync(sitting_id: str, user_id) -> dict:
         # The admin's retest decision per skill, so the TRF can tell the student
         # which skills to redo. Absent/false = not flagged.
         "retest_flags":         {k: bool(v) for k, v in (review.get("retest_flags") or {}).items() if v},
+        # Post-release band edits (skill + edited_at only, never reason/actor).
+        **_score_edit_metadata(sitting_id),
     }

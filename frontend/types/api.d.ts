@@ -14837,6 +14837,8 @@ export interface paths {
         /**
          * Score Edit
          * @description FR-148: change one band after release, with the reason logged.
+         *     Independent of mock_exam_audiences; uses the same require_admin gate as
+         *     bulk-release and answers 503 until migration 448 is applied.
          */
         post: operations["score_edit_admin_mock_exams_sittings__sitting_id__score_edit_post"];
         delete?: never;

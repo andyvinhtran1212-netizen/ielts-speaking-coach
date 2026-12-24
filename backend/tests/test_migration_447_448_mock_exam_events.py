@@ -96,6 +96,31 @@ def test_offline_contract():
         assert "NOTIFY pgrst, 'reload schema';" in code
     # Plan row 448: a full release keeps mock_exam_reviews.released_at.
     assert "ADD COLUMN IF NOT EXISTS released_at" not in _code(UP448)
+    # PostgREST 14 retries 40001 indefinitely; conflict raises P0001 instead.
+    assert "ERRCODE = '40001'" not in _code(UP448)
+    assert "RAISE EXCEPTION 'mock_score_edit_conflict' USING ERRCODE = 'P0001';" in _code(UP448)
+
+
+def test_no_446_references_remain_and_with_both_names_handles_old_and_new():
+    assert not list(MIGRATIONS.glob("446_*"))
+    assert "446_mock_exam" not in (MIGRATIONS / "register.tsv").read_text()
+    assert "446_mock_exam" not in (MIGRATIONS / "forward-policy.tsv").read_text()
+    cw = MIGRATIONS.parents[0] / "tests" / "test_client_write_invariant_postgres.py"
+    assert "446_mock_exam" not in cw.read_text()
+
+    from services import mock_exam_modes
+    assert mock_exam_modes.with_both_names({"exam_mode": "sequential"}) == {
+        "exam_mode": "sequential", "exam_mode_v2": "live",
+    }
+    assert mock_exam_modes.with_both_names({"exam_mode": "live"}) == {
+        "exam_mode": "sequential", "exam_mode_v2": "live",
+    }
+    assert mock_exam_modes.with_both_names({"exam_mode": "retake"}) == {
+        "exam_mode": "retake", "exam_mode_v2": "self_paced",
+    }
+    assert mock_exam_modes.with_both_names({"exam_mode": "self_paced"}) == {
+        "exam_mode": "retake", "exam_mode_v2": "self_paced",
+    }
 
 
 def test_register_policy_readme_rows():
@@ -116,6 +141,25 @@ def test_register_policy_readme_rows():
 def test_448_needs_447(pg):
     result = pg(UP448, check=False)
     assert result.returncode != 0 and "mock_exam_448_requires_447" in result.stderr
+
+
+def test_447_448_apply_after_445_without_446(pg):
+    up445 = (MIGRATIONS / "445_mock_exam_audiences.sql").read_text()
+    pg("""
+    CREATE TABLE public.users (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    CREATE TABLE public.students (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    CREATE TABLE public.cohorts (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    ALTER TABLE public.mock_exams ADD COLUMN exam_mode text NOT NULL DEFAULT 'sequential';
+    ALTER TABLE public.mock_exams ADD CONSTRAINT mock_exams_exam_mode_chk
+        CHECK (exam_mode IN ('sequential', 'retake'));
+    """)
+    pg(up445)
+    pg(UP447)
+    pg(UP448)
+    assert one(pg, "SELECT count(*) FROM information_schema.tables "
+                   "WHERE table_schema = 'public' AND table_name IN "
+                   "('mock_exam_audiences', 'mock_exam_events', 'mock_exam_room_messages', "
+                   "'mock_exam_score_edits');") == "4"
 
 
 def test_apply_twice_and_constraints(pg):
@@ -236,9 +280,25 @@ def test_score_edit_is_atomic_and_compare_and_set(pg):
                    "FROM public.mock_exam_score_edits;") == "reading|6.5|7.0|chấm sót câu 12"
     assert one(pg, "SELECT kind || '|' || (payload->>'new_band') FROM public.mock_exam_events;") \
         == "score_edited|7.0"
-    # The bands moved: the same request is a conflict, and nothing is logged twice.
+    # The bands moved: the same request is a conflict (P0001, NOT 40001), and nothing is logged twice.
     stale = pg(_edit(), check=False, role="service_role")
     assert stale.returncode != 0 and "mock_score_edit_conflict" in stale.stderr
+    sqlstate = one(pg, f"""
+        DO $$
+        DECLARE v_state text;
+        BEGIN
+            PERFORM public.fn_mock_exam_score_edit({EXAM}, {SITTING}, 'reading', 'lỗi', NULL,
+                '{OLD}'::jsonb, '{NEW}'::jsonb);
+            RAISE EXCEPTION 'expected_conflict';
+        EXCEPTION WHEN OTHERS THEN
+            GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE;
+            IF v_state <> 'P0001' OR SQLERRM NOT LIKE '%mock_score_edit_conflict%' THEN
+                RAISE EXCEPTION 'unexpected %: %', v_state, SQLERRM;
+            END IF;
+            RAISE NOTICE 'STATE=%', v_state;
+        END $$;
+    """, role="service_role")
+    assert sqlstate == ""  # NOTICE goes to stderr; SQL block raised only on mismatch
     # A review that is not released cannot be edited; nor a sitting of another exam.
     pg("UPDATE public.mock_exam_reviews SET status = 'reviewed';")
     assert pg(_edit(expected=NEW), check=False).returncode != 0

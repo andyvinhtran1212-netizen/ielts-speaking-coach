@@ -304,6 +304,7 @@ CHILD_TABLES: dict[str, str] = {
     "exercise_book_attempt_links": "listening_test_attempts",
     "listening_programme_feedback_reveals": "listening_test_attempts",
     "mock_exam_reviews": "mock_exam_sittings",
+    "mock_exam_score_edits": "mock_exam_sittings",
     "listening_drill_playback": "class_assignment_items",
 }
 

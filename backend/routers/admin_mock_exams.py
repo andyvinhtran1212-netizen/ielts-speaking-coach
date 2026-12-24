@@ -1136,7 +1136,8 @@ async def void_sitting(
 
 
 # --- MOCKORG-0086 G09-T33: timeline, extra time, room messages, release, ------
-# score edits, analysis. Behind mock_exam_audiences (migrations 445–448).
+# score edits, analysis. Except score-edit (independent of mock_exam_audiences,
+# 503 until migration 448), routes sit behind mock_exam_audiences (445–448).
 
 class ExtraTimeBody(BaseModel):
     sitting_id: str
@@ -1226,7 +1227,9 @@ async def release_exam(
 async def score_edit(
     sitting_id: str, body: ScoreEditBody, authorization: str | None = Header(default=None),
 ):
-    """FR-148: change one band after release, with the reason logged."""
+    """FR-148: change one band after release, with the reason logged.
+    Independent of mock_exam_audiences; uses the same require_admin gate as
+    bulk-release and answers 503 until migration 448 is applied."""
     admin = await require_admin(authorization)
     return await _room(room_svc.score_edit, sitting_id, body.skill, body.new_band,
                        body.reason, admin["id"])
