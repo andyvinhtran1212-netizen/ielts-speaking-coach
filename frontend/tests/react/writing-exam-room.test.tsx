@@ -908,3 +908,51 @@ describe('745: a draft save names the revision it is written over', () => {
     expect(controller.getSnapshot().notice?.text).toContain('Bài đã đổi trạng thái hoặc đã được nộp ở nơi khác.');
   });
 });
+
+// Item 844: the frame's one-tab guard needs a moment, and that is not "another tab has it".
+describe('the submit reason while the one-tab guard decides', () => {
+  const OTHER_TAB = 'Bài này đang mở ở tab khác';
+  const submit = () => screen.getByRole('button', { name: 'Nộp chấm' }) as HTMLButtonElement;
+  /** Web Locks where another tab holds the lock at first; a queued request is granted once it lets go. */
+  function stubLocks(heldElsewhere: boolean) {
+    const request = vi.fn((_name: string, opts: { ifAvailable?: boolean }, cb: (lock: unknown) => unknown) => {
+      if (heldElsewhere && opts?.ifAvailable) return Promise.resolve(cb(null));
+      cb({ name: 'lock' });
+      return new Promise(() => {});
+    });
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
+  }
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('one tab, a slow start: locked with no other-tab claim, then "Đang mở bài…" after three seconds', async () => {
+    vi.useFakeTimers();
+    stubLocks(false);
+    let loaded = (_: unknown) => {};
+    api.getWith.mockImplementation(() => new Promise((resolve) => { loaded = resolve; }));
+    let open = (_: unknown) => {};
+    setup({ server: 'bài', gate: new Promise((resolve) => { open = resolve; }) });
+    // A slow assignment is not a slow guard: its time does not count.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { open(null); await vi.advanceTimersByTimeAsync(2900); });
+    expect(submit().disabled).toBe(true);
+    expect(screen.queryByText(OTHER_TAB)).toBeNull();
+    expect(screen.queryByText('Đang mở bài…')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(screen.getByText('Đang mở bài…').id).toBe(submit().getAttribute('aria-describedby'));
+    expect(submit().disabled).toBe(true);
+    await act(async () => { loaded({ draft: { draft_text: 'bài', updated_at: '2026-11-30T08:00:00Z' } }); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByText('Đang mở bài…')).toBeNull();
+    expect(submit().disabled).toBe(false);
+  });
+
+  it('a second tab does say so, until it takes the right over', async () => {
+    stubLocks(true);
+    api.getWith.mockResolvedValue({ draft: { draft_text: 'bài', updated_at: '2026-11-30T08:00:00Z' } });
+    setup({ server: 'bài' });
+    expect(await screen.findByText(OTHER_TAB)).toBeTruthy();
+    expect(submit().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /tab này/ }));
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    expect(screen.queryByText(OTHER_TAB)).toBeNull();
+  });
+});
