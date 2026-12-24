@@ -653,12 +653,11 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
-            {/* A failed class read falls back to an empty class on the server, so
-                the state can read no_course for a class learner: the block's own
-                warning shows first, never a bare "no course" (FR-026). */}
-            {t.degraded.has('assigned') ? (
-              <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
-            ) : null}
+            {/* Work a teacher gave this learner personally belongs to no class, so it
+                shows here too. A failed class read falls back to an empty class on the
+                server, so the state can read no_course for a class learner: the block's
+                own warning shows first, never a bare "no course" (FR-026). */}
+            <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             {t.state === 'order_pending' ? <OrderPending today={t} /> : <NoCourse today={t} />}
           </>
         )}

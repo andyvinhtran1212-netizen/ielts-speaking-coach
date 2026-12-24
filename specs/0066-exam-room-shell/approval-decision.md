@@ -78,3 +78,13 @@ commit applies it to FR-015:
 
 Status stays `approved`. Not approved by this decision: turning on any surface on staging
 or production, and merging any PR.
+
+## Amendment 3
+
+On 2026-12-23 at 22:17 Asia/Saigon (15:17:22 UTC), the owner (anh Andy) wrote in the project
+chat, verbatim:
+
+> duyệt sửa spec 0066 FR-032: phòng Reading giữ tô chữ và ghi chú trong phiên làm bài, xoá khi nộp
+
+FR-032 gains that exception for the Reading room; every other key keeps its 30 days. Not
+approved by this decision: turning on any surface on staging or production.
