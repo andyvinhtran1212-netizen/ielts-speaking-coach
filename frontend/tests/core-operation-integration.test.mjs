@@ -10,6 +10,7 @@ import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
 import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
+import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -269,6 +270,7 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
     clearForeignLearnerV2Hints, clearLearnerV2Hints,
     clearUnsentGrammarAnswers, // no window here: it clears nothing (tests/react/auth-grammar-lesson-unsent.test.tsx)
+    clearGrammarDrafts, // the same
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
     setUser() {}, setStatus: value => states.push(value) });

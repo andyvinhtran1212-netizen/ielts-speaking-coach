@@ -184,6 +184,9 @@
   gap: var(--av2-space-2);
 }
 
+/* Shown on a phone only (item 556). */
+.listToggle.listToggle { display: none; }
+
 .session {
   width: 100%;
   display: grid;
@@ -312,7 +315,16 @@
 
   .heading.heading { font-size: var(--av2-fs-24); }
   .split { grid-template-columns: minmax(0, 1fr); }
-  .back { display: inline; }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--av2-control-md, 44px);
+  }
+  .phoneHidden { display: none; }
+  .listToggle.listToggle {
+    display: inline-flex;
+    justify-self: start;
+  }
   .picker { min-width: 0; width: 100%; }
 
   .row {

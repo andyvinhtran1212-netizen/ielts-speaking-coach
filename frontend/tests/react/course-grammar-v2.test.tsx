@@ -39,6 +39,7 @@ import { GrammarCheckupSwitch } from '@/app/(authed)/course/grammar-checkup/gram
 import { ReviewRouteSwitch } from '@/app/(authed)/course/grammar-checkup/review/[routeId]/review-route-switch';
 import { GrammarLessonSwitch } from '@/app/(authed)/course/grammar-lesson/grammar-lesson-switch';
 import { AssignedGrammarLesson } from '@/app/(authed)/course/grammar-lesson/workspace';
+import { clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 
 const SESSION = { id: 'ses-1', status: 'in_progress', test_length: 'QUICK', answered: 0, remaining: 28 };
 const item = (n: number) => ({ complete: false, item: { item_id: `i${n}`, ordinal: n, total: 28, phase: 'BASELINE', prompt: `Prompt ${n}`, options: ['one', 'two'] } });
@@ -65,7 +66,7 @@ const LESSON = {
 let get: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  learner.state = 'on'; learner.account = 'learner-1'; nav.replace.mockReset(); auth.status = 'signed-in'; auth.user = { id: 'learner-1' }; nav.search = ''; sessionStorage.clear();
+  learner.state = 'on'; learner.account = 'learner-1'; nav.replace.mockReset(); auth.status = 'signed-in'; auth.user = { id: 'learner-1' }; nav.search = ''; sessionStorage.clear(); localStorage.clear();
   get = vi.fn(); post = vi.fn();
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post, getWith: vi.fn(() => new Promise(() => {})) } });
   Object.defineProperty(window, 'getSupabase', { configurable: true, value: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) } }) });
@@ -73,6 +74,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const checkup = () => <GrammarCheckupSwitch><GrammarCheckup /></GrammarCheckupSwitch>;
+const draftOf = (user: string, item = 'item-1', question = 'w1') => JSON.parse(localStorage.getItem(`av-grammar-lesson-draft:${user}:${item}:${question}`) || 'null')?.text ?? null;
 const lesson = () => <GrammarLessonSwitch><AssignedGrammarLesson /></GrammarLessonSwitch>;
 
 it('check-up: one session from start, answers saved one by one, then the report', async () => {
@@ -188,7 +190,7 @@ it('lesson: unsent answers survive a reload, sent ones come from the server', as
 
   render(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Draft text'));
-  expect((screen.getByRole('radio', { name: 'B. an' }) as HTMLInputElement).checked).toBe(true);
+  await waitFor(() => expect((screen.getByRole('radio', { name: 'B. an' }) as HTMLInputElement).checked).toBe(true));
   const graded = { ...LESSON, answered_count: 1, correct_count: 1, questions: [
     { ...LESSON.questions[0], selected_index: 1, is_correct: true, correct_index: 1, explanation: 'Vowel sound.' }, LESSON.questions[1],
   ] };
@@ -197,11 +199,12 @@ it('lesson: unsent answers survive a reload, sent ones come from the server', as
   expect(post).toHaveBeenCalledWith('/api/grammar/lessons/items/item-1/answers', { question_id: 'q1', selected_index: 1 });
   expect(await screen.findByText('Vowel sound.')).toBeTruthy();
   expect(document.activeElement?.id).toBe('feedback-q1');
-  const stored = JSON.parse(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')!);
-  expect(stored).toEqual({ drafts: { w1: 'Draft text' }, choices: {} });
+  const stored = sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1');
+  expect(stored).toBeNull();
+  expect(draftOf('learner-1')).toBe('Draft text');
 });
 
-it('lesson: another account never sees the draft, and signing out removes it', async () => {
+it('lesson: another account never sees the draft, and a session that ends keeps it for its owner only', async () => {
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValue(LESSON);
   const view = render(lesson());
@@ -209,24 +212,23 @@ it('lesson: another account never sees the draft, and signing out removes it', a
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe(''));
-  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+  expect(draftOf('learner-2')).toBeNull();
   auth.status = 'signed-out'; auth.user = null;
   view.rerender(lesson());
   expect(await screen.findByRole('link', { name: 'Đăng nhập' })).toBeTruthy();
-  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+  expect(draftOf('learner-1')).toBe('Private');
 });
 
 it('lesson: a draft is not kept for the next account while its lesson is still loading', async () => {
   nav.search = 'assignment_item=item-1';
-  const mine = 'av-grammar-lesson-unsent:learner-2:item-1';
-  sessionStorage.setItem(mine, JSON.stringify({ drafts: { w1: 'Second learner' }, choices: {} }));
+  localStorage.setItem('av-grammar-lesson-draft:learner-2:item-1:w1', JSON.stringify({ text: 'Second learner', at: Date.now() }));
   get.mockResolvedValueOnce(LESSON).mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(LESSON);
   const view = render(lesson());
   fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
-  expect(sessionStorage.getItem(mine)).not.toContain('Private');
+  expect(draftOf('learner-2')).toBe('Second learner');
   view.unmount();
   render(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Second learner'));
@@ -240,7 +242,7 @@ it('lesson: a draft never lands in an empty store of the next account', async ()
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
-  expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-2:item-1')).toBeNull();
+  expect(draftOf('learner-2')).toBeNull();
 });
 
 it('lesson: finished lesson shows the count and the corrections, a paused one cannot be sent', async () => {
@@ -281,34 +283,37 @@ it('flag off keeps the old pages', async () => {
 it('lesson: the draft is still there after a visit to another assignment that fails to load', async () => {
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValueOnce(LESSON).mockRejectedValueOnce(new Error('down')).mockResolvedValue(LESSON);
-  const stored = () => sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1');
+  const stored = () => draftOf('learner-1');
   const view = render(lesson());
   fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
   nav.search = 'assignment_item=item-2';
   view.rerender(lesson());
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
-  expect(stored()).toContain('Private');
+  expect(stored()).toBe('Private');
   nav.search = 'assignment_item=item-1';
   view.rerender(lesson());
   await waitFor(() => expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Private'));
   await act(async () => {});
-  expect(stored()).toContain('Private');
+  expect(stored()).toBe('Private');
 });
 
-it('lesson: the draft is gone after another account was signed in, and kept when Back re-checks the same one', async () => {
+it('lesson: another account signing in drops the choices, and Back re-checking the same one keeps everything', async () => {
   nav.search = 'assignment_item=item-1';
   get.mockResolvedValue(LESSON);
   const first = auth.user;
   const field = () => screen.findByLabelText('Bài viết câu 2') as Promise<HTMLTextAreaElement>;
   const view = render(lesson());
   fireEvent.change(await field(), { target: { value: 'Private' } });
+  const choice = () => screen.getByRole('radio', { name: 'B. an' }) as HTMLInputElement;
+  fireEvent.click(choice());
   auth.status = 'initial-loading'; auth.user = null;
   view.rerender(lesson());
   await waitFor(() => expect(screen.queryByLabelText('Bài viết câu 2')).toBeNull());
   auth.status = 'signed-in'; auth.user = first;
   view.rerender(lesson());
   await waitFor(async () => expect((await field()).value).toBe('Private'));
+  await waitFor(() => expect(choice().checked).toBe(true));
 
   auth.user = { id: 'learner-2' };
   view.rerender(lesson());
@@ -316,8 +321,25 @@ it('lesson: the draft is gone after another account was signed in, and kept when
   auth.user = first;
   view.rerender(lesson());
   await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
-  expect((await field()).value).toBe('');
+  expect((await field()).value).toBe('Private');
+  expect(choice().checked).toBe(false);
   expect(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')).toBeNull();
+});
+
+it('lesson: a logout button removes the writing from the device, so signing in again starts empty', async () => {
+  nav.search = 'assignment_item=item-1';
+  get.mockResolvedValue(LESSON);
+  const first = auth.user;
+  const view = render(lesson());
+  fireEvent.change(await screen.findByLabelText('Bài viết câu 2'), { target: { value: 'Private' } });
+  clearWritingLocalDrafts();
+  auth.status = 'signed-out'; auth.user = null;
+  view.rerender(lesson());
+  await screen.findByRole('link', { name: 'Đăng nhập' });
+  expect(draftOf('learner-1')).toBeNull();
+  auth.status = 'signed-in'; auth.user = first;
+  view.rerender(lesson());
+  expect((await screen.findByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('');
 });
 
 it('lesson: text and choices not sent yet are still there when Back shows the hidden page again', async () => {
@@ -332,5 +354,6 @@ it('lesson: text and choices not sent yet are still there when Back shows the hi
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   expect((await screen.findByRole('radio', { name: 'B. an' }) as HTMLInputElement).checked).toBe(true);
   expect((screen.getByLabelText('Bài viết câu 2') as HTMLTextAreaElement).value).toBe('Draft text');
-  expect(JSON.parse(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')!)).toEqual({ drafts: { w1: 'Draft text' }, choices: { q1: 1 } });
+  expect(draftOf('learner-1')).toBe('Draft text');
+  expect(JSON.parse(sessionStorage.getItem('av-grammar-lesson-unsent:learner-1:item-1')!)).toEqual({ choices: { q1: 1 } });
 });

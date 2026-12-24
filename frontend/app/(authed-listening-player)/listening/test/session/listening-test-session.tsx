@@ -64,6 +64,7 @@ import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
 import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-room';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
+import { focusQuestionControl, questionFocusMode, questionFrame } from '@/lib/focus-question-control.mjs';
 import {
   ListeningTabNotice,
   flushListeningCoordinatorForHandover,
@@ -291,7 +292,7 @@ function McqTemplate({ questions, answers, onAnswer, disabled = false }: { quest
     if (!options.length) return <QuestionRows key={qNum} questions={[question]} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
     return <div className="ielts-mcq-question" id={`q-${qNum}`} key={qNum}>
       <div className="ielts-mcq-stem"><span className="ielts-question-num">{qNum}</span><InlineText text={question.prompt || ''} /></div>
-      <div className="ielts-mcq-options">{options.map((option: any) => {
+      <div className="ielts-mcq-options" role="radiogroup" aria-label={`Question ${qNum}`}>{options.map((option: any) => {
         const value = optionValue(option);
         return <label className="ielts-mcq-option" key={value}>
           <input className="ft-q-input" data-q-num={qNum} type="radio" name={`q-${qNum}`} value={value} disabled={disabled} checked={answers.get(qNum) === value} onChange={() => onAnswer(qNum, value)} />
@@ -611,6 +612,9 @@ export function ListeningTestSession() {
   const [saveStates, setSaveStates] = useState<SaveMap>(() => new Map());
   const [activeSection, setActiveSection] = useState(1);
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
+  // A multi-answer group carries its FIRST number on every box, so the focus a jump
+  // makes must not move the current question back from 22 to 21.
+  const jumpFocusRef = useRef(false);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [audioPromptOpen, setAudioPromptOpen] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -1808,7 +1812,9 @@ export function ListeningTestSession() {
     && unsavedPending + unsavedRetrying + unsavedFailed > 0,
   );
 
-  const jumpToQuestion = useCallback((qNum: number) => {
+  // Only the ordinary palette's number, Next and Previous buttons pass `focusMode`.
+  // Part labels, audio moving to the next Part and the exam room only scroll.
+  const jumpToQuestion = useCallback((qNum: number, focusMode?: 'any' | 'text' | null) => {
     const target = allQuestions.find(({ question }: any) => Number(question.q_num) === qNum);
     if (!target) return;
     setCurrentQuestion(qNum);
@@ -1816,14 +1822,16 @@ export function ListeningTestSession() {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const targetElement = document.getElementById(`q-${qNum}`) || document.querySelector<HTMLElement>(`[data-q-group~="${qNum}"]`);
       targetElement?.scrollIntoView({ block: 'center' });
+      jumpFocusRef.current = true;
+      try { focusQuestionControl(questionFrame(qNum), qNum, focusMode); } finally { jumpFocusRef.current = false; }
     }));
   }, [allQuestions]);
 
-  const moveQuestion = useCallback((direction: -1 | 1) => {
+  const moveQuestion = useCallback((direction: -1 | 1, focusMode?: 'any' | 'text' | null) => {
     if (!allQuestions.length) return;
     const index = Math.max(0, allQuestions.findIndex(({ question }: any) => Number(question.q_num) === currentQuestion));
     const target = allQuestions[Math.min(allQuestions.length - 1, Math.max(0, index + direction))];
-    if (target) jumpToQuestion(Number(target.question.q_num));
+    if (target) jumpToQuestion(Number(target.question.q_num), focusMode);
   }, [allQuestions, currentQuestion, jumpToQuestion]);
 
   useEffect(() => {
@@ -2622,6 +2630,7 @@ export function ListeningTestSession() {
           {audioElement}
         </section>
         <div className="ielts-test-paper" id="listening-paper" onFocusCapture={(event) => {
+          if (jumpFocusRef.current) return;
           const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');
           const qNum = Number(target?.dataset.qNum || 0);
           if (qNum) setCurrentQuestion(qNum);
@@ -2637,7 +2646,7 @@ export function ListeningTestSession() {
               <button className="listening-next-palette-label" type="button" aria-expanded={sectionNum === activeSection} aria-controls={`listening-part-${sectionNum}-numbers`} onClick={() => { const first = Number(sectionQuestions[0]?.q_num || 0); if (first) jumpToQuestion(first); }}><strong>Part {sectionNum}</strong><span>{sectionQuestions.filter((question: any) => answers.has(Number(question.q_num))).length} / {sectionQuestions.length}</span></button>
               <div id={`listening-part-${sectionNum}-numbers`} hidden={sectionNum !== activeSection}>{sectionQuestions.map((question: any) => {
                 const qNum = Number(question.q_num);
-                return <button className={`progress-square${answers.has(qNum) ? ' answered' : ''}${qNum === currentQuestion ? ' current' : ''}${reviewQuestions.has(qNum) ? ' is-review' : ''}${saveStates.has(qNum) ? ' is-unsaved' : ''}${saveStates.get(qNum) === 'failed' ? ' is-save-failed' : ''}`} type="button" key={qNum} aria-current={qNum === currentQuestion ? 'step' : undefined} aria-label={`Question ${qNum}${answers.has(qNum) ? ', answered' : ', unanswered'}${reviewQuestions.has(qNum) ? ', marked for review' : ''}`} onClick={() => jumpToQuestion(qNum)}>{qNum}</button>;
+                return <button className={`progress-square${answers.has(qNum) ? ' answered' : ''}${qNum === currentQuestion ? ' current' : ''}${reviewQuestions.has(qNum) ? ' is-review' : ''}${saveStates.has(qNum) ? ' is-unsaved' : ''}${saveStates.get(qNum) === 'failed' ? ' is-save-failed' : ''}`} type="button" key={qNum} aria-current={qNum === currentQuestion ? 'step' : undefined} aria-label={`Question ${qNum}${answers.has(qNum) ? ', answered' : ', unanswered'}${reviewQuestions.has(qNum) ? ', marked for review' : ''}`} onClick={(event) => jumpToQuestion(qNum, questionFocusMode(event))}>{qNum}</button>;
               })}</div>
             </div>;
           })}</div>
@@ -2655,7 +2664,7 @@ export function ListeningTestSession() {
           {!closedElsewhere && nothingSavedVisible ? <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab. <button className="ft-unsaved-retry" type="button" onClick={resendEverything}>Gửi lại toàn bộ</button></p> : null}
           {!closedElsewhere && submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}</p> : null}
           {!params?.adminPreview && !closedElsewhere ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
-          <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={() => moveQuestion(-1)}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={nonRoomLocked || currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={() => moveQuestion(1)}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !closedElsewhere && !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting' || !nonRoomTabGuard.canEdit} onClick={() => { if (nonRoomTabGuard.canSubmit()) setSubmitOpen(true); }}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
+          <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={nonRoomLocked || currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={(event) => moveQuestion(1, questionFocusMode(event))}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !closedElsewhere && !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting' || !nonRoomTabGuard.canEdit} onClick={() => { if (nonRoomTabGuard.canSubmit()) setSubmitOpen(true); }}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
         </footer>
       </> : null}
       {phase === 'sealed' ? <section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section> : null}

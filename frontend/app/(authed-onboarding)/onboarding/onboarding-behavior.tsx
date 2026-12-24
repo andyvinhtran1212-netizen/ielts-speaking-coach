@@ -13,6 +13,7 @@ import {
   onboardingDestination,
   validateOnboardingStep,
 } from '@/lib/onboarding-model.mjs';
+import { clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Draft = {
@@ -84,6 +85,7 @@ export function OnboardingHeader() {
       const client = window.getSupabase() as SupabaseClient;
       const { error: signOutError } = await client.auth.signOut();
       if (signOutError) throw signOutError;
+      clearWritingLocalDrafts();
       window.location.replace('/login');
     } catch (caught) {
       setError(messageOf(caught, 'Không thể đăng xuất. Vui lòng thử lại.'));

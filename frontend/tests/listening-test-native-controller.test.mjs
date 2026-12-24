@@ -326,8 +326,6 @@ describe('native Listening test route contract', () => {
     assert.match(page, /listening-next-palette-group/);
     assert.match(page, /qNum === currentQuestion \? ' current'/);
     assert.match(page, /reviewQuestions\.has\(qNum\)/);
-    assert.match(page, /moveQuestion\(-1\)/);
-    assert.match(page, /moveQuestion\(1\)/);
     assert.match(page, /id=\{`q-\$\{qNum\}`\} data-q-num=\{qNum\}/);
     assert.match(page, /data-q-group=\{slots\.join\(' '\)\}/);
     assert.match(page, /querySelector<HTMLElement>\(`\[data-q-group~/);
