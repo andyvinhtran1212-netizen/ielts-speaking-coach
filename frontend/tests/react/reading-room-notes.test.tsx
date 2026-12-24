@@ -281,6 +281,38 @@ describe('Reading exam room: notes on the passage (READING-ROOM-NOTE-1)', () => 
     expect(stored()).toEqual(['draft, longer']);
   });
 
+  it('a note deleted from the margin while its box is open stays deleted', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe() { this.callback(); }
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    try {
+      installApi();
+      await openRoom();
+      addNote('gamma', 'first words');
+      addNote('delta', 'other note');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit note: first words' }));
+      fireEvent.change(screen.getByLabelText('Your note'), { target: { value: 'changed words' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Delete note: first words' }));
+      expect(screen.queryByLabelText('Your note')).toBeNull();
+      fireEvent(window, new Event('pagehide'));
+      expect(stored()).toEqual(['other note']);
+
+      // Deleting another note leaves the open box and its words alone.
+      choose('Alpha', 'Note');
+      fireEvent.change(screen.getByLabelText('Your note'), { target: { value: 'still typing' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Delete note: other note' }));
+      expect((screen.getByLabelText('Your note') as HTMLTextAreaElement).value).toBe('still typing');
+      fireEvent.click(screen.getByRole('button', { name: /Passage 2/ }));
+      await waitFor(() => expect(stored()).toEqual(['still typing']));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('Escape closes an open note and gives the focus back, and never drops typed words', async () => {
     installApi();
     await openRoom();

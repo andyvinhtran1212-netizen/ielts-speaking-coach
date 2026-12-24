@@ -238,6 +238,8 @@ export function ReadingPassageNotes({ ref, scopeRef, ready, palette, notes, read
     setEditor({ id: note.id, before: note.text, start: note.start, end: note.end, len: note.len, text: note.text, top: note.len === length ? (placeOf(note)?.bottom ?? 0) + GAP_PX : 0 });
   };
   const remove = (note: ReadingNote) => {
+    // In the margin the buttons stay beside a note while its box is open: the box must not write it back.
+    if (editorNow.current?.id === note.id) closeEditor();
     focusNext.current = '';
     setOpenId(null);
     onChange((list) => list.filter((item) => item.id !== note.id));
