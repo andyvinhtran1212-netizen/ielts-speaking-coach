@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function InstructorGradePage() {
   return (
-    <Suspense fallback={<main className="ig-main"><div className="ig-state" role="status"><span className="ig-spinner" />Đang mở bài chấm…</div></main>}>
+    <Suspense fallback={<main className="av2-root ig-main"><div className="ig-state" role="status"><span className="ig-spinner" />Đang mở bài chấm…</div></main>}>
       <InstructorGrade />
     </Suspense>
   );

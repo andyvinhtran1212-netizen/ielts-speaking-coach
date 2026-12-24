@@ -19,6 +19,10 @@ vi.mock('@/components/staff-quick-search', () => ({ QuickSearchButton: () => nul
 vi.mock('@/components/theme-toggle-button', () => ({ ThemeToggleButton: () => null }));
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminV2Dialog uses native <dialog>).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   nav.params = new URLSearchParams('essay_id=essay-1&review_id=rev-1&as_instructor=gv-1');
   Object.defineProperty(window, 'WritingRenderers', {
     configurable: true,

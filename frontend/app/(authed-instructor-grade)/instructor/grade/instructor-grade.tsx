@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+import { AdminV2Dialog, Button } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
@@ -28,6 +32,7 @@ import {
   useInstructorInactiveGuard,
 } from '@/app/(authed-instructor)/instructor/instructor-inactive';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import styles from './instructor-grade.module.css';
 
 type Phase = 'loading' | 'ready' | 'denied' | 'error';
 type Banner = { tone: 'success' | 'danger' | 'warning'; message: string } | null;
@@ -101,11 +106,11 @@ function FeedbackPreview({ feedback }: { feedback: any }) {
     });
   }, [feedback]);
 
-  if (!sections.length) return <p className="ig-muted">Chưa có phân tích AI để hiển thị.</p>;
+  if (!sections.length) return <p className={styles.muted}>Chưa có phân tích AI để hiển thị.</p>;
   return (
-    <div id="ig-ai" className="ig-feedback-stack">
+    <div id="ig-ai" className={styles.feedbackStack}>
       {sections.map((section) => (
-        <section className="ig-sec" key={section.key}>
+        <section className={styles.sec} key={section.key}>
           <h3>{section.title}</h3>
           <div dangerouslySetInnerHTML={{ __html: section.html }} />
         </section>
@@ -124,7 +129,7 @@ function EssayText({ text, mistakes }: { text: string; mistakes: unknown[] }) {
     try { window.WritingHighlight.render(host, text, mistakes); }
     catch { host.textContent = text; }
   }, [text, mistakes]);
-  return <div id="ig-essay" className="ig-essay" ref={hostRef} />;
+  return <div id="ig-essay" className={styles.essay} ref={hostRef} />;
 }
 
 function ConfirmDialog({ action, studentName, pending, onCancel, onConfirm }: {
@@ -135,12 +140,6 @@ function ConfirmDialog({ action, studentName, pending, onCancel, onConfirm }: {
   onConfirm: () => void;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    confirmRef.current?.focus();
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape' && !pending) onCancel(); };
-    document.addEventListener('keydown', close);
-    return () => document.removeEventListener('keydown', close);
-  }, [onCancel, pending]);
   const title = action === 'deliver'
     ? 'Trả bài cho học viên?'
     : action === 'regrade'
@@ -157,21 +156,31 @@ function ConfirmDialog({ action, studentName, pending, onCancel, onConfirm }: {
     : action === 'regrade'
       ? 'Chấm lại bằng AI'
       : 'Thu hồi bài';
-  const confirmClass = action === 'revoke' ? 'av-button-destructive' : 'av-button-primary';
   return (
-    <div className="ig-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onCancel(); }}>
-      <section className="ig-dialog" role="dialog" aria-modal="true" aria-labelledby="ig-dialog-title" aria-describedby="ig-dialog-copy">
-        <p className="ig-eyebrow">Xác nhận thao tác</p>
-        <h2 id="ig-dialog-title">{title}</h2>
-        <p id="ig-dialog-copy">{copy}</p>
-        <div className="ig-dialog-actions">
-          <button type="button" className="av-button av-button-secondary ig-action" onClick={onCancel} disabled={pending}>Hủy</button>
-          <button ref={confirmRef} type="button" className={`av-button ${confirmClass} ig-action`} onClick={onConfirm} disabled={pending}>
+    <AdminV2Dialog
+      open
+      eyebrow="Xác nhận thao tác"
+      title={title}
+      tone={action === 'revoke' ? 'warning' : 'default'}
+      onClose={onCancel}
+      busy={pending}
+      initialFocusRef={confirmRef}
+      actions={(
+        <>
+          <Button variant="secondary" onClick={onCancel} disabled={pending}>Hủy</Button>
+          <Button
+            ref={confirmRef}
+            variant={action === 'revoke' ? 'danger' : 'primary'}
+            onClick={onConfirm}
+            disabled={pending}
+          >
             {pending ? 'Đang xử lý…' : confirmText}
-          </button>
-        </div>
-      </section>
-    </div>
+          </Button>
+        </>
+      )}
+    >
+      <p id="ig-dialog-copy" className={styles.dialogCopy}>{copy}</p>
+    </AdminV2Dialog>
   );
 }
 
@@ -502,12 +511,17 @@ export function InstructorGrade() {
   const compareAvailable = Boolean(snapshot?.versions && snapshot.versions.versions.length >= 2);
   const compareHref = essayId ? instructorGradeCompareHref(essayId, asInstructor) : '/instructor/compare';
 
+  const statusToneClass = essay?.status === 'delivered' ? styles.statusDelivered
+    : essay?.status === 'grading' ? styles.statusGrading
+    : essay?.status === 'failed' ? styles.statusFailed
+    : essay?.status === 'reviewed' ? styles.statusReviewed : '';
+
   if (inactive) {
     return (
-      <div className="ig-shell">
-        <main className="ig-main">
+      <div className={cx('av2-root', styles.shell)}>
+        <main className={styles.main}>
           <InstructorInactiveState
-            className="ig-state is-error"
+            className={cx(styles.state, styles.stateError)}
             drafts={dirty && note.trim() ? [{ label: 'Nhận xét giảng viên', value: note }] : []}
           />
         </main>
@@ -516,53 +530,53 @@ export function InstructorGrade() {
   }
 
   return (
-    <div className="ig-shell">
-      <header className="ig-topbar">
-        <a href="/instructor" className="ig-back"><ChevronLeft />Hàng chờ chấm</a>
-        <div className="ig-top-student" id="ig-student">{essay?.student?.fullName || 'Chấm bài Writing'}</div>
-        <div className="ig-top-actions">
-          <div className="ig-band" id="ig-band">{feedback ? `Band ${feedback.overallBandScore}` : 'Band —'}</div>
+    <div className={cx('av2-root', styles.shell)}>
+      <header className={styles.topbar}>
+        <a href="/instructor" className={styles.back}><ChevronLeft />Hàng chờ chấm</a>
+        <div className={styles.topStudent} id="ig-student">{essay?.student?.fullName || 'Chấm bài Writing'}</div>
+        <div className={styles.topActions}>
+          <div className={styles.band} id="ig-band">{feedback ? `Band ${feedback.overallBandScore}` : 'Band —'}</div>
           <QuickSearchButton />
           <ThemeToggleButton />
         </div>
       </header>
 
-      <main className="ig-main">
-        {asInstructor ? <div id="ig-imp" className="ig-banner is-warning" role="status">Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động đều được máy chủ ghi nhật ký kiểm soát.</div> : null}
-        {banner ? <div id="ig-banner" className={`ig-banner is-${banner.tone}`} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : <div id="ig-banner" />}
+      <main className={styles.main}>
+        {asInstructor ? <div id="ig-imp" className={cx(styles.banner, styles.bannerWarning)} role="status">Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động đều được máy chủ ghi nhật ký kiểm soát.</div> : null}
+        {banner ? <div id="ig-banner" className={cx(styles.banner, banner.tone === 'success' ? styles.bannerSuccess : banner.tone === 'danger' ? styles.bannerDanger : styles.bannerWarning)} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : <div id="ig-banner" />}
 
-        {phase === 'loading' ? <div id="ig-loading" className="ig-state" role="status"><span className="ig-spinner" />Đang tải bài và dữ liệu chấm…</div> : null}
-        {phase === 'denied' ? <div className="ig-state is-error" role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p><a href="/home">Về trang học</a></div> : null}
-        {phase === 'error' ? <div className="ig-state is-error" role="alert"><h1>Không mở được bài chấm</h1><p>{loadError}</p><a href="/instructor">Về trang giảng viên</a></div> : null}
+        {phase === 'loading' ? <div id="ig-loading" className={styles.state} role="status"><span className={styles.spinner} />Đang tải bài và dữ liệu chấm…</div> : null}
+        {phase === 'denied' ? <div className={cx(styles.state, styles.stateError)} role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p><a href="/home">Về trang học</a></div> : null}
+        {phase === 'error' ? <div className={cx(styles.state, styles.stateError)} role="alert"><h1>Không mở được bài chấm</h1><p>{loadError}</p><a href="/instructor">Về trang giảng viên</a></div> : null}
 
         {phase === 'ready' && snapshot && essay ? (
           <div id="ig-body">
-            <section className="ig-hero" aria-labelledby="ig-title">
+            <section className={styles.hero} aria-labelledby="ig-title">
               <div>
-                <p className="ig-eyebrow">Không gian chấm bài Writing</p>
+                <p className={styles.eyebrow}>Không gian chấm bài Writing</p>
                 <h1 id="ig-title">{essay.student.fullName}</h1>
-                <p>{essay.student.studentCode || 'Chưa có mã học viên'} · {TASK_LABELS[essay.taskType] || essay.taskType || '—'}{essay.student.targetBand != null ? ` · Mục tiêu ${essay.student.targetBand}` : ''}</p>
+                <p className={styles.heroMeta}>{essay.student.studentCode || 'Chưa có mã học viên'} · {TASK_LABELS[essay.taskType] || essay.taskType || '—'}{essay.student.targetBand != null ? ` · Mục tiêu ${essay.student.targetBand}` : ''}</p>
               </div>
-              <span className={`ig-status is-${essay.status}`}>{STATUS_LABELS[essay.status] || essay.status}</span>
+              <span className={cx(styles.status, statusToneClass)}>{STATUS_LABELS[essay.status] || essay.status}</span>
             </section>
 
             {needsReconcile ? (
-              <div className="ig-reconcile" role="alert">
-                <div><strong>Đang khóa thao tác ghi</strong><span>Trạng thái trước đó chưa được xác nhận. Chỉ đọc lại dữ liệu, không gửi lại thao tác ghi.</span></div>
-                <button type="button" className="av-button av-button-primary ig-action" onClick={() => void reconcile()} disabled={!!pending}>{pending === 'reconcile' ? 'Đang đọc…' : 'Đọc lại trạng thái'}</button>
+              <div className={styles.reconcile} role="alert">
+                <div className={styles.reconcileCopy}><strong>Đang khóa thao tác ghi</strong><span>Trạng thái trước đó chưa được xác nhận. Chỉ đọc lại dữ liệu, không gửi lại thao tác ghi.</span></div>
+                <Button onClick={() => void reconcile()} disabled={!!pending}>{pending === 'reconcile' ? 'Đang đọc…' : 'Đọc lại trạng thái'}</Button>
               </div>
             ) : null}
 
-            <div className="ig-workspace">
-              <aside className="ig-review-card" aria-labelledby="ig-note-title">
-                <div className="ig-section-heading">
-                  <div><p className="ig-step">Bước 1</p><h2 id="ig-note-title">Nhận xét giảng viên</h2></div>
-                  <span className={dirty ? 'ig-dirty is-active' : 'ig-dirty'}>{dirty ? 'Chưa lưu' : 'Đã đồng bộ'}</span>
+            <div className={styles.workspace}>
+              <aside className={styles.reviewCard} aria-labelledby="ig-note-title">
+                <div className={styles.sectionHeading}>
+                  <div><p className={styles.step}>Bước 1</p><h2 id="ig-note-title">Nhận xét giảng viên</h2></div>
+                  <span className={cx(styles.dirty, dirty && styles.dirtyActive)}>{dirty ? 'Chưa lưu' : 'Đã đồng bộ'}</span>
                 </div>
-                <p className="ig-help">Phần này hiển thị cho học viên và được lưu tách biệt với phản hồi AI.</p>
+                <p className={styles.help}>Phần này hiển thị cho học viên và được lưu tách biệt với phản hồi AI.</p>
                 <textarea
                   id="ig-comment"
-                  className="ig-comment"
+                  className={styles.comment}
                   aria-label="Nhận xét cho học viên"
                   maxLength={5000}
                   rows={9}
@@ -571,31 +585,31 @@ export function InstructorGrade() {
                   disabled={!!pending || needsReconcile}
                   placeholder="Nêu điểm làm tốt, điều cần sửa và bước luyện tiếp theo…"
                 />
-                <div className="ig-note-meta"><span>{note.length}/5000</span><span>Nhận xét AI được giữ nguyên bản</span></div>
-                <div className="ig-actions">
-                  <button id="ig-save" type="button" className="av-button av-button-secondary ig-action" onClick={() => void saveNote()} disabled={!dirty || !!pending || needsReconcile}>{pending === 'save' ? 'Đang lưu…' : 'Lưu nhận xét'}</button>
-                  <button id="ig-deliver" type="button" className="av-button av-button-primary ig-action" onClick={() => setConfirmation('deliver')} disabled={!reviewDeliverable || !!pending || needsReconcile}>{pending === 'deliver' ? 'Đang trả bài…' : 'Trả bài cho học viên'}</button>
+                <div className={styles.noteMeta}><span>{note.length}/5000</span><span>Nhận xét AI được giữ nguyên bản</span></div>
+                <div className={styles.actions}>
+                  <Button id="ig-save" variant="secondary" onClick={() => void saveNote()} disabled={!dirty || !!pending || needsReconcile}>{pending === 'save' ? 'Đang lưu…' : 'Lưu nhận xét'}</Button>
+                  <Button id="ig-deliver" onClick={() => setConfirmation('deliver')} disabled={!reviewDeliverable || !!pending || needsReconcile}>{pending === 'deliver' ? 'Đang trả bài…' : 'Trả bài cho học viên'}</Button>
                 </div>
-                {!snapshot.review && essay.status !== 'delivered' ? <p className="ig-inline-warning" role="alert">{snapshot.reviewMismatch ? 'Mã lượt chấm không khớp bài đang mở.' : snapshot.queueError ? 'Chưa xác nhận được review từ hàng chờ.' : 'Không có lượt chấm đang hoạt động để trả bài.'}</p> : null}
+                {!snapshot.review && essay.status !== 'delivered' ? <p className={styles.inlineWarning} role="alert">{snapshot.reviewMismatch ? 'Mã lượt chấm không khớp bài đang mở.' : snapshot.queueError ? 'Chưa xác nhận được review từ hàng chờ.' : 'Không có lượt chấm đang hoạt động để trả bài.'}</p> : null}
 
-                <div className="ig-divider" />
-                <div className="ig-section-heading"><div><p className="ig-step">Công cụ</p><h2>Phiên bản và trạng thái</h2></div>{snapshot.versions ? <strong>{snapshot.versions.budget.liveCount}/{snapshot.versions.budget.max}</strong> : null}</div>
-                {snapshot.versionsError ? <p className="ig-inline-warning" role="alert">Không xác định được ngân sách phiên bản: {snapshot.versionsError}</p> : null}
-                <div className="ig-secondary-actions">
-                  <button id="ig-regrade" type="button" className="av-button av-button-secondary ig-action" onClick={() => setConfirmation('regrade')} disabled={!regradeAvailable || !!pending || needsReconcile}>{essay.status === 'grading' ? 'AI đang chấm…' : 'Chấm lại bằng AI'}</button>
-                  {compareAvailable ? <a id="ig-compare" className="av-button av-button-secondary ig-action" href={compareHref}>So sánh / Trộn phiên bản</a> : <span id="ig-compare" className="av-button av-button-secondary ig-action is-disabled" aria-disabled="true">{versionsKnown ? 'Cần ít nhất 2 phiên bản' : 'Chưa xác định phiên bản'}</span>}
-                  <button id="ig-revoke" type="button" className="av-button av-button-destructive ig-action" hidden={essay.status !== 'delivered'} onClick={() => setConfirmation('revoke')} disabled={!!pending || needsReconcile}>Thu hồi bài đã trả</button>
+                <div className={styles.divider} />
+                <div className={styles.sectionHeading}><div><p className={styles.step}>Công cụ</p><h2>Phiên bản và trạng thái</h2></div>{snapshot.versions ? <strong>{snapshot.versions.budget.liveCount}/{snapshot.versions.budget.max}</strong> : null}</div>
+                {snapshot.versionsError ? <p className={styles.inlineWarning} role="alert">Không xác định được ngân sách phiên bản: {snapshot.versionsError}</p> : null}
+                <div className={styles.secondaryActions}>
+                  <Button id="ig-regrade" variant="secondary" onClick={() => setConfirmation('regrade')} disabled={!regradeAvailable || !!pending || needsReconcile}>{essay.status === 'grading' ? 'AI đang chấm…' : 'Chấm lại bằng AI'}</Button>
+                  {compareAvailable ? <a id="ig-compare" className={styles.compareLink} href={compareHref}>So sánh / Trộn phiên bản</a> : <span id="ig-compare" className={cx(styles.compareLink, styles.compareDisabled)} aria-disabled="true">{versionsKnown ? 'Cần ít nhất 2 phiên bản' : 'Chưa xác định phiên bản'}</span>}
+                  {essay.status === 'delivered' ? <Button id="ig-revoke" variant="danger" onClick={() => setConfirmation('revoke')} disabled={!!pending || needsReconcile}>Thu hồi bài đã trả</Button> : <button id="ig-revoke" type="button" hidden disabled>Thu hồi bài đã trả</button>}
                 </div>
-                {snapshot.versions && snapshot.versions.budget.liveCount >= snapshot.versions.budget.max ? <p className="ig-help">Đã đạt tối đa {snapshot.versions.budget.max} phiên bản. Có thể so sánh hoặc trộn các bản hiện có.</p> : null}
+                {snapshot.versions && snapshot.versions.budget.liveCount >= snapshot.versions.budget.max ? <p className={styles.help}>Đã đạt tối đa {snapshot.versions.budget.max} phiên bản. Có thể so sánh hoặc trộn các bản hiện có.</p> : null}
               </aside>
 
-              <div className="ig-content">
-                <section className="ig-card" aria-labelledby="ig-essay-title">
-                  <div className="ig-section-heading"><div><p className="ig-step">Bước 2</p><h2 id="ig-essay-title">Bài viết của học viên</h2></div><span>{TASK_LABELS[essay.taskType] || essay.taskType || '—'}</span></div>
+              <div className={styles.content}>
+                <section className={styles.card} aria-labelledby="ig-essay-title">
+                  <div className={styles.sectionHeading}><div><p className={styles.step}>Bước 2</p><h2 id="ig-essay-title">Bài viết của học viên</h2></div><span>{TASK_LABELS[essay.taskType] || essay.taskType || '—'}</span></div>
                   <EssayText text={essay.essayText} mistakes={mistakes} />
                 </section>
-                <section className="ig-card" aria-labelledby="ig-ai-title">
-                  <div className="ig-section-heading"><div><p className="ig-step">Bước 3</p><h2 id="ig-ai-title">Phân tích AI</h2></div><span className="ig-readonly">Chỉ đọc</span></div>
+                <section className={styles.card} aria-labelledby="ig-ai-title">
+                  <div className={styles.sectionHeading}><div><p className={styles.step}>Bước 3</p><h2 id="ig-ai-title">Phân tích AI</h2></div><span className={styles.readonlyBadge}>Chỉ đọc</span></div>
                   <FeedbackPreview feedback={feedback?.feedbackJson || null} />
                 </section>
               </div>
