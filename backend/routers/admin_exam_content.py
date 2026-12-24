@@ -161,7 +161,7 @@ async def list_exam_content(
     """Papers across all three libraries with level + classes, filterable."""
     await require_admin(authorization)
 
-    def _load():
+    def _list_exam_content_sync():
         try:
             res = svc.list_exam_content(
                 kind, course_level, cohort_id, exam_only, is_public,
@@ -180,7 +180,7 @@ async def list_exam_content(
         except ValueError as e:
             raise HTTPException(422, str(e))
 
-    return await asyncio.to_thread(_load)
+    return await asyncio.to_thread(_list_exam_content_sync)
 
 
 @router.get("/page", response_model=ExamContentPageResponse)
@@ -199,7 +199,7 @@ async def list_exam_content_page(
     """Bounded catalog page. Legacy list callers retain the full response."""
     await require_admin(authorization)
 
-    def _load():
+    def _list_exam_content_page_sync():
         try:
             res = svc.list_exam_content(
                 kind, course_level, cohort_id, exam_only, is_public,
@@ -216,7 +216,7 @@ async def list_exam_content_page(
         except (svc.UnknownKindError, ValueError) as e:
             raise HTTPException(422, str(e))
 
-    return await asyncio.to_thread(_load)
+    return await asyncio.to_thread(_list_exam_content_page_sync)
 
 
 @router.patch("/{kind}/{content_id}/visibility", response_model=PaperPolicyReceipt)
