@@ -111,15 +111,36 @@ def is_unique_violation(exc: Exception) -> bool:
     return "23505" in msg or "duplicate key" in msg.lower()
 
 
-def _is_code_collision(exc: Exception) -> bool:
-    """A 23505 caused by the `code` column. When Postgres names the key
-    (`Key (col)=(...)`) and it is some other column, regenerating codes cannot
-    help, so it is not treated as a collision."""
+def _error_detail(exc: Exception) -> str:
+    return " ".join(
+        str(part)
+        for part in (getattr(exc, "details", None), getattr(exc, "message", None), exc)
+        if part
+    )
+
+
+def is_id_collision(exc: Exception) -> bool:
+    """True when a Postgres 23505 specifically names the `id` primary key column."""
     if not is_unique_violation(exc):
         return False
-    detail = " ".join(
-        str(part) for part in (getattr(exc, "details", None), getattr(exc, "message", None), exc) if part
-    )
+    detail = _error_detail(exc)
+    if re.search(r"Key\s*\(\s*id\s*\)\s*=", detail, re.IGNORECASE):
+        return True
+    if "access_codes_pkey" in detail.lower() and "Key (" not in detail:
+        return True
+    return False
+
+
+def _is_code_collision(exc: Exception) -> bool:
+    """A 23505 caused by the `code` column. When Postgres names the key
+    (`Key (col)=(...)`) or the `access_codes_pkey` constraint and it is some
+    other column, regenerating codes cannot help, so it is not treated as a
+    collision."""
+    if not is_unique_violation(exc):
+        return False
+    if is_id_collision(exc):
+        return False
+    detail = _error_detail(exc)
     if "Key (" in detail and "Key (code)" not in detail:
         return False
     return True

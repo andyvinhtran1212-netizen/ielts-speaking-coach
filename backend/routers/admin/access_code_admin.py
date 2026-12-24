@@ -7,6 +7,8 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from typing import Any
+import uuid
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 from database import supabase_admin
@@ -18,8 +20,11 @@ from services.access_code_gen import (
     generate_access_code,
     insert_one_with_unique_code,
     insert_with_unique_codes,
+    is_id_collision,
+    is_unique_violation,
     normalize_access_code,
 )
+from services.errors import clip_user_value
 from services import staff_guard, staff_security
 from services.access_code_permissions import (
     get_completed_session_counts,
@@ -591,6 +596,206 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# ── Idempotent issuance replay (916 / D-1188) ─────────────────────────────────
+
+_REPLAY_ID_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://averlearning.com/access-code-issuance-replay/v1")
+_REPLAY_AUDIT_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://averlearning.com/access-code-audit-replay/v1")
+
+
+def _derive_issuance_id(
+    admin_id: str | None,
+    route_name: str,
+    client_request_id: uuid.UUID,
+    source_code_id: str | None = None,
+) -> str:
+    if not admin_id:
+        raise HTTPException(
+            403,
+            "Không xác định được quản trị viên cho yêu cầu có mã chống trùng.",
+        )
+    return str(uuid.uuid5(_REPLAY_ID_NS, f"{route_name}|{admin_id}|{source_code_id or ''}|{client_request_id}"))
+
+
+def _derive_audit_id(code_id: str | None, action: str) -> str | None:
+    if not code_id:
+        return None
+    return str(uuid.uuid5(_REPLAY_AUDIT_NS, f"{code_id}|{action}"))
+
+
+def _parse_instant(value: Any) -> tuple[bool, datetime | None]:
+    if value is None or value == "":
+        return True, None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return True, None
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return False, None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return True, dt.astimezone(timezone.utc)
+
+
+def _permissions_set(perms: Any) -> frozenset[str]:
+    return frozenset(str(item) for item in (perms or ["all"]))
+
+
+def _replay_conflict(existing_code: str | None, detail: str) -> HTTPException:
+    label = clip_user_value(existing_code) if existing_code else "(không rõ)"
+    return HTTPException(409, {
+        "error_code": "client_request_id_conflict",
+        "code": existing_code,
+        "message": f"{detail} Mã đã cấp cho yêu cầu này: {label}. Hãy kiểm tra mã đó trước khi tạo mã mới.",
+    })
+
+
+def _replay_revoked(existing_code: str | None) -> HTTPException:
+    label = clip_user_value(existing_code) if existing_code else "(không rõ)"
+    return HTTPException(409, {
+        "error_code": "client_request_id_revoked",
+        "code": existing_code,
+        "message": f"Mã {label} của yêu cầu trước đã bị thu hồi. Hãy gửi yêu cầu mới để cấp mã khác.",
+    })
+
+
+def _replay_assignment_removed(existing_code: str | None) -> HTTPException:
+    label = clip_user_value(existing_code) if existing_code else "(không rõ)"
+    return HTTPException(409, {
+        "error_code": "assignment_removed",
+        "code": existing_code,
+        "message": (
+            f"Người dùng đã được gỡ khỏi mã {label}. "
+            "Không tự gán lại; hãy kiểm tra mã trước khi cấp mới."
+        ),
+    })
+
+
+def _find_code_by_id(code_id: str) -> dict | None:
+    rows = (
+        supabase_admin.table("access_codes").select("*")
+        .eq("id", code_id).limit(1).execute().data
+    ) or []
+    return rows[0] if rows else None
+
+
+def _match_issued_code_content(
+    existing: dict,
+    expected: dict,
+    *,
+    check_permissions: bool = True,
+    check_grant_days: bool = True,
+    check_grant_credits: bool = True,
+) -> list[str]:
+    mismatches: list[str] = []
+    if str(existing.get("used_by") or "") != str(expected.get("used_by") or ""):
+        mismatches.append("người nhận")
+    if (existing.get("code_type") or "direct") != (expected.get("code_type") or "direct"):
+        mismatches.append("loại mã")
+    if (existing.get("cohort_id") or None) != (expected.get("cohort_id") or None):
+        mismatches.append("lớp")
+    if check_permissions and _permissions_set(existing.get("permissions")) != _permissions_set(expected.get("permissions")):
+        mismatches.append("quyền")
+    if existing.get("session_limit") != expected.get("session_limit"):
+        mismatches.append("giới hạn lượt")
+    ok_a, exp_a = _parse_instant(existing.get("expires_at"))
+    ok_b, exp_b = _parse_instant(expected.get("expires_at"))
+    if not ok_a or not ok_b or exp_a != exp_b:
+        mismatches.append("hạn dùng")
+    if (existing.get("product_id") or None) != (expected.get("product_id") or None):
+        mismatches.append("sản phẩm")
+    if check_grant_days and existing.get("grant_days") != expected.get("grant_days"):
+        mismatches.append("số ngày khoá")
+    if check_grant_credits and existing.get("grant_credits") != expected.get("grant_credits"):
+        mismatches.append("số lượt chấm")
+    return mismatches
+
+
+def _ensure_assignment_for_replay(
+    code_id: str,
+    user_id: str,
+    admin_id: str | None,
+    reason: str | None,
+    existing_code: str | None,
+) -> None:
+    """Create the assignment ONLY when no row exists for (code_id, user_id).
+    Never upsert: an inactive row means an admin removed the user later (409)."""
+    rows = (
+        supabase_admin.table("user_code_assignments")
+        .select("id, is_active")
+        .eq("code_id", code_id).eq("user_id", user_id)
+        .limit(1).execute().data
+    ) or []
+    if rows:
+        if rows[0].get("is_active") is False:
+            raise _replay_assignment_removed(existing_code)
+        return
+    try:
+        supabase_admin.table("user_code_assignments").insert({
+            "user_id":     user_id,
+            "code_id":     code_id,
+            "is_active":   True,
+            "assigned_at": _now_iso(),
+            "assigned_by": admin_id,
+            "reason":      reason,
+            "revoked_at":  None,
+        }).execute()
+    except Exception as exc:
+        if not is_unique_violation(exc):
+            raise
+        recheck = (
+            supabase_admin.table("user_code_assignments")
+            .select("id, is_active")
+            .eq("code_id", code_id).eq("user_id", user_id)
+            .limit(1).execute().data
+        ) or []
+        if recheck and recheck[0].get("is_active") is False:
+            raise _replay_assignment_removed(existing_code) from None
+
+
+def _maybe_activate_for_replay(user_id: str, new_code: dict) -> None:
+    """Skip activation when account is already active OR already activated with
+    this exact code (then later locked), so replay never unlocks a locked user
+    or overwrites newer permissions."""
+    rows = (
+        supabase_admin.table("users")
+        .select("id, is_active, access_code_used")
+        .eq("id", user_id).limit(1).execute().data
+    ) or []
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy người dùng để kích hoạt")
+    user = rows[0]
+    if user.get("is_active") is True or (
+        new_code.get("code") and user.get("access_code_used") == new_code.get("code")
+    ):
+        return
+    _activate_with_issued_code(user_id, new_code)
+
+
+def _cohort_membership_row(student_id: str, cohort_id: str) -> dict | None:
+    rows = (
+        supabase_admin.table("student_cohort_memberships")
+        .select("id, is_active")
+        .eq("student_id", student_id).eq("cohort_id", cohort_id)
+        .limit(1).execute().data
+    ) or []
+    return rows[0] if rows else None
+
+
+def _resolve_bridge_student(user_id: str) -> tuple[str | None, list[dict]]:
+    linked = (
+        supabase_admin.table("students").select("id, archived_at")
+        .eq("user_id", user_id).limit(20).execute().data
+    ) or []
+    active = [row for row in linked if not row.get("archived_at")]
+    return (active[0]["id"] if active else None), linked
+
+
 def _assign_user_to_code(code_id: str, user_id: str, admin_id: str | None, reason: str | None) -> None:
     """Upsert an ACTIVE user_code_assignment with audit. Mirrors the activation
     upsert (on_conflict user_id,code_id) so re-activating a prior inactive row works."""
@@ -608,7 +813,8 @@ def _assign_user_to_code(code_id: str, user_id: str, admin_id: str | None, reaso
 def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | None,
                            code_type: str = "direct", cohort_id: str | None = None,
                            permissions: list | None = None, session_limit=None,
-                           expires_at=None, product_grant: dict | None = None) -> dict:
+                           expires_at=None, product_grant: dict | None = None,
+                           code_id: str | None = None) -> dict:
     """Create a fresh access code (claimed by user_id) + an active assignment with
     audit. Returns the new code row. Sets is_used/used_by/used_at AT ISSUANCE (the
     code's initial state) — this is the first write, not a mutation of a used code."""
@@ -621,6 +827,8 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
         "code_type":   code_type,
         "cohort_id":   cohort_id,
     }
+    if code_id:
+        row["id"] = code_id
     if session_limit is not None:
         row["session_limit"] = session_limit
     if expires_at is not None:
@@ -631,7 +839,10 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
         row.update(product_grant)
     res, code = insert_one_with_unique_code(lambda: supabase_admin.table("access_codes"), row)
     new_code = (res.data or [{**row, "code": code}])[0]
-    _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+    if code_id:
+        _ensure_assignment_for_replay(new_code["id"], user_id, admin_id, reason, new_code.get("code"))
+    else:
+        _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
     return new_code
 
 
@@ -669,6 +880,19 @@ def _activate_with_issued_code(user_id: str, new_code: dict) -> None:
     try:
         _activate_user_for_code(user_id, new_code["code"], new_code["permissions"])
     except Exception:
+        # 916 Condition 4: another concurrent request may have finished
+        # activating this account with the same code. Re-read before revoking
+        # so a transient failure on one request cannot revoke a live grant.
+        try:
+            cur = (
+                supabase_admin.table("users")
+                .select("access_code_used")
+                .eq("id", user_id).limit(1).execute().data
+            ) or []
+        except Exception:
+            cur = []
+        if cur and new_code.get("code") and cur[0].get("access_code_used") == new_code.get("code"):
+            raise
         # Compensate this issuance only: a failed activation must not leave a
         # live grant that a retry could duplicate. Revoke the code first so
         # even a later assignment-cleanup failure cannot keep granting access.
@@ -691,6 +915,10 @@ class ReassignRequest(BaseModel):
 class RefillRequest(BaseModel):
     to_user_id: str | None = None   # default: the code's current redeemer (used_by)
     reason: str | None = None
+    client_request_id: uuid.UUID | None = Field(
+        default=None,
+        description="Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại",
+    )
 
 
 @router.post("/access-codes/{code_id}/reassign")
@@ -768,44 +996,107 @@ async def refill_code(code_id: str, body: RefillRequest,
     admin = await require_admin(authorization)
     admin_id = admin.get("id") if isinstance(admin, dict) else None
 
-    src = (supabase_admin.table("access_codes").select("*").eq("id", code_id).limit(1).execute().data) or []
-    if not src:
-        raise HTTPException(404, "Mã không tồn tại")
-    src = src[0]
-    target = body.to_user_id or src.get("used_by")
-    if not target:
-        raise HTTPException(400, "Không xác định được người dùng để cấp mã mới.")
-    # COURSEACCESS-0055 G04-T06: a refill mirrors type/permissions only; it would
-    # mint a legacy code (empty permissions fall back to ["all"]) with no product
-    # or credits. Refuse until a product-aware refill contract exists.
-    if src.get("product_id"):
-        raise HTTPException(409, {
-            "error_code": "product_code_not_refillable",
-            "message": "Mã gắn sản phẩm không dùng được chức năng cấp lại. Hãy tạo mã mới với sản phẩm.",
-        })
-    # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
-    await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
+    derived_id: str | None = None
+    replayed = False
+    existing: dict | None = None
+    if body.client_request_id is not None:
+        derived_id = _derive_issuance_id(
+            admin_id, "refill", body.client_request_id, source_code_id=code_id,
+        )
+        # 916 Condition 2: look up by derived id BEFORE archived-cohort / product checks.
+        existing = await asyncio.to_thread(_find_code_by_id, derived_id)
 
-    new_code = _issue_code_and_assign(
-        user_id=target, admin_id=admin_id, reason=body.reason,
-        code_type=src.get("code_type") or "direct", cohort_id=src.get("cohort_id"),
-        permissions=src.get("permissions"), session_limit=src.get("session_limit"),
-        expires_at=src.get("expires_at"),
-    )
-    _activate_with_issued_code(target, new_code)   # W-03 — usable grant (may be a new user)
+    src_row = await asyncio.to_thread(_find_code_by_id, code_id)
+    if existing is None:
+        if not src_row:
+            raise HTTPException(404, "Mã không tồn tại")
+        src = src_row
+        target = body.to_user_id or src.get("used_by")
+        if not target:
+            raise HTTPException(400, "Không xác định được người dùng để cấp mã mới.")
+        # COURSEACCESS-0055 G04-T06: a refill mirrors type/permissions only; it would
+        # mint a legacy code (empty permissions fall back to ["all"]) with no product
+        # or credits. Refuse until a product-aware refill contract exists.
+        if src.get("product_id"):
+            raise HTTPException(409, {
+                "error_code": "product_code_not_refillable",
+                "message": "Mã gắn sản phẩm không dùng được chức năng cấp lại. Hãy tạo mã mới với sản phẩm.",
+            })
+        # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
+        await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
+
+        try:
+            new_code = _issue_code_and_assign(
+                user_id=target, admin_id=admin_id, reason=body.reason,
+                code_type=src.get("code_type") or "direct", cohort_id=src.get("cohort_id"),
+                permissions=src.get("permissions"), session_limit=src.get("session_limit"),
+                expires_at=src.get("expires_at"),
+                code_id=derived_id,
+            )
+        except Exception as exc:
+            if derived_id and is_id_collision(exc):
+                existing = await asyncio.to_thread(_find_code_by_id, derived_id)
+                if existing is None:
+                    raise
+            else:
+                raise
+
+    if existing is not None:
+        replayed = True
+        if existing.get("is_revoked"):
+            raise _replay_revoked(existing.get("code"))
+        target = body.to_user_id or (src_row.get("used_by") if src_row else existing.get("used_by"))
+        if src_row:
+            expected = {
+                "used_by": target,
+                "code_type": src_row.get("code_type") or "direct",
+                "cohort_id": src_row.get("cohort_id"),
+                "permissions": src_row.get("permissions"),
+                "session_limit": src_row.get("session_limit"),
+                "expires_at": src_row.get("expires_at"),
+                "product_id": src_row.get("product_id"),
+                "grant_days": src_row.get("grant_days"),
+                "grant_credits": src_row.get("grant_credits"),
+            }
+            mismatches = _match_issued_code_content(existing, expected)
+            if mismatches:
+                raise _replay_conflict(
+                    existing.get("code"),
+                    f"Yêu cầu gửi lại không khớp nội dung mã đã cấp ({', '.join(mismatches)}).",
+                )
+        elif target and str(existing.get("used_by") or "") != str(target):
+            raise _replay_conflict(
+                existing.get("code"),
+                "Yêu cầu gửi lại không khớp người nhận của mã đã cấp.",
+            )
+        target = existing.get("used_by") or target
+        new_code = existing
+        await asyncio.to_thread(
+            _ensure_assignment_for_replay,
+            new_code["id"], target, admin_id, body.reason, new_code.get("code"),
+        )
+        await asyncio.to_thread(_maybe_activate_for_replay, target, new_code)
+    else:
+        _activate_with_issued_code(target, new_code)   # W-03 — usable grant (may be a new user)
+
     # Audit both the refill on the source code and the creation of the new code.
     _audit_entitlement(
         admin_id, "refill", code_id, target_user_id=target,
         after={"new_code_id": new_code.get("id"), "new_code": new_code.get("code")},
+        audit_id=_derive_audit_id(new_code.get("id"), "refill") if derived_id else None,
     )
     _audit_entitlement(
         admin_id, "create", new_code.get("id"), target_user_id=target,
         after={"permissions": new_code.get("permissions"),
                "session_limit": new_code.get("session_limit"),
                "via": "refill", "source_code_id": code_id},
+        audit_id=_derive_audit_id(new_code.get("id"), "create") if derived_id else None,
     )
-    return {"ok": True, "user_id": target,
-            "new_code": new_code.get("code"), "new_code_id": new_code.get("id")}
+    response = {"ok": True, "user_id": target,
+                "new_code": new_code.get("code"), "new_code_id": new_code.get("id")}
+    if replayed:
+        response["replayed"] = True
+    return response
 
 
 class GenerateAndAssignRequest(BaseModel):
@@ -819,6 +1110,10 @@ class GenerateAndAssignRequest(BaseModel):
     product_id:    str | None = Field(default=None, description="UUID course_products (class/repractice)")
     grant_days:    int | None = Field(default=None, ge=1, le=3650)
     grant_credits: int | None = Field(default=None, ge=0, le=100000)
+    client_request_id: uuid.UUID | None = Field(
+        default=None,
+        description="Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại",
+    )
 
 
 @router.post("/access-codes/generate-and-assign")
@@ -836,112 +1131,231 @@ async def generate_and_assign_code(
     admin = await require_admin(authorization)
     actor = _actor_id(admin)
 
-    # Same validation as POST /generate so the combos can't drift.
-    try:
-        validate_permissions_or_raise(body.permissions)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    _validate_code_type_combo(body.code_type, body.cohort_id)
-    product_grant = await asyncio.to_thread(
-        resolve_product_code_grant,
-        body.product_id, body.grant_days, body.grant_credits, body.cohort_id)
+    derived_id: str | None = None
+    existing: dict | None = None
+    replayed = False
+    if body.client_request_id is not None:
+        derived_id = _derive_issuance_id(actor, "generate_and_assign", body.client_request_id)
+        # 916 Condition 2: look up by derived id BEFORE already_has_course,
+        # archived-student, archived-cohort, or removed-product checks.
+        existing = await asyncio.to_thread(_find_code_by_id, derived_id)
 
-    # Target must be a real user row.
-    target = (
-        supabase_admin.table("users").select("id").eq("id", body.user_id).limit(1).execute().data
-    ) or []
-    if not target:
-        raise HTTPException(404, "Không tìm thấy người dùng")
-
-    if product_grant:
-        # FR-009 for the admin path too: no second entitlement for a course the
-        # learner already holds (only live ``entitlements`` rows count).
-        from services import entitlements as _entitlements
-        products = await asyncio.to_thread(
-            _entitlements.fetch_products, [product_grant["product_id"]])
-        product = products.get(product_grant["product_id"])
-        if not product:
-            # Archived/deleted between validation and now: say so before any write.
-            raise HTTPException(422, {"error_code": "product_not_found",
-                                      "message": "Sản phẩm của mã không còn tồn tại."})
-        if await asyncio.to_thread(
-                _entitlements.has_course_entitlement, body.user_id, product["course_id"]):
-            raise HTTPException(409, {"error_code": "already_has_course",
-                                      "message": "Người này đã có khoá này."})
-
-    # STUDENTARCHIVE-0029: resolve the class bridge's roster row BEFORE minting.
-    # An archived profile cannot rejoin a class (migration 326 guard), so refuse
-    # with 409 and mint no code instead of issuing it and logging a warning.
     bridge_student_id: str | None = None
-    if body.cohort_id:
-        linked = (
-            supabase_admin.table("students").select("id, archived_at")
-            .eq("user_id", body.user_id).limit(20).execute().data
+    if existing is None:
+        # Same validation as POST /generate so the combos can't drift.
+        try:
+            validate_permissions_or_raise(body.permissions)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        _validate_code_type_combo(body.code_type, body.cohort_id)
+        product_grant = await asyncio.to_thread(
+            resolve_product_code_grant,
+            body.product_id, body.grant_days, body.grant_credits, body.cohort_id)
+
+        # Target must be a real user row.
+        target = (
+            supabase_admin.table("users").select("id").eq("id", body.user_id).limit(1).execute().data
         ) or []
-        active = [row for row in linked if not row.get("archived_at")]
-        if linked and not active:
-            raise student_archived_error([row["id"] for row in linked if row.get("id")])
-        bridge_student_id = active[0]["id"] if active else None
-        # CLASSARCHIVE-0030 W6, after the 0029 check (student_archived first).
-        await _refuse_archived_cohort(body.cohort_id, context="generate-and-assign")
+        if not target:
+            raise HTTPException(404, "Không tìm thấy người dùng")
 
-    try:
-        new_code = _issue_code_and_assign(
-            user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
-            code_type=body.code_type, cohort_id=body.cohort_id,
-            permissions=product_grant.get("permissions", body.permissions),
-            session_limit=body.session_limit, expires_at=body.expires_at,
-            product_grant=product_grant,
-        )
-    except Exception as exc:
-        # Migration 511 (FR-009): the grant trigger refused under the learner's lock
-        # because another code of the same course landed first; no code was created.
-        if product_grant and "already_has_course" in str(exc):
-            raise HTTPException(409, {"error_code": "already_has_course",
-                                      "message": "Người này đã có khoá này."}) from None
-        # A deadlock or lock timeout against a concurrent grant of the same learner is
-        # retryable: PostgreSQL rolled the statement back, so no code was created.
-        if product_grant and ("40P01" in str(exc) or "55P03" in str(exc)):
-            raise HTTPException(503, {"error_code": "grant_conflict",
-                                      "message": "Có thao tác cấp quyền khác đang chạy cho người này. Thử lại sau vài giây."},
-                                headers={"Retry-After": "2"}) from None
-        raise
+        if product_grant:
+            # FR-009 for the admin path too: no second entitlement for a course the
+            # learner already holds (only live ``entitlements`` rows count).
+            from services import entitlements as _entitlements
+            products = await asyncio.to_thread(
+                _entitlements.fetch_products, [product_grant["product_id"]])
+            product = products.get(product_grant["product_id"])
+            if not product:
+                # Archived/deleted between validation and now: say so before any write.
+                raise HTTPException(422, {"error_code": "product_not_found",
+                                          "message": "Sản phẩm của mã không còn tồn tại."})
+            if await asyncio.to_thread(
+                    _entitlements.has_course_entitlement, body.user_id, product["course_id"]):
+                raise HTTPException(409, {"error_code": "already_has_course",
+                                          "message": "Người này đã có khoá này."})
 
-    _activate_with_issued_code(body.user_id, new_code)
+        # STUDENTARCHIVE-0029: resolve the class bridge's roster row BEFORE minting.
+        # An archived profile cannot rejoin a class (migration 326 guard), so refuse
+        # with 409 and mint no code instead of issuing it and logging a warning.
+        if body.cohort_id:
+            linked = (
+                supabase_admin.table("students").select("id, archived_at")
+                .eq("user_id", body.user_id).limit(20).execute().data
+            ) or []
+            active = [row for row in linked if not row.get("archived_at")]
+            if linked and not active:
+                raise student_archived_error([row["id"] for row in linked if row.get("id")])
+            bridge_student_id = active[0]["id"] if active else None
+            # CLASSARCHIVE-0030 W6, after the 0029 check (student_archived first).
+            await _refuse_archived_cohort(body.cohort_id, context="generate-and-assign")
 
-    # A direct cohort-linked code adds that class membership without revoking
-    # any class the learner already attends. Entitlement remains independent.
+        try:
+            new_code = _issue_code_and_assign(
+                user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
+                code_type=body.code_type, cohort_id=body.cohort_id,
+                permissions=product_grant.get("permissions", body.permissions),
+                session_limit=body.session_limit, expires_at=body.expires_at,
+                product_grant=product_grant,
+                code_id=derived_id,
+            )
+        except Exception as exc:
+            if derived_id and is_id_collision(exc):
+                existing = await asyncio.to_thread(_find_code_by_id, derived_id)
+                if existing is None:
+                    raise
+            else:
+                # Migration 511 (FR-009): the grant trigger refused under the learner's lock
+                # because another code of the same course landed first; no code was created.
+                if product_grant and "already_has_course" in str(exc):
+                    raise HTTPException(409, {"error_code": "already_has_course",
+                                              "message": "Người này đã có khoá này."}) from None
+                # A deadlock or lock timeout against a concurrent grant of the same learner is
+                # retryable: PostgreSQL rolled the statement back, so no code was created.
+                if product_grant and ("40P01" in str(exc) or "55P03" in str(exc)):
+                    raise HTTPException(503, {"error_code": "grant_conflict",
+                                              "message": "Có thao tác cấp quyền khác đang chạy cho người này. Thử lại sau vài giây."},
+                                        headers={"Retry-After": "2"}) from None
+                raise
+
     cohort_joined = False
     cohort_join_reason: str | None = None
     backfill = {"backfilled": 0, "backfill_failed": False, "backfill_partial": False}
-    if body.cohort_id:
-        if not bridge_student_id:
-            cohort_join_reason = "no_student_profile"
-        else:
+
+    if existing is not None:
+        replayed = True
+        if existing.get("is_revoked"):
+            raise _replay_revoked(existing.get("code"))
+        product_resolved: dict | None = None
+        if body.product_id and existing.get("product_id") == body.product_id:
             try:
-                await asyncio.to_thread(
-                    add_student,
-                    supabase_admin,
-                    student_id=bridge_student_id,
-                    cohort_id=body.cohort_id,
-                    added_by=actor,
+                product_resolved = await asyncio.to_thread(
+                    resolve_product_code_grant,
+                    body.product_id, body.grant_days, body.grant_credits, body.cohort_id,
                 )
-                cohort_joined = True
-            except Exception as exc:  # noqa: BLE001
-                if is_student_archived_error(exc):
-                    cohort_join_reason = "student_archived"
-                elif is_cohort_archived_error(exc):
-                    cohort_join_reason = "cohort_archived"
-                else:
+            except HTTPException:
+                # Product may have been archived/removed after the first write succeeded.
+                product_resolved = None
+        expected = {
+            "used_by": body.user_id,
+            "code_type": body.code_type,
+            "cohort_id": body.cohort_id,
+            "permissions": (
+                product_resolved.get("permissions", body.permissions)
+                if product_resolved else body.permissions
+            ),
+            "session_limit": body.session_limit,
+            "expires_at": body.expires_at,
+            "product_id": body.product_id,
+            "grant_days": (
+                product_resolved.get("grant_days") if product_resolved else body.grant_days
+            ),
+            "grant_credits": (
+                product_resolved.get("grant_credits") if product_resolved else body.grant_credits
+            ),
+        }
+        product_removed = bool(
+            body.product_id and existing.get("product_id") == body.product_id and not product_resolved
+        )
+        mismatches = _match_issued_code_content(
+            existing,
+            expected,
+            check_permissions=not product_removed,
+            check_grant_days=not product_removed or body.grant_days is not None,
+            check_grant_credits=not product_removed or body.grant_credits is not None,
+        )
+        if mismatches:
+            raise _replay_conflict(
+                existing.get("code"),
+                f"Yêu cầu gửi lại không khớp nội dung mã đã cấp ({', '.join(mismatches)}).",
+            )
+        new_code = existing
+        await asyncio.to_thread(
+            _ensure_assignment_for_replay,
+            new_code["id"], body.user_id, actor, "admin tạo + gán trực tiếp", new_code.get("code"),
+        )
+        await asyncio.to_thread(_maybe_activate_for_replay, body.user_id, new_code)
+
+        if body.cohort_id:
+            bridge_student_id, linked = await asyncio.to_thread(_resolve_bridge_student, body.user_id)
+            if not bridge_student_id:
+                cohort_join_reason = "student_archived" if linked else "no_student_profile"
+            else:
+                try:
+                    membership = await asyncio.to_thread(
+                        _cohort_membership_row, bridge_student_id, body.cohort_id,
+                    )
+                except Exception as exc:  # noqa: BLE001
                     cohort_join_reason = "join_failed"
-                logger.warning(
-                    "[admin] cohort bridge failed for user=%s code=%s reason=%s err=%s",
-                    body.user_id, new_code.get("id"), cohort_join_reason, exc.__class__.__name__,
-                )
-            if cohort_joined:
-                backfill = await safe_backfill_late_joiner(
-                    supabase_admin, body.cohort_id, [bridge_student_id],
-                )
+                    logger.warning(
+                        "[admin] cohort membership check failed on replay user=%s code=%s err=%s",
+                        body.user_id, new_code.get("id"), exc.__class__.__name__,
+                    )
+                else:
+                    if membership is not None:
+                        if membership.get("is_active") is True:
+                            cohort_joined = True
+                        else:
+                            # 916 Condition 3: learner previously left / was removed; never re-add.
+                            cohort_join_reason = "left_cohort"
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                add_student,
+                                supabase_admin,
+                                student_id=bridge_student_id,
+                                cohort_id=body.cohort_id,
+                                added_by=actor,
+                            )
+                            cohort_joined = True
+                        except Exception as exc:  # noqa: BLE001
+                            if is_student_archived_error(exc):
+                                cohort_join_reason = "student_archived"
+                            elif is_cohort_archived_error(exc):
+                                cohort_join_reason = "cohort_archived"
+                            else:
+                                cohort_join_reason = "join_failed"
+                            logger.warning(
+                                "[admin] cohort bridge failed for user=%s code=%s reason=%s err=%s",
+                                body.user_id, new_code.get("id"), cohort_join_reason, exc.__class__.__name__,
+                            )
+                        if cohort_joined:
+                            backfill = await safe_backfill_late_joiner(
+                                supabase_admin, body.cohort_id, [bridge_student_id],
+                            )
+    else:
+        _activate_with_issued_code(body.user_id, new_code)
+
+        # A direct cohort-linked code adds that class membership without revoking
+        # any class the learner already attends. Entitlement remains independent.
+        if body.cohort_id:
+            if not bridge_student_id:
+                cohort_join_reason = "no_student_profile"
+            else:
+                try:
+                    await asyncio.to_thread(
+                        add_student,
+                        supabase_admin,
+                        student_id=bridge_student_id,
+                        cohort_id=body.cohort_id,
+                        added_by=actor,
+                    )
+                    cohort_joined = True
+                except Exception as exc:  # noqa: BLE001
+                    if is_student_archived_error(exc):
+                        cohort_join_reason = "student_archived"
+                    elif is_cohort_archived_error(exc):
+                        cohort_join_reason = "cohort_archived"
+                    else:
+                        cohort_join_reason = "join_failed"
+                    logger.warning(
+                        "[admin] cohort bridge failed for user=%s code=%s reason=%s err=%s",
+                        body.user_id, new_code.get("id"), cohort_join_reason, exc.__class__.__name__,
+                    )
+                if cohort_joined:
+                    backfill = await safe_backfill_late_joiner(
+                        supabase_admin, body.cohort_id, [bridge_student_id],
+                    )
 
     _audit_entitlement(
         actor, "create", new_code.get("id"), target_user_id=body.user_id,
@@ -953,6 +1367,7 @@ async def generate_and_assign_code(
                "product_id":    new_code.get("product_id"),
                "grant_credits": new_code.get("grant_credits"),
                "via":           "generate-and-assign"},
+        audit_id=_derive_audit_id(new_code.get("id"), "create") if derived_id else None,
     )
     response = {"ok": True, "user_id": body.user_id,
                 "code": new_code.get("code"), "code_id": new_code.get("id")}
@@ -964,6 +1379,8 @@ async def generate_and_assign_code(
             "backfill_failed": bool(backfill.get("backfill_failed")),
             "backfill_partial": bool(backfill.get("backfill_partial")),
         })
+    if replayed:
+        response["replayed"] = True
     return response
 
 

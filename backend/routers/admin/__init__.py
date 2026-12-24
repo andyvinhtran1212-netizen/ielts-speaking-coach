@@ -45,7 +45,7 @@ from services.class_membership_service import active_memberships_for_students, a
 from services import admin_dashboard, ai_usage_logger, class_archive_service, test_data_visibility
 from services.student_service import student_archived_error
 from services.access_code_gen import (
-    generate_access_code, insert_one_with_unique_code, insert_with_unique_codes,
+    generate_access_code, insert_one_with_unique_code, insert_with_unique_codes, is_unique_violation,
 )
 from services import staff_guard, staff_security
 from services.request_context import current_request_id
@@ -141,20 +141,27 @@ def _audit_entitlement(
     target_user_id: str | None = None,
     before: dict | None = None,
     after: dict | None = None,
+    audit_id: str | None = None,
 ) -> None:
     """Append one row to access_code_audit. BEST-EFFORT: never raises — a logging
     failure must not break the entitlement action it records (the action has
-    already happened by the time this is called)."""
+    already happened by the time this is called). When ``audit_id`` is supplied
+    (idempotent replay), a 23505 duplicate on that id is silently ignored."""
     try:
-        supabase_admin.table("access_code_audit").insert({
+        payload = {
             "actor_user_id":  actor_user_id,
             "action":         action,
             "code_id":        code_id,
             "target_user_id": target_user_id,
             "before":         before,
             "after":          after,
-        }).execute()
+        }
+        if audit_id:
+            payload["id"] = audit_id
+        supabase_admin.table("access_code_audit").insert(payload).execute()
     except Exception as exc:
+        if audit_id and is_unique_violation(exc):
+            return
         logger.warning(
             "access_code_audit insert failed (action=%s code=%s): %s",
             action, code_id, exc,

@@ -4,6 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getAdminAccessCodes } from '@/lib/admin-users-api';
 import {
+  clearPendingIssuance,
+  isDefiniteClientError,
+  issuanceFingerprint,
+  newClientRequestId,
+  readPendingIssuance,
+  savePendingIssuance,
+} from '@/lib/admin-code-replay';
+import {
   activeAssignmentCount,
   codeLedgerState,
   grantCreditsLabel,
@@ -154,6 +162,75 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
     }
   };
 
+  const runRefill = async (code: AccessCode) => {
+    if (mutationBusy) return;
+    const fingerprint = issuanceFingerprint({
+      targetUserId: code.used_by,
+      codeType: code.code_type,
+      cohortId: code.cohort_id,
+      permissions: code.permissions,
+      sessionLimit: code.session_limit,
+      expiresAt: code.expires_at,
+    });
+    const pending = readPendingIssuance(profileId, 'refill', code.id);
+    if (pending?.uncertain && pending.fingerprint !== fingerprint) {
+      setMutationBusy(true);
+      setBanner(null);
+      try {
+        const refreshed = await loadCodes(true);
+        if (refreshed) {
+          clearPendingIssuance(profileId, 'refill', code.id);
+          setBanner({
+            kind: 'error',
+            text: 'Lần trước chưa rõ kết quả. Đã tải lại danh sách mã để bạn kiểm tra trước khi cấp lại với nội dung mới.',
+          });
+        } else {
+          setBanner({
+            kind: 'error',
+            text: 'Lần trước chưa rõ kết quả và chưa tải lại được danh sách mã. Hãy tải lại để kiểm tra trước khi thử lại.',
+          });
+        }
+      } finally {
+        setMutationBusy(false);
+      }
+      return;
+    }
+
+    const clientRequestId = pending && pending.fingerprint === fingerprint
+      ? pending.clientRequestId
+      : newClientRequestId();
+    savePendingIssuance(profileId, 'refill', code.id, {
+      clientRequestId,
+      fingerprint,
+      uncertain: true,
+    });
+
+    setMutationBusy(true);
+    setBanner(null);
+    try {
+      const response = await window.api.post<{ new_code?: string; replayed?: boolean }>(
+        `/admin/access-codes/${encodeURIComponent(code.id)}/refill`,
+        { client_request_id: clientRequestId },
+      );
+      clearPendingIssuance(profileId, 'refill', code.id);
+      const reloaded = await loadCodes(true);
+      const issued = response?.new_code ? ` ${response.new_code}` : '';
+      const success = response?.replayed
+        ? `Mã${issued} đã được cấp từ lần gửi trước (không tạo thêm mã mới).`
+        : 'Đã cấp mã mới.';
+      setBanner(reloaded
+        ? { kind: 'success', text: success }
+        : { kind: 'error', text: `${success} Tuy nhiên chưa tải lại được dữ liệu chuẩn; hãy bấm Tải lại.` });
+    } catch (caught) {
+      if (isDefiniteClientError(caught)) {
+        clearPendingIssuance(profileId, 'refill', code.id);
+      }
+      setBanner({ kind: 'error', text: messageOf(caught) });
+    } finally {
+      setMutationBusy(false);
+    }
+  };
+
   const runConfirm = async () => {
     if (!confirm || mutationBusy) return;
     const current = confirm;
@@ -295,10 +372,7 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
                       title: 'Cấp mã mới',
                       body: `Tạo mã mới sao chép quyền, lớp và giới hạn của ${code.code} cho người dùng hiện tại? Mã cũ được giữ nguyên.`,
                       confirmLabel: 'Cấp mã mới',
-                      run: async () => mutate(
-                        () => window.api.post(`/admin/access-codes/${encodeURIComponent(code.id)}/refill`, {}),
-                        'Đã cấp mã mới.',
-                      ),
+                      run: async () => runRefill(code),
                     }),
                   },
                   // FR-055: revoking an unused code is the menu's last item.

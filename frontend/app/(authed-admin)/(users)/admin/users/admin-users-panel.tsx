@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getAdminUsers } from '@/lib/admin-users-api';
+import { getAdminAccessCodes, getAdminUsers } from '@/lib/admin-users-api';
+import {
+  clearPendingIssuance,
+  isDefiniteClientError,
+  issuanceFingerprint,
+  newClientRequestId,
+  readPendingIssuance,
+  savePendingIssuance,
+} from '@/lib/admin-code-replay';
 import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
@@ -35,8 +43,9 @@ import {
 
 type GenerateAndAssignResponse = {
   code?: string;
+  replayed?: boolean;
   cohort_joined?: boolean;
-  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'join_failed' | null;
+  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'left_cohort' | 'join_failed' | null;
   backfilled?: number;
   backfill_failed?: boolean;
   backfill_partial?: boolean;
@@ -47,10 +56,14 @@ function generateAssignBanner(
   reloaded: boolean,
 ): Banner {
   const code = response?.code || '';
+  const replayed = response?.replayed === true;
   const reloadSuffix = reloaded ? '' : ' (chưa tải lại được dữ liệu chuẩn.)';
   if (response?.cohort_joined === true) {
+    const baseText = replayed
+      ? `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới), đã ở trong lớp.`
+      : `Đã tạo và gán mã ${code}, đã thêm vào lớp.`;
     const outcome = formatLateJoinerAssignBanner(
-      `Đã tạo và gán mã ${code}, đã thêm vào lớp.`,
+      baseText,
       response,
     ) as { kind: 'success' | 'warning'; text: string };
     // admin-user-ui StatusBanner supports 'success' | 'error' (role='alert' for non-success).
@@ -59,17 +72,27 @@ function generateAssignBanner(
       : { kind: 'error', text: `${outcome.text}${reloadSuffix}` };
   }
   if (response?.cohort_joined === false) {
+    const prefix = replayed
+      ? `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới)`
+      : `Đã tạo và gán mã ${code}`;
     const reasonText = response.cohort_join_reason === 'no_student_profile'
-      ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
+      ? `${prefix}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
       : response.cohort_join_reason === 'student_archived'
-        ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
+        ? `${prefix}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
         : response.cohort_join_reason === 'cohort_archived'
-          ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
-          : `Đã tạo và gán mã ${code}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
+          ? `${prefix}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
+          : response.cohort_join_reason === 'left_cohort'
+            ? `${prefix}; học viên đã rời lớp nên không tự thêm lại.`
+            : `${prefix}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
     return {
       kind: 'error',
       text: `${reasonText}${reloadSuffix}`,
     };
+  }
+  if (replayed) {
+    return reloaded
+      ? { kind: 'success', text: `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới).` }
+      : { kind: 'error', text: `Mã ${code} đã được cấp từ lần gửi trước nhưng chưa tải lại được dữ liệu chuẩn.` };
   }
   return reloaded
     ? { kind: 'success', text: `Đã tạo và gán mã ${code} cho người dùng.` }
@@ -359,6 +382,49 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       setGenerate({ ...generate, error: messageOf(caught) });
       return;
     }
+    const fingerprint = issuanceFingerprint({
+      targetUserId: generate.user.id,
+      codeType: generate.codeType,
+      cohortId: generate.cohortId || null,
+      permissions: generate.permissions,
+      sessionLimit: validation.sessionLimit,
+      expiresAt,
+    });
+    const pending = readPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+    if (pending?.uncertain && pending.fingerprint !== fingerprint) {
+      setMutationBusy(true);
+      try {
+        const [codesRefreshed] = await Promise.all([
+          getAdminAccessCodes().then(() => true).catch(() => false),
+          loadUsers(true),
+        ]);
+        if (codesRefreshed) {
+          clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+          setGenerate({
+            ...generate,
+            error: 'Lần trước chưa rõ kết quả. Đã tải lại danh sách mã để bạn kiểm tra trước khi gửi nội dung mới.',
+          });
+        } else {
+          setGenerate({
+            ...generate,
+            error: 'Lần trước chưa rõ kết quả và chưa tải lại được danh sách mã. Hãy tải lại trước khi đổi nội dung.',
+          });
+        }
+      } finally {
+        setMutationBusy(false);
+      }
+      return;
+    }
+
+    const clientRequestId = pending && pending.fingerprint === fingerprint
+      ? pending.clientRequestId
+      : newClientRequestId();
+    savePendingIssuance(profileId, 'generate_and_assign', generate.user.id, {
+      clientRequestId,
+      fingerprint,
+      uncertain: true,
+    });
+
     setMutationBusy(true);
     try {
       const response = await window.api.post<GenerateAndAssignResponse>('/admin/access-codes/generate-and-assign', {
@@ -368,11 +434,16 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         cohort_id: generate.cohortId || null,
         session_limit: validation.sessionLimit,
         expires_at: expiresAt,
+        client_request_id: clientRequestId,
       });
+      clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
       const reloaded = await loadUsers(true);
       setGenerate(null);
       setBanner(generateAssignBanner(response, reloaded));
     } catch (caught) {
+      if (isDefiniteClientError(caught)) {
+        clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+      }
       setGenerate({ ...generate, error: messageOf(caught) });
     } finally {
       setMutationBusy(false);
