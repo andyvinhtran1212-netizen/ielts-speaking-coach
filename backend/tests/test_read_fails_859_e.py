@@ -281,7 +281,10 @@ def test_flashcards_stats_returns_none_on_error_and_zero_when_empty(monkeypatch)
 
 def test_flashcards_vocab_topics_returns_none_on_error_and_false_when_empty(monkeypatch):
     _patch_flashcards(monkeypatch, _DB(fail_tables={"user_vocabulary"}))
-    assert _run(fc_module.list_vocab_topics(authorization="Bearer t"))["has_uncategorized"] is None
+    assert _run(fc_module.list_vocab_topics(authorization="Bearer t")) == {
+        "topics": None,
+        "has_uncategorized": None,
+    }
 
     _patch_flashcards(monkeypatch, _DB())
     assert _run(fc_module.list_vocab_topics(authorization="Bearer t")) == {

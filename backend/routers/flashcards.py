@@ -625,7 +625,7 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
     _require_flashcards_enabled(auth_user["id"])
     sb = _user_sb(_bearer_token(authorization))
 
-    topics: list[str] = []
+    topics: list[str] | None = []
     try:
         # PostgREST has no DISTINCT; pull the column and de-dupe in Python.
         # Safe — total cardinality is small (one row per session topic per user).
@@ -646,6 +646,7 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
         topics.sort()
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics topics failed: %s", e)
+        topics = None
 
     has_uncategorized: bool | None = False
     try:

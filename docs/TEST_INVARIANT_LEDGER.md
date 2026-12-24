@@ -1506,3 +1506,11 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | Retired source check | Replacement (`frontend/tests/react/listening-part-snapback.test.tsx`, renders `ListeningTestSession`) |
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
+
+## Mục 859 (D-1093), part E: a flashcard count that was not read is not "0 thẻ"
+
+The stack cards print the count through one label, so `null` reads "Chưa đọc được số thẻ". Per `TESTPOLICY-0057`, two source regexes were retired:
+
+| Retired source check | Replacement (`frontend/tests/react/read-fails-859-e.test.tsx`, mounts the module) |
+|---|---|
+| `frontend/tests/vocab-module-loader.test.mjs`: the `<p class="lede">${s.card_count} thẻ</p>` line in `autoCard()` and in `manualCard()` | "legacy flashcards.js does not show empty state when auto:all_vocab card_count is null": the four cards show "Chưa đọc được số thẻ", "5 thẻ", "7 thẻ", "Chưa đọc được số thẻ" |

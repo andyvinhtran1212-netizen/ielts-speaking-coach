@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('client-only', () => ({}));
@@ -37,6 +37,9 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 beforeEach(() => {
   mockGetBrowserJson.mockReset();
   mockGetCurrentUser.mockReset();
+  // jsdom has no <dialog> methods.
+  HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
+  HTMLDialogElement.prototype.close = function close() { this.open = false; };
 });
 
 afterEach(() => {
@@ -107,6 +110,19 @@ describe('mục 859 Phần E: UI renders read failures truthfully', () => {
     expect(screen.queryByText('Bạn chưa có thẻ nào')).toBeNull();
   });
 
+  it.each([
+    ['read failed', { topics: null, has_uncategorized: null }, /^Chưa đọc được chủ đề\./],
+    ['no topic yet', { topics: [], has_uncategorized: false }, /^Chưa có chủ đề nào\./],
+  ])('the new-stack dialog: %s', async (_name, payload, message) => {
+    mockGetCurrentUser.mockResolvedValue({ flashcard_enabled: true });
+    mockGetBrowserJson.mockImplementation(async (path: string) => (path === '/api/flashcards/stacks'
+      ? { stacks: [{ id: 'auto:all_vocab', name: 'Tất cả từ vựng', type: 'auto', card_count: 3 }] }
+      : payload));
+    render(<FlashcardStacksV2 />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /Tạo nhóm/ }))[0]);
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
   it('legacy flashcards.js does not show empty state when auto:all_vocab card_count is null', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -120,8 +136,16 @@ describe('mục 859 Phần E: UI renders read failures truthfully', () => {
       }
       if (url === 'https://api.test/api/flashcards/stacks') {
         return new Response(JSON.stringify({
-          stacks: [{ id: 'auto:all_vocab', name: 'Tất cả từ vựng', type: 'auto', card_count: null }],
+          stacks: [
+            { id: 'auto:all_vocab', name: 'Tất cả từ vựng', type: 'auto', card_count: null },
+            { id: 'auto:recent', name: 'Mới lưu', type: 'auto', card_count: 5 },
+            { id: 'm1', name: 'Nhóm riêng', type: 'manual', card_count: 7 },
+            { id: 'm2', name: 'Nhóm lỗi', type: 'manual', card_count: null },
+          ],
         }), { status: 200 });
+      }
+      if (url === 'https://api.test/api/flashcards/vocab-topics') {
+        return new Response(JSON.stringify({ topics: null, has_uncategorized: null }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }));
@@ -130,6 +154,10 @@ describe('mục 859 Phần E: UI renders read failures truthfully', () => {
     try {
       await waitFor(() => expect(container.textContent).toContain('Chưa đọc được số thẻ'));
       expect(container.textContent).not.toContain('Bạn chưa có thẻ flashcard nào.');
+      expect([...container.querySelectorAll('.mode-card .lede')].map((el) => el.textContent))
+        .toEqual(['Chưa đọc được số thẻ', '5 thẻ', '7 thẻ', 'Chưa đọc được số thẻ']);
+      fireEvent.click(container.querySelector('[data-action="open-stack-modal"]')!);
+      await waitFor(() => expect(container.textContent).toContain('Chưa đọc được chủ đề.'));
     } finally {
       handle?.unmount?.();
       container.remove();
