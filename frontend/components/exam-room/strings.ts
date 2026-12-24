@@ -22,6 +22,8 @@ const SHELL_EN = {
   timeElapsed: 'Time used',
   /** Top bar, while disconnected. */
   offlineLabel: 'Offline',
+  /** Added to the offline strip in a mock test. */
+  keepOpen: 'Keep this tab open and do not reload it.',
   reviewTitle: 'Questions',
   closeReview: 'Close',
   /** FR-015 amendment 2: the only action when nothing is secured. */
@@ -44,6 +46,7 @@ const SHELL_VI: ShellStrings = {
   unflag: 'Bỏ đánh dấu',
   timeElapsed: 'Thời gian đã làm',
   offlineLabel: 'Mất mạng',
+  keepOpen: 'Bạn giữ tab này mở và đừng tải lại trang.',
   reviewTitle: 'Danh sách câu',
   closeReview: 'Đóng',
   sessionStay: 'Ở lại làm tiếp',

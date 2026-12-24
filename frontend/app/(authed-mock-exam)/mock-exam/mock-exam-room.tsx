@@ -52,6 +52,8 @@ export interface MockExamRoomProps {
   code: string | null;
   ownerKey: string;
   connection: ConnectionState;
+  /** The browser lost its connection, and no state read has finished since it came back. */
+  rereading?: boolean;
   /** Invigilator collection: waiting for the last save of this section (FR-009). */
   collecting: boolean;
   section: Section | null;
@@ -131,8 +133,6 @@ export const MOCK_ROOM_COPY = {
   } as Record<Exclude<ConnectionState, null>, string>,
   /** A submit is owed and the connection is lost: the page sends it by itself. */
   offlineOwed: 'Connection lost. Your answers are still on this page. Keep this tab open: they will be submitted when the connection returns.',
-  /** Under the frame's own "Connection lost" strip, instead of a second warning saying the same. */
-  offlineKeepOpen: 'Keep this tab open without reloading. Saving and submitting will retry automatically.',
   waitingStart: { en: 'Waiting for the invigilator to start the test…', vi: 'Đang chờ giám thị bắt đầu bài thi…' },
   waitingNext: { en: 'Section submitted. Waiting for the invigilator to open the next section…', vi: 'Đã nộp phần thi. Đang chờ giám thị mở phần tiếp theo…' },
   /** FR-007: the section was closed without a confirmed last save, so nothing here says "submitted". */
@@ -319,7 +319,7 @@ function subscribeOnline(listener: () => void) {
 export function MockExamRoom(props: MockExamRoomProps) {
   const { state, view, outcome } = props;
   const [writingSave, setWritingSave] = useState<ExamRoomSaveStatus>({ state: 'idle' });
-  // While the browser itself is offline the frame shows its own strip (FR-011).
+  // While the browser itself is offline the strip above the bottom bar says it all (FR-011).
   const browserOffline = useSyncExternalStore(subscribeOnline, () => navigator.onLine === false, () => false);
   const micCancelRef = useRef<(() => void) | null>(null);
   const [micCancelSignal, setMicCancelSignal] = useState(0);
@@ -514,6 +514,8 @@ export function MockExamRoom(props: MockExamRoomProps) {
   const index = section ? sections.indexOf(section) : -1;
   const shellResult = shellOutcome(outcome, section);
   const subtitle = section && index >= 0 ? `Section ${index + 1} of ${sections.length}: ${MOCK_ROOM_SECTION_NAMES[section]}` : undefined;
+  // Nothing above the paper either while the page looks at what the server has: only a read that fails is news.
+  const stripSaysIt = props.connection === 'offline' && (browserOffline || Boolean(props.rereading));
   const waiting = !props.canWrite && (props.guardState === 'pending' || props.guardState === 'acquiring');
   const body = (
     <div className={styles.section} data-mock-section={section || ''}>
@@ -527,9 +529,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
         {props.collecting ? <Notice kind="info" lang="en" live="status">{MOCK_ROOM_COPY.collecting}</Notice> : null}
         {outcome?.waitingForConnection
           ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.offlineOwed}</Notice>
-          : props.connection === 'offline' && browserOffline
-            ? <p className={styles.text}>{MOCK_ROOM_COPY.offlineKeepOpen}</p>
-            : props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
+          : props.connection && !stripSaysIt ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
         {props.timerLive && props.remaining > 0 && props.remaining <= 5 * 60
           ? <p className={styles.text} role="note">{MOCK_ROOM_COPY.autoSubmit}</p>
           : null}

@@ -5,7 +5,7 @@
 // renderer affinity, MockHook and `mock-flush` stay in listening-test-session.tsx
 // (FR-002), which passes its state and functions here. Mounted only when
 // `examRoomEnabled('listening')` is true (FR-001).
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { ExamRoomAudioPlayer } from '@/components/exam-room/audio-player';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
@@ -156,8 +156,8 @@ export function listeningAudioStatus(
   return audio.started ? 'Audio paused by the browser' : 'Audio ready';
 }
 
+/** Under an error the player keeps its place, out of sight, as it stood before. */
 function playerState(audio: ListeningRoomAudio): AudioPlayerState {
-  if (audio.error) return 'error';
   if (audio.ended && audio.policy === 'test') return 'locked';
   if (audio.playing) return 'playing';
   return audio.started ? 'paused' : 'ready';
@@ -207,6 +207,14 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const chooserRef = useRef<HTMLElement>(null);
   // The chooser stands at the top of the paper, which may be scrolled away from it.
   useEffect(() => { if (divergenceCount) chooserRef.current?.scrollIntoView?.({ block: 'start' }); }, [divergenceCount]);
+
+  // The failed player is out of reach: a learner standing on one of its buttons goes to the one that helps.
+  const playerRef = useRef<HTMLDivElement>(null);
+  const reloadRef = useRef<HTMLDivElement>(null);
+  const audioFailed = Boolean(audio.error);
+  useLayoutEffect(() => {
+    if (audioFailed && playerRef.current?.contains(document.activeElement)) reloadRef.current?.querySelector('button')?.focus();
+  }, [audioFailed]);
 
   const sections: ExamRoomSection[] = useMemo(() => sectionNums.map((num, index) => {
     const qs = questionsBySection.get(num) ?? [];
@@ -272,7 +280,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       : undefined;
 
   // The compact player has no skip buttons; only a practice recording may have them.
-  const skips = practice && layout === 'compact' && !audio.error;
+  const skips = practice && layout === 'compact';
   const textSizeInPaper = skips && width < 768;
   const textSizeControl = onTextSize ? (
     <label className={`listening-next-text-size ${styles.control}`}>
@@ -287,10 +295,11 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   // Outside the paper's scroll area, so it is always at hand. The <audio> element lives here
   // and this section is never taken down while the room is open: that would stop the sound.
   const player = <section className={`listening-next-room listening-next-player ${styles.player}`} aria-label="Audio controls">
-    {audio.error
-      ? <div className={`ft-audio-error ${styles.audioError}`} role="alert"><span>{audio.error}</span><Button variant="secondary" size="sm" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</Button></div>
-      : <div className={styles.playerMain}><ExamRoomAudioPlayer
+    <div className={styles.playerMain}>
+      {audio.error ? <div ref={reloadRef} className={`ft-audio-error ${styles.audioError}`} role="alert"><span>{audio.error}</span><Button variant="secondary" size="sm" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</Button></div> : null}
+      <div ref={playerRef} className={audio.error ? styles.playerHidden : undefined} inert={audioFailed}><ExamRoomAudioPlayer
         policy={audio.policy}
+        ownsSpaceKey={!audio.error}
         layout={layout}
         title={title}
         state={playerState(audio)}
@@ -308,11 +317,12 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         onSetA={audio.onSetA}
         onSetB={audio.onSetB}
         onClearLoop={audio.onClearLoop}
-      /></div>}
+      /></div>
+    </div>
     <div className={styles.controls}>
       {skips ? <>
-        <button type="button" className={styles.skip} aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => seekBy(-SKIP_SECONDS)}><Icon name="back-10" size={20} /></button>
-        <button type="button" className={styles.skip} aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => seekBy(SKIP_SECONDS)}><Icon name="fwd-10" size={20} /></button>
+        <button type="button" className={styles.skip} disabled={audioFailed} aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => seekBy(-SKIP_SECONDS)}><Icon name="back-10" size={20} /></button>
+        <button type="button" className={styles.skip} disabled={audioFailed} aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => seekBy(SKIP_SECONDS)}><Icon name="fwd-10" size={20} /></button>
       </> : null}
       <label className={`listening-next-volume ${styles.control} ${styles.volume}`}>
         <span className={styles.controlName}>Volume</span>

@@ -30,7 +30,11 @@ function revealFocusedField(strip: HTMLElement) {
 
 type ConnectionState = Parameters<typeof connectionBanner>[0];
 
-export function ConnectionBanner({ state, strings, savedUpTo }: { state: ConnectionState; strings: ExamRoomStrings; savedUpTo: string | null }) {
+export function ConnectionBanner({ state, strings, savedUpTo, keepOpen = false }: {
+  state: ConnectionState; strings: ExamRoomStrings; savedUpTo: string | null;
+  /** In a mock test the page also saves and submits by itself, so it has to stay open (0071 FR-011). */
+  keepOpen?: boolean;
+}) {
   const banner = connectionBanner(state, strings, savedUpTo);
   const ref = useRef<HTMLDivElement>(null);
   const shown = banner != null;
@@ -39,7 +43,7 @@ export function ConnectionBanner({ state, strings, savedUpTo }: { state: Connect
   return (
     <div ref={ref} className={styles.connection} data-connection-banner="">
       <Notice kind={banner.tone === 'warning' ? 'warning' : 'success'} lang={strings.lang === 'en' ? 'en' : 'vi'} live="status">
-        {banner.text}
+        {banner.text}{keepOpen && banner.tone === 'warning' ? ` ${strings.shell.keepOpen}` : ''}
       </Notice>
     </div>
   );

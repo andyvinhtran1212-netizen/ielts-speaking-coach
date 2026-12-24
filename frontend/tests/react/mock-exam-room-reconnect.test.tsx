@@ -416,6 +416,31 @@ it('connection lost in the middle of the section: today\'s notice, and it goes w
   expect(server.sends).toHaveLength(0);
 });
 
+it.each([['it works', true], ['it fails', false]] as const)('back online with a slow state read: nothing above the paper until it ends; %s', async (_name, works) => {
+  const server = fakeServer('reading', 'sequential', 1_500);
+  await open('reading');
+  server.network = false;
+  await fire('offline');
+  await advance(1_000);
+  expect(text()).not.toMatch(/Saving and submitting will retry/);
+  server.network = true;
+  const read = (window as any).api;
+  const now = { ...read };
+  const slow = async (...args: any[]) => {
+    await new Promise((done) => { setTimeout(done, 2_500); });
+    if (!works) throw new TypeError('Failed to fetch');
+    return now.getWith(...args);
+  };
+  Object.assign(read, { get: slow, getWith: slow });
+  await fire('online');
+  await advance(2_000);
+  expect(text()).not.toMatch(/saving and submitting will retry/);
+  Object.assign(read, now);
+  await advance(1_000);
+  if (works) expect(text()).not.toMatch(/saving and submitting will retry/);
+  else expect(text()).toMatch(/Connection lost\. Keep this tab open without reloading; saving and submitting will retry/);
+});
+
 it.each<Skill>(['reading', 'listening'])('%s: "Leave test" asks the paper to save and stay open; the submit at the end locks it', async (section) => {
   fakeServer(section, 'sequential', 10);
   await open(section);

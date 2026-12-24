@@ -448,7 +448,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     />
   ) : null;
 
-  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />;
+  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} keepOpen={embedded || surface === 'mock'} />;
   const head = (
     <>
       <div className={styles.banners}>
