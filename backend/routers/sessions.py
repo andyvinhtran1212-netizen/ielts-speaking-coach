@@ -1062,11 +1062,13 @@ def _load_score_sorted_sessions_sync(
             logger.warning("[sessions] sealed_sitting_ids failed closed in score sort: %s", exc)
             sealed_sittings = set(sitting_ids)
 
-    # No sealed sittings -> single query, identical to legacy score ordering.
+    # No sealed sittings -> single query, legacy score ordering plus ``id`` so ties never
+    # repeat or drop a session between pages.
     if not sealed_sittings:
         res = (
             _base_q("*", count="exact")
             .order(sort_col, desc=sort_desc, nullsfirst=False)
+            .order("id", desc=False)
             .range(offset, offset + page_size - 1)
             .execute()
         )
