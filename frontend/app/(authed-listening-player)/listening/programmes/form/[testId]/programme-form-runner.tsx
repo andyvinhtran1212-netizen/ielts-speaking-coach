@@ -260,17 +260,27 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         replayRef.current = { ...recovered };
         const asked = new Map<number, { local: string; saved: string }>();
         for (const item of migrated.ask) asked.set(item.qNum, { local: item.local, saved: item.saved });
+        // Two on-device answers: the room copy goes out as usual, the other one is asked about.
+        for (const item of migrated.conflict) asked.set(item.qNum, { local: item.local, saved: recovered[item.qNum] ?? item.saved });
         for (const [qNum, item] of plan.ask) asked.set(qNum, item);
         setAsk([...asked].map(([qNum, item]) => ({ qNum, label: questionLabel(questions.find((question) => question.q_num === qNum)) || String(qNum), ...item })));
         store = createProgrammeLocalCopyStore(storage, { ownerKey: userId, attemptId, baseFor: (qNum) => (qNum in baseRef.current ? baseRef.current[qNum] : null) });
       } else {
         store = createProgrammeAnswerDraftStore(localStorage, attemptId);
-        recovered = store.load();
+        // After the room was switched off its unsent answers still wait in the room copy:
+        // bring back those whose base the server still holds; anything typed here wins.
+        recovered = { ...replayFromCopy(safeLocalStorage(), userId, attemptId, restored).resend, ...store.load() };
       }
       const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
         if (!current(scope)) throw new DOMException('Programme scope ended', 'AbortError');
         await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
         if (roomOn) baseRef.current[qNum] = value;
+        else {
+          // Whatever the room copy still holds for this question is older than the answer just saved here.
+          const scopeKey = { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId, attemptKey: attemptId };
+          const held = readLocalCopy(safeLocalStorage(), scopeKey)?.answers[String(qNum)];
+          if (held) removeAckedFromCopy(safeLocalStorage(), { ...scopeKey, entries: [{ q: qNum, value: held.value }] });
+        }
         if (current(scope)) store.clearIfCurrent(qNum, value);
       });
       draftStore.current = store;
@@ -734,7 +744,11 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         if (!canWriteRef.current) return;
         const value = resolveLegacyDraftChoice(safeLocalStorage(), { attemptId, ownerKey: userId || '', qNum: item.qNum, local: item.local, choice });
         setAsk((items) => items.filter((entry) => entry.qNum !== item.qNum));
-        if (value !== null) update(item.qNum, value, true);
+        if (value === null) return;
+        update(item.qNum, value, true);
+        // The legacy key lets go only once the room copy reads back with the chosen answer.
+        const copy = readLocalCopy(safeLocalStorage(), { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId || '', attemptKey: attemptId });
+        if (copy?.answers[String(item.qNum)]?.value === value) createProgrammeAnswerDraftStore(localStorage, attemptId).clearIfCurrent(item.qNum, value);
       }}
       audio={{
         audioRef,

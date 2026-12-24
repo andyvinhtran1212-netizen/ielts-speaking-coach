@@ -57,7 +57,7 @@ test('Scenario 7: a different answer is asked about, written to the new key with
   const result = migrateLegacyProgrammeDraft(storage, {
     attemptId: 'att-1', ownerKey: 'user-a', ownedByCurrentUser: true, serverAnswers: { 3: 'C' }, now: NOW,
   });
-  assert.deepEqual(result, { ask: [{ qNum: 3, local: 'B', saved: 'C' }], legacyCleared: true });
+  assert.deepEqual(result, { ask: [{ qNum: 3, local: 'B', saved: 'C' }], conflict: [], legacyCleared: true });
   assert.equal(storage.values.has(LEGACY), false);
   const copy = readLocalCopy(storage, { ...scope, now: NOW });
   assert.deepEqual(copy.answers, { 3: { value: 'B', baseSavedAt: null } });
@@ -69,17 +69,33 @@ test('Scenario 7: a different answer is asked about, written to the new key with
   assert.deepEqual(plan.ask, [{ q: '3', local: 'B', server: 'C' }]);
 });
 
-test('a question the new copy already holds is not taken from the legacy draft', () => {
+test('FR-009: the room copy and the legacy draft disagree on one question: both are kept and the learner is asked', () => {
   const storage = memoryStorage();
   storage.values.set(localCopyKey(scope), JSON.stringify({ v: 1, ...scope, savedAt: NOW, expiresAt: NOW + 1e6, answers: { 3: { value: 'newer', baseValue: 'C' } } }));
   seedLegacy(storage, { 3: 'B', 4: 'X' });
   const result = migrateLegacyProgrammeDraft(storage, {
     attemptId: 'att-1', ownerKey: 'user-a', ownedByCurrentUser: true, serverAnswers: { 3: 'C', 4: 'D' }, now: NOW,
   });
-  assert.deepEqual(result, { ask: [{ qNum: 4, local: 'X', saved: 'D' }], legacyCleared: true });
+  assert.deepEqual(result, {
+    ask: [{ qNum: 4, local: 'X', saved: 'D' }], conflict: [{ qNum: 3, local: 'B', saved: 'C' }], legacyCleared: false,
+  });
+  assert.equal(storage.values.get(LEGACY), JSON.stringify({ 3: 'B' }));
   const copy = readLocalCopy(storage, { ...scope, now: NOW });
   assert.deepEqual(copy.answers[3], { value: 'newer', baseValue: 'C' });
   assert.equal(copy.answers[4].value, 'X');
+  // Keeping the saved answer drops only the legacy one.
+  resolveLegacyDraftChoice(storage, { attemptId: 'att-1', ownerKey: 'user-a', qNum: 3, local: 'B', choice: 'keep-saved', now: NOW });
+  assert.equal(storage.values.has(LEGACY), false);
+  assert.equal(readLocalCopy(storage, { ...scope, now: NOW }).answers[3].value, 'newer');
+});
+
+test('the same answer in both keys is not a conflict', () => {
+  const storage = memoryStorage();
+  storage.values.set(localCopyKey(scope), JSON.stringify({ v: 1, ...scope, savedAt: NOW, expiresAt: NOW + 1e6, answers: { 3: { value: 'B', baseValue: 'C' } } }));
+  seedLegacy(storage, { 3: 'B' });
+  assert.deepEqual(migrateLegacyProgrammeDraft(storage, {
+    attemptId: 'att-1', ownerKey: 'user-a', ownedByCurrentUser: true, serverAnswers: { 3: 'C' }, now: NOW,
+  }), { ask: [], conflict: [], legacyCleared: true });
 });
 
 test('Scenario 7: answers equal to the server are dropped without asking and nothing new is written', () => {
@@ -88,7 +104,7 @@ test('Scenario 7: answers equal to the server are dropped without asking and not
   const result = migrateLegacyProgrammeDraft(storage, {
     attemptId: 'att-1', ownerKey: 'user-a', ownedByCurrentUser: true, serverAnswers: { 1: 'A', 2: 'B' }, now: NOW,
   });
-  assert.deepEqual(result, { ask: [], legacyCleared: true });
+  assert.deepEqual(result, { ask: [], conflict: [], legacyCleared: true });
   assert.equal(storage.values.size, 0);
 });
 
@@ -120,19 +136,19 @@ test('an attempt not returned for the signed-in account: the old key is neither 
   const result = migrateLegacyProgrammeDraft(storage, {
     attemptId: 'att-1', ownerKey: 'user-b', ownedByCurrentUser: false, serverAnswers: { 3: 'C' }, now: NOW,
   });
-  assert.deepEqual(result, { ask: [], legacyCleared: false });
+  assert.deepEqual(result, { ask: [], conflict: [], legacyCleared: false });
   assert.deepEqual(storage.reads, []);
   assert.ok(storage.values.has(LEGACY));
 });
 
 test('no storage, no legacy draft or a broken one: nothing to ask', () => {
   const args = { attemptId: 'att-1', ownerKey: 'user-a', ownedByCurrentUser: true, serverAnswers: {}, now: NOW };
-  assert.deepEqual(migrateLegacyProgrammeDraft(null, args), { ask: [], legacyCleared: false });
+  assert.deepEqual(migrateLegacyProgrammeDraft(null, args), { ask: [], conflict: [], legacyCleared: false });
   const empty = memoryStorage();
-  assert.deepEqual(migrateLegacyProgrammeDraft(empty, args), { ask: [], legacyCleared: false });
+  assert.deepEqual(migrateLegacyProgrammeDraft(empty, args), { ask: [], conflict: [], legacyCleared: false });
   const broken = memoryStorage();
   broken.values.set(LEGACY, '{not json');
-  assert.deepEqual(migrateLegacyProgrammeDraft(broken, args), { ask: [], legacyCleared: false });
+  assert.deepEqual(migrateLegacyProgrammeDraft(broken, args), { ask: [], conflict: [], legacyCleared: false });
 });
 
 test('migration merges into an existing copy and keeps its expiry', () => {

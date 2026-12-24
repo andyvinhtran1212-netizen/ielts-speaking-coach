@@ -422,6 +422,63 @@ describe('flag on', () => {
     expect((screen.getByRole('radio', { name: /Cả hai/ }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('room switched off while an answer was unsent: the old page shows it, sends it and submits it', async () => {
+    setup({ flag: false, answers: [] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: null } } });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(api.patchWith.mock.calls.map(([, body]) => body)).toEqual([{ q_num: 1, user_answer: 'A' }]));
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('room switched off: an answer changed elsewhere since is not overwritten, and one typed on the old page wins', async () => {
+    setup({ flag: false, answers: [{ q_num: 2, user_answer: 'B' }] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: null }, 2: { value: 'A', baseValue: null } } });
+    localStorage.setItem('listening-programme-draft:attempt-1', JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith.mock.calls.map(([, body]) => body)).toEqual([{ q_num: 1, user_answer: 'B' }]));
+  });
+
+  it('switched on, back, and on again with both saves lost: the room copy is sent, the other answer is asked about, neither is dropped (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: null } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “A”/);
+    await ready();
+    await waitFor(() => expect(api.patchWith.mock.calls.map(([, body]) => body)).toEqual([{ q_num: 1, user_answer: 'A' }]));
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dùng câu trên máy này' }));
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('room switched off: an answer the learner moved back to on the old page is not replaced by the room copy on reload', async () => {
+    let refuse = true;
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'B' }] });
+    api.patchWith.mockImplementation(async (_url: string, body: { user_answer: string }) => {
+      if (refuse && body.user_answer === 'A') throw new Error('offline');
+      return {};
+    });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: 'B' } } });
+    const first = render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }), { timeout: 4000 });
+    await waitFor(() => expect(localStorage.getItem('listening-programme-draft:attempt-1')).toBeNull());
+    first.unmount();
+    refuse = false;
+    api.patchWith.mockClear();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(screen.getAllByRole('radio').length).toBeGreaterThan(1));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect((screen.getAllByRole('radio')[1] as HTMLInputElement).checked).toBe(true);
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
   it('replay re-sends a copy only while the server still holds its base, and keeps a newer server value (FR-009)', async () => {
     setup({ answers: [{ q_num: 1, user_answer: 'A' }, { q_num: 2, user_answer: 'B' }] });
     writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: 'A' }, 2: { value: 'A', baseValue: null } } });
