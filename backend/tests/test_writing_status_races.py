@@ -57,3 +57,30 @@ async def test_admin_save_never_overwrites_a_regrade_that_just_started(world, mo
         assert caught.value.status_code == 409 and world.essay["status"] == "grading"
     else:
         assert (await save)["status"] == "reviewed" == world.essay["status"]
+
+
+def test_active_writing_job_exists_includes_running_status(monkeypatch):
+    captured = {}
+
+    class _Query:
+        def select(self, *_a): return self
+        def eq(self, col, val):
+            captured[col] = val
+            return self
+        def in_(self, col, vals):
+            captured[col] = list(vals)
+            return self
+        def limit(self, *_a): return self
+        def execute(self):
+            rows = [{"id": "j-run", "essay_id": "e-1", "status": "running"}]
+            data = [r for r in rows if r["essay_id"] == captured.get("essay_id") and r["status"] in captured.get("status", [])]
+            return type("R", (), {"data": data})()
+
+    class _DB:
+        def table(self, name):
+            assert name == "writing_jobs"
+            return _Query()
+
+    monkeypatch.setattr(essay_service, "supabase_admin", _DB())
+    assert essay_service.active_writing_job_exists("e-1") is True
+    assert "running" in captured["status"]
