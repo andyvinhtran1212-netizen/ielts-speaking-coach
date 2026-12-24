@@ -52,6 +52,7 @@ import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-resu
 import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-library-item.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
@@ -978,6 +979,16 @@ export function ReadingExamSession() {
   const questionSaveSeqRef = useRef<Map<number, number>>(new Map());
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
+  const roomFlushRef = useRef<{ done: Promise<boolean>; cancel: () => void } | null>(null);
+  // Only the new mock room asks for a second send; the old one flushes as before.
+  const flushForRoom = useCallback((resend: boolean): Promise<boolean> | undefined => {
+    roomFlushRef.current?.cancel();
+    roomFlushRef.current = null;
+    if (!resend || !coordinatorRef.current) return coordinatorRef.current?.flush?.();
+    roomFlushRef.current = collectFlush(coordinatorRef.current);
+    return roomFlushRef.current.done;
+  }, []);
+  useEffect(() => () => roomFlushRef.current?.cancel(), []);
   const ownerRef = useRef<string | null>(null);
   const bootKeyRef = useRef<string | null>(null);
   const autoSubmittedRef = useRef(false);
@@ -2040,7 +2051,7 @@ export function ReadingExamSession() {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         document.body.inert = true;
       }
-      try { await coordinatorRef.current?.flush?.(); } catch {}
+      try { await flushForRoom(event.data?.resend === true); } catch {}
       const unsaved = coordinatorRef.current?.snapshot?.().size ?? saveStates.size;
       if (unsaved === 0 && !stay) setMockFlushed(true);
       if (event.source) {
@@ -2052,7 +2063,7 @@ export function ReadingExamSession() {
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [params?.mockEmbed, saveStates.size]);
+  }, [flushForRoom, params?.mockEmbed, saveStates.size]);
 
   useEffect(() => {
     if (phase !== 'inprogress' || !attempt || params?.mockEmbed || uncalibratedSlowBoot) return undefined;

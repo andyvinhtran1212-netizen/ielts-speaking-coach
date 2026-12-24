@@ -151,30 +151,32 @@ const listeningPaper = {
     template: { heading: 'Collection information', rows: [1, 2].map((q_num) => ({ label: `Detail ${q_num}`, q_num })) },
   } }] }],
 };
+async function openPaper(page, section, { state = mockState(section), save } = {}) {
+  await page.route('https://audio.fixture/**', (route) => route.abort());
+  if (section === 'listening') state.sitting = { ...state.sitting, reading_attempt_id: null, listening_submitted_at: null };
+  await openMock(page, state, [1280, 720], ['mock', 'reading', 'listening'], async ({ route, url, request }) => {
+    const reply = (json) => route.fulfill({ headers: cors, json }).then(() => true);
+    if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) {
+      const body = request.postDataJSON();
+      if (await save(body) === 'swallow') return true;
+      return reply({ attempt_id: section === 'listening' ? 'la-1' : ATTEMPT, q_num: body.q_num, user_answer: body.user_answer, answer_count: 1 });
+    }
+    if (url.pathname === '/api/listening/tests/listen-1') return reply(listeningPaper);
+    if (url.pathname === '/api/listening/tests/listen-1/attempts/in-progress') {
+      return reply({ attempt: { attempt_id: 'la-1', started_at: new Date().toISOString(), renderer_affinity: 'next', attempt_purpose: 'mock_delivery', mock_sitting_id: SITTING, answers: [] } });
+    }
+    if (url.pathname.endsWith('/write-lease')) return reply({ attempt_id: 'la-1', lease_token: 'lease-1', expires_in_seconds: 60 });
+    if (url.pathname.endsWith('/write-lease/renew')) return reply({ expires_in_seconds: 60 });
+    if (url.pathname === '/api/listening/tests/attempts/la-1/review-flags') return reply({ attempt_id: 'la-1', protocol: 'question-cas-v1', review_flags: [] });
+    return false;
+  });
+  return page.locator('[data-exam-room][data-surface="mock"] iframe').contentFrame()
+    .locator('[data-exam-room] input:not([type]), [data-exam-room] input[type="text"]').first();
+}
 for (const section of ['reading', 'listening']) {
   test(`${section}: after "Leave test" and Escape the learner goes on answering, and it is saved`, async ({ page }) => {
     const saved = [];
-    await page.route('https://audio.fixture/**', (route) => route.abort());
-    const state = mockState(section);
-    if (section === 'listening') state.sitting = { ...state.sitting, reading_attempt_id: null, listening_submitted_at: null };
-    await openMock(page, state, [1280, 720], ['mock', 'reading', 'listening'], async ({ route, url, request }) => {
-      const reply = (json) => route.fulfill({ headers: cors, json }).then(() => true);
-      if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) {
-        const body = request.postDataJSON();
-        saved.push(body.user_answer);
-        return reply({ attempt_id: 'la-1', q_num: body.q_num, user_answer: body.user_answer, answer_count: 1 });
-      }
-      if (url.pathname === '/api/listening/tests/listen-1') return reply(listeningPaper);
-      if (url.pathname === '/api/listening/tests/listen-1/attempts/in-progress') {
-        return reply({ attempt: { attempt_id: 'la-1', started_at: new Date().toISOString(), renderer_affinity: 'next', attempt_purpose: 'mock_delivery', mock_sitting_id: SITTING, answers: [] } });
-      }
-      if (url.pathname.endsWith('/write-lease')) return reply({ attempt_id: 'la-1', lease_token: 'lease-1', expires_in_seconds: 60 });
-      if (url.pathname.endsWith('/write-lease/renew')) return reply({ expires_in_seconds: 60 });
-      if (url.pathname === '/api/listening/tests/attempts/la-1/review-flags') return reply({ attempt_id: 'la-1', protocol: 'question-cas-v1', review_flags: [] });
-      return false;
-    });
-    const child = page.locator('[data-exam-room][data-surface="mock"] iframe').contentFrame();
-    const answer = child.locator('[data-exam-room] input:not([type]), [data-exam-room] input[type="text"]').first();
+    const answer = await openPaper(page, section, { save: (body) => { saved.push(body.user_answer); } });
     await answer.fill('before');
     await page.getByRole('button', { name: 'Leave test' }).click();
     const box = page.getByRole('alertdialog').or(page.getByRole('dialog'));
@@ -187,5 +189,30 @@ for (const section of ['reading', 'listening']) {
     await page.keyboard.type('after');
     await expect(answer).toHaveValue('after');
     await expect.poll(() => saved, { timeout: 10_000 }).toContain('after');
+    // The same with the box's own button.
+    await page.getByRole('button', { name: 'Leave test' }).click();
+    await box.getByRole('button', { name: 'Stay in test' }).click();
+    await answer.click({ timeout: 3_000 });
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('again');
+    await expect.poll(() => saved, { timeout: 10_000 }).toContain('again');
+  });
+
+  test(`${section}: collected while an answer save is swallowed by the network, the answer goes out again and the section is handed over`, async ({ page }) => {
+    const saved = [];
+    const state = mockState(section);
+    const answer = await openPaper(page, section, { state, save: (body) => {
+      saved.push(body.user_answer);
+      return saved.length === 1 ? 'swallow' : 'ok';
+    } });
+    const acknowledged = page.waitForRequest((request) => request.url().endsWith(`/sections/${section}/flush-ack`), { timeout: 20_000 });
+    await answer.fill('kept');
+    await expect.poll(() => saved).toEqual(['kept']);
+    const collectedAt = Date.now();
+    Object.assign(state, { collected_section: section, section_time_left_seconds: null });
+    await acknowledged;
+    expect(saved).toEqual(['kept', 'kept']);
+    // Up to 8 seconds until a poll learns of it, then the 15 the invigilator waits.
+    expect(Date.now() - collectedAt).toBeLessThan(15_000);
   });
 }

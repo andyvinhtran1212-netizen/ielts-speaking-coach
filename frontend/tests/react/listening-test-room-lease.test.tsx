@@ -454,8 +454,18 @@ it('an embedded flush with `stay` saves the answers and leaves the paper open; a
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(input.value).toBe('dog');
     expect(sent().some((call) => call.includes('"dog"'))).toBe(true);
+    // A submit or a collection: locked before the last save leaves, and no edit after it.
+    const reply = api.patchWith.getMockImplementation()!;
+    const lockedAtSave: boolean[] = [];
+    api.patchWith.mockImplementation((...args: any[]) => { lockedAtSave.push(document.body.inert === true); return reply(...args); });
+    fireEvent.change(input, { target: { value: 'bird' } });
     await flush({ type: 'mock-flush' });
     expect(document.body.inert).toBe(true);
+    expect(lockedAtSave).toEqual([true]);
+    expect(sent().at(-1)).toContain('"bird"');
+    fireEvent.change(input, { target: { value: 'too late' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(sent().some((call) => call.includes('too late'))).toBe(false);
   } finally {
     Object.defineProperty(window, 'parent', { configurable: true, value: window });
     document.body.inert = false;

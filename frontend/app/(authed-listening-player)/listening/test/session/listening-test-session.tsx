@@ -50,6 +50,7 @@ import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
@@ -791,6 +792,16 @@ export function ListeningTestSession() {
   );
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
+  const roomFlushRef = useRef<{ done: Promise<boolean>; cancel: () => void } | null>(null);
+  // Only the new mock room asks for a second send; the old one flushes as before.
+  const flushForRoom = useCallback((resend: boolean): Promise<boolean> | undefined => {
+    roomFlushRef.current?.cancel();
+    roomFlushRef.current = null;
+    if (!resend || !coordinatorRef.current) return coordinatorRef.current?.flush?.();
+    roomFlushRef.current = collectFlush(coordinatorRef.current);
+    return roomFlushRef.current.done;
+  }, []);
+  useEffect(() => () => roomFlushRef.current?.cancel(), []);
   const bootKeyRef = useRef<string | null>(null);
   const clockOffsetMsRef = useRef(0);
   const autoEnteredMockRef = useRef(false);
@@ -1677,7 +1688,7 @@ export function ListeningTestSession() {
         document.body.inert = true;
       }
       let clean = false;
-      try { clean = !!await coordinatorRef.current?.flush?.(); } catch {}
+      try { clean = !!await flushForRoom(event.data?.resend === true); } catch {}
       // The flush itself may have opened a choice or lost the lease: re-check, and give the
       // page back so the learner can choose or take the lease again (FR-005).
       const after = leaseBlockers();
@@ -1701,7 +1712,7 @@ export function ListeningTestSession() {
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [leaseBlockers, params?.mockEmbed, saveStates.size]);
+  }, [flushForRoom, leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
   bufferContextRef.current = {

@@ -395,8 +395,18 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
       fireEvent.change(input, { target: { value: 'second answer' } });
       expect(input.value).toBe('second answer');
       await waitFor(() => expect(sent().some((call) => call.includes('second answer'))).toBe(true), { timeout: 3_000 });
+      // A submit or a collection: locked before the last save leaves, and no edit after it.
+      const reply = patchWith.getMockImplementation()!;
+      const lockedAtSave: boolean[] = [];
+      patchWith.mockImplementation((...args: any[]) => { lockedAtSave.push(document.body.inert === true); return (reply as any)(...args); });
+      fireEvent.change(input, { target: { value: 'third answer' } });
       await flush({ type: 'mock-flush' });
       expect(document.body.inert).toBe(true);
+      expect(lockedAtSave).toEqual([true]);
+      expect(sent().at(-1)).toContain('third answer');
+      fireEvent.change(input, { target: { value: 'too late' } });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(sent().some((call) => call.includes('too late'))).toBe(false);
     } finally {
       document.body.inert = false;
     }
