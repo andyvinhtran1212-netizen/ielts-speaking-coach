@@ -431,6 +431,33 @@ def _not_open_state(exam: Dict[str, Any], aud: Dict[str, Any], self_paced: bool,
             "closes_at": _iso(closes) if closes else None}
 
 
+def _voided_exam_ids(sb, user_id: str, exam_ids: List[str]) -> set[str]:
+    """Exam ids where this learner had a sitting voided by an admin.
+
+    ``list_my_sittings_context`` intentionally excludes ``void`` rows, so
+    without this check a cancelled attempt would fall into ``named_not_open``
+    and read as ``closed_missed`` ("bạn chưa thi"). Errors propagate so a
+    failed lookup never mislabels a cancelled sitting as missed.
+    """
+    ids = list(dict.fromkeys(str(eid) for eid in exam_ids if eid))
+    out: set[str] = set()
+    for start in range(0, len(ids), 100):
+        chunk = ids[start:start + 100]
+        rows = (
+            sb.table("mock_exam_sittings")
+            .select("mock_exam_id")
+            .eq("user_id", str(user_id))
+            .eq("status", "void")
+            .in_("mock_exam_id", chunk)
+            .execute()
+            .data or []
+        )
+        for r in rows:
+            if r.get("mock_exam_id"):
+                out.add(str(r["mock_exam_id"]))
+    return out
+
+
 def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
     """Before G09-T31: open exams the learner is really assigned to, plus the
     exams of their own submitted or released sittings. An exam with an audience
@@ -454,6 +481,10 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         done.setdefault(str(s.get("mock_exam_id")), s)
     sat = {str(s.get("mock_exam_id")) for s in sittings}
     waiting = [e for e in ctx.get("named_not_open") or () if str(e["id"]) not in sat]
+    if waiting:
+        voided = _voided_exam_ids(sb, user_id, [str(e["id"]) for e in waiting])
+        if voided:
+            waiting = [e for e in waiting if str(e["id"]) not in voided]
     exam_ids = sorted({str(e["id"]) for e in [*open_rows, *waiting]} | set(done))
     # `starts_at` comes with migration 445, as the list does: never named with the flag off.
     cols = "id, cohort_id, total_minutes, exam_mode" + (
