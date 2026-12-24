@@ -40,12 +40,13 @@ describe('CLASS-TABLE-NO-CORRECT-COUNT-1 (Mục 793 · D-994)', () => {
         { student_id: 's-mixed', name: 'Bình Đề Lẫn', status: 'submitted', score_mode: 'mixed', max_score: 4, raw_score: 2, score: null },
         { student_id: 's-short', name: 'Chi Đề Ngắn', status: 'late', score_mode: 'scored', max_score: 10, raw_score: 8, score: null },
         { student_id: 's-band', name: 'Dũng Có Band', status: 'submitted', score_mode: 'scored', max_score: 40, raw_score: 30, score: 7.0 },
+        { student_id: 's-band-zero', name: 'Đào Band Không', status: 'submitted', score_mode: 'scored', max_score: 40, raw_score: 0, score: 0 },
         { student_id: 's-zero', name: 'Em Điểm Không', status: 'submitted', score_mode: 'scored', max_score: 4, raw_score: 0, score: null },
         { student_id: 's-null', name: 'Giang Chưa Điểm', status: 'submitted', score_mode: 'scored', max_score: 4, raw_score: null, score: null },
         { student_id: 's-left', name: 'Hải Đã Rời', status: 'left', score_mode: 'mixed', max_score: 4, raw_score: 3, score: null },
         { student_id: 's-returned', name: 'Khanh Trả Làm Lại', status: 'pending', score_mode: 'mixed', max_score: 4, raw_score: 2, score: null },
       ],
-      counts: { total: 7, submitted: 5, late: 1, missing: 0, no_account: 0, left: 1, flagged: 0 },
+      counts: { total: 9, submitted: 6, late: 1, missing: 0, no_account: 0, left: 1, flagged: 0 },
     }));
     Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
 
@@ -70,6 +71,7 @@ describe('CLASS-TABLE-NO-CORRECT-COUNT-1 (Mục 793 · D-994)', () => {
     expect(rowScore('Bình Đề Lẫn')).toBe('2/4 câu đúng');
     expect(rowScore('Chi Đề Ngắn')).toBe('8/10 câu đúng');
     expect(rowScore('Dũng Có Band')).toBe('7.0');
+    expect(rowScore('Đào Band Không')).toBe('0.0');
     expect(rowScore('Em Điểm Không')).toBe('0/4 câu đúng');
     expect(rowScore('Giang Chưa Điểm')).toBe('—');
     expect(rowScore('Hải Đã Rời')).toBe('—');

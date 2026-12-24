@@ -1455,3 +1455,11 @@ Previous and Next now also say how they were pressed, so the cursor can go to th
 | Retired source check (`listening-test-native-controller.test.mjs`, "groups question navigation by Part…") | Replacement (`frontend/tests/react/exam-jump-focus.test.tsx`, renders `ListeningTestSession`) |
 |---|---|
 | `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |
+
+## Class table score cell — 2026-12-24 (CLASS-TABLE-NO-CORRECT-COUNT-1 / D-994)
+
+A Listening row without a band now shows its correct count. Per `TESTPOLICY-0057`, the source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `AdminClassSubmissions` in Vitest) |
+|---|---|
+| `frontend/tests/admin-tally.test.mjs` `row.score == null ? '—' : … row.score.toFixed(1)` | `frontend/tests/react/class-table-raw-score-793.test.tsx` "renders raw_score counts end-to-end on AdminClassSubmissions": no band and no count shows "—", a real band 0 shows "0.0" |

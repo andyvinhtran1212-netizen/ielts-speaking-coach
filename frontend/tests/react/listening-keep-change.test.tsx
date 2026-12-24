@@ -80,7 +80,7 @@ it('keeps printed values and reference alternatives on a neutral self-check revi
   expect(within(card).getByText('CHANGE: 9QP')).toBeTruthy();
   expect(within(card).getByText('Westfield ZX4 9QP')).toBeTruthy();
   expect(card.textContent).toContain('Đáp án tham khảo:');
-  expect(card.textContent).toContain('ZX4 9QP / 9QP');
+  expect(card.textContent).toContain('Westfield ZX4 9QP hoặc ZX4 9QP hoặc 9QP');
   expect(card.textContent).toContain('Người nói sửa mã bưu điện thành 9QP.');
   expect(card.hasAttribute('data-correct')).toBe(false);
 });
