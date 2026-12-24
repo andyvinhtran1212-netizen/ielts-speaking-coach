@@ -72,7 +72,7 @@ def test_bulk_grade_reports_too_short_essays():
     s1 = {"id": "s1", "mock_exam_id": _EXAM, "essay_task1_id": "e1", "essay_task2_id": "e2"}
 
     def fake_claim_mock(essay_ids, **kw):
-        return {"queued": [("e1", "j-e1")], "short": ["e2"], "skipped": []}
+        return {"queued": [("e1", "j-e1")], "short": ["e2"], "skipped": [], "failed": ["e9"]}
 
     bg = MagicMock(__name__="_bg_grade_essay")
     with patch("routers.admin_mock_exams.require_admin", new=AsyncMock(return_value=_ADMIN)), \
@@ -89,6 +89,7 @@ def test_bulk_grade_reports_too_short_essays():
     body = r.json()
     assert body["queued"] == ["e1"]
     assert body["short"] == ["e2"]      # held for admin decision, not auto-graded
+    assert body["failed"] == ["e9"]     # not queued: the admin must see it
     assert bg.call_count == 1
 
 

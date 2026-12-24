@@ -277,7 +277,7 @@ it('a double press sends one check; the verdict is in words, takes the lost focu
   const result = (await screen.findByText('Chưa đúng.')).closest('[role="status"]') as HTMLElement;
   expect(result.textContent).toContain('Đáp án: B');
   expect(result.textContent).toContain('Vì sao: Đoạn A nói nước làm quay bánh xe.');
-  expect(document.activeElement).toBe(result);
+  await waitFor(() => expect(document.activeElement).toBe(result));
   expect((screen.getByRole('radio', { name: 'B. Water' }) as HTMLInputElement).disabled).toBe(true);
   expect(checks()).toEqual([{ path: `${ARTICLE_API}/check`, body: { answers: [{ q_num: 1, user_answer: 'A' }], source_sha256: SHA } }]);
   expect((window as any).AverFeedback.attachCardFlag).toHaveBeenCalledWith(expect.objectContaining({ passageSlug: 'tidal-mills', qNum: 1 }));

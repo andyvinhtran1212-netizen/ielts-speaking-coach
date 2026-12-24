@@ -152,7 +152,7 @@ def test_claim_and_skip_mock_writing_recount_stale_word_count(monkeypatch):
     )
 
     claimed = mock_exam_service.claim_mock_writing_grading(["e-stale"])
-    assert claimed == {"queued": [], "short": ["e-stale"], "skipped": []}
+    assert claimed == {"queued": [], "short": ["e-stale"], "skipped": [], "failed": []}
 
     skipped = mock_exam_service.skip_mock_writing_grading("e-stale", admin_id="admin-1")
     assert skipped == {"ok": True, "essay_id": "e-stale", "grading_skipped": True}
@@ -345,7 +345,7 @@ def test_admin_writing_queue_recounts_pending_stale_word_count_and_preserves_del
 
     # 1) Auto-grade holds the stale-count pending essay as short (< 150 canonical words).
     claimed = mock_exam_service.claim_mock_writing_grading(["e-pending-stale"])
-    assert claimed == {"queued": [], "short": ["e-pending-stale"], "skipped": []}
+    assert claimed == {"queued": [], "short": ["e-pending-stale"], "skipped": [], "failed": []}
 
     # 2) Paginated queue RPC, legacy list_essays, and single-essay detail all expose
     #    recounted word_count=149 (< 150) for pending while preserving 250 on delivered.

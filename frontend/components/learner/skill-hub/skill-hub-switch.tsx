@@ -26,8 +26,15 @@ type ScreenProps = { accountId: string };
 
 /** The v2 screens that exist besides the hub. Adding one here is what turns it on. */
 const SUB_SCREENS: Partial<Record<SkillSubScreen, ComponentType<ScreenProps>>> = {
+  'writing-bank': dynamic(() => import('@/components/learner/practice-list/writing-bank-v2').then((m) => m.WritingBankV2), { ssr: false }),
   'speaking-full-test': dynamic<ScreenProps>(
     () => import('../speaking-setup/speaking-full-test').then((m) => m.SpeakingFullTest), { ssr: false },
+  ),
+  'speaking-topics': dynamic<ScreenProps>(
+    () => import('../speaking-setup/speaking-topics').then((m) => m.SpeakingTopics), { ssr: false },
+  ),
+  'speaking-history': dynamic<ScreenProps>(
+    () => import('../speaking-setup/speaking-history').then((m) => m.SpeakingHistory), { ssr: false },
   ),
   'writing-essays': dynamic(() => import('@/components/learner/writing-essays/writing-essays').then((m) => m.WritingEssays), { ssr: false }),
 };
@@ -81,7 +88,7 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
   if (state === 'on' && accountId && !forceClassic) {
     if (screen === 'hub') return <SkillHub skill={skill} accountId={accountId} />;
     const SubScreen = SUB_SCREENS[screen];
-    if (SubScreen) return <SubScreen accountId={accountId} />;
+    if (SubScreen) return <SubScreen key={accountId} accountId={accountId} />;
   }
   // Withhold classic children during SSR and the initial hydration pass while auth is
   // `initial-loading`, so browser-only hint / `?view=all` checks never paint or mount classic first.

@@ -69,6 +69,23 @@ describe('K-D52-S076-MOCK-REVIEWS-LABELS — localized AdminMockReviews batch/re
     expect(screen.queryByText(/ACK thành công|canonical readback|cho sitting này|Backend xác nhận|essay vào hàng chấm|backend từ chối|theo sitting|trạng thái canonical/)).toBeNull();
   });
 
+  it('says how many essays could not be queued', async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [{ id: 'exam-1', code: 'M1', title: 'Mock 1', status: 'published' }] };
+      if (path.endsWith('/roster')) return { roster: [makeRow('1', 'queued', true)] };
+      if (path.endsWith('/retest-summary')) return { total_sittings: 1, reviewed_sittings: 0, needs_retest_count: 0, per_skill: { listening: 0, reading: 0, writing: 0, speaking: 0 }, students: [] };
+      return {};
+    });
+    const post = vi.fn(async () => ({ queued: ['essay-1'], skipped: [], short: [], retest_skipped: [], failed: ['essay-2'] }));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminMockReviews examId="exam-1" embedded={false} />);
+
+    fireEvent.click(await screen.findByLabelText('Chọn Học viên 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Đưa vào hàng chấm' }));
+    expect(await screen.findByText(/1 bài chưa xếp được do lỗi máy chủ; chọn lại và bấm đưa vào hàng chấm\./)).toBeTruthy();
+  });
+
   it('shows localized batch reconciliation warning and post-catch readback error', async () => {
     let failRoster = false;
     const rows = [makeRow('1', 'queued')];

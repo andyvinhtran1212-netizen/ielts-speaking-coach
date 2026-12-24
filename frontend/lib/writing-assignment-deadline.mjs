@@ -15,15 +15,37 @@ export function escapeDeadlineHtml(s) {
   }[c] ?? c));
 }
 
+const VN_CLOCK = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+});
+
+/** Calendar parts in Vietnam time, whatever the device's time zone is. */
+function vnParts(ms) {
+  return Object.fromEntries(VN_CLOCK.formatToParts(ms).map((part) => [part.type, part.value]));
+}
+
+/** Whole days since the epoch for the Vietnam calendar day that contains `ms`. */
+function vnDay(ms) {
+  const { year, month, day } = vnParts(ms);
+  return Date.UTC(Number(year), Number(month) - 1, Number(day)) / 86400000;
+}
+
 /**
+ * "17:00, 23/12" in Vietnam time; the year is added when it is not this year.
+ * Joined by hand: without a year, vi-VN Intl output is "23-12".
+ *
  * @param {string | null | undefined} iso
+ * @param {number} [nowMs]
  * @returns {string}
  */
-export function formatDeadlineDate(iso) {
+export function formatDeadlineDate(iso, nowMs = Date.now()) {
   if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '';
+  const { year, month, day, hour, minute } = vnParts(t);
+  const date = year === vnParts(nowMs).year ? `${day}/${month}` : `${day}/${month}/${year}`;
+  return `${hour}:${minute}, ${date}`;
 }
 
 /**
@@ -37,7 +59,8 @@ export function formatWritingDeadline(iso, nowMs = Date.now()) {
   if (Number.isNaN(t)) return null;
   const diffHrs = (t - nowMs) / 3600000;
   if (diffHrs < 0) {
-    const od = Math.floor(-diffHrs / 24);
+    // Vietnam calendar days: due 17:00 yesterday is one day late this morning.
+    const od = vnDay(nowMs) - vnDay(t);
     return { urgency: 'overdue', label: od >= 1 ? `Quá hạn ${od} ngày` : 'Quá hạn hôm nay' };
   }
   if (diffHrs < 24) {
@@ -50,8 +73,8 @@ export function formatWritingDeadline(iso, nowMs = Date.now()) {
 
 /**
  * Render the card-header deadline span for an active assignment.
- * Overdue deadlines display "Quá hạn N ngày · hạn dd/mm/yyyy" (or "Quá hạn hôm nay · hạn ...")
- * in red; non-overdue or malformed deadlines preserve the existing amber "Hạn: dd/mm/yyyy" line.
+ * Overdue deadlines display "Quá hạn N ngày · hạn HH:mm, dd/mm" (or "Quá hạn hôm nay · hạn ...")
+ * in red; non-overdue or malformed deadlines preserve the existing amber "Hạn: HH:mm, dd/mm" line.
  *
  * @param {string | null | undefined} deadlineIso
  * @param {number} [nowMs]
@@ -60,7 +83,7 @@ export function formatWritingDeadline(iso, nowMs = Date.now()) {
 export function buildAssignmentDeadlineHtml(deadlineIso, nowMs = Date.now()) {
   if (!deadlineIso) return '';
   const dl = formatWritingDeadline(deadlineIso, nowMs);
-  const formattedDate = formatDeadlineDate(deadlineIso);
+  const formattedDate = formatDeadlineDate(deadlineIso, nowMs);
   if (dl?.urgency === 'overdue') {
     const text = `${dl.label} · hạn ${formattedDate}`;
     return `<span class="text-xs text-red-400 shrink-0 text-right">${escapeDeadlineHtml(text)}</span>`;

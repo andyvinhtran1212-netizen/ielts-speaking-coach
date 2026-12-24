@@ -623,6 +623,7 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     # Fix-3 (D1) — bump the regrade audit fields (mirrors admin_writing.py regrade)
     # so an instructor regrade is counted in the #regraded oversight metric and
     # attributed to the GV. AI feedback + instructor_note are NOT touched here.
+    now_iso = _now_iso()
     new_count = (essay.get("regrade_count") or 0) + 1
     claimed_at = _now_iso()
     claimed = await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update({
