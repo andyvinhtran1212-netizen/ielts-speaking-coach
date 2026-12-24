@@ -188,17 +188,18 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
 .rv-head__crumbs ol {
   display: flex;
   flex-wrap: wrap;
-  margin: 0;
+  /* 44px to press; the margin takes the height over the 28px line back, as ui/breadcrumb does. */
+  margin: calc((28px - var(--av2-control-md)) / 2) 0;
   padding: 0;
   list-style: none;
   font-size: var(--av2-fs-14);
   color: var(--av2-muted);
 }
 
-.rv-head__crumbs li { display: inline-flex; align-items: center; min-height: 28px; }
+.rv-head__crumbs li { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
 .rv-head__crumbs li + li::before { content: '›'; padding: 0 var(--av2-space-4); }
 .rv-head__crumbs li[aria-current] { color: var(--av2-ink); }
-.rv-head__crumbs a { display: inline-flex; align-items: center; min-height: 28px; }
+.rv-head__crumbs a { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
 
 .rv-head__row {
   display: flex;

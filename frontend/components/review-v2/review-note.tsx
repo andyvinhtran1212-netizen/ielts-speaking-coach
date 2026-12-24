@@ -21,6 +21,7 @@ import {
   normalizeSavedNote,
   noteLength,
   noteSaveError,
+  reviewNotesAvailable,
 } from '@/lib/review-v2-model.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 
@@ -119,7 +120,13 @@ export function useReviewNotes(
     setState({ key, value: { status: 'loading', notes: EMPTY } });
     getBrowserJson('/api/review-notes', new URLSearchParams({ skill, attempt_id: attemptId }), abort.signal,
       { noRedirect: true }).then(
-      (raw) => setState({ key, value: { status: 'ready', notes: normalizeReviewNotes(raw) } }),
+      (raw) => {
+        if (!reviewNotesAvailable(raw)) {
+          setState({ key, value: { status: 'off', notes: EMPTY } });
+          return;
+        }
+        setState({ key, value: { status: 'ready', notes: normalizeReviewNotes(raw) } });
+      },
       (error) => {
         if (abort.signal.aborted) return;
         (window as any).aver?.reportError?.('review notes: load failed', {

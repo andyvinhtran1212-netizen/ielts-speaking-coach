@@ -73,11 +73,13 @@ import {
   READING_MULTI_WEAK_TIMEOUT_MS,
   resolveReadingMultiWeakModel,
 } from '@/lib/reading-review-multi-weak.mjs';
+import { isReviewCaptureRequired, reviewCaptureEnvelope } from '@/lib/review-capture-model.mjs';
+import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 import pickStyles from './evidence-pick.module.css';
 
-type Phase = 'loading' | 'ready' | 'empty' | 'error';
+type Phase = 'loading' | 'ready' | 'capture' | 'empty' | 'error';
 type PassageMode = 'original' | 'translation';
 type ReviewFilter = 'wrong' | 'blank' | 'all' | 'correct';
 type EvidenceTarget = { questionNumber: number; passageOrder: number };
@@ -766,6 +768,8 @@ export function ReadingReviewWorkspace() {
   // New tree, phone only: which column shows (CSS ignores it from 768px).
   const [pane, setPane] = useState<ReviewPane>('questions');
   const [reloadToken, setReloadToken] = useState(0);
+  /** The confidence step this attempt still owes, bound to the account it was sent to. */
+  const [capture, setCapture] = useState<{ ownerKey: string; envelope: CaptureEnvelope } | null>(null);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const reviewHeaderRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef(0);
@@ -827,6 +831,7 @@ export function ReadingReviewWorkspace() {
     setEvidenceSelections({});
     setRetryOn(false);
     setRetryStore({ owner: null, results: new Map() });
+    setCapture(null);
     setError('');
     setPhase('loading');
 
@@ -875,8 +880,12 @@ export function ReadingReviewWorkspace() {
           return;
         }
         if (code === 404) { setPhase('empty'); return; }
-        setCanRetry(![401, 403, 409].includes(code));
-        if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
+        const envelope = reviewCaptureEnvelope(caught, params.attemptId);
+        if (envelope) { setCapture({ ownerKey: ownerKey!, envelope }); setPhase('capture'); return; }
+        // The step is owed but its question list is unusable: not "chưa nộp".
+        const brokenCapture = isReviewCaptureRequired(caught);
+        setCanRetry(brokenCapture || ![401, 403, 409].includes(code));
+        if (code === 409 && !brokenCapture) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 401 || code === 403) setError(params.anonId
           ? 'Không xem được chữa bài này (liên kết không còn hiệu lực hoặc thuộc phiên khác).'
           : 'Bài làm này không thuộc tài khoản của bạn.');
@@ -1251,6 +1260,16 @@ export function ReadingReviewWorkspace() {
     {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>
       {canRetry ? <button type="button" className="rr-next__btn2" onClick={reload}>Thử lại</button> : null}
       {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
+
+    {phase === 'capture' && capture?.ownerKey === ownerKey ? <MockPostTestCapture
+      key={ownerKey}
+      skill="reading"
+      envelope={capture.envelope}
+      embedded={v2}
+      completionLabel="Save and view review"
+      // Read the review again rather than trust the save's own result payload.
+      onComplete={() => { if (ownerKeyRef.current === capture.ownerKey) reload(); }}
+    /> : null}
 
     {phase === 'ready' && data ? <>
       {v2 ? <>

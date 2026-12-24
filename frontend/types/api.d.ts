@@ -187,7 +187,7 @@ export interface paths {
         /**
          * Create Session
          * @description Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
-         *     Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
+         *     Không giới hạn số session mỗi ngày, trừ khi MAX_SESSIONS_PER_USER_PER_DAY > 0.
          */
         post: operations["create_session_sessions_post"];
         delete?: never;
@@ -231,6 +231,26 @@ export interface paths {
          * @description Claim the stable renderer on first player boot; never move it later.
          */
         post: operations["claim_renderer_affinity_sessions__session_id__renderer_affinity_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/full-test-credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Full Test Credits
+         * @description Preflight Speaking Full Test credit balance for the logged-in learner.
+         */
+        get: operations["get_full_test_credits_sessions_full_test_credits_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16818,6 +16838,10 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Resume Expires At */
+            resume_expires_at?: string | null;
+            /** Resume Active */
+            resume_active?: boolean | null;
             /** Overall Band */
             overall_band?: number | null;
             /** Band Fc */
@@ -16889,6 +16913,10 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Resume Expires At */
+            resume_expires_at?: string | null;
+            /** Resume Active */
+            resume_active?: boolean | null;
             /** Overall Band */
             overall_band?: number | null;
             /** Band Fc */
@@ -17605,7 +17633,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "today" | "7d" | "30d";
+            key: "today" | "7d" | "30d" | "1h";
             /**
              * Start
              * Format: date-time
@@ -20347,6 +20375,12 @@ export interface components {
          *     the dashboard fires `draft_text=""` once when the textarea opens
          *     fresh, which seeds a row so subsequent debounced saves are pure
          *     UPDATEs (no first-keystroke INSERT delay).
+         *
+         *     `base_updated_at` (WRITING-DRAFT-SERIAL-1): the `updated_at` of the draft
+         *     this text replaces, null when there was none. When sent, the save applies
+         *     only to that exact revision; otherwise 409 `draft_changed`. A request the
+         *     client gave up on therefore cannot land over a later save. Clients that
+         *     leave it out keep the unconditional write.
          */
         DraftUpsert: {
             /**
@@ -20354,6 +20388,8 @@ export interface components {
              * @default
              */
             draft_text: string;
+            /** Base Updated At */
+            base_updated_at?: string | null;
         };
         /** DrillPlaybackCheckpoint */
         DrillPlaybackCheckpoint: {
@@ -21178,6 +21214,17 @@ export interface components {
              * @default []
              */
             extra_session_ids: string[];
+        };
+        /** FullTestCreditsResponse */
+        FullTestCreditsResponse: {
+            /** Metered */
+            metered: boolean;
+            /** Required */
+            required?: number | null;
+            /** Balance */
+            balance?: number | null;
+            /** Credit Source */
+            credit_source?: ("online" | "class") | null;
         };
         /** GenerateAndAssignRequest */
         GenerateAndAssignRequest: {
@@ -26288,6 +26335,11 @@ export interface components {
         ReviewNotesOut: {
             /** Notes */
             notes: components["schemas"]["ReviewNoteOut"][];
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
         };
         /** RevokeAllOut */
         RevokeAllOut: {
@@ -27015,6 +27067,10 @@ export interface components {
             last_mode: string | null;
             /** Last Session At */
             last_session_at: string | null;
+            /** Attempts Count */
+            attempts_count?: number | null;
+            /** Latest Band */
+            latest_band?: number | null;
         };
         /** SessionStatusOut */
         SessionStatusOut: {
@@ -28475,6 +28531,7 @@ export interface components {
             new_results?: components["schemas"]["TodayNewResult"][];
             new_results_cursor?: components["schemas"]["TodaySeenCursor"] | null;
             repeat_error?: components["schemas"]["TodayRepeatError"] | null;
+            returning?: components["schemas"]["TodayReturning"] | null;
             /** Trial Today Left */
             trial_today_left?: number | null;
             /** Open Surveys */
@@ -28486,7 +28543,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
@@ -28824,7 +28881,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "speaking" | "reading" | "listening" | "dictation";
+            kind: "speaking" | "reading" | "listening" | "dictation" | "writing";
             /** Title */
             title: string;
             /** Progress */
@@ -28835,6 +28892,26 @@ export interface components {
             href: string;
             /** Expires At */
             expires_at?: string | null;
+        };
+        /** TodayReturning */
+        TodayReturning: {
+            /** Days Away */
+            days_away: number;
+            /** Last Day */
+            last_day: string;
+            last?: components["schemas"]["TodayReturningLast"] | null;
+        };
+        /** TodayReturningLast */
+        TodayReturningLast: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "speaking" | "reading" | "listening" | "writing";
+            /** Title */
+            title: string;
+            /** Review Href */
+            review_href?: string | null;
         };
         /** TodaySeenCursor */
         TodaySeenCursor: {
@@ -30462,6 +30539,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_full_test_credits_sessions_full_test_credits_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullTestCreditsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -37881,7 +37989,7 @@ export interface operations {
     get_ai_usage_summary_admin_ai_usage_get: {
         parameters: {
             query?: {
-                window?: "today" | "7d" | "30d";
+                window?: "today" | "7d" | "30d" | "1h";
             };
             header?: {
                 authorization?: string | null;
@@ -37914,7 +38022,7 @@ export interface operations {
     get_ai_failures_admin_ai_failures_get: {
         parameters: {
             query?: {
-                window?: "today" | "7d" | "30d";
+                window?: "today" | "7d" | "30d" | "1h";
             };
             header?: {
                 authorization?: string | null;
@@ -38231,7 +38339,9 @@ export interface operations {
     };
     grade_ratings_summary_admin_writing_grade_ratings_summary_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
