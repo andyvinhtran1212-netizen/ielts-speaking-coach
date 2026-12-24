@@ -458,3 +458,141 @@ def test_every_label_style_embeds_the_unicode_font(monkeypatch):
     pdf = _session_pdf(monkeypatch, _FULL_PRACTICE_FB)
     # Helvetica remains only for the ASCII logo and numbers; the DejaVu subset is embedded.
     assert b"DejaVu" in pdf or b"Liberation" in pdf or b"Arial" in pdf
+
+
+# ── Mục 839 Nhánh 2 (D-1065): final_overall_band & Part 2 cue-card bullets ───
+
+
+def _real_pdf_text(pdf: bytes) -> str:
+    """Extract real text from PDF bytes via pypdf (CI) or poppler pdftotext (local)."""
+    _need(_has_unicode_font(), "no Unicode TTF on this machine")
+    try:
+        import pypdf
+        from io import BytesIO
+        reader = pypdf.PdfReader(BytesIO(pdf))
+        return "\n".join(page.extract_text() or "" for page in reader.pages)
+    except ImportError:
+        import shutil
+        import subprocess
+        pdftotext = shutil.which("pdftotext")
+        _need(pdftotext is not None, "neither pypdf nor pdftotext is installed")
+        proc = subprocess.run(
+            [pdftotext, "-layout", "-", "-"],
+            input=pdf,
+            capture_output=True,
+            check=True,
+        )
+        return proc.stdout.decode("utf-8")
+
+
+def test_pdf_prefers_final_overall_band_over_overall_band_in_real_pdf():
+    questions = [
+        {"id": "q1", "question_text": "Bạn thường làm gì vào cuối tuần?", "order_num": 1},
+        {"id": "q2", "question_text": "Tell me about your hometown.", "order_num": 2},
+    ]
+    responses_by_qid = {
+        "q1": {
+            "id": "r1", "question_id": "q1", "transcript": "Tôi thích đọc sách tiếng Anh.",
+            "overall_band": 5.5, "final_overall_band": 7.0, "feedback": _FULL_TEST_FB,
+        },
+        # Legacy response without final_overall_band falls back to overall_band.
+        "q2": {
+            "id": "r2", "question_id": "q2", "transcript": "It is peaceful and green.",
+            "overall_band": 5.0, "feedback": _FULL_TEST_FB,
+        },
+    }
+    pdf = _render_pdf(
+        user_display="Nguyễn Minh Anh", date_str="24 Dec 2026", topic="Sở thích cuối tuần",
+        part_label="Part 1", overall_band=6.0,
+        band_vals={"band_fc": 6.0, "band_lr": 6.0, "band_gra": 5.5, "band_p": 6.5},
+        fb_texts={"fc_feedback": "Tốt", "lr_feedback": "Khá", "gra_feedback": "Ổn", "p_feedback": "Rõ"},
+        questions=questions, responses_by_qid=responses_by_qid,
+        strengths=["Mạch lạc"], improvements=["Đa dạng từ vựng"], gen_date="2026-12-24",
+    )
+    text = _real_pdf_text(pdf)
+    # Session overall is 6.0 and criteria are <= 6.5, so "Band 7.0" proves final_overall_band won.
+    assert "Band 7.0" in text
+    assert "Band 5.5" not in text
+    assert "Band 5.0" in text
+    # Vietnamese diacritics preserved in real PDF text.
+    assert "Nguyễn Minh Anh" in text
+    assert "Sở thích cuối tuần" in text
+    assert "Bạn thường làm gì vào cuối tuần?" in text
+
+
+def test_pdf_renders_part2_cue_card_bullets_and_reflection_in_real_pdf():
+    questions = [
+        {
+            "id": "q-p2",
+            "question_text": "Describe a memorable trip you took.",
+            "order_num": 1,
+            "cue_card_bullets": [
+                "Where you went",
+                "Who you went with",
+                "What you did there",
+                "Where you went",  # duplicate dropped like the web result card
+            ],
+            "cue_card_reflection": "and explain why this trip was memorable to you.",
+        },
+        # Legacy question missing cue_card_* fields still renders cleanly.
+        {
+            "id": "q-legacy",
+            "question_text": "Một kỷ niệm đáng nhớ của bạn là gì?",
+            "order_num": 2,
+        },
+    ]
+    responses_by_qid = {
+        "q-p2": {
+            "id": "r1", "question_id": "q-p2", "transcript": "I visited Da Lat with friends.",
+            "overall_band": 5.5, "final_overall_band": 7.0, "feedback": _FULL_TEST_FB,
+        },
+    }
+    pdf = _render_pdf(
+        user_display="Trần Thảo Vy", date_str="24 Dec 2026", topic="Du lịch",
+        part_label="Part 2", overall_band=6.0,
+        band_vals={"band_fc": 6.0, "band_lr": 6.0, "band_gra": 5.5, "band_p": 6.5},
+        fb_texts={"fc_feedback": "Tự nhiên", "lr_feedback": "Tốt", "gra_feedback": "Khá", "p_feedback": "Rõ"},
+        questions=questions, responses_by_qid=responses_by_qid,
+        strengths=["Ý rõ"], improvements=["Thêm ví dụ"], gen_date="2026-12-24",
+    )
+    text = _real_pdf_text(pdf)
+    assert "You should say:" in text
+    assert text.count("Where you went") == 1
+    assert "Who you went with" in text
+    assert "What you did there" in text
+    assert "and explain why this trip was memorable to you." in text
+    assert "Band 7.0" in text
+    assert "Band 5.5" not in text
+    assert "Trần Thảo Vy" in text
+    assert "Một kỷ niệm đáng nhớ của bạn là gì?" in text
+
+
+def test_generate_session_pdf_redacts_cue_card_when_in_progress_listen_only(monkeypatch):
+    """M1: in-progress listen-only session must never leak Part 2 cue-card text into PDF."""
+    sid = "s-839-redact"
+    session = {
+        "id": sid, "user_id": "u-839", "status": "in_progress", "part": 2, "topic": "travel",
+        "started_at": "2026-12-24T03:00:00+00:00", "overall_band": None,
+        "band_fc": None, "band_lr": None, "band_gra": None, "band_p": None,
+        "fc_feedback": "", "lr_feedback": "", "gra_feedback": "", "p_feedback": "",
+    }
+    qs = [{
+        "id": "q-secret", "session_id": sid, "order_num": 1, "listen_only": True,
+        "question_text": "Describe a secret landmark.",
+        "cue_card_bullets": ["Secret bullet alpha", "Secret bullet beta"],
+        "cue_card_reflection": "and explain why it is hidden.",
+    }]
+    db = _DB({
+        "sessions": [session],
+        "users": [{"id": "u-839", "display_name": "Minh", "email": "m@example.test"}],
+        "questions": qs,
+        "responses": [],
+    })
+    monkeypatch.setattr(_pg, "supabase_admin", db)
+    text = _real_pdf_text(asyncio.run(_pg.generate_session_pdf(sid)))
+    assert "Describe a secret landmark." not in text
+    assert "You should say:" not in text
+    assert "Secret bullet alpha" not in text
+    assert "Secret bullet beta" not in text
+    assert "and explain why it is hidden." not in text
+    assert "Câu hỏi giao bằng audio" in text

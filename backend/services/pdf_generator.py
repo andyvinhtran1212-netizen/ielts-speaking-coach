@@ -691,8 +691,13 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
         if response:
             transcript = response.get("transcript") or ""
-            q_band     = response.get("overall_band")
+            # Match speaking-session-result-model.mjs: prefer pronunciation-adjusted
+            # final_overall_band over raw overall_band when present.
+            final_ob   = response.get("final_overall_band")
+            q_band     = final_ob if final_ob is not None else response.get("overall_band")
             fb         = _parse_feedback(response.get("feedback"))
+
+        cue_bullets, cue_reflection = _parse_cue_card(q)
 
         # Detect practice vs test mode from the feedback schema
         is_practice_fb = fb is not None and "grammar_issues" in fb
@@ -704,6 +709,14 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
         block.append(Paragraph(f"CÂU {i}", _T["q_num"]))
         block.append(Paragraph(_esc(q_text), _T["q_txt"]))
+
+        if cue_bullets or cue_reflection:
+            block.append(Paragraph("You should say:", _T["lbl"]))
+            for bullet in cue_bullets:
+                block.append(Paragraph(f"• {_esc(bullet)}", _T["ft_li"]))
+            if cue_reflection:
+                block.append(Paragraph(_esc(cue_reflection), _T["meta"]))
+            block.append(Spacer(1, 6))
 
         if q_band is not None:
             block.append(Paragraph(f"Band {_round_half(q_band):.1f}", _T["q_bnd"]))
@@ -825,6 +838,25 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
 
 # ── Utilities ──────────────────────────────────────────────────────────────────
+
+def _parse_cue_card(q: dict) -> tuple[list[str], str]:
+    """Extract deduplicated Part 2 cue-card bullets and reflection string.
+
+    Legacy rows missing these fields return ([], ""). Handles JSON-encoded
+    lists defensively so PDF export matches the web result card."""
+    raw_bullets = q.get("cue_card_bullets")
+    if isinstance(raw_bullets, str):
+        try:
+            raw_bullets = json.loads(raw_bullets)
+        except (json.JSONDecodeError, TypeError):
+            raw_bullets = None
+    bullets: list[str] = []
+    if isinstance(raw_bullets, list):
+        cleaned = (str(item).strip() for item in raw_bullets if item is not None)
+        bullets = list(dict.fromkeys(b for b in cleaned if b))
+    reflection = str(q.get("cue_card_reflection") or "").strip()
+    return bullets, reflection
+
 
 def _parse_feedback(raw) -> dict | None:
     """Parse the `feedback` column which may be a JSON string or already a dict."""
