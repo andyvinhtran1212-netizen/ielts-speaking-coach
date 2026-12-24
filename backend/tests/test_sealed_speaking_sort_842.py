@@ -456,3 +456,41 @@ def test_seal_lookup_error_fails_closed(monkeypatch):
     out = _call(sort="score_desc")
     assert [r["id"] for r in out["sessions"]] == ["s-80", "s-50", "s-65"]
     assert out["sessions"][-1]["overall_band"] is None
+
+
+def test_race_new_sealed_sitting_between_scan_and_page_read_is_redacted(monkeypatch):
+    # M-1: simulate a sealed sitting transitioning into the result set after the
+    # initial sitting_id scan step (so it is absent from seen_sittings).
+    rows = [
+        _sess("n-80", band=8.0, days_ago=1),
+        _sess("n-50", band=5.0, days_ago=2),
+        _sess("z-race", band=7.5, days_ago=3, sitting_id="sit-race", status="in_progress"),
+    ]
+    db = _FakeDB(rows, [{"id": "sit-race", "sealed": True}])
+    seal_calls = []
+    _setup(monkeypatch, db, seal_calls=seal_calls)
+
+    orig_table = db.table
+    scan_done = {"done": False}
+
+    def _racing_table(name):
+        q = orig_table(name)
+        if name == "sessions":
+            orig_exec = q.execute
+
+            def _exec():
+                res = orig_exec()
+                # Right after the initial sitting_id scan finishes, mark z-race completed.
+                if not scan_done["done"]:
+                    scan_done["done"] = True
+                    rows[2]["status"] = "completed"
+                return res
+
+            q.execute = _exec
+        return q
+
+    db.table = _racing_table
+    out = _call(sort="score_desc")
+    by_id = {r["id"]: r for r in out["sessions"]}
+    assert by_id["z-race"]["overall_band"] is None
+    assert seal_calls == [["sit-race"]]
