@@ -3,6 +3,7 @@
 // groups, empty groups hidden, the overdue strip with its count, the button by
 // `action`, filters and "Bỏ lọc", the query keeps the choice, flag off renders
 // the legacy tree; plus the T30b button.
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Activity } from 'react';
@@ -12,6 +13,10 @@ import { selfPracticeHref } from '@/app/(authed-my-class)/course/assigned/assign
 
 const push = vi.fn();
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+// The real frame is covered by course-frame-517.test.tsx.
+vi.mock('@/components/learner/learner-frame', () => ({
+  LearnerFrame: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const admission = vi.hoisted(() => vi.fn(async (_surface: string, query: Record<string, string>) => `/practice/session?session_id=${query.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', async (original) => ({
@@ -100,7 +105,7 @@ it('reads /api/student/assigned exactly once and writes nothing on load (FR-095)
   expect(get.mock.calls[0][0]).toBe('/api/student/assigned');
   expect(post).not.toHaveBeenCalled();
   expect(
-    screen.getByText('Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.'),
+    screen.getByText('Bài giáo viên giao cho bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.'),
   ).toBeTruthy();
   expect(screen.queryByText(/thẻ bên cạnh/)).toBeNull();
 });
@@ -515,4 +520,20 @@ it.each(OPEN_FAILURES)('a %s failure on open gives learner copy and frees the bu
   else expect(window.showToast).not.toHaveBeenCalled();
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
+
+// WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+it('a learner without a class still sees work given personally, not "no class"', async () => {
+  mount(payload([item('rieng', 'todo', 'start', {
+    skill: 'writing', state: 'pending', assignment: { cohort_id: null, cohort_name: null, title: 'Task 2: Du lịch' },
+  })], { has_class: false }));
+  expect(await screen.findByText('Task 2: Du lịch')).toBeTruthy();
+  expect(screen.queryByText(/Bạn chưa vào lớp nào/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Bài của lớp được chấm thế nào' })).toBeNull();
+});
+
+it.each([true, false])('an empty list from a failed read is an error, never "no work" (has_class: %s)', async (hasClass) => {
+  mount(payload([], { has_class: hasClass, homework_stale: true }));
+  expect(await screen.findByText('Chưa tải được bài được giao.')).toBeTruthy();
+  expect(screen.queryByText(/Bạn chưa vào lớp nào|Giáo viên chưa giao bài nào/)).toBeNull();
 });

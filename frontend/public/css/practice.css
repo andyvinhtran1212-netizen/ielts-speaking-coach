@@ -349,6 +349,10 @@
   background: var(--av-primary-soft);
   color: var(--av-text-primary);
 }
+.btn-ghost:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 /* Helper: every primary/ghost/danger button that ships a Lucide icon
    alongside text wraps both in a nowrap inline-flex so the icon never

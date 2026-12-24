@@ -10,9 +10,9 @@
 //   part fails only its block; a source that does not exist yet is simply empty
 //   and its block is hidden.
 // - Links go only to live routes (`liveHref`), so no block points at a 404.
-// - The only write is `POST /api/student/today/seen`, after the "Vừa có kết quả"
-//   block has rendered (FR-078); a failure is logged and the same results come
-//   back next time.
+// - The only write is `POST /api/student/today/seen`, once the learner has
+//   scrolled to the last row of "Vừa có kết quả" (FR-078, Scenario 5); a failure
+//   is logged and the same results come back next time.
 // - Assigned rows open their exact item through `openClassAssignment`, the same
 //   code `/my-class` uses (FR-022), so there is no second URL builder.
 //
@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -179,7 +180,6 @@ function Assigned({ today, opening, onOpen }: {
                 {action && action.kind !== 'closed' ? (
                   <Button
                     variant="secondary"
-                    size="sm"
                     loading={opening === row.itemId}
                     loadingLabel="Đang mở…"
                     onClick={() => onOpen(row as ClassRow)}
@@ -200,7 +200,7 @@ function Assigned({ today, opening, onOpen }: {
                 <span className={styles.itemTitle}>{exam.title}</span>
                 {vnDateCopy(exam.closesAt) ? <span className={styles.meta}>Đóng {vnDateCopy(exam.closesAt)}</span> : null}
               </div>
-              <Button href={exam.href} variant="secondary" size="sm">Mở kỳ thi</Button>
+              <Button href={exam.href} variant="secondary">Mở kỳ thi</Button>
             </li>
           ))}
         </ul>
@@ -214,7 +214,7 @@ function Assigned({ today, opening, onOpen }: {
       {today.overdueOld > 0 ? (
         <p className={styles.meta}>
           {ASSIGNED
-            ? <a className={styles.link} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
+            ? <a className={`${styles.link} ${styles.standalone}`} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
             : `Bài quá hạn cũ: ${today.overdueOld}`}
         </p>
       ) : null}
@@ -239,7 +239,7 @@ function Resume({ today }: { today: Today }) {
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
             </div>
-            <Button href={item.href} variant="secondary" size="sm">Làm tiếp</Button>
+            <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
         ))}
       </ul>
@@ -271,11 +271,31 @@ function Credits({ today }: { today: Today }) {
   );
 }
 
-function NewResults({ today, onRendered }: { today: Today; onRendered: () => void }) {
+/** Height of the sticky phone bar, which covers the end of the viewport. */
+function bottomBarHeight(at: Element, phone: boolean): number {
+  if (!phone) return 0;
+  return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
+}
+
+function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
+  const lastRow = useRef<HTMLLIElement>(null);
+  const phone = usePhone();
+  // Seen means the last row was on screen: below the first screen, results the
+  // learner never scrolled to must come back next time.
   useEffect(() => {
-    if (shown) onRendered();
-  }, [shown, onRendered]);
+    const row = lastRow.current;
+    if (!shown || !row) return undefined;
+    if (typeof IntersectionObserver !== 'function') { onSeen(); return undefined; }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) return;
+      observer.disconnect();
+      onSeen();
+    }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row, phone)}px 0px` });
+    observer.observe(row);
+    return () => observer.disconnect();
+    // Turning the device can bring the bottom bar in: watch again with its height.
+  }, [shown, onSeen, phone]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
@@ -283,13 +303,13 @@ function NewResults({ today, onRendered }: { today: Today; onRendered: () => voi
   return (
     <Section title="Vừa có kết quả">
       <ul className={styles.list}>
-        {today.newResults.map((result) => (
-          <li key={result.key} className={styles.row}>
+        {today.newResults.map((result, index) => (
+          <li key={result.key} ref={index === today.newResults.length - 1 ? lastRow : undefined} className={styles.row}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{result.title}</span>
               {vnDateCopy(result.returnedAt) ? <span className={styles.meta}>Trả {vnDateCopy(result.returnedAt)}</span> : null}
             </div>
-            <Button href={result.href} variant="secondary" size="sm">Mở phiếu</Button>
+            <Button href={result.href} variant="secondary">Mở phiếu</Button>
           </li>
         ))}
       </ul>
@@ -305,8 +325,8 @@ function RepeatError({ today }: { today: Today }) {
       <p className={styles.itemTitle}>{error.label}</p>
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
       <div className={styles.actions}>
-        {error.reviewHref ? <Button href={error.reviewHref} variant="secondary" size="sm">Ôn 10 phút</Button> : null}
-        {GRAMMAR_ERRORS ? <a className={styles.link} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
+        {error.reviewHref ? <Button href={error.reviewHref} variant="secondary">Ôn 10 phút</Button> : null}
+        {GRAMMAR_ERRORS ? <a className={`${styles.link} ${styles.standalone}`} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
       </div>
     </Section>
   );
@@ -357,7 +377,7 @@ function Banner({ today }: { today: Today }) {
         title={creditsUpcomingCopy(today.credits)}
         live="none"
         action={ACCOUNT ? (
-          <Button href={ACCOUNT} variant="secondary" size="sm">
+          <Button href={ACCOUNT} variant="secondary">
             Xem tài khoản
           </Button>
         ) : undefined}
@@ -384,7 +404,7 @@ function Banner({ today }: { today: Today }) {
       title={view.headline}
       live="none"
       action={view.renewHref ? (
-        <Button href={view.renewHref} variant="secondary" size="sm">
+        <Button href={view.renewHref} variant="secondary">
           {COURSE_ACCESS_ACTIONS.renew}
         </Button>
       ) : undefined}
@@ -409,7 +429,7 @@ function EmptyDay({ today }: { today: Today }) {
           <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
         ) : null}
         {assignedHref ? <Button href={assignedHref} variant="secondary">Bài được giao</Button> : null}
-        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
   );
@@ -432,7 +452,7 @@ function NoCourse({ today }: { today: Today }) {
         {COURSES ? <Button href={COURSES} variant="primary">Xem các khoá</Button> : null}
         {ACTIVATE ? <Button href={ACTIVATE} variant="secondary">Nhập mã kích hoạt của lớp</Button> : null}
         {PRACTICE ? <Button href={PRACTICE} variant={COURSES ? 'secondary' : 'primary'}>Luyện tập</Button> : null}
-        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
   );
@@ -462,7 +482,7 @@ function OrderPending({ today }: { today: Today }) {
                   </Notice>
                 ) : null}
               </div>
-              {href ? <Button href={href} variant="secondary" size="sm">Mở trang đơn</Button> : null}
+              {href ? <Button href={href} variant="secondary">Mở trang đơn</Button> : null}
             </li>
           );
         })}
@@ -482,9 +502,9 @@ function CompletedCourse({ course }: { course: NonNullable<Today['completedCours
       </p>
       {(TESTS || courseHref) ? (
         <p className={styles.completedLinks}>
-          {TESTS ? <a className={styles.link} href={TESTS}>Thi thử</a> : null}
+          {TESTS ? <a className={`${styles.link} ${styles.standalone}`} href={TESTS}>Thi thử</a> : null}
           {TESTS && courseHref ? <span aria-hidden="true"> · </span> : null}
-          {courseHref ? <a className={styles.link} href={courseHref}>Về Lộ trình</a> : null}
+          {courseHref ? <a className={`${styles.link} ${styles.standalone}`} href={courseHref}>Về Lộ trình</a> : null}
         </p>
       ) : null}
     </section>
@@ -573,7 +593,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
   if (phase.kind === 'loading' || (phase.kind === 'ready' && !owned)) {
     body = <PageState kind="loading" title="Đang tải việc hôm nay" />;
   } else if (phase.kind === 'error') {
-    body = phase.sessionNotCurrent ? (
+    const notice = phase.sessionNotCurrent ? (
       <Notice kind="warning" title="Tài khoản đang mở ở một thiết bị khác." live="alert">
         Đăng nhập lại ở thiết bị này để tiếp tục.
       </Notice>
@@ -582,8 +602,15 @@ export function TodayV2({ accountId }: { accountId: string }) {
         kind="error"
         title="Chưa tải được việc hôm nay"
         live="alert"
-        action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}
+        action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>}
       />
+    );
+    // The page keeps its name when nothing loads: one h1, as on a normal day.
+    body = (
+      <>
+        <header className={styles.header}><h1 className={styles.heading}>Hôm nay</h1></header>
+        {notice}
+      </>
     );
   } else {
     const t = today as Today;
@@ -595,7 +622,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
         <header className={styles.header}>
           <h1 className={styles.heading}>{inCourse ? todayHeading(t) : greetingCopy(t.name)}</h1>
           {goal ? (
-            PROGRESS ? <a className={styles.link} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
+            PROGRESS ? <a className={`${styles.link} ${styles.standalone}`} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
           ) : null}
         </header>
         {inCourse ? (
@@ -611,7 +638,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {!t.nextLesson && !firstDay && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
-            <NewResults today={t} onRendered={markSeen} />
+            <NewResults today={t} onSeen={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />
             <Credits today={t} />
@@ -620,12 +647,11 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
-            {/* A failed class read falls back to an empty class on the server, so
-                the state can read no_course for a class learner: the block's own
-                warning shows first, never a bare "no course" (FR-026). */}
-            {t.degraded.has('assigned') ? (
-              <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
-            ) : null}
+            {/* Work a teacher gave this learner personally belongs to no class, so it
+                shows here too. A failed class read falls back to an empty class on the
+                server, so the state can read no_course for a class learner: the block's
+                own warning shows first, never a bare "no course" (FR-026). */}
+            <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             {t.state === 'order_pending' ? <OrderPending today={t} /> : <NoCourse today={t} />}
           </>
         )}

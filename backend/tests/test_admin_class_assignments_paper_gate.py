@@ -223,6 +223,28 @@ def test_a_reading_or_listening_task_must_name_a_paper():
         mod.AssignmentCreate(skill="reading", title="x", due_date="2026-08-10")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("skill", ["reading", "listening"])
+@pytest.mark.parametrize("choice", [{}, {"delivery_mode": "standard"}])
+async def test_a_public_paper_given_the_default_way_admits_the_class_attempt(skill, choice):
+    """CLASS-GIVE-STANDARD-UNSTARTABLE-1: the database admits a class-linked
+    attempt only when the give says `assigned_practice`."""
+    captured = {}
+    await _create(_playable(is_public=True), skill, capture=captured, **choice)
+    assert captured["content_config"]["delivery_mode"] == "assigned_practice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("skill", ["reading", "listening"])
+async def test_the_default_way_still_refuses_a_locked_paper(skill):
+    captured = {}
+    with pytest.raises(HTTPException) as exc:
+        await _create(_playable(is_public=False), skill, capture=captured,
+                      delivery_mode="standard")
+    assert exc.value.status_code == 400
+    assert captured == {}
+
+
 # ── đề nghe: xuất bản chưa chắc bật lên nghe được ───────────────────────
 
 

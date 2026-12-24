@@ -1474,6 +1474,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/vocab/flag-bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Set Vocab Flag Bulk
+         * @description Preview or bulk-toggle vocab_enabled for active learners across cohorts.
+         */
+        post: operations["admin_set_vocab_flag_bulk_admin_vocab_flag_bulk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/vocab/backfill-enrichment": {
         parameters: {
             query?: never;
@@ -3862,6 +3882,26 @@ export interface paths {
          * @description Set or clear starters; each paper must be open to public self-practice now.
          */
         patch: operations["patch_learner_starters_admin_settings_learner_starters_patch"];
+        trace?: never;
+    };
+    "/admin/settings/learner-starters/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Learner Starter Candidates
+         * @description List papers eligible as learner starters for a skill (admin only).
+         */
+        get: operations["get_learner_starter_candidates_admin_settings_learner_starters_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/settings/log": {
@@ -17608,7 +17648,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "today" | "7d" | "30d";
+            key: "today" | "7d" | "30d" | "1h";
             /**
              * Start
              * Format: date-time
@@ -23779,6 +23819,11 @@ export interface components {
             /** Correct */
             correct?: boolean | null;
             /**
+             * Accepted Form
+             * @default false
+             */
+            accepted_form: boolean;
+            /**
              * User Answer
              * @default
              */
@@ -28187,6 +28232,20 @@ export interface components {
              */
             size: number;
         };
+        /** StarterCandidateItem */
+        StarterCandidateItem: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** StarterCandidateList */
+        StarterCandidateList: {
+            /** Items */
+            items: components["schemas"]["StarterCandidateItem"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** StarterChange */
         StarterChange: {
             /** Skill */
@@ -28844,7 +28903,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "speaking" | "reading" | "listening" | "dictation";
+            kind: "speaking" | "reading" | "listening" | "dictation" | "writing";
             /** Title */
             title: string;
             /** Progress */
@@ -29097,6 +29156,44 @@ export interface components {
         VocabFPReportRequest: {
             /** Reason */
             reason?: string | null;
+        };
+        /** VocabFlagBulkDryRunOut */
+        VocabFlagBulkDryRunOut: {
+            /** Targets */
+            targets: number;
+            /** Already */
+            already: number;
+            /** Will Change */
+            will_change: number;
+            /** No Account */
+            no_account: number;
+            /** Global Enabled */
+            global_enabled: boolean;
+            /** Preview Receipt */
+            preview_receipt: string;
+        };
+        /** VocabFlagBulkPayload */
+        VocabFlagBulkPayload: {
+            /** Cohort Ids */
+            cohort_ids: string[] | "all_cohorts";
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /** Expected Count */
+            expected_count?: number | null;
+            /** Preview Receipt */
+            preview_receipt?: string | null;
+        };
+        /** VocabFlagBulkWriteOut */
+        VocabFlagBulkWriteOut: {
+            /** Changed */
+            changed: number;
+            /** Failed */
+            failed: number;
         };
         /** VocabFlagPayload */
         VocabFlagPayload: {
@@ -32611,6 +32708,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_set_vocab_flag_bulk_admin_vocab_flag_bulk_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VocabFlagBulkPayload"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VocabFlagBulkDryRunOut"] | components["schemas"]["VocabFlagBulkWriteOut"];
                 };
             };
             /** @description Validation Error */
@@ -36870,6 +37002,40 @@ export interface operations {
             };
         };
     };
+    get_learner_starter_candidates_admin_settings_learner_starters_candidates_get: {
+        parameters: {
+            query: {
+                skill: string;
+                q?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterCandidateList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings_log_admin_settings_log_get: {
         parameters: {
             query?: {
@@ -37952,7 +38118,7 @@ export interface operations {
     get_ai_usage_summary_admin_ai_usage_get: {
         parameters: {
             query?: {
-                window?: "today" | "7d" | "30d";
+                window?: "today" | "7d" | "30d" | "1h";
             };
             header?: {
                 authorization?: string | null;
@@ -37985,7 +38151,7 @@ export interface operations {
     get_ai_failures_admin_ai_failures_get: {
         parameters: {
             query?: {
-                window?: "today" | "7d" | "30d";
+                window?: "today" | "7d" | "30d" | "1h";
             };
             header?: {
                 authorization?: string | null;
@@ -38302,7 +38468,9 @@ export interface operations {
     };
     grade_ratings_summary_admin_writing_grade_ratings_summary_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

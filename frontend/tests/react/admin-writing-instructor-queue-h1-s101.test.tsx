@@ -150,9 +150,12 @@ describe('K-D52-S101-INSTRUCTOR-QUEUE-H1 — destination page title & h1 sync', 
     expect(claimBtn).toBeTruthy();
     expect(view.container.textContent || '').not.toMatch(forbidden);
     expect(screen.getByText(/mã: row_shape/)).toBeTruthy();
-    expect(reportError).toHaveBeenCalledWith('instructor queue contract', {
-      type: 'instructor_queue_contract',
-      code: 'row_shape',
+    // The report goes out in an effect after the rows are drawn, so on a busy machine it can land just after them.
+    await waitFor(() => {
+      expect(reportError).toHaveBeenCalledWith('instructor queue contract', {
+        type: 'instructor_queue_contract',
+        code: 'row_shape',
+      });
     });
 
     // Open release dialog and confirm no jargon appears (check document.body to cover portals).

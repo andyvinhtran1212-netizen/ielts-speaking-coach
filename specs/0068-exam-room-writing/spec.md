@@ -105,15 +105,23 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
   `countWords` hiện có. Dưới mức tối thiểu của Task thì viền `--mark` và nhãn "Cảnh
   báo"; đủ thì bình thường. Mức lấy từ `task_type` của **đề đang mở trong trình soạn**
   (`task2` → 250, còn lại → 150, như `data-word-target` ở `writing-behavior.tsx` L1505),
-  không từ loại của bài giao (`task_2`, `both`), và không dùng con số 100.
+  không từ loại của bài giao (`task_2`, `both`). Bộ đếm và mức tối thiểu không dùng con
+  số 100; số 100 chỉ dùng ở FR-005 bước 2 để báo trước bài sẽ không được chấm.
 - **FR-005:** Nộp tay (không phải hết giờ), theo đúng thứ tự:
   1. Kiểm chính tả mềm như hôm nay khi `allowSoftCheck` (có lỗi thì hiện bảng chính tả và
      dừng).
-  2. Thiếu từ theo FR-004: hộp Warning "Nộp chấm khi bài mới có 182 từ?" (nêu mức tối
-     thiểu của đúng Task) với "Viết tiếp" (chính) và "Vẫn nộp chấm". "Viết tiếp" đóng hộp,
-     tiêu điểm về ô nhập, không gọi `submit`.
-  3. Luôn hiện hộp "Nộp chấm bài này?" với câu "Sau khi nộp bạn không sửa được bài." và
-     "Nộp chấm" (chính) / "Quay lại". Chỉ nút "Nộp chấm" gọi đường nộp hiện có.
+  2. Dưới 100 từ theo cách đếm của máy chủ (tách theo khoảng trắng, như `detect_flags`):
+     máy chủ sẽ không chấm bài, nên hộp Warning "Bài mới có 99 từ" nói "Bài dưới 100 từ sẽ
+     không được chấm, và nộp rồi thì không sửa được." với "Viết tiếp" (chính) và "Vẫn nộp".
+     Khi số đó khác số của bộ đếm trên màn thì không in số: tiêu đề "Bài này dưới 100 từ",
+     câu "Bài này dưới 100 từ theo cách đếm của máy chủ. Bài sẽ không được chấm, và nộp rồi
+     thì không sửa được." Đây là hộp cuối: "Vẫn nộp" gọi đường nộp hiện có, bỏ qua bước 3.
+     Từ 100 từ trở lên mà thiếu từ theo FR-004: hộp Warning "Nộp chấm khi bài mới có 182
+     từ?" (nêu mức tối thiểu của đúng Task) với "Viết tiếp" (chính) và "Vẫn nộp chấm".
+     Ở cả hai hộp, "Viết tiếp" đóng hộp, tiêu điểm về ô nhập, không gọi `submit`.
+  3. Từ 100 từ trở lên, luôn hiện hộp "Nộp chấm bài này?" với câu "Sau khi nộp bạn không
+     sửa được bài." và "Nộp chấm" (chính) / "Quay lại". Ở bước này chỉ nút "Nộp chấm" gọi
+     đường nộp hiện có.
   Không còn `window.confirm`, `alert` hay `prompt` nào trong luồng của nhánh mới (kiểm
   bằng journey bắt sự kiện `dialog`).
 - **FR-006:** Hết giờ (đồng hồ về 0, `timer.is_expired` lúc mở, hoặc `PATCH /draft` trả
@@ -220,11 +228,19 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
   **Then** hộp "Nộp chấm bài này?"; **When** bấm "Nộp chấm" **Then** đúng một `POST
   /submit` với `essay_text` và `request_id` như hôm nay; 0 sự kiện `dialog`.
 
-### Scenario 2: Task 1 không dùng số 100
+### Scenario 2: Task 1 từ 100 từ trở lên dùng mức 150
 
 - **Given** bài Task 1 có 120 từ
 - **When** bấm "Nộp chấm"
 - **Then** hộp thiếu từ nêu mức 150 (hôm nay: không cảnh báo vì 120 ≥ 100).
+
+### Scenario 2b: bài dưới 100 từ được báo trước là không chấm
+
+- **Given** bài có 99 từ, Task bất kỳ
+- **When** bấm "Nộp chấm"
+- **Then** hộp "Bài mới có 99 từ" nói bài sẽ không được chấm; **When** bấm "Viết tiếp"
+  **Then** không có request `submit`; **When** bấm "Vẫn nộp" **Then** đúng một `POST
+  /submit`, không hiện thêm hộp "Nộp chấm bài này?".
 
 ### Scenario 3: mất mạng rồi có lại
 
@@ -325,6 +341,9 @@ Mỗi câu kèm đề xuất; mặc định tạm là đề xuất cho tới khi
    chỉ làm trình soạn bài giao. Mặc định tạm: như đề xuất.
 2. **Ngưỡng cảnh báo thiếu từ.** Đề xuất: đúng mức tối thiểu của Task (150/250) như
    FR-08-032, bỏ số 100. Mặc định tạm: như đề xuất.
+   Sửa đổi 23/12/2026 (mục 587, D-695), đã được anh Andy duyệt ngày 23/12/2026 (D-911): thêm hộp riêng dưới 100 từ ở
+   FR-005 bước 2, vì máy chủ không chấm bài dưới 100 từ (`spam_detector.py`) và nộp rồi thì
+   không sửa được.
 3. **Bản sao tại máy cho bài không giờ.** Đề xuất: có, giống bài có giờ, vì mất mạng
    cũng làm mất chữ ở bài không giờ. Mặc định tạm: có.
 4. **Thời hạn bản sao.** Đề xuất: 7 ngày, hoặc sớm hơn khi nộp được xác nhận. Mặc định
