@@ -12980,6 +12980,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reading/test/attempts/{attempt_id}/questions/{q_num}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recheck Reading Review Answer
+         * @description READING-REVIEW-RETRY-FIRST-1: re-mark one answer on the review page.
+         *
+         *     Read-only — the attempt, its score and grading_details never change. Same
+         *     gate as the review but for the signed-in owner only: no admin bypass, no
+         *     share-link token. 422 when the kind cannot be re-tried or its key changed
+         *     after submit. Returns only ``{q_num, correct}``.
+         */
+        post: operations["recheck_reading_review_answer_api_reading_test_attempts__attempt_id__questions__q_num__recheck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reading/test/attempts/{attempt_id}/abandon": {
         parameters: {
             query?: never;
@@ -25958,6 +25983,18 @@ export interface components {
             band?: number | null;
             /** Time Minutes */
             time_minutes?: number | null;
+        };
+        /** ReadingRecheckRequest */
+        ReadingRecheckRequest: {
+            /** User Answer */
+            user_answer: string;
+        };
+        /** ReadingRecheckResponse */
+        ReadingRecheckResponse: {
+            /** Q Num */
+            q_num: number;
+            /** Correct */
+            correct: boolean;
         };
         /** ReadingSkillPerformanceOut */
         ReadingSkillPerformanceOut: {
@@ -53199,6 +53236,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recheck_reading_review_answer_api_reading_test_attempts__attempt_id__questions__q_num__recheck_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+                q_num: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingRecheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingRecheckResponse"];
                 };
             };
             /** @description Validation Error */

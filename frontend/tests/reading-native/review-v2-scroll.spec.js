@@ -277,3 +277,15 @@ test('the survey buttons show which one has the keyboard', async ({ page }) => {
   await expect(star).toBeFocused();
   expect(await star.evaluate((el) => { const s = getComputedStyle(el); return [s.outlineStyle, s.outlineWidth]; })).toEqual(['solid', '3px']);
 });
+
+for (const skill of ['reading', 'listening']) for (const size of [{ width: 390, height: 664 }, { width: 1280, height: 800 }]) {
+  test(`${skill} ${size.width}x${size.height}: the trail links are 44px high and take the press over their whole height`, async ({ page }) => {
+    await open(page, skill, size);
+    const links = await page.locator('.rv-head__crumbs a').evaluateAll((all) => all.map((el) => {
+      const box = el.getBoundingClientRect(); const x = box.left + box.width / 2;
+      return { height: box.height, hits: [box.top + 1, box.bottom - 1].map((y) => document.elementFromPoint(x, y) === el) };
+    }));
+    expect(links).toHaveLength(2);
+    for (const link of links) { expect(link.height).toBeGreaterThanOrEqual(44); expect(link.hits).toEqual([true, true]); }
+  });
+}

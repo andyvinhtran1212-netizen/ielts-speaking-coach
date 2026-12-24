@@ -56,10 +56,12 @@ import {
   ReviewQuestionContext,
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
+import { isReviewCaptureRequired, reviewCaptureEnvelope } from '@/lib/review-capture-model.mjs';
+import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
-import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import { ReviewNote, ReviewNotesLeaveGuard, useReviewNotes } from '@/components/review-v2/review-note';
 import { measureStrip } from '@/components/review-v2/measure-strip';
 import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
 import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
@@ -75,7 +77,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
 
-type Phase = 'loading' | 'ready' | 'empty' | 'error';
+type Phase = 'loading' | 'ready' | 'capture' | 'empty' | 'error';
 
 const NOT_FOUND_MESSAGE = 'Không tìm thấy bài làm để chữa.';
 const NO_QUESTION_MESSAGE = 'Bài làm này chưa có câu nào để chữa.';
@@ -502,6 +504,8 @@ export function ListeningReviewWorkspace() {
   // New tree, phone only: which column shows (CSS ignores it from 768px).
   const [pane, setPane] = useState<ReviewPane>('questions');
   const [reloadToken, setReloadToken] = useState(0);
+  /** The confidence step this attempt still owes, bound to the account it was sent to. */
+  const [capture, setCapture] = useState<{ ownerKey: string; envelope: CaptureEnvelope } | null>(null);
   const [params, setParams] = useState<ReturnType<typeof listeningReviewParams> | null>(null);
   const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
@@ -570,6 +574,7 @@ export function ListeningReviewWorkspace() {
     setRetryOn(false);
     setRetryStore({ owner: null, results: new Map() });
     setActiveAnchor(null);
+    setCapture(null);
     setError('');
     setPhase('loading');
     void (async () => {
@@ -607,11 +612,15 @@ export function ListeningReviewWorkspace() {
         const code = statusOf(caught);
         if (code === 401) { window.location.replace('/login'); return; }
         if (code === 404) { setEmptyMessage(NOT_FOUND_MESSAGE); setPhase('empty'); return; }
+        const envelope = reviewCaptureEnvelope(caught, params.attemptId);
+        if (envelope) { setCapture({ ownerKey: ownerKey!, envelope }); setPhase('capture'); return; }
+        // The step is owed but its question list is unusable: not "chưa nộp".
+        const brokenCapture = isReviewCaptureRequired(caught);
         const mismatch = listeningReviewDataMismatchMessage(caught, {
           staff: Boolean(params.adminTestId) || params.from === 'admin',
         });
-        setCanRetry(!mismatch && code !== 403 && code !== 409);
-        if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
+        setCanRetry(!mismatch && code !== 403 && (code !== 409 || brokenCapture));
+        if (code === 409 && !brokenCapture) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 403) setError('Bài làm này không thuộc tài khoản của bạn hoặc kết quả vẫn đang chờ duyệt.');
         else setError(mismatch || 'Không tải được chữa bài. Vui lòng thử lại.');
         setPhase('error');
@@ -659,7 +668,8 @@ export function ListeningReviewWorkspace() {
   }, [data?.preview, filter, phase, v2]);
 
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview;
-  const notes = useReviewNotes('listening', notesEnabled ? data!.attemptId : null, notesEnabled);
+  const notes = useReviewNotes('listening', notesEnabled ? data!.attemptId : null, notesEnabled,
+    user?.id ? ownerKey : null);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
   const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
   const vocabBank = useReviewVocabBank(
@@ -816,6 +826,7 @@ export function ListeningReviewWorkspace() {
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
   return <>
+    <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
       skill="Listening"
       skillHref="/listening"
@@ -846,6 +857,16 @@ export function ListeningReviewWorkspace() {
     {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>
       {canRetry ? <button type="button" className="lr-next__btn2" onClick={reload}>Thử lại</button> : null}
       {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
+
+    {phase === 'capture' && capture?.ownerKey === ownerKey ? <MockPostTestCapture
+      key={ownerKey}
+      skill="listening"
+      envelope={capture.envelope}
+      embedded={v2}
+      completionLabel="Save and view review"
+      // Read the review again rather than trust the save's own result payload.
+      onComplete={() => { if (ownerKeyRef.current === capture.ownerKey) reload(); }}
+    /> : null}
 
     {phase === 'ready' && data ? <>
       {v2 ? <>
@@ -899,9 +920,7 @@ export function ListeningReviewWorkspace() {
               hideMarkers={retrying}
               onRecheck={(answer) => recheck(item, answer)}
               note={notesEnabled && (notes.status === 'loading' || notes.status === 'ready')
-                ? <ReviewNote skill="listening" attemptId={data.attemptId} qNum={item.q_num}
-                  stored={notes.notes.get(item.q_num) ?? null} loading={notes.status === 'loading'}
-                  onSaved={(note) => notes.remember(item.q_num, note)} />
+                ? <ReviewNote skill="listening" attemptId={data.attemptId} qNum={item.q_num} notes={notes} />
                 : null}
               onToggle={() => {
                 setCurrentQuestion(item.q_num);
