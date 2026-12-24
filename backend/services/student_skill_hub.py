@@ -248,11 +248,25 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             sb.table("sessions").select("id, part, mode, topic, full_test_attempt_id, completed_at")
             .eq("user_id", user_id).eq("status", "completed").is_("sitting_id", "null")
             .order("completed_at")))
+        full_tests: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             group = _speaking_group(r)
-            if group:
-                key = (r.get("full_test_attempt_id") if group == "full_test" else r.get("topic")) or r["id"]
-                out.append({"group": group, "at": today._parse_ts(r.get("completed_at")), "key": str(key)})
+            if not group:
+                continue
+            at = today._parse_ts(r.get("completed_at"))
+            ft_id = r.get("full_test_attempt_id") if group == "full_test" else None
+            if ft_id:
+                key = str(ft_id)
+                prev = full_tests.get(key)
+                if prev is None:
+                    entry = {"group": group, "at": at, "key": key}
+                    full_tests[key] = entry
+                    out.append(entry)
+                elif at is not None and (prev["at"] is None or at > prev["at"]):
+                    prev["at"] = at
+            else:
+                key = (None if group == "full_test" else r.get("topic")) or r["id"]
+                out.append({"group": group, "at": at, "key": str(key)})
         return out
     if skill == "writing":
         student_ids = today._student_ids(sb, user_id)
