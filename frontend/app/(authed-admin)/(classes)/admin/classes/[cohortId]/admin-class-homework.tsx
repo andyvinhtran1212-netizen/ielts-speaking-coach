@@ -85,6 +85,40 @@ function previewAnswer(question: CourseBankPreviewQuestion) {
   }).join(' · ') || 'Chưa có đáp án chuẩn';
 }
 
+const LOST_REPLY_MESSAGE = 'Chưa nhận được trả lời, có thể bài đã giao rồi. Bấm Giao lần nữa mà không đổi nội dung thì hệ thống sẽ không giao hai lần.';
+
+function tracksGiveRequestId(skill: HomeworkDraft['skill']) {
+  return skill !== 'grammar';
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function giveIntentKey(targetCohortId: string, body: Record<string, unknown>) {
+  const canonical: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (key === 'give_request_id') continue;
+    canonical[key] = value;
+  }
+  return stableJson([targetCohortId, canonical]);
+}
+
+function httpStatusOf(caught: unknown): number | null {
+  if (!caught || typeof caught !== 'object') return null;
+  const status = (caught as { status?: unknown }).status;
+  return typeof status === 'number' && Number.isFinite(status) ? status : null;
+}
+
+function isClientErrorStatus(status: number | null) {
+  return status !== null && status >= 400 && status < 500;
+}
+
 function formatDue(value: string | null) {
   if (!value) return 'Không hạn';
   const date = new Date(value);
@@ -191,10 +225,9 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const coursePreviewSequence = useRef(0);
   const otherClassSequence = useRef(0);
   const previewAudio = useRef<HTMLAudioElement | null>(null);
-  const grammarGiveRetry = useRef<{ body: string; id: string } | null>(null);
+  const giveRequestIds = useRef<Record<string, string>>({});
   const lastGive = useRef<{ cohortId: string; body: Record<string, unknown> } | null>(null);
   const lastEditor = useRef<{ cohortId: string; draft: HomeworkDraft } | null>(null);
-  const otherClassRequestIds = useRef<Record<string, string>>({});
   const otherClassResultsRef = useRef<Record<string, OtherClassResult>>({});
   const [previewingQuestion, setPreviewingQuestion] = useState<string | null>(null);
 
@@ -364,10 +397,21 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     () => catalog.find((item) => item.id === editor?.contentId) || null,
     [catalog, editor?.contentId],
   );
-  const openDuplicate = useMemo(
+  const rawOpenDuplicate = useMemo(
     () => openDuplicateOf(assignments, editor) as ClassAssignment | null,
     [assignments, editor?.kind, editor?.skill, editor?.contentId],
   );
+  const openDuplicate = useMemo(() => {
+    if (!rawOpenDuplicate || !editor || !tracksGiveRequestId(editor.skill)) return rawOpenDuplicate;
+    const dupReqId = typeof rawOpenDuplicate.content_config?.give_request_id === 'string'
+      ? rawOpenDuplicate.content_config.give_request_id
+      : '';
+    if (!dupReqId) return rawOpenDuplicate;
+    const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; body?: Record<string, unknown> };
+    if (!validation.ok || !validation.body) return rawOpenDuplicate;
+    const pendingReqId = giveRequestIds.current[giveIntentKey(cohortId, validation.body)] || '';
+    return pendingReqId && dupReqId === pendingReqId ? null : rawOpenDuplicate;
+  }, [rawOpenDuplicate, editor, catalog, questions, questionsPerGive, cohortId]);
   const editingDrill = editor?.skill === 'listening' && editor.listeningLibrary === 'drill';
   const drillGroups = editingDrill ? [...new Set(catalog.flatMap((item) => item.category ? [item.category] : []))].sort() : [];
   const visibleCatalog = editingDrill && editor?.drillGroup
@@ -384,7 +428,6 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const canonicalMutation = async (success: string, { preserveOtherClass = false }: { preserveOtherClass?: boolean } = {}) => {
     if (!preserveOtherClass) {
       lastGive.current = null;
-      otherClassRequestIds.current = {};
       otherClassResultsRef.current = {};
       lastEditor.current = null;
       setCanGiveNext(false);
@@ -400,7 +443,6 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   useEffect(() => {
     otherClassSequence.current += 1;
     lastGive.current = null;
-    otherClassRequestIds.current = {};
     otherClassResultsRef.current = {};
     lastEditor.current = null;
     setCanGiveNext(false);
@@ -464,15 +506,18 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
           ...current,
           results: { ...current.results, [targetId]: { status: 'sending' } },
         } : current);
+        const baseOtherBody = buildOtherClassGive(give.body, '') as Record<string, unknown>;
+        const reqKey = hasRequestId ? giveIntentKey(targetId, baseOtherBody) : '';
         const reqId = hasRequestId
-          ? (otherClassRequestIds.current[targetId] ||= crypto.randomUUID())
+          ? (giveRequestIds.current[reqKey] ||= crypto.randomUUID())
           : '';
         const payload = buildOtherClassGive(give.body, reqId) as Record<string, unknown>;
         try {
-          const result = await window.api.post<{ student_count?: number; unactivated_count?: number }>(
+          const result = await window.api.post<{ student_count?: number; unactivated_count?: number; replayed?: boolean }>(
             `/admin/cohorts/${encodeURIComponent(targetId)}/assignments`,
             payload,
           );
+          if (reqKey) delete giveRequestIds.current[reqKey];
           if (seq !== otherClassSequence.current) return;
           const nextResult: OtherClassResult = {
             status: 'success',
@@ -486,9 +531,12 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
             results: { ...current.results, [targetId]: nextResult },
           } : current);
         } catch (caught) {
+          const errStatus = httpStatusOf(caught);
+          if (reqKey && isClientErrorStatus(errStatus)) {
+            delete giveRequestIds.current[reqKey];
+          }
           if (seq !== otherClassSequence.current) return;
-          const errStatus = caught && typeof caught === 'object' ? (caught as { status?: unknown }).status : null;
-          const msg = messageOf(caught);
+          const msg = reqKey && errStatus === null ? LOST_REPLY_MESSAGE : messageOf(caught);
           const isAlready = errStatus === 409 && msg.includes('đã được giao');
           const nextResult: OtherClassResult = isAlready
             ? { status: 'already', message: msg }
@@ -513,14 +561,11 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     if (!editor || busy) return;
     const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; error?: string; body?: Record<string, unknown> };
     if (!validation.ok || !validation.body) { setEditor({ ...editor, error: validation.error || 'Bài giao không hợp lệ.' }); return; }
-    // Same request id for a retry of the SAME give (lost response); a new id for a
-    // changed or deliberate re-give. Course banks can be re-given, so they need it too.
-    if (editor.skill === 'grammar_lesson' || editor.skill === 'course') {
-      const intent = JSON.stringify(validation.body);
-      if (grammarGiveRetry.current?.body !== intent) {
-        grammarGiveRetry.current = { body: intent, id: crypto.randomUUID() };
-      }
-      validation.body.give_request_id = grammarGiveRetry.current.id;
+    // Same request id for a retry of the SAME (cohort, content) give (lost reply / 5xx);
+    // keep Grammar Diagnostic unchanged (no give_request_id).
+    const intentKey = tracksGiveRequestId(editor.skill) ? giveIntentKey(cohortId, validation.body) : '';
+    if (intentKey) {
+      validation.body.give_request_id = (giveRequestIds.current[intentKey] ||= crypto.randomUUID());
     }
     setBusy(true);
     const submittedBody = validation.body;
@@ -529,14 +574,18 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
         id?: string;
         student_count?: number;
         unactivated_count?: number;
+        replayed?: boolean;
         content_config?: Record<string, unknown>;
       }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, submittedBody);
+      if (intentKey) delete giveRequestIds.current[intentKey];
       lastGive.current = { cohortId, body: submittedBody };
       lastEditor.current = { cohortId, draft: editor };
-      otherClassRequestIds.current = {};
       otherClassResultsRef.current = {};
       closeEditor();
-      const base = `Đã giao bài cho ${result?.student_count || 0} học viên.`;
+      const studentCount = result?.student_count || 0;
+      const base = result?.replayed
+        ? `Bài đã được giao từ lần trước cho ${studentCount} học viên.`
+        : `Đã giao bài cho ${studentCount} học viên.`;
       const canonical = await canonicalMutation(base, { preserveOtherClass: true });
       if (
         lastGive.current?.cohortId === cohortId
@@ -562,7 +611,16 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       if (lastEditor.current?.cohortId === cohortId) setCanGiveNext(true);
       if (courseId && lastGive.current?.cohortId === cohortId) setCanGiveOtherClass(true);
       if (canonical && result?.unactivated_count) setBanner({ kind: 'error', text: `${base} ${result.unactivated_count} bạn chưa kích hoạt nên chưa nhận được bài.` });
-    } catch (caught) { setEditor({ ...editor, error: messageOf(caught) }); }
+    } catch (caught) {
+      const errStatus = httpStatusOf(caught);
+      if (intentKey && isClientErrorStatus(errStatus)) {
+        delete giveRequestIds.current[intentKey];
+      }
+      const lostReply = Boolean(intentKey && errStatus === null);
+      const msg = lostReply ? LOST_REPLY_MESSAGE : messageOf(caught);
+      setEditor({ ...editor, error: msg });
+      if (lostReply) void loadAssignments(true);
+    }
     finally { setBusy(false); }
   };
 
@@ -699,7 +757,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   };
   const closeEditor = () => {
     stopQuestionPreview(); setCoursePreview(null); setCoursePreviewError('');
-    grammarGiveRetry.current = null; setEditor(null);
+    setEditor(null);
   };
   const openNextHomework = () => {
     const last = lastEditor.current;
