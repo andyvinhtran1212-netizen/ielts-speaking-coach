@@ -3,7 +3,7 @@
 // EXAMROOM-0066 T002 (G08-T03): the exam room frame. It wraps FocusShell and
 // never calls an API: every save, submit and reload comes from the surface
 // through props (plan.md "Data and contracts").
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { blocksManualSubmit, connectionReducer, initialConnectionState } from '@/lib/exam-room/connection-state.mjs';
 import { clearForeignLocalCopies, clearLocalCopy } from '@/lib/exam-room/local-copy.mjs';
@@ -31,7 +31,7 @@ import { SessionExpiredDialog } from './session-expired-dialog';
 import { SplitPane } from './split-pane';
 import { examRoomStrings } from './strings';
 import { SubmitDialog } from './submit-dialog';
-import { OutcomePanel, TimeUpChoice } from './time-up-panel';
+import { OutcomePanel, outcomeSentence, TimeUpChoice } from './time-up-panel';
 import { trackExamRoomEvent } from './track';
 import type { ExamRoomSaveStatus, ExamRoomShellProps } from './types';
 
@@ -74,7 +74,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, bare = false, isFullTest = false, toolbar, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -373,7 +373,27 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   // ---- layout ----------------------------------------------------------
   const outcomeShown = outcome !== 'idle' || timeUp;
+  const choosingAtTimeUp = Boolean(timeUp && timeUpChoice && outcome === 'idle');
+  // Time up and each step of a submit are said once, in the live region that was
+  // there before them. Behind an open dialog nothing is read, so that waits for it to close.
+  const outcomeText = outcomeSentence({ outcome, outcomeMessage: submit?.outcomeMessage, savedUpTo: submit?.savedUpTo, closedAt: submit?.closedAt, strings, timeUp });
+  const spoken = choosingAtTimeUp
+    ? [strings.timeUpChoiceTitle, timeUpChoice?.costNote].filter(Boolean).join('. ')
+    : outcomeText ?? (timeUp ? strings.timeUp : '');
+  useEffect(() => { if (spoken && !submitOpen) setAnnounce(spoken); }, [spoken, submitOpen, attemptKey]);
+  // The page is held to one screen, each column scrolling on its own, only while the
+  // columns are the whole room. With a result or a choice above them the page scrolls.
+  const fill = layout.kind === 'single' && Boolean(layout.fill);
+  // A pinned player keeps the hold: its room locks <body>, so there the room itself scrolls.
+  const pinned = layout.kind === 'single' && !bare ? layout.pinned : undefined;
+  const isPinned = pinned != null;
+  const fit = isPinned || ((layout.kind === 'split' || fill) && !bare && !choosingAtTimeUp && (embedded || !outcomeShown));
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodyKey = layout.kind === 'single' ? layout.bodyKey : undefined;
+  // Before the surface's own jump to a question, which scrolls in a later frame.
+  useLayoutEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [bodyKey]);
   const inputsLocked = timeUp || outcome !== 'idle' || !canWrite || sessionBlocked;
+  const narrowNotice = showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null;
   const work = layout.kind === 'split'
     ? (
       <SplitPane
@@ -382,13 +402,19 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         left={layout.left}
         right={layout.right}
         leftLabel={layout.leftLabel}
+        leftKey={layout.leftKey}
         rightLabel={layout.rightLabel}
         separatorLabel={`${layout.leftLabel} / ${layout.rightLabel}`}
         locked={inputsLocked}
         revealRight={revealQuestions}
       />
     )
-    : <div className={styles.single}><fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset></div>;
+    : (
+      <div className={fill ? `${styles.single} ${styles.fill}` : styles.single} ref={bodyRef} tabIndex={isPinned ? 0 : undefined}>
+        {isPinned ? narrowNotice : null}
+        <fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset>
+      </div>
+    );
 
   if (session === 'not_current') {
     const body = (
@@ -406,10 +432,23 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     );
   }
 
-  const room = (
-    <div className={styles.root} data-exam-room="" data-mode={mode} data-surface={surface} lang={strings.lang}>
+  const navigatorNode = sections.length > 0 && questions.length > 0 ? (
+    <QuestionNavigator
+      sections={sections}
+      questions={questions}
+      currentQ={currentQ}
+      width={width}
+      strings={strings}
+      onJump={onJump ? jumpTo : undefined}
+      onToggleFlag={inputsLocked ? undefined : onToggleFlag}
+      flagsReady={flagsReady}
+    />
+  ) : null;
+
+  const head = (
+    <>
       <div className={styles.banners}>
-        {showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
+        {isPinned ? null : narrowNotice}
         <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />
         {guardOn ? (
           <OtherTabNotice
@@ -420,8 +459,9 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           />
         ) : null}
         {handoverRefused && guardState === 'writer' ? <Notice kind="info" lang={lang}>{strings.shell.handoverRefused}</Notice> : null}
+        {notices}
       </div>
-      {timeUp && timeUpChoice && outcome === 'idle'
+      {choosingAtTimeUp && timeUpChoice
         ? <TimeUpChoice choice={timeUpChoice} strings={strings} />
         : outcomeShown && !embedded
           ? (
@@ -437,13 +477,37 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
             />
           )
           : null}
+    </>
+  );
+  const room = (
+    <div
+      className={styles.root}
+      data-exam-room=""
+      data-mode={mode}
+      data-surface={surface}
+      data-fit={fit ? '' : undefined}
+      data-pinned={isPinned ? '' : undefined}
+      data-result={isPinned && ((outcomeShown && !embedded) || choosingAtTimeUp) ? '' : undefined}
+      data-embedded={embedded ? '' : undefined}
+      lang={strings.lang}
+    >
+      {isPinned ? (
+        <div className={styles.head}>
+          {head}
+          <fieldset className={styles.pinned} disabled={inputsLocked}>{pinned}</fieldset>
+        </div>
+      ) : head}
       <div className={styles.work} aria-busy={guardState === 'pending' || guardState === 'acquiring' || undefined}>
         {work}
       </div>
+      {embedded && embeddedNavigator && navigatorNode
+        ? <div className={styles.embedStrip} data-embedded-navigator="">{toolbar}{navigatorNode}</div>
+        : null}
     </div>
   );
 
-  // FR-023: embedded (mock_embed=1): no bars, timer, submit or leave box.
+  // FR-023: embedded (mock_embed=1): no top bar, timer, submit or leave box; the question
+  // strip only where the surface asks for it.
   if (embedded) return room;
 
   const timerNode = timer?.kind === 'countdown'
@@ -475,21 +539,9 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       </Button>
     </span>
   ) : null;
-  const hasNavigator = sections.length > 0 && questions.length > 0;
-  const bottom = hasNavigator || submitNode ? (
+  const bottom = navigatorNode || submitNode ? (
     <div className={styles.bottomBar}>
-      {hasNavigator ? (
-        <QuestionNavigator
-          sections={sections}
-          questions={questions}
-          currentQ={currentQ}
-          width={width}
-          strings={strings}
-          onJump={onJump ? jumpTo : undefined}
-          onToggleFlag={inputsLocked ? undefined : onToggleFlag}
-          flagsReady={flagsReady}
-        />
-      ) : null}
+      {navigatorNode}
       {submitNode}
     </div>
   ) : undefined;

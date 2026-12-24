@@ -213,6 +213,15 @@ it('a broken part fails only its own block (FR-026)', async () => {
   expect(within(resume).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lt1');
 });
 
+it('D-153: "Làm tiếp khi rảnh" lists an assigned Writing draft with its own label', async () => {
+  const href = '/writing/dashboard?view=all&assignment_id=wa-1';
+  mount(payload({ resume: [{ kind: 'writing', title: 'Cities and cars', href, progress: null }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  expect(within(block).getByText('Cities and cars')).toBeTruthy();
+  expect(within(block).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(href);
+});
+
 it('credits: one total, two rows by kind, hidden for a legacy class code (FR-024)', async () => {
   const view = mount(payload({ credits: { total: 5, by_kind: { online: 3, class: 2 } } }));
   const block = await screen.findByRole('region', { name: 'Lượt chấm AI' });

@@ -231,3 +231,16 @@ it('localizes pending review content statuses and falls back safely on unknown e
     expect(text).not.toContain(raw);
   }
 });
+
+it('shows localized malformed-summary error without backend jargon (#138)', async () => {
+  const getMock = (window as any).api.get as ReturnType<typeof vi.fn>;
+  getMock.mockImplementation(async (url: string) => {
+    if (url.includes('/performance')) return { bad: true };
+    if (url.includes('/content-health')) return { bad: true };
+    return null;
+  });
+
+  render(<AdminMockCorrections />);
+  expect(await screen.findByText('Dữ liệu tổng hợp sửa lỗi sai định dạng hệ thống.')).toBeTruthy();
+  expect(screen.queryByText(/sai định dạng backend/)).toBeNull();
+});

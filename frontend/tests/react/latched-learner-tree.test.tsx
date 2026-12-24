@@ -119,6 +119,39 @@ describe('LatchedLearnerTree', () => {
     expect(starts.mock.calls).toEqual([['classic']]);
   });
 
+  const openAt = (url: string) => {
+    window.history.replaceState(null, '', url);
+    render(<LatchedLearnerTree handles={['session_id']} v2={<Exercise tree="v2" />} classic={<Exercise tree="classic" />} />);
+  };
+
+  it.each(['session_id', 'essay_id', 'assignment_id'])('a link with %s opens the old tree by default', async (param) => {
+    window.history.replaceState(null, '', `/speaking/result?${param}=s-1`);
+    render(page());
+    const { sharedAuthMe } = await import('@/lib/auth/auth-me-single-flight.mjs');
+    await act(async () => { await sharedAuthMe('tok-v2', async () => profile(A, true)); });
+    expect(starts.mock.calls).toEqual([['classic']]);
+  });
+
+  it.each([[true, 'v2'], [false, 'classic']])('a page that handles session_id follows the flag (%s) and keeps the work', async (on, tree) => {
+    openAt('/speaking/result?session_id=s-1');
+    expect(screen.getByTestId('learner-tree-pending')).toBeTruthy();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => { answer(profile(A, on)); });
+    await screen.findByLabelText(tree);
+    type(tree, 'friday');
+    act(() => {
+      window.history.replaceState(null, '', '/speaking/result?session_id=s-2&essay_id=e-1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(typed(tree)).toBe('friday');
+    expect(starts.mock.calls).toEqual([[tree]]);
+  });
+
+  it.each(['view=all', 'essay_id=e-1', 'tab=essays'])('a page that handles only session_id still opens the old tree on %s', (extra) => {
+    openAt(`/speaking/result?session_id=s-1&${extra}`);
+    expect(screen.getByLabelText('classic')).toBeTruthy();
+  });
+
   it('a session lost and restored for the same account keeps the tree and the text', async () => {
     const view = await pendingPage();
     await act(async () => { answer(profile(A, true)); });
