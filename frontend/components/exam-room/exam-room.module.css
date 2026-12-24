@@ -126,6 +126,10 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
 .tabsLayout > .pane { flex: 1 1 auto; }
 .tabsLayout > .pane[hidden] { display: none; }
 .single { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--av2-space-7); }
+/* fill: the body stretches to the space left instead of ending where its content ends. */
+.fill { display: flex; flex-direction: column; min-width: 0; padding: 0; }
+/* Edge to edge also while the page scrolls: a low window, or a result above the body. */
+main:has(> .root .fill) { gap: 0; padding: 0; }
 
 /* ---- top bar bits (FR-013, FR-018) -------------------------------- */
 .barRight { display: inline-flex; align-items: center; gap: var(--av2-space-6); }

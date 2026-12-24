@@ -86,6 +86,12 @@ describe('EXAM-ROOM-SPLIT-SCROLL-1: one screen, each column scrolls on its own',
     expect(held({ bare: true })).toBe(false);
   });
 
+  it('one column with `fill` is held too, until a result sits above it', () => {
+    const layout = { kind: 'single' as const, body: <p>Embedded paper</p>, fill: true };
+    expect(held({ layout })).toBe(true);
+    expect(held({ layout, submit: { label: 'Submit section', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' } })).toBe(false);
+  });
+
   it.each([1280, 390])('both columns take focus, and a new passage starts at its top (%ipx)', (viewportWidth) => {
     const layout = (leftKey: string) => ({ kind: 'split' as const, left: <p>Passage text</p>, right: <p>Questions here</p>, leftLabel: 'Passage', rightLabel: 'Questions', leftKey });
     const view = render(<ExamRoomShell {...base({ viewportWidth, layout: layout('one') })} />);
