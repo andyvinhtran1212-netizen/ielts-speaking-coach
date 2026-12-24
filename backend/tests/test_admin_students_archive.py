@@ -228,13 +228,75 @@ def test_no_hard_delete_is_reachable_from_admin_student_code():
 def test_restore_returns_the_receipt():
     receipt = {"status": "restored", "restored_cohort_ids": [COHORT_ID], "account_reactivated": True}
     db = _students_db(rpc_results={"fn_restore_student": receipt})
-    with _admin_patch(), patch("services.student_service.supabase_admin", db):
+    backfill = AsyncMock(return_value={"backfilled": 2, "backfill_failed": False, "backfill_partial": False})
+    with _admin_patch(), patch("services.student_service.supabase_admin", db), patch(
+        "routers.admin_students.safe_backfill_late_joiner", backfill
+    ):
         r = _client().post(f"/admin/students/{ARCHIVED_ID}/restore",
                            json={"reason": " back ", "reactivate_account": True}, headers=AUTH)
-    assert r.status_code == 200 and r.json() == receipt
+    assert r.status_code == 200
+    assert r.json() == {**receipt, "backfilled": 2, "backfill_failed": False, "backfill_partial": False}
     assert db.rpcs == [("fn_restore_student", {
         "p_student_id": ARCHIVED_ID, "p_actor": ADMIN["id"], "p_reason": "back",
         "p_restore_cohorts": True, "p_reactivate_account": True})]
+    assert [c.args[1:] for c in backfill.await_args_list] == [(COHORT_ID, [ARCHIVED_ID])]
+
+
+def test_restore_backfills_multiple_cohorts_and_reports_failure_as_200():
+    db = _students_db(rpc_results={
+        "fn_restore_student": {"status": "restored", "restored_cohort_ids": ["c1", "c2"], "account_reactivated": False}
+    })
+    backfill = AsyncMock(side_effect=[
+        {"backfilled": 2, "backfill_failed": False, "backfill_partial": False},
+        {"backfilled": 3, "backfill_failed": True, "backfill_partial": False},
+    ])
+    with _admin_patch(), patch("services.student_service.supabase_admin", db), patch(
+        "routers.admin_students.safe_backfill_late_joiner", backfill
+    ):
+        r = _client().post(f"/admin/students/{ARCHIVED_ID}/restore", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json()["backfilled"] == 5
+    assert r.json()["backfill_failed"] is True
+    assert r.json()["backfill_partial"] is False
+    assert [c.args[1:] for c in backfill.await_args_list] == [("c1", [ARCHIVED_ID]), ("c2", [ARCHIVED_ID])]
+
+
+def test_restore_with_no_restored_cohorts_skips_backfill():
+    db = _students_db(rpc_results={
+        "fn_restore_student": {"status": "restored", "restored_cohort_ids": [], "account_reactivated": False}
+    })
+    backfill = AsyncMock(side_effect=[])
+    with _admin_patch(), patch("services.student_service.supabase_admin", db), patch(
+        "routers.admin_students.safe_backfill_late_joiner", backfill
+    ):
+        r = _client().post(f"/admin/students/{ARCHIVED_ID}/restore", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json()["backfilled"] == 0
+    assert r.json()["backfill_failed"] is False
+    assert r.json()["backfill_partial"] is False
+    assert backfill.await_count == 0
+
+
+def test_restore_with_reactivate_account_false_still_backfills():
+    db = _students_db(rpc_results={
+        "fn_restore_student": {"status": "restored", "restored_cohort_ids": [COHORT_ID], "account_reactivated": False}
+    })
+    backfill = AsyncMock(return_value={"backfilled": 1, "backfill_failed": False, "backfill_partial": True})
+    with _admin_patch(), patch("services.student_service.supabase_admin", db), patch(
+        "routers.admin_students.safe_backfill_late_joiner", backfill
+    ):
+        r = _client().post(
+            f"/admin/students/{ARCHIVED_ID}/restore",
+            json={"reactivate_account": False},
+            headers=AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["account_reactivated"] is False
+    assert r.json()["backfilled"] == 1
+    assert r.json()["backfill_failed"] is False
+    assert r.json()["backfill_partial"] is True
+    assert db.rpcs[0][1]["p_reactivate_account"] is False
+    assert [c.args[1:] for c in backfill.await_args_list] == [(COHORT_ID, [ARCHIVED_ID])]
 
 
 def test_restore_without_body_and_not_archived_is_409():
