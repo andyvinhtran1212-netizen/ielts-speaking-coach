@@ -765,6 +765,25 @@ describe('AdminLearnerProfile', () => {
       expect((within(editLi).getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it('keeps the typed note on screen when the database is down for the write and the reloads', async () => {
+      nav.search = 'tab=ghi-chu';
+      let down = false;
+      const err = () => Object.assign(new Error('Internal error'), { status: 503, error_code: 'internal_error' });
+      api.getWith.mockImplementation((path: string) => (down
+        ? Promise.reject(err())
+        : Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail())));
+      api.postWith.mockImplementation(() => { down = true; return Promise.reject(err()); });
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tab).findByText('Chưa có ghi chú chăm sóc nào.');
+      fireEvent.change(within(tab).getByLabelText('Nội dung ghi chú'), { target: { value: 'Nháp quan trọng cần giữ' } });
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+      expect(await screen.findByText(/Chưa đọc lại được phần tóm tắt/)).toBeTruthy();
+      // Read from the page again: a detached textarea would still hold its value.
+      expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp quan trọng cần giữ');
+      expect(screen.getByText('Chưa chắc đã lưu, xem danh sách trước khi gửi lại.')).toBeTruthy();
+    });
+
     it('shows "Đánh dấu xong" on a note with only a due date (no next_action)', async () => {
       nav.search = 'tab=ghi-chu';
       api.getWith.mockImplementation((path: string) => Promise.resolve(path.endsWith('/care-notes')
