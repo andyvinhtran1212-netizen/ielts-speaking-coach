@@ -33,7 +33,7 @@ class HistoryQuery:
     def __init__(self, client, table):
         self.client, self.name = client, table
         self.columns, self.filters = None, []
-        self.sort, self.cap = None, None
+        self.sort, self.cap, self.window = None, None, None
 
     def select(self, columns):
         self.columns = [column.strip() for column in columns.split(",")]
@@ -55,6 +55,10 @@ class HistoryQuery:
         self.cap = cap
         return self
 
+    def range(self, start, end):
+        self.window = (start, end)
+        return self
+
     def execute(self):
         assert self.columns is not None
         self.client.calls.append({"table": self.name, "columns": self.columns,
@@ -68,6 +72,8 @@ class HistoryQuery:
             rows = sorted(rows, key=lambda row: row.get(column) or "", reverse=desc)
         if self.cap is not None:
             rows = rows[:self.cap]
+        if self.window:
+            rows = rows[self.window[0]:self.window[1] + 1]
         from types import SimpleNamespace
         return SimpleNamespace(data=[{key: row[key] for key in self.columns if key in row}
                                      for row in rows])
@@ -129,8 +135,8 @@ def test_history_uses_each_frozen_bank_question_and_owns_every_attempt(monkeypat
         call for call in client.calls if call["table"] == "quiz_attempts")["filters"]
     assert ("eq", "skill_area", "grammar") in client.calls[0]["filters"]
     question_calls = [call for call in client.calls if call["table"] == "quiz_questions"]
-    assert {next(value for op, key, value in call["filters"] if key == "bank_id")
-            for call in question_calls} == {OLD, CURRENT}
+    assert {bank for call in question_calls for op, key, value in call["filters"]
+            if key == "bank_id" for bank in value} == {OLD, CURRENT}
     assert all(("in", "qid", ["same-qid"]) in call["filters"] for call in question_calls)
     assert client.rows == before and rows == before
 

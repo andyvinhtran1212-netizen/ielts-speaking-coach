@@ -567,7 +567,7 @@ EXPECTED_CALLERS = {
     "routers/class_student.py::my_assignments": "filtered",
     "routers/class_student.py::my_class": "filtered",
     "routers/class_student.py::my_class#fallback": "include_archived",
-    "services/mock_exam_service.py::_user_in_cohort": "filtered",
+    "services/mock_exam_service.py::_active_cohort_ids_for_user": "filtered",
     "services/mock_exam_service.py::_user_in_archived_cohort": "include_archived",
     # Membership still owns the item (results stay readable); the archive lane
     # is decided per item in ``_assignment_item_for``.

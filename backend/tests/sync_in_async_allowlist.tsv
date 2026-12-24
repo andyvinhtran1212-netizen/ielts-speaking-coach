@@ -223,8 +223,6 @@ routers/admin_instructor_queue.py::claim_review::services.instructor_workflow.cl
 routers/admin_instructor_queue.py::deliver_review::services.instructor_workflow.deliver	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_instructor_queue.py::get_queue::services.instructor_workflow.get_queue	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_instructor_queue.py::release_review::services.instructor_workflow.release	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_instructors.py::list_instructor_metrics::db.execute	5	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_instructors.py::list_instructor_metrics::services.instructor_access.instructor_owned_essay_ids	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_mock_reviews.py::claim::services.mock_review_workflow.claim	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
 routers/admin_mock_reviews.py::get_review::services.mock_exam_service.get_sitting	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
 routers/admin_mock_reviews.py::get_review::services.mock_review_workflow.blankable_skills_for_sitting	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.

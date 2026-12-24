@@ -74,6 +74,7 @@ class _FakeQuery:
     def __init__(self, rows_by_table: dict[str, list[dict]], table: str):
         self._rows = rows_by_table.get(table, [])
         self._filters: list[tuple[str, str, object]] = []
+        self._window = None
 
     def select(self, *_cols):
         return self
@@ -92,6 +93,10 @@ class _FakeQuery:
     def limit(self, *_args, **_kwargs):
         return self
 
+    def range(self, start, end):
+        self._window = (start, end)
+        return self
+
     def execute(self):
         matched = []
         for row in self._rows:
@@ -105,6 +110,8 @@ class _FakeQuery:
                     break
             if ok:
                 matched.append(dict(row))
+        if self._window:
+            matched = matched[self._window[0]:self._window[1] + 1]
         return type("Res", (), {"data": matched})()
 
 

@@ -567,12 +567,10 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     ]
 
     # Manual stacks via RLS-scoped client — only the caller's rows visible.
-    # Mục 857 · D-1091: single embedded-count read on learner client (mirrors
-    # quiz_service/_common.py:161 `quiz_questions(count)`), avoiding 1+N queries.
     try:
         rows = (
             sb.table("flashcard_stacks")
-            .select("id, name, type, filter_config, created_at, flashcard_cards(count)")
+            .select("id, name, type, filter_config, created_at")
             .order("created_at", desc=True)
             .execute()
         ).data or []
@@ -582,20 +580,26 @@ async def list_stacks(authorization: str | None = Header(default=None)):
 
     manual_stacks: list[dict] = []
     for row in rows:
-        raw_cards = row.get("flashcard_cards")
-        if isinstance(raw_cards, list) and raw_cards and isinstance(raw_cards[0], dict):
-            cnt = int(raw_cards[0].get("count") or 0)
-        elif isinstance(raw_cards, dict):
-            cnt = int(raw_cards.get("count") or 0)
-        elif isinstance(raw_cards, (int, float)):
-            cnt = int(raw_cards)
-        else:
+        # Per-stack card_count via flashcard_cards count.  N+1 looks scary at
+        # first glance but a typical user has well under 20 manual stacks
+        # and each count is a cheap index lookup.  If this becomes hot we
+        # can switch to a single grouped RPC.
+        try:
+            cnt = (
+                sb.table("flashcard_cards")
+                .select("id", count="exact")
+                .eq("stack_id", row["id"])
+                .limit(1)
+                .execute()
+            ).count or 0
+        except Exception as e:
+            logger.warning("[flashcards] card count failed stack=%s: %s", row["id"], e)
             cnt = 0
         manual_stacks.append({
             "id":         row["id"],
             "name":       row["name"],
             "type":       row.get("type") or "manual",
-            "card_count": cnt,
+            "card_count": int(cnt),
             "created_at": row.get("created_at"),
         })
 

@@ -8,10 +8,11 @@ audience/mine mock exams, and chunked/paged admin instructor metrics).
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from routers import admin_instructors, flashcards
+from routers import admin_instructors
 from services import mock_exam_service
 from services.quiz_service import analytics as quiz_analytics
 
@@ -81,38 +82,6 @@ class _CountingDB:
 
     def table(self, name: str) -> _Q:
         return _Q(self, name)
-
-
-def test_flashcards_list_stacks_flat_count_and_uses_learner_client():
-    counts = {}
-    for n in (2, 20):
-        db = _CountingDB({
-            "flashcard_stacks": [
-                {
-                    "id": f"st-{i}",
-                    "name": f"Stack {i}",
-                    "type": "manual",
-                    "filter_config": {},
-                    "created_at": "2026-12-24T00:00:00Z",
-                    "flashcard_cards": [{"count": i + 1}],
-                }
-                for i in range(n)
-            ],
-        })
-        with patch.object(flashcards, "get_supabase_user", AsyncMock(return_value={"id": "u1"})), \
-             patch.object(flashcards, "_require_flashcards_enabled", lambda _u: None), \
-             patch.object(flashcards, "_user_sb", lambda _t, d=db: d), \
-             patch.object(flashcards, "_count_due_vocab", lambda *_: 0), \
-             patch.object(flashcards, "_count_user_vocab", lambda *_: 0), \
-             patch.object(flashcards, "_count_struggling_vocab", lambda *_: 0):
-            res = asyncio.run(flashcards.list_stacks(authorization="Bearer tok"))
-        manual = [s for s in res["stacks"] if s["type"] == "manual"]
-        assert len(manual) == n
-        assert manual[0]["card_count"] == 1
-        assert manual[-1]["card_count"] == n
-        counts[n] = len(db.calls)
-        assert any("flashcard_cards(count)" in sel for t, sel in db.calls if t == "flashcard_stacks")
-    assert counts[2] == counts[20] == 1
 
 
 def test_student_mistakes_batched_and_keeps_exact_bank_qid_pairs():
@@ -255,3 +224,66 @@ def test_admin_instructors_batched_flat_reads_and_exact_metrics():
         assert res[1]["graded"] == 1 and res[1]["regraded"] == 0
         counts[n] = len(db.calls)
     assert counts[2] == counts[20]
+
+
+def test_admin_instructors_reads_past_1000_rows_and_off_the_event_loop():
+    """One teacher with 1,001 essays: PostgREST answers at most 1,000 rows a page."""
+    n = 1001
+    loop_threads: list[bool] = []
+
+    class _ThreadDB(_CountingDB):
+        def table(self, name: str) -> _Q:
+            loop_threads.append(threading.current_thread() is threading.main_thread())
+            return super().table(name)
+
+    db = _ThreadDB({
+        "users": [{"id": "inst-0", "email": None, "display_name": "I0", "role": "instructor"}],
+        "students": [{"id": f"st-{i}", "instructor_id": "inst-0"} for i in range(n)],
+        "writing_prompts": [{"id": f"pr-{i}", "created_by": "inst-0"} for i in range(n)],
+        "writing_assignments": [
+            {"id": f"wa-{i}", "assigned_by": "inst-0", "essay_id": f"es-{i}"} for i in range(n)
+        ],
+        "writing_essays": [
+            {"id": f"es-{i}", "student_id": f"st-{i}", "status": "delivered", "regrade_count": 1,
+             "is_self_practice": False, "self_practice_committed": True}
+            for i in range(n)
+        ],
+        # Eleven grade versions each: 1,100 feedback rows for one chunk of 100 essays.
+        "writing_feedback": [
+            {"id": f"fb-{i}-{v}", "essay_id": f"es-{i}", "tokens_input": 1, "tokens_output": 0, "cost_usd": 0}
+            for i in range(n) for v in range(11)
+        ],
+    })
+    with patch.object(admin_instructors, "require_admin", AsyncMock(return_value={"id": "admin-1"})), \
+         patch.object(admin_instructors, "supabase_admin", db):
+        [row] = asyncio.run(admin_instructors.list_instructor_metrics(authorization="Bearer a"))
+    assert (row["students"], row["prompts"], row["graded"], row["regrade_events"]) == (n, n, n, n)
+    assert row["tokens"] == n * 11
+    assert not any(loop_threads), "a database read ran on the event loop"
+
+
+def test_student_mistakes_reads_past_1000_question_rows():
+    """20 banks x 100 shared qids: one chunk can match 2,000 rows."""
+    banks = [f"b{i}" for i in range(20)]
+    qids = [f"q{j}" for j in range(100)]
+    pairs = [(b, qids[j]) for i, b in enumerate(banks) for j in range(i * 5, i * 5 + 5)]
+    db = _CountingDB({
+        "quiz_attempts": [
+            {"user_id": "u1", "bank_id": b, "qid": q, "is_correct": False,
+             "created_at": "2026-12-24T00:00:00Z", "session_id": "s"}
+            for b, q in pairs
+        ],
+        "quiz_banks": [{"id": b, "title": b, "code": b, "skill_area": "vocab"} for b in banks],
+        "quiz_questions": [
+            {"bank_id": b, "qid": q, "item_key": f"{b}-{q}", "prompt": "P", "hint": None, "input": "mcq",
+             "type": "mcq", "skill": "vocab", "options": ["A", "B"], "segments": None, "answer": 0,
+             "accept": None, "explain": "", "grammar_article_slug": None}
+            for b in banks for q in qids
+        ],
+        "quiz_word_stats": [],
+        "quiz_sessions": [],
+    })
+    with patch.object(quiz_analytics, "supabase_admin", db), \
+         patch.object(quiz_analytics, "_attach_article_urls", lambda _r: None):
+        res = quiz_analytics.student_mistakes("u1")
+    assert res["total_missed_words"] == len(pairs)

@@ -243,13 +243,7 @@ def list_open_exams_context(user_id: str) -> dict:
             if e.get("cohort_id"):
                 # Mục 857 · D-1091: resolve the learner's active cohorts once per call.
                 if my_cohort_ids is None:
-                    from services.class_membership_service import active_cohort_ids_for_student
-                    students = (supabase_admin.table("students").select("id, cohort_id")
-                                .eq("user_id", str(user_id)).limit(1).execute().data) or []
-                    my_cohort_ids = (
-                        set(active_cohort_ids_for_student(supabase_admin, students[0]))
-                        if students else set()
-                    )
+                    my_cohort_ids = _active_cohort_ids_for_user(user_id)
                 if str(e["cohort_id"]) not in my_cohort_ids:
                     continue
         row = {k: v for k, v in e.items()
@@ -724,16 +718,20 @@ def retire_abandoned_sittings() -> dict:
 MOCK_CLASS_ENDED_MESSAGE = "Lớp của bạn đã kết thúc — kỳ thi này không còn mở."
 
 
-def _user_in_cohort(user_id: str, cohort_id: str) -> bool:
-    """Active member of an active (or legacy inactive) class; archived ones are not."""
+def _active_cohort_ids_for_user(user_id: str) -> set[str]:
+    """Active (or legacy inactive) classes the learner belongs to; archived ones are not."""
     from services.class_membership_service import active_cohort_ids_for_student
 
     students = (supabase_admin.table("students").select("id, cohort_id")
                 .eq("user_id", str(user_id)).limit(1).execute().data) or []
     if not students:
-        return False
-    return str(cohort_id) in active_cohort_ids_for_student(
-        supabase_admin, students[0])
+        return set()
+    return {str(cid) for cid in active_cohort_ids_for_student(
+        supabase_admin, students[0])}
+
+
+def _user_in_cohort(user_id: str, cohort_id: str) -> bool:
+    return str(cohort_id) in _active_cohort_ids_for_user(user_id)
 
 
 def _user_in_archived_cohort(user_id: str, cohort_id: str) -> bool:
