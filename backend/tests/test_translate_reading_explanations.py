@@ -191,6 +191,28 @@ def test_a_word_answer_absent_from_the_explanation_is_not_required():
     assert script.check_translation(source, "Bài đọc nói rằng con cáo tưởng tượng sống trên đồi.", "hill") == []
 
 
+def test_a_closing_line_the_source_does_not_have_is_flagged():
+    source = "The passage says the invented fox sleeps in a den."
+    draft = 'Bài đọc nói rằng con cáo tưởng tượng ngủ trong "den" (hang).'
+    assert script.check_translation(source, draft, "den") == []
+    assert script.check_translation(source, draft + " Vậy đáp án là den.", "den") == ["added_conclusion"]
+
+
+@pytest.mark.parametrize("ending", ["so the answer is TRUE.", "so TRUE.", "which matches the statement."])
+def test_a_closing_line_the_source_has_is_accepted(ending):
+    source = f"The passage says the invented fox sleeps in a den, {ending}"
+    draft = "Bài đọc nói rằng con cáo tưởng tượng ngủ trong hang, nên đáp án là TRUE."
+    assert script.check_translation(source, draft, "TRUE") == []
+
+
+def test_gap_means_the_blank_to_fill():
+    source = "The gap needs a noun for the place where the invented fox sleeps."
+    good = "Chỗ trống cần một danh từ chỉ nơi con cáo tưởng tượng ngủ."
+    bad = "Khe hở cần một danh từ chỉ nơi con cáo tưởng tượng ngủ."
+    assert script.check_translation(source, good, "den") == []
+    assert script.check_translation(source, bad, "den") == ["gap_wording"]
+
+
 def test_dry_run_makes_no_call_and_writes_nothing(tmp_path, db, capsys):
     out = tmp_path / "out.jsonl"
     client = _FakeClaude([])

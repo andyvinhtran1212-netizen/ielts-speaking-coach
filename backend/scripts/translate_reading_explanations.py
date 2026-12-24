@@ -44,8 +44,8 @@ too.
     ... --per-type 2
 
 Each output line carries the English text, the draft, the automatic checks
-(quoted phrases, answers and numbers kept; no internal labels; Vietnamese
-present; length ratio) and the attempt's token usage. A row whose draft fails
+(quoted phrases, answers and numbers kept; no added closing line; "gap" as the
+blank to fill; no internal labels; Vietnamese present; length ratio) and the attempt's token usage. A row whose draft fails
 a check is written with ``ok: false`` and its failures, never silently
 dropped. Costs money without ``--dry-run``.
 """
@@ -94,6 +94,10 @@ Quy tắc bắt buộc:
 - GIỮ NGUYÊN, không dịch, mọi cụm trong ngoặc kép ("..." hoặc “...”): đó là trích dẫn từ bài đọc.
 - GIỮ NGUYÊN đáp án và nhãn phương án (TRUE, FALSE, NOT GIVEN, YES, NO, A, B, C, i, ii, ...), số đoạn, số câu và mọi con số.
 - Với câu điền từ và câu trả lời ngắn: từ hoặc cụm từ là đáp án đúng mà có trong lời giải thì GIỮ NGUYÊN tiếng Anh, đặt trong ngoặc kép, và ghi nghĩa tiếng Việt trong ngoặc đơn ngay sau nếu là từ có nghĩa. Đây là ngoại lệ duy nhất của quy tắc không thêm ý.
+- Không thêm câu chốt như "vậy đáp án là ..." khi bản gốc không có câu đó.
+- "gap" hoặc "blank" chỉ ô cần điền trong câu hỏi thì dịch là "chỗ trống", không dịch là khe hở hay khoảng cách.
+- Tên người GIỮ NGUYÊN cách viết của bản gốc, không phiên âm, không đổi sang Hán Việt.
+- Số giữ nguyên cả dấu phẩy và dấu chấm như bản gốc, để khớp với bài đọc và với chữ học viên phải gõ.
 - Không viết nhãn nội bộ như (out-of-scope), (lexical-overlap), (half-correct); không dùng cặp nháy ''.
 Trả về DUY NHẤT một đối tượng JSON: {"explanation_vi": "<bản dịch>"}"""
 
@@ -208,6 +212,15 @@ def answer_phrases(answer: Any) -> list[str]:
     return phrases
 
 
+# Words that let a draft speak of "đáp án": the English explanation names the
+# answer itself. Without one of them, the draft added a closing line.
+_NAMES_ANSWER = re.compile(
+    r"\b(?:answers?|correct|option|choice|heading|ending|match(?:es)?|statement|TRUE|FALSE|NOT GIVEN|YES|NO)\b"
+    r"|\b(?i:so|hence|therefore|thus)\s+[A-Z]\b"
+)
+_GAP = re.compile(r"\b(?:gap|blank)s?\b", re.IGNORECASE)
+
+
 def _standalone(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z]){re.escape(token)}(?![A-Za-z])", text))
 
@@ -248,6 +261,12 @@ def check_translation(source: str, draft: str, answer: Any = None) -> list[str]:
         # The learner has to type this English word, so it must stay readable.
         if _standalone(source.lower(), phrase.lower()) and not _standalone(draft.lower(), phrase.lower()):
             failures.append(f"answer_missing:{phrase}")
+    lowered = unicodedata.normalize("NFC", draft).lower()
+    if "đáp án" in lowered and not _NAMES_ANSWER.search(source):
+        failures.append("added_conclusion")
+    # A real gap (a crack, a time gap) is flagged too: a person then reads it.
+    if _GAP.search(source) and "chỗ trống" not in lowered:
+        failures.append("gap_wording")
     for tag in find_internal_markup(draft):
         failures.append(f"internal_markup:{tag}")
     if not has_vietnamese(draft):
