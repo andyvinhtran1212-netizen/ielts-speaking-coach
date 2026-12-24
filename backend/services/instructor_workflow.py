@@ -413,10 +413,12 @@ def deliver(
         and pre_essay_delivered_at is not None
     )
     if keep_delivered_at:
+        from services import essay_service
+
         try:
             fb_check = (
                 supabase_admin.table("writing_feedback_current")
-                .select("created_at")
+                .select("created_at, source, provenance")
                 .eq("essay_id", str(delivered.essay_id))
                 .limit(1)
                 .execute()
@@ -429,6 +431,14 @@ def deliver(
                     old_dt = _parse_iso_utc(pre_essay_delivered_at)
                     if fb_dt is None or old_dt is None or fb_dt > old_dt:
                         keep_delivered_at = False
+                    else:
+                        # Editing a composed version updates the row in place:
+                        # created_at stays, only the revision token moves.
+                        revision = essay_service.revision_from_feedback_row(fb_rows[0])
+                        if revision is not None:
+                            edited_dt = _parse_iso_utc(revision)
+                            if edited_dt is None or edited_dt > old_dt:
+                                keep_delivered_at = False
         except Exception as exc:  # noqa: BLE001 — fail safe to fresh delivered_at
             logger.warning(
                 "[instructor-review] feedback created_at check failed essay=%s: %s",

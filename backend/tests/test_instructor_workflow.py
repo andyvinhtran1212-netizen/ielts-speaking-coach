@@ -862,3 +862,22 @@ def test_redeliver_feedback_read_error_refreshes_essay_delivered_at(fake_db, wor
     assert essay["delivered_at"] is not None
     assert essay["delivered_at"] != old_ts
     assert essay["instructor_note"] == "safe fallback"
+
+
+@pytest.mark.parametrize(("mixed_at", "kept"), [
+    ("2026-12-25T11:00:00+00:00", False),
+    ("2026-12-25T09:45:00+00:00", True),
+])
+def test_redeliver_after_in_place_mix_follows_the_revision_time(fake_db, workflow, mixed_at, kept):
+    """Mixing again on a composed version updates the row in place: created_at does not move."""
+    old_ts = "2026-12-25T10:00:00+00:00"
+    essay_id, review, instructor = _seed_redeliver(
+        fake_db, workflow,
+        essay_delivered_at=old_ts,
+        feedback_created_at="2026-12-25T09:30:00+00:00",
+    )
+    fake_db.tables["writing_feedback"][0].update(
+        source="composed", provenance={"mixed_by": "gv", "mixed_at": mixed_at},
+    )
+    workflow.deliver(review.id, instructor, instructor_note=None, expected_essay_id=essay_id)
+    assert (fake_db.tables["writing_essays"][0]["delivered_at"] == old_ts) is kept
