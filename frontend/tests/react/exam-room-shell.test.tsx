@@ -370,6 +370,17 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     }
   });
 
+  it.each([['full', {}], ['bare', { bare: true }]])('the connection strip follows the work and comes right before the bottom bar (%s)', (_frame, over) => {
+    const { container } = render(<ExamRoomShell {...base(over)} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const strips = container.querySelectorAll('[data-connection-banner]');
+    expect(strips).toHaveLength(1);
+    expect(container.querySelector('[data-exam-room]:not([data-exam-room-bare])')?.contains(strips[0])).toBe(false);
+    expect(strips[0].compareDocumentPosition(screen.getByRole('button', { name: 'Waiting for connection' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Said once: one live region holds the sentence.
+    expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
+  });
+
   it('unsaved answers lock the manual submit with a reason', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'retrying', unsaved: 2 } })} />);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
