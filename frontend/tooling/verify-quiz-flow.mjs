@@ -320,6 +320,8 @@ for (let guard = 0; guard < 8; guard += 1) {
       await dialog.waitFor({ state: 'hidden' });
       drillCard = await opener.evaluate((node) => document.activeElement === node);
     }
+    // Câu trả lời do máy chủ chấm: chờ nút câu tiếp theo rồi mới đếm phản hồi.
+    await drillRun.page.getByRole('button', { name: 'Câu tiếp theo' }).waitFor({ timeout: 5_000 });
     check(`drill: phản hồi "Đúng."/"Sai." sau câu ${drillAnswered + 1}`, await drillRun.page.getByText(/^(Đúng|Sai)\.$/).count() === 1);
   } else {
     const input = drillRun.page.getByRole('textbox', { name: 'Đáp án của bạn' });
