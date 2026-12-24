@@ -415,3 +415,43 @@ it('connection lost in the middle of the section: today\'s notice, and it goes w
   expect(text()).not.toMatch(/Connection lost/);
   expect(server.sends).toHaveLength(0);
 });
+
+it.each<Skill>(['reading', 'listening'])('%s: "Leave test" asks the paper to save and stay open; the submit at the end locks it', async (section) => {
+  fakeServer(section, 'sequential', 10);
+  await open(section);
+  const frame = document.querySelector('iframe') as HTMLIFrameElement;
+  const answer = frame.contentWindow!.postMessage as unknown as (data: any) => void;
+  const flushes: any[] = [];
+  frame.contentWindow!.postMessage = ((data: any) => {
+    if (data?.type === 'mock-flush') flushes.push(data);
+    answer(data);
+  }) as typeof window.postMessage;
+  fireEvent.click(screen.getByRole('button', { name: 'Leave test' }));
+  await advance(50);
+  expect(flushes).toEqual([{ type: 'mock-flush', stay: true }]);
+  await advance(11_000);
+  expect(flushes.length).toBeGreaterThan(1);
+  expect(flushes.slice(1).every((data) => data.stay === undefined)).toBe(true);
+});
+
+it.each<Skill>(['reading', 'listening'])('%s: a late answer to "Leave test" is not taken as the answer to the submit', async (section) => {
+  const server = fakeServer(section, 'sequential', 10);
+  await open(section);
+  const frame = document.querySelector('iframe') as HTMLIFrameElement;
+  const reply = (extra: object) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'mock-flushed', section, unsaved: 0, ...extra }, origin: window.location.origin, source: frame.contentWindow,
+    }));
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  const flushes: any[] = [];
+  frame.contentWindow!.postMessage = ((data: any) => { if (data?.type === 'mock-flush') flushes.push(data); }) as typeof window.postMessage;
+  await advance(9_000);
+  fireEvent.click(screen.getByRole('button', { name: 'Leave test' }));
+  await advance(2_000); // the time runs out while that save is still under way
+  expect(flushes.map((data) => data.stay === true)).toEqual([true, false]);
+  await reply({ stay: true });
+  expect(server.sends).toHaveLength(0);
+  await reply({});
+  expect(server.sends).toHaveLength(1);
+});

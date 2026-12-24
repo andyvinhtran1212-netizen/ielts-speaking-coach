@@ -2032,15 +2032,20 @@ export function ReadingExamSession() {
       // Freeze before reading the coordinator snapshot. Any edit handled before
       // this message is part of the flush; no edit handled after it can create
       // a new debounce behind the ACK that releases the server sweep.
-      collectionFrozenRef.current = true;
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      document.body.inert = true;
+      // `stay`: the learner only opened "Leave test" and may close it again, so
+      // the answers are saved and the paper stays open.
+      const stay = event.data?.stay === true;
+      if (!stay) {
+        collectionFrozenRef.current = true;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        document.body.inert = true;
+      }
       try { await coordinatorRef.current?.flush?.(); } catch {}
       const unsaved = coordinatorRef.current?.snapshot?.().size ?? saveStates.size;
-      if (unsaved === 0) setMockFlushed(true);
+      if (unsaved === 0 && !stay) setMockFlushed(true);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'reading', unsaved },
+          { type: 'mock-flushed', section: 'reading', unsaved, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
       }

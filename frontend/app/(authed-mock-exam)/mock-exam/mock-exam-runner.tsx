@@ -1129,7 +1129,9 @@ export function MockExamRunner() {
   // LISTENLEASE-0105 FR-006: the guarded Listening attempt's write-lease token,
   // reported by the embedded child with its `mock-flushed` reply.
   const embedLeaseTokenRef = useRef<string | null>(null);
-  const requestEmbedFlush = useCallback((section: Section) => new Promise<number>((resolve, reject) => {
+  // The child locks its paper on a flush, for a submit or a collection. `stay`
+  // asks it to save only: the learner can still close "Leave test" and go on.
+  const requestEmbedFlush = useCallback((section: Section, stay = false) => new Promise<number>((resolve, reject) => {
     const frame = frameRef.current;
     if (!frame?.contentWindow) { reject(new Error('mock-embed-not-ready')); return; }
     let settled = false;
@@ -1144,6 +1146,8 @@ export function MockExamRunner() {
     const message = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
       if (event.data?.type !== 'mock-flushed' || event.data?.section !== section) return;
+      // The answer to a save-only flush never stands in for the locked one.
+      if (!stay && event.data?.stay === true) return;
       const unsaved = event.data?.unsaved;
       if (typeof unsaved !== 'number' || !Number.isFinite(unsaved) || unsaved < 0) {
         finish(new Error('mock-embed-invalid-flush-response'));
@@ -1155,7 +1159,7 @@ export function MockExamRunner() {
     };
     window.addEventListener('message', message);
     try {
-      frame.contentWindow.postMessage({ type: 'mock-flush' }, window.location.origin);
+      frame.contentWindow.postMessage(stay ? { type: 'mock-flush', stay: true } : { type: 'mock-flush' }, window.location.origin);
     } catch {
       finish(new Error('mock-embed-postmessage-failed'));
       return;
@@ -1582,7 +1586,7 @@ export function MockExamRunner() {
       if (!bridge) return { unsaved: 1 };
       try { await bridge.flush(); result = { unsaved: 0 }; } catch { result = { unsaved: 1 }; }
     } else {
-      result = { unsaved: await requestEmbedFlush(section) };
+      result = { unsaved: await requestEmbedFlush(section, true) };
     }
     // FR-009 (HOLD on #2714): a collection that began while this flush was
     // waiting still refuses the exit, even when the flush itself succeeded.

@@ -1659,27 +1659,32 @@ export function ListeningTestSession() {
       if (event.origin !== window.location.origin
           || event.source !== window.parent
           || event.data?.type !== 'mock-flush') return;
+      // `stay`: the learner only opened "Leave test" and may close it again, so
+      // the answers are saved and the paper stays open.
+      const stay = event.data?.stay === true;
       // An open choice, a lost lease or an unsettled lease is unsaved work: report it and stay editable.
       const blocked = leaseBlockers();
       if (blocked > 0) {
         (event.source as WindowProxy | null)?.postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
         return;
       }
-      collectionFrozenRef.current = true;
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      document.body.inert = true;
+      if (!stay) {
+        collectionFrozenRef.current = true;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        document.body.inert = true;
+      }
       let clean = false;
       try { clean = !!await coordinatorRef.current?.flush?.(); } catch {}
       // The flush itself may have opened a choice or lost the lease: re-check, and give the
       // page back so the learner can choose or take the lease again (FR-005).
       const after = leaseBlockers();
       if (after > 0) {
-        collectionFrozenRef.current = false; document.body.inert = false;
+        if (!stay) { collectionFrozenRef.current = false; document.body.inert = false; }
         (event.source as WindowProxy | null)?.postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
         return;
@@ -1689,7 +1694,7 @@ export function ListeningTestSession() {
         : (coordinatorRef.current?.snapshot?.().size ?? saveStates.size);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
       }
