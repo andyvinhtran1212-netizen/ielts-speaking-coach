@@ -16,6 +16,7 @@ aver-admin-chrome[data-collapsed="1"] > .la-shell { width: min(1240px, calc(100v
 
 .la-filters { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(auto-fit, minmax(150px, 1fr)); gap: var(--av-space-3); align-items: end; }
 .la-filters input, .la-filters select { width: 100%; }
+@media (max-width: 480px) { .la-filters { grid-template-columns: minmax(0, 1fr); } }
 
 .la-warning, .la-note, .la-bulk {
   padding: var(--av-space-3) var(--av-space-4); border-radius: var(--av-radius-md); font-size: var(--av-fs-sm); overflow-wrap: anywhere;
@@ -29,7 +30,8 @@ aver-admin-chrome[data-collapsed="1"] > .la-shell { width: min(1240px, calc(100v
 .la-result { display: flex; gap: var(--av-space-3); flex-wrap: wrap; align-items: baseline; font-size: var(--av-fs-sm); color: var(--av-text-secondary); }
 .la-empty { color: var(--av-text-muted); font-size: var(--av-fs-sm); }
 
-.la-table-scroll { overflow-x: auto; }
+/* relative: contains the hidden "Xem nhanh" header, which otherwise widens the page on phones. */
+.la-table-scroll { position: relative; overflow-x: auto; }
 .la-table { width: 100%; border-collapse: collapse; font-size: var(--av-fs-sm); }
 .la-table th, .la-table td { padding: var(--av-space-2) var(--av-space-3); border-bottom: 1px solid var(--av-border-default); text-align: left; vertical-align: top; }
 .la-table th { color: var(--av-text-muted); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); white-space: nowrap; }

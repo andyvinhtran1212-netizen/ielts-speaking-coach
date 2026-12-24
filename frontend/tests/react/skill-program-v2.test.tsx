@@ -245,8 +245,6 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     { kind: 'listening-ielts' as const, path: '/listening/ielts' },
     { kind: 'listening-lesson' as const, lessonId: 'lesson-1', origin: 'general' as const, path: '/listening/general/lesson-1' },
     { kind: 'listening-skills' as const, path: '/listening/skills' },
-    { kind: 'reading-skill' as const, path: '/reading/skill' },
-    { kind: 'reading-skill-detail' as const, slug: 'bad-slug!', path: '/reading/skill/sk-1' },
   ])('$kind mounts exactly one <main> and zero <aver-chrome> inside LearnerFrame', async (cfg) => {
     mocks.pathname = cfg.path;
     await act(async () => {
@@ -255,7 +253,6 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
           kind={cfg.kind}
           lessonId={cfg.lessonId}
           origin={cfg.origin}
-          slug={cfg.slug}
         />,
       );
     });

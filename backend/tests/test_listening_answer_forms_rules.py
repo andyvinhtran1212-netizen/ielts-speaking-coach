@@ -245,7 +245,7 @@ def _submit_with_key_7_30(monkeypatch, sitting_id):
 def test_submit_practice_attempt_gets_answer_forms(monkeypatch):
     stored = _submit_with_key_7_30(monkeypatch, None)
     assert stored[0]["correct"] is True
-    assert all(row["rules"] == ["number_forms", "answer_forms"] for row in stored)
+    assert all(row["rules"] == ["number_forms", "answer_forms", "answer_forms_2"] for row in stored)
 
 
 def test_submit_unpinned_mock_attempt_keeps_number_forms_only(monkeypatch):
@@ -293,7 +293,7 @@ class _CollectDB:
 
 @pytest.mark.parametrize("sitting_id,correct,rules", [
     ("sit-1", False, ["number_forms"]),
-    (None, True, ["number_forms", "answer_forms"]),
+    (None, True, ["number_forms", "answer_forms", "answer_forms_2"]),
 ])
 def test_force_collect_keeps_answer_forms_off_for_mocks(monkeypatch, sitting_id, correct, rules):
     from services import mock_correction_service, mock_exam_service

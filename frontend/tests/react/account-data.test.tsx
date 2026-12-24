@@ -112,8 +112,10 @@ describe('/account: danger zone (FR-001, FR-002)', () => {
     expect(zone().textContent).toContain('Tài khoản và dữ liệu sẽ bị xoá ngày 23/12/2026.');
     expect(zone().textContent).toContain('Bạn đã được đăng xuất khỏi mọi thiết bị.');
 
+    localStorage.setItem('av-grammar-lesson-draft:learner-1:item-1:w1', '{"text":"Private","at":1}');
     await act(async () => { fireEvent.click(within(zone()).getByRole('button', { name: 'Đăng nhập lại' })); });
     expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(localStorage.getItem('av-grammar-lesson-draft:learner-1:item-1:w1')).toBeNull();
     expect(replace).toHaveBeenCalledWith('/login');
   });
 
@@ -194,7 +196,7 @@ describe('/account: danger zone (FR-001, FR-002)', () => {
     state.deletionError = apiError(503, { error_code: 'account_data_unavailable' });
     await mount();
     expect(screen.queryByRole('region', { name: 'Yêu cầu xoá tài khoản và dữ liệu' })).toBeNull();
-    expect(screen.getByText('Chưa tải được phần dữ liệu và xoá tài khoản. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được phần dữ liệu và xoá tài khoản.')).toBeTruthy();
   });
 });
 
