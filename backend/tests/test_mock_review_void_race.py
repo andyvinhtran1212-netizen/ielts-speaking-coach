@@ -54,7 +54,7 @@ def test_void_between_terminal_transition_and_review_insert(app, db, monkeypatch
 
         db.before_execute = before_execute
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            record = asyncio.create_task(client.post("/admin/mock-exams/sittings/sitting-1/record-speaking"))
+            record = asyncio.create_task(client.post("/admin/mock-exams/sittings/sitting-1/record-speaking", json={"allow_partial": True}))
             try:
                 await asyncio.wait_for(inserting.wait(), 5)
                 assert proctor.svc.get_sitting("sitting-1")["status"] == "all_submitted"
@@ -178,7 +178,7 @@ def test_void_after_review_insert_cancels_existing_review(app, db, monkeypatch):
 
         monkeypatch.setattr(proctor.wf, "create_review", pause_after_insert)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            record = asyncio.create_task(client.post("/admin/mock-exams/sittings/sitting-1/record-speaking"))
+            record = asyncio.create_task(client.post("/admin/mock-exams/sittings/sitting-1/record-speaking", json={"allow_partial": True}))
             try:
                 await asyncio.wait_for(inserted.wait(), 5)
                 review, = db.tables["mock_exam_reviews"]

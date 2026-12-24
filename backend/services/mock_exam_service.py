@@ -2854,7 +2854,9 @@ def record_speaking(sitting_id: str, user_id: str, session_ids: list[str]) -> di
     recorded = supabase_admin.table("mock_exam_sittings").update({
         "speaking_session_ids": ids,
         "speaking_completed_at": _now_iso(),
-    }).eq("id", str(sitting_id)).not_.in_("status", ["released", "void"]).execute()
+    }).eq("id", str(sitting_id)).not_.in_(
+        "status", ["under_review", "grading", "released", "void"],
+    ).execute()
     if not recorded.data:
         raise SittingConflictError("Trạng thái lượt thi vừa thay đổi — tải lại trang.")
     logger.info(
@@ -2864,20 +2866,58 @@ def record_speaking(sitting_id: str, user_id: str, session_ids: list[str]) -> di
     return _reconcile_terminal(sitting_id)
 
 
-def admin_record_speaking(sitting_id: str, admin_id: str) -> dict:
-    """Unstick a sitting whose Speaking never got reported (A5).
+class SpeakingIncompleteError(SittingConflictError):
+    """409 when admin_record_speaking finds missing or active in-progress parts."""
 
-    The student's report call is fire-and-forget from practice.js: if it fails,
-    the sitting stays `speaking_pending` FOREVER — no review row is created, it
-    is never released, and there was no way for anyone to fix it. The speaking
-    work itself is fine; only the last hop was lost.
+    def __init__(
+        self,
+        message: str,
+        *,
+        missing_parts: list[int],
+        in_progress_parts: list[int],
+    ):
+        super().__init__(message)
+        self.missing_parts = sorted(set(missing_parts))
+        self.in_progress_parts = sorted(set(in_progress_parts))
 
-    DISCOVERS the sessions already bound to this sitting rather than taking ids
-    from the caller. An admin unsticking a sitting must not be able to attach
-    work that isn't there, so this can only ever ratify what the student
-    actually did inside the sitting (sessions are bound at creation via
-    bind_session_to_sitting, which is what makes their grading sealed).
+    def to_detail(self) -> dict:
+        return {
+            "error_code": "speaking_incomplete",
+            "message": str(self),
+            "missing_parts": self.missing_parts,
+            "in_progress_parts": self.in_progress_parts,
+        }
+
+
+def _speaking_part_num(row: dict) -> int | None:
+    try:
+        part_num = int(row.get("part") or 0)
+    except (TypeError, ValueError):
+        return None
+    return part_num if part_num in (1, 2, 3) else None
+
+
+def admin_record_speaking(
+    sitting_id: str,
+    admin_id: str,
+    *,
+    allow_partial: bool = False,
+    now: Optional[datetime] = None,
+) -> dict:
+    """Unstick a sitting whose Speaking never got reported (A5 / Mục 914).
+
+    Always checks required parts {1, 2, 3} (never inferred from exam config):
+    - Active (non-expired) ``in_progress`` sessions anywhere in the sitting block
+      unless ``allow_partial=True``, returning 409 ``speaking_incomplete`` with
+      ``in_progress_parts`` and ``missing_parts``.
+    - Expired ``in_progress`` sessions count as missing, not active.
+    - Prefers the newest attempt whose responded sessions cover all 3 parts;
+      otherwise falls back to the newest attempt with any responded session
+      (never mixing two attempts). Legacy rows without ``full_test_attempt_id``
+      keep their existing grouping.
     """
+    from services.active_player_lifecycle import is_resume_active
+
     sitting = get_sitting(sitting_id)
     if not sitting:
         raise NotFoundError(f"Sitting {sitting_id} không tồn tại.")
@@ -2898,14 +2938,35 @@ def admin_record_speaking(sitting_id: str, admin_id: str) -> dict:
     ).eq(
         "sitting_id", str(sitting_id),
     ).execute().data or []
-    # Mục 847: if a learner restarted after a 24h expiry, never mix an old
-    # Part 1 attempt with the newer Full Test attempt.
+
+    # Active (non-expired) in_progress parts block recording unless allow_partial=True,
+    # even if an older attempt already has all 3 parts. Expired in_progress rows count
+    # as missing, not in_progress.
+    in_progress_parts = sorted({
+        p
+        for r in rows
+        if r.get("status") == "in_progress"
+        and is_resume_active(r, now=now)
+        and (p := _speaking_part_num(r)) is not None
+    })
+
+    # Mục 847 + 914: never mix sessions across two attempts.
     completed_rows = [r for r in rows if r.get("status") != "in_progress"]
+    all_ids = [r["id"] for r in completed_rows]
+    have: set = set()
+    if all_ids:
+        resp = supabase_admin.table("responses").select("session_id").in_(
+            "session_id", all_ids,
+        ).execute().data or []
+        have = {r["session_id"] for r in resp}
+
     by_attempt: dict[str, list[dict]] = {}
     for r in completed_rows:
         aid = r.get("full_test_attempt_id")
         if aid:
             by_attempt.setdefault(str(aid), []).append(r)
+
+    chosen_rows: list[dict] = []
     if by_attempt:
         def _attempt_sort_key(item: tuple[str, list[dict]]) -> str:
             part_rows = item[1]
@@ -2913,30 +2974,52 @@ def admin_record_speaking(sitting_id: str, admin_id: str) -> dict:
             anchor = p1 if p1 else part_rows
             return max((str(r.get("started_at") or "") for r in anchor), default="")
 
-        # Prefer the newest attempt that actually has responses.
-        all_ids = [r["id"] for r in completed_rows]
-        resp = supabase_admin.table("responses").select("session_id").in_(
-            "session_id", all_ids,
-        ).execute().data or []
-        have = {r["session_id"] for r in resp}
-        chosen_ids: list[str] = []
-        for _aid, part_rows in sorted(by_attempt.items(), key=_attempt_sort_key, reverse=True):
-            cand = [r["id"] for r in part_rows if r["id"] in have]
-            if cand:
-                chosen_ids = cand
+        sorted_attempts = sorted(by_attempt.items(), key=_attempt_sort_key, reverse=True)
+        # 1) Prefer the newest attempt with responses covering all 3 parts {1, 2, 3}.
+        for _aid, part_rows in sorted_attempts:
+            cand_rows = [r for r in part_rows if r["id"] in have]
+            cand_parts = {p for r in cand_rows if (p := _speaking_part_num(r)) is not None}
+            if cand_parts >= {1, 2, 3}:
+                chosen_rows = cand_rows
                 break
-        ids = chosen_ids
+        # 2) Otherwise fall back to the newest attempt with any responded session.
+        if not chosen_rows:
+            for _aid, part_rows in sorted_attempts:
+                cand_rows = [r for r in part_rows if r["id"] in have]
+                if cand_rows:
+                    chosen_rows = cand_rows
+                    break
     else:
-        ids = [r["id"] for r in completed_rows]
-        if ids:
-            resp = supabase_admin.table("responses").select("session_id").in_(
-                "session_id", ids,
-            ).execute().data or []
-            have = {r["session_id"] for r in resp}
-            ids = [i for i in ids if i in have]
+        chosen_rows = [r for r in completed_rows if r["id"] in have]
+
+    ids = [r["id"] for r in chosen_rows]
+    present_parts = {p for r in chosen_rows if (p := _speaking_part_num(r)) is not None}
+    missing_parts = sorted({1, 2, 3} - present_parts)
+
     if not ids:
+        if in_progress_parts and not allow_partial:
+            in_prog_txt = ", ".join(f"Part {p}" for p in in_progress_parts)
+            raise SpeakingIncompleteError(
+                f"Học viên đang làm {in_prog_txt}.",
+                missing_parts=[1, 2, 3],
+                in_progress_parts=in_progress_parts,
+            )
         raise SittingConflictError(
             "Kỳ thi này chưa có bài Speaking nào hoàn thành để ghi nhận."
+        )
+
+    if (missing_parts or in_progress_parts) and not allow_partial:
+        parts_msg = []
+        if in_progress_parts:
+            parts_msg.append(f"Học viên đang làm {', '.join(f'Part {p}' for p in in_progress_parts)}.")
+        if missing_parts:
+            have_txt = ", ".join(f"Part {p}" for p in sorted(present_parts)) if present_parts else "chưa có Part nào"
+            miss_txt = ", ".join(f"Part {p}" for p in missing_parts)
+            parts_msg.append(f"Mới có {have_txt}. Còn thiếu {miss_txt}.")
+        raise SpeakingIncompleteError(
+            " ".join(parts_msg),
+            missing_parts=missing_parts,
+            in_progress_parts=in_progress_parts,
         )
 
     stamped = supabase_admin.table("mock_exam_sittings").update({
@@ -2947,9 +3030,14 @@ def admin_record_speaking(sitting_id: str, admin_id: str) -> dict:
     ).execute()
     if not stamped.data:
         raise SittingConflictError("Lượt thi vừa thay đổi hoặc đã ghi nhận Speaking — tải lại trang.")
-    logger.info("[mock-exam] sitting=%s speaking recorded by ADMIN=%s (%d sessions)",
-                sitting_id, admin_id, len(ids))
-    return _reconcile_terminal(sitting_id)
+    logger.info(
+        "[mock-exam] sitting=%s speaking recorded by ADMIN=%s (%d sessions, allow_partial=%s, missing_parts=%s, in_progress_parts=%s)",
+        sitting_id, admin_id, len(ids), allow_partial, missing_parts, in_progress_parts,
+    )
+    result = _reconcile_terminal(sitting_id)
+    if missing_parts and isinstance(result, dict):
+        return {**result, "missing_parts": missing_parts}
+    return result
 
 
 def _reconcile_terminal(sitting_id: str, exam: Optional[dict] = None) -> dict:

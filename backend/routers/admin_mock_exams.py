@@ -37,7 +37,7 @@ from contextlib import suppress
 from datetime import timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Header, HTTPException, Query
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from typing_extensions import NotRequired, TypedDict
 
@@ -1046,9 +1046,15 @@ async def sitting_pacing(
         raise HTTPException(404, str(e))
 
 
+class AdminRecordSpeakingBody(BaseModel):
+    allow_partial: bool = False
+
+
 @router.post("/sittings/{sitting_id}/record-speaking")
 async def admin_record_speaking(
-    sitting_id: str, authorization: str | None = Header(default=None),
+    sitting_id: str,
+    body: AdminRecordSpeakingBody | None = Body(default=None),
+    authorization: str | None = Header(default=None),
 ):
     """Unstick a sitting whose Speaking never got reported.
 
@@ -1057,8 +1063,13 @@ async def admin_record_speaking(
     fix it. Ratifies only the sessions ALREADY bound to this sitting, so it can
     never attach work the student didn't do."""
     admin = await require_admin(authorization)
+    allow_partial = bool(body.allow_partial) if body is not None else False
     try:
-        return await asyncio.to_thread(svc.admin_record_speaking, sitting_id, admin["id"])
+        return await asyncio.to_thread(
+            svc.admin_record_speaking, sitting_id, admin["id"], allow_partial=allow_partial,
+        )
+    except svc.SpeakingIncompleteError as e:
+        raise HTTPException(409, e.to_detail())
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
     except svc.SittingConflictError as e:

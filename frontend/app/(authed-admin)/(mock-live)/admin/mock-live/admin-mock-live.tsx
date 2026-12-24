@@ -15,6 +15,7 @@ import {
 } from '@/lib/admin-mock-live-model.mjs';
 import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
 import { VoidSittingDialog } from './void-sitting-dialog';
+import { IncompleteSpeakingInfo, RecordSpeakingDialog } from './record-speaking-dialog';
 
 type ExamOption = { id: string; code: string; title: string; examMode: string; isOpen: boolean };
 type StudentSection = { state: string; answered: number | null; total: number | null; submittedAt: string | null; lastActivityAt: string | null; live: boolean; stalled: boolean };
@@ -32,6 +33,23 @@ type Snapshot = {
 };
 type Notice = { kind: 'success' | 'warning' | 'error'; message: string };
 type VoidTarget = { sittingId: string; studentName: string };
+type RecordSpeakingTarget = { sittingId: string; studentName: string };
+
+function parseSpeakingIncompleteError(caught: unknown): IncompleteSpeakingInfo | null {
+  if (!caught || typeof caught !== 'object') return null;
+  const err = caught as { status?: unknown; detail?: unknown; body?: unknown; data?: unknown };
+  const status = Number(err.status);
+  if (status !== 409) return null;
+  const raw = (err.detail ?? (err.body && typeof err.body === 'object' ? (err.body as { detail?: unknown }).detail : null) ?? (err.data && typeof err.data === 'object' ? (err.data as { detail?: unknown }).detail : null)) as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object' || raw.error_code !== 'speaking_incomplete') return null;
+  const missingParts = Array.isArray(raw.missing_parts) ? raw.missing_parts.map(Number).filter(Number.isFinite) : [];
+  const inProgressParts = Array.isArray(raw.in_progress_parts) ? raw.in_progress_parts.map(Number).filter(Number.isFinite) : [];
+  return {
+    missingParts,
+    inProgressParts,
+    message: typeof raw.message === 'string' ? raw.message : 'Bài Speaking chưa đủ Part.',
+  };
+}
 
 const LABEL: Record<string, string> = {
   not_started: 'Chưa bắt đầu', listening: 'Listening', reading: 'Reading', writing: 'Writing', done: 'Đã xong',
@@ -85,6 +103,8 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
   const [refreshError, setRefreshError] = useState('');
   const [busyKey, setBusyKey] = useState('');
   const [voidTarget, setVoidTarget] = useState<VoidTarget | null>(null);
+  const [recordTarget, setRecordTarget] = useState<RecordSpeakingTarget | null>(null);
+  const [recordIncomplete, setRecordIncomplete] = useState<IncompleteSpeakingInfo | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
   const accountRef = useRef(profile.id);
   const selectedRef = useRef('');
@@ -116,6 +136,8 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       if (request === requestRef.current && accountRef.current === account && selectedRef.current === wanted) {
         setRefreshError(`${snapshotRef.current ? 'Không làm mới được; đang giữ dữ liệu đã tải. ' : 'Không tải được phòng thi. '}${messageOf(caught)}`);
         setVoidTarget(null);
+        setRecordTarget(null);
+        setRecordIncomplete(null);
       }
       return null;
     } finally {
@@ -265,6 +287,47 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
     if (closed) setVoidTarget(null);
   };
 
+  const confirmRecordSpeaking = async (allowPartial: boolean) => {
+    if (!recordTarget || !snapshot || refreshError || busyRef.current) return;
+    const target = recordTarget;
+    const key = `record-speaking:${target.sittingId}`;
+    setBusyKey(key); setNotice(null);
+    let operationError: unknown = null;
+    try {
+      try {
+        await window.api.post(
+          `/admin/mock-exams/sittings/${encodeURIComponent(target.sittingId)}/record-speaking`,
+          allowPartial ? { allow_partial: true } : {},
+        );
+      } catch (caught) {
+        // Catch 409 speaking_incomplete BEFORE reconcileMutation so the two-step dialog opens cleanly.
+        const incomplete = parseSpeakingIncompleteError(caught);
+        if (incomplete && !allowPartial) {
+          setRecordIncomplete(incomplete);
+          return;
+        }
+        operationError = caught;
+      }
+      const canonical = await loadSnapshot(examId);
+      if (!canonical) {
+        setRecordTarget(null);
+        setRecordIncomplete(null);
+        setNotice({ kind: 'error', message: 'Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái hệ thống. Không thao tác lại; tải lại để đối chiếu.' });
+        return;
+      }
+      const updated = canonical.students.find((student) => student.sittingId === target.sittingId);
+      if (updated && (updated.status !== 'speaking_pending' || Boolean(updated.speaking.completedAt))) {
+        setRecordTarget(null);
+        setRecordIncomplete(null);
+        setNotice({ kind: 'success', message: operationError ? `Đã ghi nhận bài Speaking của ${target.studentName}. Máy chủ đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : `Đã ghi nhận bài Speaking của ${target.studentName}.` });
+        return;
+      }
+      setRecordTarget(null);
+      setRecordIncomplete(null);
+      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Máy chủ không xác nhận việc ghi nhận bài Speaking.' });
+    } finally { setBusyKey(''); }
+  };
+
   const visibleStudents = useMemo(() => snapshot ? filterLiveStudents(snapshot.students, filter) as Student[] : [], [filter, snapshot]);
   const filterCounts = useMemo(() => Object.fromEntries(FILTERS.map(([key]) => [key, snapshot ? filterLiveStudents(snapshot.students, key).length : 0])), [snapshot]);
   const problems = snapshot ? snapshot.students.filter(liveStudentNeedsAttention).length : 0;
@@ -325,10 +388,11 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
         <section className={`mlv-attention${problems ? ' has-problems' : ''}`} aria-label="Ưu tiên điều hành"><div><p className="aop-section-label">Ưu tiên lúc này</p><strong>{problems ? `${problems} học viên cần kiểm tra` : 'Phòng thi đang ổn định'}</strong><span>{problems ? 'Lọc “Cần chú ý” để xử lý bài trắng, mất tín hiệu hoặc học viên chưa vào.' : 'Tiếp tục theo dõi lần lưu và chờ đủ bài trước khi thu phần hiện tại.'}</span></div>{problems > 0 && <button type="button" className="adm-btn-secondary" onClick={() => setFilter('problem')}>Xem danh sách cần chú ý</button>}</section>
 
         <section className="mlv-filterbar" aria-label="Lọc học viên">{FILTERS.map(([key, label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <span>{filterCounts[key]}</span></button>)}</section>
-        <div className="mlv-table-wrap"><table className="mlv-table"><thead><tr><th>Học viên</th>{snapshot.exam.configuredSections.map((section) => <th key={section}>{LABEL[section]}</th>)}{speakingShown && <th>Speaking</th>}<th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{visibleStudents.length ? visibleStudents.map((student) => <tr key={student.sittingId || student.userId || student.studentName} className={`${!student.started ? 'is-absent' : ''} ${!student.inRoster ? 'is-offroster' : ''}`}><td><b>{student.studentName}</b>{!student.inRoster && <span className="mlv-pill is-warning">ngoài DS</span>}{student.needsRetest && <span className="mlv-pill">cần test lại</span>}</td>{snapshot.exam.configuredSections.map((section) => <td key={section}><SectionCell section={student.sections[section]} /></td>)}{speakingShown && <td>{!student.speaking.required ? '—' : student.speaking.completedAt ? <span className="mlv-cell"><i className="mlv-dot is-submitted" />{fmtTime(student.speaking.completedAt)}</span> : <span className="mlv-cell"><i className="mlv-dot is-waiting" />{student.speaking.count} phần</span>}</td>}<td><span>{mockSittingStatusLabel(student.status)}</span>{studentIntegrity(student) && <small>{studentIntegrity(student)}</small>}</td><td>{student.sittingId && <div className="mlv-row-actions"><a className="mlv-row-link" href={`/admin/mock-pacing?sitting=${encodeURIComponent(student.sittingId)}`} target={embedded ? '_top' : undefined}>Nhịp làm bài</a>{student.status !== 'released' && <button type="button" onClick={() => setVoidTarget({ sittingId: student.sittingId!, studentName: student.studentName })} disabled={Boolean(busyKey) || snapshotStale}>Hủy lượt</button>}</div>}</td></tr>) : <tr><td colSpan={snapshot.exam.configuredSections.length + (speakingShown ? 4 : 3)} className="mlv-empty">Không có học viên nào khớp bộ lọc.</td></tr>}</tbody></table></div>
+        <div className="mlv-table-wrap"><table className="mlv-table"><thead><tr><th>Học viên</th>{snapshot.exam.configuredSections.map((section) => <th key={section}>{LABEL[section]}</th>)}{speakingShown && <th>Speaking</th>}<th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{visibleStudents.length ? visibleStudents.map((student) => <tr key={student.sittingId || student.userId || student.studentName} className={`${!student.started ? 'is-absent' : ''} ${!student.inRoster ? 'is-offroster' : ''}`}><td><b>{student.studentName}</b>{!student.inRoster && <span className="mlv-pill is-warning">ngoài DS</span>}{student.needsRetest && <span className="mlv-pill">cần test lại</span>}</td>{snapshot.exam.configuredSections.map((section) => <td key={section}><SectionCell section={student.sections[section]} /></td>)}{speakingShown && <td>{!student.speaking.required ? '—' : student.speaking.completedAt ? <span className="mlv-cell"><i className="mlv-dot is-submitted" />{fmtTime(student.speaking.completedAt)}</span> : <span className="mlv-cell"><i className="mlv-dot is-waiting" />{student.speaking.count} phần</span>}</td>}<td><span>{mockSittingStatusLabel(student.status)}</span>{studentIntegrity(student) && <small>{studentIntegrity(student)}</small>}</td><td>{student.sittingId && <div className="mlv-row-actions"><a className="mlv-row-link" href={`/admin/mock-pacing?sitting=${encodeURIComponent(student.sittingId)}`} target={embedded ? '_top' : undefined}>Nhịp làm bài</a>{student.speaking.required && student.status === 'speaking_pending' && <button type="button" onClick={() => { setRecordIncomplete(null); setRecordTarget({ sittingId: student.sittingId!, studentName: student.studentName }); }} disabled={Boolean(busyKey) || snapshotStale}>Ghi nhận bài Speaking</button>}{student.status !== 'released' && <button type="button" onClick={() => setVoidTarget({ sittingId: student.sittingId!, studentName: student.studentName })} disabled={Boolean(busyKey) || snapshotStale}>Hủy lượt</button>}</div>}</td></tr>) : <tr><td colSpan={snapshot.exam.configuredSections.length + (speakingShown ? 4 : 3)} className="mlv-empty">Không có học viên nào khớp bộ lọc.</td></tr>}</tbody></table></div>
         <div className="mlv-legend"><span><i className="mlv-dot is-submitted" /> đã nộp</span><span><i className="mlv-dot is-working" /> đang làm</span><span><i className="mlv-dot is-waiting" /> chờ mở</span><span><i className="mlv-dot is-absent" /> chưa vào</span><span><b className="mlv-flag is-stalled">im</b> không có lần lưu mới &gt;5 phút</span><span><b className="mlv-flag is-blank">trắng</b> chưa lưu câu nào</span><span className="mlv-updated">Cập nhật máy chủ: {fmtTime(snapshot.serverTime)}</span></div>
       </>}
       {voidTarget && <VoidSittingDialog studentName={voidTarget.studentName} busy={busyKey === `void:${voidTarget.sittingId}`} onCancel={() => setVoidTarget(null)} onConfirm={confirmVoid} />}
+      {recordTarget && <RecordSpeakingDialog studentName={recordTarget.studentName} busy={busyKey === `record-speaking:${recordTarget.sittingId}`} incomplete={recordIncomplete} onCancel={() => { setRecordTarget(null); setRecordIncomplete(null); }} onConfirm={confirmRecordSpeaking} />}
     </main>
   );
 }

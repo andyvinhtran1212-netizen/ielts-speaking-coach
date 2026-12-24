@@ -173,6 +173,9 @@ def test_release_claim_refuses_non_claimed_review(app, db, monkeypatch, status):
 @pytest.mark.parametrize("action", ["speaking", "listening", "reading"])
 def test_student_link_still_succeeds_before_terminal(app, db, monkeypatch, action):
     _seed(db, action)
+    if action == "speaking":
+        # Mục 914 condition 7: late speaking report succeeds at all_submitted (not under_review).
+        db.tables["mock_exam_sittings"][0]["status"] = "all_submitted"
     monkeypatch.setattr(student, "get_supabase_user", AsyncMock(return_value={"id": "learner-1"}))
     app.include_router(student.router)
 

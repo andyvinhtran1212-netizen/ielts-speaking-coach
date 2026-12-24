@@ -277,7 +277,7 @@ def test_admin_record_speaking_does_not_mix_expired_attempt_with_retried_attempt
         patch.object(svc, "supabase_admin", db),
         patch.object(svc, "_reconcile_terminal", side_effect=lambda sid: svc.get_sitting(sid)),
     ):
-        updated = svc.admin_record_speaking("sit-1", "admin-1")
+        updated = svc.admin_record_speaking("sit-1", "admin-1", allow_partial=True)
     assert set(updated["speaking_session_ids"]) == {"new-p1", "new-p2"}
     assert "old-p1" not in updated["speaking_session_ids"]
 
