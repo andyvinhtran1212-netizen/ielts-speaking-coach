@@ -30,6 +30,7 @@ import '@/styles/av2/base.css';
 import { useEffect, useMemo, useState } from 'react';
 
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
+import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
 import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
 import { ResultPendingReview } from '@/components/ui/result/result-pending-review';
@@ -216,6 +217,7 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
 
   return (
     <div className={`av2-root ${styles.embed} ${styles.embedNext}`}>
+      {essay?.task_type === 'task1_academic' ? <Task1LearnLinks className={styles.credit} /> : null}
       <ResultNextSteps exits={exits as any} retryExtra={retryExtra} />
     </div>
   );

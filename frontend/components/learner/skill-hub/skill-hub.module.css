@@ -22,10 +22,10 @@
   gap: var(--av2-space-4);
 }
 
-.heading {
+.heading.heading {
   margin: 0;
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-24);
+  font-size: var(--av2-fs-40);
   line-height: var(--av2-lh-tight);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
@@ -40,7 +40,7 @@
 .tab {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-7);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
@@ -68,7 +68,7 @@
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -89,6 +89,12 @@
   justify-content: space-between;
   gap: var(--av2-space-6);
   min-height: var(--av2-row);
+}
+
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .rowText {
@@ -144,6 +150,9 @@
 }
 
 .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
   color: var(--av2-link);
   text-decoration: underline;
   font-size: var(--av2-fs-14);
@@ -173,11 +182,20 @@
   --av-font-sans: var(--av2-font-sans);
 }
 
+/* The cards' own size; their one class loses to `.av2-root h2`. */
+.speakingCards.speakingCards h2 {
+  font-size: 1.0625rem;
+}
+
 .speakingCards > section {
   margin-bottom: 0;
 }
 
 @media (max-width: 767px) {
+  .heading.heading {
+    font-size: var(--av2-fs-24);
+  }
+
   .main {
     padding: var(--av2-space-7) var(--av2-space-7) calc(var(--av2-space-11) + var(--av2-bottombar-h, 0px));
   }
