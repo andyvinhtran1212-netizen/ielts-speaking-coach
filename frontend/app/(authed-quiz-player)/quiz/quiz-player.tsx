@@ -52,20 +52,57 @@ import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 const QuizRoom = lazyLegacyRoom(() => import('./quiz-room').then((module) => module.QuizRoom));
 
 type Phase = 'loading' | 'error' | 'gate' | 'play' | 'finishing' | 'summary';
+type CheckState = 'idle' | 'pending' | 'retry' | 'ended' | 'unknown_q' | 'review_needs_attempt';
 type AnyRow = Record<string, any>;
 interface RunScope { key: string; accountId: string; epoch: number; disposed: boolean; controller: AbortController; api: ReturnType<typeof quizPlayerApi>; outbox?: QuizProgressOutbox }
 
 interface CurrentItem { question: AnyRow; item_key: string }
+interface PendingCheck {
+  scope: RunScope;
+  sessionId: string;
+  review: boolean;
+  question: AnyRow;
+  item_key: string;
+  value: unknown;
+  client_id: string;
+  qid: string;
+  answer_given: string;
+  response_time_ms: number;
+  attempt_no: number;
+}
 interface Feedback {
   correct: boolean;
   corrected?: string | null;
   provisional?: boolean;
   value: unknown;
+  answer?: number | boolean | null;
+  accept?: string[] | null;
   correctText: string;
   givenText: string;
   explain: string;
   articleUrl: string | null;
   cardKey: string | null;
+}
+
+const CHECK_TIMEOUT_MS = 15_000;
+const REFRESH_REQUIRED_COPY = 'Bài luyện tập đã cập nhật. Hãy tải lại trang để tiếp tục.';
+const CHECK_RETRY_COPY = 'Chưa chấm được câu này. Kiểm tra mạng rồi bấm Thử lại.';
+const CHECK_ENDED_COPY = 'Phiên này đã kết thúc ở tab khác.';
+const CHECK_UNKNOWN_Q_COPY = 'Câu hỏi đã thay đổi. Tải lại bài.';
+const CHECK_REVIEW_MISSING_COPY = 'Câu này chưa có lượt làm chính nên chưa chấm trong ôn tập.';
+
+function errorCodeOf(error: unknown): string {
+  const detail = (error as { detail?: unknown })?.detail;
+  if (detail && typeof detail === 'object') {
+    const rec = detail as Record<string, unknown>;
+    if (typeof rec.code === 'string') return rec.code;
+    if (typeof rec.error_code === 'string') return rec.error_code;
+  }
+  return '';
+}
+
+function isRefreshRequiredError(error: unknown): boolean {
+  return (error as { status?: number })?.status === 409 && errorCodeOf(error) === 'quiz_client_refresh_required';
 }
 
 export function FormattedText({ value }: { value?: unknown }) {
@@ -87,9 +124,8 @@ export function instruction(question: AnyRow) {
   }
   if (question.input === 'syllable') return 'Chọn một phương án.';
   if (question.input === 'text') {
-    const counts = (Array.isArray(question.accept) ? question.accept : [])
-      .map((answer: unknown) => String(answer).trim().split(/\s+/).length);
-    const count = counts.length && counts.every((value: number) => value === counts[0]) ? counts[0] : 0;
+    const rawCount = Number(question.answer_word_count);
+    const count = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : 0;
     return count ? `Gõ đáp án vào ô trống (${count} từ).` : 'Gõ đáp án vào ô trống.';
   }
   return '';
@@ -154,6 +190,10 @@ export function QuizPlayer() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [message, setMessage] = useState('');
   const [retryable, setRetryable] = useState(true);
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const [checkState, setCheckState] = useState<CheckState>('idle');
+  const [checkError, setCheckError] = useState('');
+  const [pendingValue, setPendingValue] = useState<unknown>(undefined);
   const [bank, setBank] = useState<AnyRow | null>(null);
   const [current, setCurrent] = useState<CurrentItem | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -193,6 +233,8 @@ export function QuizPlayer() {
   const bankRef = useRef<AnyRow | null>(null);
   const engineRef = useRef<any>(null);
   const outboxRef = useRef<any>(null);
+  const pendingCheckRef = useRef<PendingCheck | null>(null);
+  const checkAbortRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const authTokenRef = useRef<string | null>(null);
   const startedAtRef = useRef(0);
@@ -223,9 +265,10 @@ export function QuizPlayer() {
   const fresh = ownerKey === requestKey;
   const isCurrentScope = useCallback((scope: RunScope) => !scope.disposed
     && scopeRef.current === scope && requestKeyRef.current === scope.key, []);
-  const unavailable = useCallback((scope: RunScope, text: string, canRetry = true) => {
+  const unavailable = useCallback((scope: RunScope, text: string, canRetry = true, needsRefresh = false) => {
     if (!isCurrentScope(scope)) return;
-    setMessage(text); setRetryable(canRetry); setPhase('error'); setCurrent(null); setFeedback(null);
+    setMessage(text); setRetryable(canRetry); setRefreshRequired(needsRefresh); setPhase('error'); setCurrent(null); setFeedback(null);
+    setCheckState('idle'); setCheckError(''); setPendingValue(undefined); pendingCheckRef.current = null;
   }, [isCurrentScope]);
 
   const sendKeepalive = useCallback((selectedScope?: RunScope) => {
@@ -357,12 +400,14 @@ export function QuizPlayer() {
 
   const showNext = useCallback((scope: RunScope) => {
     if (advanceLockRef.current || !isCurrentScope(scope) || scope.outbox?.blockedReason) return;
+    if (checkState === 'pending' || checkState === 'retry') return;
     advanceLockRef.current = true; enterSubmitRef.current = false;
+    pendingCheckRef.current = null; setCheckState('idle'); setCheckError(''); setPendingValue(undefined);
     const item = engineRef.current?.next?.();
     answerLockRef.current = false; setFeedback(null); setTextAnswer('');
     if (!item) { setCurrent(null); setPhase('finishing'); void finish(scope); return; }
     setCurrent(item); setProgress(engineRef.current.progress()); setQuestionNo((value) => value + 1);
-  }, [finish, isCurrentScope]);
+  }, [checkState, finish, isCurrentScope]);
 
   const startPlay = useCallback(async (selectedBank: AnyRow, review: boolean, scope: RunScope) => {
     if (startLockRef.current || !isCurrentScope(scope)) return;
@@ -390,10 +435,10 @@ export function QuizPlayer() {
       }
       const sessionId = started.session_id;
       const startResume = review ? [] : started.resume;
-      const engine = createEngine(quizEngineBank(selectedBank), { resume: startResume, seed: sessionId });
+      const engine = createEngine(quizEngineBank(selectedBank), { resume: startResume, seed: sessionId, serverCheck: true });
       const admitted = { scope, bank: selectedBank, review, sessionId };
       const outbox = new QuizProgressOutbox({
-        api: { post: (_path: string, body: any) => { sentRef.current = Array.isArray(body?.attempts) ? body.attempts.length : 0; return scope.api.progress(sessionId, body); } },
+        api: { post: (_path: string, body: any) => { sentRef.current = Array.isArray(body?.attempts) && body.attempts.length ? body.attempts.length : (Array.isArray(body?.word_stats) ? body.word_stats.length : 0); return scope.api.progress(sessionId, body); } },
         engine, sessionId, review,
         isActive: () => isCurrentScope(scope) && admissionRef.current === admitted,
         validateAck: selectedBank.managed ? (value: unknown, payload: any) => validQuizProgress(value, selectedBank.managed, payload) : null,
@@ -401,7 +446,7 @@ export function QuizPlayer() {
         onAcknowledged: (value: any) => {
           if (!isCurrentScope(scope)) return;
           setSaveUnconfirmed(false);
-          ackedRef.current += sentRef.current; sentRef.current = 0; syncUnsaved(); setLastSavedAt(new Date());
+          ackedRef.current = Math.min(answeredRef.current, ackedRef.current + sentRef.current); sentRef.current = 0; syncUnsaved(); setLastSavedAt(new Date());
           if (selectedBank.managed && value?.grammar?.mastery_retained === true) setMasteryRetained(true);
         },
       });
@@ -430,10 +475,11 @@ export function QuizPlayer() {
     const scope: RunScope = { key: requestKey, accountId: user!.id, epoch: ++epochRef.current, disposed: false, controller, api: quizPlayerApi(controller.signal, () => isCurrentScope(scope), auth) };
     scopeRef.current = scope;
     setSession('active'); answeredRef.current = 0; ackedRef.current = 0; sentRef.current = 0; setUnsaved(0); setLastSavedAt(undefined);
-    setOwnerKey(requestKey); setPhase('loading'); setMessage(''); setBank(null); setCurrent(null); setFeedback(null); setMasteryRetained(false); setSaveUnconfirmed(false); setCanRetryEnd(false); setRetryingEnd(false);
+    setOwnerKey(requestKey); setPhase('loading'); setMessage(''); setRefreshRequired(false); setCheckState('idle'); setCheckError(''); setPendingValue(undefined); setBank(null); setCurrent(null); setFeedback(null); setMasteryRetained(false); setSaveUnconfirmed(false); setCanRetryEnd(false); setRetryingEnd(false);
     cardReturnFocusRef.current = null;
     setCardKey(null); setResult(null); setReviewRows([]); setWrongOnly(true);
     bankRef.current = null; engineRef.current = null; outboxRef.current = null; admissionRef.current = null; pendingEndRef.current = null;
+    pendingCheckRef.current = null; checkAbortRef.current?.abort(); checkAbortRef.current = null;
     sessionIdRef.current = null; authTokenRef.current = null;
     startLockRef.current = false; answerLockRef.current = false; advanceLockRef.current = false; enterSubmitRef.current = false;
     resetLockRef.current = false; finishLockRef.current = false; retryLockRef.current = false; setStartBusy(false); setResetBusy(false);
@@ -474,11 +520,13 @@ export function QuizPlayer() {
         if (snapshot.total > 0 && snapshot.remaining === 0 || normalized.managed && !normalized.managed.isCurrent
             || !quizAdmissionAllowed(normalized)) { setPhase('gate'); return; }
         await startPlay(normalized, false, scope);
-      } catch {
+      } catch (error) {
+        if (isRefreshRequiredError(error)) { unavailable(scope, REFRESH_REQUIRED_COPY, false, true); return; }
         unavailable(scope, 'Không tải được bài hoặc tiến độ đã lưu. Hãy mở lại để kiểm tra.');
       }
     })();
     return () => {
+      checkAbortRef.current?.abort(); checkAbortRef.current = null;
       // An expired run handed to another account sends nothing (FR-013).
       if (sessionStateRef.current !== 'expired') sendKeepalive(scope);
       scope.disposed = true; scope.outbox?.dispose(); controller.abort();
@@ -581,46 +629,178 @@ export function QuizPlayer() {
     }
   }, [cardKey]);
 
+  const runCheck = useCallback(async (pending: PendingCheck) => {
+    const { scope } = pending;
+    if (!isCurrentScope(scope) || admissionRef.current?.scope !== scope || !engineRef.current) return;
+    pendingCheckRef.current = pending;
+    setPendingValue(pending.value);
+    setCheckState('pending');
+    setCheckError('');
+
+    const callController = new AbortController();
+    const onScopeAbort = () => callController.abort();
+    scope.controller.signal.addEventListener('abort', onScopeAbort, { once: true });
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      callController.abort();
+    }, CHECK_TIMEOUT_MS);
+    checkAbortRef.current?.abort();
+    checkAbortRef.current = callController;
+
+    try {
+      const verdict = await scope.api.check(pending.sessionId, {
+        client_id: pending.client_id,
+        qid: pending.qid,
+        answer_given: pending.answer_given,
+        response_time_ms: pending.response_time_ms,
+        attempt_no: pending.attempt_no,
+        review: pending.review,
+      }, callController.signal);
+      if (!isCurrentScope(scope) || admissionRef.current?.scope !== scope || !engineRef.current) return;
+      if (!verdict || typeof verdict.is_correct !== 'boolean') {
+        setCheckState('retry');
+        setCheckError(CHECK_RETRY_COPY);
+        return;
+      }
+      const response = engineRef.current.applyVerdict(pending.client_id, verdict);
+      if (!response) {
+        setCheckState('retry');
+        setCheckError(CHECK_RETRY_COPY);
+        return;
+      }
+      pendingCheckRef.current = null;
+      setCheckState('idle');
+      setCheckError('');
+      setPendingValue(undefined);
+      advanceLockRef.current = false;
+      // /check stores quiz_attempts, while dirty word_stats remain unsaved in the
+      // outbox until /progress acknowledges them (preserves Codex P2 on #2597).
+      if (!pending.review) { answeredRef.current += 1; syncUnsaved(); }
+      const { question, value } = pending;
+      const correctText = correctAnswerText(question, verdict);
+      const articleUrl = safeQuizLink(question.article_url);
+      const normalizedCardKey = String(pending.item_key || '').toLowerCase();
+      const hasCard = Boolean(bankRef.current?.word_cards?.[normalizedCardKey]);
+      logRef.current.push({
+        qid: question.qid,
+        item_key: pending.item_key,
+        prompt: stripAudioToken(question.prompt),
+        hint: String(question.hint || '').trim() || null,
+        given: givenAnswerText(question, value),
+        correctText,
+        correct: response.correct,
+        explain: response.explain || '',
+        article_url: articleUrl,
+      });
+      setFeedback({
+        correct: response.correct,
+        corrected: response.corrected,
+        provisional: response.provisional,
+        value,
+        answer: verdict.answer,
+        accept: verdict.accept,
+        correctText,
+        givenText: givenAnswerText(question, value),
+        explain: response.explain || '',
+        articleUrl,
+        cardKey: hasCard ? normalizedCardKey : null,
+      });
+      setProgress(engineRef.current.progress());
+      void scope.outbox?.flush(false).then((saved) => {
+        if (!saved && isCurrentScope(scope) && !scope.outbox?.blockedReason) setSaveUnconfirmed(true);
+      });
+    } catch (error) {
+      if (!isCurrentScope(scope) || admissionRef.current?.scope !== scope) return;
+      const statusCode = (error as { status?: number })?.status;
+      const code = errorCodeOf(error);
+      if (statusCode === 401) {
+        setCheckState('retry');
+        setCheckError(CHECK_RETRY_COPY);
+        return;
+      }
+      if (statusCode === 404) {
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        unavailable(scope, 'Không tìm thấy bài hoặc phiên học. Hãy mở lại bài.', false);
+        return;
+      }
+      if (statusCode === 409 && code === 'review_needs_attempt') {
+        engineRef.current?.discardPending?.(pending.client_id, { skip: true });
+        pendingCheckRef.current = null;
+        setCheckState('review_needs_attempt');
+        setCheckError(CHECK_REVIEW_MISSING_COPY);
+        return;
+      }
+      if (statusCode === 409 && code === 'grammar_reset_stale') {
+        scope.outbox?.observeFailure(error);
+        return;
+      }
+      if (statusCode === 409 && (code === 'session_ended' || !code)) {
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        setCheckState('ended');
+        setCheckError(CHECK_ENDED_COPY);
+        return;
+      }
+      if (statusCode === 422) {
+        engineRef.current?.discardPending?.(pending.client_id);
+        pendingCheckRef.current = null;
+        setCheckState('unknown_q');
+        setCheckError(CHECK_UNKNOWN_Q_COPY);
+        return;
+      }
+      if (timedOut || !statusCode || statusCode >= 500) {
+        setCheckState('retry');
+        setCheckError(CHECK_RETRY_COPY);
+        return;
+      }
+      setCheckState('retry');
+      setCheckError(CHECK_RETRY_COPY);
+    } finally {
+      window.clearTimeout(timer);
+      scope.controller.signal.removeEventListener('abort', onScopeAbort);
+      if (checkAbortRef.current === callController) checkAbortRef.current = null;
+    }
+  }, [isCurrentScope, syncUnsaved, unavailable]);
+
   const submitAnswer = (value: unknown) => {
     const scope = scopeRef.current;
+    const admitted = admissionRef.current;
     if (answerLockRef.current || !current || !engineRef.current || !scope || !isCurrentScope(scope)
-        || admissionRef.current?.scope !== scope || scope.outbox?.blockedReason) return;
+        || !admitted || admitted.scope !== scope || scope.outbox?.blockedReason) return;
+    if (checkState !== 'idle') return;
     answerLockRef.current = true;
-    const response = engineRef.current.submit(value);
-    if (!response) { answerLockRef.current = false; return; }
-    advanceLockRef.current = false;
-    if (!admissionRef.current?.review) { answeredRef.current += 1; syncUnsaved(); }
-    const question = current.question;
-    const correctText = correctAnswerText(question);
-    const articleUrl = safeQuizLink(question.article_url);
-    const normalizedCardKey = String(current.item_key || '').toLowerCase();
-    const hasCard = Boolean(bank?.word_cards?.[normalizedCardKey]);
-    logRef.current.push({
-      qid: question.qid,
+    const recorded = engineRef.current.recordAnswer(value);
+    if (!recorded) { answerLockRef.current = false; return; }
+    void runCheck({
+      scope,
+      sessionId: admitted.sessionId,
+      review: admitted.review,
+      question: current.question,
       item_key: current.item_key,
-      prompt: stripAudioToken(question.prompt),
-      hint: String(question.hint || '').trim() || null,
-      given: givenAnswerText(question, value),
-      correctText,
-      correct: response.correct,
-      explain: question.explain || '',
-      article_url: articleUrl,
-    });
-    setFeedback({
-      correct: response.correct,
-      corrected: response.corrected,
-      provisional: response.provisional,
       value,
-      correctText,
-      givenText: givenAnswerText(question, value),
-      explain: response.explain || '',
-      articleUrl,
-      cardKey: hasCard ? normalizedCardKey : null,
+      ...recorded,
     });
-    setProgress(engineRef.current.progress());
-    void scope.outbox?.flush(false).then((saved) => {
-      if (!saved && isCurrentScope(scope) && !scope.outbox?.blockedReason) setSaveUnconfirmed(true);
-    });
+  };
+
+  const retryCheck = () => {
+    if (!pendingCheckRef.current || checkState !== 'retry') return;
+    void runCheck(pendingCheckRef.current);
+  };
+
+  const skipUnansweredReview = () => {
+    const scope = scopeRef.current;
+    if (!scope || checkState !== 'review_needs_attempt') return;
+    pendingCheckRef.current = null;
+    setCheckState('idle');
+    setCheckError('');
+    setPendingValue(undefined);
+    advanceLockRef.current = false;
+    const item = engineRef.current?.next?.();
+    answerLockRef.current = false; setFeedback(null); setTextAnswer('');
+    if (!item) { setCurrent(null); setPhase('finishing'); void finish(scope); return; }
+    setCurrent(item); setProgress(engineRef.current.progress()); setQuestionNo((value) => value + 1);
   };
 
   const resetProgress = async () => {
@@ -664,7 +844,8 @@ export function QuizPlayer() {
       setProgress(snapshot);
       if (!quizAdmissionAllowed(refreshed) || snapshot.total > 0 && snapshot.remaining === 0) { setPhase('gate'); return; }
       await startPlay(refreshed, false, scope);
-    } catch {
+    } catch (error) {
+      if (isRefreshRequiredError(error)) { unavailable(scope, REFRESH_REQUIRED_COPY, false, true); return; }
       unavailable(scope, 'Chưa xác minh được bài sau khi làm lại. Hãy mở lại bài trước khi tiếp tục.');
     } finally {
       if (isCurrentScope(scope)) { resetLockRef.current = false; setResetBusy(false); }
@@ -691,6 +872,11 @@ export function QuizPlayer() {
 
   if (!requestKey || !fresh || status === 'initial-loading' || drill === null) return <QuizPlayerLoading />;
 
+  const checkBusy = checkState === 'pending';
+  const checkBlocked = checkState !== 'idle';
+  const isDisabledOption = Boolean(feedback) || checkBlocked;
+  const optionMark = (isCorrect: boolean, isWrong: boolean) => (isCorrect ? '✓' : isWrong ? '✗' : '');
+
   if (drill) {
     // Answers waiting in the outbox (below the batch size or in flight) are not
     // saved yet: the bar says "saving", never "saved" (Codex P2 on #2597).
@@ -707,6 +893,10 @@ export function QuizPlayer() {
         sessionKey={sessionIdRef.current || `quiz:${querySource}`}
         message={message}
         retryable={retryable}
+        refreshRequired={refreshRequired}
+        checkState={checkState}
+        checkError={checkError}
+        pendingValue={pendingValue}
         bank={bank}
         area={area}
         question={question || null}
@@ -736,6 +926,9 @@ export function QuizPlayer() {
         onText={setTextAnswer}
         onAnswer={submitAnswer}
         onTextEnter={() => { enterSubmitRef.current = true; submitAnswer(textAnswer); }}
+        onRetryCheck={retryCheck}
+        onSkipUnanswered={skipUnansweredReview}
+        onReloadPage={() => window.location.reload()}
         onNext={() => scopeRef.current && showNext(scopeRef.current)}
         onReopen={() => { scopeRef.current?.outbox?.dispose(); setReopen((value) => value + 1); }}
         onContinueLegacy={() => bankRef.current && scopeRef.current && void startPlay(bankRef.current, false, scopeRef.current)}
@@ -763,7 +956,7 @@ export function QuizPlayer() {
         </header>
 
         {phase === 'loading' ? <p className="qz-muted qz-loading">Đang tải bài kiểm tra…</p> : null}
-        {phase === 'error' ? <div className="qz-error" role="alert"><h1>Không thể mở bài</h1><p>{message}</p><div className="qz-actions">{retryable ? <button ref={reopenButtonRef} type="button" className="av-button av-button-primary" onClick={() => { scopeRef.current?.outbox?.dispose(); setReopen((value) => value + 1); }}>Mở lại bài</button> : null}<a ref={errorBackRef} className={`av-button ${retryable ? 'av-button-secondary' : 'av-button-primary'}`} href={area.backHref}>Quay lại</a></div></div> : null}
+        {phase === 'error' ? <div className="qz-error" role="alert"><h1 ref={reopenButtonRef as any} tabIndex={-1}>Không thể mở bài</h1><p>{message}</p><div className="qz-actions">{refreshRequired ? <button type="button" className="av-button av-button-primary" onClick={() => window.location.reload()}>Tải lại trang</button> : retryable ? <button ref={reopenButtonRef} type="button" className="av-button av-button-primary" onClick={() => { scopeRef.current?.outbox?.dispose(); setReopen((value) => value + 1); }}>Mở lại bài</button> : null}<a ref={errorBackRef} className={`av-button ${retryable || refreshRequired ? 'av-button-secondary' : 'av-button-primary'}`} href={area.backHref}>Quay lại</a></div></div> : null}
 
         {phase === 'gate' ? (
           <section className="qz-gate" aria-labelledby="qz-gate-title">
@@ -793,7 +986,7 @@ export function QuizPlayer() {
             {saveUnconfirmed ? <p role="status" className="qz-inline-error">Chưa xác nhận lưu phần vừa làm. Kết quả đang hiển thị là kết quả của lượt này trên trang.</p> : null}
             <div className="qz-track" role="progressbar" aria-label="Tiến độ bài" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}><div className="qz-bar" style={{ width: `${progressPercent}%` }} /></div>
             <p className="qz-sub">{area.grammar ? 'Trả lời đúng mỗi điểm ngữ pháp ở nhiều dạng câu (có ít nhất 1 câu tự gõ) để được tính là nắm — bài sẽ tự lặp lại điểm bạn còn sai.' : 'Trả lời đúng mỗi từ ở nhiều dạng câu (có ít nhất 1 câu tự gõ) để được tính là thuộc — bài sẽ tự lặp lại từ bạn còn sai.'}</p>
-            <article className="av-card qz-card">
+            <article className="av-card qz-card" aria-busy={checkBusy ? 'true' : undefined}>
               {question.audio_url || String(question.prompt || '').includes('{{audio}}') ? <VocabularyAudioButton key={current.item_key} url={safeQuizLink(question.audio_url)} say={current.item_key} label="🔊 Nghe" className="av-button av-button-secondary av-button-sm qz-audio">🔊 Nghe</VocabularyAudioButton> : null}
               <p ref={promptRef} tabIndex={-1} className="qz-prompt"><FormattedText value={stripAudioToken(question.prompt)} /></p>
               {question.hint ? <p className="qz-hint">💡 <FormattedText value={question.hint} /></p> : null}
@@ -802,26 +995,50 @@ export function QuizPlayer() {
               {question.input === 'choice' || question.input === 'syllable' ? (
                 <div className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
                   {answerOrder.map((originalIndex: number) => {
-                    const isCorrect = feedback && originalIndex === question.answer;
-                    const isWrong = feedback && feedback.value === originalIndex && !feedback.correct;
-                    return <button key={`${question.qid}:${originalIndex}`} type="button" className={`qz-opt${question.input === 'syllable' ? ' qz-chip' : ''}${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} disabled={Boolean(feedback)} onClick={() => submitAnswer(originalIndex)}><span><FormattedText value={options[originalIndex]} /></span><span className="qz-opt__mark">{isCorrect ? '✓' : isWrong ? '✗' : ''}</span></button>;
+                    const isCorrect = Boolean(feedback && originalIndex === feedback.answer);
+                    const isWrong = Boolean(feedback && feedback.value === originalIndex && !feedback.correct);
+                    const isSelected = !feedback && checkBlocked && pendingValue === originalIndex;
+                    return <button key={`${question.qid}:${originalIndex}`} type="button" className={`qz-opt${question.input === 'syllable' ? ' qz-chip' : ''}${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} aria-pressed={isSelected || undefined} disabled={isDisabledOption} onClick={() => submitAnswer(originalIndex)}><span><FormattedText value={options[originalIndex]} /></span><span className="qz-opt__mark">{optionMark(isCorrect, isWrong)}</span></button>;
                   })}
                 </div>
               ) : null}
               {question.input === 'boolean' ? (
                 <div className="qz-bool">
                   {([['Đúng', true], ['Sai', false]] as const).map(([label, value]) => {
-                    const correctValue = question.answer === 1 || question.answer === true;
-                    const isCorrect = feedback && value === correctValue;
-                    const isWrong = feedback && feedback.value === value && !feedback.correct;
-                    return <button key={label} type="button" className={`qz-opt${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} disabled={Boolean(feedback)} onClick={() => submitAnswer(value)}><span>{label}</span><span className="qz-opt__mark">{isCorrect ? '✓' : isWrong ? '✗' : ''}</span></button>;
+                    const correctValue = feedback ? (feedback.answer === 1 || feedback.answer === true) : null;
+                    const isCorrect = Boolean(feedback && value === correctValue);
+                    const isWrong = Boolean(feedback && feedback.value === value && !feedback.correct);
+                    const isSelected = !feedback && checkBlocked && pendingValue === value;
+                    return <button key={label} type="button" className={`qz-opt${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} aria-pressed={isSelected || undefined} disabled={isDisabledOption} onClick={() => submitAnswer(value)}><span>{label}</span><span className="qz-opt__mark">{optionMark(isCorrect, isWrong)}</span></button>;
                   })}
                 </div>
               ) : null}
               {question.input === 'text' ? (
-                <div className="qz-text-answer"><input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
+                <div className="qz-text-answer"><input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={textAnswer} disabled={isDisabledOption} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !isDisabledOption) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || isDisabledOption} onClick={() => submitAnswer(textAnswer)}>{checkBusy ? 'Đang chấm…' : 'Kiểm tra'}</button></div>
               ) : null}
               {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
+
+              <div aria-live="polite" className="qz-check-live">
+                {checkBusy ? <p role="status" className="qz-muted">Đang chấm</p> : null}
+                {checkState === 'retry' ? (
+                  <div className="qz-feedback" role="alert">
+                    <p>{checkError || CHECK_RETRY_COPY}</p>
+                    <div className="qz-actions"><button type="button" className="av-button av-button-primary" onClick={retryCheck}>Thử lại</button></div>
+                  </div>
+                ) : null}
+                {checkState === 'ended' || checkState === 'unknown_q' ? (
+                  <div className="qz-feedback" role="alert">
+                    <p>{checkError}</p>
+                    <div className="qz-actions"><button type="button" className="av-button av-button-primary" onClick={() => { scopeRef.current?.outbox?.dispose(); setReopen((value) => value + 1); }}>Tải lại</button></div>
+                  </div>
+                ) : null}
+                {checkState === 'review_needs_attempt' ? (
+                  <div className="qz-feedback" role="status">
+                    <p>{checkError || CHECK_REVIEW_MISSING_COPY}</p>
+                    <div className="qz-actions"><button type="button" className="av-button av-button-primary" onClick={skipUnansweredReview}>Câu tiếp</button></div>
+                  </div>
+                ) : null}
+              </div>
 
               {feedback ? (
                 <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`} role="status">

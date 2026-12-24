@@ -53,7 +53,8 @@ describe('native Quiz player model', () => {
   test('bank and link normalization fail closed', () => {
     assert.equal(normalizeQuizBank({ bank: {}, questions: [] }), null);
     assert.equal(normalizeQuizBank({ bank: {}, questions: [{ qid: 'q1' }] }), null);
-    assert.equal(normalizeQuizBank({ bank: {}, questions: [{ qid: 'q1', item_key: 'word', input: 'choice' }] }).questions.length, 1);
+    assert.equal(normalizeQuizBank({ bank: {}, questions: [{ qid: 'q1', item_key: 'word', input: 'choice' }] }), null);
+    assert.equal(normalizeQuizBank({ bank: {}, questions: [{ qid: 'q1', item_key: 'word', input: 'choice', text_match_eligible: false }] }).questions.length, 1);
     assert.equal(normalizeQuizBank({ bank: {}, questions: [{ qid: 'q1', item_key: 'word', input: 'match' }] }), null);
     assert.equal(safeQuizLink('javascript:alert(1)'), null);
     assert.equal(safeQuizLink('/\\evil.example/path'), null);

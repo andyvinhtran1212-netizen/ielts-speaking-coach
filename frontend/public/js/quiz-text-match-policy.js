@@ -79,12 +79,12 @@ export function validateQuizTextMatchPolicy(meta, questions) {
     const qid = ownDataProperty(question, 'qid');
     if (!qid || !nonemptyString(qid.value)) invalid('question identity is missing');
     if (owned.has(qid.value)) invalid('duplicate question qid');
-    const input = ownDataProperty(question, 'input');
-    const type = ownDataProperty(question, 'type');
-    const accept = ownDataProperty(question, 'accept');
-    const eligible = input && type && accept && input.value === 'text'
-      && TEXT_TYPES.has(type.value) && validAccepts(accept.value);
-    owned.set(qid.value, Boolean(eligible));
+    const eligibleProp = ownDataProperty(question, 'text_match_eligible');
+    if (!eligibleProp || typeof eligibleProp.value !== 'boolean') {
+      invalid('question text_match_eligible must be a boolean');
+    }
+    const eligible = eligibleProp.value;
+    owned.set(qid.value, eligible);
     if (eligible) eligibleCount += 1;
   }
 

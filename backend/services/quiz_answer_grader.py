@@ -82,7 +82,7 @@ def quiz_answer_word_count(question: dict[str, Any]) -> int | None:
 def normalize_text(value: Any, *, case_sensitive: bool = False) -> str:
     """Normalize text identically to ``quiz-engine.js`` ``normalizeText``."""
     text = "" if value is None else str(value)
-    text = _JS_WS_RE.sub(" ", _js_trim(text))
+    text = _JS_WS_RE.sub(" ", _js_trim(text)).replace("\u2019", "'")
     text = _JS_NORMALIZE_EDGE_RE.sub("", text)
     return text if case_sensitive else text.lower()
 

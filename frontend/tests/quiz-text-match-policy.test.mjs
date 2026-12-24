@@ -5,7 +5,7 @@ import {createEngine, gradeText, normalizeText} from '../public/js/quiz-engine.j
 import {createEngine as aliasEngine} from '../js/quiz-engine.js';
 import {canonicalQuizBankPolicy, validateQuizTextMatchPolicy, quizTextMatchMode} from '../public/js/quiz-text-match-policy.js';
 
-const question = (extra = {}) => ({qid: 'q1', item_key: 'item', input: 'text', type: 'gap_text', skill: 'production', accept: ['environment'], ...extra});
+const question = (extra = {}) => ({qid: 'q1', item_key: 'item', input: 'text', type: 'gap_text', skill: 'production', text_match_eligible: true, accept: ['environment'], ...extra});
 const bank = (mode, q = question()) => ({
   meta: {correct_to_master: 1, require_distinct_skill: false, ...(mode === undefined ? {} : {text_match_by_qid: {[q.qid]: mode}})},
   questions: [q],
@@ -141,7 +141,7 @@ describe('direct invalid policy refuses the engine before any submit', () => {
     payload.meta.text_match_by_qid = JSON.parse(`{"${key}":"exact"}`);
     invalid(() => createEngine(payload));
   });
-  for (const [name, extra] of [['choice', {input: 'choice'}], ['unsupported type', {type: 'mcq'}], ['empty accept', {accept: []}], ['blank accept', {accept: [' \u001c ']}], ['nonstring accept', {accept: [1]}]]) {
+  for (const [name, extra] of [['choice', {input: 'choice', text_match_eligible: false}], ['unsupported type', {type: 'mcq', text_match_eligible: false}], ['empty accept', {accept: [], text_match_eligible: false}], ['blank accept', {accept: [' \u001c '], text_match_eligible: false}], ['nonstring accept', {accept: [1], text_match_eligible: false}], ['missing derived flag', {text_match_eligible: undefined}]]) {
     test(name, () => invalid(() => createEngine(bank('exact', question(extra)))));
   }
   test('duplicate questions, including empty map', () => {
@@ -178,7 +178,7 @@ const malformedAccepts = [
 ];
 describe('mapped accepted forms must be valid Unicode before engine activation', () => {
   for (const [name, accept] of malformedAccepts) {
-    const q = question({accept});
+    const q = question({accept, text_match_eligible: false});
     test(`${name}: direct validator`, () => {
       for (const mode of ['exact', 'typo_tolerant']) {
         const p = bank(mode, q);
@@ -261,6 +261,9 @@ describe('mapped forms and question identities use owned data without array hook
     test(`${name}: ${seam} refuses before reading accessors or hooks`, () => {
       for (const mode of ['exact', 'typo_tolerant']) {
         const fixture = make();
+        if (fixture.q && typeof fixture.q === 'object' && Object.isExtensible(fixture.q)) {
+          try { fixture.q.text_match_eligible = false; } catch { /* leave ineligible */ }
+        }
         const p = {meta: {text_match_by_qid: {q1: mode}}, questions: [fixture.q]};
         const canonical = {bank: {id: 'bank-A', meta: p.meta}, questions: p.questions};
         invalid(() => seam === 'direct' ? validateQuizTextMatchPolicy(p.meta, p.questions)
@@ -309,7 +312,7 @@ describe('mapped forms and question identities use owned data without array hook
 const malformedQuestionShapes = [
   ['iterator hiding invalid stored forms', () => {
     let reads = 0;
-    const questions = [question({accept: [null]})];
+    const questions = [question({accept: [null], text_match_eligible: false})];
     questions[Symbol.iterator] = function* () { reads++; yield question({accept: ['runs']}); };
     return {questions, reads: () => reads};
   }],

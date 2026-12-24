@@ -4,7 +4,8 @@
     { "name": "collapses JS spaces and strips edge punctuation", "input": "  \"Hello,\t\nWorld!\"  ", "expected": "hello, world" },
     { "name": "JS BOM U+FEFF is trimmed", "input": "\ufeffsustainable\ufeff", "expected": "sustainable" },
     { "name": "Python-only U+001C is NOT trimmed by JS", "input": "\u001cword\u001c", "expected": "\u001cword\u001c" },
-    { "name": "punctuation-only normalizes to empty", "input": ";", "expected": "" }
+    { "name": "punctuation-only normalizes to empty", "input": ";", "expected": "" },
+    { "name": "curly apostrophe normalizes to straight apostrophe (kho 160)", "input": "don\u2019t", "expected": "don't" }
   ],
   "cases": [
     {
@@ -68,6 +69,33 @@
       "question": { "input": "drag_drop", "type": "custom", "answer": 0 },
       "answer_given": "0",
       "js_answer": 0,
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "kho 160 curly apostrophe in accept matches straight apostrophe exact",
+      "question": { "input": "text", "type": "gap_text", "accept": ["don\u2019t"] },
+      "text_match_mode": "exact",
+      "answer_given": "don't",
+      "js_answer": "don't",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "kho 160 straight apostrophe in accept matches curly apostrophe exact",
+      "question": { "input": "text", "type": "gap_text", "accept": ["it's a matter of time"] },
+      "text_match_mode": "exact",
+      "answer_given": "it\u2019s a matter of time",
+      "js_answer": "it\u2019s a matter of time",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "kho 160 curly apostrophe typo still rejected in exact mode",
+      "question": { "input": "text", "type": "gap_text", "accept": ["don't"] },
+      "text_match_mode": "exact",
+      "answer_given": "don\u2019ts",
+      "js_answer": "don\u2019ts",
       "expected_correct": false,
       "expected_corrected": null
     },

@@ -20,7 +20,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 const BANK_ID = 'vocab-bank-1';
 const SESSION_ID = 'session-1';
 function bankPayload() {
-  const q = (qid: string, key: string, skill: string, answer: number) => ({ qid, item_key: key, input: 'choice', skill, prompt: `Meaning of ${key} (${skill})?`, options: ['first', 'second', 'third'], answer });
+  const q = (qid: string, key: string, skill: string, answer: number) => ({ qid, item_key: key, input: 'choice', skill, prompt: `Meaning of ${key} (${skill})?`, options: ['first', 'second', 'third'], answer, text_match_eligible: false });
   return {
     bank: { id: BANK_ID, title: 'Từ vựng chủ đề Môi trường', skill_area: 'vocab', meta: { require_production_to_master: false } },
     questions: [q('q1', 'alpha', 'meaning', 0), q('q2', 'alpha', 'form', 0), q('q3', 'beta', 'meaning', 0), q('q4', 'beta', 'form', 0)],
@@ -63,8 +63,25 @@ beforeEach(() => {
     api: {
       base: 'https://synthetic.invalid',
       getWith: vi.fn(async (url: string) => (url.endsWith('/resume') ? resume : bankRead(url))),
-      postWith: vi.fn(async (url: string, body: unknown) => {
+      postWith: vi.fn(async (url: string, body: any) => {
         if (url === '/api/quiz/sessions') return { session_id: SESSION_ID, resume };
+        if (url.endsWith('/check')) {
+          const allQ = [...bankPayload().questions, ...((wire.payload as any)?.questions || [])];
+          const found = allQ.find((row: any) => row.qid === body?.qid) || { answer: 0 };
+          const picked = Number(body?.answer_given);
+          const isCorrect = Number.isInteger(picked) && picked === found.answer;
+          return {
+            client_id: body?.client_id,
+            qid: body?.qid,
+            is_correct: isCorrect,
+            corrected: null,
+            answer: found.answer,
+            accept: found.accept ?? null,
+            explain: found.explain ?? null,
+            why_wrong: null,
+            replayed: false,
+          };
+        }
         if (url.endsWith('/progress')) return progress(url, body);
         if (url.endsWith('/reset')) return reset(url);
         return {};
@@ -143,7 +160,8 @@ describe('flag on: the practice room', () => {
     fireEvent.click(screen.getByRole('button', { name: /Thoát/ }));
     await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/vocabulary/practice'));
     expect(progress).toHaveBeenCalledTimes(1);
-    expect((progress.mock.calls[0][1] as { attempts: unknown[] }).attempts).toHaveLength(1);
+    expect((progress.mock.calls[0][1] as { attempts: unknown[]; word_stats: unknown[] }).attempts).toHaveLength(0);
+    expect((progress.mock.calls[0][1] as { attempts: unknown[]; word_stats: unknown[] }).word_stats).toHaveLength(1);
     // FR-016: the room's events carry kind=quiz and no question, answer or word.
     const events = (window.api.postWith as any).mock.calls.filter(([url]: [string]) => url === '/api/analytics/events').map(([, body]: [string, any]) => body);
     expect(events).toContainEqual({ event_name: 'exam_room_exit_confirmed', event_data: { unsaved: 0, kind: 'quiz' } });
@@ -178,7 +196,8 @@ describe('flag on: the practice room', () => {
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     await waitFor(() => expect(screen.queryByText('Phiên đăng nhập đã hết hạn')).toBeNull());
     expect(progress).toHaveBeenCalledTimes(failed + 1);
-    expect((progress.mock.calls[failed][1] as { attempts: unknown[] }).attempts).toHaveLength(1);
+    expect((progress.mock.calls[failed][1] as { attempts: unknown[]; word_stats: unknown[] }).attempts).toHaveLength(0);
+    expect((progress.mock.calls[failed][1] as { attempts: unknown[]; word_stats: unknown[] }).word_stats).toHaveLength(1);
   });
 
   it('signed out mid-run keeps the run; the same account back resumes, nothing is reloaded', async () => {
@@ -381,6 +400,8 @@ describe('D-022 return_to course lesson link on summary', () => {
     const legacyBank = JSON.parse(JSON.stringify(
       legacyRow.find((r: any) => r.method === 'GET' && r.status === 200 && r.response?.bank)!.response,
     ));
+    const legacyPolicy = legacyBank.bank?.meta?.text_match_by_qid || {};
+    legacyBank.questions.forEach((q: any) => { if (typeof q.text_match_eligible !== 'boolean') q.text_match_eligible = Object.hasOwn(legacyPolicy, q.qid); });
     const startedLegacy = JSON.parse(JSON.stringify(
       legacyRow.find((r: any) => r.method === 'POST' && r.path === '/api/quiz/sessions' && r.status === 201
         && r.response?.grammar?.bank_id === legacyBank.bank.id)!.response,
@@ -745,6 +766,8 @@ describe('QUIZ-GATE-LESSON-BACK-1: lesson-back secondary button on gate screen',
     const current = JSON.parse(JSON.stringify(
       rows.find((r: any) => r.method === 'GET' && r.status === 200 && r.response?.bank?.grammar_is_current === true)!.response,
     ));
+    const currentPolicy = current.bank?.meta?.text_match_by_qid || {};
+    current.questions.forEach((q: any) => { if (typeof q.text_match_eligible !== 'boolean') q.text_match_eligible = Object.hasOwn(currentPolicy, q.qid); });
     Object.assign(current.grammar, overrides);
     return current;
   }

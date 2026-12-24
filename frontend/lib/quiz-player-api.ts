@@ -10,6 +10,11 @@ type ProgressAck = Progress['responses'][200]['content']['application/json'];
 type End = paths['/api/quiz/sessions/{session_id}']['patch'];
 type EndBody = End['requestBody']['content']['application/json'];
 type EndAck = End['responses'][200]['content']['application/json'];
+type Check = paths['/api/quiz/sessions/{session_id}/check']['post'];
+type CheckBody = Check['requestBody']['content']['application/json'];
+type CheckAck = Check['responses'][200]['content']['application/json'];
+
+export const QUIZ_CONTRACT = 'server-check-v1';
 
 /**
  * EXAMDRILL-0073 FR-013: the exam-room branch asks for no navigation on a 401
@@ -38,9 +43,10 @@ export function quizPlayerApi(signal: AbortSignal, isCurrent = () => !signal.abo
   };
   return {
     banks: (query: string) => owned(window.api.getWith<unknown>(`/api/quiz/banks${query}`, undefined, options)),
-    bank: (id: string) => owned(window.api.getWith<Bank>(`/api/quiz/banks/${encodeURIComponent(id)}`, undefined, options)),
+    bank: (id: string) => owned(window.api.getWith<Bank>(`/api/quiz/banks/${encodeURIComponent(id)}?quiz_contract=${QUIZ_CONTRACT}`, undefined, options)),
     resume: (id: string) => owned(window.api.getWith<unknown>(`/api/quiz/banks/${encodeURIComponent(id)}/resume`, undefined, options)),
     start: (body: StartBody) => owned(window.api.postWith<StartAck>('/api/quiz/sessions', body, undefined, options)),
+    check: (id: string, body: CheckBody, callSignal?: AbortSignal) => owned(window.api.postWith<CheckAck>(`/api/quiz/sessions/${encodeURIComponent(id)}/check`, body, undefined, callSignal ? { ...options, signal: callSignal } : options)),
     progress: (id: string, body: ProgressBody) => owned(window.api.postWith<ProgressAck>(`/api/quiz/sessions/${encodeURIComponent(id)}/progress`, body, undefined, options)),
     end: (id: string, body: EndBody) => owned(window.api.patchWith<EndAck>(`/api/quiz/sessions/${encodeURIComponent(id)}`, body, undefined, options)),
     reset: (id: string) => owned(window.api.postWith<unknown>(`/api/quiz/banks/${encodeURIComponent(id)}/reset`, {}, undefined, options)),

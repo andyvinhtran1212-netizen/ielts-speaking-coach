@@ -17,7 +17,7 @@ import { resolveQuizEnginePolicy, quizTextMatchMode } from './quiz-text-match-po
 
 export function normalizeText(s, opts) {
   var caseSensitive = opts && opts.caseSensitive;
-  var t = String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
+  var t = String(s == null ? '' : s).trim().replace(/\s+/g, ' ').replace(/\u2019/g, "'");
   // strip surrounding quotes/punctuation
   t = t.replace(/^[\s"'.,;:!?(){}\[\]]+|[\s"'.,;:!?(){}\[\]]+$/g, '');
   return caseSensitive ? t : t.toLowerCase();
@@ -246,7 +246,9 @@ export function createEngine(bank, options) {
   var queue = order.filter(function (k) { return words[k].status !== 'mastered'; });
   var recent = [];                 // recently-asked keys (cooldown)
   var current = null;              // {word, q, startedAt}
+  var pendingAttempts = new Map(); // client_id → pending record awaiting /check verdict
   var attemptsBatch = [];
+  var serverCheckMode = Boolean(opts.serverCheck);
   var counters = { total: 0, correct: 0, wrong: 0 };
   var totalWords = order.length;
 
@@ -325,19 +327,7 @@ export function createEngine(bank, options) {
     return { question: q, item_key: key };
   }
 
-  function submit(answer) {
-    if (!current) return null;
-    var w = current.word, q = current.q;
-    // For text, grade with detail so a fuzzy (typo-tolerant) accept can surface the
-    // canonical spelling to the learner. Other inputs stay boolean-graded.
-    var corrected = null, correct;
-    if (q.input === 'text') {
-      var gt = gradeText(q, answer, quizTextMatchMode(bankPolicy.policy, q.qid));
-      correct = gt.correct;
-      if (correct && !gt.exact) corrected = gt.canonical;
-    } else {
-      correct = gradeQuestion(q, answer);
-    }
+  function applyOutcome(w, q, clientId, answerGiven, responseTimeMs, correct, corrected, explain, extras) {
     w.attempts += 1;
     w.usedQids.add(q.qid);
     w.dirty = true;
@@ -345,12 +335,14 @@ export function createEngine(bank, options) {
 
     if (w.first_try_correct === null) w.first_try_correct = correct;
 
-    attemptsBatch.push({
-      client_id: uuid(),   // idempotency key — dedupes a retried/keepalive re-send
-      item_key: w.key, qid: q.qid, skill: q.skill, type: q.type, subtype: q.subtype || null,
-      is_correct: correct, answer_given: serializeAnswer(answer),
-      response_time_ms: Math.max(0, nowMs() - current.startedAt), attempt_no: w.attempts,
-    });
+    if (!serverCheckMode) {
+      attemptsBatch.push({
+        client_id: clientId,   // idempotency key — dedupes a retried/keepalive re-send
+        item_key: w.key, qid: q.qid, skill: q.skill, type: q.type, subtype: q.subtype || null,
+        is_correct: correct, answer_given: answerGiven,
+        response_time_ms: responseTimeMs, attempt_no: w.attempts,
+      });
+    }
 
     if (correct) {
       counters.correct += 1; w.correct_count += 1;
@@ -373,10 +365,10 @@ export function createEngine(bank, options) {
     if (mastered) w.attempts_to_master = w.attempts;
 
     current = null;
-    return {
+    var out = {
       correct: correct,
       corrected: corrected,   // canonical spelling when a typo-tolerant match was accepted
-      explain: q.explain || '',
+      explain: explain || '',
       mastered: mastered,
       exhausted: exhausted,
       // A lone correct MCQ is only PROVISIONAL credit (anti-guess) — the progress
@@ -386,6 +378,91 @@ export function createEngine(bank, options) {
       done: queue.length === 0,
       progress: progress(),
     };
+    if (extras) Object.assign(out, extras);
+    return out;
+  }
+
+  function recordAnswer(answer) {
+    if (!current) return null;
+    var w = current.word, q = current.q;
+    var clientId = uuid();
+    var answerGiven = serializeAnswer(answer);
+    var responseTimeMs = Math.max(0, Math.round(nowMs() - current.startedAt));
+    var attemptNo = w.attempts + 1;
+    pendingAttempts.set(clientId, {
+      client_id: clientId,
+      word: w,
+      q: q,
+      answer_given: answerGiven,
+      response_time_ms: responseTimeMs,
+      attempt_no: attemptNo,
+    });
+    return {
+      client_id: clientId,
+      qid: q.qid,
+      item_key: w.key,
+      answer_given: answerGiven,
+      response_time_ms: responseTimeMs,
+      attempt_no: attemptNo,
+    };
+  }
+
+  function discardPending(clientId, options) {
+    var pending = pendingAttempts.get(clientId);
+    if (!pending) return false;
+    pendingAttempts.delete(clientId);
+    if (options && options.skip) {
+      pending.word.usedQids.add(pending.q.qid);
+      var pool = pools[pending.word.key] || [];
+      var hasUnused = pool.some(function (item) { return !pending.word.usedQids.has(item.qid); });
+      if (!hasUnused) dropFromQueue(pending.word.key);
+      else rotateToBack(pending.word.key);
+      current = null;
+    }
+    return true;
+  }
+
+  function applyVerdict(clientId, verdict) {
+    var pending = pendingAttempts.get(clientId);
+    if (!pending || !verdict || typeof verdict.is_correct !== 'boolean') return null;
+    pendingAttempts.delete(clientId);
+    return applyOutcome(
+      pending.word,
+      pending.q,
+      pending.client_id,
+      pending.answer_given,
+      pending.response_time_ms,
+      verdict.is_correct === true,
+      verdict.corrected || null,
+      verdict.explain || '',
+      {
+        client_id: pending.client_id,
+        answer: verdict.answer,
+        accept: verdict.accept,
+        why_wrong: verdict.why_wrong,
+        replayed: Boolean(verdict.replayed),
+      }
+    );
+  }
+
+  function submit(answer) {
+    if (!current) return null;
+    var w = current.word, q = current.q;
+    // For text, grade with detail so a fuzzy (typo-tolerant) accept can surface the
+    // canonical spelling to the learner. Other inputs stay boolean-graded.
+    var corrected = null, correct;
+    if (q.input === 'text') {
+      var gt = gradeText(q, answer, quizTextMatchMode(bankPolicy.policy, q.qid));
+      correct = gt.correct;
+      if (correct && !gt.exact) corrected = gt.canonical;
+    } else {
+      correct = gradeQuestion(q, answer);
+    }
+    return applyOutcome(
+      w, q, uuid(), serializeAnswer(answer),
+      Math.max(0, nowMs() - current.startedAt),
+      correct, corrected, q.explain || ''
+    );
   }
 
   // credit model (§6.A): production confirms immediately + counts; a lone MCQ
@@ -463,9 +540,11 @@ export function createEngine(bank, options) {
   }
 
   return {
-    next: next, submit: submit, progress: progress, drainBatch: drainBatch,
+    next: next, submit: submit, recordAnswer: recordAnswer,
+    applyVerdict: applyVerdict, discardPending: discardPending,
+    progress: progress, drainBatch: drainBatch,
     summary: summary,
-    _state: function () { return { words: words, queue: queue }; },  // test introspection
+    _state: function () { return { words: words, queue: queue, pending: pendingAttempts }; },  // test introspection
   };
 }
 

@@ -44,7 +44,11 @@ export interface QuizRoomFeedback {
   explain: string;
   articleUrl: string | null;
   cardKey: string | null;
+  answer?: number | boolean | null;
+  accept?: string[] | null;
 }
+
+export type QuizRoomCheckState = 'idle' | 'pending' | 'retry' | 'ended' | 'unknown_q' | 'review_needs_attempt';
 
 export interface QuizRoomProps {
   phase: Phase;
@@ -53,6 +57,10 @@ export interface QuizRoomProps {
   sessionKey: string;
   message: string;
   retryable: boolean;
+  refreshRequired?: boolean;
+  checkState?: QuizRoomCheckState;
+  checkError?: string;
+  pendingValue?: unknown;
   bank: AnyRow | null;
   area: AnyRow;
   question: AnyRow | null;
@@ -83,6 +91,9 @@ export interface QuizRoomProps {
   onText(value: string): void;
   onAnswer(value: unknown): void;
   onTextEnter(): void;
+  onRetryCheck?: () => void;
+  onSkipUnanswered?: () => void;
+  onReloadPage?: () => void;
   onNext(): void;
   onReopen(): void;
   onContinueLegacy(): void;
@@ -151,7 +162,13 @@ export function QuizRoom(props: QuizRoomProps) {
     body = <p className={styles.muted} role="status">Đang tải câu…</p>;
   } else if (phase === 'error') {
     body = (
-      <Notice kind="error" title="Chưa mở được bài." action={props.retryable ? <Button ref={props.reopenButtonRef} variant="secondary" onClick={props.onReopen}>Mở lại bài</Button> : undefined}>
+      <Notice
+        kind="error"
+        title="Chưa mở được bài."
+        action={props.refreshRequired
+          ? <Button variant="primary" onClick={() => props.onReloadPage?.()}>Tải lại trang</Button>
+          : props.retryable ? <Button ref={props.reopenButtonRef} variant="secondary" onClick={props.onReopen}>Mở lại bài</Button> : undefined}
+      >
         {props.message}
       </Notice>
     );
@@ -179,6 +196,10 @@ export function QuizRoom(props: QuizRoomProps) {
     );
   } else if (phase === 'play' && question) {
     const choice = question.input === 'choice' || question.input === 'syllable';
+    const checkState = props.checkState || 'idle';
+    const checkBusy = checkState === 'pending';
+    const checkBlocked = checkState !== 'idle';
+    const isDisabledOption = Boolean(feedback) || checkBlocked;
     body = (
       <section className={styles.panel} aria-label={title}>
         {bank?.managed?.isCurrent ? <p className={styles.muted}>Bản đã sửa</p> : null}
@@ -186,7 +207,7 @@ export function QuizRoom(props: QuizRoomProps) {
         {legacy ? <p className={styles.muted}>Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với bản đã sửa. <Button variant="text" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button></p> : null}
         {props.masteryRetained ? <p role="status" className={styles.muted}>Các câu trả lời của lượt này được ghi vào lịch sử. Tiến độ đã hoàn tất từ lượt khác được giữ nguyên; số đếm ở đây là phần bạn đang làm trong lượt này.</p> : null}
         {props.saveUnconfirmed ? <Notice kind="warning">Chưa lưu được phần vừa làm. Bạn vẫn làm tiếp được; bài sẽ thử lưu lại.</Notice> : null}
-        <article className={styles.question}>
+        <article className={styles.question} aria-busy={checkBusy ? 'true' : undefined}>
           {question.audio_url || String(question.prompt || '').includes('{{audio}}')
             ? <VocabularyAudioButton key={props.itemKey} url={safeQuizLink(question.audio_url)} say={props.itemKey} label="Nghe" className="av-button av-button-secondary av-button-sm qz-audio">Nghe</VocabularyAudioButton> : null}
           <p ref={props.promptRef} tabIndex={-1} className={styles.prompt}>{T(stripAudioToken(question.prompt))}</p>
@@ -195,10 +216,11 @@ export function QuizRoom(props: QuizRoomProps) {
           {choice ? (
             <div className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
               {props.answerOrder.map((index) => {
-                const isCorrect = feedback && index === question.answer;
-                const isWrong = feedback && feedback.value === index && !feedback.correct;
+                const isCorrect = Boolean(feedback && index === (feedback.answer !== undefined ? feedback.answer : question.answer));
+                const isWrong = Boolean(feedback && feedback.value === index && !feedback.correct);
+                const isSelected = !feedback && checkBlocked && props.pendingValue === index;
                 return (
-                  <button key={`${question.qid}:${index}`} type="button" className={`qz-opt${question.input === 'syllable' ? ' qz-chip' : ''}${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} disabled={Boolean(feedback)} onClick={() => props.onAnswer(index)}>
+                  <button key={`${question.qid}:${index}`} type="button" className={`qz-opt${question.input === 'syllable' ? ' qz-chip' : ''}${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} aria-pressed={isSelected || undefined} disabled={isDisabledOption} onClick={() => props.onAnswer(index)}>
                     <span>{T(props.options[index])}</span><span className="qz-opt__mark" aria-hidden="true">{isCorrect ? '✓' : isWrong ? '✗' : ''}</span>
                   </button>
                 );
@@ -208,21 +230,39 @@ export function QuizRoom(props: QuizRoomProps) {
           {question.input === 'boolean' ? (
             <div className="qz-bool">
               {([['Đúng', true], ['Sai', false]] as const).map(([word, value]) => {
-                const correctValue = question.answer === 1 || question.answer === true;
-                const isCorrect = feedback && value === correctValue;
-                const isWrong = feedback && feedback.value === value && !feedback.correct;
-                return <button key={word} type="button" className={`qz-opt${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} disabled={Boolean(feedback)} onClick={() => props.onAnswer(value)}><span>{word}</span><span className="qz-opt__mark" aria-hidden="true">{isCorrect ? '✓' : isWrong ? '✗' : ''}</span></button>;
+                const expectedAnswer = feedback && feedback.answer !== undefined ? feedback.answer : question.answer;
+                const correctValue = expectedAnswer === 1 || expectedAnswer === true;
+                const isCorrect = Boolean(feedback && value === correctValue);
+                const isWrong = Boolean(feedback && feedback.value === value && !feedback.correct);
+                const isSelected = !feedback && checkBlocked && props.pendingValue === value;
+                return <button key={word} type="button" className={`qz-opt${isCorrect ? ' is-correct' : ''}${isWrong ? ' is-wrong' : ''}`} aria-pressed={isSelected || undefined} disabled={isDisabledOption} onClick={() => props.onAnswer(value)}><span>{word}</span><span className="qz-opt__mark" aria-hidden="true">{isCorrect ? '✓' : isWrong ? '✗' : ''}</span></button>;
               })}
             </div>
           ) : null}
           {question.input === 'text' ? (
             <div className="qz-text-answer">
-              <input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={props.textAnswer} disabled={Boolean(feedback)} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !feedback) props.onTextEnter(); }} />
-              <Button disabled={!props.textAnswer.trim() || Boolean(feedback)} onClick={() => props.onAnswer(props.textAnswer)}>Kiểm tra</Button>
+              <input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={props.textAnswer} disabled={isDisabledOption} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !isDisabledOption) props.onTextEnter(); }} />
+              <Button disabled={!props.textAnswer.trim() || isDisabledOption} onClick={() => props.onAnswer(props.textAnswer)}>{checkBusy ? 'Đang chấm…' : 'Kiểm tra'}</Button>
             </div>
           ) : null}
           {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(props.textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
           <div aria-live="polite" className={styles.feedbackSlot}>
+            {checkBusy ? <p role="status" className={styles.muted}>Đang chấm</p> : null}
+            {checkState === 'retry' ? (
+              <Notice kind="error" action={<Button variant="primary" onClick={() => props.onRetryCheck?.()}>Thử lại</Button>}>
+                {props.checkError || 'Chưa chấm được câu này. Kiểm tra mạng rồi bấm Thử lại.'}
+              </Notice>
+            ) : null}
+            {checkState === 'ended' || checkState === 'unknown_q' ? (
+              <Notice kind="error" action={<Button variant="primary" onClick={props.onReopen}>Tải lại</Button>}>
+                {props.checkError}
+              </Notice>
+            ) : null}
+            {checkState === 'review_needs_attempt' ? (
+              <Notice kind="info" action={<Button variant="primary" onClick={() => props.onSkipUnanswered?.()}>Câu tiếp</Button>}>
+                {props.checkError || 'Câu này chưa có lượt làm chính nên chưa chấm trong ôn tập.'}
+              </Notice>
+            ) : null}
             {feedback ? (
               <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`}>
                 <strong>{feedback.correct ? 'Đúng.' : 'Sai.'}</strong>

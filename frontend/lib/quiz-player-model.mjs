@@ -78,6 +78,8 @@ export function normalizeQuizBank(payload, { expectedBankId } = {}) {
     : null;
   if (!bank || !questions?.length) return null;
   if (expectedBankId !== undefined && bank.id !== expectedBankId) return null;
+  // FR-010: every bank load must carry derived text_match_eligible (no fallback to accept).
+  if (questions.some((row) => typeof row.text_match_eligible !== 'boolean')) return null;
   const wordCards = payload.word_cards && typeof payload.word_cards === 'object' && !Array.isArray(payload.word_cards)
     ? payload.word_cards
     : {};
@@ -405,12 +407,17 @@ export function stripAudioToken(value) {
   return String(value || '').replace(/\s*(?:\*\*)?\{\{audio\}\}(?:\*\*)?\s*/g, ' ').trim();
 }
 
-export function correctAnswerText(question) {
+/**
+ * @param {any} question
+ * @param {any} [verdict]
+ */
+export function correctAnswerText(question, verdict = null) {
   if (!question) return '';
-  if (question.input === 'choice') return (question.options || [])[question.answer] ?? '';
-  if (question.input === 'syllable') return (question.segments || [])[question.answer] ?? '';
-  if (question.input === 'boolean') return question.answer === 1 || question.answer === true ? 'Đúng' : 'Sai';
-  if (question.input === 'text') return Array.isArray(question.accept) ? question.accept[0] || '' : '';
+  const source = verdict && typeof verdict === 'object' ? verdict : question;
+  if (question.input === 'choice') return (question.options || [])[source.answer] ?? '';
+  if (question.input === 'syllable') return (question.segments || [])[source.answer] ?? '';
+  if (question.input === 'boolean') return source.answer === 1 || source.answer === true ? 'Đúng' : 'Sai';
+  if (question.input === 'text') return Array.isArray(source.accept) ? source.accept[0] || '' : '';
   return '';
 }
 
