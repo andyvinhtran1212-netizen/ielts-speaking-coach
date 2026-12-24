@@ -807,6 +807,22 @@
   font-family: var(--av2-font-serif);
   font-size: var(--av2-fs-18);
 }
+/* One answer changed in two places: both versions in full, one button each. */
+.work :global(.cw-clash) {
+  margin: 0;
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border-left: 2px solid var(--av2-mark);
+  background: var(--av2-warn-bg);
+  color: var(--av2-ink);
+}
+.work :global(.cw-clash a) { color: inherit; text-decoration: underline; }
+.work :global(.cw-versions) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--av2-space-7);
+}
+.work :global(.cw-version) { display: grid; gap: var(--av2-space-4); align-content: start; justify-items: start; min-width: 0; }
+.work :global(.cw-version .cw-diff) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work :global(.cw-item del) { color: var(--av2-danger); }
 .work :global(.cw-item ins) { color: var(--av2-ok); font-weight: var(--av2-fw-strong); text-decoration: underline; }
 .work :global(.cw-issue) { display: grid; gap: var(--av2-space-1); padding: var(--av2-space-4) 0; }

@@ -104,6 +104,28 @@ describe('flag on: personal stack', () => {
     expect(screen.getByText('Nhớ').closest('div')?.textContent).toContain('1 thẻ');
   });
 
+  it('on a phone the count is its own line, not the end of a title the bar cuts', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const view = render(<FlashcardStudyPlayer />);
+    expect((await screen.findByText('Thẻ 1 trên 2')).closest('header')).toBeNull();
+    expect(view.container.querySelector('[data-legacy-room-root] header')!.textContent).not.toContain('Thẻ 1');
+  });
+
+  it('the word can be heard before the card is turned, and listening does not turn it', async () => {
+    const play = vi.fn(async () => undefined);
+    vi.stubGlobal('Audio', class { play = play; pause() {} });
+    personal.cards[0] = { ...personal.cards[0], audio_headword: 'https://cdn.invalid/resilient.mp3' } as any;
+    try {
+      render(<FlashcardStudyPlayer />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Nghe phát âm resilient' }));
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: 'Lật thẻ' })).toBeTruthy();
+      expect(rate('Nhớ').disabled).toBe(true);
+    } finally {
+      delete (personal.cards[0] as any).audio_headword;
+    }
+  });
+
   it('shows a source name or "Từ vựng cá nhân", never the internal code; the back scrolls inside', async () => {
     render(<FlashcardStudyPlayer />);
     await screen.findByText(/Thẻ 1 trên 2/);

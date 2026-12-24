@@ -138,10 +138,10 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
             : 'Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Bạn có thể đọc tài liệu miễn phí ở Thư viện hoặc xem gói học trong Tài khoản.'}
         </p>
         <div className={styles.actions}>
-          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="primary" size="sm">Nhập mã kích hoạt</Button> : null}
-          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant={ACTIVATE_HREF ? 'secondary' : 'primary'} size="sm">Đọc thư viện miễn phí</Button> : null}
-          {catalog ? <Button href={catalog} variant="secondary" size="sm">Xem các khoá</Button> : null}
-          {ACCOUNT_HREF ? <Button href={ACCOUNT_HREF} variant="secondary" size="sm">Khoá học và lượt AI</Button> : null}
+          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="primary">Nhập mã kích hoạt</Button> : null}
+          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant={ACTIVATE_HREF ? 'secondary' : 'primary'}>Đọc thư viện miễn phí</Button> : null}
+          {catalog ? <Button href={catalog} variant="secondary">Xem các khoá</Button> : null}
+          {ACCOUNT_HREF ? <Button href={ACCOUNT_HREF} variant="secondary">Khoá học và lượt AI</Button> : null}
         </div>
       </div>
     );
@@ -170,17 +170,17 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
               ) : null}
             </div>
             {renew?.kind === 'order' ? (
-              <Button href={renew.href} variant="secondary" size="sm">{COURSE_RENEW_COPY.orderAction}</Button>
+              <Button href={renew.href} variant="secondary">{COURSE_RENEW_COPY.orderAction}</Button>
             ) : null}
             {renew?.kind === 'renew' && row.expired ? (
-              <Button href={renew.href} variant="secondary" size="sm">
+              <Button href={renew.href} variant="secondary">
                 {COURSE_ACCESS_ACTIONS.renew}
               </Button>
             ) : null}
             {!row.expired && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
-              <Button variant="secondary" size="sm" onClick={() => onSelect(row.code)}>Xem bài học</Button>
+              <Button variant="secondary" onClick={() => onSelect(row.code)}>Xem bài học</Button>
             ))}
           </li>
           );
@@ -204,7 +204,7 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
             {others.map((item) => (
               <li key={item.slug} className={styles.row}>
                 <span className={styles.itemTitle}>{item.title}</span>
-                <Button href={item.href as string} variant="secondary" size="sm">Xem khoá</Button>
+                <Button href={item.href as string} variant="secondary">Xem khoá</Button>
               </li>
             ))}
           </ul>
@@ -239,7 +239,7 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
         {classActions.length ? (
           <div className={styles.actions}>
             {classActions.map((action) => (
-              <Button key={action.href} href={action.href} variant="secondary" size="sm">
+              <Button key={action.href} href={action.href} variant="secondary">
                 {action.label}
               </Button>
             ))}
@@ -258,7 +258,7 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
               <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
                 <span className={styles.itemTitle}>{row.title}</span>
                 {row.code === current ? <span className={styles.meta}>Đang xem</span> : (
-                  <Button variant="secondary" size="sm" onClick={() => onSelect(row.code)}>Xem bài học</Button>
+                  <Button variant="secondary" onClick={() => onSelect(row.code)}>Xem bài học</Button>
                 )}
               </li>
             ))}
@@ -284,7 +284,7 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
   } else if (phase.kind === 'error') {
     body = (
       <Notice kind="error" title="Chưa tải được bài học" live="status"
-        action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>} />
+        action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>} />
     );
   } else if (phase.lessons.comingSoon) {
     body = <p className={styles.empty}>Bài học của khoá sẽ mở dần.</p>;
@@ -414,7 +414,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   if (phase.kind === 'error') {
     body = (
       <Notice kind="error" title="Chưa tải được Lộ trình" live="alert"
-        action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>} />
+        action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>} />
     );
   } else if (!owned) {
     body = <PageState kind="loading" title="Đang tải Lộ trình" />;

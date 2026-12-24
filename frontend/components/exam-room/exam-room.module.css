@@ -71,9 +71,36 @@
   .root[data-fit] { min-width: 0; }
   .root[data-fit] .banners { flex: 0 0 auto; }
   .root[data-fit] .split { grid-template-rows: minmax(0, 1fr); }
-  /* The scroll padding is for whole-pixel snapping, which can leave a fraction of a scrolled-to
-     line under the bar (same reason as in focus-shell.module.css). */
-  .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-rule-w); }
+  /* Safari scrolls a focused field right up to the bar: the padding keeps its focus ring clear. */
+  .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
+}
+
+/* ---- one screen, a pinned part above the body (Listening's player) ---- */
+/* Held at every height: the Listening room locks <body>, so nothing else could scroll. */
+div:has(> main > .root[data-pinned]) { height: 100dvh; min-height: 0; }
+main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
+.root[data-pinned] { min-width: 0; }
+.root[data-pinned][data-embedded] { height: 100dvh; }
+/* Warnings and the player together leave the paper at least 60% of the window. */
+.head { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; max-height: 40dvh; overflow-y: auto; }
+.root[data-pinned] > .head > .banners { flex: 0 1 auto; min-height: 0; padding-bottom: var(--av2-space-3); overflow-y: auto; }
+.pinned { flex: 0 0 auto; min-width: 0; margin: 0; padding: 0; border: 0; }
+.root[data-pinned] .single { min-width: 0; overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
+.root[data-pinned] .single:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.root[data-pinned] .embedStrip { position: static; flex: 0 0 auto; }
+/* A result or a choice stands above the player: the room scrolls as one, from its top. */
+.root[data-result] { overflow-y: auto; }
+.root[data-result] > .head { max-height: none; overflow: visible; }
+.root[data-result] > .work { flex: 0 0 auto; }
+.root[data-result] .single { overflow: visible; }
+@media (max-width: 767px) {
+  .root[data-pinned] .single { padding: var(--av2-space-5); }
+}
+/* A phone held sideways: one low row for each bar. */
+@media (max-height: 480px) {
+  div:has(> main > .root[data-pinned]) > header { height: var(--av2-control-md); }
+  main:has(> .root[data-pinned]) + div { min-height: 0; padding-block: 0; }
+  .root[data-pinned] .single { padding: var(--av2-space-3) var(--av2-space-5); }
 }
 
 /* ---- tabs below 900px (FR-005) ------------------------------------- */
@@ -191,6 +218,8 @@
   background: var(--av2-danger);
 }
 .cell:focus-visible, .chip:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+/* The current question already wears that ring: focus adds a second one inside it. */
+.cell[aria-current='true']:focus-visible { box-shadow: inset 0 0 0 var(--av2-rule-strong-w) var(--av2-ink); }
 .answeredText { font-size: var(--av2-fs-13); color: var(--av2-muted); white-space: nowrap; }
 
 /* Compact bar below 1024px: previous / position / next / Review. */
@@ -209,7 +238,8 @@
 @media (min-width: 768px) {
   .sheet.sheet { width: 540px; }
 }
-.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+/* Twice: `.av2-root h3` sets margin 0 and 20px with a higher weight than one class. */
+.sheetHeading.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
 .submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
 .reason { font-size: var(--av2-fs-13); color: var(--av2-muted); }
@@ -246,3 +276,18 @@
 /* bare: the host page keeps its own top bar (0069 FR-011). */
 .bare { display: flex; flex-direction: column; gap: var(--av2-space-4); }
 .bareStatus { display: flex; justify-content: flex-end; align-items: center; gap: var(--av2-space-6); min-height: 1.5rem; }
+
+/* embeddedNavigator: the strip stays at the bottom of the mock-test frame while the paper
+   scrolls; it takes its own space, so the last question is never under it. */
+.embedStrip {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+}
