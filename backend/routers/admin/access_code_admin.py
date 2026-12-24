@@ -113,11 +113,11 @@ async def patch_access_code(
     # values for whichever side wasn't sent.
     if "code_type" in set_fields or "cohort_id" in set_fields:
         existing = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select("code_type, cohort_id")
             .eq("id", code_id)
             .limit(1)
-            .execute()
+            .execute())
         )
         if not existing.data:
             raise HTTPException(404, "Access code không tồn tại")
@@ -138,11 +138,11 @@ async def patch_access_code(
     before: dict = {}
     try:
         cur = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select(", ".join(update.keys()))
             .eq("id", code_id)
             .limit(1)
-            .execute()
+            .execute())
         )
         if cur.data:
             before = {k: cur.data[0].get(k) for k in update}
@@ -151,10 +151,10 @@ async def patch_access_code(
 
     try:
         res = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .update(update)
             .eq("id", code_id)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] update access code failed: %s", exc, exc_info=True)
@@ -163,7 +163,7 @@ async def patch_access_code(
     if not res.data:
         raise HTTPException(404, "Access code không tồn tại")
 
-    _audit_entitlement(_actor_id(admin), "edit", code_id, before=before, after=update)
+    await asyncio.to_thread(lambda: _audit_entitlement(_actor_id(admin), "edit", code_id, before=before, after=update))
     return res.data[0]
 
 
@@ -185,11 +185,11 @@ async def delete_access_code(
     # Fetch the code first
     try:
         code_res = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select("id, code, is_revoked, is_used, used_by")
             .eq("id", code_id)
             .limit(1)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] load access code for revoke failed: %s", exc, exc_info=True)
@@ -214,11 +214,11 @@ async def delete_access_code(
     # Block if active user assignments exist
     try:
         active_res = (
-            supabase_admin.table("user_code_assignments")
+            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments")
             .select("id", count="exact")
             .eq("code_id", code_id)
             .eq("is_active", True)
-            .execute()
+            .execute())
         )
         active_count = active_res.count or 0
     except Exception as exc:
@@ -237,16 +237,16 @@ async def delete_access_code(
 
     # Mark code as revoked
     try:
-        supabase_admin.table("access_codes").update({"is_revoked": True, "is_active": False}).eq("id", code_id).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("access_codes").update({"is_revoked": True, "is_active": False}).eq("id", code_id).execute())
     except Exception as exc:
         logger.error("[admin] revoke access code failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi thu hồi access code. Vui lòng thử lại.") from None
 
-    _audit_entitlement(
+    await asyncio.to_thread(lambda: _audit_entitlement(
         _actor_id(admin), "revoke", code_id,
         before={"is_revoked": bool(row.get("is_revoked"))},
         after={"is_revoked": True, "is_active": False},
-    )
+    ))
 
 
 # ── POST /admin/access-codes/{code_id}/revoke-used ────────────────────────────
@@ -445,11 +445,11 @@ async def get_access_code_detail(
 
     try:
         code_res = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select("id, code, is_used, is_revoked, is_active, used_by, used_at, created_at, permissions, session_limit, expires_at, code_type, cohort_id, notes")
             .eq("id", code_id)
             .limit(1)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] load access code detail failed: %s", exc, exc_info=True)
@@ -464,11 +464,11 @@ async def get_access_code_detail(
     association_lookup_failed = False
     try:
         asgn_res = (
-            supabase_admin.table("user_code_assignments")
+            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments")
             .select("id, user_id, assigned_at, is_active")
             .eq("code_id", code_id)
             .order("assigned_at", desc=True)
-            .execute()
+            .execute())
         )
         assignments = asgn_res.data or []
     except Exception as exc:
@@ -516,10 +516,10 @@ async def get_access_code_detail(
     if user_ids:
         try:
             ur = (
-                supabase_admin.table("users")
+                await asyncio.to_thread(lambda: supabase_admin.table("users")
                 .select("id, email, display_name")
                 .in_("id", user_ids)
-                .execute()
+                .execute())
             )
             for u in (ur.data or []):
                 user_map[u["id"]] = {
@@ -563,12 +563,12 @@ async def remove_user_from_code(
 
     try:
         res = (
-            supabase_admin.table("user_code_assignments")
+            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments")
             .update({"is_active": False})
             .eq("code_id", code_id)
             .eq("user_id", user_id)
             .eq("is_active", True)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] remove user from code failed: %s", exc, exc_info=True)
@@ -578,11 +578,11 @@ async def remove_user_from_code(
         raise HTTPException(404, "Không tìm thấy assignment này")
     # access_codes.used_by / used_at / is_used are intentionally NOT cleared here.
     # Redemption history must remain immutable so the code cannot be reused.
-    _audit_entitlement(
+    await asyncio.to_thread(lambda: _audit_entitlement(
         _actor_id(admin), "remove_user", code_id,
         target_user_id=user_id,
         before={"is_active": True}, after={"is_active": False},
-    )
+    ))
 
 
 # ── Sprint 17.5 — reassignment / refill (Direction E) ────────────────────────────
@@ -706,8 +706,8 @@ async def reassign_code(code_id: str, body: ReassignRequest,
         raise HTTPException(400, "Người nhận trùng với người hiện tại.")
 
     code = (
-        supabase_admin.table("access_codes").select("id, code, permissions, is_revoked, product_id")
-        .eq("id", code_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("access_codes").select("id, code, permissions, is_revoked, product_id")
+        .eq("id", code_id).limit(1).execute())).data
     ) or []
     if not code:
         raise HTTPException(404, "Mã không tồn tại")
@@ -722,38 +722,38 @@ async def reassign_code(code_id: str, body: ReassignRequest,
                                              "Hãy thu hồi và cấp mã mới."})
 
     existing = (
-        supabase_admin.table("user_code_assignments").select("id")
-        .eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").select("id")
+        .eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute())).data
     ) or []
     if not existing:
         raise HTTPException(404, "Người dùng nguồn không có assignment đang hoạt động cho mã này")
 
     target_held = (
-        supabase_admin.table("user_code_assignments").select("id")
-        .eq("code_id", code_id).eq("user_id", body.to_user_id).eq("is_active", True).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").select("id")
+        .eq("code_id", code_id).eq("user_id", body.to_user_id).eq("is_active", True).execute())).data
     ) or []
-    _assign_user_to_code(code_id, body.to_user_id, admin_id, body.reason)   # activate target first
+    await asyncio.to_thread(lambda: _assign_user_to_code(code_id, body.to_user_id, admin_id, body.reason))   # activate target first
     # W-03 — the transferred grant must be usable: activate the target account
     # like generate-and-assign. On failure undo ONLY the grant this call added
     # (never one the target already held) and leave the source untouched.
     try:
-        _activate_user_for_code(body.to_user_id, code[0].get("code"), code[0].get("permissions"))
+        await asyncio.to_thread(lambda: _activate_user_for_code(body.to_user_id, code[0].get("code"), code[0].get("permissions")))
     except Exception:
         if not target_held:
-            supabase_admin.table("user_code_assignments").update({
+            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").update({
                 "is_active": False, "revoked_at": _now_iso(),
-            }).eq("code_id", code_id).eq("user_id", body.to_user_id).execute()
+            }).eq("code_id", code_id).eq("user_id", body.to_user_id).execute())
         raise
-    supabase_admin.table("user_code_assignments").update({
+    await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").update({
         "is_active": False, "revoked_at": _now_iso(), "assigned_by": admin_id, "reason": body.reason,
-    }).eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute()
+    }).eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute())
 
-    _audit_entitlement(
+    await asyncio.to_thread(lambda: _audit_entitlement(
         admin_id, "reassign", code_id,
         target_user_id=body.to_user_id,
         before={"assigned_user": body.from_user_id},
         after={"assigned_user": body.to_user_id},
-    )
+    ))
     return {"ok": True, "code_id": code_id,
             "from_user_id": body.from_user_id, "to_user_id": body.to_user_id}
 
@@ -768,7 +768,7 @@ async def refill_code(code_id: str, body: RefillRequest,
     admin = await require_admin(authorization)
     admin_id = admin.get("id") if isinstance(admin, dict) else None
 
-    src = (supabase_admin.table("access_codes").select("*").eq("id", code_id).limit(1).execute().data) or []
+    src = ((await asyncio.to_thread(lambda: supabase_admin.table("access_codes").select("*").eq("id", code_id).limit(1).execute())).data) or []
     if not src:
         raise HTTPException(404, "Mã không tồn tại")
     src = src[0]
@@ -786,24 +786,24 @@ async def refill_code(code_id: str, body: RefillRequest,
     # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
     await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
 
-    new_code = _issue_code_and_assign(
+    new_code = await asyncio.to_thread(lambda: _issue_code_and_assign(
         user_id=target, admin_id=admin_id, reason=body.reason,
         code_type=src.get("code_type") or "direct", cohort_id=src.get("cohort_id"),
         permissions=src.get("permissions"), session_limit=src.get("session_limit"),
         expires_at=src.get("expires_at"),
-    )
-    _activate_with_issued_code(target, new_code)   # W-03 — usable grant (may be a new user)
+    ))
+    await asyncio.to_thread(lambda: _activate_with_issued_code(target, new_code))   # W-03 — usable grant (may be a new user)
     # Audit both the refill on the source code and the creation of the new code.
-    _audit_entitlement(
+    await asyncio.to_thread(lambda: _audit_entitlement(
         admin_id, "refill", code_id, target_user_id=target,
         after={"new_code_id": new_code.get("id"), "new_code": new_code.get("code")},
-    )
-    _audit_entitlement(
+    ))
+    await asyncio.to_thread(lambda: _audit_entitlement(
         admin_id, "create", new_code.get("id"), target_user_id=target,
         after={"permissions": new_code.get("permissions"),
                "session_limit": new_code.get("session_limit"),
                "via": "refill", "source_code_id": code_id},
-    )
+    ))
     return {"ok": True, "user_id": target,
             "new_code": new_code.get("code"), "new_code_id": new_code.get("id")}
 
@@ -848,7 +848,7 @@ async def generate_and_assign_code(
 
     # Target must be a real user row.
     target = (
-        supabase_admin.table("users").select("id").eq("id", body.user_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("users").select("id").eq("id", body.user_id).limit(1).execute())).data
     ) or []
     if not target:
         raise HTTPException(404, "Không tìm thấy người dùng")
@@ -875,8 +875,8 @@ async def generate_and_assign_code(
     bridge_student_id: str | None = None
     if body.cohort_id:
         linked = (
-            supabase_admin.table("students").select("id, archived_at")
-            .eq("user_id", body.user_id).limit(20).execute().data
+            (await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, archived_at")
+            .eq("user_id", body.user_id).limit(20).execute())).data
         ) or []
         active = [row for row in linked if not row.get("archived_at")]
         if linked and not active:
@@ -886,13 +886,13 @@ async def generate_and_assign_code(
         await _refuse_archived_cohort(body.cohort_id, context="generate-and-assign")
 
     try:
-        new_code = _issue_code_and_assign(
+        new_code = await asyncio.to_thread(lambda: _issue_code_and_assign(
             user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
             code_type=body.code_type, cohort_id=body.cohort_id,
             permissions=product_grant.get("permissions", body.permissions),
             session_limit=body.session_limit, expires_at=body.expires_at,
             product_grant=product_grant,
-        )
+        ))
     except Exception as exc:
         # Migration 511 (FR-009): the grant trigger refused under the learner's lock
         # because another code of the same course landed first; no code was created.
@@ -907,7 +907,7 @@ async def generate_and_assign_code(
                                 headers={"Retry-After": "2"}) from None
         raise
 
-    _activate_with_issued_code(body.user_id, new_code)
+    await asyncio.to_thread(lambda: _activate_with_issued_code(body.user_id, new_code))
 
     # A direct cohort-linked code adds that class membership without revoking
     # any class the learner already attends. Entitlement remains independent.
@@ -943,7 +943,7 @@ async def generate_and_assign_code(
                     supabase_admin, body.cohort_id, [bridge_student_id],
                 )
 
-    _audit_entitlement(
+    await asyncio.to_thread(lambda: _audit_entitlement(
         actor, "create", new_code.get("id"), target_user_id=body.user_id,
         after={"code":          new_code.get("code"),
                "permissions":   new_code.get("permissions"),
@@ -953,7 +953,7 @@ async def generate_and_assign_code(
                "product_id":    new_code.get("product_id"),
                "grant_credits": new_code.get("grant_credits"),
                "via":           "generate-and-assign"},
-    )
+    ))
     response = {"ok": True, "user_id": body.user_id,
                 "code": new_code.get("code"), "code_id": new_code.get("id")}
     if body.cohort_id:
@@ -984,11 +984,11 @@ async def hard_delete_access_code(
     # Verify code exists (and snapshot a little config for the audit before-state)
     try:
         code_res = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select("id, code, permissions, session_limit")
             .eq("id", code_id)
             .limit(1)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] load access code for hard delete failed: %s", exc, exc_info=True)
@@ -1000,11 +1000,11 @@ async def hard_delete_access_code(
     # Block if active assignments exist
     try:
         active_res = (
-            supabase_admin.table("user_code_assignments")
+            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments")
             .select("id", count="exact")
             .eq("code_id", code_id)
             .eq("is_active", True)
-            .execute()
+            .execute())
         )
         active_count = active_res.count or 0
     except Exception as exc:
@@ -1024,14 +1024,14 @@ async def hard_delete_access_code(
     # Delete all (inactive) assignments first. Do NOT swallow silently: if this
     # fails we must not proceed to delete the code and leave orphaned rows.
     try:
-        supabase_admin.table("user_code_assignments").delete().eq("code_id", code_id).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").delete().eq("code_id", code_id).execute())
     except Exception as exc:
         logger.warning("hard_delete_access_code: assignment cleanup failed code=%s: %s", code_id, exc)
         raise HTTPException(500, "Không xóa được assignment của mã — hủy thao tác xóa để tránh dữ liệu mồ côi.")
 
     # Hard-delete the code
     try:
-        supabase_admin.table("access_codes").delete().eq("id", code_id).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("access_codes").delete().eq("id", code_id).execute())
     except Exception as exc:
         logger.error("[admin] hard delete access code failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi xóa access code. Vui lòng thử lại.") from None
@@ -1039,12 +1039,12 @@ async def hard_delete_access_code(
     # The audit row OUTLIVES the code (code_id has no FK), so the deletion is
     # recorded with what was removed.
     _snap = code_res.data[0]
-    _audit_entitlement(
+    await asyncio.to_thread(lambda: _audit_entitlement(
         _actor_id(admin), "hard_delete", code_id,
         before={"code": _snap.get("code"), "permissions": _snap.get("permissions"),
                 "session_limit": _snap.get("session_limit")},
         after=None,
-    )
+    ))
 
 
 # ── GET /admin/access-codes/{code_id}/audit ──────────────────────────────────
@@ -1060,12 +1060,12 @@ async def get_access_code_audit(
     await require_admin(authorization)
     try:
         res = (
-            supabase_admin.table("access_code_audit")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_code_audit")
             .select("id, actor_user_id, action, code_id, target_user_id, before, after, created_at")
             .eq("code_id", code_id)
             .order("created_at", desc=True)
             .limit(200)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] load access code audit failed: %s", exc, exc_info=True)

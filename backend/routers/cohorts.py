@@ -132,17 +132,17 @@ async def list_cohorts(
 
     try:
         if with_rollup:
-            result = list_cohorts_with_rollup(
+            result = await asyncio.to_thread(lambda: list_cohorts_with_rollup(
                 supabase_admin, is_active=is_active, course_id=course_id
-            )
+            ))
         else:
-            result = list_cohorts_basic(
+            result = await asyncio.to_thread(lambda: list_cohorts_basic(
                 supabase_admin, is_active=is_active, course_id=course_id
-            )
+            ))
     except Exception as exc:
         logger.error("[cohorts] list failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải danh sách lớp. Vui lòng thử lại.") from None
-    if test_data_visibility.hide_for(email=admin.get("email"), is_admin=True):
+    if await asyncio.to_thread(lambda: test_data_visibility.hide_for(email=admin.get("email"), is_admin=True)):
         result["cohorts"] = [
             c for c in result["cohorts"] if not test_data_visibility.is_test_label(c.get("name"))
         ]
@@ -197,7 +197,7 @@ async def create_cohort(
         "updated_at": now_iso,
     }
     try:
-        r = supabase_admin.table("cohorts").insert(payload).execute()
+        r = await asyncio.to_thread(lambda: supabase_admin.table("cohorts").insert(payload).execute())
     except Exception as exc:
         logger.error("[cohorts] create failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tạo lớp. Vui lòng thử lại.") from None
@@ -447,22 +447,22 @@ async def cohort_members(cohort_id: str, authorization: str | None = Header(defa
     await require_admin(authorization)
 
     cohort_rows = (
-        supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute())).data
     ) or []
     if not cohort_rows:
         raise HTTPException(404, "Không tìm thấy lớp")
     cohort = cohort_rows[0]
 
     try:
-        students = active_students_for_cohort(
-            supabase_admin, cohort_id, "id, student_code, full_name, user_id")
+        students = await asyncio.to_thread(lambda: active_students_for_cohort(
+            supabase_admin, cohort_id, "id, student_code, full_name, user_id"))
         students.sort(key=lambda row: (row.get("full_name") or "").casefold())
     except Exception as exc:
         logger.error("[cohorts] members lookup failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải thành viên. Vui lòng thử lại.") from None
 
     user_ids = [s["user_id"] for s in students if s.get("user_id")]
-    agg = _aggregate_usage_for_users(user_ids) if user_ids else {}
+    agg = await asyncio.to_thread(lambda: _aggregate_usage_for_users(user_ids)) if user_ids else {}
     members = [
         {
             "student_id":   s["id"],
@@ -498,7 +498,7 @@ async def add_cohort_member(
     admin_id = admin.get("id") if isinstance(admin, dict) else None
 
     cohort = (
-        supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute())).data
     ) or []
     if not cohort:
         raise HTTPException(404, "Không tìm thấy lớp")
@@ -510,16 +510,16 @@ async def add_cohort_member(
     # admin-granted code activates the account (compensated on failure), so the
     # learner can sign in and pass the activation gate without a code of their own.
     target = (
-        supabase_admin.table("users").select("id").eq("id", body.user_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("users").select("id").eq("id", body.user_id).limit(1).execute())).data
     ) or []
     if not target:
         raise HTTPException(404, "Không tìm thấy người dùng")
 
-    new_code = _issue_code_and_assign(
+    new_code = await asyncio.to_thread(lambda: _issue_code_and_assign(
         user_id=body.user_id, admin_id=admin_id, reason=body.reason or "cohort add",
         code_type="direct", cohort_id=cohort_id, permissions=["all"],
-    )
-    _activate_with_issued_code(body.user_id, new_code)
+    ))
+    await asyncio.to_thread(lambda: _activate_with_issued_code(body.user_id, new_code))
     return {"ok": True, "user_id": body.user_id,
             "new_code": new_code.get("code"), "new_code_id": new_code.get("id")}
 
@@ -537,19 +537,19 @@ async def remove_cohort_member(
     admin_id = admin.get("id") if isinstance(admin, dict) else None
 
     code_rows = (
-        supabase_admin.table("access_codes").select("id").eq("cohort_id", cohort_id).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("access_codes").select("id").eq("cohort_id", cohort_id).execute())).data
     ) or []
     code_ids = [c["id"] for c in code_rows]
     if not code_ids:
         return   # no codes for this cohort → nothing to remove
 
     try:
-        supabase_admin.table("user_code_assignments").update({
+        await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").update({
             "is_active": False,
             "revoked_at": datetime.now(timezone.utc).isoformat(),
             "assigned_by": admin_id,
             "reason": "cohort removal",
-        }).in_("code_id", code_ids).eq("user_id", user_id).eq("is_active", True).execute()
+        }).in_("code_id", code_ids).eq("user_id", user_id).eq("is_active", True).execute())
     except Exception as exc:
         logger.error("[cohorts] member removal failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gỡ thành viên. Vui lòng thử lại.") from None
@@ -576,13 +576,13 @@ async def assign_student_to_cohort(
     admin = await require_admin(authorization)
 
     cohort = (
-        supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute())).data
     ) or []
     if not cohort:
         raise HTTPException(404, "Không tìm thấy lớp")
 
     srow = (
-        supabase_admin.table("students").select("*").eq("id", body.student_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("students").select("*").eq("id", body.student_id).limit(1).execute())).data
     ) or []
     if not srow:
         raise HTTPException(404, "Không tìm thấy học viên")
@@ -594,10 +594,10 @@ async def assign_student_to_cohort(
         raise class_archive_service.cohort_archived_error()
 
     try:
-        add_student(
+        await asyncio.to_thread(lambda: add_student(
             supabase_admin, student_id=body.student_id, cohort_id=cohort_id,
             added_by=admin.get("id") if isinstance(admin, dict) else None,
-        )
+        ))
     except Exception as exc:
         # Migration 326 guard: an archived learner cannot rejoin a class.
         if student_service.is_student_archived_error(exc):
@@ -625,7 +625,7 @@ async def bulk_assign_students_to_cohort(
     admin = await require_admin(authorization)
 
     cohort = (
-        supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("cohorts").select("*").eq("id", cohort_id).limit(1).execute())).data
     ) or []
     if not cohort:
         raise HTTPException(404, "Không tìm thấy lớp")
@@ -643,16 +643,16 @@ async def bulk_assign_students_to_cohort(
         raise class_archive_service.cohort_archived_error()
 
     try:
-        assigned = add_students(
+        assigned = await asyncio.to_thread(lambda: add_students(
             supabase_admin, student_ids=body.student_ids, cohort_id=cohort_id,
             added_by=admin.get("id") if isinstance(admin, dict) else None,
-        )
+        ))
     except Exception as exc:
         # Migration 326 guard refuses the whole batch: nobody was added.
         if student_service.is_student_archived_error(exc):
             try:
-                archived = student_service.archived_student_ids(
-                    supabase_admin, body.student_ids)
+                archived = await asyncio.to_thread(lambda: student_service.archived_student_ids(
+                    supabase_admin, body.student_ids))
             except Exception:
                 archived = []
             raise student_service.student_archived_error(archived) from exc
@@ -674,7 +674,7 @@ async def remove_student_from_cohort(
     await require_admin(authorization)
 
     try:
-        remove_student(supabase_admin, student_id=student_id, cohort_id=cohort_id)
+        await asyncio.to_thread(lambda: remove_student(supabase_admin, student_id=student_id, cohort_id=cohort_id))
     except Exception as exc:
         logger.error("[cohorts] student removal failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gỡ học viên khỏi lớp. Vui lòng thử lại.") from None
@@ -697,14 +697,14 @@ async def cohort_progress_matrix(
     await require_admin(authorization)
 
     rows = (
-        supabase_admin.table("cohorts").select("id").eq("id", cohort_id)
-        .limit(1).execute().data
+        (await asyncio.to_thread(lambda: supabase_admin.table("cohorts").select("id").eq("id", cohort_id)
+        .limit(1).execute())).data
     ) or []
     if not rows:
         raise HTTPException(404, "Không tìm thấy lớp")
 
     try:
-        return cohort_progress(supabase_admin, cohort_id)
+        return await asyncio.to_thread(lambda: cohort_progress(supabase_admin, cohort_id))
     except Exception as exc:
         logger.error("[cohorts] progress calculation failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tính tiến độ lớp. Vui lòng thử lại.") from None
