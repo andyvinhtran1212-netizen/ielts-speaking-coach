@@ -150,6 +150,7 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
     # degraded, D-337 HOLD), so these tests pin it to "read fine, no lesson"
     # instead of letting it reach the real client.
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     return asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh Anh", now=NOW))
 
 
@@ -728,6 +729,7 @@ def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
         None,
         {"course_code": "W1", "course_name": "Khoá Writing nền tảng", "lesson_count": 12, "href": "/course?course=W1"},
     ))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -759,6 +761,7 @@ def test_get_route_reports_has_class(monkeypatch, api, has_class, access, expect
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: (access, None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -781,6 +784,7 @@ def test_course_state_failure_is_degraded_on_http_route(monkeypatch, api):
         raise RuntimeError("lesson read failed")
 
     monkeypatch.setattr(st, "_course_state_for", _boom)
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -973,6 +977,7 @@ def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [class_row], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     try:
         res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     finally:
@@ -1127,6 +1132,7 @@ def _wire_g04(monkeypatch, *, items=(), balance=None, courses=None, order_rows=(
     monkeypatch.setattr(runtime_flags, "is_enabled_strict", _strict_flag)
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     return calls
 
 
@@ -1553,6 +1559,7 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
         calls = _wire_g04(monkeypatch, items=items_new_and_old, courses=courses_map)
         monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
         monkeypatch.setattr(st, "_course_state_for", lambda _uid: (next_card, None))
+        monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
         db = _DB(
             {
                 "users": [{"id": "u-1"}],
@@ -1613,6 +1620,7 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
     _wire_g04(monkeypatch, items=[])
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
     out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
     assert out_class_only["state"] == "learning" and out_class_only["degraded"] == ["returning"]

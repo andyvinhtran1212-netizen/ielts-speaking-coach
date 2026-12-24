@@ -109,7 +109,7 @@ class StudentTodayResponse(BaseModel):
     trial_today_left: Optional[int] = None
     open_surveys: list[dict[str, Any]] = Field(default_factory=list)
     mock_exams: list[dict[str, Any]] = Field(default_factory=list)
-    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state", "returning"]] = Field(default_factory=list)
+    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state", "returning", "mock_exams"]] = Field(default_factory=list)
 
 
 class TodaySeenRequest(BaseModel):

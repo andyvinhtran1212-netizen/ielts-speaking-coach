@@ -156,13 +156,13 @@ function FirstDay({ lesson }: { lesson: NonNullable<Today['nextLesson']> }) {
 function Assigned({ today, opening, onOpen }: {
   today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
 }) {
-  if (today.degraded.has('assigned')) {
-    return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
-  }
-  if (!hasAssignedWork(today)) return null;
-  const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
+  const assignedDegraded = today.degraded.has('assigned');
+  const mockExamsDegraded = today.degraded.has('mock_exams');
+  if (!assignedDegraded && !hasAssignedWork(today)) return null;
+  const rows = assignedDegraded ? [] : assignedRows(today.assigned.map(normalizeClassAssignment));
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
+      {assignedDegraded ? <BlockError title="Bài được giao" /> : null}
       {rows.length ? (
         <ul className={styles.list}>
           {rows.map(({ row, overdue }) => {
@@ -192,7 +192,12 @@ function Assigned({ today, opening, onOpen }: {
           })}
         </ul>
       ) : null}
-      {today.mockExams.length ? (
+      {mockExamsDegraded ? (
+        <p className={styles.meta}>
+          Chưa tải được kỳ thi đang mở.{' '}
+          {TESTS ? <a className={styles.link} href={TESTS}>Bạn xem ở trang Thi thử.</a> : 'Bạn xem ở trang Thi thử.'}
+        </p>
+      ) : today.mockExams.length ? (
         <ul className={styles.list}>
           {today.mockExams.map((exam) => (
             <li key={exam.href} className={styles.row}>
@@ -200,18 +205,20 @@ function Assigned({ today, opening, onOpen }: {
                 <span className={styles.itemTitle}>{exam.title}</span>
                 {vnDateCopy(exam.closesAt) ? <span className={styles.meta}>Đóng {vnDateCopy(exam.closesAt)}</span> : null}
               </div>
-              <Button href={exam.href} variant="secondary">Mở kỳ thi</Button>
+              <Button href={exam.href} variant="secondary">
+                {exam.hasSittingInProgress ? 'Thi tiếp' : 'Mở kỳ thi'}
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
-      {today.dueLater > 0 ? (
+      {!assignedDegraded && today.dueLater > 0 ? (
         <p className={styles.meta}>
           Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
         </p>
       ) : null}
-      {today.overdueOld > 0 ? (
+      {!assignedDegraded && today.overdueOld > 0 ? (
         <p className={styles.meta}>
           {ASSIGNED
             ? <a className={`${styles.link} ${styles.standalone}`} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>

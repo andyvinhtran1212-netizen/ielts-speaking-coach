@@ -855,8 +855,24 @@ def _open_surveys_for(user_id: str) -> List[Dict[str, Any]]:  # GOI-13
     return []
 
 
-def _mock_exams_for(user_id: str) -> List[Dict[str, Any]]:  # G08-T22
-    return []
+def _mock_exams_for(user_id: str, sb=None) -> List[Dict[str, Any]]:  # G08-T22, mục 902
+    from services.student_tests import build_assigned_exams
+
+    if sb is None:
+        from database import supabase_admin
+        sb = supabase_admin
+    rows = build_assigned_exams(sb, user_id, open_only=True)
+    return [
+        {
+            "title": row["title"],
+            "href": row["href"],
+            "state": row["state"],
+            "closes_at": row.get("closes_at"),
+            "has_sitting_in_progress": bool(row.get("has_sitting_in_progress")),
+        }
+        for row in rows
+        if row.get("state") == "open"
+    ]
 
 
 def _safe_repeat_error(user_id: str) -> Optional[Dict[str, Any]]:
@@ -930,7 +946,7 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
 
 # "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
 # so an empty day is never claimed while the course outline is unknown.
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state", "returning")
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state", "returning", "mock_exams")
 
 # TODAY-RETURNING-1 (D-235): read the most frequent study-day sources first so
 # regular learners short-circuit in <= 3 queries.
@@ -1162,6 +1178,7 @@ async def get_today_concurrent(
                 make_sb(), now, lambda: _safe_repeat_error(user_id),
             ),
             "returning": lambda: build_returning(make_sb(), user_id, now),
+            "mock_exams": lambda: _mock_exams_for(user_id, make_sb()),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -1262,6 +1279,6 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         "returning": take("returning", None),
         "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
         "open_surveys": _open_surveys_for(user_id),
-        "mock_exams": _mock_exams_for(user_id),
+        "mock_exams": take("mock_exams", []),
         "degraded": [key for key in _DEGRADABLE if key in degraded],
     }

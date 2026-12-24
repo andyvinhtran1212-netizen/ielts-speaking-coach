@@ -433,11 +433,15 @@ def _not_open_state(exam: Dict[str, Any], aud: Dict[str, Any], self_paced: bool,
             "closes_at": _iso(closes) if closes else None}
 
 
-def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
+def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[Dict[str, Any]]:
     """Before G09-T31: open exams the learner is really assigned to, plus the
     exams of their own submitted or released sittings. An exam with an audience
     list also carries its mode and times, and is announced before it opens
-    (`upcoming`) and for a while after it closed unsat (`closed_missed`)."""
+    (`upcoming`) and for a while after it closed unsat (`closed_missed`).
+
+    With ``open_only=True`` (Today page, #902), finished sittings still filter
+    out already-sat exams, but no rows or ``sitting_skills`` reads are built
+    for finished or not-yet-open exams."""
     ms = _mock()
     ctx = ms.list_open_exams_context(user_id)
     open_rows = ctx["open_rows"]
@@ -455,8 +459,12 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
             continue
         done.setdefault(str(s.get("mock_exam_id")), s)
     sat = {str(s.get("mock_exam_id")) for s in sittings}
-    waiting = [e for e in ctx.get("named_not_open") or () if str(e["id"]) not in sat]
-    exam_ids = sorted({str(e["id"]) for e in [*open_rows, *waiting]} | set(done))
+    waiting = [] if open_only else [e for e in ctx.get("named_not_open") or () if str(e["id"]) not in sat]
+    exam_ids = sorted(
+        {str(e["id"]) for e in open_rows}
+        if open_only
+        else {str(e["id"]) for e in [*open_rows, *waiting]} | set(done)
+    )
     # `starts_at` comes with migration 445, as the list does: never named with the flag off.
     cols = "id, cohort_id, total_minutes, exam_mode" + (
         ", starts_at, listening_test_id, reading_minutes, writing_minutes" if audience_enabled else "")
@@ -519,6 +527,8 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
             "has_sitting_in_progress": bool(mine),
             "href": href,
         })
+    if open_only:
+        return [r for r in out if r["state"] == "open"]
     for exam_id, s in done.items():
         released = s.get("status") == "released"
         out.append({
