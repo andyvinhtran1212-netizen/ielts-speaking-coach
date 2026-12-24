@@ -132,4 +132,14 @@ describe('K-D52-S076 AdminVocabD1Curation Vietnamese labels', () => {
     expect(screen.queryByText('archived')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
   });
+
+  it('says the word name could not be read, not that the word is gone (849)', async () => {
+    installApi([
+      makeRow({ headword: null, headword_lookup_failed: true }),
+      makeRow({ id: '00000000-0000-4000-8000-000000000302', headword: '', headword_lookup_failed: false }),
+    ]);
+    render(<AdminVocabD1Curation />);
+    expect(await screen.findByText('Chưa đọc được tên từ')).toBeTruthy();
+    expect(screen.getByText('—', { selector: 'strong' })).toBeTruthy();
+  });
 });
