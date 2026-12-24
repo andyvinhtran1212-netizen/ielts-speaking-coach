@@ -367,8 +367,8 @@ export function AssignedV2({ accountId }: { accountId: string }) {
   const count = useMemo(() => (owned && !owned.degraded.has('items') ? openCount(owned.items) : 0), [owned]);
 
   let body: React.ReactNode;
-  if (phase.kind === 'error' || owned?.degraded.has('items')) {
-    // A failed read is never an empty "no work" answer (FR-103).
+  if (phase.kind === 'error' || owned?.degraded.has('items') || (owned?.stale && !owned.items.length)) {
+    // A failed or partly failed read is never an empty "no work" answer (FR-103).
     body = (
       <>
         <Notice kind="error" title="Chưa tải được bài được giao." live="alert"
@@ -380,7 +380,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     );
   } else if (!owned) {
     body = <PageState kind="loading" title="Đang tải bài được giao…" />;
-  } else if (!owned.hasClass) {
+  } else if (!owned.hasClass && !owned.items.length) {
     body = (
       <>
         <section className={styles.group} aria-label="Bài được giao">
@@ -403,7 +403,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
         <Work assigned={owned} filters={filters} onFilters={changeFilters} fold={fold} opening={opening}
           onOpen={(entry) => void open(entry)} />
         <Repractice assigned={owned} onRetry={() => void load()} />
-        <Grading />
+        {owned.hasClass ? <Grading /> : null}
       </>
     );
   }
@@ -415,7 +415,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
           <header className={styles.header}>
             <h1 className={styles.heading} ref={headingRef} tabIndex={-1}>Lộ trình</h1>
             <p className={styles.lead}>
-              Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
+              Bài giáo viên giao cho bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
             </p>
           </header>
           <nav className={styles.cards} aria-label="Lộ trình">
