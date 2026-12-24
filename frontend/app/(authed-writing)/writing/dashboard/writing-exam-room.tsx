@@ -44,6 +44,7 @@ function NoticeLinks({ links }: { links: { label: string; href: string }[] }) {
 type Step =
   | { kind: 'none' }
   | { kind: 'spell'; issues: Array<{ word: string; suggestions?: string[] }> }
+  | { kind: 'ungraded'; title: string; body: string }
   | { kind: 'short'; words: number }
   | { kind: 'structure'; hints: string[] }
   | { kind: 'confirm' };
@@ -88,12 +89,14 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     try {
       const next = await controller.beforeSubmit(skipSpell, skipStructure);
       if (next.next === 'spell') setStep({ kind: 'spell', issues: next.issues as any });
-      else if (next.next === 'short') {
+      else if (next.next === 'ungraded' || next.next === 'short') {
         if (!trackedShort.current) {
           trackedShort.current = true;
           trackWriting('exam_room_short_essay_warning', { task_type: s.taskType, words_bucket: controller.shortEssayBucket() });
         }
-        setStep({ kind: 'short', words: next.words });
+        setStep(next.next === 'short'
+          ? { kind: 'short', words: next.words }
+          : { kind: 'ungraded', title: next.title, body: next.body });
       } else if (next.next === 'structure') {
         if (!trackedStructure.current) {
           trackedStructure.current = true;
@@ -229,6 +232,13 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
             <li key={it.word}><strong>{it.word}</strong>{it.suggestions?.length ? ' → ' + it.suggestions.join(', ') : ' (không có gợi ý)'}</li>
           )) : null}
         </ul>
+      </Dialog>
+      <Dialog
+        open={step.kind === 'ungraded'} onClose={closeStep} tone="warning"
+        title={step.kind === 'ungraded' ? step.title : ''}
+        actions={<><Button variant="primary" onClick={closeStep}>Viết tiếp</Button><Button variant="secondary" data-exam-room-ungraded-confirm="" onClick={confirmSubmit}>Vẫn nộp</Button></>}
+      >
+        <p>{step.kind === 'ungraded' ? step.body : ''}</p>
       </Dialog>
       <Dialog
         open={step.kind === 'short'} onClose={closeStep} tone="warning"
