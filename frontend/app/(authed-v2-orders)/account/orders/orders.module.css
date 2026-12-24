@@ -20,7 +20,8 @@
 .code { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status { font-weight: var(--av2-fw-strong); white-space: nowrap; }
 .next { text-align: right; white-space: nowrap; }
-.action { color: var(--av2-ink); font-weight: var(--av2-fw-strong); }
+/* 44 px to press; the margins take back the cell padding, so the row keeps its height on a wide screen. */
+.action { display: inline-flex; align-items: center; min-height: var(--av2-control-md); margin: calc(-1 * var(--av2-space-6)) 0; color: var(--av2-ink); font-weight: var(--av2-fw-strong); }
 .action:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -40,4 +41,5 @@
   .full { display: none; }
   .short { display: inline; }
   .next { padding-top: var(--av2-space-4); text-align: left; }
+  .action { margin: 0; }
 }
