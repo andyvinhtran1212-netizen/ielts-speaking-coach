@@ -175,7 +175,6 @@ export function StartFlow() {
       {user?.email ? <>Bạn đang dùng tài khoản {user.email}.{' '}</> : null}
       <Button
         variant="text"
-        size="sm"
         disabled={busy || signingOut}
         onClick={() => { setSigningOut(true); void signOutFromShell(); }}
       >

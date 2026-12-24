@@ -258,7 +258,7 @@ function Results({ hub, onMore, more, onRetry }: {
             <li key={r.key} className={page.row}>
               <div className={page.rowText}>
                 <p className={page.itemTitle}>
-                  {r.href ? <a className={page.titleLink} href={r.href}>{r.title}</a> : r.title}
+                  {r.href ? <a className={`${page.titleLink} ${styles.resultLink}`} href={r.href}>{r.title}</a> : r.title}
                 </p>
                 <p className={page.meta}>{facts}</p>
               </div>

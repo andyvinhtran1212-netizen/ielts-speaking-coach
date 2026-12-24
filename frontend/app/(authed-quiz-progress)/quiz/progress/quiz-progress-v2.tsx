@@ -115,7 +115,7 @@ function Question({ question }: { question: MistakeQuestion }) {
         <p>Đáp án đúng: <strong className={styles.right}><FormattedText value={question.correct_answer} /></strong></p>
       ) : null}
       {question.explain ? <div className={styles.explain}><ExplanationBlocks value={question.explain} /></div> : null}
-      {article ? <p><a className={page.titleLink} href={article} target="_blank" rel="noopener noreferrer">Đọc bài liên quan</a></p> : null}
+      {article ? <p><a className={`${page.titleLink} ${styles.article}`} href={article} target="_blank" rel="noopener noreferrer">Đọc bài liên quan</a></p> : null}
     </li>
   );
 }

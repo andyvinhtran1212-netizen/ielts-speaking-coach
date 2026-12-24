@@ -144,6 +144,7 @@
 }
 .stack > div { min-width: 0; overflow-wrap: anywhere; }
 .sections .stackActions { display: flex; flex-shrink: 0; gap: var(--av2-space-4); margin: 0; }
+.stackDelete { min-width: var(--av2-control-md); }
 .dialogForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-7); }
 
 /* Advanced lesson: steps */

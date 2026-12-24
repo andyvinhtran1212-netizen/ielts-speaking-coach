@@ -141,7 +141,10 @@
   background: transparent;
   border: 0;
   padding: 0;
-  min-height: var(--av2-control-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-md);
   cursor: pointer;
 }
 
