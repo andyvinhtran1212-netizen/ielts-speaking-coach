@@ -100,6 +100,15 @@ def test_stats_volume_queue_cost(monkeypatch):
     assert "window" in out
 
 
+def test_stats_pending_ignores_open_review_on_delivered_essay(monkeypatch):
+    reviews = [*_TABLES["instructor_reviews"][1:],
+               {"essay_id": "e3", "status": "claimed", "created_at": "2026-06-10T11:00:00Z",
+                "delivered_at": None}]
+    _patch(monkeypatch, {**_TABLES, "instructor_reviews": reviews})
+    out = _run(AW.get_writing_stats(authorization="x"))
+    assert out["queue"]["instructor_pending"] == 1
+
+
 def test_stats_latency_paths_kept_separate(monkeypatch):
     _patch(monkeypatch, _TABLES)
     out = _run(AW.get_writing_stats(authorization="x"))

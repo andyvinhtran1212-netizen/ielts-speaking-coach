@@ -573,7 +573,7 @@ def get_queue(
     # See TECH_DEBT.md anti-pattern #37.
     essay_ids = [row["essay_id"] for row in response.data]
     essays_resp = supabase_admin.table("writing_essays").select(
-        "id, student_id, analysis_level, task_type, created_at",
+        "id, student_id, analysis_level, task_type, created_at, status",
     ).in_("id", essay_ids).is_("deleted_at", "null").execute()   # exclude soft-deleted
     essays_by_id = {e["id"]: e for e in (essays_resp.data or [])}
 
@@ -607,6 +607,15 @@ def get_queue(
             continue
         review = _row_to_review(row)
         essay = essays_by_id.get(row["essay_id"], {})
+        # The admin bulk/mark-delivered path sends the essay without closing its
+        # review row, so an open review on a delivered essay is not work to do.
+        # Revoking the essay brings the row back. A by-essay read stays complete.
+        if (
+            essay_id is None
+            and essay.get("status") == "delivered"
+            and review.status != InstructorReviewStatus.DELIVERED
+        ):
+            continue
         student = students_by_id.get(essay.get("student_id"), {})
         student_email = email_by_user.get(student.get("user_id"))
 

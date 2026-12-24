@@ -139,6 +139,7 @@ def compute_dashboard_overview(visitors_window_days: int = DEFAULT_VISITOR_WINDO
             .select("id,writing_essays!inner(id)", count="exact", head=True)
             .in_("status", ["queued", "claimed", "edited"])
             .is_("writing_essays.deleted_at", "null")
+            .neq("writing_essays.status", "delivered")
             .execute()
         )
         if not isinstance(response.count, int) or isinstance(response.count, bool) or response.count < 0:

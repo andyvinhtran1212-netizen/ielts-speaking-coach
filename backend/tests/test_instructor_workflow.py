@@ -542,6 +542,34 @@ def test_default_queue_keeps_edited_review_visible(fake_db, workflow):
     assert items[0].review.status == InstructorReviewStatus.EDITED
 
 
+@pytest.mark.parametrize("review_status", ["queued", "claimed", "edited"])
+def test_queue_drops_open_review_once_essay_is_delivered(fake_db, workflow, review_status):
+    essay_id, instructor = uuid4(), uuid4()
+    essay = {
+        "id": str(essay_id), "student_id": None, "analysis_level": 3,
+        "task_type": "task2", "created_at": "2026-05-08", "status": "delivered",
+    }
+    fake_db.tables["writing_essays"] = [essay]
+    workflow.create_review(essay_id)
+    row = fake_db.tables["instructor_reviews"][0]
+    row.update(status=review_status, claimed_by=str(instructor))
+    # The queue page always sends its statuses explicitly.
+    active = [InstructorReviewStatus(s) for s in ("queued", "claimed", "edited")]
+
+    assert workflow.get_queue() == []
+    assert workflow.get_queue(status_filter=active) == []
+    assert workflow.get_queue(status_filter=active, instructor_id=instructor) == []
+    assert len(workflow.get_queue(status_filter=active, essay_id=essay_id)) == 1
+
+    for reopened in ("reviewed", "graded", "grading"):
+        essay["status"] = reopened
+        [item] = workflow.get_queue(status_filter=active)
+        assert item.review.claimed_by == instructor
+
+    essay["status"] = row["status"] = "delivered"
+    assert len(workflow.get_queue(status_filter=[InstructorReviewStatus.DELIVERED])) == 1
+
+
 # ── Sprint 2.7d.1.1 hotfix — schema-aware regression ──────────────────
 
 

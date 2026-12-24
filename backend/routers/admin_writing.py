@@ -1191,13 +1191,13 @@ async def get_writing_stats(authorization: str | None = Header(None)):
         .select("essay_id, created_at, delivered_at, status")
         .execute()
     ).data or []
-    live_set = set(live_ids)
+    live_status = {e["id"]: e.get("status") for e in live}
     instructor_turnaround_s: list[float] = []
     instructor_pending = 0
     for r in ir_rows:
-        if r.get("essay_id") not in live_set:
+        if r.get("essay_id") not in live_status:
             continue
-        if r.get("status") in ("queued", "claimed"):
+        if r.get("status") in ("queued", "claimed") and live_status[r["essay_id"]] != "delivered":
             instructor_pending += 1
         made, deliv = r.get("created_at"), r.get("delivered_at")
         if made and deliv:
