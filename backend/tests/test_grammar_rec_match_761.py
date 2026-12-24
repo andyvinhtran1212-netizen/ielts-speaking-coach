@@ -207,3 +207,20 @@ def test_missing_verb_with_singular_subject_not_subject_verb_agreement() -> None
     assert match is None or match["slug"] != "subject-verb-agreement", (
         f"{issue!r} must not route to subject-verb-agreement, got {match!r}"
     )
+
+
+@pytest.mark.parametrize("issue,expected_slug", [
+    ("Sai mệnh đề điều kiện", "conditionals"),
+    ("Dùng sai mệnh đề if", "conditionals"),
+    ("Thiếu mệnh đề chính sau mệnh đề if", "conditionals"),
+    ("Mệnh đề if thiếu chủ ngữ", "missing-subjects"),
+    # A comment naming both keeps the relative-clause article.
+    ("Sai mệnh đề quan hệ và câu điều kiện", "relative-clauses"),
+    ("Thiếu đại từ quan hệ trong câu điều kiện", "relative-clauses"),
+    ("Lỗi cấu trúc câu phức (mệnh đề quan hệ, câu điều kiện)", "relative-clauses"),
+])
+def test_conditional_clause_wording_and_relative_clause_priority(
+    issue: str, expected_slug: str
+) -> None:
+    match = grammar_service.find_best_match(issue)
+    assert match is not None and match["slug"] == expected_slug, (issue, match)

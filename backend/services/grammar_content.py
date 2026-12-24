@@ -211,12 +211,11 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         return None
     if re.search(r"(lặp|thừa) (lại )?chủ ngữ", bare) and "nhiều lần" not in bare:
         return "double-subject-errors"
-    if (
-        re.search(r"(?:câu|mệnh đề) điều kiện|mệnh đề if\b", bare)
-        and "mệnh đề quan hệ" not in bare
-        and not re.search(
-            r"(thiếu|sai) (chủ ngữ|động từ|giới từ|liên từ|đại từ|danh từ|trật tự)", bare
-        )
+    # A comment naming both keeps today's relative-clause article.
+    if "câu điều kiện" in bare and re.search(r"(mệnh đề|đại từ) quan hệ", bare):
+        return "relative-clauses"
+    if re.search(r"câu điều kiện|mệnh đề (điều kiện|if\b)", bare) and not re.search(
+        r"(thiếu|sai) (chủ ngữ|động từ|giới từ|liên từ|đại từ|danh từ|trật tự)", bare
     ):
         return "conditionals"
     if re.search(r"run-on|comma splice|(câu )?nối (câu )?bằng dấu phẩy", bare):
