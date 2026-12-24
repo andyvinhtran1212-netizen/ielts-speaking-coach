@@ -26007,6 +26007,62 @@ export interface components {
             /** Accuracy */
             accuracy?: number | null;
         };
+        /** ReadingTestListItem */
+        ReadingTestListItem: {
+            /** Id */
+            id: string;
+            /** Test Id */
+            test_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Module */
+            module?: string | null;
+            /** Time Limit Minutes */
+            time_limit_minutes?: number | null;
+            /** Passage Count */
+            passage_count?: number | null;
+            /** Total Questions */
+            total_questions?: number | null;
+            /** Band Target */
+            band_target?: unknown | null;
+            /** Created At */
+            created_at?: string | null;
+            /** User Best Score */
+            user_best_score?: number | null;
+            /**
+             * User Attempt Count
+             * @default 0
+             */
+            user_attempt_count: number;
+            /**
+             * User Submitted Attempt Count
+             * @default 0
+             */
+            user_submitted_attempt_count: number;
+            /**
+             * User Has Resumable Attempt
+             * @default false
+             */
+            user_has_resumable_attempt: boolean;
+            /** User Latest Attempt Id */
+            user_latest_attempt_id?: string | null;
+        };
+        /** ReadingTestListResponse */
+        ReadingTestListResponse: {
+            /** Items */
+            items: components["schemas"]["ReadingTestListItem"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Attempts Lookup Failed
+             * @default false
+             */
+            attempts_lookup_failed: boolean;
+        };
         /** ReadingTimeStatsOut */
         ReadingTimeStatsOut: {
             /** Avg Minutes */
@@ -52887,7 +52943,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ReadingTestListResponse"];
                 };
             };
             /** @description Validation Error */

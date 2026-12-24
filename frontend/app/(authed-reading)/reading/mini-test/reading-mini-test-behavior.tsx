@@ -23,9 +23,14 @@ interface RawTest {
   total_questions?: unknown;
   time_limit_minutes?: unknown;
   band_target?: unknown;
+  user_best_score?: unknown;
+  user_attempt_count?: unknown;
+  user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
+  user_latest_attempt_id?: unknown;
 }
 
-interface ReadingMiniTest {
+export interface ReadingMiniTest {
   key: string;
   testId: string;
   title: string;
@@ -35,12 +40,29 @@ interface ReadingMiniTest {
   totalQuestions: number | null;
   timeLimitMinutes: number | null;
   bandTarget: string | null;
+  bestScore: number | null;
+  attemptCount: number;
+  submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
+  latestAttemptId: string | null;
 }
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; tests: ReadingMiniTest[]; total: number }
+  | { status: 'ready'; tests: ReadingMiniTest[]; total: number; attemptsLookupFailed: boolean }
   | { status: 'error' };
+
+function nonNegInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+}
+
+function nullableScore(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
+
+function normalizeAttemptsLookupFailed(payload: unknown): boolean {
+  return Boolean(payload && typeof payload === 'object' && (payload as { attempts_lookup_failed?: unknown }).attempts_lookup_failed === true);
+}
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -51,7 +73,7 @@ function displayValue(value: unknown): string | null {
   return textValue(value) || null;
 }
 
-function normalizeTests(payload: unknown): ReadingMiniTest[] {
+function normalizeTests(payload: unknown, attemptsLookupFailed = false): ReadingMiniTest[] {
   const items = payload && typeof payload === 'object'
     ? (payload as { items?: unknown }).items
     : null;
@@ -72,6 +94,11 @@ function normalizeTests(payload: unknown): ReadingMiniTest[] {
       totalQuestions: positiveReadingInt(raw?.total_questions),
       timeLimitMinutes: positiveReadingInt(raw?.time_limit_minutes),
       bandTarget: displayValue(raw?.band_target),
+      bestScore: attemptsLookupFailed ? null : nullableScore(raw?.user_best_score),
+      attemptCount: attemptsLookupFailed ? 0 : nonNegInt(raw?.user_attempt_count),
+      submittedAttemptCount: attemptsLookupFailed ? 0 : nonNegInt(raw?.user_submitted_attempt_count),
+      hasResumableAttempt: attemptsLookupFailed ? false : raw?.user_has_resumable_attempt === true,
+      latestAttemptId: attemptsLookupFailed ? null : (textValue(raw?.user_latest_attempt_id) || null),
     }];
   });
 }
@@ -133,8 +160,14 @@ export function useReadingMiniTests(accountKey: string | null) {
           { signal: controller.signal },
         );
         if (disposed) return;
-        const tests = normalizeTests(payload).sort((a, b) => (a.lesson ?? 1000) - (b.lesson ?? 1000) || (a.testId.startsWith('ILR-RDG-DRL-') && b.testId.startsWith('ILR-RDG-DRL-') ? a.testId.localeCompare(b.testId) : 0));
-        setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
+        const attemptsLookupFailed = normalizeAttemptsLookupFailed(payload);
+        const tests = normalizeTests(payload, attemptsLookupFailed).sort((a, b) => (a.lesson ?? 1000) - (b.lesson ?? 1000) || (a.testId.startsWith('ILR-RDG-DRL-') && b.testId.startsWith('ILR-RDG-DRL-') ? a.testId.localeCompare(b.testId) : 0));
+        setState({
+          status: 'ready',
+          tests,
+          total: normalizeTotal(payload, tests.length),
+          attemptsLookupFailed,
+        });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         setState({ status: 'error' });

@@ -196,15 +196,15 @@ it.each(PAGES)('%s: ?view=all keeps the old page and asks the server for the sam
   expect(screen.queryByRole('link', { name: 'Giao diện cũ' })).toBeNull();
 });
 
-it('full tests: open attempts, tests and last submissions each lead to their own place; no row claims a test is new', async () => {
+it('full tests: open attempts, tests and last submissions each lead to their own place; unattempted rows show Chưa làm', async () => {
   open(ReadingTestPage, '/reading/test');
   const row = (await screen.findByRole('link', { name: 'Tidal Mills' })).closest('[role="row"]') as HTMLElement;
   expect(row.textContent).toContain('40 câu');
+  expect(row.textContent).toContain('Chưa làm');
   expect(within(row).getByRole('link', { name: 'Làm bài: Tidal Mills' }).getAttribute('href')).toContain('test_id=T1');
   expect((await screen.findByRole('link', { name: 'Làm tiếp: Đề đang làm' })).getAttribute('href')).toBe('/reading/exam?test_id=T9');
   expect(screen.getByRole('link', { name: 'Xem lại: Đề đã nộp' }).getAttribute('href')).toBe('/reading/review?attempt_id=a1');
   expect(screen.getByText('Band 6.5')).toBeTruthy();
-  expect(screen.queryByText(/chưa làm/i)).toBeNull();
 });
 
 it('full tests: a failed history says so and is retried without asking for the tests again', async () => {

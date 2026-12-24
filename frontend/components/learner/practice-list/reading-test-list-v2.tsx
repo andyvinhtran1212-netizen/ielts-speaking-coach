@@ -1,18 +1,31 @@
 'use client';
 
-// v2 lists of /reading/test and /reading/mini-test (sheet DanhSachDe). Requests
-// and normalizers are the old pages'. The API returns no history per test, so a
-// row never claims "Chưa làm": open attempts and the last submissions keep
-// their own lists, as on the old page.
+// v2 lists of /reading/test and /reading/mini-test (sheet DanhSachDe). Rows
+// include per-test attempt history from GET /api/reading/test (D-1187), matching
+// Listening's v2 test lists: best score, submitted count, review CTA (excluding
+// sealed/voided mock sittings and attempts awaiting confidence capture), and
+// retry CTA. When attempts_lookup_failed is true, rows hide history instead of
+// claiming "Chưa làm". Mini-test start and review links carry `from=mini`.
 import { useEffect, type ReactNode } from 'react';
 
-import { useReadingMiniTests } from '@/app/(authed-reading)/reading/mini-test/reading-mini-test-behavior';
-import { useReadingTests } from '@/app/(authed-reading)/reading/test/reading-test-behavior';
+import { useReadingMiniTests, type ReadingMiniTest } from '@/app/(authed-reading)/reading/mini-test/reading-mini-test-behavior';
+import { useReadingTests, type ReadingTest } from '@/app/(authed-reading)/reading/test/reading-test-behavior';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
-import { PRACTICE_PAGE_SIZE, oneOf, pageOf, readPage, selectRows, type PracticeRowBase } from '@/lib/practice-list-model.mjs';
+import {
+  PRACTICE_PAGE_SIZE,
+  PRACTICE_STATUSES,
+  attemptStatus,
+  oneOf,
+  pageOf,
+  readPage,
+  readStatus,
+  selectRows,
+  type PracticeRowBase,
+  type PracticeStatus,
+} from '@/lib/practice-list-model.mjs';
 
 import {
   FilterBar, FilterChoices, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame,
@@ -24,36 +37,88 @@ import own from './reading-list-v2.module.css';
 import { useListQuery } from './use-list-query';
 
 type Row = PracticeListRow & PracticeRowBase & { group: string };
-type Test = {
-  key: string;
-  testId: string;
-  title: string;
-  moduleLabel: string | null;
-  passageCount: number | null;
-  totalQuestions: number | null;
-  timeLimitMinutes: number | null;
-  bandTarget: string | null;
-};
-type Load = { status: 'loading' } | { status: 'error' } | { status: 'ready'; rows: Row[]; total: number };
+type Test = ReadingTest | ReadingMiniTest;
+type Load =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'ready'; rows: Row[]; total: number; attemptsLookupFailed: boolean };
+
+const ACTION_LABELS: Record<PracticeStatus, string> = { todo: 'Làm bài', doing: 'Làm tiếp', done: 'Làm lại' };
+const HISTORY_COLUMN = 'Lần làm gần đây';
+const READING_HISTORY_UNAVAILABLE_TEXT = 'Chưa đọc được lịch sử làm bài';
+const READING_HISTORY_UNAVAILABLE_CTA = 'Mở đề';
 
 const count = (value: number | null, unit: string) => (value === null ? null : `${value} ${unit}`);
 
-function testRow(test: Test, { from, group = '', label }: { from: 'full' | 'mini'; group?: string; label?: string | null }): Row {
+function scoreTextOf(test: Test): string | null {
+  if (test.bestScore === null) return null;
+  if (test.totalQuestions !== null && test.totalQuestions > 0) {
+    return `${test.bestScore}/${test.totalQuestions} câu`;
+  }
+  return `${test.bestScore} câu`;
+}
+
+function lastAttempt({ status, openedCount = 0, submittedCount, scoreText }: {
+  status: PracticeStatus;
+  openedCount?: number;
+  submittedCount: number;
+  scoreText: string | null;
+}): { title: string; detail: string | null } {
+  if (status === 'todo') {
+    return { title: 'Chưa làm', detail: openedCount > 0 ? `đã mở ${openedCount} lượt, chưa nộp` : null };
+  }
+  const times = submittedCount > 0 ? `đã nộp ${submittedCount} lần` : null;
+  if (status === 'doing') {
+    return {
+      title: 'Đang dở',
+      detail: submittedCount > 0 ? [scoreText, times].filter(Boolean).join(' · ') : 'chưa nộp',
+    };
+  }
+  return { title: scoreText ?? 'Chưa có kết quả', detail: times };
+}
+
+function testRow(
+  test: Test,
+  { from, group = '', label, attemptsLookupFailed }: {
+    from: 'full' | 'mini';
+    group?: string;
+    label?: string | null;
+    attemptsLookupFailed: boolean;
+  },
+): Row {
   const sub = [label, test.moduleLabel, test.bandTarget ? `Mục tiêu band ${test.bandTarget}` : null].filter(Boolean).join(' · ');
+  const submitted = test.submittedAttemptCount > 0;
+  const status = attemptsLookupFailed ? null : attemptStatus({ resumable: test.hasResumableAttempt, submitted });
+  const reviewId = !attemptsLookupFailed && submitted ? test.latestAttemptId : null;
+  const reviewHref = reviewId
+    ? `/reading/review?attempt_id=${encodeURIComponent(reviewId)}${from === 'mini' ? '&from=mini' : ''}`
+    : null;
   return {
     key: test.key,
     title: test.title,
     searchText: sub,
     sub: sub || null,
-    status: null,
-    submitted: false,
+    status,
+    submitted: attemptsLookupFailed ? false : submitted,
     group,
     facts: {
       passages: count(test.passageCount, 'đoạn văn'),
       questions: count(test.totalQuestions, 'câu'),
       duration: count(test.timeLimitMinutes, 'phút'),
     },
-    action: { label: 'Làm bài', href: admitCorePlayer('reading_exam', { test_id: test.testId, from }) },
+    last: status
+      ? lastAttempt({
+          status,
+          openedCount: test.attemptCount,
+          submittedCount: test.submittedAttemptCount,
+          scoreText: scoreTextOf(test),
+        })
+      : null,
+    action: {
+      label: status ? ACTION_LABELS[status] : READING_HISTORY_UNAVAILABLE_CTA,
+      href: admitCorePlayer('reading_exam', { test_id: test.testId, from }),
+    },
+    links: reviewHref ? [{ label: 'Xem chữa bài', href: reviewHref }] : undefined,
   };
 }
 
@@ -72,13 +137,15 @@ function TestList({ load, label, loading, error, empty, retry, groups = [] }: {
   if (load.status === 'error') return <ListError title={error} onRetry={retry} />;
   if (!load.rows.length) return <>{empty}</>;
 
+  const historyUnavailable = load.attemptsLookupFailed;
   const present = groups.filter(({ value }) => load.rows.some((row) => row.group === value));
   const group = oneOf(query.params.get('group'), present.map(({ value }) => value));
+  const status = historyUnavailable ? '' : readStatus(query.params);
   const text = query.params.get('q') ?? '';
-  const matches = selectRows(load.rows.filter((row) => !group || row.group === group), { query: text });
+  const matches = selectRows(load.rows.filter((row) => !group || row.group === group), { status, query: text });
   const { page, totalPages, items } = pageOf(matches, readPage(query.params));
-  const filtered = Boolean(group || text.trim());
-  const clear = { group: null, q: null };
+  const filtered = Boolean(group || status || text.trim());
+  const clear = { group: null, status: null, q: null };
   return (
     <>
       <FilterBar
@@ -88,6 +155,15 @@ function TestList({ load, label, loading, error, empty, retry, groups = [] }: {
         filtered={filtered}
         clearPatch={clear}
       >
+        {historyUnavailable ? null : (
+          <FilterChoices
+            joined
+            label="Trạng thái"
+            value={status}
+            options={PRACTICE_STATUSES}
+            onChange={(value) => query.update({ status: value })}
+          />
+        )}
         {present.length > 1 ? (
           <FilterChoices
             joined
@@ -117,6 +193,7 @@ function TestList({ load, label, loading, error, empty, retry, groups = [] }: {
               { key: 'questions', label: 'Số câu', width: '90px' },
               { key: 'duration', label: 'Thời lượng', width: '100px' },
             ]}
+            lastLabel={historyUnavailable ? undefined : HISTORY_COLUMN}
             rows={items}
           />
         </PagedList>
@@ -143,8 +220,14 @@ function Section({ id, title, note, children }: { id?: string; title: string; no
 
 export function ReadingFullTestsV2({ accountId }: { accountId: string }) {
   const { state, resumeItems, recentAttempts, historyFailed, retry, retryHistory } = useReadingTests(accountId);
+  const attemptsLookupFailed = state.status === 'ready' && state.attemptsLookupFailed;
   const load: Load = state.status === 'ready'
-    ? { status: 'ready', total: state.total, rows: state.tests.map((test) => testRow(test, { from: 'full' })) }
+    ? {
+        status: 'ready',
+        total: state.total,
+        attemptsLookupFailed: state.attemptsLookupFailed,
+        rows: state.tests.map((test) => testRow(test, { from: 'full', attemptsLookupFailed: state.attemptsLookupFailed })),
+      }
     : state;
   // The Cambridge notice links to `#recent-attempts`; the section exists only after the data arrives.
   const hasRecent = recentAttempts.length > 0;
@@ -152,6 +235,18 @@ export function ReadingFullTestsV2({ accountId }: { accountId: string }) {
   useEffect(() => {
     if (hasRecent && settled && window.location.hash === '#recent-attempts') document.getElementById('recent-attempts')?.scrollIntoView?.();
   }, [hasRecent, settled]);
+
+  // Condition 5: show ONLY ONE history warning notice even when both
+  // /api/reading/test (attempts_lookup_failed) and skill-hub (historyFailed) fail.
+  const showHistoryNotice = attemptsLookupFailed || historyFailed;
+  const historyNoticeText = attemptsLookupFailed
+    ? READING_HISTORY_UNAVAILABLE_TEXT
+    : 'Chưa tải được bài đang làm và lịch sử.';
+  const handleHistoryRetry = () => {
+    if (attemptsLookupFailed) retry();
+    if (historyFailed) retryHistory();
+  };
+
   return (
     <PracticeListFrame
       title="Đề Reading đầy đủ"
@@ -161,9 +256,9 @@ export function ReadingFullTestsV2({ accountId }: { accountId: string }) {
       links={otherReadingLibraries('/reading/test')}
     >
       <div className={own.sections}>
-        {historyFailed ? (
-          <Notice kind="warning" live="status" action={<Button variant="secondary" size="sm" onClick={retryHistory}>Thử lại</Button>}>
-            Chưa tải được bài đang làm và lịch sử.
+        {showHistoryNotice ? (
+          <Notice kind="warning" live="status" action={<Button variant="secondary" size="sm" onClick={handleHistoryRetry}>Thử lại</Button>}>
+            {historyNoticeText}
           </Notice>
         ) : null}
         {resumeItems.length ? (
@@ -231,13 +326,16 @@ const MINI_GROUPS = [
 
 export function ReadingMiniTestsV2({ accountId }: { accountId: string }) {
   const { state, retry } = useReadingMiniTests(accountId);
+  const attemptsLookupFailed = state.status === 'ready' && state.attemptsLookupFailed;
   const load: Load = state.status === 'ready' ? {
     status: 'ready',
     total: state.total,
+    attemptsLookupFailed: state.attemptsLookupFailed,
     rows: state.tests.map((test) => testRow(test, {
       from: 'mini',
       group: test.lesson ? 'lesson' : 'drill',
       label: test.lesson ? `Bài ${test.lesson}` : null,
+      attemptsLookupFailed: state.attemptsLookupFailed,
     })),
   } : state;
   return (
@@ -248,15 +346,22 @@ export function ReadingMiniTestsV2({ accountId }: { accountId: string }) {
       path="/reading/mini-test"
       links={otherReadingLibraries('/reading/mini-test')}
     >
-      <TestList
-        load={load}
-        label="Danh sách đề Reading ngắn"
-        loading="Đang tải danh sách đề Reading ngắn"
-        error="Chưa tải được danh sách đề."
-        retry={retry}
-        groups={MINI_GROUPS}
-        empty={<PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />}
-      />
+      <div className={own.sections}>
+        {attemptsLookupFailed ? (
+          <Notice kind="warning" live="status" action={<Button variant="secondary" size="sm" onClick={retry}>Thử lại</Button>}>
+            {READING_HISTORY_UNAVAILABLE_TEXT}
+          </Notice>
+        ) : null}
+        <TestList
+          load={load}
+          label="Danh sách đề Reading ngắn"
+          loading="Đang tải danh sách đề Reading ngắn"
+          error="Chưa tải được danh sách đề."
+          retry={retry}
+          groups={MINI_GROUPS}
+          empty={<PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />}
+        />
+      </div>
     </PracticeListFrame>
   );
 }
