@@ -5,6 +5,7 @@
 // follow FR-145…FR-151 directly.
 
 import { normalizeLiveSnapshot } from './admin-mock-live-model.mjs';
+import { normalizeAudience } from './mock-exam-org-model.mjs';
 
 export const DETAIL_TABS = Object.freeze([
   { id: 'de', label: 'Đề' },
@@ -274,25 +275,20 @@ export function normalizeEvents(raw) {
     .map(humanizeEvent);
 }
 
-const SOURCE_LABELS = {
-  cohort: 'Lớp',
-  individual: 'Thêm lẻ',
-  group: 'Nhóm',
-  direct: 'Thêm lẻ',
-};
+const EXCLUDED_LABELS = { no_account: 'Chưa có tài khoản nên chưa chọn được' };
 
+/** `GET /admin/mock-exams/{id}/audience`, read by the same rules as the setup page. */
 export function normalizeAudienceItems(raw) {
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
-  return raw.items
-    .filter((item) => item && typeof item === 'object')
-    .map((item, index) => ({
-      id: text(item.id) || text(item.student_id) || `row-${index}`,
-      name: text(item.student_name) || text(item.full_name) || text(item.name) || 'Học viên',
-      source: SOURCE_LABELS[text(item.source)] || 'Danh sách lớp',
-      selected: item.selected !== false,
-      skills: Array.isArray(item.skills) ? item.skills.filter((s) => typeof s === 'string') : [],
-      excludedReason: text(item.excluded_reason) || text(item.disabled_reason) || '',
-    }));
+  const audience = normalizeAudience(raw);
+  if (!audience) return null;
+  return audience.items.map((item) => ({
+    id: item.studentId,
+    name: item.name,
+    source: item.source,
+    selected: item.selected,
+    skills: item.skills,
+    excludedReason: EXCLUDED_LABELS[item.note] || '',
+  }));
 }
 
 export function legacyConsoleHref(examId, tab = 'live') {

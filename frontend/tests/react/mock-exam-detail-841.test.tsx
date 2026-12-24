@@ -509,6 +509,48 @@ describe('MockExamDetail — Nhánh 1', () => {
     fireEvent.change(within(dialog).getByLabelText('Lý do (bắt buộc)'), { target: { value: 'mất mạng 5 phút' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cộng giờ' }));
     await waitFor(() => expect(liveReads).toBeGreaterThanOrEqual(2));
-    expect(await within(dialog).findByText(/Đã tải lại số liệu để đối chiếu/i)).toBeTruthy();
+    expect(await within(dialog).findByText(/Chưa biết giờ đã được cộng hay chưa/i)).toBeTruthy();
+  });
+
+  it('shows where each learner comes from, in words, using the real audience shape', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [liveExam()] };
+      if (path === '/admin/mock-exams/e1/audience') {
+        return {
+          items: [
+            { student_id: 'st1', user_id: 'u1', name: 'An', source: { kind: 'cohort', label: 'Lớp 7A' }, skills: ['listening'], selected: true, excluded_reason: null },
+            { student_id: 'st2', user_id: null, name: 'Bình', source: { kind: 'learner', label: 'Học viên lẻ' }, skills: ['reading'], selected: false, excluded_reason: 'no_account' },
+          ],
+          practice_overlap: null,
+        };
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    render(<MockExamDetail examId="e1" initialTab="thi-sinh" />);
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText('Lớp 7A')).toBeTruthy();
+    expect(within(table).getByText('Học viên lẻ')).toBeTruthy();
+    expect(within(table).getByText('Chưa có tài khoản nên chưa chọn được')).toBeTruthy();
+    expect(table.textContent).not.toContain('no_account');
+  });
+
+  it('offers setup links only for a draft, which is all the setup page edits', async () => {
+    get.mockImplementation(async () => ({ exams: [liveExam({ display_state: 'scheduled' })] }));
+    render(<MockExamDetail examId="e1" />);
+    expect(await screen.findByRole('heading', { name: 'Đề thi' })).toBeTruthy();
+    expect(document.querySelector('a[href*="/setup"]')).toBeNull();
+  });
+
+  it('keeps what the current console shows: Speaking, retest mark, pacing link, ended exam', async () => {
+    const snap = liveSnapshot({ exam: { active_section: 'done', is_open: false, section_time_left_seconds: null } });
+    Object.assign(snap.students[0] as object, { needs_retest: true, speaking: { required: true, count: 2, completed_at: null } });
+    get.mockImplementation(async (path: string) => (path === '/admin/mock-exams' ? { exams: [liveExam()] } : snap));
+    render(<MockExamDetail examId="e1" />);
+    expect(await screen.findByRole('columnheader', { name: 'Speaking' })).toBeTruthy();
+    expect(screen.getByText('2 phần')).toBeTruthy();
+    expect(screen.getByText('cần test lại')).toBeTruthy();
+    expect(screen.getAllByRole('link', { name: 'Nhịp làm bài' })[0].getAttribute('href')).toBe('/admin/mock-pacing?sitting=s1');
+    expect(screen.getByText('Kỳ thi đã kết thúc')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mở phòng' })).toBeNull();
   });
 });
