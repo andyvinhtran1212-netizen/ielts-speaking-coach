@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import date, datetime
 from typing import Literal, Optional
 
+import yaml
+
 from database import supabase_admin
-from services.content_import_service import _split_frontmatter, FrontmatterError
+from services.content_import_service import _FRONTMATTER_RE, _split_frontmatter, FrontmatterError
 from services.vocab_import import split_word_blocks
 from services.grammar_quiz_policy import (
     GrammarQuizPolicyInvalid, guard_quiz_source, validate_text_match_policy,
@@ -118,6 +121,64 @@ def _index_answer(v):
     if isinstance(v, bool):
         return None
     return _coerce_int(v, default=None)
+
+
+# Chữ học viên nhìn thấy hoặc gõ. YAML đọc `No` thành False, `9:30` thành 570,
+# `1.50` thành 1.5, nên phải so với đúng chữ tác giả viết trong tệp.
+_TEXT_FIELDS = ("id", "headword", "item_key", "prompt", "hint", "mask", "explain", "pair")
+_TEXT_LISTS = ("options", "accept", "segments")
+
+
+def _written_scalars(chunk: str) -> dict:
+    """Cùng khối YAML, mọi giá trị giữ nguyên chữ trong tệp (BaseLoader không đổi kiểu)."""
+    match = _FRONTMATTER_RE.match(chunk)        # đúng khối mà _split_frontmatter đã đọc
+    raw = yaml.load(match.group(1), Loader=yaml.BaseLoader) if match else {}  # noqa: S506 - BaseLoader chỉ tạo str/list/dict
+    return raw if isinstance(raw, dict) else {}
+
+
+def validate_text_values(fm: dict, written: dict) -> list[dict]:
+    """Báo mọi ô chữ mà YAML đã đổi thành thứ khác với chữ tác giả viết, và ô rỗng."""
+    errors: list[dict] = []
+
+    def check(field, label, value, raw):
+        if isinstance(value, str):
+            return
+        if isinstance(value, (dict, list)):
+            errors.append({"field": field, "message":
+                           f"{label} bị đọc thành một nhóm, không phải chữ. Đặt cả câu trong dấu nháy."})
+            return
+        if value is None and not str(raw or "").strip():
+            return
+        if isinstance(value, (date, datetime)):
+            errors.append({"field": field, "message":
+                           f"{label} viết là {raw} nhưng bị đọc thành ngày giờ. Đặt trong dấu nháy: \"{raw}\"."})
+            return
+        if type(value) not in (int, float) or str(value) != str(raw):
+            errors.append({"field": field, "message":
+                           f"{label} viết là {raw} nhưng bị đọc thành {value}. Đặt trong dấu nháy: \"{raw}\"."})
+
+    for field in _TEXT_FIELDS:
+        if field in fm:
+            check(field, field, fm[field], written.get(field))
+    for field in _TEXT_LISTS:
+        values, raws = fm.get(field), written.get(field)
+        if not isinstance(values, list) or not isinstance(raws, list):
+            continue
+        for i, (value, raw) in enumerate(zip(values, raws), 1):
+            if value is None or not str(value).strip():
+                if not str(raw or "").strip():
+                    errors.append({"field": field, "message": f"Ô thứ {i} đang trống."})
+                    continue
+            check(field, f"Ô thứ {i}", value, raw)
+    if fm.get("input") == "choice" and isinstance(fm.get("options"), list):
+        seen: dict[str, int] = {}
+        for i, value in enumerate(fm["options"], 1):
+            text = " ".join(str(value).split())
+            if text and text in seen:
+                errors.append({"field": "options", "message":
+                               f"Phương án {seen[text]} và {i} giống hệt nhau: {text}."})
+            seen.setdefault(text, i)
+    return errors
 
 
 def validate_question(q: dict) -> list[dict]:
@@ -367,7 +428,7 @@ def import_quiz_file(
         # boolean answer is a real bool in YAML — keep it separately (answer col is int).
         bool_answer = fm.get("answer") if isinstance(fm.get("answer"), bool) else None
         payload["_bool_answer"] = bool_answer
-        verrs = validate_question(payload)
+        verrs = validate_question(payload) + validate_text_values(fm, _written_scalars(chunk))
         q_entries.append({
             "index": idx, "qid": payload.get("qid") or "", "item_key": payload.get("item_key") or "",
             "payload": payload, "_bool_answer": bool_answer, "validation_errors": verrs,
