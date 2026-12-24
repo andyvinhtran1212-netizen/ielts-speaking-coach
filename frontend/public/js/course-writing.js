@@ -809,6 +809,11 @@ export function createWriting({
           attempt_no: attemptNo,
         });
       } finally { submitting = false; }
+      if (!r) {
+        const error = new Error('Phiên đăng nhập đã hết.'); // api.js trả null sau 401
+        error.status = 401;
+        throw error;
+      }
       submitted = true;
       submission = r;
       activeTimer.setActive(false);
@@ -847,6 +852,11 @@ export function createWriting({
       const r = await api.post('/api/quiz/course/writing/revise', {
         bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo,
       });
+      if (!r) {
+        const error = new Error('Phiên đăng nhập đã hết.'); // api.js trả null sau 401
+        error.status = 401;
+        throw error;
+      }
       // POST thành công = lượt viết lại ĐÃ CHỐT ở máy chủ. Dựng trạng thái từ
       // chính phản hồi ấy trước; lượt đọc lại sau chỉ để lấy đáp án tham khảo
       // theo đề. Đọc hỏng không được biến một lượt đã chốt thành "chưa gửi".
