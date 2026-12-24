@@ -132,8 +132,8 @@ for (const [name, theme] of THEMES) {
         return true;
       },
     });
-    const banner = page.locator('.error-banner[role="alert"]');
-    await expectReadable(banner.locator('p'), 'error message');
+    const banner = page.locator('main [role="alert"]');
+    await expectReadable(banner.getByText(/^Không tải được/), 'error message');
     await expectReadable(banner.getByRole('link'), 'link back to the tests');
   });
 
