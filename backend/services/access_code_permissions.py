@@ -528,20 +528,17 @@ def get_user_session_quota(user_id: UUID | str) -> dict:
 _COMPLETED_COUNTS_CHUNK_SIZE = 500
 
 
-def get_completed_session_counts(user_ids: list) -> dict:
-    """Batched completed-session counts for many users via the
-    fn_completed_session_counts GROUP BY RPC in chunks of 500 user IDs
-    (staying below PostgREST's ~1000-row response cap without N+1). Used by the
-    admin codes list so its "used" matches enforcement exactly.
-
-    Falls back to per-user count='exact' for any chunk where the RPC fails or
-    is absent (pre-migration 098; Lesson 11 — deploy & apply). Returns
-    {user_id: completed_count}; users with zero completed sessions are simply
-    absent (callers default to 0)."""
+def get_completed_session_counts_with_status(user_ids: list) -> tuple[dict[str, int], set[str]]:
+    """Like ``get_completed_session_counts`` but also returns the set of user IDs
+    whose completed-session count could not be read (RPC failed AND per-user
+    fallback failed). Callers distinguishing "read failed" from genuine 0 use
+    this sibling (mục 859 Phần E); users absent from BOTH ``counts`` and
+    ``failed_uids`` truly have 0 completed sessions."""
     uids = list(dict.fromkeys(str(u) for u in (user_ids or []) if u))
     if not uids:
-        return {}
+        return {}, set()
     counts: dict[str, int] = {}
+    failed_uids: set[str] = set()
     for start in range(0, len(uids), _COMPLETED_COUNTS_CHUNK_SIZE):
         chunk = uids[start : start + _COMPLETED_COUNTS_CHUNK_SIZE]
         try:
@@ -558,7 +555,33 @@ def get_completed_session_counts(user_ids: list) -> dict:
                     counts[uid] = get_user_completed_session_count(uid)
                 except Exception as e2:
                     logger.warning("completed-count fallback failed for %s: %s", uid, e2)
-    return counts
+                    failed_uids.add(uid)
+    return counts, failed_uids
+
+
+class _CompletedSessionCounts(dict):
+    """Dict of ``{user_id: completed_count}`` carrying ``failed_uids`` for callers
+    that need to distinguish a failed read from a genuine 0 (mục 859 Phần E)
+    while staying drop-in compatible with existing dict callers and tests."""
+
+    def __init__(self, counts: dict[str, int], failed_uids: set[str]):
+        super().__init__(counts)
+        self.failed_uids: frozenset[str] = frozenset(failed_uids)
+
+
+def get_completed_session_counts(user_ids: list) -> dict:
+    """Batched completed-session counts for many users via the
+    fn_completed_session_counts GROUP BY RPC in chunks of 500 user IDs
+    (staying below PostgREST's ~1000-row response cap without N+1). Used by the
+    admin codes list so its "used" matches enforcement exactly.
+
+    Falls back to per-user count='exact' for any chunk where the RPC fails or
+    is absent (pre-migration 098; Lesson 11 — deploy & apply). Returns
+    {user_id: completed_count}; users with zero completed sessions are simply
+    absent (callers default to 0). Callers that need to separate read failures
+    from genuine 0 can read ``result.failed_uids`` (mục 859 Phần E)."""
+    counts, failed_uids = get_completed_session_counts_with_status(user_ids)
+    return _CompletedSessionCounts(counts, failed_uids)
 
 
 def get_users_code_summary(user_ids: list) -> dict:

@@ -230,9 +230,9 @@ def test_error_contracts_across_all_call_sites(monkeypatch, caplog, broken_table
     _wire_flashcards(monkeypatch, db)
 
     with caplog.at_level(logging.WARNING):
-        assert asyncio.run(fc.get_due_count(authorization="Bearer tok")) == {"count": 0}
-        assert asyncio.run(fc.get_stack("auto:due", authorization="Bearer tok"))["card_count"] == 0
-        assert asyncio.run(fc.get_stats(authorization="Bearer tok"))["due_now"] == 0
+        assert asyncio.run(fc.get_due_count(authorization="Bearer tok")) == {"count": None}
+        assert asyncio.run(fc.get_stack("auto:due", authorization="Bearer tok"))["card_count"] is None
+        assert asyncio.run(fc.get_stats(authorization="Bearer tok"))["due_now"] is None
         if broken_table == "flashcard_reviews":
             home_vocab = sha._build_vocabulary(db, U1)
         else:

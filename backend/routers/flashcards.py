@@ -236,7 +236,7 @@ def _apply_filter(builder, filter_config: dict):
 
 
 def _count_user_vocab(sb, *, source_type: str | None = None,
-                      not_archived_only: bool = True) -> int:
+                      not_archived_only: bool = True) -> int | None:
     """One-shot count helper used by the auto-stack list endpoint."""
     try:
         builder = sb.table("user_vocabulary").select("id", count="exact")
@@ -254,10 +254,10 @@ def _count_user_vocab(sb, *, source_type: str | None = None,
         return int(res.count or 0)
     except Exception as e:
         logger.warning("[flashcards] vocab count failed: %s", e)
-        return 0
+        return None
 
 
-def _count_struggling_vocab(sb) -> int:
+def _count_struggling_vocab(sb) -> int | None:
     """
     Count of vocab the user has lapsed on at least once during flashcard
     study.  This is what the redefined `auto:needs_review` stack counts —
@@ -280,7 +280,7 @@ def _count_struggling_vocab(sb) -> int:
         ).data or []
     except Exception as e:
         logger.warning("[flashcards] struggling-review count failed: %s", e)
-        return 0
+        return None
 
     vocab_ids = list({r.get("vocabulary_id") for r in struggling if r.get("vocabulary_id")})
     if not vocab_ids:
@@ -299,17 +299,17 @@ def _count_struggling_vocab(sb) -> int:
         ).data or []
     except Exception as e:
         logger.warning("[flashcards] struggling-vocab resolve failed: %s", e)
-        return 0
+        return None
     return len(rows)
 
 
-def _count_due_vocab(sb, user_id: str) -> int:
+def _count_due_vocab(sb, user_id: str) -> int | None:
     """Shared sync count of eligible flashcards due in the current VN study day."""
     try:
         return _service_count_due_vocab(sb, user_id)
     except Exception as e:
         logger.warning("[flashcards] due-vocab count failed: %s", e)
-        return 0
+        return None
 
 
 def _fetch_due_vocab_cards(sb, user_id: str) -> list[dict]:
@@ -536,7 +536,7 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     # study — i.e. SRS struggle, where re-study is the right intervention.
     due_count = await run_in_threadpool(_count_due_vocab, sb, user_id)
     all_count = _count_user_vocab(sb)
-    recent_count = min(_RECENT_LIMIT, all_count)
+    recent_count = None if all_count is None else min(_RECENT_LIMIT, all_count)
     needs_review_count = _count_struggling_vocab(sb)
 
     auto_stacks = [
@@ -585,21 +585,22 @@ async def list_stacks(authorization: str | None = Header(default=None)):
         # and each count is a cheap index lookup.  If this becomes hot we
         # can switch to a single grouped RPC.
         try:
-            cnt = (
+            cnt_val = (
                 sb.table("flashcard_cards")
                 .select("id", count="exact")
                 .eq("stack_id", row["id"])
                 .limit(1)
                 .execute()
-            ).count or 0
+            ).count
+            cnt: int | None = int(cnt_val or 0)
         except Exception as e:
             logger.warning("[flashcards] card count failed stack=%s: %s", row["id"], e)
-            cnt = 0
+            cnt = None
         manual_stacks.append({
             "id":         row["id"],
             "name":       row["name"],
             "type":       row.get("type") or "manual",
-            "card_count": int(cnt),
+            "card_count": cnt,
             "created_at": row.get("created_at"),
         })
 
@@ -646,7 +647,7 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics topics failed: %s", e)
 
-    has_uncategorized = False
+    has_uncategorized: bool | None = False
     try:
         # limit=1 + count="exact" = "is there at least one row?" without
         # materialising the whole set.  Same trick used by /due/count.
@@ -662,6 +663,7 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
         has_uncategorized = int(nul.count or 0) > 0
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics null-probe failed: %s", e)
+        has_uncategorized = None
 
     return {"topics": topics, "has_uncategorized": has_uncategorized}
 
@@ -800,7 +802,8 @@ async def get_stack(
         elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
-            count = min(_RECENT_LIMIT, _count_user_vocab(sb))
+            all_count = _count_user_vocab(sb)
+            count = None if all_count is None else min(_RECENT_LIMIT, all_count)
         elif stack_id == "auto:needs_review":
             count = _count_struggling_vocab(sb)
         else:
@@ -829,21 +832,23 @@ async def get_stack(
         raise HTTPException(404, "Stack not found.")
     row = res.data[0]
     try:
-        cnt = (
+        cnt_val = (
             sb.table("flashcard_cards")
             .select("id", count="exact")
             .eq("stack_id", stack_id)
             .limit(1)
             .execute()
-        ).count or 0
-    except Exception:
-        cnt = 0
+        ).count
+        cnt: int | None = int(cnt_val or 0)
+    except Exception as e:
+        logger.warning("[flashcards] get_stack card count failed id=%s: %s", stack_id, e)
+        cnt = None
     return {
         "id":            row["id"],
         "name":          row["name"],
         "type":          row.get("type") or "manual",
         "filter_config": row.get("filter_config"),
-        "card_count":    int(cnt),
+        "card_count":    cnt,
         "created_at":    row.get("created_at"),
     }
 
@@ -1429,7 +1434,7 @@ async def get_stats(authorization: str | None = Header(default=None)):
     _require_flashcards_enabled(auth_user["id"])
     sb = _user_sb(_bearer_token(authorization))
 
-    def _count(table: str, **filters) -> int:
+    def _count(table: str, **filters) -> int | None:
         try:
             b = sb.table(table).select("id", count="exact")
             for k, v in filters.items():
@@ -1442,7 +1447,7 @@ async def get_stats(authorization: str | None = Header(default=None)):
             return int((b.limit(1).execute()).count or 0)
         except Exception as e:
             logger.warning("[flashcards] stats %s count failed: %s", table, e)
-            return 0
+            return None
 
     return {
         "total_vocab":     _count("user_vocabulary", is_archived=False),

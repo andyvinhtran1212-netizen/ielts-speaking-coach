@@ -15620,6 +15620,8 @@ export interface components {
             assigned_users?: components["schemas"]["AccessCodeAssignedUser"][];
             /** Cohort Name */
             cohort_name?: string | null;
+            /** Cohort Lookup Failed */
+            cohort_lookup_failed?: boolean | null;
             /** Association Lookup Failed */
             association_lookup_failed?: boolean | null;
         };
@@ -15632,7 +15634,7 @@ export interface components {
         /** AccessCodeQuota */
         AccessCodeQuota: {
             /** Used */
-            used: number;
+            used?: number | null;
             /** Limit */
             limit?: number | null;
             /** Remaining */

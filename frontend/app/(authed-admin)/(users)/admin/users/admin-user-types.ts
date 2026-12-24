@@ -21,7 +21,7 @@ export type AdminUser = {
 export type AdminCohort = { id: string; name: string };
 
 export type AccessCodeQuota = {
-  used: number;
+  used: number | null;
   limit: number | null;
   remaining: number | null;
   limit_type: string;
@@ -51,6 +51,7 @@ export type AccessCode = {
   code_type: 'mass' | 'direct' | 'staff';
   cohort_id: string | null;
   cohort_name: string | null;
+  cohort_lookup_failed: boolean;
   notes: string | null;
   assigned_user_count: number;
   assigned_users: AccessCodeUser[];

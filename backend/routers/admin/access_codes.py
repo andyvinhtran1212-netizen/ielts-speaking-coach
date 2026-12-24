@@ -150,7 +150,7 @@ async def generate_access_codes(
 # omits it.
 
 class AccessCodeQuota(BaseModel):
-    used: int
+    used: int | None = None
     limit: int | None = None
     remaining: int | None = None
     limit_type: str
@@ -189,6 +189,7 @@ class AccessCodeOut(BaseModel):
     assigned_user_count: int | None = None
     assigned_users: list[AccessCodeAssignedUser] = Field(default_factory=list)
     cohort_name: str | None = None
+    cohort_lookup_failed: bool | None = None
     association_lookup_failed: bool | None = None
 
 
@@ -342,15 +343,25 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     # statuses, showing inflated "remaining" while students were blocked.
     # Graceful: a failed count omits quota rather than failing the whole list.
     session_counts: dict[str, int] = {}
+    failed_count_uids: set[str] = set()
     if all_uids:
         try:
             session_counts = get_completed_session_counts(all_uids)
+            failed_count_uids = set(getattr(session_counts, "failed_uids", ()))
         except Exception as exc:
             logger.warning("list_access_codes: session count lookup failed: %s", exc)
+            failed_count_uids = set(all_uids)
 
     def _quota_for(uid: str, code: dict) -> dict:
-        used = session_counts.get(uid, 0)
         limit = code.get("session_limit")
+        if uid in failed_count_uids:
+            return {
+                "used": None,
+                "limit": limit,
+                "remaining": None,
+                "limit_type": "unlimited" if limit is None else "per_user_via_code",
+            }
+        used = session_counts.get(uid, 0)
         if limit is None:
             return {"used": used, "limit": None, "remaining": None, "limit_type": "unlimited"}
         return {"used": used, "limit": limit, "remaining": max(0, limit - used),
@@ -386,6 +397,7 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     # display the cohort label in the table without a second round trip).
     cohort_ids = list({c.get("cohort_id") for c in codes if c.get("cohort_id")})
     cohort_name_by_id: dict[str, str] = {}
+    cohort_lookup_failed = False
     if cohort_ids:
         try:
             cr = (
@@ -397,10 +409,15 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
             for row in (cr.data or []):
                 cohort_name_by_id[row["id"]] = row.get("name") or ""
         except Exception as exc:
+            cohort_lookup_failed = True
             logger.warning("list_access_codes: cohort lookup failed: %s", exc)
     for c in codes:
         if c.get("cohort_id"):
-            c["cohort_name"] = cohort_name_by_id.get(c["cohort_id"], "")
+            if cohort_lookup_failed:
+                c["cohort_name"] = None
+                c["cohort_lookup_failed"] = True
+            else:
+                c["cohort_name"] = cohort_name_by_id.get(c["cohort_id"], "")
         else:
             c["cohort_name"] = None
 

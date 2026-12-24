@@ -21,7 +21,7 @@ import { useListLoad } from '../practice-list/use-list-load';
 import { VOCABULARY_PARENT, VocabSection } from './vocab-section';
 import styles from './vocabulary-v2.module.css';
 
-type Stack = { id: string; name: string; type: 'auto' | 'manual'; card_count: number };
+type Stack = { id: string; name: string; type: 'auto' | 'manual'; card_count: number | null };
 type Stacks = { locked: true } | { locked: false; stacks: Stack[] };
 type Filter = { topics?: string[]; categories?: string[]; search?: string; added_after?: string };
 type Preview = { status: 'none' } | { status: 'loading' } | { status: 'error' } | { status: 'ready'; count: number; words: string[] };
@@ -55,11 +55,11 @@ function StackList({ stacks, onDelete }: { stacks: Stack[]; onDelete?: (stack: S
         <li key={stack.id} className={styles.stack}>
           <div>
             <h3 className={styles.pathTitle}>{stack.name}</h3>
-            <p className={styles.note}>{stack.card_count ? `${stack.card_count} thẻ` : 'Chưa có thẻ nào'}</p>
+            <p className={styles.note}>{stack.card_count == null ? 'Chưa đọc được số thẻ' : stack.card_count ? `${stack.card_count} thẻ` : 'Chưa có thẻ nào'}</p>
           </div>
           <p className={styles.stackActions}>
             {onDelete ? <Button variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
-            {stack.card_count ? <Button variant="secondary" href={studyHref(stack.id)} aria-label={`Ôn thẻ: ${stack.name}`}>Ôn thẻ</Button> : null}
+            {stack.card_count == null || stack.card_count > 0 ? <Button variant="secondary" href={studyHref(stack.id)} aria-label={`Ôn thẻ: ${stack.name}`}>Ôn thẻ</Button> : null}
           </p>
         </li>
       ))}
@@ -207,7 +207,8 @@ function Ready({ stacks, reload }: { stacks: Stack[]; reload: () => void }) {
   const autos = stacks.filter((stack) => stack.type === 'auto');
   const manuals = stacks.filter((stack) => stack.type === 'manual');
 
-  if (!autos.find((stack) => stack.id === 'auto:all_vocab')?.card_count) {
+  const allVocab = autos.find((stack) => stack.id === 'auto:all_vocab');
+  if (!allVocab || allVocab.card_count === 0) {
     return (
       <PageState
         kind="empty"
@@ -251,7 +252,7 @@ function Ready({ stacks, reload }: { stacks: Stack[]; reload: () => void }) {
         <NewStackDialog
           onClose={() => setCreating(false)}
           onCreated={(stack) => {
-            if (stack.card_count > 0) { window.location.assign(studyHref(stack.id)); return; }
+            if (stack.card_count != null && stack.card_count > 0) { window.location.assign(studyHref(stack.id)); return; }
             setCreating(false);
             reload();
           }}
