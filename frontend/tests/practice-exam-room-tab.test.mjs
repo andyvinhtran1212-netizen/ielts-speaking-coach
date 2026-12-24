@@ -94,6 +94,7 @@ test('fully answered test_part resumes once the tab can write', async (t) => {
   await flushMicrotasks();
   b.start();
   await flushMicrotasks();
+  await timers.advance(300);
   b.requestTakeover();
   await flushMicrotasks();
   assert.equal(a.state, 'writer');

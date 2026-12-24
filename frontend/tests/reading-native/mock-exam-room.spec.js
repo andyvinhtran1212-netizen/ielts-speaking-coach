@@ -234,6 +234,44 @@ for (const section of ['reading', 'listening']) {
   });
 }
 
+// Item 887: the Listening room lets go of its write lock in the tick the Reading room asks for it.
+test('self-paced: Listening handed in, Reading opens in the same tab with no "open in another tab" and takes answers', async ({ page }) => {
+  const saved = [];
+  const state = mockState('listening');
+  const selfPaced = (section) => ({
+    state: 'in_progress', started_at: '2026-12-22T01:00:00Z', expected_end_at: '2026-12-22T03:30:00Z', current_section: section,
+    gap_seconds: 0, open_until: null, total_seconds: 9000, sections: [{ section, status: 'in_progress', started_at: null, ends_at: null }],
+  });
+  Object.assign(state, { exam_mode: 'retake', assigned_skills: ['listening', 'reading'], self_paced: selfPaced('listening') });
+  // Every notice the tab ever shows is kept, not only the one on screen at the end.
+  await page.addInitScript((text) => {
+    window.__otherTabSeen = false;
+    new MutationObserver(() => { if (document.body?.innerText.includes(text)) window.__otherTabSeen = true; })
+      .observe(document, { subtree: true, childList: true, characterData: true });
+  }, 'open in another tab');
+  await openPaper(page, 'listening', { state, save: (body) => { saved.push(body.user_answer); } });
+  await page.route('**/api/listening/tests/attempts/la-1/submit', (route) => (route.request().method() === 'OPTIONS'
+    ? route.fallback() : route.fulfill({ headers: cors, json: { attempt_id: 'la-1', received: true, sealed: true } })));
+  await page.route(`**/api/mock-exams/sittings/${SITTING}/sections/listening/submit`, async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    state.sitting = { ...state.sitting, listening_submitted_at: new Date().toISOString(), reading_attempt_id: ATTEMPT };
+    Object.assign(state, { active_section: 'reading', section_time_left_seconds: 3600, self_paced: selfPaced('reading') });
+    return route.fulfill({ headers: cors, json: { ok: true } });
+  });
+  const room = page.locator('[data-exam-room][data-surface="mock"]');
+  await page.getByRole('button', { name: 'Submit section' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Submit section' }).click();
+  await expect(room.getByRole('heading', { level: 1 })).toBeVisible();
+  const answer = room.locator('iframe[src*="reading"]').contentFrame().locator('[data-exam-room] input:not([type]), [data-exam-room] input[type="text"]').first();
+  await expect(answer).toBeVisible({ timeout: 20_000 });
+  await answer.click({ timeout: 5_000 });
+  await page.keyboard.type('typed');
+  await expect(answer).toHaveValue('typed');
+  await expect.poll(() => saved, { timeout: 10_000 }).toContain('typed');
+  await expect(page.getByText('This test is open in another tab.')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__otherTabSeen)).toBe(false);
+});
+
 for (const [name, surfaces] of [['old frame', []], ['new frame', ['mock', 'reading']]]) {
   test(`${name}: another test in progress is named and opens from the page that was refused`, async ({ page }) => {
     const other = blockedByOther([{ sitting_id: SITTING, mock_exam_id: 'exam-1', code: 'OLD-1', title: 'December Mock', status: 'lrw_in_progress', released: false }]);

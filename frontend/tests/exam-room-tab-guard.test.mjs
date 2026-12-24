@@ -35,6 +35,8 @@ test('first tab writes after reloading; second tab is read-only and cannot write
   const b = tab(browser, timers);
   b.guard.start();
   await flushMicrotasks();
+  assert.equal(b.guard.canWrite(), false, 'still checking: no write');
+  await timers.advance(300); // the first check asks three times before it says "another tab"
   assert.equal(b.guard.state, 'read-only');
   assert.equal(b.guard.canWrite(), false);
   assert.equal(a.guard.canWrite(), true);
@@ -50,6 +52,7 @@ test('"Use this tab": old tab flushes, goes read-only, then releases; new tab wr
   const b = tab(browser, timers, { reloadFromServer: async () => { order.push(`b-reload(a=${a.guard.state})`); } });
   b.guard.start();
   await flushMicrotasks();
+  await timers.advance(300);
   b.guard.requestTakeover();
   await flushMicrotasks();
   await timers.advance(10);
@@ -71,6 +74,7 @@ test('no lock within 5 s: stays read-only (stuck); a late release does not make 
   const b = tab(browser, timers);
   b.guard.start();
   await flushMicrotasks();
+  await timers.advance(300);
   b.guard.requestTakeover();
   await flushMicrotasks();
   await timers.advance(5000);
@@ -195,10 +199,11 @@ test('the browser refusing the Web Lock ends read-only with the notice, never pe
   w.guard.start();
   await flushMicrotasks();
   let calls = 0;
-  const flaky = { request: (...args) => (calls++ === 0 ? browser.locks.request(...args) : Promise.reject(new Error('denied'))) };
+  const flaky = { request: (...args) => (calls++ < 3 ? browser.locks.request(...args) : Promise.reject(new Error('denied'))) };
   const r = tab(browser, timers, { locks: flaky });
   r.guard.start();
   await flushMicrotasks();
+  await timers.advance(300);
   assert.equal(r.guard.state, 'read-only');
   r.guard.requestTakeover();
   await flushMicrotasks();
@@ -241,6 +246,7 @@ test('handover is refused when flush cannot secure the newest answers', async ()
     const b = tab(browser, timers);
     b.guard.start();
     await flushMicrotasks();
+    await timers.advance(300);
     b.guard.requestTakeover();
     await flushMicrotasks();
     await timers.advance(10);
@@ -267,10 +273,113 @@ test('saves of the flush itself are allowed while releasing', async () => {
   const b = tab(browser, timers);
   b.guard.start();
   await flushMicrotasks();
+  await timers.advance(300);
   b.guard.requestTakeover();
   await flushMicrotasks();
   await timers.advance(10);
   assert.equal(duringFlush, true);
   assert.equal(holder.a.guard.canWrite(), false);
   assert.equal(b.guard.state, 'writer');
+});
+
+// MOCK-ROOM-SECTION-FALSE-OTHER-TAB-1 (item 887): the next section opens in the tick the last one closes.
+function countAsks(locks) {
+  const asks = { count: 0 };
+  return { asks, locks: { request: (...args) => { asks.count += 1; return locks.request(...args); } } };
+}
+
+test('a room that opens while the old one is still letting go of the lock ends writer, never read-only', async () => {
+  const browser = fakeBrowser();
+  const timers = fakeTimers();
+  const a = tab(browser, timers);
+  a.guard.start();
+  await flushMicrotasks();
+  a.guard.stop();
+  const b = tab(browser, timers);
+  b.guard.start();
+  await flushMicrotasks();
+  assert.equal(b.guard.state, 'pending');
+  assert.equal(b.guard.canWrite(), false);
+  await timers.advance(50);
+  assert.equal(b.guard.state, 'writer');
+  assert.deepEqual(b.log, ['acquiring', 'writer']);
+  assert.equal(b.calls.reload, 1);
+});
+
+test('a lock let go only after the second ask is taken on the third', async () => {
+  const browser = fakeBrowser();
+  const timers = fakeTimers();
+  const a = tab(browser, timers);
+  a.guard.start();
+  await flushMicrotasks();
+  const b = tab(browser, timers);
+  b.guard.start();
+  await flushMicrotasks();
+  await timers.advance(100);
+  a.guard.stop();
+  await flushMicrotasks();
+  assert.equal(b.guard.state, 'pending');
+  await timers.advance(200);
+  assert.equal(b.guard.state, 'writer');
+  assert.equal(b.log.includes('read-only'), false);
+});
+
+test('a tab that really holds the lock: read-only after exactly three asks, no write while asking', async () => {
+  const browser = fakeBrowser();
+  const timers = fakeTimers();
+  const a = tab(browser, timers);
+  a.guard.start();
+  await flushMicrotasks();
+  const { asks, locks } = countAsks(browser.locks);
+  const b = tab(browser, timers, { locks });
+  b.guard.start();
+  await flushMicrotasks();
+  for (const [ms, count] of [[49, 1], [1, 2], [249, 2]]) {
+    await timers.advance(ms);
+    assert.equal(asks.count, count);
+    assert.equal(b.guard.state, 'pending');
+    assert.equal(b.guard.canWrite(), false);
+  }
+  await timers.advance(1);
+  assert.equal(b.guard.state, 'read-only');
+  await timers.advance(10_000);
+  assert.equal(asks.count, 3);
+  assert.deepEqual(b.log, ['read-only']);
+  assert.equal(a.guard.state, 'writer');
+});
+
+test('stop() between two asks: it never asks again and never takes the lock', async () => {
+  const browser = fakeBrowser();
+  const timers = fakeTimers();
+  const a = tab(browser, timers);
+  a.guard.start();
+  await flushMicrotasks();
+  const { asks, locks } = countAsks(browser.locks);
+  const b = tab(browser, timers, { locks });
+  b.guard.start();
+  await flushMicrotasks();
+  b.guard.stop();
+  a.guard.stop();
+  await timers.advance(10_000);
+  assert.equal(asks.count, 1);
+  assert.equal(browser.locks.isHeld(lockName('reading', 'att-1')), false);
+  assert.deepEqual(b.log, []);
+});
+
+test('the browser throwing on a repeat ends stuck at once', async () => {
+  const browser = fakeBrowser();
+  const timers = fakeTimers();
+  const a = tab(browser, timers);
+  a.guard.start();
+  await flushMicrotasks();
+  let count = 0;
+  const locks = { request: (...args) => (count++ === 0 ? browser.locks.request(...args) : Promise.reject(new Error('denied'))) };
+  const b = tab(browser, timers, { locks });
+  b.guard.start();
+  await flushMicrotasks();
+  await timers.advance(50);
+  assert.equal(b.guard.state, 'stuck');
+  await timers.advance(10_000);
+  assert.equal(count, 2);
+  assert.equal(b.guard.canWrite(), false);
 });

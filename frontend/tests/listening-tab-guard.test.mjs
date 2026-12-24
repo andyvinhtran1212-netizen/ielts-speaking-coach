@@ -48,6 +48,7 @@ test('first tab acquires exam-room:listening:{attempt_id} without redundant relo
   const tabB = makeTab(browser, timers, { tabId: 'B' });
   tabB.controller.start();
   await flushMicrotasks();
+  await timers.advance(300);
 
   assert.equal(tabB.controller.state, 'read-only');
   assert.equal(tabB.controller.canEdit(), false);
@@ -92,6 +93,7 @@ test('handover flushes debounced coordinator saves to server ack before releasin
   });
   tabB.controller.start();
   await flushMicrotasks();
+  await timers.advance(300);
   assert.equal(tabB.controller.state, 'read-only');
 
   // Tab A has a debounced save ("beta") that has NOT fired its 500ms timer yet.
@@ -140,6 +142,7 @@ test('failed coordinator save refuses handover: writer keeps lock with refused=t
   const tabB = makeTab(browser, timers, { tabId: 'B' });
   tabB.controller.start();
   await flushMicrotasks();
+  await timers.advance(300);
 
   coordinatorA.update(1, 'unsaved-answer');
   tabB.controller.requestTakeover();
@@ -206,6 +209,7 @@ test('token fallback without Web Locks warns read-only tab and reloads on takeov
   const tabB = makeTab(browser, timers, { tabId: 'B', locks: null, storage });
   tabB.controller.start();
   await flushMicrotasks();
+  await timers.advance(300);
   assert.equal(tabB.controller.state, 'read-only');
   assert.equal(tabB.controller.canPersist(), false);
 

@@ -271,6 +271,10 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     strings,
     disabledReason: submit.disabledReason ?? null,
   }) : null;
+  // While the tab is still being checked no other tab is known to hold the test:
+  // the button waits without that claim.
+  const checkingTab = guardState === 'pending' || guardState === 'acquiring';
+  const submitReason = checkingTab && button?.why === 'read_only' ? null : button?.reason;
   const openSubmit = () => {
     if (!button || button.disabled) return;
     setSubmitError(false);
@@ -497,7 +501,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           <fieldset className={styles.pinned} disabled={inputsLocked}>{pinned}</fieldset>
         </div>
       ) : head}
-      <div className={styles.work} aria-busy={guardState === 'pending' || guardState === 'acquiring' || undefined}>
+      <div className={styles.work} aria-busy={checkingTab || undefined}>
         {work}
       </div>
       {embedded && embeddedNavigator && navigatorNode
@@ -528,10 +532,10 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
-      {button.reason ? <span className={styles.reason} id={reasonId}>{button.reason}</span> : null}
+      {submitReason ? <span className={styles.reason} id={reasonId}>{submitReason}</span> : null}
       <Button
         variant="primary"
-        aria-describedby={button.reason ? reasonId : undefined}
+        aria-describedby={submitReason ? reasonId : undefined}
         disabled={button.disabled}
         aria-haspopup="dialog"
         onClick={openSubmit}

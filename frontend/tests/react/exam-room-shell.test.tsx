@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ExamRoomShell, formatClock, unsavedCount } from '@/components/exam-room/exam-room-shell';
 import { loginHref } from '@/components/exam-room/session-expired-dialog';
 import type { ExamRoomQuestion, ExamRoomSection, ExamRoomShellProps } from '@/components/exam-room/types';
+import { fakeBrowser } from '../fixtures/exam-room-fakes.mjs';
 import { localCopyKey, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { splitStorageKey, writeSplitRatio } from '@/lib/exam-room/split-ratio.mjs';
 
@@ -880,9 +881,13 @@ describe('other tab (FR-017)', () => {
     const onWriteRightChange = vi.fn();
     const track = vi.fn();
     render(<ExamRoomShell {...base({ track, tabGuard: { reloadFromServer: () => Promise.resolve(), onWriteRightChange } })} />);
+    // Until the third refusal the button only waits: nobody is said to hold the test yet.
+    expect((screen.getByRole('button', { name: 'Submit test' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('This test is open in another tab')).toBeNull();
     expect(await screen.findByText('This test is open in another tab.')).toBeTruthy();
     expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(true);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
+    expect(screen.getByText('This test is open in another tab')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Use this tab' })).toBeTruthy();
     expect(track).toHaveBeenCalledWith('exam_room_other_tab', { surface: 'reading' });
     expect(onWriteRightChange).toHaveBeenLastCalledWith(false);
@@ -925,6 +930,26 @@ describe('other tab (FR-017)', () => {
     rerender(<ExamRoomShell {...base({ tabGuard: { reloadFromServer } })} />);
     await waitFor(() => expect(reloadFromServer).toHaveBeenCalledTimes(2));
     expect(reloadFromServer).toHaveBeenLastCalledWith();
+  });
+
+  it('the next section of a mock test opens in the same tab: writer, never "open in another tab" (item 887)', async () => {
+    const browser = fakeBrowser();
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: browser.locks });
+    vi.stubGlobal('BroadcastChannel', function FakeChannel() { return browser.channelFactory(); });
+    const track = vi.fn();
+    const states: string[] = [];
+    const room = (section: string, onGuardStateChange?: (next: string) => void) => (
+      <ExamRoomShell key={section} {...base({ track, surface: 'mock', attemptKey: 'sitting-1', tabGuard: { reloadFromServer: () => Promise.resolve(), onGuardStateChange } })} />
+    );
+    const { rerender } = render(room('listening'));
+    await waitFor(() => expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(false));
+    // The old room lets go of the lock in the same tick as the new one asks for it.
+    rerender(room('reading', (next) => states.push(next)));
+    await waitFor(() => expect(states.at(-1)).toBe('writer'));
+    expect(states).not.toContain('read-only');
+    expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(false);
+    expect(screen.queryByText('This test is open in another tab.')).toBeNull();
+    expect(track).not.toHaveBeenCalledWith('exam_room_other_tab', expect.anything());
   });
 
   it('read-only below 900px: pane tabs still switch, answers stay disabled (Codex)', async () => {
