@@ -281,6 +281,10 @@ def record_microcheck(user_id: str, *, kp_type: str, ref_slug: str, anchor: str 
 
 # ── mastery read (canonical, backend-owned) ──────────────────────────────────
 
+class KPEvidenceReadError(RuntimeError):
+    """Raised when reading KP mastery or grammar practice events fails."""
+
+
 def get_user_mastery(user_id: str, *, status: Optional[str] = None,
                      kp_type: Optional[str] = None, limit: int = 1000,
                      now: Optional[datetime] = None,
@@ -345,7 +349,7 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
             offset += step
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_user_mastery failed user=%s: %s", user_id, e)
-        return []
+        raise KPEvidenceReadError("Chưa đọc được dữ liệu nắm vững lúc này.") from e
     return out
 
 
@@ -448,5 +452,5 @@ def get_recent_grammar_practice_events_for_users(
                 offset += page_size
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_recent_grammar_practice_events_for_users failed: %s", e)
-        return {}
+        raise KPEvidenceReadError("Chưa đọc được lịch sử luyện ngữ pháp lúc này.") from e
     return events_by_user

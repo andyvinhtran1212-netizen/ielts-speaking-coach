@@ -738,7 +738,7 @@ def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 / G12
     if db is None:
         from database import supabase_admin as db
     now = getattr(_today_thread, "now", None) or datetime.now(timezone.utc)
-    areas, rec_rows = grammar_weak_areas.load_weak_areas_for_user(
+    areas, rec_rows, practice_events_unavailable = grammar_weak_areas.load_weak_areas_for_user_with_status(
         db, user_id, now=now, get_article=grammar_service.get_article_by_slug, practice_db=db,
     )
     if not areas:
@@ -780,6 +780,7 @@ def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 / G12
         "of": total_count,
         "review_href": review_href,
         "total_errors": len(areas),
+        **({"practice_events_unavailable": True} if practice_events_unavailable else {}),
     }
 
 

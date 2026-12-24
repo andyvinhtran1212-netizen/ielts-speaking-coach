@@ -21,7 +21,7 @@ import { useListLoad } from '../practice-list/use-list-load';
 import { VOCABULARY_PARENT, VocabSection } from './vocab-section';
 import styles from './vocabulary-v2.module.css';
 
-type Stack = { id: string; name: string; type: 'auto' | 'manual'; card_count: number };
+type Stack = { id: string; name: string; type: 'auto' | 'manual'; card_count: number | null; count_failed?: boolean };
 type Stacks = { locked: true } | { locked: false; stacks: Stack[] };
 type Filter = { topics?: string[]; categories?: string[]; search?: string; added_after?: string };
 type Preview = { status: 'none' } | { status: 'loading' } | { status: 'error' } | { status: 'ready'; count: number; words: string[] };
@@ -48,21 +48,32 @@ async function readStacks(signal: AbortSignal): Promise<Stacks> {
   return { locked: false, stacks: Array.isArray(payload?.stacks) ? payload.stacks : [] };
 }
 
+function isCountFailed(stack: Stack | undefined): boolean {
+  return Boolean(!stack || stack.count_failed === true || stack.card_count === null || stack.card_count === undefined);
+}
+
 function StackList({ stacks, onDelete }: { stacks: Stack[]; onDelete?: (stack: Stack) => void }) {
   return (
     <ul className={styles.stacks}>
-      {stacks.map((stack) => (
-        <li key={stack.id} className={styles.stack}>
-          <div>
-            <h3 className={styles.pathTitle}>{stack.name}</h3>
-            <p className={styles.note}>{stack.card_count ? `${stack.card_count} thẻ` : 'Chưa có thẻ nào'}</p>
-          </div>
-          <p className={styles.stackActions}>
-            {onDelete ? <Button variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
-            {stack.card_count ? <Button variant="secondary" href={studyHref(stack.id)} aria-label={`Ôn thẻ: ${stack.name}`}>Ôn thẻ</Button> : null}
-          </p>
-        </li>
-      ))}
+      {stacks.map((stack) => {
+        const failed = isCountFailed(stack);
+        const canOpen = failed || (stack.card_count ?? 0) > 0;
+        const countLabel = failed
+          ? 'Chưa đếm được'
+          : (stack.card_count ? `${stack.card_count} thẻ` : 'Chưa có thẻ nào');
+        return (
+          <li key={stack.id} className={styles.stack}>
+            <div>
+              <h3 className={styles.pathTitle}>{stack.name}</h3>
+              <p className={styles.note}>{countLabel}</p>
+            </div>
+            <p className={styles.stackActions}>
+              {onDelete ? <Button variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
+              {canOpen ? <Button variant="secondary" href={studyHref(stack.id)} aria-label={`Ôn thẻ: ${stack.name}`}>Ôn thẻ</Button> : null}
+            </p>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -207,7 +218,11 @@ function Ready({ stacks, reload }: { stacks: Stack[]; reload: () => void }) {
   const autos = stacks.filter((stack) => stack.type === 'auto');
   const manuals = stacks.filter((stack) => stack.type === 'manual');
 
-  if (!autos.find((stack) => stack.id === 'auto:all_vocab')?.card_count) {
+  const allStack = autos.find((stack) => stack.id === 'auto:all_vocab');
+  const anyCountFailed = stacks.some((stack) => isCountFailed(stack));
+  // F-1 (mục 849 · D-1079): show empty state ONLY when card_count is literally 0,
+  // never when null / count_failed.
+  if (allStack && !isCountFailed(allStack) && allStack.card_count === 0) {
     return (
       <PageState
         kind="empty"
@@ -238,6 +253,9 @@ function Ready({ stacks, reload }: { stacks: Stack[]; reload: () => void }) {
   return (
     <div className={styles.sections}>
       {failed ? <Notice kind="error" live="alert">{failed}</Notice> : null}
+      {anyCountFailed ? (
+        <Notice kind="warning" live="status">Chưa đọc được số này. Tải lại trang để thử lại.</Notice>
+      ) : null}
       <VocabSection title="Nhóm có sẵn" note="Hệ thống tự xếp từ những từ bạn đã lưu.">
         <StackList stacks={autos} />
       </VocabSection>
@@ -251,7 +269,7 @@ function Ready({ stacks, reload }: { stacks: Stack[]; reload: () => void }) {
         <NewStackDialog
           onClose={() => setCreating(false)}
           onCreated={(stack) => {
-            if (stack.card_count > 0) { window.location.assign(studyHref(stack.id)); return; }
+            if (stack.card_count === null || stack.count_failed || stack.card_count > 0) { window.location.assign(studyHref(stack.id)); return; }
             setCreating(false);
             reload();
           }}

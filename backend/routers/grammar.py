@@ -397,8 +397,8 @@ async def get_dashboard_data(
 
     # ── weak_areas ────────────────────────────────────────────────────────────
     # The same shared loader as Today (/home) and the admin learner profile.
-    weak_areas, _ = await asyncio.to_thread(
-        grammar_weak_areas.load_weak_areas_for_user,
+    weak_areas, _, practice_events_unavailable = await asyncio.to_thread(
+        grammar_weak_areas.load_weak_areas_for_user_with_status,
         supabase_admin,
         user_id,
         now=now,
@@ -431,10 +431,11 @@ async def get_dashboard_data(
     ]
 
     return {
-        "grammar_focus_this_week": grammar_focus,
-        "weak_areas":              weak_areas,
-        "recently_viewed":         recently_viewed,
-        "saved_articles":          saved_articles_list,
+        "grammar_focus_this_week":     grammar_focus,
+        "weak_areas":                  weak_areas,
+        "practice_events_unavailable": practice_events_unavailable,
+        "recently_viewed":             recently_viewed,
+        "saved_articles":              saved_articles_list,
     }
 
 

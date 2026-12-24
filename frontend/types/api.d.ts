@@ -18977,6 +18977,11 @@ export interface components {
             window_days: number;
             /** Items */
             items: components["schemas"]["RepeatErrorItemOut"][];
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
         };
         /** CohortScheduleSlotOut */
         CohortScheduleSlotOut: {
@@ -21158,6 +21163,51 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** FlashcardDueCountResponse */
+        FlashcardDueCountResponse: {
+            /** Count */
+            count: number;
+        };
+        /** FlashcardStackItem */
+        FlashcardStackItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Card Count */
+            card_count: number | null;
+            /**
+             * Count Failed
+             * @default false
+             */
+            count_failed: boolean;
+            /** Filter Config */
+            filter_config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** FlashcardStackListResponse */
+        FlashcardStackListResponse: {
+            /** Stacks */
+            stacks: components["schemas"]["FlashcardStackItem"][];
+        };
+        /** FlashcardStatsResponse */
+        FlashcardStatsResponse: {
+            /** Total Vocab */
+            total_vocab: number | null;
+            /** Total Reviewed */
+            total_reviewed: number | null;
+            /** Due Now */
+            due_now: number | null;
+            /** Manual Stacks */
+            manual_stacks: number | null;
+            /** Failures */
+            failures?: string[];
+        };
         /** FootTrafficDayRow */
         FootTrafficDayRow: {
             /** Date */
@@ -22282,6 +22332,11 @@ export interface components {
             window_days: number;
             /** Items */
             items: components["schemas"]["RepeatErrorItemOut"][];
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
             /** Cohort Name */
             cohort_name: string;
         };
@@ -46074,7 +46129,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStackListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -46208,7 +46263,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStackItem"];
                 };
             };
             /** @description Validation Error */
@@ -46405,7 +46460,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardDueCountResponse"];
                 };
             };
             /** @description Validation Error */
@@ -46473,7 +46528,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStatsResponse"];
                 };
             };
             /** @description Validation Error */

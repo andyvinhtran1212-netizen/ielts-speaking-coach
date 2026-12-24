@@ -190,6 +190,7 @@ def test_auto_due_first_in_stacks_matches_detail_due_count_and_ordered_cards(mon
     due_count = _run(fc.get_due_count(authorization="Bearer jwt"))
     assert detail_due == {
         "id": "auto:due", "name": "Đến hạn hôm nay", "type": "auto", "card_count": 2,
+        "count_failed": False,
     }
     assert due_count == {"count": 2}
 

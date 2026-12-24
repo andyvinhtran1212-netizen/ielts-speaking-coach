@@ -575,11 +575,13 @@ async def submit_d1_attempt(
             )
         except Exception as e:
             logger.warning(
-                "[exercises] personalized lookup failed for exercise_id=%s "
-                "(falling through to admin pool): %s",
+                "[exercises] personalized lookup failed for exercise_id=%s: %s",
                 exercise_id, e,
             )
-            pers_res = None
+            raise HTTPException(
+                status_code=503,
+                detail="Chưa kiểm tra được câu hỏi cá nhân lúc này. Vui lòng thử lại.",
+            ) from None
 
         if pers_res and pers_res.data:
             prow = pers_res.data[0]
