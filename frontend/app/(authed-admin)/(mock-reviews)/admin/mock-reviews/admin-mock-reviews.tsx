@@ -163,6 +163,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     comment: string;
     speaking: Record<string, string>;
   } | null>(null);
+  // The save whose readback failed: "Kiểm tra lại" must judge that same save.
+  const pendingSettleRef = useRef<((canonical: Detail) => boolean) | null>(null);
   accountRef.current = profile.id;
   rowsRef.current = rows;
   bandDraftRef.current = bandDraft;
@@ -323,7 +325,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     const keepOnError = options?.keepOnError ?? false;
     const request = ++detailRequestRef.current;
     const account = profile.id;
-    setDetailLoading(true); setDetailError(''); if (!keepOnError) { setNotice(null); setReadbackFailed(false); } setEssayStates({}); setEssayErrors({}); setSkillResults({}); setSkillErrors({});
+    setDetailLoading(true); setDetailError(''); if (!keepOnError) { pendingSettleRef.current = null; setNotice(null); setReadbackFailed(false); } setEssayStates({}); setEssayErrors({}); setSkillResults({}); setSkillErrors({});
     try {
       const normalized = normalizeReviewDetail(await window.api.get<unknown>(`/admin/mock-reviews/${encodeURIComponent(reviewId)}`)) as Detail | null;
       if (request !== detailRequestRef.current || accountRef.current !== account) return null;
@@ -462,23 +464,28 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     try {
       try { await op(); } catch (caught) { operationError = caught; }
       const canonical = await openDetail(id, activeSkill, { reset: 'none', keepOnError: true });
+      const settle = (value: Detail) => {
+        pendingSettleRef.current = null;
+        if (check(value)) {
+          applyDetailDrafts(value, draftScope, sent);
+          setNotice({ kind: 'success', message: operationError ? `${success} Hệ thống đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success });
+          return true;
+        }
+        applyDetailDrafts(value, 'none');
+        if (draftScope === 'bands' || draftScope === 'speaking') setUnsavedAfterError(true);
+        const reason = operationError ? messageOf(operationError) : 'Hệ thống không xác nhận thay đổi vừa yêu cầu.';
+        const keptHint = draftScope === 'bands' || draftScope === 'speaking' ? ' Nội dung bạn vừa nhập vẫn còn trên màn hình, chưa được lưu.' : '';
+        setNotice({ kind: 'error', message: `${reason}${keptHint}` });
+        return false;
+      };
       if (!canonical) {
+        pendingSettleRef.current = settle;
         setReadbackFailed(true);
         if (draftScope === 'bands' || draftScope === 'speaking') setUnsavedAfterError(true);
         setNotice({ kind: 'error', message: 'Chưa biết đã lưu hay chưa. Chữ bạn vừa nhập vẫn còn. Bấm Kiểm tra lại.' });
         return null;
       }
-      if (check(canonical)) {
-        applyDetailDrafts(canonical, draftScope, sent);
-        setNotice({ kind: 'success', message: operationError ? `${success} Hệ thống đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success });
-        return canonical;
-      }
-      applyDetailDrafts(canonical, 'none');
-      if (draftScope === 'bands' || draftScope === 'speaking') setUnsavedAfterError(true);
-      const reason = operationError ? messageOf(operationError) : 'Hệ thống không xác nhận thay đổi vừa yêu cầu.';
-      const keptHint = draftScope === 'bands' || draftScope === 'speaking' ? ' Nội dung bạn vừa nhập vẫn còn trên màn hình, chưa được lưu.' : '';
-      setNotice({ kind: 'error', message: `${reason}${keptHint}` });
-      return null;
+      return settle(canonical) ? canonical : null;
     } finally { setBusy(''); }
   };
 
@@ -492,8 +499,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
         setNotice({ kind: 'error', message: 'Chưa biết đã lưu hay chưa. Chữ bạn vừa nhập vẫn còn. Bấm Kiểm tra lại.' });
         return;
       }
+      const settle = pendingSettleRef.current;
+      if (settle) { settle(canonical); return; }
       applyDetailDrafts(canonical, 'none');
-      setReadbackFailed(false);
       setUnsavedAfterError(false);
       setNotice({ kind: 'success', message: 'Đã đọc lại hồ sơ mới nhất.' });
     } finally { setBusy(''); }

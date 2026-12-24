@@ -259,8 +259,50 @@ describe('item 838 (rev 14:08): /admin/mock-reviews draft safety', () => {
 
     failDetailRead = false;
     fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại' }));
-    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Đã đọc lại hồ sơ mới nhất.'));
+    // The save never landed: the recheck must say so, not report success.
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(KEPT_HINT));
     expect((screen.getByLabelText('Nhận xét tổng cho học viên') as HTMLTextAreaElement).value).toBe('Chữ còn khi readback lỗi');
+    expect((screen.getByRole('button', { name: 'Trả kết quả' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('"Kiểm tra lại" confirms a save that did land and re-enables release', async () => {
+    post.mockImplementationOnce(async () => {
+      detailById['r-1'] = makeDetail('1', { examiner_comment_vi: 'Đã ghi' });
+      failDetailRead = true;
+      throw new TypeError('Failed to fetch');
+    });
+    await openReview('1');
+    fireEvent.change(screen.getByLabelText('Nhận xét tổng cho học viên'), { target: { value: 'Đã ghi ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu & chốt band' }));
+    await screen.findByRole('alert');
+
+    failDetailRead = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Đã lưu band cuối'));
+    expect((screen.getByLabelText('Nhận xét tổng cho học viên') as HTMLTextAreaElement).value).toBe('Đã ghi');
+    expect((screen.getByRole('button', { name: 'Trả kết quả' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('first Speaking save fills the empty Speaking band and keeps a hand-typed one', async () => {
+    const first = (over: Record<string, unknown> = {}) => makeDetail('1', { status: 'claimed', final_bands: {}, ai_draft: {}, per_skill_notes: {}, examiner_comment_vi: null, ...over });
+    const saved = first({
+      ai_draft: { speaking: { band: 7, bands: { fc: 7, lr: 7, gra: 7, p: 7 } } },
+      per_skill_notes: { speaking: { intro: 'I', bands: { fc: 7, lr: 7, gra: 7, p: 7 }, sections: [] } },
+    });
+    const speakingBand = () => document.querySelectorAll('.mrr-band-grid input[type="number"]')[3] as HTMLInputElement;
+    for (const typed of ['', '6.5']) {
+      detailById['r-1'] = first();
+      post.mockImplementationOnce(async () => { detailById['r-1'] = saved; return { ok: true }; });
+      await openReview('1');
+      if (typed) fireEvent.change(speakingBand(), { target: { value: typed } });
+      fireEvent.click(screen.getByRole('button', { name: 'Speaking' }));
+      for (let i = 0; i < 4; i += 1) fireEvent.change(document.querySelectorAll('.mrr-skill-panel input[type="number"]')[i], { target: { value: '7' } });
+      fireEvent.change(screen.getByLabelText('Nhận xét chung'), { target: { value: 'I' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu bài chấm Speaking' }));
+      await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Đã lưu bài chấm Speaking.'));
+      expect(speakingBand().value).toBe(typed || '7');
+      cleanup();
+    }
   });
 
   it('Speaking section 1 empty and section 2 filled stays in slot 2 after reload', async () => {
