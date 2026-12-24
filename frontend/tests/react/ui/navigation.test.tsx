@@ -1,7 +1,7 @@
 // UIBASE-0056 G03-T07 (FR-005): Tabs, Breadcrumb/BackLink, Pagination, ProgressBar, Stepper.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BackLink, Breadcrumb, formatCount, Pagination, ProgressBar, Stepper, Tabs } from '@/components/ui';
 
@@ -55,6 +55,42 @@ describe('Tabs', () => {
     const nav = screen.getByRole('navigation', { name: 'Kho đề' });
     expect(within(nav).getByRole('link', { name: 'Writing' }).getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', { name: 'Speaking' }).hasAttribute('aria-current')).toBe(false);
+  });
+
+  it('scrolls the horizontal tab strip to the active tab without calling scrollIntoView', () => {
+    const scrollIntoViewSpy = vi.fn();
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewSpy;
+    try {
+      const tabsItems = [
+        { id: 't1', label: 'Đề' },
+        { id: 't2', label: 'Thí sinh' },
+        { id: 't3', label: 'Theo dõi' },
+        { id: 't4', label: 'Trả kết quả' },
+        { id: 't5', label: 'Nhật ký' },
+      ];
+      const { rerender } = render(<Tabs label="Kỳ thi" items={tabsItems} active="t5" onChange={() => {}} />);
+      const list = screen.getByRole('tablist', { name: 'Kỳ thi' });
+      const tabs = within(list).getAllByRole('tab');
+      Object.defineProperty(list, 'clientWidth', { configurable: true, value: 300 });
+      Object.defineProperty(list, 'scrollWidth', { configurable: true, value: 800 });
+      Object.defineProperty(tabs[0], 'offsetLeft', { configurable: true, value: 0 });
+      Object.defineProperty(tabs[0], 'offsetWidth', { configurable: true, value: 120 });
+      Object.defineProperty(tabs[4], 'offsetLeft', { configurable: true, value: 640 });
+      Object.defineProperty(tabs[4], 'offsetWidth', { configurable: true, value: 160 });
+
+      rerender(<Tabs label="Kỳ thi" items={tabsItems} active="t4" onChange={() => {}} />);
+      Object.defineProperty(tabs[3], 'offsetLeft', { configurable: true, value: 480 });
+      Object.defineProperty(tabs[3], 'offsetWidth', { configurable: true, value: 160 });
+      rerender(<Tabs label="Kỳ thi" items={tabsItems} active="t5" onChange={() => {}} />);
+      expect(list.scrollLeft).toBe(500);
+
+      rerender(<Tabs label="Kỳ thi" items={tabsItems} active="t1" onChange={() => {}} />);
+      expect(list.scrollLeft).toBe(0);
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
   });
 });
 

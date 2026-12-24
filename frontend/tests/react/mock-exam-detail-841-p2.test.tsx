@@ -430,4 +430,54 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
     fireEvent.click(await openRelease());
     expect(await screen.findByText(`Trả kết quả: đã trả đủ cho 1 thí sinh. ${LINE}`)).toBeTruthy();
   });
+
+  it('wraps loading, error, and main views with av2-root via AdminV2Page (841 P2 UI)', async () => {
+    let resolveExams!: (value: unknown) => void;
+    getMock.mockImplementation(() => new Promise((resolve) => { resolveExams = resolve; }));
+    const { container } = render(<MockExamDetail examId="ex-1" initialTab="de" />);
+    expect(container.querySelector('main.av2-root')).toBeTruthy();
+
+    resolveExams(EXAM_FIXTURE);
+    await screen.findByRole('heading', { name: 'IELTS Mock Tháng 12' });
+    expect(container.querySelector('main.av2-root')).toBeTruthy();
+
+    cleanup();
+    getMock.mockRejectedValue(new Error('Lỗi tải kỳ thi'));
+    const errView = render(<MockExamDetail examId="ex-1" initialTab="de" />);
+    await screen.findByText('Chưa mở được kỳ thi');
+    expect(errView.container.querySelector('main.av2-root')).toBeTruthy();
+  });
+
+  it('renders partial release options in separate rows and localizes analysis cells/labels (841 P2 UI)', async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url.endsWith('/analysis')) {
+        return Promise.resolve({
+          ...ANALYSIS_FIXTURE,
+          band_median: { listening: 6.5, reading: null, writing: null, speaking: null },
+          band_distribution: { listening: [{ band: 5.5, count: 1 }], reading: null, writing: null, speaking: null },
+          top_wrong: { listening: [], reading: [] },
+          by_question_type: {
+            listening: [{ question_type: 'form completion', correct: 3, total: 5, rate: 0.6 }],
+            reading: [{ question_type: 'true false not given', correct: 2, total: 4, rate: 0.5 }],
+          },
+        });
+      }
+      return backendGet(url, [{ key: 'mock_partial_release', enabled: true }]);
+    });
+
+    const { unmount } = render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    await openRelease();
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(2);
+    expect(radios[0].closest('label')?.className).toMatch(/releaseOption/);
+    expect(radios[1].closest('label')?.className).toMatch(/releaseOption/);
+    expect(radios[0].closest('label')).not.toBe(radios[1].closest('label'));
+    unmount();
+
+    render(<MockExamDetail examId="ex-1" initialTab="phan-tich" />);
+    expect((await screen.findByText('6.5')).getAttribute('data-label')).toBe('Trung vị');
+    expect(screen.getByText('5.5: 1 bài').getAttribute('data-label')).toBe('Phân bố band');
+    expect(screen.getByText('Điền biểu mẫu: đúng 3/5')).toBeTruthy();
+    expect(screen.getByText('Đúng / Sai / Không nêu: đúng 2/4')).toBeTruthy();
+  });
 });

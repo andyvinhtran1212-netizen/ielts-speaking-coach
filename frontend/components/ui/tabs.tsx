@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 import styles from './tabs.module.css';
 import { cx } from './cx';
@@ -36,14 +36,36 @@ const text = (item: TabItem) => (item.count === undefined ? item.label : `${item
  */
 export function Tabs({ items, active, label, onChange, children, className }: TabsProps) {
   const base = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const linkRefs = useRef<(HTMLAnchorElement | null)[]>([]);
+  const isLinkMode = items.length > 0 && items.every((item) => item.href);
+  const index = Math.max(0, items.findIndex((item) => item.id === active));
 
-  if (items.length > 0 && items.every((item) => item.href)) {
+  useEffect(() => {
+    const container = isLinkMode ? navRef.current : listRef.current;
+    const activeEl = isLinkMode ? linkRefs.current[index] : refs.current[index];
+    if (!container || !activeEl || container.scrollWidth <= container.clientWidth) return;
+    // Scroll only the horizontal tab strip so the document never jumps vertically.
+    const itemLeft = activeEl.offsetLeft;
+    const itemRight = itemLeft + activeEl.offsetWidth;
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+    if (itemLeft < viewLeft) {
+      container.scrollLeft = itemLeft;
+    } else if (itemRight > viewRight) {
+      container.scrollLeft = itemRight - container.clientWidth;
+    }
+  }, [active, index, isLinkMode, items.length]);
+
+  if (isLinkMode) {
     return (
-      <nav aria-label={label} className={cx(styles.tabs, className)}>
-        {items.map((item) => (
+      <nav ref={navRef} aria-label={label} className={cx(styles.tabs, className)}>
+        {items.map((item, i) => (
           <a
             key={item.id}
+            ref={(node) => { linkRefs.current[i] = node; }}
             href={item.href}
             aria-current={item.id === active ? 'page' : undefined}
             className={cx(styles.tab, item.id === active && styles.active)}
@@ -55,7 +77,6 @@ export function Tabs({ items, active, label, onChange, children, className }: Ta
     );
   }
 
-  const index = Math.max(0, items.findIndex((item) => item.id === active));
   const select = (next: number) => {
     const target = (next + items.length) % items.length;
     refs.current[target]?.focus();
@@ -70,7 +91,7 @@ export function Tabs({ items, active, label, onChange, children, className }: Ta
 
   return (
     <div className={className}>
-      <div role="tablist" aria-label={label} className={styles.tabs}>
+      <div ref={listRef} role="tablist" aria-label={label} className={styles.tabs}>
         {items.map((item, i) => {
           const selected = i === index;
           return (

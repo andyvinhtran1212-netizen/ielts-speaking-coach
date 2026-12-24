@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AdminMockReviews } from '@/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews';
 import { messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Page } from '@/components/admin/v2';
 import { Button, ConfirmDialog, Dialog, Notice, PageState, Tabs, TextArea, TextField } from '@/components/ui';
 import {
   clockSeconds,
@@ -172,6 +173,33 @@ function medianText(value: number | null) {
   return value == null ? INSUFFICIENT_ANALYTICS_COPY : value.toFixed(1);
 }
 
+const QUESTION_TYPE_LABELS: Readonly<Record<string, string>> = {
+  multiple_choice: 'Trắc nghiệm',
+  mcq: 'Trắc nghiệm',
+  mcq_single: 'Trắc nghiệm 1 đáp án',
+  mcq_multiple: 'Trắc nghiệm nhiều đáp án',
+  form_completion: 'Điền biểu mẫu',
+  note_completion: 'Điền ghi chú',
+  table_completion: 'Điền bảng',
+  flow_chart_completion: 'Điền sơ đồ quy trình',
+  summary_completion: 'Điền tóm tắt',
+  sentence_completion: 'Hoàn thành câu',
+  short_answer: 'Trả lời ngắn',
+  true_false_not_given: 'Đúng / Sai / Không nêu',
+  yes_no_not_given: 'Có / Không / Không nêu',
+  matching_headings: 'Nối tiêu đề',
+  matching_information: 'Nối thông tin',
+  matching_features: 'Nối đặc điểm',
+  matching_sentence_endings: 'Nối vế câu',
+  map_labelling: 'Ghi nhãn bản đồ',
+  diagram_labelling: 'Ghi nhãn sơ đồ',
+};
+
+function formatQuestionTypeLabel(raw: string): string {
+  const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return QUESTION_TYPE_LABELS[key] || raw;
+}
+
 /** FR-147. No overall band in this tab; an unread source is named, never shown as "chưa đủ bài". */
 function AnalysisView({ analysis }: { analysis: ExamAnalysis }) {
   const failed = (name: string) => analysis.sourcesFailed.includes(name);
@@ -192,9 +220,9 @@ function AnalysisView({ analysis }: { analysis: ExamAnalysis }) {
           <tbody>
             {analysis.skills.map((skill) => (
               <tr key={skill.key}>
-                <td>{skill.label}</td>
-                <td>{medianText(skill.median)}</td>
-                <td>{skill.distribution ? skill.distribution.map((d) => `${d.band.toFixed(1)}: ${d.count} bài`).join(' · ') : '—'}</td>
+                <td data-label="Kỹ năng">{skill.label}</td>
+                <td data-label="Trung vị">{medianText(skill.median)}</td>
+                <td data-label="Phân bố band">{skill.distribution ? skill.distribution.map((d) => `${d.band.toFixed(1)}: ${d.count} bài`).join(' · ') : '—'}</td>
               </tr>
             ))}
           </tbody>
@@ -216,7 +244,7 @@ function AnalysisView({ analysis }: { analysis: ExamAnalysis }) {
                 </ol>
               )}
               {part.byType && part.byType.length > 0 && (
-                <p className={styles.legend}>{part.byType.map((t) => `${t.type}: đúng ${t.correct}/${t.total}`).join(' · ')}</p>
+                <p className={styles.legend}>{part.byType.map((t) => `${formatQuestionTypeLabel(t.type)}: đúng ${t.correct}/${t.total}`).join(' · ')}</p>
               )}
             </>
           )}
@@ -903,15 +931,15 @@ export function MockExamDetail({
 
   if (examLoading) {
     return (
-      <main className={styles.page}>
+      <AdminV2Page className={styles.page}>
         <PageState kind="loading" title="Đang tải kỳ thi…" />
-      </main>
+      </AdminV2Page>
     );
   }
 
   if (examError || !exam) {
     return (
-      <main className={styles.page}>
+      <AdminV2Page className={styles.page}>
         <a className={styles.backLink} href="/admin/mock-tests">← Danh sách kỳ thi</a>
         <PageState
           kind="error"
@@ -919,12 +947,12 @@ export function MockExamDetail({
           body={examError || 'Không tìm thấy kỳ thi.'}
           action={<Button variant="secondary" onClick={() => void loadExam()}>Thử lại</Button>}
         />
-      </main>
+      </AdminV2Page>
     );
   }
 
   return (
-    <main className={styles.page}>
+    <AdminV2Page className={styles.page}>
       <a className={styles.backLink} href="/admin/mock-tests">← Danh sách kỳ thi</a>
 
       <header className={styles.head}>
@@ -1645,27 +1673,27 @@ export function MockExamDetail({
             Các phần được trả: <strong>{exam.skills.map((s) => SECTION_LABELS[s] || s).join(', ')}</strong>.
           </p>
           {partialReleaseEnabled && (
-            <fieldset>
+            <fieldset className={styles.releaseOptions}>
               <legend>Phạm vi trả kết quả</legend>
-              <label>
+              <label className={styles.releaseOption}>
                 <input
                   type="radio"
                   name="release-mode"
                   checked={releaseMode === 'complete_only'}
                   disabled={busyKey === 'release'}
                   onChange={() => setReleaseMode('complete_only')}
-                />{' '}
-                Chỉ người đã chấm đủ kỹ năng ({readyCandidates.length})
+                />
+                <span>Chỉ người đã chấm đủ kỹ năng ({readyCandidates.length})</span>
               </label>
-              <label>
+              <label className={styles.releaseOption}>
                 <input
                   type="radio"
                   name="release-mode"
                   checked={releaseMode === 'include_partial'}
                   disabled={busyKey === 'release'}
                   onChange={() => setReleaseMode('include_partial')}
-                />{' '}
-                Trả cho người còn thiếu kỹ năng (tối đa {waitingCandidates.length})
+                />
+                <span>Trả cho người còn thiếu kỹ năng (tối đa {waitingCandidates.length})</span>
               </label>
             </fieldset>
           )}
@@ -1711,9 +1739,10 @@ export function MockExamDetail({
         )}
       >
         <div className={styles.dialogBody}>
-          <label>
+          <label className={styles.selectField}>
             <span>Kỹ năng</span>
             <select
+              className={styles.selectInput}
               aria-label="Kỹ năng cần sửa điểm"
               value={scoreSkill}
               disabled={busyKey === 'score-edit' || scoreLoading || !scoreSkill}
@@ -1757,6 +1786,6 @@ export function MockExamDetail({
           {scoreError && <Notice kind="error">{scoreError}</Notice>}
         </div>
       </Dialog>
-    </main>
+    </AdminV2Page>
   );
 }
