@@ -52,6 +52,7 @@ import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-resu
 import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-library-item.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
@@ -983,6 +984,16 @@ export function ReadingExamSession() {
   const questionSaveSeqRef = useRef<Map<number, number>>(new Map());
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
+  const roomFlushRef = useRef<{ done: Promise<boolean>; cancel: () => void } | null>(null);
+  // Only the new mock room asks for a second send; the old one flushes as before.
+  const flushForRoom = useCallback((resend: boolean): Promise<boolean> | undefined => {
+    roomFlushRef.current?.cancel();
+    roomFlushRef.current = null;
+    if (!resend || !coordinatorRef.current) return coordinatorRef.current?.flush?.();
+    roomFlushRef.current = collectFlush(coordinatorRef.current);
+    return roomFlushRef.current.done;
+  }, []);
+  useEffect(() => () => roomFlushRef.current?.cancel(), []);
   const ownerRef = useRef<string | null>(null);
   const bootKeyRef = useRef<string | null>(null);
   const autoSubmittedRef = useRef(false);
@@ -2039,22 +2050,27 @@ export function ReadingExamSession() {
       // Freeze before reading the coordinator snapshot. Any edit handled before
       // this message is part of the flush; no edit handled after it can create
       // a new debounce behind the ACK that releases the server sweep.
-      collectionFrozenRef.current = true;
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      document.body.inert = true;
-      try { await coordinatorRef.current?.flush?.(); } catch {}
+      // `stay`: the learner only opened "Leave test" and may close it again, so
+      // the answers are saved and the paper stays open.
+      const stay = event.data?.stay === true;
+      if (!stay) {
+        collectionFrozenRef.current = true;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        document.body.inert = true;
+      }
+      try { await flushForRoom(event.data?.resend === true); } catch {}
       const unsaved = coordinatorRef.current?.snapshot?.().size ?? saveStates.size;
-      if (unsaved === 0) setMockFlushed(true);
+      if (unsaved === 0 && !stay) setMockFlushed(true);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'reading', unsaved },
+          { type: 'mock-flushed', section: 'reading', unsaved, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
       }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [params?.mockEmbed, saveStates.size]);
+  }, [flushForRoom, params?.mockEmbed, saveStates.size]);
 
   useEffect(() => {
     if (phase !== 'inprogress' || !attempt || params?.mockEmbed || uncalibratedSlowBoot) return undefined;
