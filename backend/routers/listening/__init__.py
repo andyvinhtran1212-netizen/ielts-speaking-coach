@@ -342,6 +342,58 @@ def _ensure_dictation_exercise(content_id: str) -> str:
     return exercise_id
 
 
+# NOTE: In-process lock only — serializes concurrent first-attempt check+write
+# within a single Python worker process (multi-worker coordination requires DB).
+_ATTEMPT_LOCKS: dict[tuple[str, str, str, str], asyncio.Lock] = {}
+_ATTEMPT_LOCK_WAITERS: dict[tuple[str, str, str, str], int] = {}
+
+
+def _attempt_lock_key(
+    user_id: str,
+    body: ListeningAttemptRequest,
+    exercise_row: dict | None,
+    content_row: dict,
+) -> tuple[str, str, str, str]:
+    target_id = str(
+        (exercise_row or {}).get("id")
+        or body.exercise_id
+        or content_row.get("id")
+        or body.content_id
+        or ""
+    )
+    question_key = str(body.segment_idx if body.segment_idx is not None else "")
+    return (str(user_id), str(body.mode), target_id, question_key)
+
+
+async def _run_attempt_serialized(
+    key: tuple[str, str, str, str],
+    fn,
+    **kwargs,
+):
+    """Run sync check+write off the event loop under a per-key in-process lock.
+
+    Shields the inner task so client disconnects / request cancellations never
+    release the lock before the worker thread finishes its write.
+    """
+    _ATTEMPT_LOCK_WAITERS[key] = _ATTEMPT_LOCK_WAITERS.get(key, 0) + 1
+    lock = _ATTEMPT_LOCKS.setdefault(key, asyncio.Lock())
+
+    async def _inner():
+        try:
+            async with lock:
+                return await asyncio.to_thread(fn, **kwargs)
+        finally:
+            remaining = _ATTEMPT_LOCK_WAITERS.get(key, 1) - 1
+            if remaining <= 0:
+                _ATTEMPT_LOCK_WAITERS.pop(key, None)
+                _ATTEMPT_LOCKS.pop(key, None)
+            else:
+                _ATTEMPT_LOCK_WAITERS[key] = remaining
+
+    task = asyncio.create_task(_inner())
+    return await asyncio.shield(task)
+
+
 @user_router.post("/attempts")
 async def post_listening_attempt(
     body: ListeningAttemptRequest,
@@ -387,8 +439,11 @@ async def post_listening_attempt(
         )
 
     # ── Dispatch by mode ──────────────────────────────────────────────────────
+    attempt_key = _attempt_lock_key(user_id, body, exercise_row, content_row)
     if body.mode == "dictation":
-        return _grade_and_save_dictation(
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_dictation,
             user_id=user_id,
             body=body,
             exercise_row=exercise_row,
@@ -399,12 +454,20 @@ async def post_listening_attempt(
             user_id=user_id, body=body, exercise_row=exercise_row,
         )
     if body.mode == "true_false":
-        return _grade_and_save_true_false(
-            user_id=user_id, body=body, exercise_row=exercise_row,
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_true_false,
+            user_id=user_id,
+            body=body,
+            exercise_row=exercise_row,
         )
     if body.mode == "mcq":
-        return _grade_and_save_mcq(
-            user_id=user_id, body=body, exercise_row=exercise_row,
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_mcq,
+            user_id=user_id,
+            body=body,
+            exercise_row=exercise_row,
         )
     # Unreachable — kept defensive.
     raise HTTPException(500, "Unhandled mode dispatch.")
