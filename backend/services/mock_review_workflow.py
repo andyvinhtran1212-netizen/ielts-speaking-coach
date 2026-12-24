@@ -1293,19 +1293,25 @@ def get_review_for_sitting(sitting_id: UUID) -> Optional[dict]:
     return _strip_unreviewed_writing_drafts([response.data[0]])[0]
 
 
+_DISPLAY_NAME_CHUNK = 100
+
+
 def resolve_display_names(user_ids: Iterable[str]) -> dict:
     """user_id → display name, same fallback chain as pdf_generator.py
-    (display_name, else email, else '—'). Batched — one query for N ids."""
-    ids = {str(u) for u in user_ids if u}
+    (display_name, else email, else '—'). Batched in chunks of at most 100 ids
+    so long exam rosters never exceed the PostgREST URL-length limit."""
+    ids = list(dict.fromkeys(str(u) for u in user_ids if u))
     if not ids:
         return {}
-    res = supabase_admin.table("users").select("id, display_name, email").in_(
-        "id", list(ids),
-    ).execute()
-    return {
-        r["id"]: (r.get("display_name") or r.get("email") or "—")
-        for r in (res.data or [])
-    }
+    out: dict = {}
+    for start in range(0, len(ids), _DISPLAY_NAME_CHUNK):
+        chunk = ids[start:start + _DISPLAY_NAME_CHUNK]
+        res = supabase_admin.table("users").select("id, display_name, email").in_(
+            "id", chunk,
+        ).execute()
+        for r in (res.data or []):
+            out[r["id"]] = r.get("display_name") or r.get("email") or "—"
+    return out
 
 
 def speaking_machine_bands_for_sessions(session_ids: Iterable[str]) -> Optional[dict]:
