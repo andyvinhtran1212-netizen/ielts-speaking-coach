@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -145,6 +146,26 @@ def test_concurrent_pdf_exports_are_serialized_and_isolated():
     assert "Alpha question one?" in text_a and "Beta question one?" not in text_a
     assert "Beta Learner" in text_b and "Alpha Learner" not in text_b
     assert "Beta question one?" in text_b and "Alpha question one?" not in text_b
+
+
+def test_waiting_exports_do_not_use_up_the_shared_threads():
+    """More exports than shared threads, one render stuck: a DB read still runs."""
+    fake_db = _seed_two_learners()
+    release = threading.Event()
+
+    async def _run():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
+        with patch.object(pdf_generator, "supabase_admin", fake_db), \
+             patch.object(pdf_generator, "_render_pdf", side_effect=lambda **_k: release.wait(10) and b"%PDF-"):
+            exports = [asyncio.create_task(pdf_generator.generate_session_pdf("sess-a")) for _ in range(5)]
+            try:
+                await asyncio.sleep(0.3)  # every export has read its rows and wants to render
+                await asyncio.wait_for(asyncio.to_thread(lambda: None), timeout=2.0)
+            finally:
+                release.set()
+            return await asyncio.gather(*exports)
+
+    assert asyncio.run(_run()) == [b"%PDF-"] * 5
 
 
 def test_slow_pdf_export_does_not_block_health_endpoint():

@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import os
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
 from xml.sax.saxutils import escape as _esc
@@ -215,9 +215,10 @@ _T = {
 
 # ── Public entry point ─────────────────────────────────────────────────────────
 
-# ReportLab shares process-global font/style registries, so serialize renders
-# inside worker threads (one PDF rendered at a time per process).
-_PDF_RENDER_LOCK = threading.Lock()
+# ReportLab shares process-global font/style registries, so one thread renders
+# one PDF at a time per process. Its own pool, not a lock inside to_thread:
+# exports waiting for a lock would hold the shared threads every DB read needs.
+_PDF_RENDER_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf-render")
 
 
 def _load_session_pdf_inputs_sync(session_id: str) -> dict:
@@ -339,18 +340,13 @@ def _load_session_pdf_inputs_sync(session_id: str) -> dict:
     }
 
 
-def _render_pdf_locked(**kwargs) -> bytes:
-    with _PDF_RENDER_LOCK:
-        return _render_pdf(**kwargs)
-
-
 async def generate_session_pdf(session_id: str, db=None) -> bytes:
     """
     Build a full PDF report for a completed (or in-progress) session.
 
-    All DB reads and ReportLab rendering execute off the event loop via
-    ``asyncio.to_thread``, and rendering is serialized with a module lock so
-    concurrent exports cannot corrupt ReportLab's shared font/style state.
+    All DB reads and ReportLab rendering execute off the event loop, and
+    rendering is serialized on its own thread so concurrent exports cannot
+    corrupt ReportLab's shared font/style state.
 
     Args:
         session_id: UUID of the session.
@@ -367,7 +363,9 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
 
     # ── 7. Render PDF (off event loop, serialized) ─────────────────────────────
     try:
-        pdf_bytes = await asyncio.to_thread(_render_pdf_locked, **render_inputs)
+        pdf_bytes = await asyncio.get_running_loop().run_in_executor(
+            _PDF_RENDER_POOL, lambda: _render_pdf(**render_inputs)
+        )
     except Exception as exc:
         logger.error("[pdf] ReportLab render failed: %s", exc)
         raise RuntimeError(f"PDF render failed: {exc}") from exc
