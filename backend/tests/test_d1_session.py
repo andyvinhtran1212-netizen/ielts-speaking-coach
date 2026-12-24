@@ -43,6 +43,7 @@ class _FakeQuery:
         self._not_in: tuple[str, list] | None = None
         self._order_col: str | None = None
         self._order_desc: bool = False
+        self._range: tuple[int, int] | None = None
         self._limit: int | None = None
         self._update: dict | None = None
         self._insert: list[dict] | None = None
@@ -67,6 +68,7 @@ class _FakeQuery:
     def _eq_after_select(self):
         return bool(self._eq) and self._select is not None
     def order(self, col, desc=False):       self._order_col = col; self._order_desc = desc; return self
+    def range(self, start, end):            self._range = (start, end); return self
     def limit(self, n):                     self._limit = n; return self
     def update(self, payload):              self._update = payload; return self
     def insert(self, rows):
@@ -101,6 +103,9 @@ class _FakeQuery:
                 key=lambda r: (r.get(self._order_col) is not None, r.get(self._order_col)),
                 reverse=self._order_desc,
             )
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start : end + 1]
         if self._limit is not None:
             rows = rows[: self._limit]
 

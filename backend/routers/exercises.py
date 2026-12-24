@@ -28,7 +28,7 @@ from services.analytics import fire_event
 from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
-from services.flashcard_due import _VOCAB_ID_CHUNK
+from services.flashcard_due import _DUE_REVIEW_PAGE, _VOCAB_ID_CHUNK
 from services import rate_limit
 from services.srs import update_srs
 
@@ -346,48 +346,66 @@ async def list_d1_exercises(
     # Step 1: gather every D1 exercise this user has already attempted.
     # RLS on vocabulary_exercise_attempts (SELECT USING auth.uid()=user_id)
     # means we never leak another user's attempts here.
+    # Paginate past PostgREST's 1,000-row cap and fail loudly on DB errors
+    # instead of treating the learner as having zero attempts (mục 836 đợt 2).
     try:
-        attempted_res = (
-            sb.table("vocabulary_exercise_attempts")
-            .select("exercise_id")
-            .eq("exercise_type", "D1")
-            .execute()
-        )
-        attempted_ids = list({
-            row["exercise_id"] for row in (attempted_res.data or [])
-            if row.get("exercise_id")
-        })
+        attempted_set: set[str] = set()
+        offset = 0
+        while True:
+            page = (
+                sb.table("vocabulary_exercise_attempts")
+                .select("exercise_id")
+                .eq("exercise_type", "D1")
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            for row in page:
+                if row.get("exercise_id"):
+                    attempted_set.add(row["exercise_id"])
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
-        logger.warning(
-            "[exercises] list_d1 attempts lookup failed (falling back to no-exclude): %s", e,
-        )
-        attempted_ids = []
+        logger.error("[exercises] list_d1 attempts lookup failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
 
     # Step 2: published D1 exercises NOT in the attempted set.  Pull more than
     # `limit` and shuffle in memory so the user gets a fresh random ordering
     # each call — Supabase REST doesn't expose ORDER BY random().
     try:
-        builder = (
-            sb.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, created_at")
-            .eq("exercise_type", "D1")
-            .eq("status", "published")
-        )
-        if attempted_ids:
-            # PostgREST's not.in.() needs a non-empty list — branch when empty
-            # to avoid a 400 from the API.
-            builder = builder.not_.in_("id", attempted_ids)
-        res = (
-            builder
-            .order("created_at", desc=True)
-            .limit(limit * 4)
-            .execute()
-        )
+        take = limit * 4
+        use_sql_exclude = bool(attempted_set) and len(attempted_set) <= _VOCAB_ID_CHUNK
+        rows: list[dict] = []
+        offset = 0
+        while len(rows) < take:
+            builder = (
+                sb.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, created_at")
+                .eq("exercise_type", "D1")
+                .eq("status", "published")
+            )
+            if use_sql_exclude:
+                builder = builder.not_.in_("id", list(attempted_set))
+            builder = builder.order("created_at", desc=True)
+            if use_sql_exclude or not attempted_set:
+                builder = builder.limit(take)
+            else:
+                # Too many attempted IDs for PostgREST not.in.() URL limit — page and filter in memory.
+                builder = builder.order("id", desc=False).range(offset, offset + _DUE_REVIEW_PAGE - 1)
+            page = builder.execute().data or []
+            for row in page:
+                if use_sql_exclude or not attempted_set or row.get("id") not in attempted_set:
+                    rows.append(row)
+                    if len(rows) >= take:
+                        break
+            if use_sql_exclude or not attempted_set or len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
         logger.error("[exercises] list_d1 failed: %s", e)
         raise HTTPException(500, "Could not load exercises.")
 
-    rows = list(res.data or [])
     random.shuffle(rows)
     return [_public_view(r) for r in rows[:limit]]
 
@@ -897,20 +915,28 @@ async def start_d1_session(
     # Step 1: collect attempted IDs once. The same column carries both
     # vocabulary_exercises.id and user_d1_questions.id (migration 054
     # dropped the FK on exercise_id), so the dedup-against-attempted
-    # check is source-agnostic.
+    # check is source-agnostic. Fail loudly on DB errors (mục 836 đợt 2).
     try:
-        attempted_res = (
-            sb.table("vocabulary_exercise_attempts")
-            .select("exercise_id")
-            .eq("exercise_type", "D1")
-            .execute()
-        )
-        attempted_ids = list({
-            r["exercise_id"] for r in (attempted_res.data or []) if r.get("exercise_id")
-        })
+        attempted_set: set[str] = set()
+        offset = 0
+        while True:
+            page = (
+                sb.table("vocabulary_exercise_attempts")
+                .select("exercise_id")
+                .eq("exercise_type", "D1")
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            for r in page:
+                if r.get("exercise_id"):
+                    attempted_set.add(r["exercise_id"])
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
-        logger.warning("[exercises] start_session attempts lookup failed: %s", e)
-        attempted_ids = []
+        logger.error("[exercises] start_session attempts lookup failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
 
     # ── Step 2: personalized pool first ─────────────────────────────────────
     #
@@ -964,8 +990,8 @@ async def start_d1_session(
                 pers_rows = [r for r in pers_rows if r.get("vocabulary_id") not in blocked]
         # Prefer unattempted personalized first, then attempted as
         # review fill.
-        unattempted = [r for r in pers_rows if r["id"] not in attempted_ids]
-        attempted_pool = [r for r in pers_rows if r["id"] in attempted_ids]
+        unattempted = [r for r in pers_rows if r["id"] not in attempted_set]
+        attempted_pool = [r for r in pers_rows if r["id"] in attempted_set]
         random.shuffle(unattempted)
         random.shuffle(attempted_pool)
         personalized = (unattempted + attempted_pool)[:size]
@@ -980,16 +1006,32 @@ async def start_d1_session(
     def _pull_admin(exclude_attempted: bool, take: int) -> list[dict]:
         """Pull up to `take * 4` admin-pool candidate rows then
         in-memory shuffle. Supabase REST has no ORDER BY random()."""
-        builder = (
-            sb.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, status, target_vocab_id")
-            .eq("exercise_type", "D1")
-            .eq("status", "published")
-        )
-        if exclude_attempted and attempted_ids:
-            builder = builder.not_.in_("id", attempted_ids)
-        res = builder.limit(take * 4).execute()
-        rows = list(res.data or [])
+        want = take * 4
+        use_sql_exclude = exclude_attempted and bool(attempted_set) and len(attempted_set) <= _VOCAB_ID_CHUNK
+        rows: list[dict] = []
+        offset = 0
+        while len(rows) < want:
+            builder = (
+                sb.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, status, target_vocab_id")
+                .eq("exercise_type", "D1")
+                .eq("status", "published")
+            )
+            if use_sql_exclude:
+                builder = builder.not_.in_("id", list(attempted_set))
+            if use_sql_exclude or not exclude_attempted or not attempted_set:
+                builder = builder.limit(want)
+            else:
+                builder = builder.order("id", desc=False).range(offset, offset + _DUE_REVIEW_PAGE - 1)
+            page = builder.execute().data or []
+            for r in page:
+                if use_sql_exclude or not exclude_attempted or not attempted_set or r.get("id") not in attempted_set:
+                    rows.append(r)
+                    if len(rows) >= want:
+                        break
+            if use_sql_exclude or not exclude_attempted or not attempted_set or len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
         random.shuffle(rows)
         return rows[:take]
 
