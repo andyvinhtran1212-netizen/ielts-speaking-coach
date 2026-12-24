@@ -85,6 +85,8 @@ function lazyReadingRoomPiece<P extends object>(load: () => Promise<ComponentTyp
 }
 const ReadingExamRoom = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingExamRoom>>(
   () => import('./reading-exam-room').then((m) => m.ReadingExamRoom));
+const ReadingRoomScreen = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomScreen>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomScreen));
 const ReadingRoomPassword = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPassword>>(
   () => import('./reading-exam-room').then((m) => m.ReadingRoomPassword));
 const ReadingRoomPrestart = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPrestart>>(
@@ -2622,6 +2624,7 @@ export function ReadingExamSession() {
         backHref={backHref}
         backLabel="Back to Reading"
         practiceHref="/practice"
+        blockFrame={ReadingRoomScreen}
         loadingFallback={<ReadingRoomState kind="loading" backHref={backHref} />}
       >
         <ReadingRoomPrestart
@@ -2662,6 +2665,7 @@ export function ReadingExamSession() {
             backHref={backHref}
             backLabel="Back to Reading"
             practiceHref="/practice"
+            blockFrame={ReadingRoomScreen}
             loadingFallback={<ReadingRoomState kind="loading" backHref={backHref} />}
           >
             {prestartCard}
