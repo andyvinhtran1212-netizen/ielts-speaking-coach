@@ -285,11 +285,28 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
         .eq("session_id", session_id)
         .execute()
     )
+    # Deterministic response order: question order_num, then persisted_at, then id.
+    # Iterating in ascending order ensures responses_by_qid keeps the latest row
+    # when a single question has multiple responses (D-1081).
+    q_order_by_qid = {
+        q.get("id"): (q.get("order_num") if q.get("order_num") is not None else float("inf"))
+        for q in (q_res.data or [])
+        if q.get("id") is not None
+    }
+    sorted_responses = sorted(
+        (r_res.data or []),
+        key=lambda r: (
+            q_order_by_qid.get(r.get("question_id"), float("inf")),
+            str(r.get("persisted_at") or ""),
+            str(r.get("id") or ""),
+        ),
+    )
+
     responses_by_qid: dict = {}
     all_strengths:    list = []
     all_improvements: list = []
 
-    for r in (r_res.data or []):
+    for r in sorted_responses:
         responses_by_qid[r["question_id"]] = r
         fb = _parse_feedback(r.get("feedback"))
         if fb:
@@ -311,7 +328,7 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
     }
 
     if not all(band_vals.values()):
-        parsed = [_parse_feedback(r.get("feedback")) for r in (r_res.data or [])]
+        parsed = [_parse_feedback(r.get("feedback")) for r in sorted_responses]
         parsed = [f for f in parsed if f]
         if parsed:
             for key in band_vals:
@@ -319,15 +336,22 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
                     vals = [f[key] for f in parsed if f.get(key) is not None]
                     band_vals[key] = round(sum(vals) / len(vals), 1) if vals else None
 
-    if not all(fb_texts.values()):
-        for r in reversed(r_res.data or []):
-            fb = _parse_feedback(r.get("feedback"))
-            if fb:
-                for key in fb_texts:
-                    if not fb_texts[key]:
-                        fb_texts[key] = fb.get(key, "")
-            if all(fb_texts.values()):
-                break
+    if not session.get("content_purged_at") and not all(fb_texts.values()):
+        # Use each question's latest response in deterministic question order.
+        # If >= 2 questions have a comment for a criterion, point to the per-question
+        # cards instead of showing one question's note beside the session average (D-1081).
+        latest_feedbacks = [
+            fb for r in responses_by_qid.values()
+            if (fb := _parse_feedback(r.get("feedback")))
+        ]
+        for key in fb_texts:
+            if fb_texts[key]:
+                continue
+            comments = [str(fb.get(key) or "").strip() for fb in latest_feedbacks if str(fb.get(key) or "").strip()]
+            if len(comments) >= 2:
+                fb_texts[key] = "Nhận xét nằm ở từng câu bên dưới."
+            elif len(comments) == 1:
+                fb_texts[key] = comments[0]
 
     # ── 6. Assemble render inputs ──────────────────────────────────────────────
     overall_band = session.get("overall_band")

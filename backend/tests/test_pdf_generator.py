@@ -596,3 +596,131 @@ def test_generate_session_pdf_redacts_cue_card_when_in_progress_listen_only(monk
     assert "Secret bullet beta" not in text
     assert "and explain why it is hidden." not in text
     assert "Câu hỏi giao bằng audio" in text
+
+
+def _build_pdf_for_d1081(monkeypatch, *, qs, rs, session_over=None):
+    sid = "s-d1081"
+    session = {
+        "id": sid, "user_id": "u-d1081", "status": "completed", "part": 1, "topic": "study",
+        "started_at": "2026-12-24T03:00:00+00:00", "overall_band": 6.5,
+        "band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5,
+        "fc_feedback": "", "lr_feedback": "", "gra_feedback": "", "p_feedback": "",
+    }
+    if session_over:
+        session.update(session_over)
+    db = _DB({
+        "sessions": [session],
+        "users": [{"id": "u-d1081", "display_name": "Lan Anh", "email": "la@example.test"}],
+        "questions": qs,
+        "responses": rs,
+    })
+    monkeypatch.setattr(_pg, "supabase_admin", db)
+    return _real_pdf_text(asyncio.run(_pg.generate_session_pdf(sid)))
+
+
+def _d1081_fb(fc="", lr="", gra="", p=""):
+    return {
+        "band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5,
+        "fc_feedback": fc, "lr_feedback": lr, "gra_feedback": gra, "p_feedback": p,
+        "strengths": [], "improvements": [],
+    }
+
+
+def _d1081_three_questions():
+    return [
+        {"id": "q1", "session_id": "s-d1081", "order_num": 1, "question_text": "Q1?"},
+        {"id": "q2", "session_id": "s-d1081", "order_num": 2, "question_text": "Q2?"},
+        {"id": "q3", "session_id": "s-d1081", "order_num": 3, "question_text": "Q3?"},
+    ]
+
+
+def test_d1081_three_questions_and_reversed_order_point_to_per_question(monkeypatch):
+    qs = _d1081_three_questions()
+    rs = [
+        {"id": "r1", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:01:00Z",
+         "transcript": "Answer 1", "feedback": _d1081_fb("FC1", "LR1", "GRA1", "P1")},
+        {"id": "r2", "session_id": "s-d1081", "question_id": "q2", "persisted_at": "2026-12-24T03:02:00Z",
+         "transcript": "Answer 2", "feedback": _d1081_fb("FC2", "LR2", "GRA2", "P2")},
+        {"id": "r3", "session_id": "s-d1081", "question_id": "q3", "persisted_at": "2026-12-24T03:03:00Z",
+         "transcript": "Answer 3", "feedback": _d1081_fb("FC3", "LR3", "GRA3", "P3")},
+    ]
+    normal = _build_pdf_for_d1081(monkeypatch, qs=qs, rs=rs)
+    reversed_txt = _build_pdf_for_d1081(monkeypatch, qs=qs, rs=list(reversed(rs)))
+    assert "Nhận xét nằm ở từng câu bên dưới." in normal
+    assert normal == reversed_txt
+
+
+def test_d1081_last_question_not_sampled_does_not_appear_beside_average_band(monkeypatch):
+    qs = _d1081_three_questions()
+    not_sampled_note = "Câu này không được chọn để chấm phát âm"
+    rs = [
+        {"id": "r1", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:01:00Z",
+         "transcript": "Answer 1", "feedback": _d1081_fb("FC1", "LR1", "GRA1", "Phát âm rõ")},
+        {"id": "r2", "session_id": "s-d1081", "question_id": "q2", "persisted_at": "2026-12-24T03:02:00Z",
+         "transcript": "Answer 2", "feedback": _d1081_fb("FC2", "LR2", "GRA2", "Trọng âm tốt")},
+        {"id": "r3", "session_id": "s-d1081", "question_id": "q3", "persisted_at": "2026-12-24T03:03:00Z",
+         "transcript": "Answer 3", "feedback": _d1081_fb("FC3", "LR3", "GRA3", not_sampled_note)},
+    ]
+    text = _build_pdf_for_d1081(monkeypatch, qs=qs, rs=rs)
+    summary_section = text.split("Chi tiết từng câu")[0]
+    assert "Nhận xét nằm ở từng câu bên dưới." in summary_section
+    assert not_sampled_note not in summary_section
+
+
+def test_d1081_last_question_off_topic_does_not_appear_beside_average_band(monkeypatch):
+    qs = _d1081_three_questions()
+    off_topic_note = "Câu trả lời lạc đề hoàn toàn"
+    rs = [
+        {"id": "r1", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:01:00Z",
+         "transcript": "Answer 1", "feedback": _d1081_fb("Trôi chảy tốt", "LR1", "GRA1", "P1")},
+        {"id": "r2", "session_id": "s-d1081", "question_id": "q2", "persisted_at": "2026-12-24T03:02:00Z",
+         "transcript": "Answer 2", "feedback": _d1081_fb("Liên kết rõ", "LR2", "GRA2", "P2")},
+        {"id": "r3", "session_id": "s-d1081", "question_id": "q3", "persisted_at": "2026-12-24T03:03:00Z",
+         "transcript": "Answer 3", "feedback": _d1081_fb(off_topic_note, "LR3", "GRA3", "P3")},
+    ]
+    text = _build_pdf_for_d1081(monkeypatch, qs=qs, rs=rs)
+    summary_section = text.split("Chi tiết từng câu")[0]
+    assert "Nhận xét nằm ở từng câu bên dưới." in summary_section
+    assert off_topic_note not in summary_section
+
+
+def test_d1081_single_question_keeps_its_comment(monkeypatch):
+    qs = [{"id": "q1", "session_id": "s-d1081", "order_num": 1, "question_text": "Only Q?"}]
+    rs = [{"id": "r1", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:01:00Z",
+           "transcript": "Only answer", "feedback": _d1081_fb("Nhận xét riêng FC", "LR duy nhất", "GRA duy nhất", "P duy nhất")}]
+    text = _build_pdf_for_d1081(monkeypatch, qs=qs, rs=rs)
+    summary_section = text.split("Chi tiết từng câu")[0]
+    assert "Nhận xét riêng FC" in summary_section
+    assert "Nhận xét nằm ở từng câu bên dưới." not in summary_section
+
+
+def test_d1081_duplicate_question_responses_use_latest_by_persisted_at(monkeypatch):
+    qs = [{"id": "q1", "session_id": "s-d1081", "order_num": 1, "question_text": "Dup Q?"}]
+    # Intentionally put the newer response FIRST to prove sorting by persisted_at.
+    rs = [
+        {"id": "r-new", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:05:00Z",
+         "transcript": "NEW_TRANSCRIPT_839", "feedback": _d1081_fb("NEW_COMMENT_839", "LR_N", "GRA_N", "P_N")},
+        {"id": "r-old", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:01:00Z",
+         "transcript": "OLD_TRANSCRIPT_839", "feedback": _d1081_fb("OLD_COMMENT_839", "LR_O", "GRA_O", "P_O")},
+    ]
+    text = _build_pdf_for_d1081(monkeypatch, qs=qs, rs=rs)
+    assert "NEW_TRANSCRIPT_839" in text
+    assert "OLD_TRANSCRIPT_839" not in text
+    assert "NEW_COMMENT_839" in text
+    assert "OLD_COMMENT_839" not in text
+
+
+def test_d1081_content_purged_session_leaves_comment_column_blank(monkeypatch):
+    qs = _d1081_three_questions()
+    rs = [
+        {"id": "r1", "session_id": "s-d1081", "question_id": "q1", "persisted_at": "2026-12-24T03:01:00Z",
+         "transcript": "Answer 1", "feedback": _d1081_fb("FC1", "LR1", "GRA1", "P1")},
+        {"id": "r2", "session_id": "s-d1081", "question_id": "q2", "persisted_at": "2026-12-24T03:02:00Z",
+         "transcript": "Answer 2", "feedback": _d1081_fb("FC2", "LR2", "GRA2", "P2")},
+    ]
+    text = _build_pdf_for_d1081(
+        monkeypatch, qs=qs, rs=rs, session_over={"content_purged_at": "2026-12-24T04:00:00Z"},
+    )
+    summary_section = text.split("Chi tiết từng câu")[0]
+    assert "Nhận xét nằm ở từng câu bên dưới." not in summary_section
+    assert "FC1" not in summary_section and "FC2" not in summary_section
