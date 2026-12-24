@@ -183,6 +183,12 @@ QUOTED_TRAP_CASES: list[tuple[str, str | None]] = [
     ("Sai dạng động từ sau 'he'", "subject-verb-agreement"),
     ("Sai số nhiều", "countable-vs-uncountable"),
     ("Thiếu số nhiều", "countable-vs-uncountable"),
+    # Pre-merge conditional fixes (thư 0015 §1):
+    ("Sai mệnh đề điều kiện", "conditionals"),
+    ("Dùng sai mệnh đề if", "conditionals"),
+    ("Câu đơn giản, thiếu mệnh đề quan hệ và câu điều kiện", "relative-clauses"),
+    ("Cần dùng thêm câu phức như mệnh đề quan hệ, câu điều kiện", "relative-clauses"),
+    ("Chưa có cấu trúc phức như câu điều kiện hoặc mệnh đề quan hệ", "relative-clauses"),
 ]
 
 
