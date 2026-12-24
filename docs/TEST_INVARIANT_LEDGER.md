@@ -1480,5 +1480,6 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | `mock-review-roster-status.test.mjs`: the status cell, its labels and who can be released | V "shows the review status of each row, whatever the claim flag says" and "releases only the reviewed rows…" |
 | `mock-review-roster-status.test.mjs`: `.mrr-status.is-released` in the stylesheet | F: a released row has its own colour |
 | `mock-roster-retest-picker.test.mjs`: the release button's source has no `EssayId` | V "releases only the reviewed rows, with or without an essay, after a question" |
+| `mock-roster-retest-picker.test.mjs`: the bulk-release dialog source matches `Công bố ${...} kết quả?` and `cần quy trình thu hồi riêng` (mục 845 · D-1071) | V "releases only the reviewed rows, with or without an essay, after a question" opens the dialog, checks `Công bố 1 kết quả?` and the new copy (`Sau khi công bố, ứng dụng chưa có chỗ sửa điểm. Hãy xem lại band trước khi bấm.`), and asserts no `thu hồi` wording |
 | `mock-cockpit-consolidation.test.mjs`: `{!embedded && <>` for `mock-reviews` | V "drops the page header and the steps only inside the console frame" |
 | `back-nav-origin.test.mjs`: the back control's `<a className="adm-btn-secondary">` markup | V "prints only a settled result, and names the skills to sit again" checks the rendered link and its address |
