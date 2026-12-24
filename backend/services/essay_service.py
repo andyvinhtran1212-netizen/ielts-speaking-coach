@@ -244,12 +244,19 @@ def _owns_job(job_id: str, attempt_no: int) -> bool:
         return True
 
 
+_REQUEUE_TASKS: set[asyncio.Task[Any]] = set()
+_LOGGED_UNPROVEN_JOBS: set[str] = set()
+
+
 def _schedule_requeue(
     essay_id: str, job_id: str, *, delay: float, restore_status: str | None,
 ) -> None:
     """Fire-and-forget a backed-off re-run of the BG grader (same job row, so the
     attempt counter keeps climbing toward the fallback threshold). Split out as a
-    seam so tests can assert requeue intent without scheduling a real task."""
+    seam so tests can assert requeue intent without scheduling a real task.
+
+    Holds a strong task reference until completion so Python GC cannot collect
+    the pending task mid-flight (Mục 856 · Nhánh 3)."""
     async def _run() -> None:
         try:
             await asyncio.sleep(delay)
@@ -258,7 +265,9 @@ def _schedule_requeue(
             )
         except Exception:  # noqa: BLE001 — a requeue crash must not kill the loop
             logger.exception("[grade %s] requeue run failed", essay_id)
-    asyncio.create_task(_run())
+    task = asyncio.create_task(_run())
+    _REQUEUE_TASKS.add(task)
+    task.add_done_callback(_REQUEUE_TASKS.discard)
 
 
 _UNSET = object()
@@ -753,17 +762,18 @@ def _settle_writing_credit_after_grade(
     essay_id: str,
     *,
     is_self_practice_hint: Optional[bool] = None,
-) -> None:
+) -> bool:
     """After every grade write: commit the essay's open hold, then deliver an
     ``ai_instant`` essay at once. Already-submitted self-practice ``ai_instant``
     essays still auto-deliver even when credit metering or the self-practice
     intake flag is off (WRITINGSELF-0106).
-    Never raises: the grade is already saved and a settle error must not fail it."""
+    Never raises: the grade is already saved and a settle error must not fail it.
+    Returns False when it stopped on an error, so the reaper can try again."""
     try:
         metering_on = credits._metering_on_or_unknown()
         if not metering_on:
             if is_self_practice_hint is False:
-                return
+                return True
             if is_self_practice_hint is None:
                 try:
                     sp_rows = (
@@ -773,10 +783,10 @@ def _settle_writing_credit_after_grade(
                 except Exception as exc:
                     from services.writing_self_practice import is_missing_column_error
                     if is_missing_column_error(exc, "is_self_practice"):
-                        return
+                        return True
                     raise
                 if not sp_rows or not sp_rows[0].get("is_self_practice"):
-                    return
+                    return True
         else:
             credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
 
@@ -795,11 +805,13 @@ def _settle_writing_credit_after_grade(
                         essay_id,
                         sitting_id,
                     )
-                    return
+                    return True
             if credits.deliver_writing_essay_instant(essay_id) == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
+        return False
+    return True
 
 
 # ── GV-1b: grading-version budget + orphan helpers ───────────────────
@@ -2131,6 +2143,84 @@ def _reap_failed_self_practice_quota_sync(page_size: int = 100, max_releases: in
         offset += page_size
 
 
+def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
+    """Mục 856 · Nhánh 3: reconcile an overdue queued/running job whose essay is
+    already in ('graded', 'reviewed', 'delivered').
+
+    Only acts when the base table ``writing_feedback`` contains a row with the
+    exact ``essay_id`` and ``provenance->>job_id == job_id``. Unproven jobs are
+    logged once per job_id and left untouched. Performs all idempotent post-grade
+    steps BEFORE closing ``writing_jobs`` via CAS so a crash mid-recovery stays
+    eligible on the next sweep."""
+    job_id = str(job["id"])
+    essay_id = str(job["essay_id"])
+    essay_status = essay.get("status")
+
+    # version-management: base table (the view hides a version not yet current).
+    fb_rows = (
+        supabase_admin.table("writing_feedback")
+        .select("version, parent_version")
+        .eq("essay_id", essay_id)
+        .eq("provenance->>job_id", job_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not fb_rows:
+        if job_id not in _LOGGED_UNPROVEN_JOBS:
+            _LOGGED_UNPROVEN_JOBS.add(job_id)
+            logger.warning(
+                "[writing-reaper] skipping unproven job=%s on %s essay=%s",
+                job_id, essay_status, essay_id,
+            )
+        return False
+
+    version = fb_rows[0]["version"]
+    parent_version = fb_rows[0].get("parent_version")
+
+    # Advance current_version ONLY when it still equals this feedback's parent_version.
+    ptr_q = (
+        supabase_admin.table("writing_essays")
+        .update({"current_version": version})
+        .eq("id", essay_id)
+    )
+    if parent_version is None:
+        ptr_q = ptr_q.is_("current_version", "null")
+    else:
+        ptr_q = ptr_q.eq("current_version", parent_version)
+    ptr_q.execute()
+
+    # Idempotent post-grade steps BEFORE closing the job.
+    writing_assignment_status_sync.mark_assignment_graded(essay_id)
+    # No hint: the settle reads ``is_self_practice`` itself and copes with an
+    # environment that has not applied migration 515.
+    if not _settle_writing_credit_after_grade(essay_id):
+        return False                              # job stays open for the next sweep
+    # Create instructor review ONLY while the essay is still 'graded'
+    # (never re-queue a 'reviewed' or 'delivered' essay).
+    if essay.get("grading_tier") == GradingTier.INSTRUCTOR.value and essay_status == "graded":
+        # A failure propagates to the sweep's per-job handler: the job stays open
+        # and is retried. Closing it here would lose the review row for good.
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.create_review(UUID(essay_id))
+
+    # Close writing_jobs LAST under CAS matching the snapshot read by the reaper.
+    attempt_no = int(job.get("attempt_count") or 0)
+    close_q = (
+        supabase_admin.table("writing_jobs")
+        .update({"status": "completed", "completed_at": _now()})
+        .eq("id", job_id)
+    )
+    if job.get("status"):
+        close_q = close_q.eq("status", job["status"])
+    if job.get("attempt_count") is not None:
+        close_q = close_q.eq("attempt_count", attempt_no)
+    if "started_at" in job:
+        close_q = _apply_started_at_filter(close_q, job.get("started_at"))
+    close_res = close_q.execute()
+    return bool(close_res.data or [])
+
+
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     """Recover grading jobs orphaned by a process death (Railway restart / OOM /
     hard timeout). A BG task killed mid-grade leaves the job 'running'/'queued'
@@ -2201,7 +2291,8 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     and bool(essay.get("error_message"))
                 )
             )
-            if not is_recoverable_inflight and not is_interrupted_terminal:
+            is_restorable_done = essay_status in _RESTORABLE_STATUSES and not is_interrupted_terminal
+            if not is_recoverable_inflight and not is_interrupted_terminal and not is_restorable_done:
                 summary["skipped"] += 1          # resolved between query and now
                 continue
             # Precise staleness on the latest claim time (started_at, refreshed on
@@ -2212,6 +2303,15 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             cutoff = deep_cutoff if essay.get("grading_tier") == "deep" else std_cutoff
             if claim_ts and claim_ts > cutoff:
                 summary["skipped"] += 1          # claimed recently — not stuck yet
+                continue
+
+            if is_restorable_done:
+                reconciled = await asyncio.to_thread(_reconcile_completed_job_sync, job, essay)
+                if not reconciled:
+                    summary["skipped"] += 1
+                    continue
+                observed_essays.add(essay_id)
+                summary["completed_reconciled"] = summary.get("completed_reconciled", 0) + 1
                 continue
 
             attempt_no = int(job.get("attempt_count") or 0)
