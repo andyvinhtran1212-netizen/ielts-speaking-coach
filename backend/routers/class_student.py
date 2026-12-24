@@ -455,7 +455,7 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
     return essays, bands
 
 
-def _visible_writing_gives(student_id: str, cohort_ids: list[str],
+def _visible_writing_gives(student_id: str, cohort_ids: list[str] | None,
                            now: datetime) -> tuple[list, bool]:
     """The student's cohort writing gives, shaped like class-ledger rows.
 
@@ -469,20 +469,25 @@ def _visible_writing_gives(student_id: str, cohort_ids: list[str],
 
     OUTSTANDING WORK IS NEVER CAPPED (same rule as `_visible_assignments`);
     finished gives are capped to the newest `_MAX_HISTORY`.
+
+    ``cohort_ids=None`` reads the gives made to this learner personally
+    (``cohort_id IS NULL``), which belong to no class.
     """
-    if not cohort_ids:
+    if cohort_ids is not None and not cohort_ids:
         return [], False
+
+    def in_scope(q):
+        return q.is_("cohort_id", "null") if cohort_ids is None else q.in_("cohort_id", cohort_ids)
+
     try:
         outstanding = _paged_items_of(
             "writing_assignments",
-            lambda q: (q.eq("student_id", student_id)
-                       .in_("cohort_id", cohort_ids)
-                       .is_("submitted_at", "null")),
+            lambda q: in_scope(q.eq("student_id", student_id)).is_("submitted_at", "null"),
             _WRITING_GIVE_COLUMNS,
         )
         history = (
-            supabase_admin.table("writing_assignments").select(_WRITING_GIVE_COLUMNS)
-            .eq("student_id", student_id).in_("cohort_id", cohort_ids)
+            in_scope(supabase_admin.table("writing_assignments").select(_WRITING_GIVE_COLUMNS)
+                     .eq("student_id", student_id))
             .not_.is_("submitted_at", "null")
             .order("submitted_at", desc=True).limit(_MAX_HISTORY).execute().data
         ) or []

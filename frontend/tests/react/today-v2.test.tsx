@@ -852,3 +852,13 @@ it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and fr
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });
+
+// WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
+  mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
+    ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
+  const work = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(within(work).getByText('Bài rieng')).toBeTruthy();
+  const all = [...document.querySelectorAll('section')];
+  expect(all.indexOf(work as HTMLElement)).toBeLessThan(all.length - 1);
+});
