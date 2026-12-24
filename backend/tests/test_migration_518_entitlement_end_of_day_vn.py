@@ -60,6 +60,20 @@ def _squash(sql: str) -> str:
     )
 
 
+_USER_CHANGED = "ERRCODE = '{}', MESSAGE = 'order_confirm_user_changed'"
+
+
+def _with_app_errcode(def_384: str) -> str:
+    """384's confirm body with the one intended change besides the expiry: P0001.
+
+    PostgREST 14 retries SQLSTATE 40001 without end, so 518 and its rollback
+    both raise P0001 there; the rollback must not bring 40001 back.
+    """
+    old = _USER_CHANGED.format("40001")
+    assert def_384.count(old) == 1
+    return def_384.replace(old, _USER_CHANGED.format("P0001"))
+
+
 async def _snapshot_fn(con: asyncpg.Connection, schema: str, sig: str) -> dict:
     row = await con.fetchrow(
         """SELECT p.oid,
@@ -223,7 +237,7 @@ async def test_pg_get_functiondef_and_privileges_diff_only_on_expiry_expressions
             ),
         ],
     )
-    assert _squash(confirm_unwrapped) == _squash(before[TARGET_RPCS[0]]["def"])
+    assert _squash(confirm_unwrapped) == _squash(_with_app_errcode(before[TARGET_RPCS[0]]["def"]))
 
     grant_unwrapped = strip_exact(
         after[TARGET_RPCS[1]]["def"],
@@ -393,12 +407,15 @@ async def test_access_code_activation_and_rollback_fidelity(db: Harness518):
     e3 = await db.con.fetchrow("SELECT * FROM entitlements WHERE source = 'access_code' AND source_ref = $1", c3)
     assert e3["expires_at"] is None
 
-    # Rollback restores exact pre-518 definitions, drops helper, and leaves existing entitlements untouched.
+    # Rollback restores the pre-518 definitions (confirm keeps P0001), drops helper, and leaves existing entitlements untouched.
     await db.rollback_518()
     assert await db.con.fetchval("SELECT to_regprocedure($1)", f"{db.schema}.{HELPER_FN}") is None
     after_rb = {sig: await _snapshot_fn(db.con, db.schema, sig) for sig in ALL_TARGET_FNS}
     for sig in ALL_TARGET_FNS:
-        assert _squash(after_rb[sig]["def"]) == _squash(before[sig]["def"])
+        expected = before[sig]["def"]
+        if sig == TARGET_RPCS[0]:
+            expected = _with_app_errcode(expected)
+        assert _squash(after_rb[sig]["def"]) == _squash(expected)
         assert after_rb[sig]["prosecdef"] == before[sig]["prosecdef"]
         assert after_rb[sig]["proconfig"] == before[sig]["proconfig"]
         assert after_rb[sig]["svc_exec"] == before[sig]["svc_exec"]
