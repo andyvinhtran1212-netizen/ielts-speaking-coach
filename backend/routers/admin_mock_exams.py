@@ -236,6 +236,10 @@ class AdminExamPickerRow(BaseModel):
     test_id: str | None = None
     task_type: str | None = None
     is_public: bool | None = None
+    part: int | None = None
+    active_question_count: int | None = None
+    required_question_count: int | None = None
+    eligible: bool | None = None
 
 
 class AdminExamPickerPage(BaseModel):
@@ -424,7 +428,10 @@ async def available_reading_tests(authorization: str | None = Header(default=Non
 
 @router.get("/picker", response_model=AdminExamPickerPage)
 async def exam_picker_page(
-    kind: Literal["reading", "listening", "writing-task1", "writing-task2"],
+    kind: Literal[
+        "reading", "listening", "writing-task1", "writing-task2",
+        "speaking-part1", "speaking-part2", "speaking-part3",
+    ],
     q: str = Query(default="", max_length=100),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -461,6 +468,8 @@ async def create_exam(body: ExamCreate, authorization: str | None = Header(defau
         return created
     except svc.DuplicateExamCodeError as e:
         raise HTTPException(409, str(e))
+    except svc.SpeakingLibraryUnavailableError as e:
+        raise HTTPException(503, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -480,6 +489,8 @@ async def update_exam(
         return await _assignment_write(exam_id, svc.admin_update_exam, exam_id, patch, admin["id"])
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
+    except svc.SpeakingLibraryUnavailableError as e:
+        raise HTTPException(503, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
 

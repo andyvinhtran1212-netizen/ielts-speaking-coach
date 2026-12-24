@@ -56,6 +56,23 @@ function modeOf(raw) {
 }
 
 /** One admin list row, or null when it is outside the contract. */
+function parseSpeakingPaper(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { part1Ids: ['', '', ''], part2Id: '', part3Id: '', part1Titles: ['', '', ''], part2Title: '', part3Title: '' };
+  }
+  const idOf = (entry) => (entry && typeof entry === 'object' ? text(entry.topic_id || entry.id) : '');
+  const titleOf = (entry) => (typeof entry === 'string' ? text(entry) : (entry && typeof entry === 'object' ? text(entry.title || entry.topic) : ''));
+  const p1 = Array.isArray(raw.part1) ? raw.part1 : [];
+  return {
+    part1Ids: [idOf(p1[0]), idOf(p1[1]), idOf(p1[2])],
+    part2Id: idOf(raw.part2),
+    part3Id: idOf(raw.part3),
+    part1Titles: [titleOf(p1[0]), titleOf(p1[1]), titleOf(p1[2])],
+    part2Title: titleOf(raw.part2),
+    part3Title: titleOf(raw.part3),
+  };
+}
+
 export function normalizeOrgExam(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = text(raw.id);
@@ -81,6 +98,8 @@ export function normalizeOrgExam(raw) {
     writingTask2PromptId: text(raw.writing_task2_prompt_id),
     hasSpeakingPaper: Boolean(raw.speaking_topic_set && typeof raw.speaking_topic_set === 'object'
       && !Array.isArray(raw.speaking_topic_set) && Object.keys(raw.speaking_topic_set).length),
+    speakingPaper: parseSpeakingPaper(raw.speaking_topic_set),
+    hasSittings: Boolean(raw.has_sittings || (Number.isFinite(raw.sitting_count) && raw.sitting_count > 0)),
     // Listening seat clock from the server (audio + buffer); null = no paper or unread.
     listeningSeconds: int(raw.listening_seconds),
     readingMinutes: Number.isInteger(raw.reading_minutes) && raw.reading_minutes > 0 ? raw.reading_minutes : 60,
@@ -190,6 +209,9 @@ export function formFromExam(exam) {
     readingTestId: exam?.readingTestId || '',
     writingTask1PromptId: exam?.writingTask1PromptId || '',
     writingTask2PromptId: exam?.writingTask2PromptId || '',
+    speakingPart1Ids: exam?.speakingPaper ? [...exam.speakingPaper.part1Ids] : ['', '', ''],
+    speakingPart2Id: exam?.speakingPaper?.part2Id || '',
+    speakingPart3Id: exam?.speakingPaper?.part3Id || '',
     mode: exam?.mode || 'live',
     startsAt: isoToVnLocal(exam?.startsAt),
     openFrom: isoToVnLocal(exam?.openFrom),
@@ -224,6 +246,35 @@ export function toggleSkill(skills, skill) {
   return SKILLS.filter((s) => next.includes(s));
 }
 
+export function validateSpeakingTopicSelection(form) {
+  if (!form?.skills?.includes('speaking')) return { ok: true, value: null };
+  const p1 = (Array.isArray(form.speakingPart1Ids) ? form.speakingPart1Ids : ['', '', '']).map(text);
+  const p2 = text(form.speakingPart2Id);
+  const p3 = text(form.speakingPart3Id);
+  const chosen = [...p1, p2, p3].filter(Boolean);
+  if (!chosen.length) return { ok: true, value: null };
+  if (p1.filter(Boolean).length !== 3) {
+    return { ok: false, error: 'Chọn đủ 3 chủ đề khác nhau cho Speaking Part 1 (mỗi chủ đề cần 3 câu).' };
+  }
+  if (new Set(p1).size !== 3) {
+    return { ok: false, error: 'Ba chủ đề Speaking Part 1 phải khác nhau.' };
+  }
+  if (!p2) {
+    return { ok: false, error: 'Chọn 1 chủ đề cho Speaking Part 2 (cần 1 câu).' };
+  }
+  if (!p3) {
+    return { ok: false, error: 'Chọn 1 chủ đề cho Speaking Part 3 (cần 5 câu).' };
+  }
+  return {
+    ok: true,
+    value: {
+      part1: p1.map((topic_id) => ({ topic_id })),
+      part2: { topic_id: p2 },
+      part3: { topic_id: p3 },
+    },
+  };
+}
+
 function examFields(form) {
   const has = (skill) => form.skills.includes(skill);
   return {
@@ -256,11 +307,14 @@ export function newExamCode(now = Date.now(), random = Math.random) {
 export function buildCreateBody(form, code, step = 'papers') {
   if (!form.title.trim()) return { ok: false, error: 'Nhập tên kỳ thi trước khi lưu nháp.' };
   if (!form.skills.length) return { ok: false, error: 'Chọn ít nhất một kỹ năng.' };
+  const speakingCheck = validateSpeakingTopicSelection(form);
+  if (!speakingCheck.ok) return speakingCheck;
   const fields = examFields(form);
   const body = { code, private_content_copy: true, draft_state: { step } };
   for (const [key, value] of Object.entries(fields)) {
     if (value !== null) body[key] = value;
   }
+  if (speakingCheck.value) body.speaking_topic_set = speakingCheck.value;
   if (body.listening_test_id) body.listening_is_public = false;
   if (body.reading_test_id) body.reading_is_public = false;
   return { ok: true, value: body };
@@ -274,6 +328,8 @@ export function buildCreateBody(form, code, step = 'papers') {
 export function buildPatchBody(form, exam, step) {
   if (!form.title.trim()) return { ok: false, error: 'Tên kỳ thi không được để trống.' };
   if (!form.skills.length) return { ok: false, error: 'Chọn ít nhất một kỹ năng.' };
+  const speakingCheck = validateSpeakingTopicSelection(form);
+  if (!speakingCheck.ok) return speakingCheck;
   const stored = examFields(formFromExam(exam));
   const next = examFields(form);
   const active = [
@@ -292,6 +348,12 @@ export function buildPatchBody(form, exam, step) {
   for (const [key, value] of Object.entries(next)) {
     const same = Array.isArray(value) ? JSON.stringify(value) === JSON.stringify(stored[key]) : value === stored[key];
     if (!same && value !== null) body[key] = value;
+  }
+  if (speakingCheck.value) {
+    const storedSpk = validateSpeakingTopicSelection(formFromExam(exam)).value;
+    if (JSON.stringify(speakingCheck.value) !== JSON.stringify(storedSpk)) {
+      body.speaking_topic_set = speakingCheck.value;
+    }
   }
   if (step && step !== exam.draftStep) body.draft_state = { step };
   return { ok: true, value: body };

@@ -3246,12 +3246,136 @@ def _guard_listening_attachment(payload):
         _guard_listening_scoring(payload["listening_test_id"])
 
 
+class SpeakingLibraryUnavailableError(RuntimeError):
+    """Raised when reading topics/topic_questions fails during Speaking snapshotting."""
+
+
+_SPEAKING_PART_REQUIREMENTS = {
+    "speaking-part1": (1, 3),
+    "speaking-part2": (2, 1),
+    "speaking-part3": (3, 5),
+}
+
+
+def _escape_ilike_literal(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _snapshot_one_speaking_topic(spec: Any, part: int, required: int) -> dict:
+    """Resolve one active Speaking topic and snapshot its first ``required`` active questions."""
+    topic_id = _topic_entry_id(spec)
+    title = _topic_entry_title(spec)
+    if not topic_id and not title:
+        raise ValueError(f"Thiếu chủ đề Speaking Part {part}.")
+
+    try:
+        q = supabase_admin.table("topics").select("id, title, part, is_active").eq("part", part).eq("is_active", True)
+        if topic_id:
+            q = q.eq("id", topic_id)
+        else:
+            q = q.ilike("title", _escape_ilike_literal(title)).order("id")
+        t_rows = (q.limit(1).execute()).data or []
+    except Exception as exc:
+        logger.error("[mock-exam] speaking topic lookup failed part=%s: %s", part, exc, exc_info=True)
+        raise SpeakingLibraryUnavailableError("Không đọc được kho chủ đề Speaking lúc này. Vui lòng thử lại.") from exc
+
+    if not t_rows:
+        label = title or topic_id
+        raise ValueError(f"Chủ đề Speaking Part {part} ({label}) không tồn tại hoặc đang tắt.")
+    topic_row = t_rows[0]
+    resolved_id = str(topic_row["id"])
+    resolved_title = str(topic_row.get("title") or title).strip()
+
+    try:
+        lib_rows = (
+            supabase_admin.table("topic_questions")
+            .select("id, question_text, question_type, cue_card_bullets, cue_card_reflection, order_num")
+            .eq("topic_id", resolved_id)
+            .eq("part", part)
+            .eq("is_active", True)
+            .order("order_num")
+            .order("id")
+            .execute()
+        ).data or []
+    except Exception as exc:
+        logger.error("[mock-exam] speaking questions lookup failed topic=%s part=%s: %s", resolved_id, part, exc, exc_info=True)
+        raise SpeakingLibraryUnavailableError("Không đọc được kho câu hỏi Speaking lúc này. Vui lòng thử lại.") from exc
+
+    if len(lib_rows) < required:
+        raise ValueError(
+            f"Chủ đề Part {part} \"{resolved_title}\" chỉ có {len(lib_rows)} trên {required} câu hỏi đang bật."
+        )
+
+    snapped = []
+    for row in lib_rows[:required]:
+        q_text = str(row.get("question_text") or "").strip()
+        if not q_text:
+            raise ValueError(f"Chủ đề Part {part} \"{resolved_title}\" có câu hỏi trống.")
+        snapped.append({
+            "id": str(row["id"]),
+            "question_text": q_text,
+            "question_type": row.get("question_type") or ("cuecard" if part == 2 else ("discussion" if part == 3 else "personal")),
+            "cue_card_bullets": row.get("cue_card_bullets"),
+            "cue_card_reflection": row.get("cue_card_reflection"),
+        })
+    return {"topic_id": resolved_id, "title": resolved_title, "questions": snapped}
+
+
+def snapshot_speaking_topic_set(raw_topic_set: Any) -> dict:
+    """Validate and snapshot 3 distinct Part 1 topics (×3), Part 2 (×1), and Part 3 (×5).
+
+    Empty dict passes through unchanged (exam without Speaking paper yet).
+    Raises ValueError on missing/duplicate/insufficient topics, and
+    SpeakingLibraryUnavailableError (mapped to 503) on any DB read failure.
+    """
+    if not raw_topic_set:
+        return {}
+    if not isinstance(raw_topic_set, dict):
+        raise ValueError("speaking_topic_set phải là object JSON.")
+
+    raw_p1 = raw_topic_set.get("part1")
+    if not isinstance(raw_p1, list) or len(raw_p1) != 3:
+        raise ValueError("Cần chọn đúng 3 chủ đề khác nhau cho Speaking Part 1 (mỗi chủ đề 3 câu).")
+    p2_raw = raw_topic_set.get("part2")
+    if not p2_raw:
+        raise ValueError("Cần chọn 1 chủ đề cho Speaking Part 2 (1 câu).")
+
+    p1_snaps = [_snapshot_one_speaking_topic(spec, 1, 3) for spec in raw_p1]
+    p1_ids = [s["topic_id"] for s in p1_snaps]
+    if len(set(p1_ids)) != 3:
+        raise ValueError("Ba chủ đề Speaking Part 1 phải khác nhau.")
+
+    p2_snap = _snapshot_one_speaking_topic(p2_raw, 2, 1)
+    p3_raw = raw_topic_set.get("part3") or {"title": p2_snap["title"]}
+    p3_snap = _snapshot_one_speaking_topic(p3_raw, 3, 5)
+
+    return {
+        "version": 1,
+        "part1": p1_snaps,
+        "part2": p2_snap,
+        "part3": p3_snap,
+    }
+
+
+def _exam_has_sittings(exam_id: str) -> bool:
+    resp = (
+        supabase_admin.table("mock_exam_sittings")
+        .select("id")
+        .eq("mock_exam_id", str(exam_id))
+        .limit(1)
+        .execute()
+    )
+    return bool(resp.data)
+
+
 def admin_create_exam(payload: dict, created_by: str) -> dict:
     _guard_listening_attachment(payload)
     row = {k: v for k, v in payload.items()
            if k in _EXAM_WRITABLE and k not in _EXAM_445_FIELDS}
     if not row.get("code") or not row.get("title"):
         raise ValueError("code và title là bắt buộc.")
+    if row.get("speaking_topic_set"):
+        row["speaking_topic_set"] = snapshot_speaking_topic_set(row["speaking_topic_set"])
     for field in ("reading_is_public", "listening_is_public"):
         if payload.get(field) is not None:
             row[field] = bool(payload[field])
@@ -3291,6 +3415,11 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     upd = {k: v for k, v in patch.items() if k in _EXAM_WRITABLE}
     if not upd:
         raise ValueError("Không có trường hợp lệ để cập nhật.")
+    if "speaking_topic_set" in upd:
+        if _exam_has_sittings(exam_id):
+            raise ValueError("Đề đã có người thi, không thể đổi đề Speaking.")
+        if upd["speaking_topic_set"]:
+            upd["speaking_topic_set"] = snapshot_speaking_topic_set(upd["speaking_topic_set"])
     current: Optional[dict] = None
     readiness_fields = {
         "status", "listening_test_id", "reading_test_id",
@@ -5859,8 +5988,61 @@ def admin_available_reading_tests() -> list[dict]:
     return res.data or []
 
 
+def _admin_speaking_picker_page(part: int, required: int, search: str, limit: int, offset: int) -> dict:
+    """List ALL active Speaking topics for a Part with question counts (never hides short ones)."""
+    q = (
+        supabase_admin.table("topics")
+        .select("id, title, part, is_active")
+        .eq("part", part)
+        .eq("is_active", True)
+    )
+    if search:
+        q = q.ilike("title", f"%{_escape_ilike_literal(search)}%")
+    topic_rows = (q.order("title").order("id").execute()).data or []
+    topic_ids = [str(r["id"]) for r in topic_rows if r.get("id")]
+    counts: dict[str, int] = {}
+    if topic_ids:
+        for i in range(0, len(topic_ids), 200):
+            chunk = topic_ids[i:i + 200]
+            q_rows = (
+                supabase_admin.table("topic_questions")
+                .select("topic_id")
+                .eq("part", part)
+                .eq("is_active", True)
+                .in_("topic_id", chunk)
+                .execute()
+            ).data or []
+            for qr in q_rows:
+                tid = str(qr.get("topic_id") or "")
+                if tid:
+                    counts[tid] = counts.get(tid, 0) + 1
+    items = []
+    for row in topic_rows:
+        tid = str(row["id"])
+        cnt = counts.get(tid, 0)
+        items.append({
+            "id": tid,
+            "title": str(row.get("title") or "").strip() or "Chủ đề chưa có tên",
+            "part": part,
+            "active_question_count": cnt,
+            "required_question_count": required,
+            "eligible": cnt >= required,
+        })
+    items.sort(key=lambda r: (not r["eligible"], r["title"].lower(), r["id"]))
+    return {
+        "items": items[offset:offset + limit],
+        "total": len(items),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> dict:
     """Page the canonical published/active source, before the UI selects it."""
+    if kind in _SPEAKING_PART_REQUIREMENTS:
+        part, required = _SPEAKING_PART_REQUIREMENTS[kind]
+        return _admin_speaking_picker_page(part, required, search, limit, offset)
+
     from services.pg_search import ilike_or_filter
 
     if kind == "reading":

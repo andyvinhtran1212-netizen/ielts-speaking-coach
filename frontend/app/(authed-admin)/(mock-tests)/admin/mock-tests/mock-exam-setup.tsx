@@ -45,6 +45,14 @@ type AudiencePatch = Partial<components['schemas']['AudiencePatch']>;
 type StepId = import('@/lib/mock-exam-org-model.mjs').SetupStepId;
 type ApiError = Error & { status?: number; code?: string | null; detail?: unknown };
 type PickerKind = 'listening' | 'reading' | 'writing-task1' | 'writing-task2';
+type SpeakingTopicRow = {
+  id: string;
+  title: string;
+  part?: number;
+  active_question_count?: number;
+  required_question_count?: number;
+  eligible?: boolean;
+};
 type PickerRow = { id: string; title?: string; test_id?: string; task_type?: string; full_audio_duration_seconds?: number | null };
 type Cohort = { id: string; name: string; is_active?: boolean };
 type Student = { id: string; full_name: string; student_code?: string; user_id?: string | null };
@@ -54,7 +62,7 @@ const EXAMS_PATH = '/admin/mock-exams';
 const AUDIENCE_PATH = '/admin/mock-exams/{exam_id}/audience';
 const SCHEDULE_FIELDS = [
   'skills', 'exam_mode', 'listening_test_id', 'reading_test_id', 'writing_task1_prompt_id',
-  'writing_task2_prompt_id', 'starts_at', 'open_from', 'open_until',
+  'writing_task2_prompt_id', 'speaking_topic_set', 'starts_at', 'open_from', 'open_until',
 ];
 
 function stepHref(examId: string | null, step: StepId) {
@@ -99,6 +107,148 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
         </select>
       </label>
       {error && <span className={styles.help} role="alert">Không tải được kho đề: {error}</span>}
+    </div>
+  );
+}
+
+function SpeakingPaperPicker({
+  form,
+  locked,
+  onChange,
+}: {
+  form: Form;
+  locked: boolean;
+  onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
+}) {
+  const [p1Rows, setP1Rows] = useState<SpeakingTopicRow[]>([]);
+  const [p2Rows, setP2Rows] = useState<SpeakingTopicRow[]>([]);
+  const [p3Rows, setP3Rows] = useState<SpeakingTopicRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let dead = false;
+    const load = async () => {
+      try {
+        const [r1, r2, r3] = await Promise.all([
+          window.api.get<{ items?: SpeakingTopicRow[] }>('/admin/mock-exams/picker?kind=speaking-part1&limit=100&offset=0'),
+          window.api.get<{ items?: SpeakingTopicRow[] }>('/admin/mock-exams/picker?kind=speaking-part2&limit=100&offset=0'),
+          window.api.get<{ items?: SpeakingTopicRow[] }>('/admin/mock-exams/picker?kind=speaking-part3&limit=100&offset=0'),
+        ]);
+        if (dead) return;
+        setP1Rows(Array.isArray(r1?.items) ? r1.items : []);
+        setP2Rows(Array.isArray(r2?.items) ? r2.items : []);
+        setP3Rows(Array.isArray(r3?.items) ? r3.items : []);
+        setError(null);
+      } catch (caught) {
+        if (!dead) setError(messageOf(caught));
+      }
+    };
+    void load();
+    return () => { dead = true; };
+  }, []);
+
+  const renderOptions = (rows: SpeakingTopicRow[], required: number, excludeIds: Set<string> = new Set()) => (
+    rows.map((row) => {
+      const count = row.active_question_count ?? 0;
+      const req = row.required_question_count ?? required;
+      const enough = row.eligible !== false && count >= req;
+      const duplicated = excludeIds.has(row.id);
+      const label = enough
+        ? `${row.title} (${count} câu)`
+        : `${row.title} — có ${count} trên ${req} câu`;
+      return (
+        <option key={row.id} value={row.id} disabled={!enough || duplicated}>
+          {label}
+        </option>
+      );
+    })
+  );
+
+  const emptyNotice = (rows: SpeakingTopicRow[], part: 1 | 2 | 3, required: number) => {
+    const hasEnough = rows.some((row) => (row.eligible !== false) && (row.active_question_count ?? 0) >= required);
+    if (hasEnough) return null;
+    return (
+      <span className={styles.help}>
+        Chưa có chủ đề nào đủ câu cho phần này (cần {required} câu).{' '}
+        <a href={`/admin/speaking/topics?part=${part}`}>Mở kho chủ đề Part {part}</a>
+      </span>
+    );
+  };
+
+  const p1Ids = Array.isArray(form.speakingPart1Ids) ? form.speakingPart1Ids : ['', '', ''];
+  const handleP2Change = (nextP2Id: string) => {
+    const patch: Partial<Pick<Form, 'speakingPart2Id' | 'speakingPart3Id'>> = { speakingPart2Id: nextP2Id };
+    const picked = p2Rows.find((r) => r.id === nextP2Id);
+    if (picked) {
+      const currentP3 = p3Rows.find((r) => r.id === form.speakingPart3Id);
+      const prevP2 = p2Rows.find((r) => r.id === form.speakingPart2Id);
+      const shouldPrefill = !form.speakingPart3Id || (
+        currentP3 && prevP2 && currentP3.title.trim().toLowerCase() === prevP2.title.trim().toLowerCase()
+      );
+      if (shouldPrefill) {
+        const matchingP3 = p3Rows.find(
+          (r) => r.title.trim().toLowerCase() === picked.title.trim().toLowerCase()
+            && r.eligible !== false
+            && (r.active_question_count ?? 0) >= 5,
+        );
+        if (matchingP3) patch.speakingPart3Id = matchingP3.id;
+      }
+    }
+    onChange(patch);
+  };
+
+  return (
+    <div className={styles.section} data-speaking-paper-picker="">
+      <p className={styles.help}>
+        <strong>Speaking</strong> · Chủ đề lấy từ kho luyện chung, học viên có thể đã luyện câu này.
+        {locked ? ' Đề đã có người thi nên không đổi được.' : ''}
+      </p>
+      {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
+      {[0, 1, 2].map((idx) => {
+        const otherSelected = new Set(p1Ids.filter((id, i) => i !== idx && Boolean(id)));
+        return (
+          <label key={idx} className={styles.field}>
+            <span>Speaking Part 1 · chủ đề {idx + 1} (cần 3 câu)</span>
+            <select
+              value={p1Ids[idx] || ''}
+              disabled={locked}
+              onChange={(event) => {
+                const next = [...p1Ids];
+                next[idx] = event.target.value;
+                onChange({ speakingPart1Ids: next });
+              }}
+            >
+              <option value="">Chưa chọn</option>
+              {renderOptions(p1Rows, 3, otherSelected)}
+            </select>
+          </label>
+        );
+      })}
+      {emptyNotice(p1Rows, 1, 3)}
+      <label className={styles.field}>
+        <span>Speaking Part 2 (cần 1 câu)</span>
+        <select
+          value={form.speakingPart2Id || ''}
+          disabled={locked}
+          onChange={(event) => handleP2Change(event.target.value)}
+        >
+          <option value="">Chưa chọn</option>
+          {renderOptions(p2Rows, 1)}
+        </select>
+      </label>
+      {emptyNotice(p2Rows, 2, 1)}
+      <label className={styles.field}>
+        <span>Speaking Part 3 (cần 5 câu)</span>
+        <select
+          value={form.speakingPart3Id || ''}
+          disabled={locked}
+          onChange={(event) => onChange({ speakingPart3Id: event.target.value })}
+        >
+          <option value="">Chưa chọn</option>
+          {renderOptions(p3Rows, 5)}
+        </select>
+      </label>
+      {emptyNotice(p3Rows, 3, 5)}
     </div>
   );
 }
@@ -376,9 +526,11 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           {skillsOn.includes('writing') && <PaperPicker kind="writing-task1" label="Writing Task 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
           {skillsOn.includes('writing') && <PaperPicker kind="writing-task2" label="Writing Task 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
           {skillsOn.includes('speaking') && (
-            <p className={styles.help}>
-              Speaking: {exam?.hasSpeakingPaper ? 'đã có đề Speaking.' : 'chưa chọn được đề Speaking ở trang này. Bỏ Speaking khỏi kỹ năng dự thi để lên lịch, hoặc chờ phần chọn đề Speaking.'}
-            </p>
+            <SpeakingPaperPicker
+              form={form}
+              locked={Boolean(exam?.hasSittings || (exam && exam.status !== 'draft'))}
+              onChange={(patch) => setForm({ ...form, ...patch })}
+            />
           )}
           <p className={styles.help}>Thứ tự làm bài cố định: Listening → Reading → Writing, Speaking ghi âm sau cùng; kỹ năng không dự thi thì bỏ qua. Đề Listening chỉ lên lịch được khi audio đủ mọi đoạn.</p>
         </section>
