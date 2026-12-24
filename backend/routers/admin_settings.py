@@ -126,6 +126,7 @@ class StarterItem(BaseModel):
     skill: Literal["speaking", "writing", "listening", "reading"]
     value: Optional[dict[str, str]]
     title: Optional[str]
+    kind: Optional[str] = None
     # null when unset, or when the paper could not be read just now.
     available: Optional[bool]
 
@@ -137,6 +138,7 @@ class StarterList(BaseModel):
 class StarterCandidateItem(BaseModel):
     id: str
     title: str
+    kind: Optional[str] = None
 
 
 class StarterCandidateList(BaseModel):

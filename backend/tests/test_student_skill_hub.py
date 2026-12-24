@@ -393,8 +393,8 @@ ST = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 
 def _reading_paper(**over):
-    row = {"id": RT, "test_id": "R-01", "title": "Cambridge 19 Test 1", "status": "published",
-           "exam_only": False, "is_public": True, "public_practice_enabled": True}
+    row = {"id": RT, "test_id": "R-01", "title": "Cambridge 19 Test 1", "test_type": "full",
+           "status": "published", "exam_only": False, "is_public": True, "public_practice_enabled": True}
     return {**row, **over}
 
 
@@ -413,8 +413,43 @@ def test_reading_starter_shows_for_a_first_visit(wire):
     wire["starters"] = {**wire["starters"], "reading": {"test_uuid": RT}}
     out = _run(_DB(_with_starter_papers(_base_tables())), "reading")
     assert out["starter"] == {
-        "title": "Cambridge 19 Test 1", "meta": "Reading · đề đầy đủ", "uses_credit": False,
+        "title": "Cambridge 19 Test 1", "meta": "Reading · Full test", "uses_credit": False,
         "href": "/core-player/launch?surface=reading_exam&test_id=R-01"}
+
+
+@pytest.mark.parametrize("test_type,expected_meta", [
+    ("full", "Listening · Full test"),
+    ("mini", "Listening · Mini test"),
+    ("drill", "Listening · Bài luyện"),
+    ("practice", "Listening · Bài luyện"),
+    ("", "Listening"),
+    ("unknown_type", "Listening"),
+    (None, "Listening"),
+])
+def test_listening_starter_meta_reflects_test_type(wire, test_type, expected_meta):
+    wire["starters"] = {**wire["starters"], "listening": {"test_uuid": RT}}
+    tables = _base_tables()
+    tables["listening_public_practice_catalog"] = [{
+        "id": RT, "title": "Listening Sample", "test_type": test_type, "status": "published",
+        "exam_only": False, "is_public": True, "public_practice_enabled": True,
+        "full_audio_storage_path": "a.mp3", "assembled_audio_storage_path": None,
+    }]
+    out = _run(_DB(tables), "listening")
+    assert out["starter"]["meta"] == expected_meta
+
+
+@pytest.mark.parametrize("test_type,expected_meta", [
+    ("full", "Reading · Full test"),
+    ("mini", "Reading · Mini test"),
+    ("", "Reading"),
+    ("weird", "Reading"),
+])
+def test_reading_starter_meta_reflects_test_type(wire, test_type, expected_meta):
+    wire["starters"] = {**wire["starters"], "reading": {"test_uuid": RT}}
+    tables = _with_starter_papers(_base_tables())
+    tables["reading_public_practice_catalog"] = [_reading_paper(test_type=test_type)]
+    out = _run(_DB(tables), "reading")
+    assert out["starter"]["meta"] == expected_meta
 
 
 def test_starter_is_null_after_the_paper_closes(wire):

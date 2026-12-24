@@ -65,7 +65,7 @@ HISTORY_HREF = {
     "reading": "/reading/test",
 }
 _GRADING_FEATURE = {"speaking": "speaking_grading", "writing": "writing_grading"}
-_TEST_TYPE_LABEL = {"full": "Full test", "mini": "Mini test"}
+from services.learner_starters import TEST_TYPE_LABELS as _TEST_TYPE_LABEL
 _TEST_TYPE_HREF = {
     "listening": {"full": "/listening/tests", "mini": "/listening/mini-test"},
     "reading": {"full": "/reading/test", "mini": "/reading/mini-test"},

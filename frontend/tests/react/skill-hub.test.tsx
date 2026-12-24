@@ -194,7 +194,7 @@ it('a Speaking starter opens its session through POST /sessions (T25s)', async (
 
 it('a Reading starter is a plain link; bad session_params fall back to the link', async () => {
   const view = mount('reading', payload('reading', {
-    starter: { title: 'Reading A', meta: 'Reading · đề đầy đủ', uses_credit: false,
+    starter: { title: 'Reading A', meta: 'Reading · Full test', uses_credit: false,
       href: '/core-player/launch?surface=reading_exam&test_id=R-01',
       session_params: { mode: 'practice', part: 2, topic: 'x' } },
   }));
