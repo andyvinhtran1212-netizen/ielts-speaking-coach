@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -37,6 +38,8 @@ from routers.admin import require_admin
 from services import instructor_workflow, ops_thresholds
 from services.core_attempt_outcomes import observe_writing_batch
 from services.core_writing_observation import note_writing_mutation, observe_writing_partial_failure
+from services.errors import clip_user_value
+from services.essay_regrade_requests import is_delivered_after_request
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +102,7 @@ def _decorate(
             run_committed_essay_query(
                 lambda extra: (
                     supabase_admin.table("writing_essays")
-                    .select(f"id, prompt_text, task_type, status{extra}")
+                    .select(f"id, prompt_text, task_type, status, delivered_at{extra}")
                     .in_("id", essay_ids)
                     .is_("deleted_at", "null")          # exclude soft-deleted from regrade-request list
                     .execute()
@@ -129,10 +132,11 @@ def _decorate(
             "student_name":  s.get("full_name") or s.get("student_code") or "—",
             "student_code":  s.get("student_code"),
             "cohort_name":   cohorts.get(display_cohort_id),
-            "essay_prompt":  (prompt[:_PROMPT_SNIPPET] + "…") if len(prompt) > _PROMPT_SNIPPET else prompt,
-            "essay_task_type": e.get("task_type"),
-            "essay_status":  e.get("status"),
-            "essay_band":    bands.get(r.get("essay_id")),
+            "essay_prompt":       (prompt[:_PROMPT_SNIPPET] + "…") if len(prompt) > _PROMPT_SNIPPET else prompt,
+            "essay_task_type":    e.get("task_type"),
+            "essay_status":       e.get("status"),
+            "essay_delivered_at": e.get("delivered_at"),
+            "essay_band":         bands.get(r.get("essay_id")),
         })
     return out
 
@@ -259,6 +263,11 @@ def _action_regrade_request_sync(request_id: UUID, body: RegradeAction, admin: d
         if reason == "already_actioned":
             raise HTTPException(409, f"Yêu cầu đã được xử lý (trạng thái: {result.get('status')}).")
         if reason == "essay_not_delivered":
+            if result.get("essay_status") == "reviewed":
+                raise HTTPException(
+                    409,
+                    "Bài đang được sửa. Trả bài là yêu cầu này tự đóng.",
+                )
             raise HTTPException(
                 409,
                 "Bài viết không còn ở trạng thái 'đã trả' — không thể chấp nhận yêu cầu chấm lại.",
@@ -284,3 +293,82 @@ def _action_regrade_request_sync(request_id: UUID, body: RegradeAction, admin: d
                 )
     decorated = _decorate([request])[0]
     return decorated, accepted, request
+
+
+@router.post("/{request_id}/mark-fulfilled")
+async def mark_regrade_request_fulfilled(
+    request_id: UUID,
+    authorization: str | None = Header(None),
+):
+    """Mục 885 (D-1123): manually close a pending regrade request when its essay
+    is already `delivered` with `delivered_at > request.created_at`."""
+    admin = await require_admin(authorization)
+    return await asyncio.to_thread(_mark_fulfilled_sync, request_id, admin)
+
+
+def _mark_fulfilled_sync(request_id: UUID, admin: dict):
+    try:
+        req_resp = (
+            supabase_admin.table("essay_regrade_requests")
+            .select("*")
+            .eq("id", str(request_id))
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.error("[regrade-885] mark-fulfilled lookup failed request=%s: %s", request_id, exc)
+        raise HTTPException(500, "Không thể đọc yêu cầu chấm lại.")
+    req_rows = getattr(req_resp, "data", None)
+    if not isinstance(req_rows, list) or not req_rows or not isinstance(req_rows[0], dict):
+        raise HTTPException(404, "Không tìm thấy yêu cầu chấm lại.")
+    req = req_rows[0]
+    if req.get("status") != "pending":
+        raise HTTPException(
+            409, f"Yêu cầu đã được xử lý (trạng thái: {clip_user_value(req.get('status'))}).",
+        )
+
+    essay_id = str(req.get("essay_id") or "")
+    try:
+        essay_resp = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, delivered_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.error("[regrade-885] mark-fulfilled essay lookup failed essay=%s: %s", essay_id, exc)
+        raise HTTPException(500, "Không thể đọc trạng thái bài viết.")
+    essay_rows = getattr(essay_resp, "data", None)
+    if not isinstance(essay_rows, list) or not essay_rows or not isinstance(essay_rows[0], dict):
+        raise HTTPException(404, "Không tìm thấy bài viết liên quan.")
+    essay = essay_rows[0]
+    if not is_delivered_after_request(essay.get("status"), essay.get("delivered_at"), req.get("created_at")):
+        raise HTTPException(
+            409,
+            "Chỉ đánh dấu đã chấm lại khi bài đã được trả lại sau thời điểm học viên gửi yêu cầu.",
+        )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
+    try:
+        upd_resp = (
+            supabase_admin.table("essay_regrade_requests")
+            .update({
+                "status": "fulfilled",
+                "admin_id": actor_id,
+                "actioned_at": now_iso,
+                "fulfilled_at": now_iso,
+            })
+            .eq("id", str(request_id))
+            .eq("status", "pending")
+            .execute()
+        )
+    except Exception as exc:
+        logger.error("[regrade-885] mark-fulfilled update failed request=%s: %s", request_id, exc)
+        raise HTTPException(500, "Không thể cập nhật trạng thái yêu cầu chấm lại.")
+    upd_rows = getattr(upd_resp, "data", None)
+    if not isinstance(upd_rows, list) or not upd_rows or not isinstance(upd_rows[0], dict):
+        raise HTTPException(409, "Yêu cầu vừa được cập nhật ở phiên khác; vui lòng tải lại.")
+    return _decorate(upd_rows)[0]

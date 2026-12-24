@@ -5311,6 +5311,27 @@ export interface paths {
         patch: operations["action_regrade_request_admin_writing_regrade_requests__request_id__patch"];
         trace?: never;
     };
+    "/admin/writing/regrade-requests/{request_id}/mark-fulfilled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Regrade Request Fulfilled
+         * @description Mục 885 (D-1123): manually close a pending regrade request when its essay
+         *     is already `delivered` with `delivered_at > request.created_at`.
+         */
+        post: operations["mark_regrade_request_fulfilled_admin_writing_regrade_requests__request_id__mark_fulfilled_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/writing/assignments": {
         parameters: {
             query?: never;
@@ -19784,6 +19805,8 @@ export interface components {
         DeliverRequest: {
             /** Instructor Note */
             instructor_note?: string | null;
+            /** Regrade Request Id */
+            regrade_request_id?: string | null;
         };
         /** DictationAggregateResponse */
         DictationAggregateResponse: {
@@ -22428,6 +22451,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Regrade Request Closed
+             * @default false
+             */
+            regrade_request_closed: boolean;
         };
         /**
          * InstructorReviewStatus
@@ -24218,6 +24246,8 @@ export interface components {
              * @default false
              */
             hide_subbands: boolean;
+            /** Regrade Request Id */
+            regrade_request_id?: string | null;
         };
         /** MfaRequiredDetail */
         MfaRequiredDetail: {
@@ -39620,6 +39650,39 @@ export interface operations {
                 "application/json": components["schemas"]["RegradeAction"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_regrade_request_fulfilled_admin_writing_regrade_requests__request_id__mark_fulfilled_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

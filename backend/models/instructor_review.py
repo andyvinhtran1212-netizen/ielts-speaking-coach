@@ -61,6 +61,7 @@ class InstructorReview(BaseModel):
 
     created_at: datetime
     updated_at: datetime
+    regrade_request_closed: bool = False
 
     @property
     def age_hours(self) -> float:
@@ -110,3 +111,4 @@ class DeliverRequest(BaseModel):
     """POST /admin/instructor/reviews/{id}/deliver payload."""
 
     instructor_note: Optional[str] = None
+    regrade_request_id: Optional[UUID] = None

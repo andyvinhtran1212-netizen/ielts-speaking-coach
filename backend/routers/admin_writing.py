@@ -100,6 +100,9 @@ class MarkDeliveredRequest(BaseModel):
     # (overall band always shown). Default false = show, the pre-T3·1
     # behaviour, so an omitted flag is a no-op.
     hide_subbands: bool = Field(default=False)
+    # Mục 885 (D-1123): optional pending regrade request id visible to the admin
+    # at delivery time so only requests the reviewer actually saw are promoted.
+    regrade_request_id: Optional[UUID] = Field(default=None)
 
 
 class BulkMarkDeliveredRequest(BaseModel):
@@ -169,6 +172,7 @@ def _deliver_essay(
     hide_subbands: bool = False,
     *,
     actor_id: str | None = None,
+    regrade_request_id: str | None = None,
 ) -> dict:
     """Core reviewed→delivered transition for ONE essay — the single source of the
     deliver guard, shared by the per-essay endpoint and the bulk endpoint.
@@ -176,15 +180,20 @@ def _deliver_essay(
     Returns a structured outcome instead of raising for status/not-found, so the
     bulk caller can skip+report and the single caller can map to 404/409:
         {"essay_id", "ok": bool, "status": <current|'delivered'|None>,
-         "reason": None | 'not_found' | 'not_reviewed' | 'mock_sealed'}
+         "reason": None | 'not_found' | 'not_reviewed' | 'mock_sealed',
+         "regrade_request_closed": bool}
     Only `reviewed` → `delivered` is allowed (mirrors the immutable state machine),
     and mock-exam essays linked to a sealed sitting cannot be delivered before
     mock release (`D-246`); on success it stamps delivered_at/delivery_method/status,
     persists the hide_subbands flag (T3·1 — default False = show the 4 sub-bands,
     the legacy behaviour), and closes any accepted regrade request. Raises only
-    on a real DB failure (HTTPException 500).
+    on a real DB failure (HTTPException 500) or mismatched regrade_request_id (409).
     """
     from services import mock_exam_service
+    from services.essay_regrade_requests import (
+        promote_pending_regrade_for_delivery,
+        revert_promoted_regrade_to_pending,
+    )
 
     try:
         pre_resp = (
@@ -199,17 +208,28 @@ def _deliver_essay(
         _logger.error("[writing-delivery] pre-deliver lookup failed essay=%s: %s", essay_id, exc)
         raise HTTPException(500, "Database delivery update failed")
     raw_pre_rows = getattr(pre_resp, "data", None)
+    essay_status: str | None = None
     if isinstance(raw_pre_rows, list) and raw_pre_rows and isinstance(raw_pre_rows[0], dict):
         essay_row = raw_pre_rows[0]
+        essay_status = essay_row.get("status")
         sitting_id = essay_row.get("sitting_id")
         if sitting_id is not None and str(sitting_id).strip():
             if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
                 return {
                     "essay_id": essay_id,
                     "ok": False,
-                    "status": essay_row.get("status"),
+                    "status": essay_status,
                     "reason": "mock_sealed",
+                    "regrade_request_closed": False,
                 }
+
+    # Mục 885 (D-1123): promote explicit pending request right after the mock-seal
+    # check and before fn_deliver_writing_essay, ONLY when essay is 'reviewed'.
+    regrade_promoted = False
+    if regrade_request_id and essay_status == "reviewed":
+        regrade_promoted = promote_pending_regrade_for_delivery(
+            essay_id, str(regrade_request_id), actor_id=actor_id,
+        )
 
     try:
         raw = supabase_admin.rpc("fn_deliver_writing_essay", {
@@ -237,13 +257,22 @@ def _deliver_essay(
             )
         except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
             _logger.warning("[score-pair] failed essay=%s: %s", essay_id, exc)
-        return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
+        return {
+            "essay_id": essay_id,
+            "ok": True,
+            "status": "delivered",
+            "reason": None,
+            "regrade_request_closed": regrade_promoted,
+        }
+    if regrade_promoted and regrade_request_id:
+        revert_promoted_regrade_to_pending(str(regrade_request_id), essay_id)
     reason = result.get("reason")
     return {
         "essay_id": essay_id,
         "ok": False,
         "status": result.get("status"),
         "reason": "not_found" if reason == "not_found" else "not_reviewed",
+        "regrade_request_closed": False,
     }
 
 
@@ -911,7 +940,11 @@ async def mark_delivered(
     # HTTP contract (404 missing / 409 not-reviewed / 200 delivered).
     actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
     outcome = await asyncio.to_thread(lambda: _deliver_essay(
-        str(essay_id), body.method, body.hide_subbands, actor_id=actor_id,
+        str(essay_id),
+        body.method,
+        body.hide_subbands,
+        actor_id=actor_id,
+        regrade_request_id=str(body.regrade_request_id) if body.regrade_request_id else None,
     ))
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
@@ -935,10 +968,11 @@ async def mark_delivered(
     # TODO(19.4 email deferred): notify the student their essay is graded.
     await observe_writing_batch([str(essay_id)])
     return {
-        "essay_id":      str(essay_id),
-        "status":        "delivered",
-        "method":        body.method,
-        "hide_subbands": body.hide_subbands,
+        "essay_id":               str(essay_id),
+        "status":                 "delivered",
+        "method":                 body.method,
+        "hide_subbands":          body.hide_subbands,
+        "regrade_request_closed": bool(outcome.get("regrade_request_closed")),
     }
 
 
