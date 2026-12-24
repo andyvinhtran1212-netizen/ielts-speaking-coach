@@ -191,14 +191,17 @@ def test_a_word_answer_absent_from_the_explanation_is_not_required():
     assert script.check_translation(source, "Bài đọc nói rằng con cáo tưởng tượng sống trên đồi.", "hill") == []
 
 
-def test_a_closing_line_the_source_does_not_have_is_flagged():
+@pytest.mark.parametrize("closing", [
+    "Vậy đáp án là den.", "Vậy từ cần điền là den.", "Do đó con cáo ở trong hang.", "Câu trả lời là den.",
+])
+def test_a_closing_line_the_source_does_not_have_is_flagged(closing):
     source = "The passage says the invented fox sleeps in a den."
     draft = 'Bài đọc nói rằng con cáo tưởng tượng ngủ trong "den" (hang).'
     assert script.check_translation(source, draft, "den") == []
-    assert script.check_translation(source, draft + " Vậy đáp án là den.", "den") == ["added_conclusion"]
+    assert script.check_translation(source, f"{draft} {closing}", "den") == ["added_conclusion"]
 
 
-@pytest.mark.parametrize("ending", ["so the answer is TRUE.", "so TRUE.", "which matches the statement."])
+@pytest.mark.parametrize("ending", ["so the answer is TRUE.", "so TRUE.", "which matches the statement.", "therefore TRUE."])
 def test_a_closing_line_the_source_has_is_accepted(ending):
     source = f"The passage says the invented fox sleeps in a den, {ending}"
     draft = "Bài đọc nói rằng con cáo tưởng tượng ngủ trong hang, nên đáp án là TRUE."

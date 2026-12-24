@@ -94,9 +94,10 @@ Quy tắc bắt buộc:
 - GIỮ NGUYÊN, không dịch, mọi cụm trong ngoặc kép ("..." hoặc “...”): đó là trích dẫn từ bài đọc.
 - GIỮ NGUYÊN đáp án và nhãn phương án (TRUE, FALSE, NOT GIVEN, YES, NO, A, B, C, i, ii, ...), số đoạn, số câu và mọi con số.
 - Với câu điền từ và câu trả lời ngắn: từ hoặc cụm từ là đáp án đúng mà có trong lời giải thì GIỮ NGUYÊN tiếng Anh, đặt trong ngoặc kép, và ghi nghĩa tiếng Việt trong ngoặc đơn ngay sau nếu là từ có nghĩa. Đây là ngoại lệ duy nhất của quy tắc không thêm ý.
-- Không thêm câu chốt như "vậy đáp án là ..." khi bản gốc không có câu đó.
+- Không thêm câu chốt như "vậy đáp án là ..." hay "từ cần điền là ..." khi bản gốc không có câu đó.
 - "gap" hoặc "blank" chỉ ô cần điền trong câu hỏi thì dịch là "chỗ trống", không dịch là khe hở hay khoảng cách.
 - Tên người GIỮ NGUYÊN cách viết của bản gốc, không phiên âm, không đổi sang Hán Việt.
+- Từ nhiều nghĩa: chọn nghĩa hợp với cả câu, không dịch từng từ. "BC" dịch là "trước Công nguyên", "AD" là "sau Công nguyên".
 - Số giữ nguyên cả dấu phẩy và dấu chấm như bản gốc, để khớp với bài đọc và với chữ học viên phải gõ.
 - Không viết nhãn nội bộ như (out-of-scope), (lexical-overlap), (half-correct); không dùng cặp nháy ''.
 Trả về DUY NHẤT một đối tượng JSON: {"explanation_vi": "<bản dịch>"}"""
@@ -215,9 +216,13 @@ def answer_phrases(answer: Any) -> list[str]:
 # Words that let a draft speak of "đáp án": the English explanation names the
 # answer itself. Without one of them, the draft added a closing line.
 _NAMES_ANSWER = re.compile(
-    r"\b(?:answers?|correct|option|choice|heading|ending|match(?:es)?|statement|TRUE|FALSE|NOT GIVEN|YES|NO)\b"
+    r"\b(?:answers?|correct|option|choice|heading|ending|match(?:es)?|statement|missing|gaps?|blanks?|TRUE|FALSE|NOT GIVEN|YES|NO)\b"
     r"|\b(?i:so|hence|therefore|thus)\s+[A-Z]\b"
 )
+_NAMES_ANSWER_VI = re.compile(r"đáp án|cần điền|câu trả lời")
+# A closing sentence ("Vậy ..."), accepted only when the English also concludes.
+_CONCLUDES_VI = re.compile(r"[.!?;]\s+(?:vậy|như vậy|vì vậy|vì thế|do vậy|do đó)\b")
+_CONCLUDES = re.compile(r"\b(?:so|hence|therefore|thus|which means|consequently)\b", re.IGNORECASE)
 _GAP = re.compile(r"\b(?:gap|blank)s?\b", re.IGNORECASE)
 
 
@@ -262,7 +267,9 @@ def check_translation(source: str, draft: str, answer: Any = None) -> list[str]:
         if _standalone(source.lower(), phrase.lower()) and not _standalone(draft.lower(), phrase.lower()):
             failures.append(f"answer_missing:{phrase}")
     lowered = unicodedata.normalize("NFC", draft).lower()
-    if "đáp án" in lowered and not _NAMES_ANSWER.search(source):
+    if (_NAMES_ANSWER_VI.search(lowered) and not _NAMES_ANSWER.search(source)) or (
+        _CONCLUDES_VI.search(lowered) and not _CONCLUDES.search(source)
+    ):
         failures.append("added_conclusion")
     # A real gap (a crack, a time gap) is flagged too: a person then reads it.
     if _GAP.search(source) and "chỗ trống" not in lowered:
