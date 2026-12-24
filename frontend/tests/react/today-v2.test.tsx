@@ -257,7 +257,7 @@ class FakeObserver {
   static live: FakeObserver[] = [];
   watched: Element[] = [];
   off = false;
-  constructor(private readonly notify: (entries: unknown[], self: unknown) => void) { FakeObserver.live.push(this); }
+  constructor(private readonly notify: (entries: unknown[], self: unknown) => void, readonly options?: IntersectionObserverInit) { FakeObserver.live.push(this); }
   observe(target: Element) { this.watched.push(target); }
   unobserve() {}
   disconnect() { this.off = true; }
@@ -295,6 +295,32 @@ it('sends the seen cursor once, only when the last result has been on screen (FR
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith('/api/student/today/seen',
     { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' });
+});
+
+it('turning the device to phone width watches again above the bottom bar; what was seen is sent once', async () => {
+  let phone = false;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() { return query === '(max-width: 767px)' && phone; },
+    media: query,
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }));
+  const turn = (toPhone: boolean) => act(() => { phone = toPhone; listeners.forEach((listener) => listener()); });
+  const watching = () => FakeObserver.live.filter((observer) => !observer.off);
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [, last] = await resultRows();
+  // jsdom does not inherit custom properties: the shell's value goes on the row itself.
+  last.style.setProperty('--av2-bottombar-h', '64px');
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -0px 0px']);
+  turn(true);
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -64px 0px']);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last);
+  turn(false);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 it('a browser that cannot watch the viewport marks the results seen at once', async () => {

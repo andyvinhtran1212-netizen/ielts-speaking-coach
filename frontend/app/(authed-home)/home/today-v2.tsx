@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -271,14 +272,15 @@ function Credits({ today }: { today: Today }) {
 }
 
 /** Height of the sticky phone bar, which covers the end of the viewport. */
-function bottomBarHeight(at: Element): number {
-  if (!window.matchMedia?.('(max-width: 767px)').matches) return 0;
+function bottomBarHeight(at: Element, phone: boolean): number {
+  if (!phone) return 0;
   return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
 }
 
 function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
   const lastRow = useRef<HTMLLIElement>(null);
+  const phone = usePhone();
   // Seen means the last row was on screen: below the first screen, results the
   // learner never scrolled to must come back next time.
   useEffect(() => {
@@ -289,10 +291,11 @@ function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
       if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) return;
       observer.disconnect();
       onSeen();
-    }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row)}px 0px` });
+    }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row, phone)}px 0px` });
     observer.observe(row);
     return () => observer.disconnect();
-  }, [shown, onSeen]);
+    // Turning the device can bring the bottom bar in: watch again with its height.
+  }, [shown, onSeen, phone]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
