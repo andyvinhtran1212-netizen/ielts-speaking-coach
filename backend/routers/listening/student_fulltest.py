@@ -1572,7 +1572,7 @@ async def get_published_listening_test(
         .execute()
     )
     if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
+        raise HTTPException(404, "Bài này hiện không mở.")
     test = res.data[0]
     if blackeye.is_blackeye(test):
         await run_in_threadpool(blackeye.require_published, supabase_admin, test)

@@ -505,13 +505,19 @@ async def start_listening_test_attempt(
             .execute()
         )
         if not res.data or res.data[0].get("status") != "published":
-            raise HTTPException(404, "Test bundle not found or not published")
+            raise HTTPException(404, "Bài này hiện không mở.")
         return res.data[0]
 
     test_row = await asyncio.to_thread(_load_published_test)
     if blackeye.is_blackeye(test_row):
         # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
         await ablock_new_work_unless_resuming(lambda: _has_blackeye_attempt(user["id"], test_id))
+        if not body or body.blackeye_binding is None:
+            raise HTTPException(
+                422,
+                "Bài nghe này không mở ở trang này.",
+                headers={"Cache-Control": "private, no-store"},
+            )
         # Reuse the trusted row; no second test read or generic assembler.
         result = await run_in_threadpool(blackeye.start, supabase_admin, test_row, user["id"], body.blackeye_binding if body else None,
             standalone=standalone, class_item=class_item, purpose=body.purpose if body else None,

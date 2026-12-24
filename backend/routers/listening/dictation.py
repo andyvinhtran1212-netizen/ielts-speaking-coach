@@ -189,10 +189,10 @@ async def get_listening_test_dictation(
         .execute()
     )
     if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
+        raise HTTPException(404, "Bài này hiện không mở.")
     test = res.data[0]
     if blackeye.is_blackeye(test):
-        raise HTTPException(422, "Black Eye dictation requires separate release.")
+        raise HTTPException(422, "Bài nghe này chưa có phần chép chính tả.", headers={"Cache-Control": "private, no-store"})
     _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False)
     await run_in_threadpool(
         cambridge_access_gate.require_active_cohort_for_cambridge,
@@ -346,9 +346,9 @@ def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | 
         .eq("id", test_id).eq("status", "published").limit(1).execute()
     )
     if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
+        raise HTTPException(404, "Bài này hiện không mở.")
     if blackeye.is_blackeye(res.data[0]):
-        raise HTTPException(422, "Black Eye dictation requires separate release.")
+        raise HTTPException(422, "Bài nghe này chưa có phần chép chính tả.", headers={"Cache-Control": "private, no-store"})
     _assert_listening_exam_content_allowed(res.data[0], user_id, class_item, allow_public=False)
     cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, res.data[0], user_id)
     if class_item:

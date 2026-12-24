@@ -14,14 +14,44 @@ def _submit_source() -> str:
     )[0]
 
 
-def test_existing_receipt_bypasses_limit_and_input_drift_conflicts():
-    block = _submit_source()
-    lookup = block.index("existing_receipt = _load_review_receipt")
-    conflict = block.index('raise HTTPException(409, "client_review_id is already bound')
-    limiter = block.index("enforce_flashcard_rate_limit(")
-    assert lookup < conflict < limiter
-    assert "if existing_receipt:" in block
-    assert "else:\n        try:\n            enforce_flashcard_rate_limit(" in block
+def test_existing_receipt_bypasses_limit_and_input_drift_conflicts(monkeypatch):
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import pytest
+    from fastapi import HTTPException
+    from routers import flashcards
+
+    rid = uuid.uuid4()
+    fake_sb = MagicMock()
+    calls: list[str] = []
+
+    async def _fake_user(_auth):
+        return {"id": "u-1"}
+
+    monkeypatch.setattr(flashcards, "get_supabase_user", _fake_user)
+    monkeypatch.setattr(flashcards, "_require_flashcards_enabled", lambda _u: None)
+    monkeypatch.setattr(flashcards, "_user_sb", lambda _t: fake_sb)
+    monkeypatch.setattr(
+        flashcards,
+        "_load_review_receipt",
+        lambda _sb, _uid, _rid: {"vocabulary_id": "v-1", "rating": "good"},
+    )
+    monkeypatch.setattr(
+        flashcards,
+        "enforce_flashcard_rate_limit",
+        lambda **_k: calls.append("limit"),
+    )
+
+    body = flashcards.ReviewRequest(rating="easy", client_review_id=rid)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(flashcards.submit_review("v-1", body, authorization="Bearer tok"))
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp."
+    assert calls == []
+    assert _submit_source().index("existing_receipt = _load_review_receipt") < _submit_source().index("enforce_flashcard_rate_limit(")
 
 
 def test_quota_boundary_rechecks_a_concurrently_committed_receipt():

@@ -480,19 +480,19 @@ describe('flag on: public stack', () => {
 describe('flag off: the page as today', () => {
   it('keeps its own load error: the server text, no "Tải lại"', async () => {
     setFlag(false);
-    failLoad(() => new Response(JSON.stringify({ detail: 'Stack not found.' }), { status: 404 }));
+    failLoad(() => new Response(JSON.stringify({ detail: 'Bộ thẻ này không tồn tại.' }), { status: 404 }));
     render(<FlashcardStudyPlayer />);
-    expect((await screen.findByRole('alert')).textContent).toContain('Stack not found.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bộ thẻ này không tồn tại.');
     expect(screen.queryByRole('button', { name: 'Tải lại' })).toBeNull();
   });
 
   it('keeps its own words when the server does not take a rating, and no skip', async () => {
     setFlag(false);
-    reviewResponse = () => new Response(JSON.stringify({ detail: 'Vocabulary entry not found.' }), { status: 404 });
+    reviewResponse = () => new Response(JSON.stringify({ detail: 'Từ này không còn trong sổ từ của bạn.' }), { status: 404 });
     render(<FlashcardStudyPlayer />);
     await screen.findAllByText('resilient');
     fireEvent.keyDown(document.body, { key: '3' });
-    await screen.findByText(/Chưa lưu được đánh giá: Vocabulary entry not found\./);
+    await screen.findByText(/Chưa lưu được đánh giá: Từ này không còn trong sổ từ của bạn\./);
     expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });
 

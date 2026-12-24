@@ -235,7 +235,6 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("services/quiz_service/sentence_lab.py", "course_verdict", "missing"): (1, SERVER_NUMBER),
     ("services/quiz_service/sentence_lab.py", "submit_course_writing", "str(answers.get(q['qid']) or '')"): (2, "lists stored qids; str() only feeds the emptiness/length filter"),
     ("services/rate_limit.py", "enforce_exercise_rate_limit", "daily_limit; exercise_type"): (1, SERVER_NUMBER + "; exercise_type is a literal at every caller"),
-    ("services/rate_limit.py", "enforce_flashcard_rate_limit", "daily_limit"): (1, SERVER_NUMBER),
     ("services/rate_limit.py", "enforce_grading_rate_limit", "daily_limit"): (1, SERVER_NUMBER),
     ("services/student_service.py", "bulk_import_students", "sorted(missing)"): (1, "subset of the constant _CSV_REQUIRED_COLS"),
     ("services/topic_service.py", "create_topic", "skill_area"): (1, VALIDATED + " (in VALID_SKILL_AREAS; the refusing branch clips)"),
