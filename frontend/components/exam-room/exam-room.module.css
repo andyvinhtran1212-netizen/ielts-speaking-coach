@@ -198,11 +198,17 @@
 .position { font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheetGrid {
   display: grid;
-  grid-template-columns: repeat(var(--exam-sheet-cols, 10), 44px);
+  /* At most --exam-sheet-cols cells a row (FR-008); a narrower sheet wraps instead of cutting them off. */
+  grid-template-columns: repeat(auto-fill, 44px);
   gap: 4px;
+  max-width: calc(var(--exam-sheet-cols, 10) * 48px - 4px);
   margin-bottom: var(--av2-space-6);
 }
 .sheetGrid .cell { width: 44px; }
+/* Ten 44px cells need 476px: wider than the drawer's own 420px. Below 768px it fills the window. */
+@media (min-width: 768px) {
+  .sheet.sheet { width: 540px; }
+}
 .sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
 .submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }

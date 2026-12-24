@@ -210,13 +210,13 @@ describe('self-practice submit (dashboard modal)', () => {
   });
 
   /** Opens a self-practice prompt, types an essay and submits; the POST fails with `err`. */
-  async function submitFailingWith(err: unknown, opts: { committedOnReconcile?: boolean } = {}) {
+  async function submitFailingWith(err: unknown, opts: { committedOnReconcile?: boolean; flagged?: string } = {}) {
     const api = {
       get: vi.fn(async (path: string) => {
         if (path.includes('/submission?request_id=')) {
           reconcileCalls += 1;
           if (opts.committedOnReconcile) {
-            return { session_id: SESSION, essay_id: 'e-1', status: 'submitted', is_flagged: false, flag_reasons: [], message: 'OK', replayed: true };
+            return { session_id: SESSION, essay_id: 'e-1', status: opts.flagged ? 'delivered' : 'submitted', is_flagged: Boolean(opts.flagged), flag_reasons: [], message: opts.flagged ?? 'OK', replayed: true };
           }
           throw apiError(404);
         }
@@ -330,6 +330,15 @@ describe('self-practice submit (dashboard modal)', () => {
     await waitFor(() => expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true));
     expect(reconcileCalls).toBe(1);
     expect(document.getElementById('writing-submit-notice')!.textContent).toContain('đã được nộp thành công');
+  });
+
+  it('answer lost, the server has the essay but will not grade it: no plain success', async () => {
+    const message = 'Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung.';
+    await submitFailingWith(new TypeError('Failed to fetch'), { committedOnReconcile: true, flagged: message });
+    await waitFor(() => expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true));
+    const notice = document.getElementById('writing-submit-notice')!;
+    expect(notice.textContent).toBe(message);
+    expect(notice.className).toContain('is-warning');
   });
 
   it('409 that does not reconcile keeps the backend message, without credit links', async () => {

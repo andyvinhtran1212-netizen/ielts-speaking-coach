@@ -9,6 +9,8 @@ import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
+import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
+import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -202,7 +204,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   try {
     const submit = actualHandler('writing', 'submitFromModal', {
       $: id => id === 'modal-essay-textarea' ? { value: 'Unsaved new editor text' } : null,
-      countWords: () => 300, showSubmissionNotice() {}, coreOperationHeaders, writingDraftQueue: createDraftQueue(),
+      hideSpellPanel() {}, showSubmissionNotice() {}, coreOperationHeaders, writingDraftQueue: createDraftQueue(),
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
@@ -267,6 +269,8 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     // EXAMROOM-0066 FR-035 (R162): the exam-room copy sweep runs on window.localStorage, absent here.
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
     clearForeignLearnerV2Hints, clearLearnerV2Hints,
+    clearUnsentGrammarAnswers, // no window here: it clears nothing (tests/react/auth-grammar-lesson-unsent.test.tsx)
+    clearGrammarDrafts, // the same
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
     setUser() {}, setStatus: value => states.push(value) });

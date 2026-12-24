@@ -1155,7 +1155,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
           <div id="inline-rec-section" style={{ display: view.prep.inlineRecordingVisible ? '' : 'none', marginTop: 16 }}>
             {room?.recorder}
-            <div id="rec-error" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
+            <div id="rec-error" role="alert" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
             <div id="rec-idle" style={{ display: view.recording.substate === 'idle' ? '' : 'none' }}>
               <div className="text-center py-4"><div className="ds-rec-ring practice-rec-ring--idle mb-3"><Icon name="mic" className="practice-rec-ring__icon" /></div><p className="practice-rec-idle-label text-sm font-medium mb-1">Sẵn sàng ghi âm</p></div>
               <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>

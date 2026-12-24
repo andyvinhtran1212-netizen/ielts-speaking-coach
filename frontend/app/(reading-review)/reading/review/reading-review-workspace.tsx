@@ -124,10 +124,6 @@ function statusOf(error: unknown) {
   return Number((error as { status?: unknown })?.status || 0);
 }
 
-function messageOf(error: unknown) {
-  return error instanceof Error ? error.message : String(error || '');
-}
-
 function hasStructuredStepper(stepper: any) {
   if (!stepper || !Array.isArray(stepper.steps) || !stepper.steps.length) return false;
   if (stepper.steps.length > 1) return true;
@@ -676,6 +672,8 @@ export function ReadingReviewWorkspace() {
   const [params, setParams] = useState<ReturnType<typeof readingReviewParams> | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  // Only a failure that loading again can fix offers "Thử lại".
+  const [canRetry, setCanRetry] = useState(false);
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
   const [currentPart, setCurrentPart] = useState(1);
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
@@ -798,11 +796,15 @@ export function ReadingReviewWorkspace() {
           return;
         }
         if (code === 404) { setPhase('empty'); return; }
+        setCanRetry(![401, 403, 409].includes(code));
         if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 401 || code === 403) setError(params.anonId
           ? 'Không xem được chữa bài này (liên kết không còn hiệu lực hoặc thuộc phiên khác).'
           : 'Bài làm này không thuộc tài khoản của bạn.');
-        else setError(`Không tải được chữa bài. ${messageOf(caught)}`);
+        else {
+          console.warn('[reading-review] load failed', caught);
+          setError('Không tải được chữa bài. Vui lòng thử lại.');
+        }
         setPhase('error');
       }
     })();
@@ -1034,6 +1036,8 @@ export function ReadingReviewWorkspace() {
               ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
             ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null;
   const questionTotal = data ? data.review.length : 0;
+  // Clearing the error in the same step removes the button, so a second press has nothing to hit.
+  const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
   return <>
     {v2 ? <ReviewV2Head
@@ -1131,9 +1135,9 @@ export function ReadingReviewWorkspace() {
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
     {phase === 'empty' ? <MainTag className="exam-state-shell"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p></MainTag> : null}
-    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>{v2
-      ? <button type="button" className="rr-next__btn2" onClick={() => setReloadToken((token) => token + 1)}>Thử lại</button>
-      : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
+    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>
+      {canRetry ? <button type="button" className="rr-next__btn2" onClick={reload}>Thử lại</button> : null}
+      {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
       {v2 ? <>

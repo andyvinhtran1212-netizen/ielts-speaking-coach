@@ -66,6 +66,7 @@ import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from 
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
 import { readingResultBandCell } from '@/lib/reading-result-band';
+import { focusQuestionControl, questionFocusMode, questionFrame } from '@/lib/focus-question-control.mjs';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
@@ -345,7 +346,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   }
 
   if (type === 'mcq_single') {
-    return <div className="exam-q__options">{options.map((option) => {
+    return <div className="exam-q__options" role="radiogroup" aria-label={`Answer ${question.q_num}`}>{options.map((option) => {
       const answer = optionValue(option);
       const prefix = optionPrefix(option);
       return <label className="exam-q__option" key={answer}>
@@ -692,7 +693,7 @@ function GroupedMcqRun({ run, answers, saveStates, flagged, flagReady, onAnswer,
     const ordered = options.map(optionValue).filter((option) => next.has(option)).slice(0, choose);
     run.forEach((question, index) => onAnswer(question.q_num, ordered[index] || ''));
   };
-  return <article className={`exam-q exam-q--grouped-mcq${selected.size ? ' is-answered' : ''}`} id={`q-${first.q_num}`}>
+  return <article className={`exam-q exam-q--grouped-mcq${selected.size ? ' is-answered' : ''}`} id={`q-${first.q_num}`} data-q-group={run.map((question) => question.q_num).join(' ')}>
     <div className="exam-grouped-mcq__numbers" aria-label={`Questions ${first.q_num} to ${run.at(-1)?.q_num}`}>
       {run.map((question, index) => <span className="exam-q__num" id={index ? `q-${question.q_num}` : undefined} key={question.q_num}>{question.q_num}</span>)}
     </div>
@@ -2095,7 +2096,9 @@ export function ReadingExamSession() {
   const total = test?.total_questions || test?.questions.length || 0;
   const backHref = params?.adminPreview ? '/admin/mock-exams#test-library' : readingLibraryHref(params?.from, params?.sittingId);
 
-  const jumpToQuestion = (qNum: number) => {
+  // Only the ordinary palette's number, Next and Previous buttons pass `focusMode`.
+  // Part labels and the exam room only scroll.
+  const jumpToQuestion = (qNum: number, focusMode?: 'any' | 'text' | null) => {
     const target = (test?.questions || []).find((question) => question.q_num === qNum);
     if (!target) return;
     setCurrentQuestion(qNum);
@@ -2104,14 +2107,15 @@ export function ReadingExamSession() {
     jumpFrameRef.current = requestAnimationFrame(() => {
       jumpFrameRef.current = null;
       document.getElementById(`q-${qNum}`)?.scrollIntoView?.({ block: 'center' });
+      focusQuestionControl(questionFrame(qNum), qNum, focusMode);
     });
   };
 
-  const moveQuestion = (offset: number) => {
+  const moveQuestion = (offset: number, focusMode?: 'any' | 'text' | null) => {
     const ordered = test?.questions || [];
     const index = Math.max(0, ordered.findIndex((question) => question.q_num === currentQuestion));
     const next = ordered[index + offset];
-    if (next) jumpToQuestion(next.q_num);
+    if (next) jumpToQuestion(next.q_num, focusMode);
   };
 
   const isHighlightAttemptClosed = Boolean(
@@ -2826,7 +2830,7 @@ export function ReadingExamSession() {
                   aria-current={currentQuestion === question.q_num ? 'step' : undefined}
                   key={question.q_num}
                   type="button"
-                  onClick={() => jumpToQuestion(question.q_num)}
+                  onClick={(event) => jumpToQuestion(question.q_num, questionFocusMode(event))}
                 >{question.q_num}</button>)}</div>
               </div>;
             })}
@@ -2854,8 +2858,8 @@ export function ReadingExamSession() {
           <div className="exam-palette__actions">
             <label className="reading-next-review-toggle"><input type="checkbox" checked={flagged.has(currentQuestion)} disabled={phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => toggleFlag(currentQuestion)} /> Review</label>
             <div className="exam-palette__nav" role="group" aria-label="Previous or next question">
-              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={() => moveQuestion(-1)}>← Previous</button>
-              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions.at(-1)?.q_num} onClick={() => moveQuestion(1)}>Next →</button>
+              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>← Previous</button>
+              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions.at(-1)?.q_num} onClick={(event) => moveQuestion(1, questionFocusMode(event))}>Next →</button>
             </div>
             {params?.adminPreview ? <a className="exam-btn exam-btn--primary" href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a> : !params?.mockEmbed ? <button className="exam-btn exam-btn--primary" type="button" disabled={phase === 'submitting'} onClick={() => setSubmitOpen(true)}>{phase === 'submitting' ? 'Submitting…' : 'Submit'}</button> : null}
           </div>
