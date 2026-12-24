@@ -38,6 +38,8 @@
 .ach-form { min-width: min(680px, 78vw); }
 .ach-assignment-dialog { width: min(960px, calc(100vw - 2 * var(--av-space-4))); max-height: min(92vh, 900px); }
 .ach-assignment-dialog .acd-dialog__actions { background: var(--av-surface-card); }
+/* Server errors are shown word for word: a long one scrolls so the buttons stay on screen. */
+.ach-assignment-dialog .acd-dialog__actions .acd-inline-error { box-sizing: border-box; flex: 1 0 100%; max-height: 24vh; overflow-y: auto; }
 .ach-kind { padding: 5px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-sunken); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .ach-kind label { min-height: 44px; padding: var(--av-space-2) var(--av-space-3); border: 1px solid transparent; border-radius: calc(var(--av-radius-lg) - 4px); color: var(--av-text-secondary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); display: flex; align-items: center; gap: var(--av-space-2); cursor: pointer; }
 .ach-kind label:has(input:checked) { border-color: var(--av-primary-border); background: var(--av-primary-soft); color: var(--av-primary); box-shadow: var(--av-shadow-sm); }
