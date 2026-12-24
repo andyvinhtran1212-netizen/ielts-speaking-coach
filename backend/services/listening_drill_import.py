@@ -458,6 +458,15 @@ def parse_drill(source_json: dict[str, Any], timings: dict[str, Any] | None = No
             continue
         q_type, tk = lc._MARKER_TO_TYPE[marker]
 
+        if render == "mcq_multi" and blk.get("select") is not None:
+            sel = _to_int(blk.get("select"))
+            qnums = blk.get("qnums") or []
+            if sel != len(qnums):
+                res.errors.append(
+                    f"Block {blk.get('block_id') or render}: select={blk.get('select')} "
+                    f"không khớp số câu ({len(qnums)}) trong qnums={qnums}."
+                )
+
         # answers: mcq_multi keeps its per-qnum answers[] like the others.
         block_answers = [_answer_entry(a) for a in blk.get("answers", [])]
         block_answers = [a for a in block_answers if a]

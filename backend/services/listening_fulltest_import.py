@@ -484,6 +484,62 @@ def answer_outside_options(
     return invalid
 
 
+_CHOOSE_LETTERS_QUOTE_RE = re.compile(
+    r"\bchoose\s+(?:two|three|2|3)\s+letters?\b",
+    re.IGNORECASE,
+)
+_BOLD_SUBRANGE_RE = re.compile(
+    r"^[ \t]*(?:>\s*)?\*\*\s*Questions?\s+(\d+)(?:\s*[-–—]\s*|\s+and\s+)(\d+)\s*\*\*[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def _check_mcq_multi_raw_section(
+    section_num: int,
+    section_text: str,
+    blocks: list[dict],
+    res: FullTestParseResult,
+) -> None:
+    """Validate Choose TWO/THREE blocks against raw section text without changing parser splitting."""
+    cleaned_section = lc._LESSON_FOOTER_RE.split(section_text, maxsplit=1)[0]
+    block_matches = list(lc._QUESTION_BLOCK_RE.finditer(cleaned_section))
+    raw_sub_bodies: list[tuple[int, int, str]] = []
+    for i, match in enumerate(block_matches):
+        lo = int(match.group(1))
+        hi = int(match.group(2)) if match.group(2) else lo
+        start = match.end()
+        end = block_matches[i + 1].start() if i + 1 < len(block_matches) else len(cleaned_section)
+        body = cleaned_section[start:end]
+        for sub_match in _BOLD_SUBRANGE_RE.finditer(body):
+            line = sub_match.group(0)
+            if lc._SUBGROUP_MARKER_RE.match(line):
+                continue
+            s_lo, s_hi = int(sub_match.group(1)), int(sub_match.group(2))
+            if s_lo <= s_hi and lo <= s_lo and s_hi <= hi and (s_lo, s_hi) != (lo, hi):
+                res.warnings.append(
+                    f"Section {section_num}, câu {lo}-{hi}: tiêu đề con '{line.strip()}' "
+                    f"chưa đúng định dạng tách nhóm; sửa thành `> **Questions {s_lo} and {s_hi}**`."
+                )
+        raw_sub_bodies.extend(lc._split_subgroups(body, lo, hi))
+
+    if len(raw_sub_bodies) != len(blocks):
+        return
+    for block, (sub_lo, sub_hi, sub_body) in zip(blocks, raw_sub_bodies):
+        if block.get("q_type") == "mcq_multi":
+            continue
+        for raw_line in sub_body.splitlines():
+            if not raw_line.lstrip().startswith(">"):
+                continue
+            stripped = re.sub(r"[*_`]+", "", raw_line)
+            if _CHOOSE_LETTERS_QUOTE_RE.search(stripped):
+                res.errors.append(
+                    f"Section {section_num}, câu {sub_lo}-{sub_hi}: khối không phải "
+                    f"mcq_multi nhưng dòng trích dẫn có 'Choose TWO/THREE letters'. "
+                    f"Hãy tách riêng nhóm bằng `> **Questions {sub_lo} and {sub_hi}**`."
+                )
+                break
+
+
 # ── Public entry point ─────────────────────────────────────────────────────
 
 def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestParseResult:
@@ -534,9 +590,26 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
         except ValueError as exc:
             res.errors.append(f"Section {section_num}: {exc}")
             continue
+        _check_mcq_multi_raw_section(section_num, qp_sections[section_num], blocks, res)
         sec_id = f"S{section_num}"
         sec_qcount = 0
         for block in blocks:
+            if block.get("q_type") == "mcq_multi":
+                lo, hi = block["q_range"]
+                choose = (block.get("metadata") or {}).get("choose")
+                q_count = len(block.get("questions", []))
+                if q_count > 0 and isinstance(choose, int) and q_count != choose:
+                    if q_count > choose:
+                        split_hi = lo + choose - 1
+                        res.errors.append(
+                            f"Câu {lo}-{hi}: đề ghi chọn {choose} nhưng nhóm có {q_count} câu. "
+                            f"Hãy tách nhóm bằng dòng `> **Questions {lo} and {split_hi}**`."
+                        )
+                    else:
+                        res.errors.append(
+                            f"Câu {lo}-{hi}: đề ghi chọn {choose} nhưng nhóm chỉ có {q_count} câu. "
+                            f"Hãy kiểm mỗi số câu nằm trên một dòng `**N.** ___`, hoặc sửa số đáp án trong đề."
+                        )
             if block.get("q_type") == "keep_change":
                 lo, hi = block["q_range"]
                 extracted = [q["q_num"] for q in block.get("questions", [])]
