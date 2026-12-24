@@ -15,6 +15,7 @@ with a mocked supabase_admin (see tests/test_topic_service.py).
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,6 +41,20 @@ _EDITABLE_FIELDS = ("slug", "title", "title_vi", "description", "order", "is_pub
 # category titles (services/vocab_content.py CATEGORIES_FILE). Not imported from
 # there: importing vocab_content builds its DB-backed singleton.
 _VOCAB_CATEGORIES_FILE = Path(__file__).parent.parent / "content_vocab" / "_categories.yaml"
+
+
+# Topic deletion counts the cards and banks of a topic, then deletes it, and
+# quiz_banks cascades. The importers read, then write. All of that used to run in
+# one go on the event loop; off the loop the steps can interleave, so an import
+# landing between the count and the delete would be destroyed silently.
+# In-process only: it holds while the backend runs a single worker (same as 827).
+_CONTENT_WRITE_LOCK = threading.Lock()
+
+
+def run_content_write(fn, *args, **kwargs):
+    """Run a topic/bank/vocabulary write alone. Call it from a worker thread."""
+    with _CONTENT_WRITE_LOCK:
+        return fn(*args, **kwargs)
 
 
 def _vocab_category_title(slug: str) -> str:
