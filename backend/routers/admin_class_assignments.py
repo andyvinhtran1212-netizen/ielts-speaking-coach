@@ -2667,7 +2667,7 @@ async def speaking_performance(
         lambda q: q.eq("cohort_id", cohort_id).eq("skill", "speaking"),
     )
     if not assignments:
-        return {"items": [], "assignment_count": 0}
+        return {"items": [], "assignment_count": 0, "stale": False}
 
     # Cũ → mới. Nhịp học là một chuỗi thời gian, nên mọi thứ dưới đây phụ thuộc
     # vào thứ tự này đúng.
@@ -2686,6 +2686,15 @@ async def speaking_performance(
     archived = {a["id"] for a in assignments if (a.get("status") or "") == "archived"}
 
     aids = [a["id"] for a in assignments]
+    # Mục 919 · D-1191: đối chiếu phiên Speaking đã xong trước khi đọc mục,
+    # chạy qua asyncio.to_thread để không tăng sync_in_async_allowlist.tsv.
+    stale = False
+    try:
+        await asyncio.to_thread(reconcile_ledger_from_sessions, supabase_admin, aids)
+    except Exception as exc:  # noqa: BLE001
+        stale = True
+        logger.warning("[class] performance board reconcile failed cohort=%s: %s", cohort_id, exc)
+
     items: list[dict] = []
     for chunk in (aids[i:i + _ID_CHUNK] for i in range(0, len(aids), _ID_CHUNK)):
         items.extend(_paged(
@@ -2694,7 +2703,7 @@ async def speaking_performance(
             lambda q, c=chunk: q.in_("assignment_id", c),
         ))
     if not items:
-        return {"items": [], "assignment_count": len(assignments)}
+        return {"items": [], "assignment_count": len(assignments), "stale": stale}
 
     sids = list({i["student_id"] for i in items if i.get("student_id")})
     students: dict = {}
@@ -2774,6 +2783,7 @@ async def speaking_performance(
         "items": out,
         "assignment_count": len(assignments),
         "kinds": sorted({(a.get("kind") or "daily") for a in assignments}),
+        "stale": stale,
     }
 
 

@@ -62,6 +62,7 @@ export type SpeakingPerformancePayload = {
   items: SpeakingPerformanceRow[];
   assignment_count: number;
   kinds: string[];
+  stale: boolean;
 };
 
 export type SpeakingDayGroup = {

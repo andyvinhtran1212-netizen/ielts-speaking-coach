@@ -134,4 +134,4 @@ async def test_a_student_with_no_account_gets_no_pedagogical_flag():
 @pytest.mark.asyncio
 async def test_a_class_with_no_speaking_gives_returns_empty_not_an_error():
     out = await _run(_db([], [], _STU))
-    assert out == {"items": [], "assignment_count": 0}
+    assert out == {"items": [], "assignment_count": 0, "stale": False}

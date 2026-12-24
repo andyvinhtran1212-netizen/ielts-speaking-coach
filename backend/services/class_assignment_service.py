@@ -1655,6 +1655,96 @@ def reconcile_test_attempts(db, assignments: List[Dict[str, Any]], *,
 
 
 
+def speaking_session_handins(
+    db,
+    assignments: List[Dict[str, Any]],
+    pending_items: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """Read-only evidence lookup for unrecorded Speaking hand-ins (Mục 919 · D-1191).
+
+    Returns ``{item_id: {"session_id": str, "when": datetime | None, "score": Any}}``.
+    Queries ``sessions`` ONLY when at least one pending item belongs to an eligible
+    Speaking assignment. Preserves all four hand-in rules:
+      1. Earliest completed session wins (ties keep first seen).
+      2. A session completed after ``due_at`` is ignored.
+      3. When ``due_at`` is set and ``completed_at`` is missing/unreadable, ignored.
+      4. When the class was archived at or before completion, ignored.
+    When ``completed_at`` is missing/unreadable on a no-deadline assignment, returns
+    ``when: None`` so the write path can keep its legacy fallback while the learner
+    read path skips it (never inventing ``now()`` on reads).
+    """
+    if not pending_items:
+        return {}
+    non_speaking_ids = {
+        a["id"] for a in assignments if a.get("skill") not in (None, "speaking")
+    }
+    pending = [
+        it for it in pending_items
+        if not it.get("submitted_at") and it.get("assignment_id") not in non_speaking_ids
+    ]
+    if not pending:
+        return {}
+    speaking_rows = [a for a in assignments if a.get("skill") in (None, "speaking")]
+    due_of_assignment = {a["id"]: _at(a.get("due_at")) for a in speaking_rows}
+
+    due_by_item = {it["id"]: due_of_assignment.get(it.get("assignment_id")) for it in pending}
+    archived_by_item = _archived_class_by_item(db, speaking_rows, pending)
+    pending_ids = [it["id"] for it in pending]
+    sessions: List[Dict[str, Any]] = []
+    for chunk in (pending_ids[i:i + _ID_CHUNK] for i in range(0, len(pending_ids), _ID_CHUNK)):
+        sessions.extend(_paged(
+            db, "sessions", "id, class_assignment_item_id, overall_band, status, completed_at",
+            lambda q, c=chunk: q.in_("class_assignment_item_id", c).eq("status", "completed"),
+        ))
+
+    # One item can have several completed sessions (the start endpoint allows a
+    # retry). `_paged` orders by id — a UUID — so keep the earliest completion.
+    def _completed_key(row):
+        return _at(row.get("completed_at"))
+
+    earliest: Dict[str, Dict[str, Any]] = {}
+    for s in sessions:
+        item_id = s.get("class_assignment_item_id")
+        if not item_id:
+            continue
+        prev = earliest.get(item_id)
+        if prev is None:
+            earliest[item_id] = s
+            continue
+        cur_k, prev_k = _completed_key(s), _completed_key(prev)
+        # A row with a real timestamp always beats one without.
+        if cur_k is not None and (prev_k is None or cur_k < prev_k):
+            earliest[item_id] = s
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for item_id, s in earliest.items():
+        completed_at = s.get("completed_at")
+        # `_at` đọc giờ thiếu múi giờ là UTC: so naive với `due` (aware) từng
+        # ném TypeError và làm hỏng cả trang lớp (báo cáo săn lỗi #64).
+        submitted_at = _at(completed_at)
+        due = due_by_item.get(item_id)
+        if due and submitted_at is None:
+            # Không biết giờ nộp thì không xét được hạn; ghi "now" có thể biến
+            # bài nộp đúng hạn thành trễ. Để lượt sau.
+            logger.warning("[class] repair skipped, unreadable completed_at session=%s",
+                           s["id"])
+            continue
+        if due and submitted_at > due:
+            logger.info("[class] repair skipped, past deadline item=%s", item_id)
+            continue
+        # CLASSARCHIVE-0030 FR-004, the rule of `_record_class_submission`: no
+        # credit for a session completed at or after the archive.
+        if cohort_archived_by(archived_by_item.get(item_id), completed_at):
+            logger.info("[class] repair skipped, class archived item=%s", item_id)
+            continue
+        out[item_id] = {
+            "session_id": s["id"],
+            "when": submitted_at,
+            "score": s.get("overall_band"),
+        }
+    return out
+
+
 def reconcile_ledger_from_sessions(db, assignment_ids: List[str]) -> int:
     """Repair hand-ins whose ledger write failed. Returns how many were fixed.
 
@@ -1689,92 +1779,24 @@ def reconcile_ledger_from_sessions(db, assignment_ids: List[str]) -> int:
     if not items:
         return 0
 
-    # HẠN NỘP CŨNG ÁP Ở ĐÂY. `_record_class_submission` đã từ chối ghi một phiên
-    # hoàn thành sau hạn; nếu đường vá sổ này ghi giúp thì lời từ chối kia vô
-    # nghĩa và bảng tổng kết lại đổi sau khi đã chốt.
-    due_of_assignment: Dict[str, Optional[datetime]] = {}
     assignment_rows: List[Dict[str, Any]] = []
     for a_chunk in (assignment_ids[i:i + _ID_CHUNK]
                     for i in range(0, len(assignment_ids), _ID_CHUNK)):
-        for a in _paged(db, "class_assignments", "id, due_at, cohort_id",
-                        lambda q, c=a_chunk: q.in_("id", c)):
-            due_of_assignment[a["id"]] = _at(a.get("due_at"))
-            assignment_rows.append(a)
-    due_by_item = {i["id"]: due_of_assignment.get(i.get("assignment_id"))
-                   for i in items}
-    archived_by_item = _archived_class_by_item(db, assignment_rows, items)
-
-    pending = [i["id"] for i in items]
-    sessions: List[Dict[str, Any]] = []
-    for chunk in (pending[i:i + _ID_CHUNK] for i in range(0, len(pending), _ID_CHUNK)):
-        sessions.extend(_paged(
-            db, "sessions", "id, class_assignment_item_id, overall_band, status, completed_at",
-            lambda q, c=chunk: q.in_("class_assignment_item_id", c).eq("status", "completed"),
+        assignment_rows.extend(_paged(
+            db, "class_assignments", "id, due_at, cohort_id",
+            lambda q, c=a_chunk: q.in_("id", c),
         ))
 
-    # One item can have several completed sessions (the start endpoint allows a
-    # retry). `_paged` orders by id — a UUID — so without this the winner is
-    # whichever uuid sorts first, and a later attempt could overwrite the real
-    # first hand-in with a different score AND a different on-time verdict. Keep
-    # the earliest actual completion.
-    def _completed_key(row):
-        return _at(row.get("completed_at"))
-
-    earliest: Dict[str, Dict[str, Any]] = {}
-    for s in sessions:
-        item_id = s.get("class_assignment_item_id")
-        if not item_id:
-            continue
-        prev = earliest.get(item_id)
-        if prev is None:
-            earliest[item_id] = s
-            continue
-        cur_k, prev_k = _completed_key(s), _completed_key(prev)
-        # A row with a real timestamp always beats one without.
-        if cur_k is not None and (prev_k is None or cur_k < prev_k):
-            earliest[item_id] = s
-
+    handins = speaking_session_handins(db, assignment_rows, items)
     fixed = 0
-    for s in earliest.values():
-        # Stamp the session's OWN completion time, not the repair time. Work
-        # finished at 18:00 and reconciled at 20:00 would otherwise be reported
-        # late — the repair would manufacture the very verdict it exists to
-        # correct. Falls back to now() only when completed_at is somehow absent.
-        completed_at = s.get("completed_at")
-        # `_at` đọc giờ thiếu múi giờ là UTC: so naive với `due` (aware) từng
-        # ném TypeError và làm hỏng cả trang lớp (báo cáo săn lỗi #64).
-        submitted_at = _at(completed_at)
-        due = due_by_item.get(s.get("class_assignment_item_id"))
-        if due and submitted_at is None:
-            # Không biết giờ nộp thì không xét được hạn; ghi "now" có thể biến
-            # bài nộp đúng hạn thành trễ. Để lượt sau.
-            logger.warning("[class] repair skipped, unreadable completed_at session=%s",
-                           s["id"])
-            continue
-        if due and submitted_at > due:
-            logger.info("[class] repair skipped, past deadline item=%s",
-                        s.get("class_assignment_item_id"))
-            continue
-        # CLASSARCHIVE-0030 FR-004, the rule of `_record_class_submission`: no
-        # credit for a session completed at or after the archive. A Full Test
-        # gets the same rule: PATCH /complete also completes test_full rows
-        # without finalize-full-test, and no row records that the finaliser
-        # accepted it before the archive. The finaliser credits its own
-        # Full Test at aggregation (`archive_gated`); only a failed write of
-        # that credit is left without repair here.
-        if cohort_archived_by(
-            archived_by_item.get(s.get("class_assignment_item_id")), completed_at,
-        ):
-            logger.info("[class] repair skipped, class archived item=%s",
-                        s.get("class_assignment_item_id"))
-            continue
+    for item_id, hit in handins.items():
         if mark_item_submitted(
             db,
-            item_id=s["class_assignment_item_id"],
+            item_id=item_id,
             artifact_kind="session",
-            artifact_id=s["id"],
-            score=s.get("overall_band"),
-            now=submitted_at,
+            artifact_id=hit["session_id"],
+            score=hit["score"],
+            now=hit["when"],
         ):
             fixed += 1
     if fixed:

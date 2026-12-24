@@ -48,6 +48,7 @@ from services.class_assignment_service import (
     is_assignment_open,
     item_submission_patch,
     reconcile_test_attempts,
+    speaking_session_handins,
     test_attempt_handins,
 )
 from services.active_player_lifecycle import is_resume_active
@@ -514,6 +515,48 @@ def _visible_writing_gives(student_id: str, cohort_ids: list[str] | None,
     ], stale
 
 
+def _project_speaking_handins(items: list, assignments: list) -> tuple[list, bool]:
+    """Read-only projection of completed Speaking sessions onto pending items (Mục 919 · D-1191).
+
+    Never writes to the ledger (spec 0063 FR-103 / FR-078). Queries ``sessions``
+    only when at least one pending item belongs to an open Speaking assignment.
+    Skips any hit whose ``when`` is missing/unreadable even on no-deadline tasks.
+    """
+    speaking_assignments = [a for a in assignments if a.get("skill") == "speaking"]
+    if not speaking_assignments:
+        return items, False
+    speaking_ids = {a["id"] for a in speaking_assignments}
+    pending = [
+        row for row in items
+        if not row.get("submitted_at") and row.get("assignment_id") in speaking_ids
+    ]
+    if not pending:
+        return items, False
+
+    projected: dict[str, dict] = {}
+    stale = False
+    try:
+        for item_id, hit in speaking_session_handins(supabase_admin, speaking_assignments, pending).items():
+            when = _at(hit.get("when"))
+            if when is None:
+                continue
+            projected[item_id] = item_submission_patch(
+                artifact_kind="session",
+                artifact_id=hit["session_id"],
+                score=hit.get("score"),
+                now=when,
+            )
+    except Exception as exc:
+        stale = True
+        logger.warning("[class] read-only speaking hand-ins unavailable: %s", exc)
+    if not projected:
+        return items, stale
+    return [
+        {**row, **projected[row["id"]]} if row["id"] in projected and not row.get("submitted_at") else row
+        for row in items
+    ], stale
+
+
 def _project_handed_in_items(items: list, assignments: list, course_ids: list, student_id: str) -> tuple[list, bool]:
     """Reflect accepted hand-ins on the caller's rows without repairing the ledger."""
     pending = [row for row in items if not row.get("submitted_at")]
@@ -545,10 +588,13 @@ def _project_handed_in_items(items: list, assignments: list, course_ids: list, s
     except Exception as exc:
         stale = True
         logger.warning("[class] read-only course hand-ins unavailable: %s", exc)
-    return [
+
+    items = [
         {**row, **projected[row["id"]]} if row["id"] in projected and not row.get("submitted_at") else row
         for row in items
-    ], stale
+    ]
+    items, speaking_stale = _project_speaking_handins(items, assignments)
+    return items, stale or speaking_stale
 
 
 def _visible_assignments(student: Dict[str, Any], now: datetime,
@@ -697,6 +743,10 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
         except Exception as exc:
             stale = True
             logger.warning("[class] reread items failed: %s", exc)
+        # Mục 919 · D-1191: phủ Speaking chỉ đọc sau lần đọc lại (kể cả khi lỗi),
+        # không bao giờ ghi sổ phía học viên (FR-103 / FR-078).
+        items, speaking_stale = _project_speaking_handins(items, list(by_id.values()))
+        stale = stale or speaking_stale
 
     # MỘT chỗ nhớ cho cả lượt gọi: trang lớp hỏi cùng một bank cho nhiều mục,
     # và một lượt đọc là đủ cho cả trang.

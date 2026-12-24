@@ -465,6 +465,11 @@ export function ClassSpeakingBoards({ cohortId, activeMemberIds }: Props) {
 
         {perfOpen && (
           <div id="acx-spk-perf-panel" className="acx-spk-body">
+            {perf?.stale && (
+              <div className="acd-warning" role="alert">
+                Số có thể còn thiếu, tải lại sau.
+              </div>
+            )}
             {perfOpenedWithoutDaily && (
               <p className="acx-spk-note">Số bài nộp có thể trễ vài phút so với bảng hằng ngày.</p>
             )}
