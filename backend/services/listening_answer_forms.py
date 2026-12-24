@@ -159,6 +159,9 @@ _SYMBOL_V2_RE = re.compile(r"([£$€])\s*(\d[\d,]*(?:\.\d+)?)(?![.,]?\w)")
 _PENCE_V2_RE = re.compile(r"(?<![\d.])(\d+)p\b(?!\.)", re.IGNORECASE)
 _PERCENT_SIGN_RE = re.compile(r"(\d)\s*%")
 _PER_CENT_RE = re.compile(r"(\d) per cent\b")
+# 348's numbers turn a lone "one" into 1 only before a unit they know, and
+# "per" is not one: join the two words before the number pass.
+_ONE_PER_CENT_RE = re.compile(r"\b(one)\s+per\s+cent\b", re.IGNORECASE)
 _LONG_UNITS = {
     "km": r"kilomet(?:re|er)s?", "cm": r"centimet(?:re|er)s?", "mm": r"millimet(?:re|er)s?",
     "m": r"met(?:re|er)s?", "kg": r"kilo(?:gram(?:me)?)?s?", "g": r"gram(?:me)?s?",
@@ -224,8 +227,11 @@ def matches_v2(key_raw: str, user_raw: str, word_limit: int | None, prep) -> boo
         return True
 
     def _fold(raw: str, *, learner: bool) -> str:
+        two_words_fit = not learner or word_limit != 1
+        if two_words_fit:
+            raw = _ONE_PER_CENT_RE.sub(r"\1 percent", raw)
         s = prep(_raw_v2(raw))
-        if not learner or word_limit != 1:
+        if two_words_fit:
             s = _PER_CENT_RE.sub(r"\1 percent", s)
         for pattern, unit in _LONG_UNIT_RES:
             s = pattern.sub(rf"\1 {unit}", s)

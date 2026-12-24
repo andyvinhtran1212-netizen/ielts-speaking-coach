@@ -29,6 +29,9 @@ ACCEPTED = [
     # 10 percent
     ("20%", "20 percent"), ("20 percent", "20%"), ("20 per cent", "20%"),
     ("20 percent", "20 per cent"), ("twenty percent", "20%"), ("12.5 %", "12.5 percent"),
+    ("one per cent", "1%"), ("One per cent", "1 percent"), ("1%", "one per cent"),
+    ("1 percent", "one per cent"), ("one per cent", "one percent"), ("one percent", "one per cent"),
+    ("twenty-one per cent", "21%"), ("one hundred per cent", "100%"),
     # 11 money symbol in the key
     ("15 pounds", "£15"), ("fifteen pounds", "£15"), ("4.50 dollars", "$4.50"),
     ("1500 pounds", "£1,500"), ("70 pence", "70p"),
@@ -54,6 +57,7 @@ REJECTED = [
     ("07700 924186", "07700 924168"), ("7700924168", "07700 924168"),
     ("19902000", "1990-2000"), ("1501 2024", "15-01-2024"), ("12 34", "1234"),
     ("20", "20 percent"), ("25%", "20 percent"),
+    ("one", "1 percent"), ("one per cent", "2%"), ("one per cent", "21%"), ("one per person", "1%"),
     ("15 dollars", "£15"), ("15 pounds", "$15"), ("70 pounds", "70p"),
     ("5 miles", "5 km"), ("5 metres", "5 km"), ("5 grams", "5 kg"), ("5 minutes", "5 m"),
     ("9 pm", "9.00 am"), ("9.30 am", "9 am"), ("7:30", "7.30"), ("7.30", "7.30 pm"),
@@ -84,6 +88,8 @@ def test_per_cent_is_two_words_on_a_one_word_question():
     assert _match("20 per cent", "20%", word_limit=1) is False
     assert _match("20 percent", "20%", word_limit=1) is True
     assert _match("20 percent", "20 per cent", word_limit=1) is True
+    assert _match("one per cent", "1%", word_limit=1) is False
+    assert _match("one percent", "one per cent", word_limit=1) is True
 
 
 def test_level_1_cases_keep_their_result_at_level_2():
