@@ -8,7 +8,7 @@
 // @ts-check
 const { defineConfig, devices } = require('@playwright/test');
 
-const MIC_SPEC = /native-speaking-device-mic\.spec\.js/;
+const MIC_SPEC = /native-speaking-(device-mic|exam-room-full-test)\.spec\.js/;
 const WEBKIT_CAPABILITY_SPEC = /native-speaking-webkit-capability\.spec\.js/;
 
 module.exports = defineConfig({

@@ -1,0 +1,27 @@
+/* v2 listening sessions (sheet BaiTapListening, blocks 1 and 3). Only
+   var(--av2-*). The kind of mistake shows by line and frame, not colour alone. */
+.pair { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--av2-space-3) var(--av2-space-6); margin: 0; }
+.pair dt { padding-top: var(--av2-space-3); font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.pair dd { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); line-height: 1.8; color: var(--av2-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.right { padding: 0 var(--av2-space-1); border: var(--av2-rule-w) solid var(--av2-ok); border-radius: var(--av2-radius); }
+.missed { padding: 0 var(--av2-space-1); border: var(--av2-rule-w) dashed var(--av2-mark); border-radius: var(--av2-radius); }
+.struck { color: var(--av2-mark); text-decoration: line-through; }
+.quiet { color: var(--av2-muted); }
+
+.sections.sections { margin: 0; padding: 0; list-style: none; }
+.pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-4) var(--av2-space-7); margin: 0; padding: var(--av2-space-6) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.pickName.pickName { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+.rows.rows { margin: 0; padding: 0; list-style: none; }
+.row { display: grid; gap: var(--av2-space-4); margin: 0; padding: var(--av2-space-7) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.rowHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-3) var(--av2-space-7); }
+.short.short { display: grid; grid-template-columns: 90px 110px minmax(0, 1fr); gap: var(--av2-space-6); margin: 0; padding: var(--av2-space-5) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); font-size: var(--av2-fs-16); color: var(--av2-ink); }
+.work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-6); max-width: 760px; }
+/* Takes the focus when a send fails; no gap while there is nothing to say. */
+.message:focus { outline: none; }
+.message:empty { display: none; }
+
+@media (max-width: 767px) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .pair dt { padding: 0; }
+  .short.short { grid-template-columns: 60px 90px minmax(0, 1fr); gap: var(--av2-space-4); }
+}

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { OnboardingBehavior } from '@/app/(authed-onboarding)/onboarding/onboarding-behavior';
+import { OnboardingBehavior, OnboardingHeader } from '@/app/(authed-onboarding)/onboarding/onboarding-behavior';
 
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-ob-1' } }),
@@ -50,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   delete (window as any).api;
+  window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
 });
 
@@ -78,7 +79,8 @@ it('D-103: renders truthful onboarding step 2 & 3 copy without unimplemented AI/
   expect(screen.queryByText(/Bạn sẽ luyện với chủ đề này ngay sau khi hoàn tất/)).toBeNull();
 });
 
-it('D-103: omits the Profile edit promise on step 2 when learner_v2_enabled is true', async () => {
+it('D-103: omits the Profile edit promise on step 2 when learner_v2_enabled is true and ?view=all keeps this page', async () => {
+  window.history.replaceState(null, '', '/onboarding?view=all');
   mockAuthMe({ learner_v2_enabled: true });
   render(<OnboardingBehavior />);
 
@@ -89,4 +91,17 @@ it('D-103: omits the Profile edit promise on step 2 when learner_v2_enabled is t
   await waitFor(() => expect(screen.getByRole('heading', { name: /Trình độ hiện tại của bạn/ })).toBeTruthy());
   expect(screen.getByText('Chọn mức gần đúng nhất.')).toBeTruthy();
   expect(screen.queryByText(/Bạn đổi được bất cứ lúc nào trong Hồ sơ/)).toBeNull();
+});
+
+it.each([[null, null], [{ message: 'offline' }, 'kept']])('signing out here removes grammar-lesson writing kept on the device only once it worked (error: %o)', async (error, left) => {
+  localStorage.setItem('av-grammar-lesson-draft:learner-ob-1:item-1:w1', 'kept');
+  const signOut = vi.fn(async () => ({ error }));
+  Object.assign(window, { getSupabase: () => ({ auth: { signOut } }) });
+  render(<OnboardingHeader />);
+  fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
+  await waitFor(() => expect(signOut).toHaveBeenCalled());
+  await waitFor(() => expect(localStorage.getItem('av-grammar-lesson-draft:learner-ob-1:item-1:w1')).toBe(left));
+  if (error) await screen.findByRole('alert');
+  delete (window as any).getSupabase;
+  localStorage.clear();
 });
