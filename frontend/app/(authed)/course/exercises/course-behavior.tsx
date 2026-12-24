@@ -1833,6 +1833,9 @@ export function CourseBehavior() {
         if (t.id === 'cw-unsent-dismiss') {
           writing.dismissUnsent();
           $('cw-unsent-wrap')?.remove();
+          // Nút vừa bấm biến mất: đưa tiêu điểm về dòng kết quả, không rơi về đầu trang.
+          const next = $('cx-done')?.querySelector<HTMLElement>('.cw-done') || $('cx-done');
+          if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
           return;
         }
       };

@@ -2046,6 +2046,18 @@ def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None) -> None:
               if done.get("total_questions") else None)
 
 
+def _settled_next_action(item: dict | None, attempt_no: int) -> str | None:
+    """Bước tiếp theo ĐÃ GHI cho lượt này. Chỉ đọc: chưa chốt thì trả None."""
+    mastery = (item or {}).get("mastery") or {}
+    last = (mastery.get("attempts") or [None])[-1] or {}
+    if last.get("completed") is not True or int(last.get("attempt_no") or 1) != int(attempt_no):
+        return None
+    if item.get("passed_at"):
+        return "passed"
+    cfg = mastery_config({"content_config": item.get("content_config") or {}})
+    return _recorded_next_action(last, cfg["pass_pct"])
+
+
 def course_writing_state(
     *, user_id: str, bank_id: str, assignment_item_id: str | None = None,
 ) -> dict:
@@ -2146,6 +2158,7 @@ def course_writing_state(
         # em ấy bấm Nộp lần nữa, nhưng không được lộ đáp án mẫu trước lượt đó.
         "submitted": complete_sub,
         "in_flight": in_flight,
+        "next_action": _settled_next_action(item, attempt_no) if complete_sub else None,
         "grader_failed": _writing_row_is_broken(sub),
         # Bản nháp máy chủ giữ; trang ghép nó với bản trong máy theo từng câu.
         # `None` = chưa có, hoặc không đọc được — ca sau có cờ riêng, và trang
@@ -2206,6 +2219,7 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
         } for q in qs],
         "submitted": complete_sub,
         "in_flight": in_flight,
+        "next_action": _settled_next_action(item, attempt_no) if complete_sub else None,
         "grader_failed": _writing_row_is_broken(sub),
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),

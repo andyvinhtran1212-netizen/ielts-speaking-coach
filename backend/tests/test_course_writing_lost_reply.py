@@ -107,3 +107,31 @@ def test_state_read_while_the_grade_is_being_saved_still_says_in_flight():
     finally:
         WRITING_IN_FLIGHT.discard(("it1", 1))
         for p in ps: p.stop()
+
+
+@pytest.mark.parametrize("item,row,want", [
+    ({"mastery": {"attempts": [{"attempt_no": 1, "completed": True, "pct": 40, "next_action": "retry_full"}]}}, True, "retry_full"),
+    ({"passed_at": "t", "mastery": {"attempts": [{"attempt_no": 1, "completed": True, "pct": 40, "next_action": "retry_full"}]}}, True, "passed"),
+    ({"mastery": {"attempts": [{"attempt_no": 1, "completed": False, "pct": None}]}}, True, None),
+    ({"mastery": {"active_section_attempt_no": 2, "attempts": [{"attempt_no": 1, "completed": True, "pct": 40, "next_action": "retry_full"}]}}, True, None),
+    ({"mastery": {"attempts": [{"attempt_no": 1, "completed": True, "pct": 40, "next_action": "retry_full"}]}}, False, None),
+    ({}, True, None),
+    # Rows from before the decision was stored, or storing a quiz retake for a bank with no quiz:
+    # the same answer POST gives.
+    ({"content_config": {"pass_pct": 80}, "mastery": {"attempts": [{"attempt_no": 1, "completed": True, "pct": 40, "sections": {"writing": {"pct": 40}}}]}}, True, "retry_full"),
+    ({"mastery": {"attempts": [{"attempt_no": 1, "completed": True, "pct": 75, "next_action": "retake", "sections": {"writing": {"pct": 75}}}]}}, True, "retry_full"),
+])
+def test_state_reports_the_recorded_next_step_without_writing(item, row, want):
+    log = []
+    n = 2 if "active_section_attempt_no" in (item.get("mastery") or {}) else 1
+    rows = [{"id": "s", "class_assignment_item_id": "it1", "attempt_no": n,
+             "items": [{"qid": "E1", "answer": "a", "ok": True}], "total": 1, "clean": 1}] if row else []
+    db = _db(log, quiz_questions=_QS, course_writing_submissions=rows)
+    ps = _env(db, None) + [patch.object(qs, "_assignment_item_for_review", lambda b, u, *a, **_k: {"id": "it1", **item})]
+    for p in ps: p.start()
+    try:
+        state = qs.course_writing_state(user_id="u1", bank_id="b1")
+    finally:
+        for p in reversed(ps): p.stop()
+    assert state["submitted"] is row and state["next_action"] == want
+    assert not [e for e in log if e[1] in {"insert", "update", "upsert", "delete"}]
