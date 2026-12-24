@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type SourceState<T> = { status: 'loading' } | { status: 'error'; code: number } | { status: 'ready'; data: T };
@@ -20,7 +21,7 @@ export function useListeningSource<T>(path: string) {
     (async () => {
       const ready = await whenGlobalReady(() => !!window.api?.getWith, 'window.api (source collection)');
       if (!ready || !active) throw new Error('API chưa sẵn sàng');
-      const data = await window.api.getWith<T>(path, undefined, { signal: controller.signal });
+      const data = await withDeadline(window.api.getWith<T>(path, undefined, { signal: controller.signal }));
       if (active) setSlot({ scope, state: { status: 'ready', data } });
     })().catch((error: unknown) => {
       if (!active || (error instanceof DOMException && error.name === 'AbortError')) return;

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getBrowserJson } from '@/lib/browser-api';
 import { VocabularyAccount, VocabularyNav, VocabError, SetTile, useVocabularyResource } from '@/components/vocabulary-workspace';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { weakestKps } from '@/lib/weakest-kps.mjs';
 import { readCurrentUserShared } from './read-current-user-shared';
@@ -111,17 +112,17 @@ export function useVocabularyHub() {
       if (dead) return;
       if (!ready) { setDueStatus('error'); return; }
       const profileRead = readCurrentUserShared(controller.signal);
-      const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
+      const summaryRead = withDeadline(window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
         '/api/student/home-summary',
         undefined,
         { signal: controller.signal },
-      );
+      ));
 
       // Settle profile, home-summary, and /api/me/kp-mastery independently so a
       // slow endpoint never blocks stats, chrome role, or flag-gated shortcuts.
       void Promise.allSettled([
         profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }),
-        profileRead.then(
+        withDeadline(profileRead).then(
           (me) => {
             if (dead) return;
             const flashcardsOn = me.flashcard_enabled === true;
@@ -132,7 +133,7 @@ export function useVocabularyHub() {
             });
             if (!flashcardsOn) setDueStatus('off');
             else {
-              void getBrowserJson('/api/flashcards/due/count', undefined, controller.signal).then(
+              void withDeadline(getBrowserJson('/api/flashcards/due/count', undefined, controller.signal)).then(
                 (payload) => {
                   if (dead) return;
                   const count = payload && typeof payload === 'object' ? (payload as { count?: unknown }).count : null;
@@ -162,11 +163,11 @@ export function useVocabularyHub() {
         ),
       ]);
 
-      void getBrowserJson(
+      void withDeadline(getBrowserJson(
         '/api/me/kp-mastery',
         new URLSearchParams({ status: 'weak', kp_type: 'vocab' }),
         controller.signal,
-      ).then(
+      )).then(
         (value) => {
           if (dead) return;
           const parsed = normalizeWeakVocabItems(value);

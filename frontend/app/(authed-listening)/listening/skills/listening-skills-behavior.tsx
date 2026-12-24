@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
@@ -122,11 +123,11 @@ async function fetchAllDrills(signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const payload = await window.api.getWith<unknown>(
+    const payload = await withDeadline(window.api.getWith<unknown>(
       `/api/listening/tests?test_type=drill&limit=${PAGE_LIMIT}&offset=${offset}`,
       undefined,
       { signal },
-    );
+    ));
     const items = payload && typeof payload === 'object'
       ? (payload as { items?: unknown }).items
       : null;

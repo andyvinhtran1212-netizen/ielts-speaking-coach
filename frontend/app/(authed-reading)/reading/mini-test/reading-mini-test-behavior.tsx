@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingMiniTestShell } from './page-shell';
@@ -127,11 +128,11 @@ export function useReadingMiniTests(accountKey: string | null) {
       query.set('test_type', 'mini');
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           `/api/reading/test?${query.toString()}`,
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
         const tests = normalizeTests(payload).sort((a, b) => (a.lesson ?? 1000) - (b.lesson ?? 1000) || (a.testId.startsWith('ILR-RDG-DRL-') && b.testId.startsWith('ILR-RDG-DRL-') ? a.testId.localeCompare(b.testId) : 0));
         setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
