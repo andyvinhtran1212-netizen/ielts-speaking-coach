@@ -890,26 +890,6 @@ services/course_pronunciation.py::submit::services.course_pronunciation._assignm
 services/course_pronunciation.py::submit::services.course_pronunciation._existing_by_client	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._set_for_bank	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::services.quiz_service._common.refresh_course_completion	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/essay_service.py::_bg_grade_essay::db.execute	11	G2	Existing inline sync DB execution; offload in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service._ancestor_versions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service._gc_orphan_versions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service._mark_failed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service._owns_job	2	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service._record_attempt_failure	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service.current_prompt_image_for_essay	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.essay_service.resolve_prompt_facts_for_grading	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.instructor_workflow.create_review	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.writing_assignment_status_sync.mark_assignment_graded	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.writing_history.get_band_trajectory	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.writing_history.get_recurring_patterns	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_bg_grade_essay::services.writing_history.get_sentence_structure_history	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_handle_grade_failure::db.execute	1	G2	Existing inline sync DB execution; offload in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_handle_grade_failure::services.essay_service._mark_failed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_handle_grade_failure::services.essay_service._owns_job	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::_handle_grade_failure::services.essay_service._record_attempt_failure	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::reap_stuck_grading_jobs::db.execute	3	G2	Existing inline sync DB execution; offload in G2. Wait for #2066 then 1hz.
-services/essay_service.py::reap_stuck_grading_jobs::services.essay_service._mark_failed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
-services/essay_service.py::reap_stuck_grading_jobs::services.essay_service._record_attempt_failure	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
 services/gemini.py::generate_part1_questions::services.gemini._cache_get	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/gemini.py::generate_part1_questions::services.gemini._cache_set	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/gemini.py::generate_part2_cuecard::services.gemini._cache_get	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
