@@ -84,6 +84,10 @@ class _FakeQuery:
         self._filters.append(("lt", col, val))
         return self
 
+    def gte(self, col, val):
+        self._filters.append(("gte", col, val))
+        return self
+
     def order(self, col, desc=False):
         self._orders.append((col, desc))
         return self
@@ -108,6 +112,8 @@ class _FakeQuery:
             if op == "in" and rv not in val:
                 return False
             if op == "lt" and (rv is None or str(rv) >= str(val)):
+                return False
+            if op == "gte" and (rv is None or str(rv) < str(val)):
                 return False
         return True
 
@@ -146,6 +152,9 @@ class _FakeDB:
                     matched.sort(key=lambda r: (r.get(col) is None, str(r.get(col) or "")), reverse=desc)
                 if q._range is not None:
                     s, e = q._range
+                    if not q._orders and (s // (e - s + 1)) % 2:
+                        # Without ORDER BY the database may answer each page in another order.
+                        matched.reverse()
                     matched = matched[s : e + 1]
                 if q._limit is not None:
                     matched = matched[: q._limit]
@@ -353,3 +362,30 @@ def test_claim_failure_restores_pending_then_next_sweep_succeeds(monkeypatch):
     assert r2["missing_job_claimed"] == 1
     assert scheduled == ["flaky1"]
     assert db.tables["writing_essays"][0]["status"] == "grading"
+
+
+def test_essay_whose_job_is_on_the_second_page_is_not_graded_again(monkeypatch):
+    # One essay with 100 old jobs fills page 1; the other essay's only job is on page 2.
+    a_many, e_many = _make_pair("many", minutes_ago=40)
+    a_last, e_last = _make_pair("last", minutes_ago=30)
+    jobs = [{"id": f"j{i:03d}", "essay_id": "many", "status": "failed"} for i in range(100)]
+    jobs.append({"id": "j100", "essay_id": "last", "status": "failed"})
+    db = _FakeDB(assignments=[a_many, a_last], essays=[e_many, e_last], jobs=jobs)
+    _patch_reaper(monkeypatch, db)
+    scheduled: list[str] = []
+    monkeypatch.setattr(essay_service, "_schedule_requeue", lambda eid, _jid, **kw: scheduled.append(eid))
+
+    asyncio.run(essay_service.reap_stuck_grading_jobs(now=NOW))
+    assert scheduled == []
+
+
+def test_assignments_older_than_the_lookback_are_neither_counted_nor_claimed(monkeypatch):
+    a_6d, e_6d = _make_pair("six-days", minutes_ago=6 * 24 * 60)
+    a_8d, e_8d = _make_pair("eight-days", minutes_ago=8 * 24 * 60)
+    db = _FakeDB(assignments=[a_6d, a_8d], essays=[e_6d, e_8d])
+    _patch_reaper(monkeypatch, db)
+    monkeypatch.setattr(essay_service, "_schedule_requeue", lambda *a, **kw: pytest.fail("must not grade"))
+
+    res = asyncio.run(essay_service.reap_stuck_grading_jobs(now=NOW))
+    assert res["missing_job_claimed"] == 0
+    assert res["missing_job_over_24h"] == 1

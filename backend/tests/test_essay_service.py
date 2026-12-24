@@ -173,6 +173,10 @@ class _FakeQuery:
         self._filters.append(("lt", col, val))
         return self
 
+    def gte(self, col, val):
+        self._filters.append(("gte", col, val))
+        return self
+
     def ilike(self, col, val):
         self._filters.append(("ilike", col, val))
         return self

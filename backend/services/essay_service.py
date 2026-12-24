@@ -2480,13 +2480,17 @@ _ORPHAN_GRADING_COLS = "id, status, updated_at, delivered_at"
 # Mục 901 (D-1173 · WRITING-SUBMIT-NO-JOB-1)
 _MISSING_JOB_MIN_AGE_SECONDS = 10 * 60
 _MISSING_JOB_MAX_AGE_SECONDS = 24 * 60 * 60
+# Assignments older than this are not read: rows from before the status sync can
+# stay 'submitted' forever, and this step runs every sweep.
+_MISSING_JOB_LOOKBACK_SECONDS = 7 * 24 * 60 * 60
 _MISSING_JOB_BATCH_LIMIT = 5
 _MISSING_JOB_ID_CHUNK = 100
 _MISSING_JOB_PAGE_SIZE = 100
 
 
 def _fetch_paginated_sync(build_query, page_size: int = _MISSING_JOB_PAGE_SIZE) -> list[dict]:
-    """Read all pages from a PostgREST query using .range(); any error raises."""
+    """Read all pages from a PostgREST query using .range(); any error raises.
+    The query must carry a unique .order(), or a row can fall between two pages."""
     rows: list[dict] = []
     offset = 0
     while True:
@@ -2512,6 +2516,7 @@ def _reap_missing_job_assignments_sync(now: datetime) -> dict:
     """
     min_cutoff = (now - timedelta(seconds=_MISSING_JOB_MIN_AGE_SECONDS)).isoformat()
     max_cutoff = (now - timedelta(seconds=_MISSING_JOB_MAX_AGE_SECONDS)).isoformat()
+    lookback = (now - timedelta(seconds=_MISSING_JOB_LOOKBACK_SECONDS)).isoformat()
     stats: dict = {
         "read_failed": False,
         "claimed": [],
@@ -2525,6 +2530,7 @@ def _reap_missing_job_assignments_sync(now: datetime) -> dict:
                 .select("id, essay_id, submitted_at")
                 .eq("status", "submitted")
                 .lt("submitted_at", min_cutoff)
+                .gte("submitted_at", lookback)
                 .order("submitted_at", desc=False)
                 .order("id", desc=False)
             )
@@ -2560,6 +2566,7 @@ def _reap_missing_job_assignments_sync(now: datetime) -> dict:
                     .select("id, status, deleted_at, is_flagged, grading_skipped_at, "
                             "sitting_id, grading_tier, analysis_level, selected_model")
                     .in_("id", ch)
+                    .order("id", desc=False)
                 )
             )
             for row in e_rows:
@@ -2572,6 +2579,7 @@ def _reap_missing_job_assignments_sync(now: datetime) -> dict:
                     supabase_admin.table("writing_jobs")
                     .select("essay_id")
                     .in_("essay_id", ch)
+                    .order("id", desc=False)
                 )
             )
             for row in j_rows:
