@@ -199,6 +199,30 @@ _FORM_PROGRAMMES = frozenset({
 })
 
 
+def is_standalone_programme_attempt(row: Dict[str, Any], test: Optional[Dict[str, Any]]) -> bool:
+    """True when a Listening attempt is a standalone programme form (mục 411, 904).
+
+    ``report_only`` alone is NOT enough because Black Eye papers also use it.
+    """
+    return (
+        row.get("scoring_policy") == "report_only"
+        and not row.get("class_assignment_item_id")
+        and bool(test)
+        and test.get("programme_id") in _FORM_PROGRAMMES
+    )
+
+
+def listening_result_href(
+    row: Dict[str, Any],
+    test: Optional[Dict[str, Any]],
+    test_type: Optional[str] = None,
+) -> str:
+    """Result/review href for a submitted Listening attempt (mục 904)."""
+    if is_standalone_programme_attempt(row, test):
+        return f"/listening/programmes/result/{row['id']}"
+    return review_href("listening", row["id"], test_type)
+
+
 def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
                            form_ids: frozenset) -> str:
     """A standalone programme attempt resumes in the programme form, as
@@ -1041,8 +1065,10 @@ def _returning_sources() -> List[Tuple[str, str]]:
 def _returning_select_cols(table: str, ts_col: str) -> str:
     if table == "sessions":
         return f"id, {ts_col}, sitting_id, part, status, last_accessed_at, audio_purged_at, content_purged_at"
-    if table in ("reading_test_attempts", "listening_test_attempts"):
+    if table == "reading_test_attempts":
         return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
+    if table == "listening_test_attempts":
+        return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id, scoring_policy"
     if table == "writing_self_practice_sessions":
         return f"id, {ts_col}, essay_id"
     return ts_col
@@ -1086,6 +1112,7 @@ def _returning_last(
     *,
     user_id: Optional[str] = None,
     now: Optional[datetime] = None,
+    sb: Any = None,
 ) -> Optional[Dict[str, Any]]:
     if table == "sessions":
         if row.get("sitting_id") is not None or not row.get("id"):
@@ -1117,11 +1144,29 @@ def _returning_last(
     if table == "listening_test_attempts":
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
-        link = (
-            review_href("listening", row["id"], None)
-            if row.get("status") == "submitted" and not _capture_pending("listening", row)
-            else None
-        )
+        link: Optional[str] = None
+        if row.get("status") == "submitted":
+            test_meta: Optional[Dict[str, Any]] = None
+            lookup_failed = False
+            if row.get("scoring_policy") == "report_only" and not row.get("class_assignment_item_id"):
+                test_id = str(row.get("test_id") or "")
+                if not test_id or sb is None:
+                    lookup_failed = True
+                else:
+                    try:
+                        found = (
+                            sb.table("listening_tests")
+                            .select("id, programme_id")
+                            .eq("id", test_id)
+                            .limit(1)
+                            .execute()
+                        ).data or []
+                        test_meta = found[0] if found else None
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("[today] returning listening test lookup failed: %s", exc.__class__.__name__)
+                        lookup_failed = True
+            if not lookup_failed and not _capture_pending("listening", row):
+                link = listening_result_href(row, test_meta, None)
         return {
             "skill": "listening",
             "title": "Bài Listening",
@@ -1191,7 +1236,7 @@ def build_returning(sb: Any, user_id: str, now: datetime) -> Optional[Dict[str, 
     return {
         "days_away": days_away,
         "last_day": best_day.isoformat(),
-        "last": _returning_last(best_table, best_row, user_id=user_id, now=now),
+        "last": _returning_last(best_table, best_row, user_id=user_id, now=now, sb=sb),
     }
 
 
