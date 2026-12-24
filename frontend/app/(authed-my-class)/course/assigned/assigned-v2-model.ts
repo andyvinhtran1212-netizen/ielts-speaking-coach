@@ -18,7 +18,7 @@ export type AssignedItem = {
   selfPractice: boolean;
 };
 
-export type Repractice = { key: string; title: string };
+export type Repractice = { key: string; code: string | null; title: string };
 
 export type Assigned = {
   hasClass: boolean;
@@ -98,7 +98,8 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   for (const [index, entry] of (Array.isArray(body.repractice) ? body.repractice : []).entries()) {
     const grant = record(entry);
     const title = text(grant?.title) || text(grant?.course_title);
-    if (title) repractice.push({ key: text(grant?.code) || `${index}`, title });
+    const code = text(grant?.code) || null;
+    if (title) repractice.push({ key: code ?? `${index}`, code, title });
   }
   return {
     hasClass: body.has_class,
@@ -171,17 +172,30 @@ function time(value: string | null | undefined, fallback: number): number {
 }
 
 /**
- * FR-096: to-do and overdue by nearest deadline (none last); handed-in groups
- * by newest hand-in.
+ * FR-096: to-do by nearest deadline (none last); handed-in groups by newest
+ * hand-in. Overdue (item 546): rows the server still takes first, closed rows
+ * after them, each part by most recent deadline.
  */
 export function sortGroup(group: AssignedGroup, items: readonly AssignedItem[]): AssignedItem[] {
   const list = [...items];
-  if (group === 'overdue' || group === 'todo') {
+  if (group === 'overdue') {
+    list.sort((a, b) => Number(b.accepting) - Number(a.accepting)
+      || time(b.row.assignment.dueAt, 0) - time(a.row.assignment.dueAt, 0));
+  } else if (group === 'todo') {
     list.sort((a, b) => time(a.row.assignment.dueAt, Infinity) - time(b.row.assignment.dueAt, Infinity));
   } else {
     list.sort((a, b) => time(b.row.submittedAt, -Infinity) - time(a.row.submittedAt, -Infinity));
   }
   return list;
+}
+
+/** Item 546: this many closed overdue rows or more fold behind one button. */
+export const CLOSED_FOLD_FROM = 4;
+
+/** The button that shows the folded rows; self-practice is named only when a row offers it. */
+export function closedFoldLabel(closed: readonly AssignedItem[]): string {
+  const practice = closed.some((entry) => entry.action === 'self_practice');
+  return `Xem ${closed.length} bài không còn nhận${practice ? ' (vẫn tự luyện được)' : ''}`;
 }
 
 /** The number on the "Bài được giao" card: work not handed in that the server still takes. */

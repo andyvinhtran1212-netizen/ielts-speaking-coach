@@ -1,3 +1,4 @@
 .body { display: grid; gap: var(--av2-space-3); }
-.body p { margin: 0; }
+/* `anywhere`: a grid item is as wide as its longest word, so a long email needs a break that counts for that. */
+.body p { margin: 0; overflow-wrap: anywhere; }
 .muted.muted { color: var(--av2-muted); }

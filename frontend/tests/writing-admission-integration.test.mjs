@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import * as admission from '../lib/writing-admission.mjs';
 import * as localDraft from '../lib/writing-local-draft.mjs';
+import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 import * as draftSavers from '../lib/auth/draft-savers.mjs';
 
 const source = readFileSync(new URL('../app/(authed-writing)/writing/dashboard/writing-behavior.tsx', import.meta.url), 'utf8');
@@ -54,6 +55,8 @@ function harness(enabled) {
   h.submittedText = [];
   vm.runInNewContext(compiled + `
     const fixtureModalState = createModalState(createPageState());
+    // The question before a timed start has its own tests (react/writing-timed-start.test.tsx); here the editor opens at once.
+    fixtureModalState.page.untimedAssignmentIds = { has: () => true };
     exports.renderWorkspace = renderModal;
     exports.saveDraft = saveDraft;
     showTimerToast = () => {};
@@ -72,6 +75,7 @@ function harness(enabled) {
       // EXAMWRITE-0068: these tests are the flag-off contract; the exam-room fork reads the flag once.
       : path === '@/lib/exam-room/flags.mjs' ? { examRoomEnabled: () => false }
       : path === '@/lib/writing-local-draft.mjs' ? localDraft
+      : path === '@/lib/writing-draft-queue.mjs' ? { writingDraftQueue: createDraftQueue(), saveDraftRevision }
       : path === '@/lib/auth/draft-savers.mjs' ? draftSavers
       : path === '@/lib/core-operation-intent.mjs' ? { coreOperationRequest: (input, send) => send({}) } : {},
     window: h.window, document: { activeElement: null, getElementById: id => id === 'assignments-list' ? h.list ?? null : h.nodes[id] ?? null }, HTMLElement: class {},
