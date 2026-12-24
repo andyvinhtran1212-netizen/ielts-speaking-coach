@@ -107,16 +107,73 @@ def parse_audio_link(url: str) -> dict | None:
 _QAK_CELL_RE = re.compile(r"\*\*(\d+)\.\*\*\s*([^|]+?)\s*(?=\||$)")
 
 
-def split_answer_variants(raw: str) -> tuple[str, list[str]]:
-    """A Quick-Answer-Key cell → (canonical, alternatives) for the grader.
-    Handles the two authoring conventions:
-      • `"12 / twelve"`   → ("12", ["twelve"])         — slash = accepted forms
-      • `"(the) police"`  → ("police", ["the police"]) — (x) = optional word
-    The grader normalises case/spacing, so we only enumerate word-level forms."""
+_NUMERIC_SLASH_RE = re.compile(r"(?<![\d.,:])\d+(?:/\d+)+(?![.,:]?\d)")
+_SPACED_SLASH_RE = re.compile(r"\s+/\s+|\s+/|/\s+")
+
+
+def split_slash_parts(raw: str, *, include_literal: bool = True) -> tuple[list[str], list[str]]:
+    """Shared slash splitter for fulltest and drill importers (LISTENING-KEY-SLASH-LITERAL-1).
+
+    Returns ``(parts, warnings)``:
+      1. A slash with whitespace on at least one side splits as before.
+      2. Digit/digit sequences (even inside a phrase: "1/2 kilometre", "open 24/7")
+         stay whole; digits touching '.', ',' or ':' ("2.30/2:30", "1,000/1000") still split.
+      3. Other tight slashes ("km/h", "$15/hour", "12/twelve") still split; when
+         ``include_literal`` is True (fulltest only), the whole chunk is prepended
+         as the canonical form unless all pieces are single letters ("A/D") or the
+         chunk contains parentheses ("car(s)/van(s)").
+      4. Preview warnings describe every tight-slash chunk.
+    """
     raw = (raw or "").strip()
     if not raw:
-        return "", []
-    parts = [p.strip() for p in raw.split("/") if p.strip()]
+        return [], []
+    parts: list[str] = []
+    warnings: list[str] = []
+    for chunk in _SPACED_SLASH_RE.split(raw):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "/" not in chunk:
+            parts.append(chunk)
+            continue
+        saved: list[str] = []
+
+        def _mask(match: re.Match[str]) -> str:
+            token = f"\x00NUMSLASH{len(saved)}\x00"
+            saved.append(match.group(0))
+            return token
+
+        masked = _NUMERIC_SLASH_RE.sub(_mask, chunk)
+        if "/" not in masked:
+            parts.append(chunk)
+            warnings.append(
+                f"'{chunk}' có dấu '/' viết liền giữa số — máy đang hiểu là MỘT đáp án '{chunk}'."
+            )
+            continue
+        sub_parts: list[str] = []
+        for piece in masked.split("/"):
+            for idx, lit in enumerate(saved):
+                piece = piece.replace(f"\x00NUMSLASH{idx}\x00", lit)
+            piece = piece.strip()
+            if piece:
+                sub_parts.append(piece)
+        if not sub_parts:
+            continue
+        all_single_letters = all(len(p) == 1 and p.isalpha() for p in sub_parts)
+        has_parens = "(" in chunk and ")" in chunk
+        if include_literal and not all_single_letters and not has_parens:
+            parts.append(chunk)
+        parts.extend(sub_parts)
+        if not all_single_letters:
+            shown_list = ", ".join(f"'{p}'" for p in sub_parts)
+            warnings.append(
+                f"'{chunk}' có dấu '/' viết liền — máy đang hiểu là nhiều đáp án "
+                f"({shown_list}); nếu là hai đáp án thì viết ' / '."
+            )
+    return parts, warnings
+
+
+def _expand_answer_forms(parts: list[str]) -> list[str]:
     forms: list[str] = []
     for p in parts:
         # optional words in parentheses → both with and without
@@ -130,6 +187,16 @@ def split_answer_variants(raw: str) -> tuple[str, list[str]]:
                     forms.append(f)
         elif p not in forms:
             forms.append(p)
+    return forms
+
+
+def split_answer_variants(raw: str) -> tuple[str, list[str]]:
+    """A Quick-Answer-Key cell → (canonical, alternatives) for the grader."""
+    raw = (raw or "").strip()
+    if not raw:
+        return "", []
+    parts, _warnings = split_slash_parts(raw, include_literal=True)
+    forms = _expand_answer_forms(parts)
     if not forms:
         return raw, []
     return forms[0], forms[1:]
@@ -630,11 +697,14 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
                 q_num = q["q_num"]
                 seen_q.add(q_num)
                 sec_qcount += 1
-                canonical, alternatives = split_answer_variants(qak.get(q_num) or "")
+                raw_qak = qak.get(q_num) or ""
+                canonical, alternatives = split_answer_variants(raw_qak)
+                for warn in split_slash_parts(raw_qak, include_literal=True)[1]:
+                    res.warnings.append(f"Q{q_num}: {warn}")
                 keep_change = {}
                 if block["q_type"] == "keep_change":
                     try:
-                        action, canonical, alternatives = parse_keep_change_answer(qak.get(q_num) or "", q_num)
+                        action, canonical, alternatives = parse_keep_change_answer(raw_qak, q_num)
                         keep_change = {"keep_change_action": action, "printed_value": q["printed_value"]}
                         solution_answer = (sol_blocks.get(q_num) or {}).get("answer")
                         sol_action, _, _ = parse_keep_change_answer(solution_answer or "", q_num)

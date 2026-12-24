@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import listening_convert as lc
-from .listening_fulltest_import import parse_solution_blocks
+from .listening_fulltest_import import parse_solution_blocks, split_slash_parts
 from .listening_grader import build_turn_segments
 from .listening_test_grader import normalize_answer
 
@@ -168,7 +168,8 @@ def _expand_accept(answer: str, raw_alts: list[Any]) -> list[str]:
     if "(" in answer or "/" in answer:
         sources.insert(0, answer)
     for raw in sources:
-        for part in str(raw).split("/"):
+        parts, _warnings = split_slash_parts(str(raw), include_literal=False)
+        for part in parts:
             part = part.strip()
             if not part:
                 continue
@@ -468,8 +469,15 @@ def parse_drill(source_json: dict[str, Any], timings: dict[str, Any] | None = No
                 )
 
         # answers: mcq_multi keeps its per-qnum answers[] like the others.
-        block_answers = [_answer_entry(a) for a in blk.get("answers", [])]
-        block_answers = [a for a in block_answers if a]
+        block_answers = []
+        for raw_a in blk.get("answers", []):
+            entry = _answer_entry(raw_a)
+            if not entry:
+                continue
+            block_answers.append(entry)
+            for src in [entry.get("answer") or "", *(raw_a.get("accept") or [])]:
+                for warn in split_slash_parts(str(src), include_literal=False)[1]:
+                    res.warnings.append(f"Q{entry['q_num']}: {warn}")
         flat_answers.extend(block_answers)
 
         if render == "map":
