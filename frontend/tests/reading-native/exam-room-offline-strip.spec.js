@@ -45,14 +45,14 @@ const WAV = (() => {
   return b;
 })();
 
-async function openListening(page) {
+async function openListening(page, paper = listeningPaper) {
   await page.route('https://audio.fixture/**', (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: WAV }));
   await page.addInitScript(() => { HTMLMediaElement.prototype.play = function play() { this.dispatchEvent(new Event('play')); return Promise.resolve(); }; });
   await installReadingHarness(page, {
     route: '/listening/test/session?id=LS-UI&admin_preview=1&exam_room=on',
     handleApi: async ({ route, url }) => {
       if (url.pathname !== '/admin/listening/tests/LS-UI/player-preview') return false;
-      await route.fulfill({ json: listeningPaper, headers: cors });
+      await route.fulfill({ json: paper, headers: cors });
       return true;
     },
   });
@@ -92,12 +92,13 @@ async function openFlashcards(page) {
   await expect(page.getByRole('group', { name: 'Chấm mức nhớ' })).toBeVisible();
 }
 
-async function openMock(page) {
+async function openMock(page, { server = {} } = {}) {
   await installReadingHarness(page, {
     bundle, examRooms: ['mock', 'reading'], route: `/mock-exam?sitting=${SITTING}`,
     handleApi: async (request) => {
       const { route, url } = request;
       if (url.pathname === `/api/mock-exams/sittings/${SITTING}`) {
+        if (server.readDelay) await new Promise((done) => { setTimeout(done, server.readDelay); });
         await route.fulfill({ headers: cors, json: {
           sitting: { id: SITTING, mock_exam_id: 'exam-1', user_id: '00000000-0000-4000-8000-0000000000bb', status: 'lrw_in_progress', sealed: true, listening_attempt_id: 'la-1', reading_attempt_id: ATTEMPT, listening_submitted_at: '2026-12-22T01:00:00Z', reading_submitted_at: null, writing_submitted_at: null, writing_submission: null },
           exam: { listening_test_id: 'listen-1', reading_test_code: bundle.test_id, reading_title: 'Fixture Mock', writing_task1: null, writing_task2: null, speaking_topic_set: {}, total_minutes: 150, reading_minutes: 60, writing_minutes: 60, review_sla_days: 3 },
@@ -109,10 +110,13 @@ async function openMock(page) {
         await route.fulfill({ headers: cors, json: { ok: true } });
         return true;
       }
+      if (server.refuseSaves && request.request.method() !== 'GET') { await route.abort(); return true; }
+      if (server.silentFrame && url.pathname.endsWith('/boot')) return new Promise(() => {});
       return bootReading(request);
     },
   });
-  await expect(page.locator('iframe').contentFrame().locator('[data-exam-room] section').first()).toBeAttached();
+  if (server.silentFrame) await expect(page.locator('iframe')).toBeVisible();
+  else await expect(page.locator('iframe').contentFrame().locator('[data-exam-room] section').first()).toBeAttached();
 }
 
 /** Remembers where everything on the screen stands; the returned function says how far the furthest of it has moved. */
@@ -209,3 +213,62 @@ test('Reading 844x390: the last answer of a page that scrolls ends above the str
   const last = await page.locator(`#q-${LAST_Q}`).boundingBox();
   expect(last.y + last.height).toBeLessThanOrEqual((await strip(page).boundingBox()).y);
 });
+
+// Item 897 (ROOM-OFFLINE-SHIFT-REST-1).
+for (const [width, height] of [[1280, 720], [390, 844]]) {
+  test(`Mock test ${width}x${height}: the frame keeps its place through an outage, a slow return and a save that fails`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    const server = {};
+    await openMock(page, { server });
+    const inside = page.locator('iframe').contentFrame();
+    if (width < 768) await inside.getByRole('tab', { name: 'Questions' }).click();
+    // The furthest the frame gets from where it stood, looked at on every painted screen.
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe');
+      const from = frame.getBoundingClientRect().top;
+      window.__moved = 0;
+      const look = () => { window.__moved = Math.max(window.__moved, Math.abs(frame.getBoundingClientRect().top - from)); requestAnimationFrame(look); };
+      look();
+    });
+    const moved = () => page.evaluate(() => window.__moved);
+    const everywhere = async () => `${await page.locator('body').innerText()} ${await inside.locator('body').innerText()}`;
+    await context.setOffline(true);
+    await expect(strip(inside)).toContainText('Keep this tab open and do not reload it.');
+    await inside.getByRole('textbox').first().fill('kept');
+    Object.assign(server, { readDelay: 2_500, refuseSaves: true });
+    await context.setOffline(false);
+    for (let i = 0; i < 8; i += 1) {
+      expect(await everywhere()).not.toContain('has been saved');
+      await page.waitForTimeout(500);
+    }
+    expect(await moved()).toBe(0);
+    server.refuseSaves = false;
+  });
+}
+
+test('Mock test: a frame that has not opened its room leaves the strip to the page around it', async ({ page, context }) => {
+  await openMock(page, { server: { silentFrame: true } });
+  await context.setOffline(true);
+  await expect(strip(page)).toContainText('Keep this tab open and do not reload it.');
+});
+
+for (const [name, paper] of [['practice', listeningPaper], ['test', { ...listeningPaper, test_type: 'full' }]]) {
+  for (const [width, height] of [[1280, 720], [390, 844], [390, 664], [844, 390]]) {
+    test(`Listening ${name} ${width}x${height}: a recording that fails moves nothing, and the keyboard reaches Reload audio`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openListening(page, paper);
+      const top = () => page.locator('#listening-paper').evaluate((el) => el.getBoundingClientRect().top);
+      const before = await top();
+      await page.locator('audio').last().evaluate((el) => el.dispatchEvent(new Event('error')));
+      const alert = page.getByRole('alert').filter({ hasText: 'Audio' });
+      await expect(alert).toBeVisible();
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/audio-${name}-${width}x${height}.png` });
+      expect(await top()).toBe(before);
+      const reload = page.getByRole('button', { name: 'Reload audio' });
+      await reload.focus();
+      await page.keyboard.press('Enter');
+      await expect(alert).toHaveCount(0);
+      expect(await top()).toBe(before);
+    });
+  }
+}

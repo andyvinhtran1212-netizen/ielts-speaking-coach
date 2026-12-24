@@ -101,11 +101,23 @@ describe('offline (FR-011)', () => {
     window.dispatchEvent(new Event(value ? 'online' : 'offline'));
   });
 
-  it('browser offline: one "Connection lost" warning, plus the keep-this-tab-open line', () => {
-    render(<MockExamRoom {...props({ connection: 'offline' })} />);
+  it.each(['reading', 'writing'] as const)('browser offline in %s: the strip says it all, and nothing stands above the paper', (section) => {
+    render(<MockExamRoom {...props({ section, connection: 'offline' })} />);
     setOnline(false);
+    const said = screen.getAllByText(/Connection lost/);
+    expect(said).toHaveLength(1);
+    expect(said[0].closest('[data-connection-banner]')).toBeTruthy();
+    expect(said[0].textContent).toMatch(/Keep this tab open and do not reload it\.$/);
+    expect(screen.getAllByText(/Keep this tab open/)).toHaveLength(1);
+  });
+
+  it('back online: quiet while the page reads what the server has; a read that failed is said', () => {
+    const { rerender } = render(<MockExamRoom {...props({ connection: 'offline', rereading: true })} />);
+    setOnline(false);
+    setOnline(true);
+    expect(screen.queryByText(/Connection lost/)).toBeNull();
+    rerender(<MockExamRoom {...props({ connection: 'offline', rereading: false })} />);
     expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
-    expect(screen.getByText(/Keep this tab open without reloading/)).toBeTruthy();
   });
 
   it('server unreachable while the browser is online: the runner warning is the only one, so it stays', () => {
