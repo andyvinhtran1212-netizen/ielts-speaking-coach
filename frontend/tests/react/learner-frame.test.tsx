@@ -12,7 +12,7 @@ const getWith = vi.fn(async (path: string) => {
   return reply.body;
 });
 
-import { LearnerFrame, useLearnerMe } from '@/components/learner/learner-frame';
+import { LearnerFrame, PROFILE_WAIT_MS, useLearnerMe } from '@/components/learner/learner-frame';
 import { setAuthMeAccount, sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 
@@ -57,6 +57,22 @@ afterEach(() => {
 });
 
 describe('LearnerFrame', () => {
+  it('a profile that never answers becomes an error, and a late answer still replaces it', async () => {
+    let answer!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_WAIT_MS - 100); });
+      expect(screen.getByText('loading:-')).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(screen.getByText('error:-')).toBeTruthy();
+      await act(async () => { answer(me({})); await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('reads /auth/me once, names the learner and hands the profile to the page', async () => {
     await mount();
     expect(calls).toEqual(['/auth/me']);

@@ -33,6 +33,7 @@ import {
   type CourseHub as Course,
   type CourseLessons,
 } from '@/lib/course-hub-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './course-hub.module.css';
@@ -354,7 +355,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setPhase({ kind: 'error' }); return; }
     try {
-      const raw: unknown = await getBrowserJson('/api/student/course', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/course', undefined, controller.signal));
       if (stale()) return;
       const course = normalizeCourse(raw);
       if (!course) { setPhase({ kind: 'error' }); return; }
@@ -386,8 +387,8 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     try {
       // COURSELESSON-0064 owns this route; it enters the generated contract
       // when 0064 merges, so the call stays on the shared transport until then.
-      const raw: unknown = await window.api.getWith<unknown>(
-        `/api/course/${encodeURIComponent(code)}/lessons`, undefined, { signal: controller.signal });
+      const raw: unknown = await withDeadline(window.api.getWith<unknown>(
+        `/api/course/${encodeURIComponent(code)}/lessons`, undefined, { signal: controller.signal }));
       if (stale()) return;
       const parsed = normalizeLessons(raw);
       setLessons(parsed ? { kind: 'ready', code, lessons: parsed } : { kind: 'error', code });

@@ -42,6 +42,7 @@ import {
   vnDay,
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -285,7 +286,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setClassRead({ kind: 'error' }); return; }
     try {
-      const raw = await getBrowserJson('/api/class/me', undefined, controller.signal) as Record<string, unknown>;
+      const raw = await withDeadline(getBrowserJson('/api/class/me', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const data = normalizeMyClassResponse(raw);
       if (!data) { setClassRead({ kind: 'error' }); return; }
@@ -315,7 +316,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setWork({ kind: 'error' }); return; }
     try {
-      const raw = await getBrowserJson('/api/student/assigned', undefined, controller.signal) as Record<string, unknown>;
+      const raw = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
       if (!assigned || assigned.degraded.has('items')) { setWork({ kind: 'error' }); return; }

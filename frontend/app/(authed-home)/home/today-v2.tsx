@@ -58,6 +58,7 @@ import {
   vnDateCopy,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -534,7 +535,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setPhase({ kind: 'error', sessionNotCurrent: false }); return; }
     try {
-      const raw: unknown = await getBrowserJson('/api/student/today', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/today', undefined, controller.signal));
       if (stale()) return;
       const today = normalizeToday(raw);
       setPhase(today ? { kind: 'ready', today, owner } : { kind: 'error', sessionNotCurrent: false });

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 export type ListLoad<T> =
@@ -35,7 +36,7 @@ export function useListLoad<T>(
         return;
       }
       try {
-        const data = await readRef.current(controller.signal);
+        const data = await withDeadline(readRef.current(controller.signal));
         if (!controller.signal.aborted) setSettled({ key, state: { status: 'ready', data } });
       } catch (caught) {
         if (controller.signal.aborted) return;
