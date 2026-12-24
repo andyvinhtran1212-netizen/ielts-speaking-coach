@@ -78,6 +78,12 @@ import {
 // The room already draws the loading phase, so its code arrives before an attempt can start.
 const LazyListeningTestRoom = lazyLegacyRoom<ListeningTestRoomProps>(
   () => import('./listening-test-room').then((m) => m.ListeningTestRoom));
+const LazyListeningRoomScreen = lazyLegacyRoom<{ children: ReactNode }>(
+  () => import('./listening-test-room').then((m) => m.ListeningRoomScreen));
+/** The room's page around the phone block. */
+function ListeningRoomScreen({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningRoomScreen>{children}</LazyListeningRoomScreen></Suspense>;
+}
 function ListeningTestRoom(props: ListeningTestRoomProps) {
   return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningTestRoom {...props} /></Suspense>;
 }
@@ -2591,6 +2597,7 @@ export function ListeningTestSession() {
           backHref={backHref}
           backLabel="Back to Listening"
           practiceHref="/practice"
+          blockFrame={ListeningRoomScreen}
           loadingFallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}
         >
           {roomView}
