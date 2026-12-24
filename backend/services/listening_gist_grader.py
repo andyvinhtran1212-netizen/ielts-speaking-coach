@@ -47,8 +47,9 @@ _MAX_TOKENS = 400
 _TEMPERATURE = 0.3
 
 # GIST-GRADE-OFFLOOP-1 (834 · D-1059): keep SDK retries disabled so only
-# `_call_with_retry` retries, cap each HTTP call, and abort before sleeping past
-# the total wall-clock budget (strictly <= 30s including retries and backoff).
+# `_call_with_retry` retries, cap each HTTP call timeout, and abort before
+# sleeping past the 30s retry budget (note: httpx applies timeout per phase,
+# so this bounds planned retry budget rather than strictly guaranteeing total wall-clock time).
 _GIST_MAX_ATTEMPTS = 3
 _GIST_BASE_DELAY_MS = 500
 _GIST_CALL_TIMEOUT_S = 10.0
@@ -267,6 +268,13 @@ def grade_gist_response(
             return result
         except Exception as exc:
             error_code = getattr(exc, "error_code", type(exc).__name__)
+            if call_num < _GIST_MAX_ATTEMPTS:
+                remaining_after = deadline - time.monotonic()
+                needed_s = (_GIST_BASE_DELAY_MS / 1000.0) * (2 ** (call_num - 1))
+                if remaining_after < needed_s + _GIST_CALL_TIMEOUT_S:
+                    raise _GistDeadlineExceeded(
+                        f"listening gist grading exceeded {_GIST_TOTAL_DEADLINE_S:.0f}s deadline"
+                    ) from exc
             raise
         finally:
             ai_usage_logger.log_claude_response(

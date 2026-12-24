@@ -23,7 +23,7 @@ import time
 from types import SimpleNamespace
 
 import anthropic
-import httpx2 as httpx
+import httpx
 import pytest
 from fastapi import HTTPException
 
