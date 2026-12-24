@@ -1431,6 +1431,17 @@ When the teacher hides the scores, the band history now goes with the four crite
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
 
+## Learner work opens from the class dialog — 2026-12-24 (ADMIN-STUDENT-WORK-OPEN-READING-LISTENING-1 / D-706 / PR #3670)
+
+The work address moved from `openArtifact` into `studentArtifactHref`, which the class dialog and the "Ai nộp" table share. Per `TESTPOLICY-0057`, five source checks were retired and replaced by checks that call the function or render the dialog:
+
+| Retired source check | Replacement |
+|---|---|
+| `admin-class-homework-next-behavior.test.mjs`, "owns assignment lifecycle…": `artifact_kind === 'reading_attempt'` and `artifact_kind === 'listening_attempt'` | same test, exact Reading and Listening addresses returned by `studentArtifactHref` |
+| `admin-daily-board.test.mjs`, "chưa có bài thì KHÔNG có liên kết…": `openArtifact` ends with `return null` | same test, six kind and id pairs without an address return `null` |
+| `admin-daily-board.test.mjs`, "mỗi kỹ năng mở ở trang của nó…": `row.artifact_kind === '<kind>' && row.artifact_id` for five kinds | same test, the exact address of all five kinds; `react/admin-class-student-work.test.tsx` checks that the dialog link equals the `openArtifact` address |
+| `admin-class-student-work-next-behavior.test.mjs`, "keeps empty, failed, stale and malformed states truthful": `Chưa có bài để mở` | "a row with nothing to open says why" (same file) and "a row without a link says whether the work was handed in" (`react/admin-class-student-work.test.tsx`) |
+
 ## Admin Vietnamese label sweep (Chuyến G) — 2026-12-23 (TESTPOLICY-0057)
 
 Per `TESTPOLICY-0057`, source-reading assertions that chased renamed Vietnamese labels were removed; each row below records its actual coverage status:
