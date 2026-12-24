@@ -539,3 +539,369 @@ export async function runSeededQuizFuzz(seeds) {
   }
   return { total: seeds.length, mismatches };
 }
+// ── Đợt 2 (Mục 880 · D-1118): Phòng Luyện nghe (ProgrammeFormRunner) ─────────
+import {
+  createProgrammeAnswerWriteQueue,
+  LISTENING_PRACTICE_SURFACE,
+  programmeAnswerFlushEntries,
+} from '../../lib/listening-programme-answer-queue.mjs';
+import {
+  clearLocalCopy,
+  localCopyKey,
+  planLocalCopyReplay,
+  readLocalCopy,
+  writeLocalCopy,
+} from '../../lib/exam-room/local-copy.mjs';
+import { writeSourceGapAnswers } from '../../lib/listening-source-responses.mjs';
+
+export const LP_TEST_ID = 'lp-test-880';
+export const LP_ATTEMPT_ID = 'lp-attempt-880';
+export const LP_OWNER_ID = 'learner-880';
+
+/** Synthetic 4-type Listening Practice test (100% fabricated, zero real exam items). */
+export function buildSyntheticProgrammeTest(replayPolicy = 'allowed') {
+  return {
+    scoring_policy: 'report_only',
+    title: 'Bài luyện nghe mẫu 880',
+    programme_id: 'general-listening-practice',
+    listening_lesson_id: 'lesson-880',
+    replay_policy: replayPolicy,
+    audio_url: '/synthetic-880.wav',
+    sections: [
+      {
+        exercises: [
+          {
+            payload: {
+              variant: 'programme_form_v1',
+              questions: [
+                {
+                  q_num: 1,
+                  source_item_id: 'lp-item-1',
+                  prompt: 'Người nói chọn địa điểm nào?',
+                  response_type: 'single_choice',
+                  options: { A: 'Thư viện', B: 'Bảo tàng', C: 'Công viên' },
+                },
+                {
+                  q_num: 2,
+                  source_item_id: 'lp-item-2',
+                  prompt: 'Chọn tối đa 2 món cần mang.',
+                  response_type: 'multiple_choice',
+                  selection_count: 2,
+                  options: { A: 'Bút', B: 'Sổ', C: 'Ô' },
+                },
+                {
+                  q_num: 3,
+                  source_item_id: 'lp-item-3',
+                  prompt: 'Ghi tên câu lạc bộ nghe được.',
+                  response_type: 'short_answer',
+                  options: {},
+                },
+                {
+                  q_num: 4,
+                  source_item_id: 'lp-item-4',
+                  prompt: 'Điền giờ mở cửa và tầng.',
+                  response_type: 'multi_gap_completion',
+                  options: {},
+                  fields: [
+                    { field_id: 'time', prompt: 'Giờ', word_limit: 2 },
+                    { field_id: 'floor', prompt: 'Tầng', word_limit: 2 },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export class ProgrammeFakeServer {
+  constructor({
+    attemptId = LP_ATTEMPT_ID,
+    fail503Times = 0,
+    reorder = false,
+    staleWinsOnReorder = false,
+    offline = false,
+    closed = false,
+    dropLastPatch = false,
+  } = {}) {
+    this.attemptId = attemptId;
+    this.fail503Times = fail503Times;
+    this.reorder = reorder;
+    this.staleWinsOnReorder = staleWinsOnReorder;
+    this.offline = offline;
+    this.closed = closed;
+    this.dropLastPatch = dropLastPatch;
+
+    this.status = 'in_progress';
+    this.attemptsCreated = 0;
+    this.patches = [];
+    this.reveals = [];
+    this.submits = [];
+    this.canonical = new Map();
+    this._held = null;
+    this._seqByQ = new Map();
+  }
+
+  createOrResumeAttempt() {
+    this.attemptsCreated += 1;
+    const answers = [...this.canonical.entries()].map(([q_num, user_answer]) => ({ q_num, user_answer }));
+    return { attempt_id: this.attemptId, status: this.status, answers };
+  }
+
+  getAttempt() {
+    const answers = [...this.canonical.entries()].map(([q_num, user_answer]) => ({ q_num, user_answer }));
+    return { attempt_id: this.attemptId, status: this.status, answers };
+  }
+
+  async patchAnswer(url, body = {}) {
+    const qNum = Number(body.q_num);
+    const answer = String(body.user_answer ?? '');
+    this.patches.push({ url, q_num: qNum, user_answer: answer });
+    if (this.closed || this.status !== 'in_progress') {
+      throw Object.assign(new Error('Closed'), { status: 409 });
+    }
+    if (this.offline) {
+      throw new TypeError('Failed to fetch');
+    }
+    if (this.fail503Times > 0) {
+      this.fail503Times -= 1;
+      throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+    }
+    const seq = (this._seqByQ.get(qNum) || 0) + 1;
+    this._seqByQ.set(qNum, seq);
+
+    if (this.reorder && !this._held) {
+      let release;
+      const wait = new Promise((resolve) => { release = resolve; });
+      const timer = setTimeout(() => this.releaseHeld(), 25);
+      this._held = { qNum, answer, seq, release, timer };
+      await wait;
+      if (this.staleWinsOnReorder) {
+        this.canonical.set(qNum, answer);
+      } else if (seq >= (this._appliedSeq?.get(qNum) || 0)) {
+        this._appliedSeq = this._appliedSeq || new Map();
+        this._appliedSeq.set(qNum, seq);
+        this.canonical.set(qNum, answer);
+      }
+      return { ok: true };
+    }
+
+    this._appliedSeq = this._appliedSeq || new Map();
+    this._appliedSeq.set(qNum, seq);
+    this.canonical.set(qNum, answer);
+    if (this._held) this.releaseHeld();
+    return { ok: true };
+  }
+
+  releaseHeld() {
+    if (this._held) {
+      const h = this._held;
+      this._held = null;
+      clearTimeout(h.timer);
+      h.release();
+    }
+  }
+
+  async revealQuestion(qNum) {
+    if (this.offline) throw new TypeError('Failed to fetch');
+    if (this.closed) throw Object.assign(new Error('Closed'), { status: 409 });
+    const first = this.canonical.get(Number(qNum)) ?? '';
+    this.reveals.push({ q_num: Number(qNum), first_answer: first });
+    const expected = qNum === 1 ? ['A'] : qNum === 2 ? ['A', 'B'] : qNum === 3 ? ['river club'] : [];
+    return {
+      attempt_id: this.attemptId,
+      items: [
+        {
+          q_num: Number(qNum),
+          source_item_id: `lp-item-${qNum}`,
+          first_answer: first,
+          state: 'checked',
+          correct: expected.includes(first.trim().toLowerCase()) || expected.includes(first),
+          expected,
+          rationale: 'Đáp án mẫu 880.',
+          reference_answers: [],
+          required_facts: [],
+          optional_facts: [],
+          self_review_rationale: '',
+          core_info: '',
+          answer_sentence: '',
+        },
+      ],
+    };
+  }
+
+  async submitAttempt(url, body = {}) {
+    if (this.offline) throw new TypeError('Failed to fetch');
+    if (this.closed) throw Object.assign(new Error('Closed'), { status: 409 });
+    this.status = 'submitted';
+    this.submits.push({ url, body: structuredClone(body || {}) });
+    return { ok: true };
+  }
+
+  snapshot() {
+    const entries = [...this.canonical.entries()].sort((a, b) => a[0] - b[0]);
+    const finalAnswers = Object.fromEntries(entries);
+    if (this.dropLastPatch && entries.length > 0) {
+      delete finalAnswers[entries[entries.length - 1][0]];
+    }
+    return {
+      attemptsCreated: this.attemptsCreated,
+      finalAnswers,
+      firstReveals: this.reveals,
+      submits: this.submits,
+      writePaths: [...this.patches.map((p) => p.url), ...this.submits.map((s) => s.url)],
+    };
+  }
+}
+
+export function compareProgrammeSnapshots(label, oldSnap, newSnap) {
+  const diffs = [];
+  if (JSON.stringify(oldSnap.finalAnswers) !== JSON.stringify(newSnap.finalAnswers)) {
+    diffs.push({ dim: 'final_answers', detail: `${label}: old=${JSON.stringify(oldSnap.finalAnswers)} vs new=${JSON.stringify(newSnap.finalAnswers)}` });
+  }
+  if (JSON.stringify(oldSnap.firstReveals) !== JSON.stringify(newSnap.firstReveals)) {
+    diffs.push({ dim: 'first_reveal', detail: `${label}: old=${JSON.stringify(oldSnap.firstReveals)} vs new=${JSON.stringify(newSnap.firstReveals)}` });
+  }
+  if (JSON.stringify(oldSnap.submits) !== JSON.stringify(newSnap.submits)) {
+    diffs.push({ dim: 'submit_payload', detail: `${label}: submit payload differs` });
+  }
+  if (oldSnap.attemptsCreated !== newSnap.attemptsCreated) {
+    diffs.push({ dim: 'attempt_count', detail: `${label}: old=${oldSnap.attemptsCreated} vs new=${newSnap.attemptsCreated}` });
+  }
+  return diffs;
+}
+
+function makeMemoryStorage() {
+  const m = new Map();
+  return {
+    get length() { return m.size; },
+    key(i) { return [...m.keys()][i] ?? null; },
+    getItem(k) { return m.has(k) ? m.get(k) : null; },
+    setItem(k, v) { m.set(String(k), String(v)); },
+    removeItem(k) { m.delete(String(k)); },
+    clear() { m.clear(); },
+  };
+}
+
+/** Runs one seeded Listening Practice sequence through the REAL write queue & local copy logic. */
+export async function runProgrammeSeed(seed, { roomOn = false, fault = 'clean', dropLastPatch = false } = {}) {
+  const rng = mulberry32(seed);
+  const test = buildSyntheticProgrammeTest();
+  const qs = test.sections[0].exercises[0].payload.questions;
+  const server = new ProgrammeFakeServer({
+    fail503Times: fault === '503' ? 1 : 0,
+    reorder: fault === 'reorder',
+    dropLastPatch,
+  });
+  server.createOrResumeAttempt();
+  const storage = makeMemoryStorage();
+  const copyScope = { surface: LISTENING_PRACTICE_SURFACE, ownerKey: LP_OWNER_ID, attemptKey: LP_ATTEMPT_ID };
+  const answers = {};
+
+  const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
+    await server.patchAnswer(`/api/listening/tests/attempts/${LP_ATTEMPT_ID}/answers`, { q_num: qNum, user_answer: value });
+  });
+
+  const choices = [
+    () => ['A', 'B', 'C'][Math.floor(rng() * 3)],
+    () => (rng() > 0.5 ? 'A, B' : 'B, C'),
+    () => [' river club ', 'river’s club', '  ', 'north hall'][Math.floor(rng() * 4)],
+    () => writeSourceGapAnswers({ time: '9am', floor: rng() > 0.5 ? '2' : '3' }),
+  ];
+
+  // Random edits (including change-of-mind)
+  for (let round = 0; round < 2; round += 1) {
+    for (let i = 0; i < qs.length; i += 1) {
+      const qNum = qs[i].q_num;
+      const val = choices[i]();
+      answers[qNum] = val;
+      if (roomOn) {
+        writeLocalCopy(storage, { ...copyScope, answers: { [String(qNum)]: { value: val, baseValue: null, baseSavedAt: null } } });
+      } else {
+        storage.setItem(`listening-programme-draft:${LP_ATTEMPT_ID}`, JSON.stringify(answers));
+      }
+      if (fault === 'offline' && round === 1 && qNum === 3) {
+        server.offline = true;
+        await queue.flush([{ qNum, value: val }]).catch(() => undefined);
+        server.offline = false;
+      } else {
+        const p = queue.flush([{ qNum, value: val }]).catch(() => undefined);
+        if (fault === 'reorder') server.releaseHeld();
+        await p;
+      }
+    }
+  }
+
+  // First reveal on q1 after flush
+  await queue.flush(programmeAnswerFlushEntries(qs, answers)).catch(() => undefined);
+  await server.revealQuestion(1);
+
+  // Final flush + replay any offline unsent entries + submit
+  if (roomOn) {
+    const plan = planLocalCopyReplay(readLocalCopy(storage, copyScope), {
+      open: true,
+      answers: Object.fromEntries([...server.canonical.entries()].map(([q, v]) => [q, { value: v }])),
+    });
+    for (const r of plan.resend) {
+      await queue.flush([{ qNum: Number(r.q), value: r.value }]);
+    }
+  }
+  await queue.flush(programmeAnswerFlushEntries(qs, answers));
+  // Ensure any failed 503 entry is retried before submit (mirrors ProgrammeFormRunner submit flush)
+  const missingEntries = programmeAnswerFlushEntries(qs, answers).filter(({ qNum, value }) => server.canonical.get(qNum) !== value);
+  if (missingEntries.length > 0) await queue.flush(missingEntries);
+  server.releaseHeld();
+  await server.submitAttempt(`/api/listening/tests/attempts/${LP_ATTEMPT_ID}/submit`, {});
+  if (roomOn) clearLocalCopy(storage, copyScope);
+  else storage.removeItem(`listening-programme-draft:${LP_ATTEMPT_ID}`);
+
+  return {
+    snap: server.snapshot(),
+    localCopyLeftover: Boolean(readLocalCopy(storage, copyScope) || storage.getItem(`listening-programme-draft:${LP_ATTEMPT_ID}`)),
+    copyKeyUsed: roomOn ? localCopyKey(copyScope) : `listening-programme-draft:${LP_ATTEMPT_ID}`,
+  };
+}
+
+export async function runProgrammeSelfTests880() {
+  const baseOld = await runProgrammeSeed(881001, { roomOn: false, fault: 'clean' });
+  const baseOld2 = await runProgrammeSeed(881001, { roomOn: false, fault: 'clean' });
+  const oldVsOld = compareProgrammeSnapshots('lp-old-vs-old', baseOld.snap, baseOld2.snap);
+
+  const dropped = await runProgrammeSeed(881001, { roomOn: true, fault: 'clean', dropLastPatch: true });
+  const dropDiffs = compareProgrammeSnapshots('lp-drop-last', baseOld.snap, dropped.snap);
+
+  const cleanOrder = new ProgrammeFakeServer();
+  await cleanOrder.patchAnswer('/a', { q_num: 3, user_answer: 'OLD' });
+  await cleanOrder.patchAnswer('/a', { q_num: 3, user_answer: 'NEW' });
+  const staleOrder = new ProgrammeFakeServer({ reorder: true, staleWinsOnReorder: true });
+  const firstSlow = staleOrder.patchAnswer('/a', { q_num: 3, user_answer: 'OLD' });
+  await staleOrder.patchAnswer('/a', { q_num: 3, user_answer: 'NEW' });
+  await firstSlow;
+  const reorderDiffs = compareProgrammeSnapshots('lp-stale-wins', cleanOrder.snapshot(), staleOrder.snapshot());
+
+  return {
+    oldVsOldZeroDiff: oldVsOld.length === 0,
+    caughtDropLastPatch: dropDiffs.length > 0,
+    caughtStaleWinsOnReorder: reorderDiffs.length > 0,
+    passed: oldVsOld.length === 0 && dropDiffs.length > 0 && reorderDiffs.length > 0,
+  };
+}
+
+export async function runProgrammeSeededFuzz(seeds) {
+  const faults = ['clean', '503', 'reorder', 'offline'];
+  const mismatches = [];
+  for (let i = 0; i < seeds.length; i += 1) {
+    const seed = seeds[i];
+    const fault = faults[i % faults.length];
+    const oldRun = await runProgrammeSeed(seed, { roomOn: false, fault });
+    const newRun = await runProgrammeSeed(seed, { roomOn: true, fault });
+    const diffs = compareProgrammeSnapshots(`lp-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
+    if (oldRun.localCopyLeftover || newRun.localCopyLeftover) {
+      diffs.push({ dim: 'local_copy_leftover', detail: `old=${oldRun.localCopyLeftover} new=${newRun.localCopyLeftover}` });
+    }
+    if (diffs.length > 0) mismatches.push({ seed, fault, diffs });
+  }
+  return { total: seeds.length, mismatches };
+}
