@@ -1,8 +1,14 @@
 // Mục 880 (D-1118) · Bước 2 — Luyện nghe (`ProgrammeFormRunner` flag OFF vs flag ON 'listening-practice').
-// Strictly REAL dual-room comparison: mounts <ProgrammeFormRunner /> twice per case
-// with a stateful fake server (records writePaths, PATCH bodies, reveal calls, submit bodies,
-// and final per-question answers). Zero product edits, zero hand-simulated rooms, < 20s CI.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+// Strictly REAL dual-room comparison (per thư 2255 §2):
+//   - mounts <ProgrammeFormRunner /> twice per case with a stateful fake server
+//   - verifies exact submit path, submit body, flush-before-submit order, final server answers
+//   - verifies reload with unsaved local copy in BOTH rooms
+//   - verifies leading/trailing spaces, curly quotes, Vietnamese diacritics, and newlines verbatim
+//   - verifies pagehide + offline->online in BOTH old and new rooms
+//   - verifies 503 recovery and out-of-order PATCH replies
+//   - supports LP_880_SEEDS=200 for manual runs (CI default 4, < 20s)
+// Zero product edits, zero hand-simulated rooms.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgrammeFormRunner } from '@/app/(authed-listening-player)/listening/programmes/form/[testId]/programme-form-runner';
@@ -13,6 +19,10 @@ vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font' }));
 
 const TEST_ID = 'lp-test-880';
 const ATTEMPT_ID = 'lp-attempt-880';
+const SUBMIT_PATH = `/api/listening/tests/attempts/${ATTEMPT_ID}/submit`;
+const ANSWERS_PATH = `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`;
+const TRICKY_TEXT = '  “Hà Nội” — café\nline 2  ';
+const LP_SEED_COUNT = Math.max(1, Number(process.env.LP_880_SEEDS || 4));
 
 const QUESTIONS = [
   {
@@ -76,13 +86,21 @@ function mulberry32(seed: number) {
 class LpFakeServer {
   answers = new Map<number, string>();
   patchHistory: Array<{ q_num: number; user_answer: string }> = [];
+  requestLog: Array<{ method: string; url: string; body?: unknown }> = [];
   revealCalls: number[] = [];
+  submitBodies: unknown[] = [];
+  submitPaths: string[] = [];
   submitCalls = 0;
   writePaths: string[] = [];
+  analyticsPaths: string[] = [];
   private failNextPatch = false;
+  private patchHook: ((body: { q_num: number; user_answer: string }, apply: () => void) => Promise<void>) | null = null;
   offline = false;
 
   failOnce() { this.failNextPatch = true; }
+  setPatchHook(hook: ((body: { q_num: number; user_answer: string }, apply: () => void) => Promise<void>) | null) {
+    this.patchHook = hook;
+  }
 
   snapshot() {
     const finalAnswers = Object.fromEntries(
@@ -93,6 +111,8 @@ class LpFakeServer {
       uniqueWritePaths: [...new Set(this.writePaths)].sort(),
       revealCalls: [...this.revealCalls].sort((a, b) => a - b),
       submitCalls: this.submitCalls,
+      submitPaths: [...this.submitPaths],
+      submitBodies: [...this.submitBodies],
     };
   }
 
@@ -111,7 +131,12 @@ class LpFakeServer {
         return PROGRAMME_TEST;
       }),
       postWith: vi.fn(async (url: string, body?: Record<string, unknown>) => {
+        if (url.startsWith('/api/analytics/')) {
+          server.analyticsPaths.push(`POST ${url}`);
+          return { ok: true };
+        }
         server.writePaths.push(`POST ${url}`);
+        server.requestLog.push({ method: 'POST', url, body });
         if (url.endsWith('/reveal')) {
           const qn = Number(body?.q_num ?? 1);
           server.revealCalls.push(qn);
@@ -120,8 +145,10 @@ class LpFakeServer {
             items: [{ ...GUIDED_Q1, q_num: qn, first_answer: server.answers.get(qn) || '' }],
           };
         }
-        if (url.endsWith('/submit')) {
+        if (url.includes('/submit')) {
           server.submitCalls += 1;
+          server.submitPaths.push(url);
+          server.submitBodies.push(body ?? {});
           return { attempt_id: ATTEMPT_ID, status: 'submitted' };
         }
         if (url.endsWith('/playback-started')) return { accepted: true };
@@ -132,6 +159,7 @@ class LpFakeServer {
       }),
       patchWith: vi.fn(async (url: string, body: { q_num: number; user_answer: string }) => {
         server.writePaths.push(`PATCH ${url}`);
+        server.requestLog.push({ method: 'PATCH', url, body });
         if (server.offline) throw new TypeError('Failed to fetch');
         if (server.failNextPatch) {
           server.failNextPatch = false;
@@ -139,8 +167,15 @@ class LpFakeServer {
           err.status = 503;
           throw err;
         }
-        server.patchHistory.push({ q_num: Number(body.q_num), user_answer: String(body.user_answer ?? '') });
-        server.answers.set(Number(body.q_num), String(body.user_answer ?? ''));
+        const apply = () => {
+          server.patchHistory.push({ q_num: Number(body.q_num), user_answer: String(body.user_answer ?? '') });
+          server.answers.set(Number(body.q_num), String(body.user_answer ?? ''));
+        };
+        if (server.patchHook) {
+          await server.patchHook(body, apply);
+        } else {
+          apply();
+        }
         return {};
       }),
     };
@@ -158,8 +193,8 @@ function setLpFlag(on: boolean) {
   });
 }
 
-async function mountLp(roomOn: boolean, server: LpFakeServer) {
-  window.localStorage.clear();
+async function mountLp(roomOn: boolean, server: LpFakeServer, clearStorage = true) {
+  if (clearStorage) window.localStorage.clear();
   setLpFlag(roomOn);
   server.installApi();
   const view = render(<ProgrammeFormRunner testId={TEST_ID} />);
@@ -169,6 +204,21 @@ async function mountLp(roomOn: boolean, server: LpFakeServer) {
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
   return view;
+}
+
+async function clickSubmit(roomOn: boolean) {
+  const trigger = await waitFor(() => {
+    const btn = screen.getByRole('button', { name: 'Hoàn thành và xem lại' });
+    if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') {
+      throw new Error('submit trigger still disabled');
+    }
+    return btn;
+  });
+  fireEvent.click(trigger);
+  if (roomOn) {
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn thành và xem lại' }));
+  }
 }
 
 function readAudioSrc() {
@@ -213,28 +263,23 @@ describe('Mục 880 (D-1118) · Bước 2 — Luyện nghe (ProgrammeFormRunner 
       const audioSrc = readAudioSrc();
       const options = readDisplayedOptions();
 
-      // 1. single_choice: select A then switch to B
       fireEvent.click(screen.getByRole('radio', { name: /Cả hai bạn/ }));
       fireEvent.click(screen.getByRole('radio', { name: /Chỉ mình Ben/ }));
 
-      // 2. multiple_choice: check A and B, then DESELECT A (catches 880-soat M1!)
       const cbA = screen.getByRole('checkbox', { name: /Viết tên riêng/ });
       const cbB = screen.getByRole('checkbox', { name: /Đọc bảng giá/ });
       fireEvent.click(cbA);
       fireEvent.click(cbB);
-      fireEvent.click(cbA); // uncheck A -> only 'B' must remain!
+      fireEvent.click(cbA);
 
-      // 3. short_answer: type WITHOUT blur and verify AUTOSAVE fires (catches 880-soat M3!)
       const box = screen.getByPlaceholderText('Nhập câu trả lời của bạn');
       fireEvent.change(box, { target: { value: 'Central\nLibrary' } });
       await waitFor(() => expect(srv.answers.get(3)).toBe('Central\nLibrary'), { timeout: 2500 });
 
-      // 4. Clear short_answer back to '' and verify empty string SAVES (catches 880-soat M2!)
       fireEvent.change(box, { target: { value: '' } });
       fireEvent.blur(box);
       await waitFor(() => expect(srv.answers.get(3)).toBe(''), { timeout: 2000 });
 
-      // 5. Trigger guided check/reveal on Q1 and verify reference answer + rationale text appear
       const revealBtn = screen.queryAllByRole('button', { name: /Kiểm tra/i })[0];
       let feedbackText = '';
       if (revealBtn) {
@@ -243,7 +288,6 @@ describe('Mục 880 (D-1118) · Bước 2 — Luyện nghe (ProgrammeFormRunner 
         feedbackText = (document.querySelector('.programme-question-feedback')?.textContent || '').trim();
       }
 
-      // 6. Wait for all writes to settle and compare full snapshot
       await waitFor(() => expect(srv.answers.get(1)).toBe('B'));
       await waitFor(() => expect(srv.answers.get(2)).toBe('B'));
       const snap = srv.snapshot();
@@ -266,60 +310,219 @@ describe('Mục 880 (D-1118) · Bước 2 — Luyện nghe (ProgrammeFormRunner 
     }
   });
 
-  it('Fault offline->online (NO extra click): new room auto-resends unsaved answer once network returns', async () => {
-    const srv = new LpFakeServer();
-    let online = true;
-    vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => online);
-    const { unmount } = await mountLp(true, srv);
-
-    online = false;
-    srv.offline = true;
-    act(() => { window.dispatchEvent(new Event('offline')); });
-    fireEvent.click(screen.getByRole('radio', { name: /Cả hai bạn/ }));
-    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
-    expect(srv.answers.get(1)).toBeUndefined();
-
-    online = true;
-    srv.offline = false;
-    act(() => { window.dispatchEvent(new Event('online')); });
-    await waitFor(() => expect(srv.answers.get(1)).toBe('A'), { timeout: 2500 });
-    unmount();
-  });
-
-  it('Seeded dual-room episodes (4 seeds, fast CI < 20s) match finalAnswers & writePaths', async () => {
-    const runSeed = async (roomOn: boolean, seed: number) => {
-      const rng = mulberry32(seed);
+  it('Immediate submit after typing last answer (leading/trailing spaces, curly quotes, newline): flushes verbatim BEFORE exact submit path/body in BOTH rooms', async () => {
+    const runImmediateSubmit = async (roomOn: boolean) => {
       const srv = new LpFakeServer();
+      const assignMock = vi.fn();
+      vi.stubGlobal('location', { ...window.location, assign: assignMock, replace: vi.fn() });
       const { unmount } = await mountLp(roomOn, srv);
 
-      // Seeded Q1 choice
-      const pickB = rng() > 0.5;
       fireEvent.click(screen.getByRole('radio', { name: /Cả hai bạn/ }));
-      if (pickB) fireEvent.click(screen.getByRole('radio', { name: /Chỉ mình Ben/ }));
+      await waitFor(() => expect(srv.answers.get(1)).toBe('A'));
 
-      // Seeded Q2 checkbox toggle (always exercises select + possible deselect)
-      const cbA = screen.getByRole('checkbox', { name: /Viết tên riêng/ });
-      const cbB = screen.getByRole('checkbox', { name: /Đọc bảng giá/ });
-      fireEvent.click(cbA);
-      if (rng() > 0.4) fireEvent.click(cbB);
-      if (rng() > 0.5) fireEvent.click(cbA);
-
-      // Seeded Q3 typed text or cleared empty string
       const box = screen.getByPlaceholderText('Nhập câu trả lời của bạn');
-      const val = rng() > 0.35 ? `Room ${seed % 100}` : '';
-      fireEvent.change(box, { target: { value: 'initial' } });
-      fireEvent.change(box, { target: { value: val } });
-      fireEvent.blur(box);
+      // Type WITHOUT blur and WITHOUT waiting for the 650ms autosave timer
+      fireEvent.change(box, { target: { value: TRICKY_TEXT } });
+      expect(srv.answers.get(3)).toBeUndefined();
 
-      await waitFor(() => expect(srv.answers.get(1)).toBe(pickB ? 'B' : 'A'));
-      await waitFor(() => expect(srv.answers.get(3)).toBe(val));
+      await clickSubmit(roomOn);
+      await waitFor(() => expect(srv.submitCalls).toBe(1), { timeout: 2500 });
+
+      const lastQ3PatchIdx = srv.requestLog.reduce(
+        (acc, entry, idx) => (
+          entry.method === 'PATCH'
+          && entry.url === ANSWERS_PATH
+          && (entry.body as { q_num?: number; user_answer?: string })?.q_num === 3
+          && (entry.body as { user_answer?: string })?.user_answer === TRICKY_TEXT
+            ? idx
+            : acc
+        ),
+        -1,
+      );
+      const submitIdx = srv.requestLog.findIndex((entry) => entry.method === 'POST' && entry.url.includes('/submit'));
+
+      const snap = srv.snapshot();
+      const navTarget = assignMock.mock.calls[0]?.[0];
+      unmount();
+      cleanup();
+      return { snap, lastQ3PatchIdx, submitIdx, navTarget };
+    };
+
+    const oldRun = await runImmediateSubmit(false);
+    const newRun = await runImmediateSubmit(true);
+
+    expect(oldRun.snap.submitPaths).toEqual([SUBMIT_PATH]);
+    expect(newRun.snap.submitPaths).toEqual([SUBMIT_PATH]);
+    expect(oldRun.snap.submitBodies).toEqual([{}]);
+    expect(newRun.snap.submitBodies).toEqual([{}]);
+    expect(oldRun.lastQ3PatchIdx).toBeGreaterThanOrEqual(0);
+    expect(oldRun.lastQ3PatchIdx).toBeLessThan(oldRun.submitIdx);
+    expect(newRun.lastQ3PatchIdx).toBeGreaterThanOrEqual(0);
+    expect(newRun.lastQ3PatchIdx).toBeLessThan(newRun.submitIdx);
+    expect(oldRun.snap.finalAnswers[3]).toBe(TRICKY_TEXT);
+    expect(newRun.snap.finalAnswers[3]).toBe(TRICKY_TEXT);
+    expect(newRun.snap).toEqual(oldRun.snap);
+    expect(newRun.navTarget).toBe(oldRun.navTarget);
+  });
+
+  it('Reload with unsaved answer keeps local copy on pagehide and restores verbatim to server in BOTH rooms', async () => {
+    const runReload = async (roomOn: boolean) => {
+      const srv = new LpFakeServer();
+      let online = true;
+      vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => online);
+
+      // Phase 1: answer while offline, fire pagehide, unmount (simulate reload)
+      const first = await mountLp(roomOn, srv, true);
+      online = false;
+      srv.offline = true;
+      act(() => { window.dispatchEvent(new Event('offline')); });
+
+      const box = screen.getByPlaceholderText('Nhập câu trả lời của bạn');
+      fireEvent.change(box, { target: { value: TRICKY_TEXT } });
+      fireEvent.blur(box);
+      await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      expect(srv.answers.get(3)).toBeUndefined();
+      expect(window.localStorage.length).toBeGreaterThan(0);
+      first.unmount();
+      cleanup();
+
+      // Phase 2: remount with network back online, WITHOUT clearing localStorage
+      online = true;
+      srv.offline = false;
+      const second = await mountLp(roomOn, srv, false);
+      await waitFor(() => expect(srv.answers.get(3)).toBe(TRICKY_TEXT), { timeout: 2500 });
+      const snap = srv.snapshot();
+      const inputValue = (screen.getByPlaceholderText('Nhập câu trả lời của bạn') as HTMLTextAreaElement).value;
+      second.unmount();
+      cleanup();
+      return { snap, inputValue };
+    };
+
+    const oldRun = await runReload(false);
+    const newRun = await runReload(true);
+    expect(oldRun.inputValue).toBe(TRICKY_TEXT);
+    expect(newRun.inputValue).toBe(TRICKY_TEXT);
+    expect(oldRun.snap.finalAnswers[3]).toBe(TRICKY_TEXT);
+    expect(newRun.snap.finalAnswers[3]).toBe(TRICKY_TEXT);
+    expect(newRun.snap).toEqual(oldRun.snap);
+  });
+
+  it('Fault offline->online (NO extra click) AND 503 retry work in BOTH old and new rooms', async () => {
+    const runOfflineOnline = async (roomOn: boolean) => {
+      const srv = new LpFakeServer();
+      let online = true;
+      vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => online);
+      const { unmount } = await mountLp(roomOn, srv);
+
+      online = false;
+      srv.offline = true;
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      fireEvent.click(screen.getByRole('radio', { name: /Cả hai bạn/ }));
+      await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+      expect(srv.answers.get(1)).toBeUndefined();
+
+      online = true;
+      srv.offline = false;
+      act(() => { window.dispatchEvent(new Event('online')); });
+      await waitFor(() => expect(srv.answers.get(1)).toBe('A'), { timeout: 2500 });
+
+      // Transient 503 on Q3 recovers on online event without losing verbatim text
+      srv.failOnce();
+      const box = screen.getByPlaceholderText('Nhập câu trả lời của bạn');
+      fireEvent.change(box, { target: { value: TRICKY_TEXT } });
+      fireEvent.blur(box);
+      await waitFor(() => expect(srv.writePaths.filter((p) => p === `PATCH ${ANSWERS_PATH}`).length).toBeGreaterThanOrEqual(3), { timeout: 2000 });
+      expect(srv.answers.get(3)).toBeUndefined();
+      act(() => { window.dispatchEvent(new Event('online')); });
+      await waitFor(() => expect(srv.answers.get(3)).toBe(TRICKY_TEXT), { timeout: 2500 });
+
       const snap = srv.snapshot();
       unmount();
       cleanup();
       return snap;
     };
 
-    for (const seed of [881001, 881002, 881003, 881004]) {
+    const oldSnap = await runOfflineOnline(false);
+    const newSnap = await runOfflineOnline(true);
+    expect(newSnap).toEqual(oldSnap);
+    expect(newSnap.finalAnswers).toEqual({ 1: 'A', 3: TRICKY_TEXT });
+  });
+
+  it('Out-of-order PATCH responses keep the latest verbatim answer in BOTH rooms', async () => {
+    const runOutOfOrder = async (roomOn: boolean) => {
+      const srv = new LpFakeServer();
+      let releaseFirst!: () => void;
+      let firstStarted = false;
+      const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+
+      srv.setPatchHook(async (body, apply) => {
+        if (body.q_num === 3 && body.user_answer === 'older value' && !firstStarted) {
+          firstStarted = true;
+          await firstGate;
+        }
+        apply();
+      });
+
+      const { unmount } = await mountLp(roomOn, srv);
+      const box = screen.getByPlaceholderText('Nhập câu trả lời của bạn');
+      fireEvent.change(box, { target: { value: 'older value' } });
+      fireEvent.blur(box);
+      await waitFor(() => expect(firstStarted).toBe(true), { timeout: 1500 });
+
+      fireEvent.change(box, { target: { value: TRICKY_TEXT } });
+      fireEvent.blur(box);
+      await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+      releaseFirst();
+
+      await waitFor(() => expect(srv.answers.get(3)).toBe(TRICKY_TEXT), { timeout: 2500 });
+      const snap = srv.snapshot();
+      unmount();
+      cleanup();
+      return snap;
+    };
+
+    const oldSnap = await runOutOfOrder(false);
+    const newSnap = await runOutOfOrder(true);
+    expect(newSnap.finalAnswers[3]).toBe(TRICKY_TEXT);
+    expect(newSnap).toEqual(oldSnap);
+  });
+
+  it(`Seeded dual-room episodes (${LP_SEED_COUNT} seeds, CI default 4 < 20s) match finalAnswers, writePaths & submit`, async () => {
+    const runSeed = async (roomOn: boolean, seed: number) => {
+      const rng = mulberry32(seed);
+      const srv = new LpFakeServer();
+      const { unmount } = await mountLp(roomOn, srv);
+
+      const pickB = rng() > 0.5;
+      fireEvent.click(screen.getByRole('radio', { name: /Cả hai bạn/ }));
+      if (pickB) fireEvent.click(screen.getByRole('radio', { name: /Chỉ mình Ben/ }));
+
+      const cbA = screen.getByRole('checkbox', { name: /Viết tên riêng/ });
+      const cbB = screen.getByRole('checkbox', { name: /Đọc bảng giá/ });
+      fireEvent.click(cbA);
+      if (rng() > 0.4) fireEvent.click(cbB);
+      if (rng() > 0.5) fireEvent.click(cbA);
+
+      const box = screen.getByPlaceholderText('Nhập câu trả lời của bạn');
+      const val = rng() > 0.35 ? `  “Room ${seed % 100}”\nline  ` : '';
+      fireEvent.change(box, { target: { value: 'initial' } });
+      fireEvent.change(box, { target: { value: val } });
+      // Do NOT blur on odd seeds so immediate submit flush is also exercised!
+      if (seed % 2 === 0) fireEvent.blur(box);
+
+      await clickSubmit(roomOn);
+      await waitFor(() => expect(srv.submitCalls).toBe(1), { timeout: 2500 });
+      expect(srv.answers.get(1)).toBe(pickB ? 'B' : 'A');
+      expect(srv.answers.get(3)).toBe(val);
+      const snap = srv.snapshot();
+      unmount();
+      cleanup();
+      return snap;
+    };
+
+    for (let i = 0; i < LP_SEED_COUNT; i += 1) {
+      const seed = 881001 + i;
       const oldSnap = await runSeed(false, seed);
       const newSnap = await runSeed(true, seed);
       expect(newSnap).toEqual(oldSnap);
