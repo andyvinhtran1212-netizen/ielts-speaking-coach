@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from uuid import UUID
 
@@ -28,10 +29,10 @@ async def pronunciation_state(
 ):
     user = await get_supabase_user(authorization)
     try:
-        return course_pronunciation.get_state(
+        return await asyncio.to_thread(lambda: course_pronunciation.get_state(
             user_id=user["id"], bank_id=str(bank_id),
             assignment_item_id=str(class_item) if class_item else None,
-        )
+        ))
     except course_pronunciation.CoursePronunciationError as exc:
         _raise(exc)
 

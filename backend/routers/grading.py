@@ -626,6 +626,12 @@ def _apply_off_topic_penalty(grading: dict, verdict, is_practice: bool) -> bool:
     return True
 
 
+def _check_and_count_grading(user_id: str) -> None:
+    """Trần chấm trong ngày rồi ghi lượt này, liền nhau trong một luồng."""
+    enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
+    record_grading_attempt(user_id)
+
+
 # ── POST /sessions/{session_id}/responses ─────────────────────────────────────
 
 @router.post("/sessions/{session_id}/responses")
@@ -678,7 +684,7 @@ async def grade_response_endpoint(
         session = s_res.data[0]
         require_resume_active(session)
         step = "entitlement"
-        require_speaking_entitlement(user_id, session)
+        await asyncio.to_thread(lambda: require_speaking_entitlement(user_id, session))
         part: int = session["part"]
         session_mode: str = session.get("mode", "practice") or "practice"
         # Plan 5.6 step 1. Flag off → ChargePlan(metered=False), no credit RPC.
@@ -712,8 +718,7 @@ async def grade_response_endpoint(
             # lost acknowledgement of an earlier answer still replays.
             step = "class_archive"
             await refuse_if_class_session_archived(session)
-            enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
-            record_grading_attempt(user_id)
+            await asyncio.to_thread(_check_and_count_grading, user_id)
 
         # ── STEP 2: File size guard ───────────────────────────────────────────
         step = "read_file"
@@ -738,7 +743,7 @@ async def grade_response_endpoint(
 
         # A stable recording UUID + audio hash makes lost acknowledgements replayable.
         # The read revision prevents a late, older take from replacing a newer one.
-        baseline = load_response(supabase_admin, session_id, question_id)
+        baseline = await asyncio.to_thread(lambda: load_response(supabase_admin, session_id, question_id))
         if retry_safe:
             try:
                 submission_id = str(uuid.UUID(submission_id))
@@ -765,8 +770,7 @@ async def grade_response_endpoint(
         # this request counts toward the next one's limit.
         step = "rate_limit"
         if retry_safe:
-            enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
-            record_grading_attempt(user_id)
+            await asyncio.to_thread(_check_and_count_grading, user_id)
 
         # ── Plan 5.6 step 2: hold credits AFTER the replay branch and the rate
         # limit, BEFORE any paid call (FR-017: a refused or failed hold never
@@ -800,7 +804,7 @@ async def grade_response_endpoint(
             raise
         except Exception as e:
             logger.error("[grading] Whisper thất bại: %s", e)
-            _mark_session_error(session_id, "stt_failed", "whisper", str(e))
+            await asyncio.to_thread(lambda: _mark_session_error(session_id, "stt_failed", "whisper", str(e)))
             credit_release_reason = "stt_failed"
             # Mục 28 (B4): don't leak the provider name or the raw exception to the
             # user — the full error is already logged + recorded above.
@@ -1217,10 +1221,10 @@ async def grade_response_endpoint(
             grading["vocab_recommendations"] = []
             try:
                 vocab_recommendations_enabled = (
-                    _curated_vocab_recommendations_enabled(user_id)
+                    await asyncio.to_thread(lambda: _curated_vocab_recommendations_enabled(user_id))
                 )
                 if vocab_recommendations_enabled:
-                    signal_catalog = vocab_speaking_recommendations.load_signal_catalog()
+                    signal_catalog = await asyncio.to_thread(lambda: vocab_speaking_recommendations.load_signal_catalog())
                     grading["vocab_recommendations"] = (
                         vocab_speaking_recommendations.match_structured_signals(
                             raw_vocab_evidence,
@@ -1380,10 +1384,14 @@ async def grade_response_endpoint(
         # Persist with full-row → core-row fallback → FAIL LOUD if both fail.
         # Extracted to a module-level helper so the exact branch semantics are
         # unit-testable (P0-2). Same upsert + retry mechanism as before.
-        response_id, partial = _persist_response_with_fallback(
-            db_row, _CORE_COLUMNS, _upsert_response,
-            session_id=session_id, question_id=question_id,
-        )
+        def _persist() -> tuple[str, bool]:
+            response_id, partial = _persist_response_with_fallback(
+                db_row, _CORE_COLUMNS, _upsert_response,
+                session_id=session_id, question_id=question_id,
+            )
+            return response_id, partial
+
+        response_id, partial = await asyncio.to_thread(_persist)
 
         # Đường lùi core-row BỎ mọi cột ngoài `_CORE_COLUMNS`, kể cả hai lệnh
         # xoá `final_*` vừa đặt ở nhánh chấm hỏng. Ghi âm lại một câu từng chấm
@@ -1401,7 +1409,7 @@ async def grade_response_endpoint(
                 ).eq("id", response_id)
                 path = db_row["audio_storage_path"]
                 query = query.eq("audio_storage_path", path) if path else query.is_("audio_storage_path", "null")
-                query.execute()
+                await asyncio.to_thread(lambda: query.execute())
             except Exception as exc:
                 logger.warning(
                     "[grading] không xoá được final_* của dòng chấm hỏng %s: %s",
@@ -1433,43 +1441,43 @@ async def grade_response_endpoint(
         # fallback) so we can answer "how often does Haiku fail?" without
         # adding a new metrics backend. Failure here NEVER blocks grading.
         if fallback_events:
-            log_fallback_events(
+            await asyncio.to_thread(lambda: log_fallback_events(
                 session_id=session_id,
                 question_id=question_id,
                 response_id=response_id,
                 events=fallback_events,
-            )
+            ))
 
         # ── STEP 8: Token tracking (only when grading succeeded) ──────────────
         if grading:
             step = "update_tokens"
-            _increment_tokens(session_id, question_text, transcript, grading)
+            await asyncio.to_thread(lambda: _increment_tokens(session_id, question_text, transcript, grading))
 
         # Practice mode returns a different schema than test mode
         is_practice = (session_mode == "practice")
 
         # ── STEP 8b: Save grammar recommendations (practice mode only) ────────
         if grading and is_practice and response_id:
-            saved_recs = _save_grammar_recommendations(
+            saved_recs = await asyncio.to_thread(lambda: _save_grammar_recommendations(
                 grading.get("grammar_recommendations") or [],
                 user_id=user_id,
                 session_id=session_id,
                 response_id=response_id,
-            )
+            ))
             grading["grammar_recommendations"] = saved_recs
 
             if vocab_recommendations_enabled:
                 grading["vocab_recommendations"] = (
-                    vocab_speaking_recommendations.persist_recommendations(
+                    await asyncio.to_thread(lambda: vocab_speaking_recommendations.persist_recommendations(
                         grading.get("vocab_recommendations") or [],
                         user_id=user_id,
                         response_id=response_id,
-                    )
+                    ))
                 )
-                _persist_curated_vocab_feedback_blob(
+                await asyncio.to_thread(lambda: _persist_curated_vocab_feedback_blob(
                     response_id, grading=grading, signals=signals,
                     expected_audio_path=db_row["audio_storage_path"],
-                )
+                ))
 
             # ── Phase 1: feed the same grammar signals into the unified KP
             # evidence store (source=speaking_feedback). Best-effort — the helper
@@ -1477,11 +1485,11 @@ async def grade_response_endpoint(
             # a no-op until migrations 128/129 are applied).
             for _rec in saved_recs or []:
                 if _rec.get("slug"):
-                    kp_evidence.record_speaking_feedback(
+                    await asyncio.to_thread(lambda: kp_evidence.record_speaking_feedback(
                         user_id, _rec["slug"], _rec.get("anchor"),
                         context={"session_id": session_id,
                                  "response_id": response_id,
-                                 "rec_id": _rec.get("rec_id")})
+                                 "rec_id": _rec.get("rec_id")}))
 
         # ── STEP 8b2: Dấu mốc tiến bộ BỀN ────────────────────────────────────
         # Rút bản tóm nhỏ NGAY BÂY GIỜ, lúc bản chép và bản đánh giá phát âm còn
@@ -1491,7 +1499,7 @@ async def grade_response_endpoint(
         # Best-effort, nuốt mọi lỗi: một dấu mốc hỏng KHÔNG được làm hỏng việc
         # chấm bài — học viên đã nói xong rồi, và bài chấm mới là thứ các em chờ.
         if response_id:
-            _record_progress_mark(response_id, session_id, user_id)
+            await asyncio.to_thread(lambda: _record_progress_mark(response_id, session_id, user_id))
 
         # ── STEP 8c: (removed) automatic vocab discovery ─────────────────────
         # The post-Speaking vocab auto-extraction fed the My Vocabulary + Needs
@@ -1546,7 +1554,7 @@ async def grade_response_endpoint(
         # from the student until the sitting is released. Server-side seal.
         if session.get("sitting_id"):
             from services import mock_exam_service
-            if mock_exam_service.is_sealed(session["sitting_id"]):
+            if await asyncio.to_thread(lambda: mock_exam_service.is_sealed(session["sitting_id"])):
                 return {"received": True, "response_id": response_id,
                         "backend_release_sha": _backend_release_sha(),
                         "sitting_id": session["sitting_id"], "sealed": True}
