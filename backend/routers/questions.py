@@ -350,6 +350,13 @@ def _resolve_and_insert_mock_questions_sync(
     snapshot_rows = mock_exam_service.extract_mock_snapshot_questions(
         mock_exam, part, session_id
     )
+    if not snapshot_rows:
+        logger.warning(
+            "[mock-exam] speaking snapshot missing or incomplete; falling back to library exam_id=%s part=%s session=%s",
+            (mock_exam or {}).get("id") or (sitting or {}).get("mock_exam_id"),
+            part,
+            session_id,
+        )
     mock_rows = snapshot_rows or _load_mock_from_library(mock_exam, topic, part, session_id)
     if not mock_rows:
         return None
