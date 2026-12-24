@@ -420,7 +420,6 @@ routers/exercises.py::submit_d1_attempt::routers.exercises._prepare_d1_srs_state
 routers/exercises.py::submit_d1_attempt::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/exercises.py::submit_d1_attempt::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/exercises.py::submit_d1_attempt::services.rate_limit.enforce_exercise_rate_limit	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/export.py::export_session_pdf::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::admin_list_feedback::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::admin_patch_feedback_status::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::submit_feedback::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
@@ -920,7 +919,6 @@ services/grammar_check.py::GrammarCheckService.check::services.grammar_check._ca
 services/grammar_quiz_revisions.py::commit_revision::services.grammar_quiz_revisions._source	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 services/grammar_quiz_revisions.py::preview_revision::services.grammar_quiz_revisions._source	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 services/off_topic_judge.py::OffTopicJudge.judge::services.grading_telemetry.log_fallback_events	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/pdf_generator.py::generate_session_pdf::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
 services/quiz_service/sessions.py::regrade_failed_course_writing::db.execute	2	G0	Existing inline sync DB execution; offload in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common._report_pages	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.

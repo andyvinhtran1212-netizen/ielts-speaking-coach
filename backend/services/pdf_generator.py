@@ -8,9 +8,11 @@ Usage:
 Requires: reportlab==5.1.2  (already in requirements.txt)
 """
 
+import asyncio
 import json
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from io import BytesIO
 from xml.sax.saxutils import escape as _esc
@@ -213,21 +215,12 @@ _T = {
 
 # ── Public entry point ─────────────────────────────────────────────────────────
 
-async def generate_session_pdf(session_id: str, db=None) -> bytes:
-    """
-    Build a full PDF report for a completed (or in-progress) session.
+# ReportLab shares process-global font/style registries, so serialize renders
+# inside worker threads (one PDF rendered at a time per process).
+_PDF_RENDER_LOCK = threading.Lock()
 
-    Args:
-        session_id: UUID of the session.
-        db: unused — project uses supabase_admin directly throughout.
 
-    Returns:
-        Raw PDF bytes ready to stream.
-
-    Raises:
-        ValueError: if session_id does not exist.
-        RuntimeError: if ReportLab fails to render.
-    """
+def _load_session_pdf_inputs_sync(session_id: str) -> dict:
     # ── 1. Load session ────────────────────────────────────────────────────────
     s_res = (
         supabase_admin.table("sessions")
@@ -330,30 +323,51 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
                 break
 
     # ── 6. Assemble render inputs ──────────────────────────────────────────────
-    overall_band = session.get("overall_band")
-    part_label   = {1: "Part 1", 2: "Part 2", 3: "Part 3"}.get(session.get("part"), "—")
-    date_str     = _fmt_date(session.get("started_at") or session.get("completed_at"))
-    gen_date     = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return {
+        "user_display":     user_display,
+        "date_str":         _fmt_date(session.get("started_at") or session.get("completed_at")),
+        "topic":            topic_label(session.get("topic")) or "—",
+        "part_label":       {1: "Part 1", 2: "Part 2", 3: "Part 3"}.get(session.get("part"), "—"),
+        "overall_band":     session.get("overall_band"),
+        "band_vals":        band_vals,
+        "fb_texts":         fb_texts,
+        "questions":        questions,
+        "responses_by_qid": responses_by_qid,
+        "strengths":        list(dict.fromkeys(s for s in all_strengths    if s))[:3],
+        "improvements":     list(dict.fromkeys(s for s in all_improvements if s))[:3],
+        "gen_date":         datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+    }
 
-    top_strengths    = list(dict.fromkeys(s for s in all_strengths    if s))[:3]
-    top_improvements = list(dict.fromkeys(s for s in all_improvements if s))[:3]
 
-    # ── 7. Render PDF ──────────────────────────────────────────────────────────
+def _render_pdf_locked(**kwargs) -> bytes:
+    with _PDF_RENDER_LOCK:
+        return _render_pdf(**kwargs)
+
+
+async def generate_session_pdf(session_id: str, db=None) -> bytes:
+    """
+    Build a full PDF report for a completed (or in-progress) session.
+
+    All DB reads and ReportLab rendering execute off the event loop via
+    ``asyncio.to_thread``, and rendering is serialized with a module lock so
+    concurrent exports cannot corrupt ReportLab's shared font/style state.
+
+    Args:
+        session_id: UUID of the session.
+        db: unused — project uses supabase_admin directly throughout.
+
+    Returns:
+        Raw PDF bytes ready to stream.
+
+    Raises:
+        ValueError: if session_id does not exist.
+        RuntimeError: if ReportLab fails to render.
+    """
+    render_inputs = await asyncio.to_thread(_load_session_pdf_inputs_sync, session_id)
+
+    # ── 7. Render PDF (off event loop, serialized) ─────────────────────────────
     try:
-        pdf_bytes = _render_pdf(
-            user_display  = user_display,
-            date_str      = date_str,
-            topic         = topic_label(session.get("topic")) or "—",
-            part_label    = part_label,
-            overall_band  = overall_band,
-            band_vals     = band_vals,
-            fb_texts      = fb_texts,
-            questions     = questions,
-            responses_by_qid = responses_by_qid,
-            strengths     = top_strengths,
-            improvements  = top_improvements,
-            gen_date      = gen_date,
-        )
+        pdf_bytes = await asyncio.to_thread(_render_pdf_locked, **render_inputs)
     except Exception as exc:
         logger.error("[pdf] ReportLab render failed: %s", exc)
         raise RuntimeError(f"PDF render failed: {exc}") from exc
