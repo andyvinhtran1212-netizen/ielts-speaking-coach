@@ -7,6 +7,7 @@
 // không đặt được ở layout dùng chung.
 import type { Metadata } from 'next';
 
+import { PracticeListSwitch } from '@/components/learner/practice-list/practice-list-switch';
 import { ListeningBrowseBehavior } from './listening-browse-behavior';
 import { ListeningBrowseShell } from './page-shell';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 
 export default function ListeningBrowsePage() {
   return (
-    <>
+    <PracticeListSwitch page="listening-browse">
       <link rel="stylesheet" href="/css/tailwind.build.css" />
       <link rel="stylesheet" href="/css/listening-browse.css" />
       {/* Chrome chung. Layout chỉ NẠP script; phần tử phải do từng trang dựng. */}
@@ -27,6 +28,6 @@ export default function ListeningBrowsePage() {
       <ListeningBrowseShell>
         <ListeningBrowseBehavior />
       </ListeningBrowseShell>
-    </>
+    </PracticeListSwitch>
   );
 }

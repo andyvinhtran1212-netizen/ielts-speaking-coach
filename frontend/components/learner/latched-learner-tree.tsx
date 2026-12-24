@@ -23,6 +23,11 @@
 //   grammar-checkup-switch.tsx). This applies to the old tree too.
 // - A link to `?view=all` must be a plain <a>: a client navigation changes the
 //   query string, which never swaps a latched tree.
+// - A URL with `session_id`, `essay_id`, `assignment_id` or a classic `tab` opens
+//   the old tree, because most v2 pages do not read them. A page whose v2 tree
+//   opens that link itself says so, and only for the params it really reads:
+//     <LatchedLearnerTree handles={['session_id']} … />
+//   `?view=all` always opens the old tree.
 // - No profile (error, empty answer, or LEARNER_TREE_WAIT_MS) → old tree.
 // - 401/403 are asked once more with the current token (it may have just been
 //   refreshed). Refused again: the loading state stays, and api.js redirects or
@@ -42,6 +47,15 @@ export type LearnerTree = 'pending' | 'v2' | 'classic';
 
 /** Longest wait for a signed-in learner's profile before the old tree is used. */
 export const LEARNER_TREE_WAIT_MS = 8000;
+
+/** URL params that open the old tree unless the page's v2 tree reads them itself. */
+export type HandledParam = 'session_id' | 'essay_id' | 'assignment_id' | 'tab';
+
+function wantsOldTree(search: string, handles: readonly HandledParam[]): boolean {
+  const params = new URLSearchParams(search);
+  handles.forEach((name) => params.delete(name));
+  return wantsClassicView(params.toString());
+}
 
 type Turn = { owner: string | null; epoch: number; tree: 'v2' | 'classic' | null };
 
@@ -107,9 +121,9 @@ async function readProfile(accountId: string, signal: AbortSignal): Promise<Prof
  * different account never inherits the previous one's state. Prefer
  * `LatchedLearnerTree`, which does both.
  */
-export function useLatchedLearnerTree(): { tree: LearnerTree; accountKey: number } {
+export function useLatchedLearnerTree(handles: readonly HandledParam[] = []): { tree: LearnerTree; accountKey: number } {
   const { state, accountId } = useLearnerV2();
-  const forceClassic = wantsClassicView(useLocationSearch());
+  const forceClassic = wantsOldTree(useLocationSearch(), handles);
   const [stored, setStored] = useState<Turn>({ owner: null, epoch: 0, tree: null });
 
   // Decided while rendering, so no commit ever shows a tree that is not latched.
@@ -161,12 +175,14 @@ export function LearnerTreePending({ testId = 'learner-tree-pending' }: { testId
   );
 }
 
-export function LatchedLearnerTree({ v2, classic, pending = <LearnerTreePending /> }: {
+export function LatchedLearnerTree({ v2, classic, pending = <LearnerTreePending />, handles }: {
   v2: ReactNode;
   classic: ReactNode;
   pending?: ReactNode;
+  /** URL params the v2 tree reads itself; see the note at the top. */
+  handles?: readonly HandledParam[];
 }) {
-  const { tree, accountKey } = useLatchedLearnerTree();
+  const { tree, accountKey } = useLatchedLearnerTree(handles);
   if (tree === 'pending') return <>{pending}</>;
   return <Fragment key={`${tree}:${accountKey}`}>{tree === 'v2' ? v2 : classic}</Fragment>;
 }

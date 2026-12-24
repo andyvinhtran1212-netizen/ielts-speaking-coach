@@ -1052,8 +1052,12 @@ def test_isolation_my_essays_retry_fallback_and_pre515_safety(env):
 
     # /my-essays & /my-essays/{id} retry resolution (without mutating class assignment!)
     with TestClient(app) as client:
-        lst = client.get("/api/writing/my-essays", headers=_AUTH).json()["essays"]
-        by_id = {x["id"]: x for x in lst}
+        listed = client.get("/api/writing/my-essays", headers=_AUTH).json()
+        by_id = {x["id"]: x for x in listed["essays"]}
+        # The prompt bank reads which prompts were answered; class work is not one of them.
+        assert listed["self_practice_prompts_known"] is True
+        assert by_id[e_sp]["self_practice_prompt_id"] == P_OK
+        assert by_id[e_class]["self_practice_prompt_id"] is None
         assert by_id[e_sp]["is_self_practice"] is True and by_id[e_class]["is_self_practice"] is False
 
         d_class = client.get(f"/api/writing/my-essays/{e_class}", headers=_AUTH).json()["essay"]
@@ -1076,7 +1080,11 @@ def test_isolation_my_essays_retry_fallback_and_pre515_safety(env):
     })
     assert instructor_access.instructor_owned_essay_ids("inst-1")
     with TestClient(app) as client:
-        assert client.get("/api/writing/my-essays", headers=_AUTH).status_code == 200
+        pre515 = client.get("/api/writing/my-essays", headers=_AUTH)
+        assert pre515.status_code == 200
+        # Not readable is said as such, never as "no prompt was answered".
+        assert pre515.json()["self_practice_prompts_known"] is False
+        assert all(x["self_practice_prompt_id"] is None for x in pre515.json()["essays"])
     essay_service._settle_writing_credit_after_grade(e_pre515)
     assert next(e for e in env.store.tables["writing_essays"] if e["id"] == e_pre515)["status"] == "delivered"
 
@@ -1491,7 +1499,7 @@ def test_r2_m1_all_read_paths_orphan_reaper_and_m3_paste_validation(env):
             "essay_text": _VALID_TEXT, "status": "delivered", "is_flagged": False,
             "created_at": "2026-12-04T01:00:00Z", "delivered_at": "2026-12-04T02:00:00Z",
             "student_first_viewed_at": None, "sitting_id": None, "admin_reviewed_at": "2026-12-04T01:30:00Z",
-            "is_self_practice": False, "self_practice_committed": True, "deleted_at": None,
+            "is_self_practice": False, "self_practice_committed": True, "hide_subbands": False, "deleted_at": None,
             "writing_feedback": {"overall_band_score": 7.0},
         },
         {
@@ -1675,7 +1683,7 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
             "essay_text": _VALID_TEXT, "status": "delivered", "is_flagged": False,
             "created_at": f"2026-12-01T00:{i:02d}:00Z", "delivered_at": f"2026-12-01T01:{i:02d}:00Z",
             "student_first_viewed_at": "2026-12-01T02:00:00Z", "sitting_id": None,
-            "is_self_practice": False, "self_practice_committed": True, "deleted_at": None,
+            "is_self_practice": False, "self_practice_committed": True, "hide_subbands": False, "deleted_at": None,
             "analysis_level": 3, "grading_tier": "standard", "selected_model": "gemini-2.5-pro",
             "regrade_count": 0, "is_manually_edited": False, "last_regraded_at": None,
             "writing_feedback": {"overall_band_score": 7.0},
