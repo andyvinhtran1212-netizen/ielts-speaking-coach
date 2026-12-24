@@ -152,9 +152,12 @@ def test_slow_pdf_export_does_not_block_health_endpoint():
 
     fake_db = _seed_two_learners(delay_s=0.12)
     real_render = pdf_generator._render_pdf
+    render_entered = threading.Event()
+    release_render = threading.Event()
 
     def _slow_render(**kwargs):
-        time.sleep(0.25)
+        render_entered.set()
+        release_render.wait(timeout=5.0)
         return real_render(**kwargs)
 
     async def _run():
@@ -172,10 +175,11 @@ def test_slow_pdf_export_does_not_block_health_endpoint():
                 export_task = asyncio.create_task(
                     client.get("/sessions/sess-a/export/pdf", headers={"Authorization": "Bearer tok"})
                 )
-                await asyncio.sleep(0.05)
+                assert await asyncio.to_thread(render_entered.wait, 5.0)
                 t0 = time.perf_counter()
                 health_resp = await client.get("/health")
                 health_ms = (time.perf_counter() - t0) * 1000.0
+                release_render.set()
                 export_resp = await export_task
         return health_resp, health_ms, export_resp
 
