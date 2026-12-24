@@ -173,7 +173,7 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   thử lại", kèm "Retry"/"Thử lưu lại" khi hết lượt thử tự động. Giờ là lần lưu
   thành công gần nhất theo giờ máy.
 - **FR-014:** Mất mạng (sự kiện `offline` hoặc một lần lưu thất bại vì mạng): dải
-  trên cùng không che ô làm bài, "Connection lost. Your work was saved up to
+  nằm ngay trên thanh dưới của phòng thi, không che ô làm bài và không đẩy đề, "Connection lost. Your work was saved up to
   [HH:MM]…" (test) hoặc "Mất kết nối mạng. Bài của bạn đã lưu tới [HH:MM]…" (luyện).
   Nút nộp tay đổi thành "Waiting for connection"/"Chờ kết nối", bị khoá có lý do
   bằng chữ. Khoá này chỉ áp cho nút nộp tay; đồng hồ về 0 khi đang offline vẫn nộp tự
