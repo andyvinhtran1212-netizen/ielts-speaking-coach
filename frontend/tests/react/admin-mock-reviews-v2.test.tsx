@@ -81,7 +81,7 @@ describe('review desk', () => {
     expect((screen.getByRole('button', { name: 'Đưa vào hàng chấm' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Trả kết quả (1)' }));
     const dialog = await screen.findByRole('dialog', { name: 'Công bố 1 kết quả?' });
-    expect(within(dialog).getByText('Học viên sẽ thấy band và phần chữa bài ngay. Sau khi công bố, ứng dụng chưa có chỗ sửa điểm. Hãy xem lại band trước khi bấm.')).toBeTruthy();
+    expect(within(dialog).getByText('Học viên sẽ thấy band và phần chữa bài ngay. Sau khi công bố, bạn vẫn có thể điều chỉnh qua nút “Sửa điểm sau khi trả…”. Hãy xem lại band trước khi bấm.')).toBeTruthy();
     expect(within(dialog).queryByText(/thu hồi/i)).toBeNull();
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố' }));

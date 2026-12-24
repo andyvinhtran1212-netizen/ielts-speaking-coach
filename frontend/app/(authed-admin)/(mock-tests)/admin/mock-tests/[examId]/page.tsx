@@ -22,10 +22,17 @@ export default async function MockExamDetailPage({
   const { examId } = await params;
   const query = await searchParams;
   const tab = Array.isArray(query.tab) ? query.tab[0] : query.tab;
+  const sittingId = Array.isArray(query.sitting_id) ? query.sitting_id[0] : query.sitting_id;
+  const reviewId = Array.isArray(query.review_id) ? query.review_id[0] : query.review_id;
   return (
     <aver-admin-chrome active="mock-tests" subsection="manage">
       <AdminAccessGate>
-        <MockExamDetail examId={examId} initialTab={tab} />
+        <MockExamDetail
+          examId={examId}
+          initialTab={tab}
+          initialSittingId={sittingId}
+          initialReviewId={reviewId}
+        />
       </AdminAccessGate>
     </aver-admin-chrome>
   );

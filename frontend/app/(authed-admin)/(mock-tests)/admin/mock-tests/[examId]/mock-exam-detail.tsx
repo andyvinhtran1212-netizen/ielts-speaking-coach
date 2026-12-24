@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { AdminMockReviews } from '@/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews';
 import { messageOf } from '@/components/admin-directory-ui';
 import { Button, ConfirmDialog, Dialog, Notice, PageState, Tabs, TextArea, TextField } from '@/components/ui';
 import {
@@ -20,22 +21,31 @@ import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
 import {
   activeSelfPacedSection,
   canAddExtraTime,
+  computeAnalysisSummary,
   DETAIL_TABS,
   formatClock,
   formatVnDateTime,
   formatVnTime,
+  INSUFFICIENT_ANALYTICS_COPY,
   isConflictError,
   legacyConsoleHref,
+  makeReleaseRequestKey,
   normalizeAudienceItems,
   normalizeDetailLiveSnapshot,
   normalizeEvents,
+  normalizeReviewRosterSummary,
   resolveDetailTab,
+  SCORE_EDIT_FEEDBACK_WARNING,
+  scoreEditNeedsFeedbackWarning,
   SECTION_LABELS,
   SELF_PACED_STATUS_LABELS,
   selfPacedStudentStatus,
+  shouldRotateReleaseRequestKey,
+  validateScoreEdit,
   type AudienceItem,
   type DetailTabId,
   type HumanizedEvent,
+  type ReviewRosterSummaryRow,
 } from '@/lib/mock-exam-detail-model.mjs';
 import {
   MODE_LABELS,
@@ -145,7 +155,17 @@ function examPaperSummary(exam: OrgExam) {
   ] as const).filter((item) => exam.skills.includes(item.id));
 }
 
-export function MockExamDetail({ examId, initialTab }: { examId: string; initialTab?: string }) {
+export function MockExamDetail({
+  examId,
+  initialTab,
+  initialSittingId = '',
+  initialReviewId = '',
+}: {
+  examId: string;
+  initialTab?: string;
+  initialSittingId?: string;
+  initialReviewId?: string;
+}) {
   const [exam, setExam] = useState<OrgExam | null>(null);
   const [examError, setExamError] = useState('');
   const [examLoading, setExamLoading] = useState(true);
@@ -168,6 +188,27 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
   const [events, setEvents] = useState<HumanizedEvent[] | null>(null);
   const [eventsError, setEventsError] = useState('');
   const [eventsLoading, setEventsLoading] = useState(false);
+
+  // Nhánh 2: roster summary for Phân tích & Trả kết quả + partial-release flag
+  const [rosterRows, setRosterRows] = useState<ReviewRosterSummaryRow[] | null>(null);
+  const [rosterError, setRosterError] = useState('');
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [partialReleaseEnabled, setPartialReleaseEnabled] = useState(false);
+
+  // Nhánh 2: Trả kết quả dialog state (request key created on open, rotated only on 409 running/stopped)
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const [releaseMode, setReleaseMode] = useState<'complete_only' | 'include_partial'>('complete_only');
+  const [releaseConfirmTitle, setReleaseConfirmTitle] = useState('');
+  const [releaseRequestKey, setReleaseRequestKey] = useState('');
+  const [releaseError, setReleaseError] = useState('');
+
+  // Nhánh 2: Sửa điểm sau khi trả dialog state
+  const [scoreTarget, setScoreTarget] = useState<ReviewRosterSummaryRow | null>(null);
+  const [scoreSkill, setScoreSkill] = useState('listening');
+  const [scoreBand, setScoreBand] = useState('');
+  const [scoreReason, setScoreReason] = useState('');
+  const [scoreError, setScoreError] = useState('');
+  const [scoreConflict, setScoreConflict] = useState(false);
 
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [busyKey, setBusyKey] = useState('');
@@ -266,6 +307,32 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
     }
   }, [examId]);
 
+  const loadRosterSummary = useCallback(async () => {
+    setRosterLoading(true);
+    setRosterError('');
+    try {
+      const raw = await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/reviews`);
+      setRosterRows(normalizeReviewRosterSummary(raw));
+    } catch (caught) {
+      setRosterError(messageOf(caught));
+    } finally {
+      setRosterLoading(false);
+    }
+  }, [examId]);
+
+  const loadPartialReleaseFlag = useCallback(async () => {
+    try {
+      const raw = await window.api.get<{ flags?: { key?: string; enabled?: boolean }[] }>('/admin/runtime-flags');
+      const flag = Array.isArray(raw?.flags)
+        ? raw.flags.find((item) => item?.key === 'mock_exam_partial_release')
+        : null;
+      setPartialReleaseEnabled(flag?.enabled === true);
+    } catch {
+      // Fail closed: keep partial release option hidden when flag state is unknown.
+      setPartialReleaseEnabled(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadExam();
   }, [loadExam]);
@@ -275,7 +342,12 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
     if (tab === 'theo-doi') void loadLive();
     if (tab === 'thi-sinh') void loadAudience();
     if (tab === 'nhat-ky') void loadEvents();
-  }, [exam, tab, loadLive, loadAudience, loadEvents]);
+    if (tab === 'phan-tich') void loadRosterSummary();
+    if (tab === 'tra-ket-qua') {
+      void loadRosterSummary();
+      void loadPartialReleaseFlag();
+    }
+  }, [exam, tab, loadLive, loadAudience, loadEvents, loadRosterSummary, loadPartialReleaseFlag]);
 
   useEffect(() => {
     if (!exam || tab !== 'theo-doi' || !autoRefresh) return;
@@ -458,6 +530,110 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
       setBusyKey('');
     }
   };
+
+  const openReleaseDialog = () => {
+    if (!exam) return;
+    setReleaseMode('complete_only');
+    setReleaseConfirmTitle('');
+    setReleaseError('');
+    // Create request key strictly when opening the confirmation dialog.
+    setReleaseRequestKey(makeReleaseRequestKey());
+    setReleaseOpen(true);
+  };
+
+  const submitRelease = async () => {
+    if (!exam || busyRef.current) return;
+    if (releaseConfirmTitle.trim() !== exam.title.trim()) {
+      setReleaseError('Hãy gõ chính xác tên kỳ thi để xác nhận.');
+      return;
+    }
+    const modeToSend = partialReleaseEnabled ? releaseMode : 'complete_only';
+    busyRef.current = true;
+    setBusyKey('release');
+    setReleaseError('');
+    setNotice(null);
+    try {
+      await window.api.post(
+        `/admin/mock-exams/${encodeURIComponent(examId)}/release`,
+        {
+          mode: modeToSend,
+          request_key: releaseRequestKey,
+        },
+      );
+      setReleaseOpen(false);
+      await loadRosterSummary();
+      setNotice({ kind: 'success', text: 'Đã hoàn tất trả kết quả cho các thí sinh đủ điều kiện.' });
+    } catch (caught) {
+      const msg = messageOf(caught);
+      if (shouldRotateReleaseRequestKey(caught)) {
+        // Rotate key ONLY on 409 "đang chạy" / "đã dừng".
+        setReleaseRequestKey(makeReleaseRequestKey());
+        setReleaseError(`${msg} Đã tạo mã yêu cầu mới để bạn thử lại.`);
+      } else {
+        setReleaseError(msg);
+      }
+      await loadRosterSummary();
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const openScoreEditDialog = (row: ReviewRosterSummaryRow) => {
+    setScoreTarget(row);
+    setScoreSkill('listening');
+    setScoreBand(row.bands.listening == null ? '' : String(row.bands.listening));
+    setScoreReason('');
+    setScoreError('');
+    setScoreConflict(false);
+  };
+
+  const submitScoreEdit = async () => {
+    if (!scoreTarget || busyRef.current) return;
+    const check = validateScoreEdit({ skill: scoreSkill, band: scoreBand, reason: scoreReason });
+    if (!check.ok) {
+      setScoreError(check.error);
+      return;
+    }
+    busyRef.current = true;
+    setBusyKey('score-edit');
+    setScoreError('');
+    setScoreConflict(false);
+    setNotice(null);
+    try {
+      await window.api.post(
+        `/admin/mock-reviews/${encodeURIComponent(scoreTarget.reviewId || scoreTarget.sittingId)}/score-edit`,
+        {
+          skill: check.skill,
+          new_band: check.band,
+          reason: check.reason,
+        },
+      );
+      setScoreTarget(null);
+      await loadRosterSummary();
+      setNotice({
+        kind: 'success',
+        text: `Đã sửa điểm ${SECTION_LABELS[check.skill] || check.skill} cho ${scoreTarget.studentName}.`,
+      });
+    } catch (caught) {
+      const msg = messageOf(caught);
+      if (isConflictError(caught)) {
+        // Keep all typed text on 409 and invite reload.
+        setScoreConflict(true);
+        setScoreError(`${msg} Dữ liệu vừa thay đổi ở phiên khác. Chữ bạn đã gõ vẫn được giữ nguyên.`);
+      } else {
+        setScoreError(msg);
+      }
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const analysis = useMemo(() => computeAnalysisSummary(rosterRows || []), [rosterRows]);
+  const readyCandidates = useMemo(() => (rosterRows || []).filter((r) => r.isReady), [rosterRows]);
+  const partialCandidates = useMemo(() => (rosterRows || []).filter((r) => r.isPartial && !r.isReleased), [rosterRows]);
+  const releasedCandidates = useMemo(() => (rosterRows || []).filter((r) => r.isReleased), [rosterRows]);
 
   const submitVoid = async () => {
     if (!voidTarget || busyRef.current || staleError) return;
@@ -901,41 +1077,141 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
         )}
 
         {tab === 'cham' && (
-          <section className={styles.card}>
-            <h2>Chấm bài</h2>
-            <p className={styles.legend}>
-              Thẻ Chấm trong trang kỳ thi sẽ chuyển sang ở Nhánh 2 (dùng lại màn duyệt đã cập nhật). Hiện bạn mở bàn chấm hiện có tại đây.
-            </p>
-            <div>
-              <Button href={legacyConsoleHref(exam.id, 'review')}>Mở bàn chấm hiện có</Button>
-            </div>
+          <section className={styles.card} data-review-id={initialReviewId || undefined}>
+            <AdminMockReviews
+              examId={exam.id}
+              embedded
+              sittingId={initialSittingId || ''}
+              hideBulkRelease
+            />
           </section>
         )}
 
         {tab === 'phan-tich' && (
           <section className={styles.card}>
-            <h2>Phân tích sau thi</h2>
-            <p className={styles.legend}>
-              Thẻ Phân tích chi tiết sẽ được hoàn thiện ở Nhánh 2. Hiện bạn xem nhịp làm bài và bảng chấm trên màn cũ.
-            </p>
-            <div className={styles.toolbarGroup}>
-              <Button href="/admin/mock-pacing">Xem nhịp làm bài</Button>
-              <Button variant="secondary" href={legacyConsoleHref(exam.id, 'review')}>
-                Mở bảng kết quả cũ
-              </Button>
+            <div className={styles.toolbar}>
+              <h2>Phân tích sau thi</h2>
+              <div className={styles.toolbarGroup}>
+                <Button variant="secondary" onClick={() => void loadRosterSummary()} disabled={rosterLoading}>
+                  Tải lại
+                </Button>
+                <Button variant="secondary" href="/admin/mock-pacing">Xem nhịp làm bài</Button>
+              </div>
             </div>
+            {rosterLoading && <PageState kind="loading" title="Đang tải số liệu phân tích…" />}
+            {rosterError && (
+              <Notice kind="error" title="Chưa đọc được số liệu phân tích">
+                {rosterError}
+              </Notice>
+            )}
+            {!rosterLoading && !rosterError && (
+              <>
+                <p className={styles.legend}>
+                  Tính trên các hồ sơ đã duyệt hoặc đã trả ({analysis.countedRows}/{analysis.totalRows}). Cần tối thiểu {analysis.minSample} bài mỗi mục để tính điểm trung bình.
+                </p>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th scope="col">Mục</th>
+                        <th scope="col">Số bài</th>
+                        <th scope="col">Trung bình</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><strong>Overall</strong></td>
+                        <td>{analysis.overall.count}</td>
+                        <td>
+                          {analysis.overall.sufficient && analysis.overall.average != null
+                            ? analysis.overall.average.toFixed(1)
+                            : INSUFFICIENT_ANALYTICS_COPY}
+                        </td>
+                      </tr>
+                      {analysis.skills.map((skill) => (
+                        <tr key={skill.key}>
+                          <td>{skill.label}</td>
+                          <td>{skill.count}</td>
+                          <td>
+                            {skill.sufficient && skill.average != null
+                              ? skill.average.toFixed(1)
+                              : INSUFFICIENT_ANALYTICS_COPY}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </section>
         )}
 
         {tab === 'tra-ket-qua' && (
           <section className={styles.card}>
-            <h2>Trả kết quả</h2>
-            <p className={styles.legend}>
-              Thẻ Trả kết quả tập trung sẽ có ở Nhánh 2. Hiện bạn dùng màn duyệt bài hiện có để công bố.
-            </p>
-            <div>
-              <Button href={legacyConsoleHref(exam.id, 'review')}>Mở màn duyệt & trả kết quả</Button>
+            <div className={styles.toolbar}>
+              <h2>Trả kết quả</h2>
+              <div className={styles.toolbarGroup}>
+                <Button variant="secondary" onClick={() => void loadRosterSummary()} disabled={rosterLoading}>
+                  Tải lại
+                </Button>
+                <Button
+                  disabled={rosterLoading || Boolean(rosterError) || Boolean(busyKey) || (readyCandidates.length === 0 && !(partialReleaseEnabled && partialCandidates.length > 0))}
+                  onClick={openReleaseDialog}
+                >
+                  Trả kết quả…
+                </Button>
+              </div>
             </div>
+            {rosterLoading && <PageState kind="loading" title="Đang tải danh sách thí sinh…" />}
+            {rosterError && (
+              <Notice kind="error" title="Chưa đọc được danh sách trả kết quả">
+                {rosterError}
+              </Notice>
+            )}
+            {!rosterLoading && !rosterError && (
+              <>
+                <p className={styles.legend}>
+                  Sẵn sàng trả: <strong>{readyCandidates.length}</strong> · Đã trả: <strong>{releasedCandidates.length}</strong>
+                  {partialReleaseEnabled && <> · Còn thiếu kỹ năng: <strong>{partialCandidates.length}</strong></>}
+                </p>
+                {releasedCandidates.length > 0 ? (
+                  <div className={styles.tableWrap}>
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th scope="col">Thí sinh</th>
+                          <th scope="col">Trạng thái</th>
+                          <th scope="col">Overall</th>
+                          <th scope="col">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {releasedCandidates.map((row) => (
+                          <tr key={row.sittingId}>
+                            <td>{row.studentName}</td>
+                            <td>Đã trả kết quả</td>
+                            <td>{row.bands.overall == null ? '—' : row.bands.overall.toFixed(1)}</td>
+                            <td>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={Boolean(busyKey)}
+                                onClick={() => openScoreEditDialog(row)}
+                              >
+                                Sửa điểm sau khi trả…
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className={styles.empty}>Chưa có thí sinh nào đã được trả kết quả.</p>
+                )}
+              </>
+            )}
           </section>
         )}
 
@@ -1087,6 +1363,133 @@ export function MockExamDetail({ examId, initialTab }: { examId: string; initial
             onChange={(value) => setVoidReason(value)}
           />
           {voidError && <Notice kind="error">{voidError}</Notice>}
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={releaseOpen}
+        size="md"
+        title="Xác nhận trả kết quả?"
+        busy={busyKey === 'release'}
+        onClose={() => { if (!busyRef.current) setReleaseOpen(false); }}
+        actions={(
+          <>
+            <Button variant="secondary" disabled={busyKey === 'release'} onClick={() => setReleaseOpen(false)}>
+              Quay lại
+            </Button>
+            <Button
+              disabled={busyKey === 'release' || !exam || releaseConfirmTitle.trim() !== exam.title.trim()}
+              onClick={() => void submitRelease()}
+            >
+              {busyKey === 'release' ? 'Đang trả…' : 'Xác nhận trả kết quả'}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.dialogBody}>
+          <p className={styles.legend}>
+            Sẽ trả kết quả cho <strong>{partialReleaseEnabled && releaseMode === 'include_partial' ? readyCandidates.length + partialCandidates.length : readyCandidates.length}</strong> thí sinh.
+            Các phần được trả: <strong>{exam.skills.map((s) => SECTION_LABELS[s] || s).join(', ')}</strong>.
+          </p>
+          {partialReleaseEnabled && (
+            <fieldset>
+              <legend>Phạm vi trả kết quả</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="release-mode"
+                  checked={releaseMode === 'complete_only'}
+                  disabled={busyKey === 'release'}
+                  onChange={() => setReleaseMode('complete_only')}
+                />{' '}
+                Chỉ người đã chấm đủ kỹ năng ({readyCandidates.length})
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="release-mode"
+                  checked={releaseMode === 'include_partial'}
+                  disabled={busyKey === 'release'}
+                  onChange={() => setReleaseMode('include_partial')}
+                />{' '}
+                Trả cho người còn thiếu kỹ năng ({partialCandidates.length})
+              </label>
+            </fieldset>
+          )}
+          <TextField
+            label={`Gõ đúng tên kỳ thi "${exam.title}" để xác nhận`}
+            value={releaseConfirmTitle}
+            disabled={busyKey === 'release'}
+            onChange={(value) => setReleaseConfirmTitle(value)}
+          />
+          {releaseError && <Notice kind="error">{releaseError}</Notice>}
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(scoreTarget)}
+        size="md"
+        title={scoreTarget ? `Sửa điểm sau khi trả — ${scoreTarget.studentName}` : 'Sửa điểm sau khi trả'}
+        busy={busyKey === 'score-edit'}
+        onClose={() => { if (!busyRef.current) setScoreTarget(null); }}
+        actions={(
+          <>
+            <Button variant="secondary" disabled={busyKey === 'score-edit'} onClick={() => setScoreTarget(null)}>
+              Đóng
+            </Button>
+            {scoreConflict && (
+              <Button variant="secondary" disabled={busyKey === 'score-edit'} onClick={() => void loadRosterSummary()}>
+                Tải lại
+              </Button>
+            )}
+            <Button disabled={busyKey === 'score-edit'} onClick={() => void submitScoreEdit()}>
+              {busyKey === 'score-edit' ? 'Đang lưu…' : 'Xác nhận sửa điểm'}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.dialogBody}>
+          <label>
+            <span>Kỹ năng</span>
+            <select
+              aria-label="Kỹ năng cần sửa điểm"
+              value={scoreSkill}
+              disabled={busyKey === 'score-edit'}
+              onChange={(e) => {
+                const nextSkill = e.target.value;
+                setScoreSkill(nextSkill);
+                const cur = scoreTarget?.bands?.[nextSkill as keyof ReviewRosterSummaryRow['bands']];
+                setScoreBand(cur == null ? '' : String(cur));
+              }}
+            >
+              <option value="listening">Listening</option>
+              <option value="reading">Reading</option>
+              <option value="writing">Writing</option>
+              <option value="speaking">Speaking</option>
+            </select>
+          </label>
+          {scoreEditNeedsFeedbackWarning(scoreSkill) && (
+            <Notice kind="warning">{SCORE_EDIT_FEEDBACK_WARNING}</Notice>
+          )}
+          <TextField
+            label="Band mới (0.0–9.0, bước 0.5)"
+            type="number"
+            min={0}
+            max={9}
+            step={0.5}
+            value={scoreBand}
+            disabled={busyKey === 'score-edit'}
+            onChange={(value) => setScoreBand(value)}
+          />
+          <TextArea
+            label="Lý do sửa điểm (bắt buộc)"
+            rows={3}
+            maxLength={500}
+            value={scoreReason}
+            disabled={busyKey === 'score-edit'}
+            onChange={(value) => setScoreReason(value)}
+          />
+          {scoreError && <Notice kind="error">{scoreError}</Notice>}
         </div>
       </Dialog>
     </main>

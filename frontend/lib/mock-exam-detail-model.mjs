@@ -305,3 +305,146 @@ export function isConflictError(err) {
   const msg = String(err?.message || err || '');
   return /\b409\b/.test(msg);
 }
+
+// ── Nhánh 2 (mục 841 · D-1067): Chấm, Phân tích, Trả kết quả, Sửa điểm, 307 ──
+
+export const INSUFFICIENT_ANALYTICS_COPY = 'Chưa đủ bài để tính';
+export const SCORE_EDIT_FEEDBACK_WARNING = 'Điểm trong bài chữa đã trả không đổi theo.';
+export const MIN_ANALYTICS_SAMPLE = 5;
+
+const EDITABLE_SCORE_SKILLS = new Set(['listening', 'reading', 'writing', 'speaking']);
+
+export function scoreEditNeedsFeedbackWarning(skill) {
+  const s = text(skill).toLowerCase();
+  return s === 'writing' || s === 'speaking';
+}
+
+export function validateScoreEdit({ skill, band, reason } = {}) {
+  const normalizedSkill = text(skill).toLowerCase();
+  if (!EDITABLE_SCORE_SKILLS.has(normalizedSkill)) {
+    return { ok: false, error: 'Hãy chọn kỹ năng cần sửa điểm.' };
+  }
+  const num = Number(band);
+  if (band === '' || band == null || !Number.isFinite(num) || num < 0 || num > 9 || Math.round(num * 2) !== num * 2) {
+    return { ok: false, error: 'Band mới phải từ 0.0 đến 9.0, theo bước 0.5.' };
+  }
+  const trimmedReason = text(reason);
+  if (trimmedReason.length < 3) {
+    return { ok: false, error: 'Cần ghi lý do sửa điểm (tối thiểu 3 ký tự).' };
+  }
+  return { ok: true, skill: normalizedSkill, band: num, reason: trimmedReason };
+}
+
+export function makeReleaseRequestKey() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `rel-${globalThis.crypto.randomUUID()}`;
+  }
+  return `rel-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function shouldRotateReleaseRequestKey(err) {
+  if (!isConflictError(err)) return false;
+  const msg = String(err?.message || err?.detail?.message || err?.detail || '').toLowerCase();
+  return (
+    msg.includes('đang chạy') ||
+    msg.includes('đã dừng') ||
+    msg.includes('running') ||
+    msg.includes('stopped') ||
+    msg.includes('in_progress') ||
+    msg.includes('aborted')
+  );
+}
+
+export function normalizeReviewRosterSummary(raw) {
+  const rows = Array.isArray(raw?.items)
+    ? raw.items
+    : Array.isArray(raw?.rows)
+      ? raw.rows
+      : Array.isArray(raw)
+        ? raw
+        : [];
+  return rows
+    .filter((r) => r && typeof r === 'object')
+    .map((r, index) => {
+      const reviewStatus = text(r.review_status) || text(r.status) || 'queued';
+      const bands = r.final_bands && typeof r.final_bands === 'object' ? r.final_bands : {};
+      const listening = Number(bands.listening ?? r.listening_band ?? r.listening?.band);
+      const reading = Number(bands.reading ?? r.reading_band ?? r.reading?.band);
+      const writing = Number(bands.writing ?? r.writing_band ?? r.writing?.band);
+      const speaking = Number(bands.speaking ?? r.speaking_band ?? r.speaking?.band);
+      const overall = Number(bands.overall ?? r.overall_band);
+      const completeSkills = ['listening', 'reading', 'writing', 'speaking'].filter((k) => {
+        const val = k === 'listening' ? listening : k === 'reading' ? reading : k === 'writing' ? writing : speaking;
+        return Number.isFinite(val);
+      });
+      return {
+        sittingId: text(r.sitting_id) || text(r.sittingId) || `s-${index}`,
+        reviewId: text(r.review_id) || text(r.id) || '',
+        studentName: text(r.student_name) || text(r.full_name) || 'Học viên',
+        reviewStatus,
+        isReady: reviewStatus === 'reviewed',
+        isReleased: reviewStatus === 'released',
+        bands: {
+          listening: Number.isFinite(listening) ? listening : null,
+          reading: Number.isFinite(reading) ? reading : null,
+          writing: Number.isFinite(writing) ? writing : null,
+          speaking: Number.isFinite(speaking) ? speaking : null,
+          overall: Number.isFinite(overall) ? overall : null,
+        },
+        completeSkills,
+        isPartial: completeSkills.length > 0 && completeSkills.length < 4,
+      };
+    });
+}
+
+export function computeAnalysisSummary(rosterRows, minSample = MIN_ANALYTICS_SAMPLE) {
+  const rows = Array.isArray(rosterRows) ? rosterRows : [];
+  const counted = rows.filter((r) => r && (r.isReady || r.isReleased));
+  const skillKeys = ['listening', 'reading', 'writing', 'speaking'];
+  const skills = skillKeys.map((key) => {
+    const vals = counted
+      .map((r) => r.bands?.[key])
+      .filter((v) => typeof v === 'number' && Number.isFinite(v));
+    if (vals.length < minSample) {
+      return { key, label: SECTION_LABELS[key] || key, count: vals.length, sufficient: false, average: null };
+    }
+    const avg = vals.reduce((acc, v) => acc + v, 0) / vals.length;
+    return { key, label: SECTION_LABELS[key] || key, count: vals.length, sufficient: true, average: Math.round(avg * 10) / 10 };
+  });
+  const overallVals = counted
+    .map((r) => r.bands?.overall)
+    .filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const overall = overallVals.length < minSample
+    ? { count: overallVals.length, sufficient: false, average: null }
+    : {
+        count: overallVals.length,
+        sufficient: true,
+        average: Math.round((overallVals.reduce((acc, v) => acc + v, 0) / overallVals.length) * 10) / 10,
+      };
+  return {
+    totalRows: rows.length,
+    countedRows: counted.length,
+    minSample,
+    overall,
+    skills,
+  };
+}
+
+export function buildLegacyMockRedirectTarget(kind, rawParams = {}) {
+  const get = (key) => {
+    const val = rawParams?.[key];
+    const s = Array.isArray(val) ? val[0] : val;
+    return text(s);
+  };
+  if (get('embed') === '1') return null;
+  const examId = get('mock_exam_id') || get('exam_id');
+  if (!examId) return '/admin/mock-tests';
+  const tab = kind === 'mock-live' ? 'theo-doi' : kind === 'mock-reviews' ? 'cham' : 'de';
+  const qs = new URLSearchParams();
+  qs.set('tab', tab);
+  for (const key of ['review_id', 'sitting_id', 'mock_exam_id']) {
+    const v = get(key);
+    if (v) qs.set(key, v);
+  }
+  return `/admin/mock-tests/${encodeURIComponent(examId)}?${qs.toString()}`;
+}

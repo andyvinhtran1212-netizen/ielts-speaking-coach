@@ -5,6 +5,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews', () => ({
+  AdminMockReviews: ({ examId }: { examId: string }) => (
+    <div data-testid="reused-admin-mock-reviews" data-exam-id={examId}>Bàn chấm ({examId})</div>
+  ),
+}));
+
 import { MockExamDetail } from '@/app/(authed-admin)/(mock-tests)/admin/mock-tests/[examId]/mock-exam-detail';
 import {
   canAddExtraTime,
@@ -383,11 +389,11 @@ describe('MockExamDetail — Nhánh 1', () => {
     render(<MockExamDetail examId="e1" />);
     expect(await screen.findByText('Nguyễn An')).toBeTruthy();
 
-    // Move right via keyboard from Theo dõi -> Chấm (legacy link placeholder).
+    // Move right via keyboard from Theo dõi -> Chấm (reuses AdminMockReviews).
     const theoDoi = screen.getByRole('tab', { name: 'Theo dõi' });
     theoDoi.focus();
     fireEvent.keyDown(theoDoi, { key: 'ArrowRight' });
-    expect(await screen.findByRole('link', { name: 'Mở bàn chấm hiện có' })).toBeTruthy();
+    expect(await screen.findByTestId('reused-admin-mock-reviews')).toBeTruthy();
 
     // Open Nhật ký tab directly.
     fireEvent.click(screen.getByRole('tab', { name: 'Nhật ký' }));

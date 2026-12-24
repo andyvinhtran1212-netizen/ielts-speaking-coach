@@ -38,3 +38,48 @@ export function normalizeEvents(raw: unknown): HumanizedEvent[] | null;
 export function normalizeAudienceItems(raw: unknown): AudienceItem[] | null;
 export function legacyConsoleHref(examId: string, tab?: string): string;
 export function isConflictError(err: unknown): boolean;
+
+export const INSUFFICIENT_ANALYTICS_COPY: string;
+export const SCORE_EDIT_FEEDBACK_WARNING: string;
+export const MIN_ANALYTICS_SAMPLE: number;
+
+export type ReviewRosterSummaryRow = {
+  sittingId: string;
+  reviewId: string;
+  studentName: string;
+  reviewStatus: string;
+  isReady: boolean;
+  isReleased: boolean;
+  bands: {
+    listening: number | null;
+    reading: number | null;
+    writing: number | null;
+    speaking: number | null;
+    overall: number | null;
+  };
+  completeSkills: string[];
+  isPartial: boolean;
+};
+
+export type AnalysisSummary = {
+  totalRows: number;
+  countedRows: number;
+  minSample: number;
+  overall: { count: number; sufficient: boolean; average: number | null };
+  skills: { key: string; label: string; count: number; sufficient: boolean; average: number | null }[];
+};
+
+export function scoreEditNeedsFeedbackWarning(skill: string): boolean;
+export function validateScoreEdit(input?: {
+  skill?: string;
+  band?: string | number | null;
+  reason?: string;
+}): { ok: true; skill: string; band: number; reason: string } | { ok: false; error: string };
+export function makeReleaseRequestKey(): string;
+export function shouldRotateReleaseRequestKey(err: unknown): boolean;
+export function normalizeReviewRosterSummary(raw: unknown): ReviewRosterSummaryRow[];
+export function computeAnalysisSummary(rosterRows: ReviewRosterSummaryRow[], minSample?: number): AnalysisSummary;
+export function buildLegacyMockRedirectTarget(
+  kind: 'mock-exams' | 'mock-live' | 'mock-reviews',
+  rawParams?: Record<string, string | string[] | undefined>,
+): string | null;
