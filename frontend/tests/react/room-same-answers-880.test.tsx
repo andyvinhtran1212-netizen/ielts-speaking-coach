@@ -173,6 +173,27 @@ type RenderedQuestion = {
   imageUrl: string;
 };
 
+/** "Đáp án đúng: …" and "Đáp án chuẩn: …" lines the learner reads after an answer. */
+function answerNotes() {
+  return Array.from(document.querySelectorAll('p'))
+    .map((p) => (p.textContent || '').trim())
+    .filter((text) => /^Đáp án (đúng|chuẩn):/.test(text));
+}
+
+/** Every text field of a card that the learner studies on its back side. */
+function studyTexts(card: Record<string, unknown>) {
+  return ['pronunciation', 'definition_vi', 'definition_en', 'example_sentence', 'example', 'collocations',
+    'synonyms', 'antonyms', 'memory_hook', 'common_error']
+    .flatMap((key) => card[key] ?? [])
+    .map(String);
+}
+
+/** The percentage printed next to "Độ chính xác" on the result screen. */
+function accuracyText() {
+  const label = screen.getAllByText('Độ chính xác')[0];
+  return (label.parentElement?.textContent || '').match(/\d+(?:[.,]\d+)?%/)?.[0] || '';
+}
+
 /**
  * Plays a REAL mounted QuizPlayer (flag OFF) or QuizRoom (flag ON) using deterministic
  * seeded actions: exercises correct & wrong answers, BOTH "Đúng" & "Sai", BOTH "Kiểm tra"
@@ -208,7 +229,8 @@ async function playQuizRun(
   const { unmount } = render(<QuizPlayer />);
 
   const rendered: RenderedQuestion[] = [];
-  const milestones: { correct: boolean; provisional: boolean }[] = [];
+  const milestones: { correct: boolean; provisional: boolean; answerNotes: string[] }[] = [];
+  let accuracy = '';
   let sawWordCardExampleAudio = false;
   let usedCheckButton = false;
   let usedSaiButton = false;
@@ -277,7 +299,7 @@ async function playQuizRun(
     const nextBtn = await screen.findByRole('button', { name: /Tiếp →|Câu tiếp theo/ });
     const feedbackCorrect = Boolean(screen.queryByText(/^(✓ Chính xác|Đúng\.)$/));
     const provisional = Boolean(screen.queryByText(/Đã ghi nhận/));
-    milestones.push({ correct: feedbackCorrect, provisional });
+    milestones.push({ correct: feedbackCorrect, provisional, answerNotes: answerNotes() });
 
     // Check word-card quick-view modal once when available (harbor choice question)
     const cardBtn = screen.queryByRole('button', { name: /Xem nhanh thẻ từ/ });
@@ -302,9 +324,11 @@ async function playQuizRun(
 
   server.releaseHeld();
   await waitFor(() => expect(server.endBodies.length).toBeGreaterThanOrEqual(1));
+  await screen.findByRole('heading', { name: /Hoàn tất phiên!|Xong phiên/ });
+  accuracy = accuracyText();
   const snap = server.quizSnapshot();
   unmount();
-  return { snap, rendered, milestones, sawWordCardExampleAudio, usedCheckButton, usedSaiButton };
+  return { snap, rendered, milestones, accuracy, sawWordCardExampleAudio, usedCheckButton, usedSaiButton };
 }
 
 beforeAll(() => {
@@ -515,7 +539,56 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
     expect(compareFlashcardSnapshots(oldSrv, newSrv)).toEqual([]);
   });
 
-  it('Flashcards public wiki: keyboard 1/2 marks match across both rooms', async () => {
+  it('Quiz: the answer key shown after each answer and the final accuracy match in both rooms', async () => {
+    const seen: string[] = [];
+    for (const seed of [880001, 880002, 880003]) {
+      const oldRun = await playQuizRun(false, { seed });
+      cleanup();
+      const newRun = await playQuizRun(true, { seed });
+      cleanup();
+      expect(newRun.milestones).toEqual(oldRun.milestones);
+      expect(oldRun.accuracy).toMatch(/%$/);
+      expect(newRun.accuracy).toBe(oldRun.accuracy);
+      seen.push(...oldRun.milestones.flatMap((m) => m.answerNotes));
+    }
+    expect(seen.some((text) => text.startsWith('Đáp án đúng:'))).toBe(true);
+    expect(seen.some((text) => text.startsWith('Đáp án chuẩn:'))).toBe(true);
+  });
+
+  it('Flashcards: the back of every card shows the same study text in both rooms', async () => {
+    const readBacks = async (drillOn: boolean, stackId: string, cards: Record<string, unknown>[]) => {
+      localStorage.clear();
+      setDrillFlag(drillOn);
+      installFlashcardRuntime(new RoomFakeServer(), stackId);
+      const { unmount } = render(<FlashcardStudyPlayer />);
+      const backs: string[][] = [];
+      for (let i = 1; i <= cards.length; i += 1) {
+        await screen.findByText(new RegExp(`${i} / 2|Thẻ ${i} trên 2`));
+        fireEvent.keyDown(document.body, { key: ' ' });
+        const shown = document.body.textContent || '';
+        backs.push(studyTexts(cards[i - 1]).filter((text) => shown.includes(text)));
+        fireEvent.keyDown(document.body, { key: stackId.startsWith('wiki:') ? '2' : '4' });
+      }
+      unmount();
+      cleanup();
+      return backs;
+    };
+    for (const [stackId, cards] of [
+      ['auto:due', FLASHCARD_PERSONAL_STACK.cards],
+      ['wiki:sample-880', FLASHCARD_PUBLIC_STACK.cards],
+    ] as [string, Record<string, unknown>[]][]) {
+      const oldBacks = await readBacks(false, stackId, cards);
+      const newBacks = await readBacks(true, stackId, cards);
+      expect(oldBacks.every((texts) => texts.length > 0)).toBe(true);
+      expect(newBacks).toEqual(oldBacks);
+    }
+  });
+
+  it.each(['phím', 'nút'])('Flashcards public wiki: marks by %s match across both rooms', async (via) => {
+    const mark = (key: '1' | '2') => {
+      if (via === 'phím') fireEvent.keyDown(document.body, { key });
+      else fireEvent.click(screen.getByRole('button', { name: key === '1' ? /Cần ôn/ : /nhớ/i }));
+    };
     const runPublic = async (drillOn: boolean) => {
       localStorage.clear();
       setDrillFlag(drillOn);
@@ -524,10 +597,10 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       const { unmount } = render(<FlashcardStudyPlayer />);
       await screen.findByText(/1 \/ 2|Thẻ 1 trên 2/);
       fireEvent.keyDown(document.body, { key: ' ' });
-      fireEvent.keyDown(document.body, { key: '1' });
+      mark('1');
       await screen.findByText(/2 \/ 2|Thẻ 2 trên 2/);
       fireEvent.keyDown(document.body, { key: ' ' });
-      fireEvent.keyDown(document.body, { key: '2' });
+      mark('2');
       await screen.findByText(/Đã hoàn thành 2 thẻ|Xong bộ thẻ: 2 thẻ/);
       const marks = Object.entries(localStorage)
         .filter(([k]) => k.includes('sample-880'))
@@ -538,6 +611,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
 
     const oldMarks = await runPublic(false);
     const newMarks = await runPublic(true);
+    expect(oldMarks.length).toBeGreaterThan(0);
     expect(newMarks).toEqual(oldMarks);
   });
 

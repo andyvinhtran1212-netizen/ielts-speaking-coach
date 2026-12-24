@@ -140,6 +140,7 @@ async function runChromiumCheck(args) {
       nextProc = spawn('npx', ['next', 'start', '-H', '127.0.0.1', '-p', '3880'], {
         cwd: FRONTEND_DIR,
         stdio: 'ignore',
+        detached: true, // own process group, so the server behind npx stops too
       });
       for (let i = 0; i < 40; i += 1) {
         try {
@@ -157,6 +158,10 @@ async function runChromiumCheck(args) {
         const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
         const page = await context.newPage();
         await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+        // Without a question on screen there is nothing to measure: the login
+        // page, a loading card or an error card must never count as a pass.
+        const content = route.startsWith('/quiz') ? 'article p[tabindex="-1"], .qz-prompt' : 'text=/1 \\/ \\d+|Thẻ 1 trên/';
+        const contentShown = await page.waitForSelector(content, { timeout: 10_000 }).then(() => true, () => false);
         const layout = await page.evaluate(() => ({
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -174,17 +179,20 @@ async function runChromiumCheck(args) {
           const val = await inputEl.inputValue();
           imeResult = { skipped: false, val, exactMatch: val.normalize('NFC') === plan.commitText.normalize('NFC') };
         }
-        results.push({ route, viewport: vp.name, layout, imeResult });
+        results.push({ route, viewport: vp.name, finalPath: new URL(page.url()).pathname, contentShown, layout, imeResult });
         await context.close();
       }
     }
     console.log(JSON.stringify({ mode: 'chromium-real-next', baseUrl, results }, null, 2));
-    const ok = results.every((r) => !r.layout.overflowX && (r.imeResult.skipped || r.imeResult.exactMatch));
-    console.log(`CHROMIUM_880: ${ok ? 'PASS' : 'FAIL'}`);
+    // Each quiz room must have taken the IME text at both widths.
+    const imeMeasured = results.filter((r) => r.route.startsWith('/quiz')).every((r) => !r.imeResult.skipped);
+    const measured = imeMeasured && results.every((r) => r.contentShown);
+    const ok = measured && results.every((r) => !r.layout.overflowX && (r.imeResult.skipped || r.imeResult.exactMatch));
+    console.log(`CHROMIUM_880: ${ok ? 'PASS' : (measured ? 'FAIL' : 'CHƯA ĐO (trang không hiện câu hỏi hoặc ô gõ)')}`);
     return ok;
   } finally {
     if (browser) await browser.close();
-    if (nextProc) nextProc.kill('SIGTERM');
+    if (nextProc) process.kill(-nextProc.pid, 'SIGTERM');
   }
 }
 
