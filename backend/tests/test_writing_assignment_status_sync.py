@@ -463,7 +463,7 @@ def test_admin_deliver_survives_sync_outage(monkeypatch):
     with patch.object(admin_writing, "supabase_admin", _admin_rpc_db({essay_id: {"ok": True}})):
         outcome = admin_writing._deliver_essay(essay_id, "web_view")
 
-    assert outcome == {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
+    assert outcome == {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None, "regrade_request_closed": False}
 
 
 def test_admin_bulk_deliver_marks_each_delivered_assignment(db):

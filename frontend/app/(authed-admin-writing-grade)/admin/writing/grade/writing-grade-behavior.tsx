@@ -1778,9 +1778,22 @@ export function AdminWritingGradeBehavior({
       setMessage('warn', STALE_DELIVER_WARNING);
       return;
     }
+    const pendingReq = workspace?.detail?.pending_regrade_request;
+    const regradeRequestId = pendingReq && typeof pendingReq === 'object' && typeof pendingReq.id === 'string' && pendingReq.id.trim() ? pendingReq.id.trim() : null;
     try {
-      const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
-      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
+      const payload: Record<string, unknown> = { method: 'google_docs_paste', hide_subbands: hideScores };
+      if (regradeRequestId) payload.regrade_request_id = regradeRequestId;
+      const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, payload));
+      updateWorkspace((current) => ({
+        ...current,
+        detail: {
+          ...current.detail,
+          status: result.status,
+          hide_subbands: hideScores,
+          ...(result.regrade_request_closed ? { pending_regrade_request: null } : {}),
+        },
+      }));
+      setMessage('success', 'Đã trả bài cho học viên.');
     } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
   };
   const deliver = () => {
@@ -1819,8 +1832,12 @@ export function AdminWritingGradeBehavior({
     }
     const review = (instructor as any).review;
     if (!review || dirty || saveBlocked) return;
+    const pendingReq = workspace?.detail?.pending_regrade_request;
+    const regradeRequestId = pendingReq && typeof pendingReq === 'object' && typeof pendingReq.id === 'string' && pendingReq.id.trim() ? pendingReq.id.trim() : null;
     try {
-      await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: note || null }));
+      const payload: Record<string, unknown> = { instructor_note: note || null };
+      if (regradeRequestId) payload.regrade_request_id = regradeRequestId;
+      await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, payload));
       setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
       setReloadToken((value) => value + 1);
     } catch (caught) {
@@ -2045,6 +2062,15 @@ export function AdminWritingGradeBehavior({
       </header>
 
       {instructorWarning ? <div id="instructor-context-warning" className="aw-alert aw-alert--warn" role="status">{instructorWarning}</div> : null}
+      {detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? (
+        <div id="pending-regrade-banner" className="aw-alert aw-alert--warn" role="status">
+          <strong>Học viên yêu cầu chấm lại ({formatDate(detail.pending_regrade_request.created_at)}):</strong> {detail.pending_regrade_request.reason || ''}
+        </div>
+      ) : detail.pending_regrade_request_error === true ? (
+        <div id="pending-regrade-error-banner" className="aw-alert aw-alert--warn" role="status">
+          Chưa đọc được yêu cầu chấm lại. Bạn vẫn có thể chấm và trả bài bình thường.
+        </div>
+      ) : null}
       {blindActive ? (
         <section id="blind-grading-panel" className="blind-grading-panel" aria-label="Chế độ chấm mù bài thi thử">
           <div className="blind-grading-panel__head">
@@ -2170,11 +2196,11 @@ export function AdminWritingGradeBehavior({
           confirmAction?.kind === 'save-before'
             ? 'Bạn có thay đổi chưa lưu. Hệ thống sẽ lưu & duyệt trước khi tiếp tục.'
             : confirmAction?.kind === 'deliver'
-              ? `Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.`
+              ? `Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.${detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? `\nYêu cầu chấm lại (${formatDate(detail.pending_regrade_request.created_at)}): ${detail.pending_regrade_request.reason || ''}\nTrả bài sẽ báo học viên là bài đã được chấm lại theo yêu cầu.` : ''}`
               : confirmAction?.kind === 'revoke'
-                ? 'Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.'
+                ? `Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.${detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? `\nYêu cầu chấm lại (${formatDate(detail.pending_regrade_request.created_at)}): ${detail.pending_regrade_request.reason || ''}` : ''}`
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? (confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.')
+                  ? `${confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.'}${detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? `\nYêu cầu chấm lại (${formatDate(detail.pending_regrade_request.created_at)}): ${detail.pending_regrade_request.reason || ''}\nTrả bài sẽ báo học viên là bài đã được chấm lại theo yêu cầu.` : ''}`
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
                     : confirmAction?.kind === 'reload-stale'

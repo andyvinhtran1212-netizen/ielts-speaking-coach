@@ -152,6 +152,7 @@ async def deliver_review(
             review_id,
             UUID(admin["id"]),
             instructor_note=payload.instructor_note,
+            regrade_request_id=payload.regrade_request_id,
         )
     except PermissionError as e:
         raise HTTPException(403, str(e))

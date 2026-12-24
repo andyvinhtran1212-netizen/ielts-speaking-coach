@@ -3021,6 +3021,14 @@ def get_essay_with_feedback(essay_id: str) -> dict:
         if orig_bands:
             essay["ai_original_bands"] = orig_bands
 
+    # Mục 885 (D-1123): surface pending student regrade request on admin grade
+    # detail without breaking grading when the request read fails.
+    from services.essay_regrade_requests import fetch_pending_regrade_request
+
+    pending_req, pending_err = fetch_pending_regrade_request(essay_id)
+    essay["pending_regrade_request"] = pending_req
+    essay["pending_regrade_request_error"] = pending_err
+
     return essay
 
 
