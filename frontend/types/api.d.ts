@@ -26815,10 +26815,28 @@ export interface components {
             response_lookup_failed: boolean;
             /** Results Sealed */
             results_sealed: boolean;
+            /** Full Test Parts */
+            full_test_parts?: components["schemas"]["SessionFullTestPart"][] | null;
+            /**
+             * Full Test Parts Lookup Failed
+             * @default false
+             */
+            full_test_parts_lookup_failed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
         } & {
             [key: string]: unknown;
+        };
+        /** SessionFullTestPart */
+        SessionFullTestPart: {
+            /** Id */
+            id: string;
+            /** Part */
+            part?: number | null;
+            /** Status */
+            status?: string | null;
+            /** Resume Expires At */
+            resume_expires_at?: string | null;
         };
         /** SessionListResponse */
         SessionListResponse: {

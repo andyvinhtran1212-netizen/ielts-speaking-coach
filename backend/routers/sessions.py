@@ -551,7 +551,6 @@ def _find_replayable_full_test_part(
     payload_matches = (
         session.get("mode") == "test_full"
         and session.get("part") == body.part
-        and session.get("topic") == body.topic
         and session.get("status") == "in_progress"
         and sitting_matches
         and session.get("class_assignment_item_id") == body.class_assignment_item_id
@@ -1459,6 +1458,43 @@ async def get_full_test_credits(authorization: str | None = Header(default=None)
         return {"metered": False}
 
 
+def _load_full_test_parts_sync(owner_id: str, attempt_id: str) -> tuple[list[dict], bool]:
+    """Return every Full Test Part row for (owner_id, attempt_id) without status/expiry filters.
+
+    Only returns id, part, status, and resume_expires_at (no score, topic, or
+    content) so sealed mock sittings can safely expose the chain for resume.
+    """
+    try:
+        result = (
+            supabase_admin.table("sessions")
+            .select("id, part, status, resume_expires_at")
+            .eq("user_id", owner_id)
+            .eq("full_test_attempt_id", attempt_id)
+            .eq("mode", "test_full")
+            .execute()
+        )
+    except Exception as exc:
+        logger.error(
+            "[get_session] full_test_parts query FAILED for attempt=%s: %s",
+            attempt_id,
+            exc,
+        )
+        return [], True
+
+    rows = [
+        {
+            "id": str(row["id"]),
+            "part": row.get("part"),
+            "status": row.get("status"),
+            "resume_expires_at": row.get("resume_expires_at"),
+        }
+        for row in (result.data or [])
+        if row.get("id")
+    ]
+    rows.sort(key=lambda r: (r["part"] if r["part"] is not None else 999, r["id"]))
+    return rows, False
+
+
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
     session_id: str,
@@ -1575,6 +1611,17 @@ async def get_session(
     owner_id = session.get("user_id") or user_id
     window = await asyncio.to_thread(retention_policy.content_window, owner_id)
 
+    full_test_parts = None
+    full_test_parts_lookup_failed = False
+    if session.get("mode") == "test_full" and session.get("full_test_attempt_id"):
+        parts, full_test_parts_lookup_failed = await asyncio.to_thread(
+            _load_full_test_parts_sync,
+            owner_id,
+            str(session["full_test_attempt_id"]),
+        )
+        if not full_test_parts_lookup_failed:
+            full_test_parts = parts
+
     out = {
         **session,
         "session_id": session["id"],   # alias so frontend can use either field
@@ -1586,6 +1633,8 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "full_test_parts": full_test_parts,
+        "full_test_parts_lookup_failed": full_test_parts_lookup_failed,
         "previous_same_topic": (
             await run_in_threadpool(_previous_same_topic, session, owner_id, window)
             if _eligible_for_previous_same_topic(session)
