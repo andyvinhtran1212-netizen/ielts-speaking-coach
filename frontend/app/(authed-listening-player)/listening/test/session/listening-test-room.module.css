@@ -1,3 +1,7 @@
+/* The old layout makes <body> a grid with one auto column, which grows to the widest line of the
+   player and scrolls a narrow phone sideways. Stated here, not left to another page's stylesheet. */
+:global(body.exam-chrome):has(.room) { grid-template-columns: minmax(0, 1fr); }
+
 /* The player's own bar above the paper. Doubled to beat the old room's rules on
    the shared .listening-next-player hook. */
 .player.player {

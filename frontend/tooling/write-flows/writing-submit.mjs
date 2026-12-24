@@ -91,13 +91,11 @@ export default {
     { wait: 300 },
     { click: '#modal-btn-submit' },
     // EXAMWRITE-0068 FR-002: with the exam-room flag on, `confirm()` is replaced
-    // by in-page boxes: the short-essay box (this essay is under the minimum) and
-    // the submit box. Flag off: neither exists and these steps do nothing; the
-    // `writes` list below is identical on both branches.
+    // by one in-page box: this essay is under 100 words, so the "not graded" box
+    // submits by itself (FR-005). Flag off: it does not exist and this step does
+    // nothing; the `writes` list below is identical on both branches.
     { wait: 400 },
-    { clickIfPresent: '[data-exam-room-short-confirm]' },
-    { wait: 400 },
-    { clickIfPresent: '[data-exam-room-submit-confirm]' },
+    { clickIfPresent: '[data-exam-room-ungraded-confirm]' },
   ],
 
   ignoreWrites: ['/api/analytics/events'],
@@ -109,7 +107,7 @@ export default {
       body: { renderer_affinity: 'next' },
     },
     { method: 'POST', path: `/api/writing/my-assignments/${ASSIGNMENT}/start` },
-    { method: 'PATCH', path: `/api/writing/my-assignments/${ASSIGNMENT}/draft`, body: { draft_text: ESSAY } },
+    { method: 'PATCH', path: `/api/writing/my-assignments/${ASSIGNMENT}/draft`, body: { draft_text: ESSAY, base_updated_at: null } },
     // `char_count` là trường BẮT BUỘC của backend (`PasteLog`, `Field(..., ge=0)`),
     // nên bản port quên nó sẽ ăn 422 — nhưng cổng chỉ kiểm `blocked` thì vẫn
     // xanh. Ghim cả hai: `blocked: false` khoá đúng NHÁNH GIỮA (ghi nhật ký mà
