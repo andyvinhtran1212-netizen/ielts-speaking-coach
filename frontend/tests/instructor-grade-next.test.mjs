@@ -95,7 +95,7 @@ describe('/instructor/grade native route contracts', () => {
     assert.match(LAYOUT, /chrome="none"/);
     assert.match(LAYOUT, /writing-renderers\.css/);
     assert.match(LAYOUT, /writing-highlight\.css/);
-    assert.match(LAYOUT, /instructor-grade-next\.css/);
+    assert.match(LAYOUT, /av2FontClass/);
     assert.match(VIEW, /window\.WritingRenderers/);
     assert.match(VIEW, /renderer\(value, \{ isStaffViewer: true \}\)/);
     assert.match(VIEW, /window\.WritingHighlight/);

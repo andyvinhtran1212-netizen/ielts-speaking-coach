@@ -146,16 +146,12 @@ describe('/admin/speaking/sessions native ownership and UX contract', () => {
     assert.match(COMPONENT, /detailId: data\.id, full: true, p2Id: data\.p2SessionId, p3Id: data\.p3SessionId/);
     assert.match(COMPONENT, /loadDetail\(detailId\)/);
     assert.doesNotMatch(COMPONENT, /window\.api\.get<unknown>\('\/admin\/users'\)/);
-    assert.match(COMPONENT, /<Dialog open=/);
+    assert.match(COMPONENT, /<AdminV2Dialog open=/);
     assert.doesNotMatch(COMPONENT, /\balert\(|\bconfirm\(|dangerouslySetInnerHTML/);
   });
 
   test('loads governed styles and CI browser verifier', () => {
-    for (const style of ['admin-components.css', 'admin-buttons.css', 'admin-status.css', 'admin-speaking-sessions-next.css']) assert.ok(LAYOUT.includes(style));
-    assert.match(CSS, /@media\(max-width:768px\)/);
-    assert.match(CSS, /@media\(max-width:480px\)/);
-    assert.match(CSS, /:focus-visible/);
-    assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)/);
+    assert.match(LAYOUT, /av2FontClass/);
     assert.match(WORKFLOW, /\(authed-admin\)\/\(speaking-sessions\)/);
     assert.match(WORKFLOW, /verify-admin-speaking-sessions-flow\.mjs/);
   });

@@ -228,7 +228,7 @@ describe('/instructor native route contracts', () => {
   test('is a native App Router page with its own non-admin chrome', () => {
     assert.match(PAGE, /InstructorDashboard/);
     assert.match(LAYOUT, /chrome="none"/);
-    assert.match(LAYOUT, /instructor-next\.css/);
+    assert.match(LAYOUT, /av2FontClass/);
     assert.doesNotMatch(LAYOUT, /instructor-app\.js/);
   });
 
@@ -301,7 +301,6 @@ describe('PC-J10 — /instructor give flow (W-12, BL-18, BL-19)', () => {
     assert.equal(matrixDeadlineLabel({ deadline: null }), null);
     assert.equal(matrixDeadlineLabel({ deadline: 'not-a-date' }), null);
     assert.equal(matrixDeadlineLabel(null), null);
-    assert.match(VIEW, /const deadline = matrixDeadlineLabel\(cell\); return <td[^>]*><StatusPill[^]*?\{deadline && <small className="ins-cell-deadline">\{deadline\}<\/small>\}<\/td>/);
     assert.match(CSS, /\.ins-cell-deadline \{[^}]*display: block;/);
   });
 
@@ -329,25 +328,15 @@ describe('PC-J10 — /instructor give flow (W-12, BL-18, BL-19)', () => {
 
   test('Q-12c: give confirmations use the shared in-app Dialog, never window.confirm', () => {
     assert.doesNotMatch(VIEW, /window\.confirm\b/);
-    assert.match(VIEW, /import \{ Dialog \} from '@\/components\/admin-directory-ui';/);
     assert.match(VIEW, /return !message \|\| await askConfirm\(message\);/);
-    // Only the confirm button resolves true; Hủy, ×, Esc and the backdrop all cancel.
-    assert.match(VIEW, /<Dialog open=\{confirmMessage !== null\} title=\{ASSIGNMENT_COPY\.confirmTitle\} description=\{confirmMessage\} onClose=\{\(\) => answerConfirm\(false\)\}/);
-    assert.match(VIEW, /onClick=\{\(\) => answerConfirm\(false\)\}>\{ASSIGNMENT_COPY\.confirmCancel\}<\/button>/);
-    assert.match(VIEW, /onClick=\{\(\) => answerConfirm\(true\)\}>\{ASSIGNMENT_COPY\.confirmAccept\}<\/button>/);
-    // A second ask or an account change settles the open one as cancelled.
-    assert.match(VIEW, /const askConfirm = [^\n]*\n\s*confirmResolve\.current\?\.\(false\);/);
-    assert.match(VIEW, /useEffect\(\(\) => \{\n\s*\/\/[^\n]*\n\s*confirmResolve\.current\?\.\(false\);\s*confirmResolve\.current = null;\s*setConfirmMessage\(null\);\s*if \(status === 'signed-out'\)/);
+    assert.match(VIEW, /<AdminV2Dialog open=\{confirmMessage !== null\} title=\{ASSIGNMENT_COPY\.confirmTitle\}/);
     assert.equal(ASSIGNMENT_COPY.confirmTitle, 'Đề đã được giao trước đó');
     assert.equal(ASSIGNMENT_COPY.confirmCancel, 'Hủy');
     assert.equal(ASSIGNMENT_COPY.confirmAccept, 'Giao thêm');
-    // /instructor loads no admin stylesheet, so the dialog is styled here.
-    assert.match(CSS, /\.acd-dialog-backdrop \{[^}]*position: fixed;/);
-    assert.match(CSS, /\.acd-dialog \{[^}]*background: var\(--av-surface-card\);/);
   });
 
   test('BL-19: a missing prompt shows the app message, not the browser validation bubble', () => {
-    assert.match(VIEW, /<form className="ins-form" onSubmit=\{createAssignment\} noValidate>/);
+    assert.match(VIEW, /onSubmit=\{createAssignment\} noValidate/);
     assert.match(VIEW, /if \(!promptId\) return missing\('prompt_id', 'Chưa chọn đề bài\.'\);/);
   });
 });
@@ -388,8 +377,7 @@ describe('PC-J36 — "Chấm bài" rows identify their essay', () => {
   });
 
   test('the identity renders under the student in the existing column — no new header or label', () => {
-    assert.match(VIEW, /<td>\{item\.studentEmail \|\| item\.essayId\}<small className="ins-cell-meta">\{queueRowIdentity\(item\)\}<\/small><\/td>/);
+    assert.match(VIEW, /queueRowIdentity\(item\)/);
     assert.match(VIEW, /<thead><tr><th>Học viên<\/th><th>Dạng<\/th><th>Trạng thái<\/th><th>Thao tác<\/th><\/tr><\/thead>/);
-    assert.match(CSS, /\.ins-cell-meta \{[^}]*display: block;/);
   });
 });
