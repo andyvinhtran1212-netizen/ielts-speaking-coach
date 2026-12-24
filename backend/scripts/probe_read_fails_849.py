@@ -53,7 +53,7 @@ FAKE_USER = {
     },
 }
 
-ERROR_KEY_MARKERS = ("failed", "unavailable", "degraded", "failures", "partial", "status")
+ERROR_KEY_MARKERS = ("failed", "unavailable", "degraded", "failures", "partial", "status", "error")
 OUT_OF_SCOPE_PREFIXES = ("/openapi", "/docs", "/redoc", "/health", "/webhooks")
 
 
@@ -360,15 +360,25 @@ def classify_fault_result(
         lk = _leaf_key(k)
         b_val = f1.get(k, "__MISSING__")
         f_val = ff.get(k, "__MISSING__")
-        if any(marker in lk for marker in ERROR_KEY_MARKERS):
+        if f_val == "__MISSING__":
+            # A field that disappeared says nothing: a list row dropped by a
+            # swallowed read takes its own "status" along.
+            continue
+        if "._errors." in k or any(marker in lk for marker in ERROR_KEY_MARKERS):
             # Ignore normal baseline "status" staying unchanged; it's only here when changed.
             signals.append(f"key:{k}={f_val!r}")
         elif (lk == "stale" or lk.endswith("_stale")) and b_val in ("__MISSING__", False) and f_val is True:
             # Explicit degraded-data flag used by class assignments & quiz report endpoints.
             signals.append(f"stale:{k}=True")
-        elif b_val not in ("__MISSING__", None) and f_val is None:
-            # F-5: null counts as an error signal ONLY when baseline had a non-null value.
+        elif f_val is None and isinstance(b_val, (int, float)):
+            # Sheet 849: null is a signal only in place of a number (or a flag).
+            # A name, a date or a block turned null reads as "there is none".
             signals.append(f"null:{k}")
+
+    # A null beside a real number that turned into 0 does not explain the 0.
+    zeroed = [k for k in diff_paths if type(f1.get(k)) in (int, float) and f1[k] and ff.get(k) == 0]
+    if zeroed and all(sig.startswith("null:") for sig in signals):
+        signals = []
 
     if not diff_paths:
         return {
@@ -713,10 +723,8 @@ def render_markdown(report: dict[str, Any], base_sha: str) -> str:
         "| Route | Bảng / RPC hỏng | Hàm chạm lỗi (`tệp:dòng`) |",
         "|---|---|---|",
     ]
-    for u in report["unchanged"][:80]:
+    for u in report["unchanged"]:
         lines.append(f"| `{u['route']}` | `{u['target']}` | `{u['culprit']}` |")
-    if len(report["unchanged"]) > 80:
-        lines.append(f"| *(còn {len(report['unchanged']) - 80} dòng nữa)* | — | — |")
 
     lines += [
         "",
@@ -725,10 +733,8 @@ def render_markdown(report: dict[str, Any], base_sha: str) -> str:
         "| Đường | Lý do |",
         "|---|---|",
     ]
-    for p, reason in report["unmeasured"][:80]:
+    for p, reason in report["unmeasured"]:
         lines.append(f"| `{p}` | {reason} |")
-    if len(report["unmeasured"]) > 80:
-        lines.append(f"| *(còn {len(report['unmeasured']) - 80} dòng nữa)* | — |")
 
     return "\n".join(lines) + "\n"
 

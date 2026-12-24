@@ -108,3 +108,30 @@ def test_stale_flag_only_counts_when_flipped_to_true():
         fault_hit=True,
     )
     assert cleared_stale["verdict"] == "silent_swallow"
+
+
+def _verdict(base, fault):
+    return probe.classify_fault_result(
+        base1=base, base2=base, fault_status=200, fault_body=fault, fault_hit=True,
+    )["verdict"]
+
+
+def test_a_dropped_row_with_a_status_field_is_not_an_error_signal():
+    base = {"items": [{"id": "a", "status": "published"}], "count": 1}
+    assert _verdict(base, {"items": [], "count": 0}) == "silent_swallow"
+
+
+def test_null_counts_only_in_place_of_a_number_and_error_flags_count():
+    assert _verdict({"total": 1}, {"total": None}) == "flagged_error"
+    assert _verdict({"draft": {"id": "d"}}, {"draft": None}) == "silent_swallow"
+    assert _verdict({"n": 1, "n_error": False}, {"n": 0, "n_error": True}) == "flagged_error"
+
+
+def test_null_beside_a_number_turned_zero_is_still_a_swallow():
+    assert _verdict({"avg": 7.0, "total": 3}, {"avg": None, "total": 0}) == "silent_swallow"
+
+
+def test_report_lists_every_unmeasured_route():
+    report = {"measured_200_count": 0, "unmeasured_count": 90, "out_of_scope_count": 0, "findings": [],
+              "unchanged": [], "unmeasured": [(f"/r{i}", "baseline HTTP 404") for i in range(90)]}
+    assert "`/r89`" in probe.render_markdown(report, "x")
