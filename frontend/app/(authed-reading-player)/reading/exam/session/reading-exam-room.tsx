@@ -9,7 +9,7 @@
 //          past its submit deadline offers only "Start a new attempt"
 //   FR-006/FR-007 two panes and the question strip come from the frame
 //   FR-022 locked test: password field in the page, no window.prompt
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type {
@@ -193,8 +193,9 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
   );
 }
 
-function RoomScreen({ children }: { children: ReactNode }) {
-  return <main className="exam-state-shell reading-next-state" data-exam-room-surface={READING_ROOM_SURFACE}>{children}</main>;
+/** Every screen outside the room itself: loading, error, password, pre-start, phone block, sealed. */
+export function ReadingRoomScreen({ children }: { children: ReactNode }) {
+  return <main className={`exam-state-shell reading-next-state ${styles.screen}`} data-exam-room-surface={READING_ROOM_SURFACE}>{children}</main>;
 }
 
 export function ReadingRoomPrestart(props: {
@@ -229,7 +230,7 @@ export function ReadingRoomPrestart(props: {
     });
   };
   return (
-    <RoomScreen>
+    <ReadingRoomScreen>
       <div className="exam-card">
         <h1 className="exam-card__title">{title}</h1>
         <div className="exam-card__meta">{meta}</div>
@@ -258,29 +259,37 @@ export function ReadingRoomPrestart(props: {
         onConfirm={confirmStart}
         onCancel={closeBox}
       />
-    </RoomScreen>
+    </ReadingRoomScreen>
   );
 }
 
 export function ReadingRoomPassword(props: { wrong: boolean; backHref: string; onUnlock(value: string): void }) {
   const [value, setValue] = useState('');
+  const wrongId = useId();
   return (
-    <RoomScreen>
+    <ReadingRoomScreen>
       <div className="exam-card">
         <h1 className="exam-card__title">This test is locked</h1>
-        <form onSubmit={(event) => { event.preventDefault(); if (value.trim()) props.onUnlock(value.trim()); }}>
-          <label>
-            <span>Test password</span>{' '}
-            <input type="password" autoComplete="off" value={value} onChange={(event) => setValue(event.target.value)} />
+        <form className={styles.password} onSubmit={(event) => { event.preventDefault(); if (value.trim()) props.onUnlock(value.trim()); }}>
+          <label className={styles.passwordField}>
+            <span>Test password</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={value}
+              aria-invalid={props.wrong || undefined}
+              aria-describedby={props.wrong ? wrongId : undefined}
+              onChange={(event) => setValue(event.target.value)}
+            />
           </label>
-          {props.wrong ? <p role="alert">That password is not correct.</p> : null}
+          {props.wrong ? <p id={wrongId} role="alert" className={styles.passwordWrong}>That password is not correct.</p> : null}
           <div className="reading-next-prestart-actions">
             <Button variant="secondary" href={props.backHref}>Back</Button>
             <Button type="submit" disabled={!value.trim()}>Unlock</Button>
           </div>
         </form>
       </div>
-    </RoomScreen>
+    </ReadingRoomScreen>
   );
 }
 
@@ -288,15 +297,15 @@ export const READING_SEALED_COPY = 'Reading answers collected. Waiting for the n
 
 export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void }) {
   // FR-016: the sealed screen keeps the words the legacy page shows (mock sittings move on from here).
-  if (props.kind === 'sealed') return <RoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></RoomScreen>;
-  if (props.kind === 'loading') return <RoomScreen><PageState kind="loading" title="Đang tải bài thi…" /></RoomScreen>;
+  if (props.kind === 'sealed') return <ReadingRoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></ReadingRoomScreen>;
+  if (props.kind === 'loading') return <ReadingRoomScreen><PageState kind="loading" title="Đang tải bài thi…" /></ReadingRoomScreen>;
   return (
-    <RoomScreen>
+    <ReadingRoomScreen>
       <PageState
         kind="error"
         title={props.message || 'Đã xảy ra lỗi'}
-        action={<><Button onClick={props.onRetry}>Thử lại</Button>{' '}<Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></>}
+        action={<div className={styles.stateActions}><Button onClick={props.onRetry}>Thử lại</Button><Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></div>}
       />
-    </RoomScreen>
+    </ReadingRoomScreen>
   );
 }

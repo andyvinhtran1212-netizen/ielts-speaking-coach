@@ -196,7 +196,7 @@ describe('/account: danger zone (FR-001, FR-002)', () => {
     state.deletionError = apiError(503, { error_code: 'account_data_unavailable' });
     await mount();
     expect(screen.queryByRole('region', { name: 'Yêu cầu xoá tài khoản và dữ liệu' })).toBeNull();
-    expect(screen.getByText('Chưa tải được phần dữ liệu và xoá tài khoản. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được phần dữ liệu và xoá tài khoản.')).toBeTruthy();
   });
 });
 

@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from services.class_assignment_service import is_accepting_submissions
 from services import student_today
+from services.granted_courses import read_repractice_courses
 
 logger = logging.getLogger(__name__)
 
@@ -268,10 +269,17 @@ def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, An
         items, links_ok = with_lesson_ids(items)
         if not links_ok:
             degraded.append("lesson_links")
+    repractice: List[Dict[str, str]] = []
+    try:
+        repractice = [{"code": row["course_code"], "title": row["title"]}
+                      for row in read_repractice_courses(user_id, now)]
+    except Exception as exc:
+        logger.warning("[student-assigned] re-practice grants read failed user=%s: %s", user_id, exc)
+        degraded.append("repractice")
     return {
         "has_class": has_class,
         "items": items,
-        "repractice": [],
+        "repractice": repractice,
         "homework_stale": bool(stale),
         "degraded": degraded,
     }

@@ -84,6 +84,7 @@ read-only inventory; it grants no deletion approval.
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/admin-assign-subgroup.test.mjs` | Retired line 58 source-string check (`HW.includes("${openDuplicate ? 'Vẫn g' : 'G'}...")`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-class-give-dup-warn.test.tsx` (`updates submit button recipient count for subgroup selection with and without duplicate warning`). |
+
 ## LIBRARY-FRAME-REMOUNT-1 (mục 661 / PR #3599) — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -98,6 +99,14 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 |---|---|
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
+
+## Mock room collection flush (mục 853, 854) — 2026-12-24
+
+Opening "Leave test" now saves without locking the paper, and the flush goes through `flushForRoom`, so the source-order checks on the `mock-flush` handlers no longer held. Behaviour tests replace them (`TESTPOLICY-0057`):
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/mock-exam-next-behavior.test.mjs` | Loop over the Listening and Reading players: `collectionFrozenRef.current = true` stands before `coordinatorRef.current?.flush?.()`, the handler sets `document.body.inert = true`, and an edit returns early when `collectionFrozenRef.current` is set. | `frontend/tests/react/listening-test-room-lease.test.tsx` (`an embedded flush with stay saves the answers and leaves the paper open; a plain one still locks it`) and `frontend/tests/react/reading-highlight-keep.test.tsx` (`a mock-flush with stay saves the answers, keeps the highlights and leaves the paper open`): the page is locked when the last save leaves, and an edit after it is never sent. |
 
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
@@ -1318,6 +1327,14 @@ Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result
 |---|---|
 | `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |
 
+## Mock exam room submits again after an outage — 2026-12-23 (MOCK-ROOM-RESUBMIT-ONLINE-1 / D-674)
+
+After the three automatic retries, the exam room sends once more when a lost connection returns; without a lost connection it still waits for "Try again". Per `TESTPOLICY-0057`, the source check that pinned the old rule was retired and replaced by executed checks:
+
+| Retired source check (`mock-exam-room.test.tsx`) | Replacement (`frontend/tests/react/mock-exam-room-reconnect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| "after the 3 automatic retries, polls and online events wait for "Try again" in the exam room" | "(d) the submit keeps failing with 500 while reads work: no send past the limit", "(h) back online but the submit still fails: one send, then the learner decides", "(c) back while the retries still run…" |
+
 ## Admin Writing Queue partial-success bulk-deliver banner behavioral replacement — 2026-12-18 (MOCK-EMBED-MFA-BANNER-1 / D-171 / PR #3336)
 
 Under `MOCK-EMBED-MFA-BANNER-1` (`D-171`), `frontend/app/(authed-admin-writing-queue)/admin/writing/queue/admin-writing-queue.tsx` localized the partial-success bulk-delivery banner (`"Đã trả N bài; M bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/grade-queue.test.mjs:125` was retired (while keeping the `Q.normalizeBulkDelivery` behavioral model assertions) and replaced by executable React Testing Library assertions in `frontend/tests/react/admin-writing-queue-copy.test.tsx`:
@@ -1500,6 +1517,7 @@ Previous and Next now also say how they were pressed, so the cursor can go to th
 | Retired source check (`listening-test-native-controller.test.mjs`, "groups question navigation by Part…") | Replacement (`frontend/tests/react/exam-jump-focus.test.tsx`, renders `ListeningTestSession`) |
 |---|---|
 | `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |
+
 ## Listening Part opened by the learner — 2026-12-22 (LISTENING-PART-SNAPBACK-1 / D-607)
 
 The recording opens a Part only when it reaches that Part's cue, so the effect no longer compares every cue with the open Part. Per `TESTPOLICY-0057`, the source regexes that pinned the old lines were retired and replaced by an executed check:
@@ -1507,6 +1525,25 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | Retired source check | Replacement (`frontend/tests/react/listening-part-snapback.test.tsx`, renders `ListeningTestSession`) |
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
+
+## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
+
+`openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/writing-archived-draft-readonly.test.mjs` (reads the opening function) | Same assertions, pointed at `openAssignmentEditor`; "archived class never asks and writes nothing" is also executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tests/writing-admission-integration.test.mjs` (runs the opening function in a VM) | Same assertions; the fixture lists its assignment as untimed so the editor opens at once. The question itself is executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tooling/verify-writing-admission-flow.mjs` (timed fixture) | Presses "Bắt đầu làm bài" where the clock has not started; a bare link now asks instead of showing "Bấm Bắt đầu" |
+
+## READING-REVIEW-RETRY-FIRST-1 (D-751, item 630) — Reading review gate checked by behaviour
+
+The gate of `review_reading_test_attempt` moved, unchanged, into `_require_reading_review_open`, shared with the new recheck route. Per `TESTPOLICY-0057`, the source check that read the route's text was retired:
+
+| Retired source check | Replacement (calls the routes) |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
+
 ## Read-only Writing give shows the stored draft — 2026-12-25 (WRITING-REOPEN-CHOOSE-1 / D-1157)
 
 The old editor now keeps the server draft in `ms.serverText`, so the line the regex pinned has moved. Per `TESTPOLICY-0057` it was retired; the behaviour was already executed elsewhere:

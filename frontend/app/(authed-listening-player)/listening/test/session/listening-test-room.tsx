@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Icon } from '@/components/ui/icon/icon';
 import { Notice } from '@/components/ui/notice';
+import { PageState } from '@/components/ui/page-state';
 import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import styles from './listening-test-room.module.css';
@@ -46,6 +47,8 @@ export type ListeningRoomAudio = {
   /** Practice policy only: speed and A–B loop. A test recording never gets them. */
   speed?: number;
   loop?: AudioPlayerProps['loop'];
+  /** Whether the learner can see the loop buttons at this window size. */
+  onLoopControls?(shown: boolean): void;
   onSpeed?(speed: number): void;
   onSetA?(): void;
   onSetB?(): void;
@@ -178,6 +181,12 @@ function useWindowSize() {
   return size;
 }
 
+const SCREEN = `listening-next-shell ${styles.screen}`;
+/** The page of every screen outside the room itself, for one the session draws: the phone block. */
+export function ListeningRoomScreen({ children }: { children: ReactNode }) {
+  return <main className={SCREEN}>{children}</main>;
+}
+
 export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
     phase, error, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
@@ -189,6 +198,11 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
   const { width, height } = useWindowSize();
+  const layout = listeningPlayerLayout(practice, width, height);
+  // The compact player has no loop buttons, so a loop waits until they are back: the learner could not stop it.
+  const onLoopControls = useRef(audio.onLoopControls);
+  onLoopControls.current = audio.onLoopControls;
+  useEffect(() => { onLoopControls.current?.(layout === 'phone'); }, [layout]);
   const divergenceCount = closedElsewhere ? 0 : lease?.divergences.length ?? 0;
   const chooserRef = useRef<HTMLElement>(null);
   // The chooser stands at the top of the paper, which may be scrolled away from it.
@@ -203,17 +217,21 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   }))), [answers, questionsBySection, reviewQuestions, saveStates, sectionNums]);
   const total = questions.length;
 
-  if (phase === 'loading') return <main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>;
+  if (phase === 'loading') return <main className={SCREEN} data-exam-room-pending><PageState kind="loading" title="Đang tải bài Listening…" /></main>;
   if (phase === 'error') {
-    return <main className="listening-next-shell"><section className="error-banner" role="alert"><p>{error}</p>
-      <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onReload}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div>
-    </section></main>;
+    return <main className={SCREEN}><div role="alert">
+      <PageState
+        kind="error"
+        title={error}
+        action={<div className={styles.stateActions}><Button onClick={onReload}>Thử lại</Button><Button variant="secondary" href={backHref}>← Về danh sách đề</Button></div>}
+      />
+    </div></main>;
   }
-  if (phase === 'sealed') return <main className="listening-next-shell"><section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section></main>;
+  if (phase === 'sealed') return <main className={SCREEN}><section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section></main>;
 
   if (phase === 'prestart') {
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
-    return <main className="listening-next-shell" data-exam-room-prestart>
+    return <main className={SCREEN} data-exam-room-prestart>
       {admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
         {soundCheck}
         <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onStartFresh}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div>
@@ -253,7 +271,6 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
-  const layout = listeningPlayerLayout(practice, width, height);
   // The compact player has no skip buttons; only a practice recording may have them.
   const skips = practice && layout === 'compact' && !audio.error;
   const textSizeInPaper = skips && width < 768;
