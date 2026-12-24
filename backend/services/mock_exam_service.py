@@ -1616,12 +1616,14 @@ def _adoptable_orphan_essay_id(
     excluded_ids: set[str],
     older_than: Optional[datetime],
 ) -> Optional[str]:
-    """Find an existing unlinked pending writing_essays row for (sitting_id,
-    task_type) whose text matches the current submission so crash recovery
-    re-links instead of creating a duplicate second row (Mục 856 Điều kiện 5)."""
+    """Find an existing unlinked writing_essays row for (sitting_id, task_type)
+    whose text matches the current submission so crash recovery re-links instead
+    of creating a duplicate second row (Mục 856 Điều kiện 5). Any status counts:
+    an unlinked essay is already in the mock queue, so an admin may have graded
+    it, and a second row would lose that grading."""
     rows = (
         supabase_admin.table("writing_essays")
-        .select("id, status, essay_text, created_at")
+        .select("id, essay_text, created_at")
         .eq("sitting_id", str(sitting_id))
         .eq("task_type", task_type)
         .is_("deleted_at", "null")
@@ -1632,8 +1634,6 @@ def _adoptable_orphan_essay_id(
     for row in rows:
         eid = row.get("id")
         if not eid or str(eid) in excluded_ids:
-            continue
-        if row.get("status") != "pending":
             continue
         if (row.get("essay_text") or "").strip() != wanted_text:
             continue
@@ -4393,6 +4393,9 @@ def reap_unpromoted_writing_sittings(
             )
             .not_.is_("writing_submitted_at", "null")
             .not_.in_("status", ["void", "released"])
+            # This runs every minute and the row carries the essay text: leave
+            # the fully linked sittings in the database.
+            .or_("essay_task1_id.is.null,essay_task2_id.is.null")
             .order("id")
         )
     except Exception:  # noqa: BLE001

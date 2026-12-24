@@ -92,6 +92,11 @@ class _Query:
         self._filters.append(("not_is" if neg else "is", col, val))
         return self
 
+    def or_(self, expr):
+        assert expr == "essay_task1_id.is.null,essay_task2_id.is.null"
+        self._filters.append(("any_null", "", ["essay_task1_id", "essay_task2_id"]))
+        return self
+
     def order(self, *_a, **_k):
         return self
 
@@ -106,6 +111,8 @@ class _Query:
     def _matches(self, row: dict) -> bool:
         for op, col, val in self._filters:
             actual = row.get(col)
+            if op == "any_null" and all(row.get(c) is not None for c in val):
+                return False
             if op == "eq" and actual != val:
                 return False
             if op == "neq" and actual == val:
@@ -440,14 +447,9 @@ def test_m1_m2_orphan_age_status_and_content_guards(monkeypatch):
     assert len(db.tables["writing_essays"]) == 1
     assert db.tables["mock_exam_sittings"][0]["essay_task1_id"] == "e-recent-orphan"
 
-    # M2: unlinked essay that is NOT pending or has mismatched essay_text must NOT be adopted.
+    # M2: an unlinked essay with other text must NOT be adopted.
     tables2, exams2 = _base_tables(t0)
     tables2["writing_essays"] = [
-        {
-            "id": "e-graded-old", "sitting_id": "s1", "task_type": "task1_academic",
-            "status": "graded", "essay_text": "Secret essay text for student Alice.",
-            "deleted_at": None, "created_at": (t0 - timedelta(minutes=10)).isoformat(),
-        },
         {
             "id": "e-diff-text", "sitting_id": "s1", "task_type": "task1_academic",
             "status": "pending", "essay_text": "Different earlier draft.",
@@ -459,7 +461,23 @@ def test_m1_m2_orphan_age_status_and_content_guards(monkeypatch):
     res2 = svc.reap_unpromoted_writing_sittings(now=t0)
     assert res2 == {"promoted": 1, "failed": 0, "skipped_old": 0}
     linked_id = db2.tables["mock_exam_sittings"][0]["essay_task1_id"]
-    assert linked_id not in ("e-graded-old", "e-diff-text")
+    assert linked_id not in (None, "e-diff-text")
+
+
+@pytest.mark.parametrize("status", ["pending", "grading", "graded", "reviewed", "delivered", "failed"])
+def test_unlinked_essay_already_worked_on_is_linked_not_duplicated(monkeypatch, status):
+    t0 = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+    tables, exams = _base_tables(t0)
+    tables["writing_essays"] = [{
+        "id": "e-orphan", "sitting_id": "s1", "task_type": "task1_academic", "status": status,
+        "essay_text": "Secret essay text for student Alice.", "deleted_at": None,
+        "created_at": (t0 - timedelta(hours=3)).isoformat(),
+    }]
+    db = _FakeDB(tables, now_iso=t0.isoformat())
+    _wire(monkeypatch, db, exams)
+    assert svc.reap_unpromoted_writing_sittings(now=t0) == {"promoted": 1, "failed": 0, "skipped_old": 0}
+    assert [(e["id"], e["status"]) for e in db.tables["writing_essays"]] == [("e-orphan", status)]
+    assert db.tables["mock_exam_sittings"][0]["essay_task1_id"] == "e-orphan"
 
 
 def test_m4_midflight_void_concurrent_loser_and_read_failed_dict(monkeypatch):
