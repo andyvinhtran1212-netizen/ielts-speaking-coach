@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import listening_convert as lc
-from .listening_fulltest_import import parse_solution_blocks, split_slash_parts
+from .listening_fulltest_import import answer_outside_options, parse_solution_blocks, split_slash_parts
 from .listening_grader import build_turn_segments
 from .listening_test_grader import normalize_answer
 
@@ -414,6 +414,130 @@ def _build_transcript(section: dict) -> tuple[str, dict[int, int]]:
     return "\n\n".join(paras), anchors
 
 
+_INLINE_Q_TOKEN_RE = re.compile(r"\{\{?Q(\d+)\}?\}")
+_SUMMARY_PAREN_Q_RE = re.compile(r"\(\s*(\d+)\s*\)")
+
+
+def _validate_drill_keys(
+    blocks_json: list[dict[str, Any]],
+    internal_blocks: list[dict[str, Any]],
+    flat_answers: list[dict[str, Any]],
+    res: DrillParseResult,
+) -> None:
+    """Final key/slot gate for ``parse_drill`` (LISTENING-DRILL-KEY-GATE-1)."""
+    # 1. Unparseable question numbers in source blocks (position only, no raw input echo).
+    for b_idx, blk in enumerate(blocks_json, start=1):
+        render = blk.get("render")
+        b_label = blk.get("block_id") or f"block#{b_idx}"
+        if render == "mcq_multi":
+            for pos, raw_q in enumerate(blk.get("qnums") or [], start=1):
+                if _to_int(raw_q) is None:
+                    res.errors.append(f"Block {b_label}: qnums vị trí {pos} không đọc được số câu.")
+        elif render == "sentence":
+            for pos, ln in enumerate(blk.get("lines") or [], start=1):
+                if isinstance(ln, dict) and _to_int(ln.get("qnum")) is None:
+                    res.errors.append(f"Block {b_label}: dòng {pos} không đọc được số câu.")
+        elif render in ("form", "note"):
+            key = "fields" if render == "form" else "lines"
+            for pos, ln in enumerate(blk.get(key) or [], start=1):
+                if isinstance(ln, dict) and "qnum" in ln and ln.get("qnum") is not None:
+                    if _to_int(ln.get("qnum")) is None:
+                        res.errors.append(f"Block {b_label}: mục {pos} không đọc được số câu.")
+        elif render == "flowchart":
+            for pos, step in enumerate(blk.get("steps") or [], start=1):
+                if isinstance(step, dict) and "qnum" in step and step.get("qnum") is not None:
+                    if _to_int(step.get("qnum")) is None:
+                        res.errors.append(f"Block {b_label}: bước {pos} không đọc được số câu.")
+        elif render in ("mcq", "short_answer", "matching", "map", "table", "summary"):
+            for pos, item in enumerate(blk.get("questions") or [], start=1):
+                if isinstance(item, dict) and _to_int(item.get("qnum")) is None:
+                    res.errors.append(f"Block {b_label}: câu hỏi vị trí {pos} không đọc được số câu.")
+
+    # 2. Question and answer counts across the whole drill.
+    q_counts: dict[int, int] = {}
+    for ib in internal_blocks:
+        for q in ib.get("questions") or []:
+            qn = q.get("q_num")
+            if isinstance(qn, int):
+                q_counts[qn] = q_counts.get(qn, 0) + 1
+    if not q_counts:
+        res.errors.append("Bài luyện không có câu hỏi nào.")
+
+    ans_counts: dict[int, int] = {}
+    ans_by_q: dict[int, dict[str, Any]] = {}
+    for a in flat_answers:
+        qn = a.get("q_num")
+        if not isinstance(qn, int):
+            continue
+        ans_counts[qn] = ans_counts.get(qn, 0) + 1
+        ans_by_q.setdefault(qn, a)
+        if not str(a.get("answer") or "").strip():
+            res.errors.append(f"Q{qn}: đáp án đang rỗng.")
+
+    for qn, count in sorted(q_counts.items()):
+        if count > 1:
+            res.errors.append(f"Q{qn}: trùng số câu ({count} lần).")
+    for qn, count in sorted(ans_counts.items()):
+        if count > 1:
+            res.errors.append(f"Q{qn}: trùng số đáp án ({count} lần).")
+    for qn in sorted(set(q_counts) - set(ans_counts)):
+        res.errors.append(f"Q{qn}: thiếu đáp án.")
+    for qn in sorted(set(ans_counts) - set(q_counts)):
+        res.errors.append(f"Q{qn}: có đáp án nhưng không có câu hỏi.")
+
+    # 3. Answer outside options (skip map: _map_letter_options unions answer letters).
+    for ib in internal_blocks:
+        if ib.get("q_type") == "mcq_letter_label":
+            continue
+        meta = ib.get("metadata") or {}
+        for q in ib.get("questions") or []:
+            qn = q.get("q_num")
+            ans = ans_by_q.get(qn) if isinstance(qn, int) else None
+            if not ans or not str(ans.get("answer") or "").strip():
+                continue
+            outside = answer_outside_options(
+                ans.get("answer"),
+                ans.get("alternatives"),
+                options=q.get("options"),
+                metadata=meta,
+            )
+            if outside:
+                res.errors.append(f"Q{qn}: đáp án nằm ngoài danh sách lựa chọn.")
+
+    # 4. Non-blocking slot warnings for table and summary templates.
+    for ib in internal_blocks:
+        tk = ib.get("template_kind")
+        tpl = ib.get("template") or {}
+        if tk == "table_completion":
+            found: set[int] = set()
+            for cell in [*(tpl.get("headers") or [])]:
+                for m in _INLINE_Q_TOKEN_RE.finditer(str(cell)):
+                    found.add(int(m.group(1)))
+            for row in tpl.get("rows") or []:
+                for cell in row:
+                    if isinstance(cell, dict) and isinstance(cell.get("q_num"), int):
+                        found.add(cell["q_num"])
+                    else:
+                        for m in _INLINE_Q_TOKEN_RE.finditer(str(cell)):
+                            found.add(int(m.group(1)))
+            for q in ib.get("questions") or []:
+                qn = q.get("q_num")
+                if isinstance(qn, int) and qn not in found:
+                    res.warnings.append(
+                        f"Q{qn}: không có ô trong bảng (giao diện sẽ dùng đường lùi)."
+                    )
+        elif tk == "summary_completion":
+            para = str(tpl.get("paragraph") or "")
+            found = {int(m.group(1)) for m in _INLINE_Q_TOKEN_RE.finditer(para)}
+            found |= {int(m.group(1)) for m in _SUMMARY_PAREN_Q_RE.finditer(para)}
+            for q in ib.get("questions") or []:
+                qn = q.get("q_num")
+                if isinstance(qn, int) and qn not in found:
+                    res.warnings.append(
+                        f"Q{qn}: không có chỗ trống trong đoạn tóm tắt (giao diện sẽ dùng đường lùi)."
+                    )
+
+
 # ── main entry ─────────────────────────────────────────────────────────────
 
 def parse_drill(source_json: dict[str, Any], timings: dict[str, Any] | None = None,
@@ -470,9 +594,11 @@ def parse_drill(source_json: dict[str, Any], timings: dict[str, Any] | None = No
 
         # answers: mcq_multi keeps its per-qnum answers[] like the others.
         block_answers = []
-        for raw_a in blk.get("answers", []):
+        b_label = blk.get("block_id") or render
+        for a_pos, raw_a in enumerate(blk.get("answers", []), start=1):
             entry = _answer_entry(raw_a)
             if not entry:
+                res.errors.append(f"Block {b_label}: đáp án vị trí {a_pos} không đọc được số câu.")
                 continue
             block_answers.append(entry)
             for src in [entry.get("answer") or "", *(raw_a.get("accept") or [])]:
@@ -556,6 +682,7 @@ def parse_drill(source_json: dict[str, Any], timings: dict[str, Any] | None = No
 
     res.exercise_rows = exercises
     res.question_count = sum(len(ex["payload"].get("answers", [])) for ex in exercises)
+    _validate_drill_keys(blocks_json, internal_blocks, flat_answers, res)
 
     # Audio presence (from timings/manifest passed by the router).
     res.has_audio = bool(timings and (timings.get("full_test") or timings.get("sections")))
