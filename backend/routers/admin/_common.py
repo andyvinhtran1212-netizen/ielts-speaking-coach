@@ -8,7 +8,9 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
 import json
+import threading
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
@@ -112,6 +114,33 @@ async def _replace_topic_questions_transactionally(topic_id: str, rows: list[dic
     return inserted_rows
 
 
+_TOPIC_ROTATE_LOCKS_GUARD = threading.Lock()
+_TOPIC_ROTATE_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+
+
+def _acquire_topic_rotate_lock(topic_id: str) -> threading.Lock:
+    """In-process per-topic lock so concurrent visibility swaps serialize.
+
+    Guarantee holds within a single backend process only (same invariant as 827).
+    """
+    with _TOPIC_ROTATE_LOCKS_GUARD:
+        lock, refs = _TOPIC_ROTATE_LOCKS.get(topic_id, (threading.Lock(), 0))
+        _TOPIC_ROTATE_LOCKS[topic_id] = (lock, refs + 1)
+        return lock
+
+
+def _release_topic_rotate_lock(topic_id: str) -> None:
+    with _TOPIC_ROTATE_LOCKS_GUARD:
+        entry = _TOPIC_ROTATE_LOCKS.get(topic_id)
+        if not entry:
+            return
+        _lock, refs = entry
+        if refs <= 1:
+            _TOPIC_ROTATE_LOCKS.pop(topic_id, None)
+        else:
+            _TOPIC_ROTATE_LOCKS[topic_id] = (_lock, refs - 1)
+
+
 async def _replace_topic_questions_with_visibility_swap(
     topic_id: str,
     rows: list[dict],
@@ -120,61 +149,69 @@ async def _replace_topic_questions_with_visibility_swap(
     if not rows:
         raise HTTPException(500, "Không tạo được bộ câu hỏi mới để thay thế bộ hiện tại.")
 
-    staged_rows = []
-    for row in rows:
-        staged_row = dict(row)
-        staged_row["is_active"] = False
-        staged_rows.append(staged_row)
-
-    try:
-        inserted_res = supabase_admin.table("topic_questions").insert(staged_rows).execute()
-    except Exception as exc:
-        logger.error("[admin] insert staged questions failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi lưu questions mới. Vui lòng thử lại.") from None
-
-    inserted_rows = inserted_res.data or []
-    inserted_ids = [row["id"] for row in inserted_rows if row.get("id")]
-    old_ids = [row["id"] for row in (existing_rows or []) if row.get("id")]
-
-    try:
-        if old_ids:
-            supabase_admin.table("topic_questions").update({"is_active": False}).in_("id", old_ids).execute()
-    except Exception as exc:
+    def _swap() -> list[dict]:
+        lock = _acquire_topic_rotate_lock(topic_id)
         try:
-            if inserted_ids:
-                supabase_admin.table("topic_questions").delete().in_("id", inserted_ids).execute()
-        except Exception:
-            logger.warning("[admin.topics] failed to remove staged rotate rows topic=%s", topic_id, exc_info=True)
-        raise HTTPException(
-            500,
-            "Lỗi khi thay thế bộ câu hỏi. Hệ thống đã giữ nguyên bộ câu hỏi trước đó.",
-        ) from exc
+            with lock:
+                staged_rows = []
+                for row in rows:
+                    staged_row = dict(row)
+                    staged_row["is_active"] = False
+                    staged_rows.append(staged_row)
 
-    try:
-        if inserted_ids:
-            supabase_admin.table("topic_questions").update({"is_active": True}).in_("id", inserted_ids).execute()
-    except Exception as exc:
-        try:
-            if old_ids:
-                supabase_admin.table("topic_questions").update({"is_active": True}).in_("id", old_ids).execute()
-        except Exception:
-            logger.error("[admin.topics] failed to reactivate old questions topic=%s", topic_id, exc_info=True)
-        try:
-            if inserted_ids:
-                supabase_admin.table("topic_questions").delete().in_("id", inserted_ids).execute()
-        except Exception:
-            logger.warning("[admin.topics] failed to clean staged rotate rows topic=%s", topic_id, exc_info=True)
-        raise HTTPException(
-            500,
-            "Lỗi khi thay thế bộ câu hỏi. Hệ thống đã giữ nguyên bộ câu hỏi trước đó.",
-        ) from exc
+                try:
+                    inserted_res = supabase_admin.table("topic_questions").insert(staged_rows).execute()
+                except Exception as exc:
+                    logger.error("[admin] insert staged questions failed: %s", exc, exc_info=True)
+                    raise HTTPException(500, "Lỗi khi lưu questions mới. Vui lòng thử lại.") from None
 
-    try:
-        supabase_admin.table("topic_questions").delete().eq("topic_id", topic_id).eq("is_active", False).execute()
-    except Exception:
-        logger.warning("[admin.topics] failed to clean inactive rotate rows topic=%s", topic_id, exc_info=True)
+                inserted_rows = inserted_res.data or []
+                inserted_ids = [row["id"] for row in inserted_rows if row.get("id")]
+                old_ids = [row["id"] for row in (existing_rows or []) if row.get("id")]
 
-    return [{**row, "is_active": True} for row in inserted_rows]
+                try:
+                    if old_ids:
+                        supabase_admin.table("topic_questions").update({"is_active": False}).in_("id", old_ids).execute()
+                except Exception as exc:
+                    try:
+                        if inserted_ids:
+                            supabase_admin.table("topic_questions").delete().in_("id", inserted_ids).execute()
+                    except Exception:
+                        logger.warning("[admin.topics] failed to remove staged rotate rows topic=%s", topic_id, exc_info=True)
+                    raise HTTPException(
+                        500,
+                        "Lỗi khi thay thế bộ câu hỏi. Hệ thống đã giữ nguyên bộ câu hỏi trước đó.",
+                    ) from exc
+
+                try:
+                    if inserted_ids:
+                        supabase_admin.table("topic_questions").update({"is_active": True}).in_("id", inserted_ids).execute()
+                except Exception as exc:
+                    try:
+                        if old_ids:
+                            supabase_admin.table("topic_questions").update({"is_active": True}).in_("id", old_ids).execute()
+                    except Exception:
+                        logger.error("[admin.topics] failed to reactivate old questions topic=%s", topic_id, exc_info=True)
+                    try:
+                        if inserted_ids:
+                            supabase_admin.table("topic_questions").delete().in_("id", inserted_ids).execute()
+                    except Exception:
+                        logger.warning("[admin.topics] failed to clean staged rotate rows topic=%s", topic_id, exc_info=True)
+                    raise HTTPException(
+                        500,
+                        "Lỗi khi thay thế bộ câu hỏi. Hệ thống đã giữ nguyên bộ câu hỏi trước đó.",
+                    ) from exc
+
+                try:
+                    supabase_admin.table("topic_questions").delete().eq("topic_id", topic_id).eq("is_active", False).execute()
+                except Exception:
+                    logger.warning("[admin.topics] failed to clean inactive rotate rows topic=%s", topic_id, exc_info=True)
+
+                return [{**row, "is_active": True} for row in inserted_rows]
+        finally:
+            _release_topic_rotate_lock(topic_id)
+
+    return await asyncio.to_thread(_swap)
 
 
 async def _replace_topic_questions_failure_safe(
@@ -413,41 +450,44 @@ async def _generate_questions_for_topic(
     *,
     replace_existing: bool,
 ) -> dict:
-    try:
-        t_res = (
-            supabase_admin.table("topics")
-            .select("id, title, part")
-            .eq("id", topic_id)
-            .limit(1)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] load topic failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải topic. Vui lòng thử lại.") from None
+    def _load_topic_and_existing():
+        try:
+            t_res = (
+                supabase_admin.table("topics")
+                .select("id, title, part")
+                .eq("id", topic_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] load topic failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải topic. Vui lòng thử lại.") from None
 
-    if not t_res.data:
-        raise HTTPException(404, "Topic không tồn tại")
+        if not t_res.data:
+            raise HTTPException(404, "Topic không tồn tại")
 
-    topic = t_res.data[0]
+        topic = t_res.data[0]
+        try:
+            existing_res = (
+                supabase_admin.table("topic_questions")
+                .select("*", count="exact")
+                .eq("topic_id", topic_id)
+                .eq("is_active", True)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] load existing questions failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi kiểm tra questions hiện tại. Vui lòng thử lại.") from None
+
+        existing_count = existing_res.count or len(existing_res.data or [])
+        existing_rows = existing_res.data or []
+        if existing_count > 0 and not replace_existing:
+            raise HTTPException(409, "Topic đã có câu hỏi. Dùng Rotate để thay thế bộ câu hỏi hiện tại.")
+        return topic, existing_rows
+
+    topic, existing_rows = await asyncio.to_thread(_load_topic_and_existing)
     title = topic["title"]
     part = topic["part"]
-
-    try:
-        existing_res = (
-            supabase_admin.table("topic_questions")
-            .select("*", count="exact")
-            .eq("topic_id", topic_id)
-            .eq("is_active", True)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] load existing questions failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi kiểm tra questions hiện tại. Vui lòng thử lại.") from None
-
-    existing_count = existing_res.count or len(existing_res.data or [])
-    existing_rows = existing_res.data or []
-    if existing_count > 0 and not replace_existing:
-        raise HTTPException(409, "Topic đã có câu hỏi. Dùng Rotate để thay thế bộ câu hỏi hiện tại.")
 
     rows: list[dict] = []
 
@@ -496,37 +536,44 @@ async def _generate_questions_for_topic(
         if replace_existing:
             saved_rows = await _replace_topic_questions_failure_safe(topic_id, rows, existing_rows)
         else:
-            try:
-                supabase_admin.table("topic_questions").insert(rows).execute()
-            except Exception as exc:
-                logger.error("[admin] insert questions failed: %s", exc, exc_info=True)
-                raise HTTPException(500, "Lỗi khi lưu questions. Vui lòng thử lại.") from None
+            def _insert_new():
+                try:
+                    supabase_admin.table("topic_questions").insert(rows).execute()
+                except Exception as exc:
+                    logger.error("[admin] insert questions failed: %s", exc, exc_info=True)
+                    raise HTTPException(500, "Lỗi khi lưu questions. Vui lòng thử lại.") from None
+
+            await asyncio.to_thread(_insert_new)
             saved_rows = None
     else:
         saved_rows = None
 
-    if replace_existing:
-        try:
-            supabase_admin.table("topics").update({"last_rotated_at": _utc_now_iso()}).eq("id", topic_id).execute()
-        except Exception:
-            logger.warning("[admin.topics] failed to update last_rotated_at topic=%s", topic_id, exc_info=True)
-    _touch_topic(topic_id)
+    def _finalize_and_load(current_saved):
+        if replace_existing:
+            try:
+                supabase_admin.table("topics").update({"last_rotated_at": _utc_now_iso()}).eq("id", topic_id).execute()
+            except Exception:
+                logger.warning("[admin.topics] failed to update last_rotated_at topic=%s", topic_id, exc_info=True)
+        _touch_topic(topic_id)
 
-    if saved_rows is None:
-        try:
-            saved = (
-                supabase_admin.table("topic_questions")
-                .select("*")
-                .eq("topic_id", topic_id)
-                .eq("is_active", True)
-                .order("part")
-                .order("order_num")
-                .execute()
-            )
-            saved_rows = saved.data or []
-        except Exception as exc:
-            logger.error("[admin] load saved questions failed: %s", exc, exc_info=True)
-            raise HTTPException(500, "Lỗi khi tải questions đã lưu. Vui lòng thử lại.") from None
+        if current_saved is None:
+            try:
+                saved = (
+                    supabase_admin.table("topic_questions")
+                    .select("*")
+                    .eq("topic_id", topic_id)
+                    .eq("is_active", True)
+                    .order("part")
+                    .order("order_num")
+                    .execute()
+                )
+                return saved.data or []
+            except Exception as exc:
+                logger.error("[admin] load saved questions failed: %s", exc, exc_info=True)
+                raise HTTPException(500, "Lỗi khi tải questions đã lưu. Vui lòng thử lại.") from None
+        return current_saved
+
+    saved_rows = await asyncio.to_thread(_finalize_and_load, saved_rows)
 
     saved_rows = sorted(
         saved_rows or [],

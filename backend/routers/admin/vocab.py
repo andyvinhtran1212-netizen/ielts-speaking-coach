@@ -6,6 +6,7 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 """
 
 import asyncio
+import threading
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
@@ -92,6 +93,33 @@ class VocabFlagPayload(BaseModel):
     enabled: bool
 
 
+_USER_FLAG_LOCKS_GUARD = threading.Lock()
+_USER_FLAG_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+
+
+def _acquire_user_flag_lock(user_id: str) -> threading.Lock:
+    """In-process per-user lock for feature_flags read-modify-write (G-3).
+
+    Guarantee holds within a single backend process only (same invariant as 827).
+    """
+    with _USER_FLAG_LOCKS_GUARD:
+        lock, refs = _USER_FLAG_LOCKS.get(user_id, (threading.Lock(), 0))
+        _USER_FLAG_LOCKS[user_id] = (lock, refs + 1)
+        return lock
+
+
+def _release_user_flag_lock(user_id: str) -> None:
+    with _USER_FLAG_LOCKS_GUARD:
+        entry = _USER_FLAG_LOCKS.get(user_id)
+        if not entry:
+            return
+        lock, refs = entry
+        if refs <= 1:
+            _USER_FLAG_LOCKS.pop(user_id, None)
+        else:
+            _USER_FLAG_LOCKS[user_id] = (lock, refs - 1)
+
+
 @router.post("/users/{user_id}/vocab-flag")
 async def admin_set_vocab_flag(
     user_id: str,
@@ -100,32 +128,41 @@ async def admin_set_vocab_flag(
 ):
     """Toggle vocab_enabled feature flag for a specific user."""
     await require_admin(authorization)
+    enabled = payload.enabled
 
-    try:
-        user_res = (
-            supabase_admin.table("users")
-            .select("id, feature_flags")
-            .eq("id", user_id)
-            .single()
-            .execute()
-        )
-    except Exception as exc:
-        # PC-J225: the driver text is not a user-facing message.
-        logger.warning("[admin] feature-flag user lookup failed: %s", exc.__class__.__name__)
-        raise HTTPException(404, "User not found")
+    def _update():
+        lock = _acquire_user_flag_lock(user_id)
+        try:
+            with lock:
+                try:
+                    user_res = (
+                        supabase_admin.table("users")
+                        .select("id, feature_flags")
+                        .eq("id", user_id)
+                        .single()
+                        .execute()
+                    )
+                except Exception as exc:
+                    # PC-J225: the driver text is not a user-facing message.
+                    logger.warning("[admin] feature-flag user lookup failed: %s", exc.__class__.__name__)
+                    raise HTTPException(404, "User not found")
 
-    user_row = user_res.data
-    if not user_row:
-        raise HTTPException(404, "User not found")
+                user_row = user_res.data
+                if not user_row:
+                    raise HTTPException(404, "User not found")
 
-    flags = user_row.get("feature_flags") or {}
-    flags["vocab_enabled"] = payload.enabled
+                flags = dict(user_row.get("feature_flags") or {})
+                flags["vocab_enabled"] = enabled
 
-    supabase_admin.table("users").update({"feature_flags": flags}).eq("id", user_id).execute()
+                supabase_admin.table("users").update({"feature_flags": flags}).eq("id", user_id).execute()
+        finally:
+            _release_user_flag_lock(user_id)
 
-    action = "enabled" if payload.enabled else "disabled"
-    logger.info("[admin] vocab flag %s for user %s", action, user_id)
-    return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+        action = "enabled" if enabled else "disabled"
+        logger.info("[admin] vocab flag %s for user %s", action, user_id)
+        return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+
+    return await asyncio.to_thread(_update)
 
 
 # ── POST /admin/vocab/backfill-enrichment ─────────────────────────────────────
@@ -783,20 +820,23 @@ async def admin_patch_d1_question(
     if not update:
         raise HTTPException(400, "No fields to update.")
 
-    try:
-        res = (
-            supabase_admin.table("user_d1_questions")
-            .update(update)
-            .eq("id", question_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] D1 question update failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không cập nhật được câu hỏi D1. Vui lòng thử lại.") from None
+    def _patch():
+        try:
+            res = (
+                supabase_admin.table("user_d1_questions")
+                .update(update)
+                .eq("id", question_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] D1 question update failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không cập nhật được câu hỏi D1. Vui lòng thử lại.") from None
 
-    if not res.data:
-        raise HTTPException(404, "D1 question not found.")
-    return {"ok": True, "id": question_id, "updated_fields": list(update.keys())}
+        if not res.data:
+            raise HTTPException(404, "D1 question not found.")
+        return {"ok": True, "id": question_id, "updated_fields": list(update.keys())}
+
+    return await asyncio.to_thread(_patch)
 
 
 @router.delete("/vocab/d1-questions/{question_id}", status_code=204)
@@ -811,19 +851,23 @@ async def admin_delete_d1_question(
     an admin retires the question.
     """
     await require_admin(authorization)
-    try:
-        res = (
-            supabase_admin.table("user_d1_questions")
-            .update({"is_active": False})
-            .eq("id", question_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] D1 question soft delete failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không xoá được câu hỏi D1. Vui lòng thử lại.") from None
-    if not res.data:
-        raise HTTPException(404, "D1 question not found.")
-    return None
+
+    def _delete():
+        try:
+            res = (
+                supabase_admin.table("user_d1_questions")
+                .update({"is_active": False})
+                .eq("id", question_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] D1 question soft delete failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không xoá được câu hỏi D1. Vui lòng thử lại.") from None
+        if not res.data:
+            raise HTTPException(404, "D1 question not found.")
+        return None
+
+    return await asyncio.to_thread(_delete)
 
 
 # ── Sprint 12.6 — lemma override CRUD ──────────────────────────────────────────
@@ -893,27 +937,30 @@ async def admin_create_lemma_override(
         "created_by":    user.get("id") if isinstance(user, dict) else None,
     }
 
-    try:
-        res = (
-            supabase_admin.table("lemma_overrides")
-            .insert(insert)
-            .execute()
-        )
-    except Exception as exc:
-        msg = str(exc)
-        if "duplicate" in msg.lower() or "unique" in msg.lower():
-            raise HTTPException(409, f"Override for '{clip_user_value(insert['original_word'])}' already exists.")
-        logger.error("[admin] lemma override create failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không tạo được lemma override. Vui lòng thử lại.") from None
+    def _create():
+        try:
+            res = (
+                supabase_admin.table("lemma_overrides")
+                .insert(insert)
+                .execute()
+            )
+        except Exception as exc:
+            msg = str(exc)
+            if "duplicate" in msg.lower() or "unique" in msg.lower():
+                raise HTTPException(409, f"Override for '{clip_user_value(insert['original_word'])}' already exists.")
+            logger.error("[admin] lemma override create failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không tạo được lemma override. Vui lòng thử lại.") from None
 
-    try:
-        from services.lemmatizer import reload_overrides
-        reload_overrides()
-    except Exception as exc:
-        logger.warning("[admin] reload_overrides failed: %s", exc)
+        try:
+            from services.lemmatizer import reload_overrides
+            reload_overrides()
+        except Exception as exc:
+            logger.warning("[admin] reload_overrides failed: %s", exc)
 
-    row = (res.data or [None])[0]
-    return {"ok": True, "item": row}
+        row = (res.data or [None])[0]
+        return {"ok": True, "item": row}
+
+    return await asyncio.to_thread(_create)
 
 
 @router.delete("/vocab/lemmas/overrides/{override_id}", status_code=204)
@@ -926,23 +973,26 @@ async def admin_delete_lemma_override(
     when an admin retracts a manual mapping."""
     await require_admin(authorization)
 
-    try:
-        res = (
-            supabase_admin.table("lemma_overrides")
-            .delete()
-            .eq("id", override_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] lemma override delete failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không xoá được lemma override. Vui lòng thử lại.") from None
+    def _delete():
+        try:
+            res = (
+                supabase_admin.table("lemma_overrides")
+                .delete()
+                .eq("id", override_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] lemma override delete failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không xoá được lemma override. Vui lòng thử lại.") from None
 
-    if not res.data:
-        raise HTTPException(404, "Override not found.")
+        if not res.data:
+            raise HTTPException(404, "Override not found.")
 
-    try:
-        from services.lemmatizer import reload_overrides
-        reload_overrides()
-    except Exception as exc:
-        logger.warning("[admin] reload_overrides failed: %s", exc)
-    return None
+        try:
+            from services.lemmatizer import reload_overrides
+            reload_overrides()
+        except Exception as exc:
+            logger.warning("[admin] reload_overrides failed: %s", exc)
+        return None
+
+    return await asyncio.to_thread(_delete)

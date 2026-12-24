@@ -154,7 +154,8 @@ async def import_bank(
 ):
     await require_admin(authorization)
     text = (await file.read()).decode("utf-8", errors="replace")
-    return import_quiz_file(
+    return await asyncio.to_thread(
+        import_quiz_file,
         text, topic_id=topic_id, dry_run=dry_run,
         publish_state=publish_state,
     )
@@ -295,50 +296,56 @@ async def update_bank(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(422, "Không có trường nào để cập nhật")
-    try:
-        res = (
-            supabase_admin.table("quiz_banks")
-            .update(patch).eq("id", str(bank_id)).execute()
-        )
-    except Exception as exc:  # noqa: BLE001
-        if 'grammar_managed_bank_' in str(exc):
-            raise HTTPException(409,'Bank Grammar đã được giữ theo phiên bản; dùng thao tác sửa đã duyệt.') from exc
-        logger.error("[admin-quiz] update bank failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi cập nhật bank. Vui lòng thử lại.") from None
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy bank")
-    return res.data[0]
+    def _update():
+        try:
+            res = (
+                supabase_admin.table("quiz_banks")
+                .update(patch).eq("id", str(bank_id)).execute()
+            )
+        except Exception as exc:  # noqa: BLE001
+            if 'grammar_managed_bank_' in str(exc):
+                raise HTTPException(409,'Bank Grammar đã được giữ theo phiên bản; dùng thao tác sửa đã duyệt.') from exc
+            logger.error("[admin-quiz] update bank failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi cập nhật bank. Vui lòng thử lại.") from None
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy bank")
+        return res.data[0]
+
+    return await asyncio.to_thread(_update)
 
 
 @router.delete("/banks/{bank_id}")
 async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    try:
-        rows = (supabase_admin.table("quiz_banks").select("id,meta,grammar_canonical_code")
-                .eq("id", str(bank_id)).limit(1).execute().data) or []
-        if not rows:
-            raise HTTPException(404, "Không tìm thấy bank")
-        if rows[0].get('grammar_canonical_code') is not None:
-            raise HTTPException(409,'Bank Grammar giữ câu hỏi và lịch sử theo phiên bản; không thể xóa.')
-        runtime = ((rows[0].get("meta") or {}).get("runtime") or {}).get("kind")
-        if runtime == "advanced_vocab":
-            raise HTTPException(
-                409,
-                "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
-                "để ngăn giao bài mới.",
-            )
-        supabase_admin.table("quiz_banks").delete().eq("id", str(bank_id)).execute()
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        if 'grammar_managed_bank_' in str(exc):
-            raise HTTPException(409,'Bank Grammar giữ lịch sử theo phiên bản; không thể xóa.') from exc
-        if "cannot delete immutable advanced vocabulary bank" in str(exc):
-            raise HTTPException(
-                409,
-                "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
-                "để ngăn giao bài mới.",
-            ) from exc
-        logger.error("[admin-quiz] delete bank failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi xoá bank. Vui lòng thử lại.") from None
-    return {"id": str(bank_id), "deleted": True}
+    def _delete():
+        try:
+            rows = (supabase_admin.table("quiz_banks").select("id,meta,grammar_canonical_code")
+                    .eq("id", str(bank_id)).limit(1).execute().data) or []
+            if not rows:
+                raise HTTPException(404, "Không tìm thấy bank")
+            if rows[0].get('grammar_canonical_code') is not None:
+                raise HTTPException(409,'Bank Grammar giữ câu hỏi và lịch sử theo phiên bản; không thể xóa.')
+            runtime = ((rows[0].get("meta") or {}).get("runtime") or {}).get("kind")
+            if runtime == "advanced_vocab":
+                raise HTTPException(
+                    409,
+                    "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
+                    "để ngăn giao bài mới.",
+                )
+            supabase_admin.table("quiz_banks").delete().eq("id", str(bank_id)).execute()
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if 'grammar_managed_bank_' in str(exc):
+                raise HTTPException(409,'Bank Grammar giữ lịch sử theo phiên bản; không thể xóa.') from exc
+            if "cannot delete immutable advanced vocabulary bank" in str(exc):
+                raise HTTPException(
+                    409,
+                    "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
+                    "để ngăn giao bài mới.",
+                ) from exc
+            logger.error("[admin-quiz] delete bank failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi xoá bank. Vui lòng thử lại.") from None
+        return {"id": str(bank_id), "deleted": True}
+
+    return await asyncio.to_thread(_delete)
