@@ -1302,6 +1302,14 @@ Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening
 |---|---|
 | `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
 
+## Speaking topics and history in the new interface — 2026-12-24 (D-648)
+
+`/speaking?view=all` now opens the v2 topic list, so the no-flash check moved to an address that still has no new screen:
+
+| Changed check (`frontend/tests/react/hub-v2-no-flash.test.tsx`, "initial-loading isolates foreign-account hints…", part 2) | Replacement |
+|---|---|
+| `/speaking?view=all` opens the old page while the account is still loading, whatever the saved hint | Same check on `/writing/dashboard?tab=tips`. The new screen of `/speaking?view=all` is covered by `skill-screen-by-url.test.tsx` |
+
 ## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
 
 Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
@@ -1309,6 +1317,14 @@ Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result
 | Retired source regex | Replacement (executes `<SessionResultBehavior />` with mocked `Audio` in RTL) |
 |---|---|
 | `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |
+
+## Mock exam room submits again after an outage — 2026-12-23 (MOCK-ROOM-RESUBMIT-ONLINE-1 / D-674)
+
+After the three automatic retries, the exam room sends once more when a lost connection returns; without a lost connection it still waits for "Try again". Per `TESTPOLICY-0057`, the source check that pinned the old rule was retired and replaced by executed checks:
+
+| Retired source check (`mock-exam-room.test.tsx`) | Replacement (`frontend/tests/react/mock-exam-room-reconnect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| "after the 3 automatic retries, polls and online events wait for "Try again" in the exam room" | "(d) the submit keeps failing with 500 while reads work: no send past the limit", "(h) back online but the submit still fails: one send, then the learner decides", "(c) back while the retries still run…" |
 
 ## Admin Writing Queue partial-success bulk-deliver banner behavioral replacement — 2026-12-18 (MOCK-EMBED-MFA-BANNER-1 / D-171 / PR #3336)
 
@@ -1422,6 +1438,15 @@ The state endpoint now says when the draft could not be read (`draft_unavailable
 | Retired source check (`backend/tests/test_course_writing_draft.py`) | Replacement |
 |---|---|
 | `test_a_failed_draft_read_is_simply_no_backup`: `"draft_unavailable" not in src` | `test_a_failed_draft_read_is_told_apart_from_no_draft` in the same file: calls `course_writing_state` with a fake database whose draft read fails, is empty, or returns a row, for a regular and a sentence-lab bank |
+
+## Early collection of mock Writing — 2026-12-22 (MOCK-COLLECT-EARLY-WRITING-1 / D-673)
+
+When the invigilator collects Writing, the page submits the text in the boxes instead of saving a draft the server refuses. Per `TESTPOLICY-0057`, two source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (`frontend/tests/react/mock-exam-early-collect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| `mock-exam-next-behavior.test.mjs`, "serializes Writing autosave…": `pendingCollectionSection === 'writing'` … `await bridge.flush()` … `acknowledgeCollectionFlush` | "submits every word in the boxes once, sends no draft, then acknowledges", "a failed submit is retried each second and nothing is acknowledged before it succeeds" (old page and exam room) |
+| `mock-exam-room.test.tsx`, "the runner marks Writing secured after the POST, never before doSubmit" | the four cases of "exam room: "submitted" only when the server holds this text" |
 
 ## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
 

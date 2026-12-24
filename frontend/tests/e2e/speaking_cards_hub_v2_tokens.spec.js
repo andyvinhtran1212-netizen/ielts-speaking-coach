@@ -134,6 +134,9 @@ async function mountSpeakingHubCards(page, themeAttr) {
         color: cs.color,
         backgroundColor: cs.backgroundColor,
         borderTopColor: cs.borderTopColor,
+        borderTopWidth: cs.borderTopWidth,
+        textDecorationLine: cs.textDecorationLine,
+        height: el.getBoundingClientRect().height,
         borderTopLeftRadius: cs.borderTopLeftRadius,
       };
     };
@@ -180,9 +183,10 @@ function assertMatchesAv2AndContrast(result, label) {
     expect(contrastRatio(linkStyled.color, result.weakCard.backgroundColor)).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
   }
 
-  // Verified `--av-primary-border` on short_link resolves to `--av2-control-border` (`--av2-muted`, >= 3:1).
-  assertColorMatches(result.shortLink.borderTopColor, av2.muted, `${label} shortLink --av-primary-border`);
-  expect(contrastRatio(result.shortLink.borderTopColor, result.shortCard.backgroundColor)).toBeGreaterThanOrEqual(AA_CONTROL_BORDER);
+  // In the hub the card's link is a plain underlined link, 44 px high (item 593): no button border is left to contrast.
+  expect(result.shortLink.borderTopWidth, `${label} shortLink border`).toBe('0px');
+  expect(result.shortLink.textDecorationLine, `${label} shortLink underline`).toBe('underline');
+  expect(result.shortLink.height, `${label} shortLink height`).toBeGreaterThanOrEqual(44);
   assertColorMatches(result.weakRetry.borderTopColor, av2.muted, `${label} retryButton border`);
   expect(contrastRatio(result.weakRetry.borderTopColor, result.weakCard.backgroundColor)).toBeGreaterThanOrEqual(AA_CONTROL_BORDER);
 

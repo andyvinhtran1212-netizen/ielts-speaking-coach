@@ -15,7 +15,7 @@
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
 }
-.muted { margin: 0; color: var(--av2-muted); }
+.muted { margin: 0; color: var(--av2-muted); overflow-wrap: anywhere; }
 .muted + .muted { margin-top: var(--av2-space-2); }
 .rows { margin: 0; padding: 0; list-style: none; }
 .row {

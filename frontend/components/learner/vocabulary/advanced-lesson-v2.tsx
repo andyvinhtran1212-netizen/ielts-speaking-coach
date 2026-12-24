@@ -145,7 +145,7 @@ export function AdvancedLessonV2() {
               kind="error"
               live="alert"
               title="Chưa mở được bài học."
-              action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}
+              action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>}
             >
               {error}
             </Notice>
@@ -165,7 +165,7 @@ export function AdvancedLessonV2() {
                 kind="error"
                 live="alert"
                 title="Thao tác vừa rồi chưa lưu được."
-                action={<Button variant="secondary" size="sm" onClick={() => void load()}>Tải lại phần đã lưu</Button>}
+                action={<Button variant="secondary" onClick={() => void load()}>Tải lại phần đã lưu</Button>}
               >
                 {error}
               </Notice>

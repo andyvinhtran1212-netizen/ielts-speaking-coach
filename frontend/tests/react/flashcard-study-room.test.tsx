@@ -218,6 +218,8 @@ describe('flag on: personal stack', () => {
     reviewResponse = () => new Response('{}', { status: 500 });
     render(<FlashcardStudyPlayer />);
     await screen.findByText(/Thẻ 1 trên 2/);
+    // The key listener is added in an effect, after the text is already on the page.
+    await act(async () => {});
     fireEvent.keyDown(document.body, { key: ' ' });
     fireEvent.keyDown(document.body, { key: '1' });
     await screen.findByRole('button', { name: 'Thử lưu lại' });
@@ -229,6 +231,7 @@ describe('flag on: personal stack', () => {
     await screen.findByText(/Thẻ 2 trên 2/);
     expect(reviews.map((r) => r.body)).toEqual([reviews[0].body, reviews[0].body]);
     // The next card is rated by key as usual.
+    await act(async () => {});
     fireEvent.keyDown(document.body, { key: ' ' });
     fireEvent.keyDown(document.body, { key: '3' });
     await screen.findByText(/Xong 2 thẻ/);

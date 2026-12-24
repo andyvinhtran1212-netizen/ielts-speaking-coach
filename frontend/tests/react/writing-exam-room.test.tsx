@@ -84,10 +84,12 @@ it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids'
 it('FR-005: short essay → short box → submit box → exactly one submit, no confirm()', async () => {
   setup();
   await writable();
-  fireEvent.change(area(), { target: { value: 'a short essay of seven words' } });
+  const essay = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
+  fireEvent.change(area(), { target: { value: essay } });
   fireEvent.click(document.getElementById('modal-btn-submit')!);
   const keepWriting = await screen.findByRole('button', { name: 'Viết tiếp' });
-  expect(screen.getByRole('dialog', { name: /Nộp chấm khi bài mới có 6 từ\?/ })).toBeTruthy();
+  expect(screen.getByRole('dialog', { name: /Nộp chấm khi bài mới có 100 từ\?/ })).toBeTruthy();
+  expect(screen.getByText('Task này cần ít nhất 250 từ. Nộp ít hơn có thể bị trừ điểm.')).toBeTruthy();
   fireEvent.click(keepWriting);
   expect(api.postWith).not.toHaveBeenCalled();
   fireEvent.click(document.getElementById('modal-btn-submit')!);
@@ -98,8 +100,44 @@ it('FR-005: short essay → short box → submit box → exactly one submit, no 
   await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
   const [path, body] = api.postWith.mock.calls[0];
   expect(path).toBe('/api/writing/my-assignments/asg-1/submit');
-  expect(body.essay_text).toBe('a short essay of seven words');
+  expect(body.essay_text).toBe(essay);
   expect(api.postWith.mock.calls[0][3]).toEqual({ noRedirect: true });
+});
+
+// WRITING-UNDER-100-WARNING-1 (D-695): under the server's grading minimum there is one box, and it is the last.
+it.each([
+  ['99 words', Array.from({ length: 99 }, (_, i) => `w${i}`).join(' '), 'Bài mới có 99 từ',
+    'Bài dưới 100 từ sẽ không được chấm, và nộp rồi thì không sửa được.'],
+  ['101 words on screen, 99 for the server', `${Array.from({ length: 97 }, (_, i) => `w${i}`).join(' ')} city\u2014life work\u2014play`, 'Bài này dưới 100 từ',
+    'Bài này dưới 100 từ theo cách đếm của máy chủ. Bài sẽ không được chấm, và nộp rồi thì không sửa được.'],
+  // Past the Task minimum on screen, so only the server's count can catch it.
+  ['255 words on screen, 85 for the server', Array.from({ length: 85 }, (_, i) => `a${i}\u2014b\u2014c`).join(' '), 'Bài này dưới 100 từ',
+    'Bài này dưới 100 từ theo cách đếm của máy chủ. Bài sẽ không được chấm, và nộp rồi thì không sửa được.'],
+])('FR-005: %s → "not graded" box; "Viết tiếp" sends nothing, "Vẫn nộp" submits at once', async (_name, essay, title, body) => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: essay } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  expect(await screen.findByRole('dialog', { name: title })).toBeTruthy();
+  expect(screen.getByText(body)).toBeTruthy();
+  expect(screen.queryByText(/có thể bị trừ điểm/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Viết tiếp' }));
+  expect(api.postWith).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.activeElement).toBe(area()));
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  fireEvent.click(await screen.findByRole('button', { name: 'Vẫn nộp' }));
+  expect(screen.queryByText('Sau khi nộp bạn không sửa được bài.')).toBeNull();
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe(essay);
+});
+
+it('FR-005: 98 words and two lone dashes are graded, so the usual short box is shown', async () => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: `${Array.from({ length: 98 }, (_, i) => `w${i}`).join(' ')} - -` } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  expect(await screen.findByRole('dialog', { name: /Nộp chấm khi bài mới có 98 từ\?/ })).toBeTruthy();
+  expect(screen.queryByText(/sẽ không được chấm/)).toBeNull();
 });
 
 it('FR-005: a long enough essay skips the short box', async () => {
@@ -531,9 +569,9 @@ it('D-125: Sửa tiếp returns to editor, short essay skips structure box, and 
   await waitFor(() => expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull());
 
   // Short 1-paragraph essay shows only short box, never structure box.
-  fireEvent.change(area(), { target: { value: 'short single paragraph' } });
+  fireEvent.change(area(), { target: { value: Array.from({ length: 120 }, (_, i) => `w${i}`).join(' ') } });
   fireEvent.click(document.getElementById('modal-btn-submit')!);
-  expect(await screen.findByRole('dialog', { name: /Nộp chấm khi bài mới có 3 từ\?/ })).toBeTruthy();
+  expect(await screen.findByRole('dialog', { name: /Nộp chấm khi bài mới có 120 từ\?/ })).toBeTruthy();
   expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Vẫn nộp chấm' }));
   expect(await screen.findByText('Sau khi nộp bạn không sửa được bài.')).toBeTruthy();

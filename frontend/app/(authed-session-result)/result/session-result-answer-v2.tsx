@@ -188,17 +188,17 @@ function SampleAnswer({ text, content }: { text: string; content: Content }) {
     <Part title="Bài nói mẫu">
       {speech.canSpeak ? (
         <div className={styles.controls}>
-          <Button size="sm" variant="secondary" onClick={speech.startListen}>{speech.mode === 'listen' ? 'Dừng' : 'Nghe bài mẫu'}</Button>
+          <Button variant="secondary" onClick={speech.startListen}>{speech.mode === 'listen' ? 'Dừng' : 'Nghe bài mẫu'}</Button>
           {shadowing ? (
             <>
               <span className={page.meta} aria-live="polite">Câu {speech.shadowIndex + 1}/{speech.sentences.length}</span>
-              <Button size="sm" variant="secondary" onClick={speech.replayShadowSentence}>Đọc lại câu này</Button>
-              <Button size="sm" variant="secondary" onClick={speech.nextShadowSentence}>
+              <Button variant="secondary" onClick={speech.replayShadowSentence}>Đọc lại câu này</Button>
+              <Button variant="secondary" onClick={speech.nextShadowSentence}>
                 {speech.shadowIndex + 1 < speech.sentences.length ? 'Câu kế' : 'Xong'}
               </Button>
-              <Button size="sm" variant="text" onClick={speech.stopSpeech}>Thoát</Button>
+              <Button variant="text" onClick={speech.stopSpeech}>Thoát</Button>
             </>
-          ) : <Button size="sm" variant="secondary" onClick={speech.startShadow}>Nhại từng câu</Button>}
+          ) : <Button variant="secondary" onClick={speech.startShadow}>Nhại từng câu</Button>}
         </div>
       ) : null}
       <p className={styles.english} lang="en">
@@ -300,13 +300,13 @@ function WeakWords({ card, state, content }: { card: any; state: CardState; cont
               {wordWindow || text ? (
                 <div className={styles.controls}>
                   {wordWindow ? (
-                    <Button size="sm" variant="secondary" aria-pressed={playing} aria-describedby={labelId} disabled={!audioUrl}
+                    <Button variant="secondary" aria-pressed={playing} aria-describedby={labelId} disabled={!audioUrl}
                       onClick={() => { if (audioUrl) state.playWord(audioKey, state.questionId, audioUrl, wordWindow); }}>
                       {playing ? 'Dừng' : 'Nghe bạn nói'}
                     </Button>
                   ) : null}
                   {text ? (
-                    <Button size="sm" variant="secondary" aria-describedby={labelId} disabled={!data.sampleVoice}
+                    <Button variant="secondary" aria-describedby={labelId} disabled={!data.sampleVoice}
                       onClick={() => content.speakSample(text, response?.pronunciation_locale)}>
                       Nghe mẫu
                     </Button>
@@ -367,7 +367,7 @@ function Pronunciation({ card, state, content }: { card: any; state: CardState; 
               Phát âm được chấm trên đoạn từ {formatMediaTime(excerpt.startSeconds)} đến {formatMediaTime(excerpt.stopSeconds)} của bản ghi.
             </p>
             {audioUrl ? (
-              <Button size="sm" variant="secondary" aria-pressed={playing} onClick={() => content.playAudio(excerptKey, state.questionId, audioUrl, excerpt)}>
+              <Button variant="secondary" aria-pressed={playing} onClick={() => content.playAudio(excerptKey, state.questionId, audioUrl, excerpt)}>
                 {playing ? 'Dừng' : 'Nghe đoạn được chấm'}
               </Button>
             ) : null}
