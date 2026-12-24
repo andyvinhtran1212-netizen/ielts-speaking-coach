@@ -439,7 +439,7 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   --exam-border-default: var(--exam-border-strong);
 }
 
-body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) :is(.exam-gap-box, .exam-diagram-container) {
+body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) :is(.exam-q.is-answered, .exam-gap-box, .exam-diagram-container) {
   background: var(--exam-surface-sunken);
 }
 
