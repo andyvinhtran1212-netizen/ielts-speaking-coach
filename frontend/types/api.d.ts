@@ -23819,6 +23819,11 @@ export interface components {
             /** Correct */
             correct?: boolean | null;
             /**
+             * Accepted Form
+             * @default false
+             */
+            accepted_form: boolean;
+            /**
              * User Answer
              * @default
              */
