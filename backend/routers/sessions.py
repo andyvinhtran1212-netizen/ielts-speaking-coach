@@ -1909,7 +1909,7 @@ async def get_full_test_summary(
 
 # ── Internal helpers for backend-driven finalization ──────────────────────────
 
-def _complete_session_internal(session_id: str) -> None:
+def _complete_session_internal(session_id: str, *, completed_at: str | None = None) -> None:
     """
     Compute and persist band scores for one session without requiring an HTTP auth context.
     Used by the background task that finalizes a full test after all grading is done.
@@ -1943,7 +1943,7 @@ def _complete_session_internal(session_id: str) -> None:
         **{k: v for k, v in criteria_bands.items() if v is not None},
     }
     if not session.get("completed_at"):
-        update_payload["completed_at"] = datetime.now(timezone.utc).isoformat()
+        update_payload["completed_at"] = completed_at or datetime.now(timezone.utc).isoformat()
 
     supabase_admin.table("sessions").update(update_payload).eq("id", session_id).execute()
     logger.info("[finalize_ft] session=%s completed — overall_band=%s", session_id, overall_band)
@@ -1958,48 +1958,43 @@ def _complete_session_internal(session_id: str) -> None:
                              archive_gated=True)
 
 
+def _all_responses_graded(session_id: str) -> bool:
+    """True when every question of the session has a graded response. Raises on read errors.
+
+    Graded means grading_status='completed' AND overall_band IS NOT NULL: a
+    completed row with a null band is a failed DB write, a band without
+    'completed' is an unfinished grading run.
+    """
+    q_res = supabase_admin.table("questions").select("id").eq("session_id", session_id).execute()
+    r_res = (
+        supabase_admin.table("responses")
+        .select("id, question_id, grading_status, overall_band")
+        .eq("session_id", session_id)
+        .execute()
+    )
+    question_ids = {str(row.get("id")) for row in (q_res.data or []) if row.get("id")}
+    if not question_ids:
+        logger.warning("[finalize_ft] session=%s has no questions", session_id)
+        return False
+    graded = {
+        str(r.get("question_id")) for r in (r_res.data or [])
+        if r.get("grading_status") == "completed" and r.get("overall_band") is not None
+        and r.get("question_id")
+    }
+    missing = question_ids - graded
+    if missing:
+        logger.info(
+            "[finalize_ft] session=%s: %d/%d questions graded; missing=%d",
+            session_id, len(question_ids & graded), len(question_ids), len(missing),
+        )
+    return not missing
+
+
 def _check_all_responses_graded(session_ids: list) -> bool:
-    """
-    Return True when every question in each session has a *graded* response row.
-    A response is considered graded when grading_status='completed' AND overall_band IS NOT NULL.
-    Both conditions must hold — status='completed' with a null band indicates a failed DB write,
-    and a non-null band without status='completed' indicates an incomplete grading run.
-    """
+    """Poll form of ``_all_responses_graded``: a read error counts as not ready yet."""
     for sid in session_ids:
         try:
-            q_res = (
-                supabase_admin.table("questions")
-                .select("id")
-                .eq("session_id", sid)
-                .execute()
-            )
-            r_res = (
-                supabase_admin.table("responses")
-                .select("id, question_id, grading_status, overall_band")
-                .eq("session_id", sid)
-                .execute()
-            )
-            question_ids = {
-                str(row.get("id")) for row in (q_res.data or []) if row.get("id")
-            }
-            if not question_ids:
-                logger.warning("[finalize_ft] session=%s has no questions", sid)
-                return False
-            responses = r_res.data or []
-            graded_question_ids = {
-                str(r.get("question_id")) for r in responses
-                if r.get("grading_status") == "completed" and r.get("overall_band") is not None
-                and r.get("question_id")
-            }
-            missing = question_ids - graded_question_ids
-            if missing:
-                logger.info(
-                    "[finalize_ft] session=%s: %d/%d questions graded; missing=%d",
-                    sid,
-                    len(question_ids & graded_question_ids),
-                    len(question_ids),
-                    len(missing),
-                )
+            if not _all_responses_graded(sid):
                 return False
         except Exception as e:
             logger.warning("[finalize_ft] poll error for session=%s: %s", sid, e)
@@ -2144,6 +2139,132 @@ async def _bg_finalize_full_test(session_ids: list) -> None:
 
 
     await observe_speaking_background(session_ids)
+
+
+# Sessions seen as 'submitted' by the previous sweep. The live finalizer finishes
+# within ~220 s, so one still 'submitted' a full interval later has lost its task.
+_submitted_last_sweep: set[str] = set()
+_complete_fail_counts: dict[str, int] = {}
+_MAX_COMPLETE_RETRIES = 3
+_STUCK_FT_LOOKBACK_DAYS = 7
+_FT_FINALIZED_STATUSES = frozenset({"completed", "analysis_failed"})
+
+
+def _last_answer_at(session_id: str) -> str | None:
+    rows = (
+        supabase_admin.table("responses").select("persisted_at")
+        .eq("session_id", session_id)
+        .order("persisted_at", desc=True).limit(1).execute()
+    ).data or []
+    return rows[0].get("persisted_at") if rows else None
+
+
+def reap_stuck_full_tests(*, now: datetime | None = None) -> dict:
+    """Finish Full Test parts whose in-process finalizer died with the server.
+
+    Same outcome as ``_bg_finalize_full_test``: aggregate a fully graded part,
+    mark the rest 'analysis_failed'. Never grades and never calls an AI provider.
+    """
+    global _submitted_last_sweep, _complete_fail_counts
+    now = now or datetime.now(timezone.utc)
+    summary: dict = {"candidates": 0, "completed": 0, "failed": 0, "skipped": 0, "observe_groups": []}
+    try:
+        rows = (
+            supabase_admin.table("sessions")
+            .select("id, full_test_attempt_id")
+            .eq("mode", "test_full").eq("status", "submitted")
+            .gte("started_at", (now - timedelta(days=_STUCK_FT_LOOKBACK_DAYS)).isoformat())
+            .order("started_at").limit(60).execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[ft-reaper] candidate query failed: %s", exc)
+        return {**summary, "read_failed": True}
+
+    seen = {str(r["id"]) for r in rows}
+    attempt_by_id = {str(r["id"]): r.get("full_test_attempt_id") for r in rows}
+    stuck = [str(r["id"]) for r in rows if str(r["id"]) in _submitted_last_sweep]
+    _submitted_last_sweep = seen
+    _complete_fail_counts = {sid: n for sid, n in _complete_fail_counts.items() if sid in seen}
+    summary["candidates"] = len(stuck)
+    touched_attempts: set[str] = set()
+    for sid in stuck:
+        attempt_id = str(attempt_by_id[sid]) if attempt_by_id.get(sid) else None
+        try:
+            ready = _all_responses_graded(sid)
+        except Exception as exc:  # noqa: BLE001 — read error never fails a part
+            logger.error("[ft-reaper] session=%s readiness check: %s", sid, exc)
+            summary["skipped"] += 1
+            continue
+        if ready:
+            try:
+                # Revisit completed_at = last response persisted_at if Full Test can ever be assigned to a class.
+                completed_at = _last_answer_at(sid)
+            except Exception as exc:  # noqa: BLE001 — read error never fails a part
+                logger.error("[ft-reaper] session=%s last answer lookup: %s", sid, exc)
+                summary["skipped"] += 1
+                continue
+            try:
+                _complete_session_internal(sid, completed_at=completed_at)
+                _complete_fail_counts.pop(sid, None)
+                summary["completed"] += 1
+                if attempt_id:
+                    touched_attempts.add(attempt_id)
+            except Exception as exc:  # noqa: BLE001
+                attempts = _complete_fail_counts.get(sid, 0) + 1
+                _complete_fail_counts[sid] = attempts
+                if attempts >= _MAX_COMPLETE_RETRIES:
+                    logger.error(
+                        "[ft-reaper] session=%s complete failed %d/%d times — marking analysis_failed: %s",
+                        sid, attempts, _MAX_COMPLETE_RETRIES, exc,
+                    )
+                    try:
+                        supabase_admin.table("sessions").update(
+                            {"status": "analysis_failed", "last_error_at": now.isoformat()}
+                        ).eq("id", sid).eq("status", "submitted").execute()
+                        _complete_fail_counts.pop(sid, None)
+                        summary["failed"] += 1
+                        if attempt_id:
+                            touched_attempts.add(attempt_id)
+                    except Exception as write_exc:  # noqa: BLE001
+                        logger.error("[ft-reaper] session=%s analysis_failed write: %s", sid, write_exc)
+                        summary["skipped"] += 1
+                else:
+                    logger.error(
+                        "[ft-reaper] session=%s complete failed %d/%d times (will retry): %s",
+                        sid, attempts, _MAX_COMPLETE_RETRIES, exc,
+                    )
+                    summary["skipped"] += 1
+        else:
+            try:
+                supabase_admin.table("sessions").update(
+                    {"status": "analysis_failed", "last_error_at": now.isoformat()}
+                ).eq("id", sid).eq("status", "submitted").execute()
+                _complete_fail_counts.pop(sid, None)
+                summary["failed"] += 1
+                if attempt_id:
+                    touched_attempts.add(attempt_id)
+            except Exception as exc:  # noqa: BLE001 — still 'submitted', next sweep retries
+                logger.error("[ft-reaper] session=%s: %s", sid, exc)
+                summary["skipped"] += 1
+
+    for attempt_id in sorted(touched_attempts):
+        try:
+            sibs = (
+                supabase_admin.table("sessions")
+                .select("id, status")
+                .eq("mode", "test_full")
+                .eq("full_test_attempt_id", attempt_id)
+                .limit(4)
+                .execute()
+            ).data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[ft-reaper] sibling query failed attempt=%s: %s", attempt_id, exc)
+            continue
+        if len(sibs) == 3 and all(s.get("status") in _FT_FINALIZED_STATUSES for s in sibs):
+            group = sorted(str(s["id"]) for s in sibs if s.get("id"))
+            if len(group) == 3:
+                summary["observe_groups"].append(group)
+    return summary
 
 
 # ── POST /sessions/finalize-full-test ─────────────────────────────────────────

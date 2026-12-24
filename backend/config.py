@@ -591,6 +591,11 @@ class Settings(BaseSettings):
     WRITING_REAPER_ENABLED: bool = True
     WRITING_REAPER_INTERVAL_SECONDS: int = 120
 
+    # Full Test finalizer backstop: finishes parts left 'submitted' when the
+    # server restarts mid-finalize. Must stay above the finalizer's ~220 s window.
+    FULL_TEST_REAPER_ENABLED: bool = True
+    FULL_TEST_REAPER_INTERVAL_SECONDS: int = Field(default=300, ge=300)
+
     # Retake self-timing backstop (mode='retake'): an in-process loop collects a
     # retaker's section when its per-sitting clock expires even if their browser
     # is gone, and finalises a sitting past its window. GRACE lets a live client
