@@ -16,10 +16,10 @@
   gap: var(--av2-space-2);
 }
 
-.heading {
+.heading.heading {
   margin: 0;
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-24);
+  font-size: var(--av2-fs-40);
   line-height: var(--av2-lh-tight);
   font-weight: var(--av2-fw-strong);
 }
@@ -88,15 +88,15 @@
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.groupTitle,
-.subTitle {
+.groupTitle.groupTitle,
+.subTitle.subTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
 }
 
-.subTitle {
+.subTitle.subTitle {
   font-size: var(--av2-fs-15);
 }
 
@@ -124,6 +124,13 @@
   min-height: var(--av2-row);
 }
 
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button),
+.row > .meta {
+  flex: none;
+  white-space: nowrap;
+}
+
 .rowText {
   display: grid;
   gap: var(--av2-space-1);
@@ -149,6 +156,14 @@
   color: var(--av2-link);
   text-decoration: underline;
   font-size: var(--av2-fs-15);
+}
+
+/* A link on its own line, not one inside a sentence. */
+.link,
+a.meta {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
 }
 
 .emptyCard {
@@ -209,6 +224,10 @@
 }
 
 @media (max-width: 767px) {
+  .heading.heading {
+    font-size: var(--av2-fs-24);
+  }
+
   .main {
     padding: var(--av2-space-4) var(--av2-space-4) calc(var(--av2-space-10) + var(--av2-bottombar-h));
   }
@@ -216,6 +235,15 @@
   .columns,
   .resourceGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Rows run to several lines here; a rule keeps two courses apart. */
+  .row {
+    padding: var(--av2-space-5) 0;
+  }
+
+  .row + .row {
+    border-top: var(--av2-rule-w) solid var(--av2-rule);
   }
 
   /* Mục 354 (D-374): on a phone a long title shows two lines then "…"

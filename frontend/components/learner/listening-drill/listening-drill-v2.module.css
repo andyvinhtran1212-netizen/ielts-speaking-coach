@@ -1,0 +1,70 @@
+/* v2 listening exercises (sheets BaiTapListening, BaiTapKhachQuan). Only
+   var(--av2-*). `audio-player` and the "Báo lỗi" button are shared old
+   components that read --av-* names: their hosts hand them v2 values. */
+.player,
+.report {
+  --av-font-sans: var(--av2-font-sans);
+  --av-font-mono: var(--av2-font-sans);
+  --av-fs-sm: var(--av2-fs-14);
+  --av-fs-xs: var(--av2-fs-14);
+  --av-tracking-widest: 0;
+  --av-surface-card: var(--av2-surface);
+  --av-surface-sunken: var(--av2-off);
+  --av-text-primary: var(--av2-ink);
+  --av-text-secondary: var(--av2-ink);
+  --av-text-muted: var(--av2-muted);
+  --av-text-faint: var(--av2-muted);
+  --av-text-on-primary: var(--av2-on-accent);
+  --av-brand-teal-700: var(--av2-accent);
+  --av-brand-teal-800: var(--av2-accent-hover);
+  --av-border-default: var(--av2-control-border);
+  --av-border-subtle: var(--av2-rule);
+  --av-primary: var(--av2-accent);
+  --av-primary-active: var(--av2-accent-hover);
+  --av-primary-soft: var(--av2-tint);
+  --av-success: var(--av2-ok);
+  --av-error: var(--av2-danger);
+  --av-radius-md: var(--av2-radius);
+  --av-radius-lg: var(--av2-radius);
+  --av-shadow-focus: 0 0 0 3px var(--av2-ink);
+}
+.player {
+  position: sticky;
+  top: 0;
+  z-index: var(--av2-z-sticky);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-5) 0;
+  background: var(--av2-paper);
+}
+.player .playerHead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--av2-space-7); margin: 0; font-size: var(--av2-fs-14); color: var(--av2-ink); }
+.playerTitle { font-weight: var(--av2-fw-strong); overflow-wrap: anywhere; }
+.playerCount { color: var(--av2-muted); }
+
+.prompt.prompt {
+  max-width: 60ch;
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-ink);
+}
+
+/* Dictation: the kind of mistake shows by line and frame, not colour alone. */
+.diff.diff { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); line-height: 1.9; color: var(--av2-ink); overflow-wrap: anywhere; }
+.match { color: var(--av2-ink); }
+.miss strong,
+.wrong strong { padding: 0 var(--av2-space-2); border: var(--av2-rule-w) solid var(--av2-ok); border-radius: var(--av2-radius); }
+.miss strong { border: var(--av2-rule-w) dashed var(--av2-mark); }
+.wrong del,
+.extra del { margin-right: var(--av2-space-2); color: var(--av2-mark); text-decoration: line-through; }
+
+.report :global(.av-fb.av-fb) { --fb-flag: var(--av2-mark); --fb-flag-wash: var(--av2-warn-bg); }
+.report :global(.fb-flag-btn.fb-flag-btn) { min-height: var(--av2-control-md); margin: 0; border-radius: var(--av2-radius); font-size: var(--av2-fs-14); }
+.report :global(.fb-pop.fb-pop label),
+.report :global(.fb-pop.fb-pop .fb-textarea),
+.report :global(.fb-pop.fb-pop .fb-btn),
+.report :global(.fb-pop.fb-pop .fb-pop__msg) { font-size: var(--av2-fs-16); }
+.report :global(.fb-pop.fb-pop .fb-btn) { min-height: var(--av2-control-md); }
+.report :global(.fb-pop.fb-pop .fb-btn--flag) { color: var(--av2-on-accent); }
