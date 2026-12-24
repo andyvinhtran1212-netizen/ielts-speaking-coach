@@ -362,7 +362,8 @@ it('analytics: figures, weakest kind with its link, and review links only for su
   expect(screen.getByText('2 lượt làm trong 1 ngày có luyện')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Xem chữa bài: Mini 4' }).getAttribute('href')).toBe('/listening/review?attempt_id=r1');
   expect(screen.queryByRole('link', { name: 'Xem chữa bài: Mini 5' })).toBeNull();
-  expect(document.getElementById('recent-list')?.scrollIntoView).toHaveBeenCalled();
+  // The jump runs in an effect, which a busy machine can leave for after the heading is on the page.
+  await waitFor(() => expect(document.getElementById('recent-list')?.scrollIntoView).toHaveBeenCalled());
 });
 
 const TYPES = { window_days: 90, tentative_questions: 0, degraded: false, items: [

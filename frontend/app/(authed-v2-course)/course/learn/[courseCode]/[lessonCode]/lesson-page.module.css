@@ -31,8 +31,6 @@
 .body :global(.lesson-table) th { font-weight: var(--av2-fw-strong); }
 .body :global(.lesson-table) th:not([align]) { text-align: left; }
 
-.markRead { display: flex; }
-
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--av2-space-5); border-top: var(--av2-rule-w) solid var(--av2-ink); padding-top: var(--av2-space-5); }
 .pagerLink { display: grid; gap: var(--av2-space-1); max-width: 48%; min-width: 0; color: var(--av2-ink); text-decoration: none; font-weight: var(--av2-fw-strong); overflow-wrap: anywhere; }
 .pagerNext { margin-left: auto; text-align: right; }

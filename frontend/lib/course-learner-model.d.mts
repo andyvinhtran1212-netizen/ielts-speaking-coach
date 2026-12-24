@@ -43,6 +43,7 @@ export type ProgressReporter = {
 export function normalizeLesson(raw: unknown): Lesson | null;
 export function lessonFailure(caught: unknown): LessonFailure;
 export function youtubeEmbedUrl(ref: unknown, origin: unknown, startAt?: number): string | null;
+export function resumePoint(position: number, seconds: number | null): number;
 export function parsePlayerMessage(
   event: { origin?: string; source?: unknown; data?: unknown } | null | undefined,
   iframeWindow: unknown,

@@ -22,10 +22,10 @@
   gap: var(--av2-space-2);
 }
 
-.heading {
+.heading.heading {
   margin: 0;
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-24);
+  font-size: var(--av2-fs-40);
   line-height: var(--av2-lh-tight);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
@@ -38,7 +38,7 @@
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -59,6 +59,12 @@
   justify-content: space-between;
   gap: var(--av2-space-3);
   min-height: var(--av2-row);
+}
+
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .rowText {
@@ -112,6 +118,13 @@
   font-size: var(--av2-fs-14);
 }
 
+/* A link on its own line, not one inside a sentence. */
+.standalone {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+}
+
 .link.link:focus-visible {
   outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
@@ -132,6 +145,10 @@
 }
 
 @media (max-width: 767px) {
+  .heading.heading {
+    font-size: var(--av2-fs-24);
+  }
+
   .main {
     padding: 0;
   }
