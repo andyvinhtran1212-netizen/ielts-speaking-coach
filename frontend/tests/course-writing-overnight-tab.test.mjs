@@ -211,6 +211,29 @@ describe('nộp từ thẻ để qua đêm', () => {
     assert.deepEqual(s.graded, [{ ...ALL, E2: 'two, revised' }]);
   });
 
+  test('đang đọc lại thì đặt con trỏ vào đúng câu máy khác vừa sửa: không nộp bản cũ, không ghi vào ô ấy', async () => {
+    const s = server(); let focused = null;
+    const w = await ready(s, { focusedQid: () => focused });
+    await type(await open(s), { E2: 'two, revised' });
+    await night();
+    let go; s.gate = new Promise((r) => { go = r; });
+    w.arm();
+    const pressed = w.submit();
+    focused = 'E2';
+    s.gate = null; go();
+    assert.deepEqual(await pressed, { changed: true });
+    assert.deepEqual(s.graded, []);
+    assert.equal(w.armed, false);
+    assert.equal(w.draft.E2, 'two');
+    focused = null;
+    w.arm();
+    assert.deepEqual(await w.submit(), { changed: true });
+    assert.equal(w.draft.E2, 'two, revised');
+    w.arm();
+    await w.submit();
+    assert.deepEqual(s.graded, [{ ...ALL, E2: 'two, revised' }]);
+  });
+
   test('không có gì mới: nộp luôn, bấm hai lần chỉ nộp một lượt', async () => {
     const s = server();
     const w = await ready(s);

@@ -271,7 +271,8 @@ export function createWriting({
   /**
    * Đọc lại nháp trên máy chủ và ghép.
    * 'same' | 'merged' = được phép gửi; 'clash' = chờ chọn bản; 'stale' = đã nộp
-   * hoặc sang lượt khác; 'later' = chưa đọc được, hoãn và tự thử lại.
+   * hoặc sang lượt khác; 'later' = chưa đọc được, hoãn và tự thử lại;
+   * 'held' = đọc được bản mới hơn nhưng con trỏ đang ở đúng câu ấy, chưa ghép.
    */
   async function reread() {
     const seen = epoch;
@@ -289,9 +290,9 @@ export function createWriting({
       if (onStale) onStale(r.submitted ? 'submitted' : 'attempt', { unsent });
       return 'stale';
     }
-    const changed = r && !r.draft_unavailable
-      ? absorb((r.draft && r.draft.answers) || {}) : null;
-    if (!changed) { scheduleReread(); return 'later'; }
+    const readable = r && !r.draft_unavailable;
+    const changed = readable ? absorb((r.draft && r.draft.answers) || {}) : null;
+    if (!changed) { scheduleReread(); return readable ? 'held' : 'later'; }
     contactAt = askedAt;
     if (changed.length && onMerge) onMerge(changed);
     if (conflictQids().length) return 'clash';
@@ -793,7 +794,8 @@ export function createWriting({
         if (submitted || found === 'stale') return { stale: true };
         if (found === 'clash') return { conflicts: conflictQids() };
         if (submitting) return { already: true };       // bấm hai lần lúc đang đọc lại
-        if (found === 'merged') return { changed: true };
+        if (found === 'held') armed = false;            // biết có bản mới: chưa được nộp bản cũ
+        if (found === 'merged' || found === 'held') return { changed: true };
         if (!armed) return { needsConfirm: true };      // vừa sửa bài, phải xác nhận lại
       }
       const answers = {};
