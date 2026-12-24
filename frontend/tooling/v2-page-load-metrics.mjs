@@ -23,16 +23,35 @@ export function isNextPrefetchRequest({ headers = {}, url = '' } = {}) {
   return /(?:\?|&)_rsc=/.test(String(url || '')) && h['next-router-state-tree'] !== undefined;
 }
 
+/** Exclude analytics / error-log beacons from API counts and duplicate checks. */
+export function isTelemetryRequest(url = '') {
+  try {
+    const pathname = new URL(String(url || ''), 'http://127.0.0.1').pathname;
+    return /\/(?:analytics|error-logs)(?:\/|$)/.test(pathname);
+  } catch {
+    return /\/(?:analytics|error-logs)(?:\/|$|\?)/.test(String(url || ''));
+  }
+}
+
+/**
+ * Find duplicate API calls within the SAME navigation load (`navId`),
+ * excluding Next prefetches and analytics/error-log telemetry beacons.
+ */
 export function findDuplicateApiCalls(requests = []) {
   const counts = new Map();
   for (const r of requests) {
     if (!r || r.isPrefetch) continue;
-    const key = `${String(r.method || 'GET').toUpperCase()} ${String(r.url || '')}`;
-    counts.set(key, (counts.get(key) || 0) + 1);
+    const rawUrl = String(r.url || '');
+    if (isTelemetryRequest(rawUrl)) continue;
+    const navKey = r.navId != null ? `#${r.navId}:` : '';
+    const key = `${String(r.method || 'GET').toUpperCase()} ${rawUrl}`;
+    const mapKey = `${navKey}${key}`;
+    const prev = counts.get(mapKey);
+    counts.set(mapKey, { key, navId: r.navId ?? 0, count: (prev?.count || 0) + 1 });
   }
-  return [...counts.entries()]
-    .filter(([, count]) => count > 1)
-    .map(([key, count]) => ({ key, count }));
+  return [...counts.values()]
+    .filter((entry) => entry.count > 1)
+    .map(({ key, count, navId }) => ({ key, count, navId }));
 }
 
 /**
@@ -68,14 +87,28 @@ export function buildWaterfallByHolding(edges = []) {
   return { length: best.length, chain: best };
 }
 
+/** Compute time spent showing blank/old/new states from rAF timeline `[[state, ts], ...]`. */
+export function summarizeSurfaceTimeline(timeline = [], endMs = 0) {
+  let blankMs = 0;
+  let oldFlashMs = 0;
+  let firstNewTextMs = null;
+  for (let i = 0; i < timeline.length; i += 1) {
+    const [state, start] = timeline[i];
+    const next = i + 1 < timeline.length ? timeline[i + 1][1] : Math.max(endMs, start);
+    const dur = Math.max(0, next - start);
+    if (state === 'trống') blankMs += dur;
+    else if (state === 'cũ') oldFlashMs += dur;
+    else if (state === 'mới' && firstNewTextMs == null) firstNewTextMs = start;
+  }
+  return { blankMs: Math.round(blankMs), oldFlashMs: Math.round(oldFlashMs), firstNewTextMs };
+}
+
 export function evaluateRedFlags({ oldRow, newRow } = {}) {
   const flags = [];
-  if (
-    oldRow?.fcpMs?.median != null &&
-    newRow?.fcpMs?.median != null &&
-    newRow.fcpMs.median - oldRow.fcpMs.median >= RED_THRESHOLDS.slowerMs
-  ) {
-    flags.push(`chậm hơn ${newRow.fcpMs.median - oldRow.fcpMs.median}ms`);
+  const oldMs = oldRow?.contentMs?.median ?? oldRow?.fcpMs?.median ?? null;
+  const newMs = newRow?.contentMs?.median ?? newRow?.fcpMs?.median ?? null;
+  if (oldMs != null && newMs != null && newMs - oldMs >= RED_THRESHOLDS.slowerMs) {
+    flags.push(`chậm hơn ${newMs - oldMs}ms`);
   }
   if (Array.isArray(newRow?.duplicates) && newRow.duplicates.length > 0) {
     flags.push(`gọi trùng (${newRow.duplicates.map((d) => `${d.key} ×${d.count}`).join(', ')})`);
@@ -113,10 +146,74 @@ export function shouldInterceptApiOrAuth(url) {
   return /^https?:\/\/[^/]+\/(api|auth)\//.test(String(url || ''));
 }
 
+/** Full `/auth/me` wire payload accepted by `normalizeAuthMe` (`lib/auth-wire-model.mjs`). */
+export function buildFixtureAuthMe(v2Enabled = true) {
+  return {
+    id: 'u-1',
+    email: 's@e.com',
+    display_name: 'M',
+    role: 'user',
+    learner_v2_enabled: Boolean(v2Enabled),
+    avatar_url: null,
+    is_active: true,
+    onboarding_completed: true,
+    target_band: 6.5,
+    exam_date: null,
+    self_level: null,
+    preferred_topics: [],
+    permissions: ['writing'],
+    vocab_bank_enabled: false,
+    d1_enabled: false,
+    d3_enabled: false,
+    flashcard_enabled: false,
+    vocab_curated_enabled: false,
+  };
+}
+
+/** Fixture JSON for `/auth/*` and sample learner/result API routes. */
+export function buildFixtureApiResponse(pathname, v2Enabled = true) {
+  if (pathname === '/auth/me') return buildFixtureAuthMe(v2Enabled);
+  if (pathname === '/auth/check-active') {
+    return { is_active: true, active: true, activated: true, status: 'active' };
+  }
+  if (/\/api\/speaking\/full-tests\/[^/]+/.test(pathname)) {
+    return {
+      id: 'ft-sample-861',
+      status: 'completed',
+      overall_band: 6.5,
+      parts: [],
+      created_at: '2026-12-20T00:00:00Z',
+    };
+  }
+  if (/\/api\/mock-exams\/sittings\/[^/]+/.test(pathname)) {
+    return {
+      id: 'sit-sample-861',
+      mock_exam_id: 'ex-sample-861',
+      status: 'released',
+      sealed: false,
+      overall_band: 6.5,
+      sections: {},
+    };
+  }
+  if (/\/api\/writing\/essays\/[^/]+/.test(pathname)) {
+    return {
+      id: 'essay-sample-861',
+      status: 'delivered',
+      overall_band: 6.5,
+      prompt: { title: 'Sample Essay', body: 'Sample prompt body.' },
+      feedback: null,
+    };
+  }
+  if (/\/api\/results\/[^/]+/.test(pathname) || /\/api\/speaking\/sessions\/[^/]+/.test(pathname)) {
+    return { id: 'sp-sample-861', status: 'completed', overall_band: 6.5, feedback: null, items: [] };
+  }
+  return { items: [], rows: [], total: 0 };
+}
+
 export function buildSupabaseSessionInitScript({
   apiBase = 'http://127.0.0.1:3112',
   signedIn = true,
-  user = { id: 'u-1', email: 'sv@example.com' },
+  user = { id: 'u-1', email: 's@e.com' },
 } = {}) {
   const sessionExpr = signedIn
     ? JSON.stringify({ access_token: 'fixture-861-token', user })
@@ -132,17 +229,31 @@ export function buildSupabaseSessionInitScript({
   ].join('');
 }
 
+/**
+ * Init script recording:
+ * - `window.__cls`: buffered `layout-shift` sum excluding `hadRecentInput`
+ * - `window.__m`: state transitions `['trống'|'cũ'|'mới', ms]` via rAF
+ * - `window.__t`: `[lastTextKey, settledMs]`
+ */
+export function buildPageLoadObserverInitScript() {
+  return [
+    `window.__m=[];window.__cls=0;window.__t=['',0];`,
+    `try{new PerformanceObserver(l=>{for(const e of l.getEntries()){if(!e.hadRecentInput)window.__cls+=e.value||0;}}).observe({type:'layout-shift',buffered:true});}catch{}`,
+    `const __avObs=()=>{const x=(document.body?.innerText||'').trim(),v=!!document.querySelector('.av2-root'),k=x.length<5?'trống':v?'mới':'cũ';const l=window.__m.at(-1),n=Math.round(performance.now());if(!l||l[0]!==k)window.__m.push([k,n]);const y=x+(document.querySelector('[aria-busy="true"]')?'#':'');if(y!==window.__t[0])window.__t=[y,n];requestAnimationFrame(__avObs)};requestAnimationFrame(__avObs);`,
+  ].join('');
+}
+
 export function formatPageLoadMarkdownTable(rows = []) {
   const sorted = [...rows].sort((a, b) => (b.deltaMs ?? -999999) - (a.deltaMs ?? -999999));
   const lines = [
-    '| Trang | Khổ | Chờ trước khi vẽ (ms) | Cũ / Mới (trung vị min..max) | Số lệnh (Mới) | Gọi trùng | Chuỗi nối đuôi | JS+CSS (KB) | Prefetch | CLS | Cờ đỏ | Tệp:dòng |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|',
+    '| Trang | Khổ | Lần | Chữ mới (ms) | Yên (ms) | Cũ / Mới (trung vị min..max) | Số lệnh (Mới) | Gọi trùng | Chuỗi nối đuôi | JS+CSS (KB) | Prefetch | CLS | Cờ đỏ | Tệp:dòng |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
   ];
   for (const r of sorted) {
     const oldFmt = r.oldFcp ? `${r.oldFcp.median} (${r.oldFcp.min}..${r.oldFcp.max})` : '—';
     const newFmt = r.newFcp ? `${r.newFcp.median} (${r.newFcp.min}..${r.newFcp.max})` : '—';
     lines.push(
-      `| ${r.route} | ${r.viewport} | ${r.waitBeforePaintMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
+      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.waitBeforePaintMs ?? '—'} | ${r.settledMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
     );
   }
   return lines.join('\n');
