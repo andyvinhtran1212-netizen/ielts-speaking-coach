@@ -10,6 +10,8 @@ import http from 'node:http';
 import {
   runListeningSeededFuzz,
   runListeningSelfTests880,
+  runMockSeededFuzz,
+  runMockSelfTests880,
   runProgrammeSeededFuzz,
   runProgrammeSelfTests880,
   runReadingSeededFuzz,
@@ -268,6 +270,17 @@ async function runOnce(args) {
       fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
     };
   }
+  if (args.room === 'all' || args.room === 'mock') {
+    const seeds = args.customSeeds && args.customSeeds.length > 0
+      ? args.customSeeds
+      : Array.from({ length: args.count }, (_, i) => 885000 + i);
+    const selfTests = await runMockSelfTests880();
+    const fuzz = await runMockSeededFuzz(seeds);
+    result.mock = {
+      selfTests,
+      fuzz: { total: fuzz.total, mismatchCount: fuzz.mismatches.length, mismatches: fuzz.mismatches },
+    };
+  }
   return result;
 }
 
@@ -308,6 +321,12 @@ if (args.chromium) {
     console.log(`WR_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder, st.caughtVerifyMismatch].filter(Boolean).length}/3 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
     console.log(`WR_FUZZ_880: total=${r1.writing.fuzz.total} mismatches=${r1.writing.fuzz.mismatchCount}`);
     if (!st.passed || r1.writing.fuzz.mismatchCount > 0) ok = false;
+  }
+  if (r1.mock) {
+    const st = r1.mock.selfTests;
+    console.log(`MOCK_SELF_TEST_880 PASS: ${[st.caughtDropLastWrite, st.caughtStaleWinsOnReorder, st.caughtUnsavedNonZero].filter(Boolean).length}/3 | old_vs_old_zero=${st.oldVsOldZeroDiff}`);
+    console.log(`MOCK_FUZZ_880: total=${r1.mock.fuzz.total} mismatches=${r1.mock.fuzz.mismatchCount}`);
+    if (!st.passed || r1.mock.fuzz.mismatchCount > 0) ok = false;
   }
   if (!ok) {
     console.log(s1);

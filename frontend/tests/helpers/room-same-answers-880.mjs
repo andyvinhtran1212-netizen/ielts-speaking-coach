@@ -2445,3 +2445,233 @@ export async function runWritingSeededFuzz(seeds) {
   }
   return { total: seeds.length, mismatches };
 }
+
+
+// ── Đợt 6 (Mục 880 · D-1118): Phòng Thi thử (Mock Exam — Reading & Listening mock-flush) ──
+export const MOCK_SITTING_ID = 'mock-sitting-880';
+
+export function compareMockSnapshots(label, oldSnap, newSnap) {
+  const diffs = [];
+  if (JSON.stringify(oldSnap.readingFinal) !== JSON.stringify(newSnap.readingFinal)) {
+    diffs.push({ dim: 'S1_reading_final', label, old: oldSnap.readingFinal, new: newSnap.readingFinal });
+  }
+  if (JSON.stringify(oldSnap.listeningFinal) !== JSON.stringify(newSnap.listeningFinal)) {
+    diffs.push({ dim: 'S1_listening_final', label, old: oldSnap.listeningFinal, new: newSnap.listeningFinal });
+  }
+  if (oldSnap.readingUnsaved !== newSnap.readingUnsaved || oldSnap.listeningUnsaved !== newSnap.listeningUnsaved) {
+    diffs.push({
+      dim: 'S2_mock_flushed_unsaved',
+      label,
+      old: { r: oldSnap.readingUnsaved, l: oldSnap.listeningUnsaved },
+      new: { r: newSnap.readingUnsaved, l: newSnap.listeningUnsaved },
+    });
+  }
+  if (
+    JSON.stringify(oldSnap.readingWriteSet) !== JSON.stringify(newSnap.readingWriteSet)
+    || JSON.stringify(oldSnap.listeningWriteSet) !== JSON.stringify(newSnap.listeningWriteSet)
+    || JSON.stringify(oldSnap.sectionSubmits) !== JSON.stringify(newSnap.sectionSubmits)
+  ) {
+    diffs.push({
+      dim: 'S3_write_set',
+      label,
+      old: { r: oldSnap.readingWriteSet, l: oldSnap.listeningWriteSet, s: oldSnap.sectionSubmits },
+      new: { r: newSnap.readingWriteSet, l: newSnap.listeningWriteSet, s: newSnap.sectionSubmits },
+    });
+  }
+  if (oldSnap.submitOrder.join(',') !== newSnap.submitOrder.join(',')) {
+    diffs.push({ dim: 'S4_collection_order', label, old: oldSnap.submitOrder, new: newSnap.submitOrder });
+  }
+  return diffs;
+}
+
+export async function runMockSeed(
+  seed,
+  { roomOn = false, fault = 'clean', dropLastWrite = false, staleWinsOnReorder = false } = {},
+) {
+  const rng = mulberry32(seed);
+  const readingServer = new ReadingFakeServer({
+    fail503Times: fault === '503' ? 1 : 0,
+    reorder: fault === 'reorder',
+    dropLastWrite,
+    staleWinsOnReorder,
+    initialAnswers: [{ q_num: 1, user_answer: 'TRUE' }],
+  });
+  const listeningServer = new ListeningFakeServer({
+    fail503Times: fault === '503' ? 1 : 0,
+    reorder: fault === 'reorder',
+    dropLastWrite,
+    staleWinsOnReorder,
+    initialAnswers: [{ q_num: 1, user_answer: 'An' }],
+  });
+
+  const readingAnswers = new Map([[1, 'TRUE']]);
+  const listeningAnswers = new Map([[1, 'An']]);
+  const readingServerAnswers = new Map([[1, 'TRUE']]);
+  const submitOrder = [];
+  const sectionSubmits = [];
+
+  const rCoord = createReadingSaveCoordinator({
+    debounceMs: 5,
+    retryDelays: [5, 10, 20],
+    requestTimeoutMs: 500,
+    flushTimeoutMs: 1000,
+    save: async (qNum, value) => {
+      const reply = await readingServer.patchAnswer(`/api/reading/test/attempts/${READING_ATTEMPT_ID}/answers`, { q_num: qNum, user_answer: value });
+      if (reply?.attempt_id === READING_ATTEMPT_ID) {
+        if (value) readingServerAnswers.set(qNum, value);
+        else readingServerAnswers.delete(qNum);
+      }
+      return reply;
+    },
+  });
+  const lCoord = createListeningSaveCoordinator({
+    debounceMs: 5,
+    retryDelays: [5, 10, 20],
+    requestTimeoutMs: 500,
+    flushTimeoutMs: 1000,
+    save: async (qNum, value) => listeningServer.patchAnswer(`/api/listening/tests/attempts/${LT_ATTEMPT_ID}/answers`, { q_num: qNum, user_answer: value }),
+  });
+  rCoord.seed(readingAnswers);
+  lCoord.seed(listeningAnswers);
+
+  const rFinal = [' harbor’s roof ', 'cedar box', 'local charts'][Math.floor(rng() * 3)];
+  const lFinal = [' west’s pier ', 'gate two', 'north dock'][Math.floor(rng() * 3)];
+
+  // Earlier edit + final pre-debounce edit right before mock-flush collection!
+  readingAnswers.set(9, 'polishing');
+  rCoord.update(9, 'polishing');
+  listeningAnswers.set(4, 'harbor');
+  lCoord.update(4, 'harbor');
+
+  if (fault === 'offline') {
+    readingServer.offline = true;
+    listeningServer.offline = true;
+    readingAnswers.set(16, rFinal);
+    rCoord.update(16, rFinal);
+    listeningAnswers.set(14, lFinal);
+    lCoord.update(14, lFinal);
+    await Promise.all([rCoord.flush(), lCoord.flush()]);
+    readingServer.offline = false;
+    listeningServer.offline = false;
+    rCoord.retryFailed();
+    lCoord.retryFailed();
+  } else {
+    readingAnswers.set(16, rFinal);
+    rCoord.update(16, rFinal);
+    listeningAnswers.set(14, lFinal);
+    lCoord.update(14, lFinal);
+  }
+
+  // Simulate mock-flush -> (flush-ack) -> domain submit -> section submit immediately before debounce
+  submitOrder.push('reading:mock-flush');
+  await rCoord.flush();
+  rCoord.retryFailed();
+  await rCoord.flush();
+  readingServer.releaseHeld();
+  const rUnsaved = rCoord.snapshot().size;
+  if (roomOn) submitOrder.push('reading:flush-ack');
+  else submitOrder.push('reading:flush-ack');
+  submitOrder.push('reading:domain-submit');
+  await readingServer.submitAttempt(
+    `/api/reading/test/attempts/${READING_ATTEMPT_ID}/submit`,
+    { answers: buildReadingSubmitAnswers({ coordinator: rCoord, answers: readingAnswers, serverAnswers: readingServerAnswers }) },
+  );
+  submitOrder.push('reading:section-submit');
+  sectionSubmits.push('reading');
+
+  submitOrder.push('listening:mock-flush');
+  await lCoord.flush();
+  lCoord.retryFailed();
+  await lCoord.flush();
+  listeningServer.releaseHeld();
+  const lUnsaved = lCoord.snapshot().size;
+  submitOrder.push('listening:flush-ack');
+  submitOrder.push('listening:domain-submit');
+  await listeningServer.submitAttempt(`/api/listening/tests/attempts/${LT_ATTEMPT_ID}/submit`);
+  submitOrder.push('listening:section-submit');
+  sectionSubmits.push('listening');
+
+  rCoord.dispose();
+  lCoord.dispose();
+
+  return {
+    snap: {
+      readingFinal: readingServer.snapshot().finalAnswers,
+      listeningFinal: listeningServer.snapshot().finalAnswers,
+      readingUnsaved: rUnsaved,
+      listeningUnsaved: lUnsaved,
+      readingWriteSet: readingServer.snapshot().writeSet,
+      listeningWriteSet: listeningServer.snapshot().writeSet,
+      sectionSubmits,
+      submitOrder,
+    },
+    expectedReadingFinal: rFinal,
+    expectedListeningFinal: lFinal,
+  };
+}
+
+export async function runMockSelfTests880() {
+  const baseOld = await runMockSeed(885001, { roomOn: false, fault: 'clean' });
+  const baseOld2 = await runMockSeed(885001, { roomOn: false, fault: 'clean' });
+  const oldVsOld = compareMockSnapshots('mock-old-vs-old', baseOld.snap, baseOld2.snap);
+
+  const dropReading = new ReadingFakeServer({ dropLastWrite: true });
+  const cleanReading = new ReadingFakeServer();
+  await cleanReading.patchAnswer('/r', { q_num: 16, user_answer: 'FINAL' });
+  await dropReading.patchAnswer('/r', { q_num: 16, user_answer: 'FINAL' });
+  const dropDiffs = compareMockSnapshots(
+    'mock-drop-last',
+    { ...baseOld.snap, readingFinal: cleanReading.snapshot().finalAnswers },
+    { ...baseOld.snap, readingFinal: dropReading.snapshot().finalAnswers },
+  );
+
+  const staleReading = new ReadingFakeServer({ reorder: true, staleWinsOnReorder: true });
+  const cleanOrder = new ReadingFakeServer();
+  await cleanOrder.patchAnswer('/r', { q_num: 16, user_answer: 'OLD' });
+  await cleanOrder.patchAnswer('/r', { q_num: 16, user_answer: 'NEW' });
+  const slow = staleReading.patchAnswer('/r', { q_num: 16, user_answer: 'OLD' });
+  await staleReading.patchAnswer('/r', { q_num: 16, user_answer: 'NEW' });
+  await slow;
+  const reorderDiffs = compareMockSnapshots(
+    'mock-stale-wins',
+    { ...baseOld.snap, readingFinal: cleanOrder.snapshot().finalAnswers },
+    { ...baseOld.snap, readingFinal: staleReading.snapshot().finalAnswers },
+  );
+
+  const unsavedDiffs = compareMockSnapshots(
+    'mock-unsaved-nonzero',
+    { ...baseOld.snap, listeningUnsaved: 0 },
+    { ...baseOld.snap, listeningUnsaved: 1 },
+  );
+
+  return {
+    oldVsOldZeroDiff: oldVsOld.length === 0,
+    caughtDropLastWrite: dropDiffs.length > 0,
+    caughtStaleWinsOnReorder: reorderDiffs.length > 0,
+    caughtUnsavedNonZero: unsavedDiffs.length > 0,
+    passed: oldVsOld.length === 0 && dropDiffs.length > 0 && reorderDiffs.length > 0 && unsavedDiffs.length > 0,
+  };
+}
+
+export async function runMockSeededFuzz(seeds) {
+  const faults = ['clean', '503', 'reorder', 'offline'];
+  const mismatches = [];
+  for (let i = 0; i < seeds.length; i += 1) {
+    const seed = seeds[i];
+    const fault = faults[i % faults.length];
+    const oldRun = await runMockSeed(seed, { roomOn: false, fault });
+    const newRun = await runMockSeed(seed, { roomOn: true, fault });
+    const diffs = compareMockSnapshots(`mock-seed=${seed}/${fault}`, oldRun.snap, newRun.snap);
+    if (oldRun.snap.readingFinal[16] !== oldRun.expectedReadingFinal || newRun.snap.readingFinal[16] !== newRun.expectedReadingFinal) {
+      diffs.push({ dim: 'S1_reading_missing_last_keystroke' });
+    }
+    if (oldRun.snap.listeningFinal[14] !== oldRun.expectedListeningFinal || newRun.snap.listeningFinal[14] !== newRun.expectedListeningFinal) {
+      diffs.push({ dim: 'S1_listening_missing_last_keystroke' });
+    }
+    if (oldRun.snap.readingUnsaved !== 0 || newRun.snap.readingUnsaved !== 0 || oldRun.snap.listeningUnsaved !== 0 || newRun.snap.listeningUnsaved !== 0) {
+      diffs.push({ dim: 'S2_unsaved_leftover' });
+    }
+    if (diffs.length > 0) mismatches.push({ seed, fault, diffs });
+  }
+  return { total: seeds.length, mismatches };
+}
