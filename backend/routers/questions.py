@@ -362,14 +362,14 @@ def _resolve_and_insert_mock_questions_sync(
         return None
     try:
         result = supabase_admin.table("questions").insert(mock_rows).execute()
-        return sorted(result.data, key=lambda q: q["order_num"])
+        return redact_questions(sorted(result.data, key=lambda q: q["order_num"]))
     except Exception as e:
         if is_active_player_expired_error(e):
             raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e
         if _is_unique_violation(e):
             winner = _load_existing_questions(session_id)
             if winner:
-                return sorted(winner, key=lambda q: q["order_num"])
+                return redact_questions(sorted(winner, key=lambda q: q["order_num"]))
         logger.error("[mock-exam] question insert failed session=%s: %s", session_id, e, exc_info=True)
         raise HTTPException(500, "Không dựng được bộ câu hỏi thi thử. Vui lòng thử lại.") from None
 
@@ -543,7 +543,7 @@ async def generate_questions(
             session_id,
         )
         if inserted_mock:
-            return redact_questions(inserted_mock)
+            return inserted_mock
         logger.warning(
             "[mock-exam] legacy library shortfall session=%s sitting=%s part=%s topic=%r — falling back to AI",
             session_id, session.get("sitting_id"), part, topic,

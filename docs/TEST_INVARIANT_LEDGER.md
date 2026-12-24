@@ -1481,3 +1481,9 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | Retired source check | Replacement (`frontend/tests/react/listening-part-snapback.test.tsx`, renders `ListeningTestSession`) |
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
+
+## Mock exam Speaking paper (item 847) — 2026-12-24
+
+| Retired source check | Replacement (`backend/tests/test_class_assignment_service.py`, calls `create_session`) |
+|---|---|
+| `test_a_valid_assignment_entitles_its_own_mode` read the source text of `create_session` for one exact `if` line | the test of the same name (an assigned item passes the mode gate) and `test_the_mode_gate_still_applies_without_a_class_assignment` (403 without one) |

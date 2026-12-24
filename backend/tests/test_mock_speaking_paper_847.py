@@ -711,14 +711,24 @@ def test_submitted_and_analysis_failed_not_expired_and_3part_reconciles_and_bloc
     assert rec_calls == [("sit-1", "u-1", ["s-p1", "s-p2", "s-p3"])]
 
 
-def test_part2_missing_topic_rejects_general_placeholder():
-    exam_no_p2 = _mock_exam(speaking_topic_set={"part1": ["Work", "Travel", "Food"]})
-    with patch.object(svc, "validate_sitting_for_speaking", return_value={"id": "sit-1", "mock_exam_id": "ex-1"}), \
+@pytest.mark.parametrize(
+    "topic_set, expected",
+    [({"part1": ["Work", "Travel", "Food"]}, "Work"), ({}, None)],
+)
+def test_part2_missing_topic_uses_part1_topic_and_never_sends_general(topic_set, expected):
+    exam_no_p2 = _mock_exam(speaking_topic_set=topic_set)
+    with patch.object(svc, "supabase_admin", _FakeDB({"sessions": []})), \
+         patch.object(svc, "validate_sitting_for_speaking", return_value={"id": "sit-1", "mock_exam_id": "ex-1"}), \
          patch.object(svc, "get_published_exam_by_id", return_value=exam_no_p2):
-        with pytest.raises(svc.SittingConflictError, match="Part 2"):
-            sessions_router._prepare_mock_speaking_create_sync(
+        def _create():
+            return sessions_router._prepare_mock_speaking_create_sync(
                 "u-1", "sit-1", 2, requested_topic="General",
             )
+        if expected is None:
+            with pytest.raises(svc.SittingConflictError, match="Part 2"):
+                _create()
+        else:
+            assert _create()["server_topic"] == expected
 
 
 def test_missing_snapshot_logs_exam_id_and_part(caplog):
