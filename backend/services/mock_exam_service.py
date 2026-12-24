@@ -205,6 +205,9 @@ def list_open_exams_context(user_id: str) -> dict:
     # actually in the middle of.
     live = live_sitting_for_user(user_id)
     out = []
+    # Kỳ học viên có tên trong danh sách nhưng lúc này chưa vào được, hoặc đã
+    # đóng: trang Thi thử báo trước giờ thi, màn vào thi không dùng.
+    named_not_open: list[dict] = []
     mine_exam_id = str(live["mock_exam_id"]) if live else None
     for e in (resp.data or []):
         # A student's OWN in-progress exam always stays listed, even once it
@@ -224,8 +227,10 @@ def list_open_exams_context(user_id: str) -> dict:
                     continue
                 if is_retake(e):
                     if not _audience_window_open(aud_row):
+                        named_not_open.append(e)
                         continue
                 elif not e.get("is_open") or (e.get("active_section") or "not_started") == "done":
+                    named_not_open.append(e)
                     continue
         elif is_retake(e):
             if eid not in assignments_by_exam and not is_mine:
@@ -257,6 +262,7 @@ def list_open_exams_context(user_id: str) -> dict:
         "audience_enabled": audience_enabled,
         "audience_exams": audience_exams,
         "audience_by_exam": audience_by_exam,
+        "named_not_open": named_not_open,
     }
 
 
