@@ -94,7 +94,7 @@ def parse_quiz_question(fm: dict) -> dict:
     q["qid"] = str(fm.get("id") or "").strip()                       # frontmatter `id`
     # item_key defaults to headword (spec gom pool theo headword).
     q["item_key"] = str(fm.get("item_key") or fm.get("headword") or "").strip()
-    q["counts_toward_mastery"] = bool(fm.get("counts_toward_mastery", True))
+    q["counts_toward_mastery"] = fm["counts_toward_mastery"] if "counts_toward_mastery" in fm and isinstance(fm["counts_toward_mastery"], bool) else True
     q["points"] = _coerce_int(fm.get("points"), default=1)
     # Indexed answer (choice/syllable) — a YAML bool (answer: true/false) must NOT
     # silently become 1/0 (that would save a wrong index for a boolean typo); the
@@ -430,7 +430,32 @@ def import_quiz_file(
         # boolean answer is a real bool in YAML — keep it separately (answer col is int).
         bool_answer = fm.get("answer") if isinstance(fm.get("answer"), bool) else None
         payload["_bool_answer"] = bool_answer
-        verrs = validate_question(payload) + validate_text_values(fm, _written_scalars(chunk)) + lost
+        written = _written_scalars(chunk)
+        verrs = validate_question(payload) + validate_text_values(fm, written) + lost
+        if "counts_toward_mastery" in fm:
+            raw_written = written.get("counts_toward_mastery")
+            is_strict_bool = (
+                isinstance(fm["counts_toward_mastery"], bool)
+                and isinstance(raw_written, str)
+                and raw_written.strip().lower() in ("true", "false")
+            )
+            if not is_strict_bool:
+                line_no = next(
+                    (
+                        offset
+                        for offset, ln in enumerate(chunk.splitlines(), 1)
+                        if re.match(r"""^\s*['"]?counts_toward_mastery['"]?\s*:""", ln)
+                    ),
+                    None,
+                )
+                where = f"dòng {line_no} trong block" if line_no is not None else "block"
+                verrs.append({
+                    "field": "counts_toward_mastery",
+                    "message": (
+                        f"'counts_toward_mastery' ({where}) chỉ nhận true hoặc false; "
+                        f"không nhận {raw_written!r} (để trống hoặc sai kiểu)."
+                    ),
+                })
         q_entries.append({
             "index": idx, "qid": payload.get("qid") or "", "item_key": payload.get("item_key") or "",
             "payload": payload, "_bool_answer": bool_answer, "validation_errors": verrs,

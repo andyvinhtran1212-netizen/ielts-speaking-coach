@@ -211,6 +211,9 @@ def extract_audio_segment(
 
     cmd += ["-f", "wav", "pipe:1"]
 
+    from services.azure_pronunciation import has_wav_audio_samples
+
+    is_trimmed = start_s is not None or end_s is not None
     try:
         proc = subprocess.run(
             cmd,
@@ -218,19 +221,28 @@ def extract_audio_segment(
             capture_output=True,
             timeout=30,
         )
-        if proc.returncode == 0 and len(proc.stdout) > 44:
+        if proc.returncode == 0 and has_wav_audio_samples(proc.stdout):
             logger.info(
                 "[sampling] segment extract OK: start=%s end=%s  %dB → %dB",
                 start_s, end_s, len(audio_bytes), len(proc.stdout),
             )
             return proc.stdout
-        else:
+        if is_trimmed and proc.returncode == 0:
             logger.warning(
-                "[sampling] ffmpeg segment extract returned code %d  stderr=%s",
-                proc.returncode,
+                "[sampling] ffmpeg trimmed segment empty (bytes=%d start=%s end=%s) — skipping segment  stderr=%s",
+                len(proc.stdout),
+                start_s,
+                end_s,
                 proc.stderr.decode(errors="replace")[:300],
             )
-            return audio_bytes
+            return b""
+        logger.warning(
+            "[sampling] ffmpeg failed or empty (code=%d bytes=%d) — falling back to original  stderr=%s",
+            proc.returncode,
+            len(proc.stdout),
+            proc.stderr.decode(errors="replace")[:300],
+        )
+        return audio_bytes
     except FileNotFoundError:
         logger.warning("[sampling] ffmpeg not found — returning original bytes")
         return audio_bytes

@@ -124,6 +124,9 @@ def _prepare_assessment_audio(
     converted_audio = extract_audio_segment(
         audio_bytes, sample.audio_start_s, sample.audio_end_s,
     )
+    if converted_audio == b"":
+        logger.warning("[pronunciation] trimmed segment empty — skipping segment %s..%s", sample.audio_start_s, sample.audio_end_s)
+        return b"", "audio/wav", 0.0
     extraction_succeeded = converted_audio is not audio_bytes
     if not extraction_succeeded:
         return audio_bytes, content_type, sample.duration_seconds
@@ -591,6 +594,13 @@ async def assess_full_test_pronunciation(
         audio_bytes, content_type, assessed_audio_seconds = _prepare_assessment_audio(
             audio_bytes, content_type, sample,
         )
+        if not audio_bytes:
+            logger.warning(
+                "[pronunciation/full] %s trimmed segment empty — skipping Azure assessment",
+                part_key,
+            )
+            results[part_key] = None
+            continue
         actual_scope, actual_start_s, actual_end_s, actual_reason = _resolve_assessed_window(
             sample, orig_audio_bytes=orig_audio_bytes, prepared_audio_bytes=audio_bytes,
         )

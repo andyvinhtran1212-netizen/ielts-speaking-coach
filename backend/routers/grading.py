@@ -308,6 +308,9 @@ async def _assess_pronunciation_safe(
             # raise). Only relabel as WAV when it actually converted (identity
             # check) — otherwise the original WebM/MP3 bytes would be mislabeled
             # audio/wav and Azure's own fallback would misparse them.
+            if seg == b"":
+                logger.warning("[grading] Part 2 trimmed segment empty — skipping pronunciation assessment")
+                return None
             if seg is not None and seg is not audio_bytes:
                 send_bytes, send_ct = seg, "audio/wav"
                 assessment_duration = max(0.0, end_s - start_s)
@@ -392,6 +395,9 @@ async def _assess_pronunciation_sampled(
             seg = await asyncio.to_thread(extract_audio_segment, audio_bytes, start_s, end_s)
             # Same identity rule as _assess_pronunciation_safe: the same object
             # back means ffmpeg failed, so keep the original bytes and label.
+            if seg == b"":
+                logger.warning("[grading] sampled segment empty — skipping pronunciation assessment")
+                return None, sample
             if seg is not None and seg is not audio_bytes:
                 send_bytes, send_ct = seg, "audio/wav"
                 assessment_duration = end_s - start_s
